@@ -17,7 +17,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -29,12 +29,16 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import (
     app,
+    approval_gate,
     approval_policy,
     automerge,
     checks_rule,
     merge,
     migration_numbers,
     ops,
+    pull_update,
+    ready_rule,
+    ready_shapes,
     review_rule,
 )
 from agent_runner.github.a38 import Transient
@@ -94,6 +98,7 @@ class FakeClient:
     def __init__(self, routes: dict[tuple[str, str], Any] | None = None) -> None:
         self.routes = dict(routes or {})
         self.calls: list[tuple[str, str, Any]] = []
+        self.permits: list[frozenset[str]] = []  # the Ready permit each GraphQL call went out under (ADR-1298)
         self.bot_id: int | None = None
         self.company_app: str | None = None
 
@@ -110,6 +115,12 @@ class FakeClient:
         if (method, path) not in self.routes:
             raise GitHubError("not_found", status=404)
         return Answer(self._found((method, path)))
+
+    async def graphql(self, query: str, variables: dict[str, Any]) -> Any:
+        """A GraphQL mutation (`GRAPHQL` route): recorded with its variables."""
+        self.calls.append(("GRAPHQL", query, variables))
+        self.permits.append(ready_shapes.PERMIT.get())
+        return self._found(("GRAPHQL", "")) or {}
 
     async def items(self, path: str, *, key: str | None = None, max_pages: int = 100, query: Any = None) -> list[Any]:
         """A list; with `query` its route is `path?k=v&...` (the workflow runs of one commit)."""
@@ -259,11 +270,21 @@ def _guard_read(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(migration_numbers, "read_series", declared)
 
 
+NAMES = (frozenset({"staging", "main"}), frozenset({"develop", "staging", "main"}))
+"""The release branches the hub sends (`limits.release_bases`, `limits.release_heads`)."""
+
+
 def facts_read(
-    client: Any, order: automerge.Order = ORDER, settings: WorkgroupSettings = SETTINGS, gate: Any = None
+    client: Any,
+    order: automerge.Order = ORDER,
+    settings: WorkgroupSettings = SETTINGS,
+    gate: Any = None,
+    names: Any = NAMES,
 ) -> Any:
     async def body() -> automerge.Read:
-        return await automerge.read_facts(client, pool=None, settings=settings, target=TARGET, order=order, gate=gate)
+        return await automerge.read_facts(
+            client, pool=None, settings=settings, target=TARGET, order=order, gate=gate, names=names
+        )
 
     return asyncio.run(body())
 
@@ -309,7 +330,7 @@ def order_json(**changes: Any) -> dict[str, Any]:
 
 def test_an_order_in_its_form_is_read_with_its_attempt() -> None:
     assert automerge.order_of(order_json()) == ORDER
-    attempt = {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2)}
+    attempt = {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2), "merge_method": "merge"}
     found = automerge.order_of(order_json(checks=["e2e"], attempt=attempt))
     assert found is not None
     assert found.checks == ("e2e",)
@@ -337,10 +358,13 @@ def test_an_order_in_its_form_is_read_with_its_attempt() -> None:
         {"attempt": {"id": ATTEMPT_ID}},
         {"attempt": "x"},
         # an attempt without a merge account, or together with a pending attempt
-        {"identity_id": None, "attempt": {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2)}},
+        {
+            "identity_id": None,
+            "attempt": {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2), "merge_method": "merge"},
+        },
         {
             "pending_attempt": {"id": ATTEMPT_ID},
-            "attempt": {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2)},
+            "attempt": {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2), "merge_method": "merge"},
         },
         {"pending_attempt": None},
         {"pending_attempt": {}},
@@ -374,12 +398,12 @@ def test_no_mapping_is_no_order() -> None:
     [
         None,
         "x",
-        {"id": "x", "head_key": key_of(1), "facts_key": key_of(2)},
-        {"id": ATTEMPT_ID, "head_key": "short", "facts_key": key_of(2)},
-        {"id": ATTEMPT_ID, "head_key": 5, "facts_key": key_of(2)},
+        {"id": "x", "head_key": key_of(1), "facts_key": key_of(2), "merge_method": "merge"},
+        {"id": ATTEMPT_ID, "head_key": "short", "facts_key": key_of(2), "merge_method": "merge"},
+        {"id": ATTEMPT_ID, "head_key": 5, "facts_key": key_of(2), "merge_method": "merge"},
         {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": 5},
         {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": "short"},
-        {"id": 7, "head_key": key_of(1), "facts_key": key_of(2)},
+        {"id": 7, "head_key": key_of(1), "facts_key": key_of(2), "merge_method": "merge"},
     ],
 )
 def test_an_attempt_out_of_form_is_none(value: Any) -> None:
@@ -512,6 +536,26 @@ def test_the_base_facts(base_part: dict[str, Any], expected: dict[str, Any]) -> 
     the trusted file lists."""
     facts = facts_read(FakeClient(routes(pull=pull_data(base=base_part)))).facts
     assert {key: facts[key] for key in expected} == expected
+
+
+@pytest.mark.parametrize(
+    ("head_part", "names", "expected"),
+    [
+        ({"sha": HEAD, "ref": "feature-x", "repo": {"full_name": REPO}}, NAMES, False),
+        ({"sha": HEAD, "ref": "staging", "repo": {"full_name": REPO}}, NAMES, True),
+        ({"sha": HEAD, "ref": "Main", "repo": {"full_name": REPO.upper()}}, NAMES, True),  # any case
+        ({"sha": HEAD, "ref": "main", "repo": {"full_name": "someone/app"}}, NAMES, False),  # a fork's main
+        ({"sha": HEAD, "ref": "main", "repo": {"name": "app"}}, NAMES, True),  # its repository does not read
+        ({"sha": HEAD, "ref": "feature-x", "repo": {"full_name": REPO}}, None, True),  # the hub names no branches
+    ],
+)
+def test_the_head_release_fact(head_part: dict[str, Any], names: Any, expected: bool) -> None:
+    """ADR-695 addendum of 2026-12-14: `head_release` is true for a head of the same repository named in the hub's
+    `limits.release_heads` (any case), and whenever it cannot be told; the hub then never orders the merge. Only an
+    order of the owner's rule (`finished`) gets it: an older hub's contract forbids the unknown fact."""
+    facts = facts_read(FakeClient(routes(pull=pull_data(head=head_part))), FINISHED, names=names).facts
+    assert facts["head_release"] is expected
+    assert "head_release" not in facts_read(FakeClient(routes(pull=pull_data(head=head_part))), names=names).facts
 
 
 def test_without_a_trusted_file_only_develop_is_listed() -> None:
@@ -690,7 +734,7 @@ def test_a_verdict_github_does_not_answer_is_a_failure(guard_removed: None) -> N
 def test_the_shipped_policy_reads_the_verdict_for_this_repository_only() -> None:
     shipped = approval_policy.load()
     assert shipped.a38_for("DFXswiss/agent") == (True, True)
-    assert shipped.a38_for(REPO)[1] is False  # another adopter keeps the guard's status (`guard_state` above)
+    assert shipped.a38_for(REPO)[1] is False  # another adopter keeps the guard's status (`guard_of` above)
     assert shipped.check_app_id == APPROVAL_APP
 
 
@@ -705,18 +749,26 @@ def test_the_shipped_policy_reads_the_verdict_for_this_repository_only() -> None
         ([run("lint", None, "queued")], [run("test")], "pending"),
         ([run("lint")], [run("test", "failure")], "failure"),
         ([run("lint")], [run("test", None, "in_progress")], "pending"),
-        ([run("lint", "skipped")], [], "success"),
+        # stricter than Ready's reading, which takes skipped and neutral as green: every check must have run and passed
+        ([run("lint", "skipped")], [], "failure"),
+        ([run("lint", "neutral")], [run("test")], "failure"),
+        ([run("lint")], [run("test", "skipped")], "failure"),
+        ([run("lint", "stale")], [run("test")], "failure"),
+        # the placeholder of a matrix job that never expanded is the one skip the guard documents
+        ([run("lint"), run("Test (${{ matrix.l }})", "skipped")], [], "success"),
     ],
 )
 def test_the_checks_of_the_head_and_of_the_merge_commit(
     runs: list[dict[str, Any]], merge_runs: list[dict[str, Any]], expected: str
 ) -> None:
-    """Red, cancelled and running checks on either commit keep the merge away (Ready's reading)."""
+    """Red, cancelled, skipped, neutral and running checks on either commit keep the merge away."""
     assert facts_read(FakeClient(routes(runs=runs, merge_runs=merge_runs))).facts["checks"] == expected
 
 
 def test_no_check_at_all_is_none_and_a_red_status_fails() -> None:
     assert facts_read(FakeClient(routes(runs=[], statuses=[], merge_runs=[]))).facts["checks"] == "none"
+    only_placeholders = routes(runs=[run("Analyze (${{ matrix.l }})", "skipped")], statuses=[], merge_runs=[])
+    assert facts_read(FakeClient(only_placeholders)).facts["checks"] == "none"  # nothing ran
     red = facts_read(FakeClient(routes(statuses=[status(A38), status("ci", "error")]))).facts
     assert red["checks"] == "failure"
 
@@ -774,6 +826,108 @@ def wf(
     if links is not None:
         found["pull_requests"] = links
     return found
+
+
+AGENT_TARGETS = ("platform-pr-check", "platform-runner", "platform-static", "platform-web", "platform-web-e2e", "test")
+"""The six targets of DFXswiss/agent's `ci-cancel.yml` (ADR-957): each head carries one skipped canceller run each."""
+AGENT_VERDICTS = frozenset({"A38 / report (develop)", "agent/migrations"})
+
+
+def agent_head(*, suites: bool = True) -> list[dict[str, Any]]:
+    """The check runs of a DFXswiss/agent head as GitHub lists them on 92738b7: `static` and `check` passed (suites 1
+    and 2), and the six cancellers `cancel older runs (<target>) / nothing to run` skipped by design, the jobs of one
+    run of `ci-cancel.yml` and so of one check suite (11), which the trusted lifecycle ignores; `suites` false: GitHub
+    names no suite."""
+    found = [{**run("static"), "suite": 1}, {**run("check"), "suite": 2}]
+    for target in AGENT_TARGETS:
+        found.append({**run(f"cancel older runs ({target}) / nothing to run", "skipped"), "suite": 11})
+    return found if suites else [{**entry, "suite": None} for entry in found]
+
+
+AGENT_IGNORED = frozenset({11})
+
+
+@pytest.mark.parametrize(("ignored", "suites"), [(AGENT_IGNORED, True), (AGENT_IGNORED, False), (frozenset(), False)])
+def test_the_cancellers_of_a_dfxswiss_agent_head_are_no_result(ignored: frozenset[int], suites: bool) -> None:
+    """Review 2 of #1228 at 92738b7: every DFXswiss/agent head carries six skipped `nothing to run` cancellers (ADR-957
+    point 4, `ci-cancel-nothing.yml`); `ran_state` leaves them out - by their suite of an ignored workflow, or by the
+    canceller's job name where GitHub names no suite -, so `static` and `check` decide: `success`, not `failure`."""
+    assert automerge.ran_state(agent_head(suites=suites), [], AGENT_VERDICTS, ignored) == "success"
+    only = [entry for entry in agent_head(suites=suites) if entry["conclusion"] == "skipped"]
+    assert automerge.ran_state(only, [], AGENT_VERDICTS, ignored) == "none"  # only documented skips: nothing ran
+    red = [*agent_head(suites=suites), {**run("check", "cancelled"), "suite": 3}]
+    assert automerge.ran_state(red, [], AGENT_VERDICTS, ignored) == "failure"
+
+
+def test_a_canceller_name_in_a_suite_the_lifecycle_does_not_ignore_is_a_result() -> None:
+    """Review 1 of #1228 at 500ab08: the name rule holds only for a run without a check suite; a skipped run named
+    `nothing to run` in a suite outside the trusted lifecycle's `ignored_workflows` is a result like any other."""
+    assert automerge.ran_state(agent_head(), [], AGENT_VERDICTS, frozenset()) == "failure"
+
+
+def ignoring(runs: Any) -> FakeClient:
+    """A pull request whose trusted lifecycle requires no workflow and ignores `ci-cancel.yml`; the workflow runs of the
+    head answer `runs` (a list, or an exception GitHub raises)."""
+    lifecycle = {"enabled": True, "auto_ready": False, "required_workflows": [], "ignored_workflows": [CANCEL_YML]}
+    client = FakeClient(routes(config={**CONFIG, "lifecycle": lifecycle}, runs=AGENT_RUNS, merge_runs=[]))
+    client.routes[("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}")] = runs
+    client.routes[("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={MERGE}")] = []
+    return client
+
+
+CANCEL_YML = ".github/workflows/ci-cancel.yml"
+AGENT_RUNS = [
+    {**run("check"), "check_suite": {"id": 2}},
+    {**run("cancel older runs (x)", "skipped"), "check_suite": {"id": 11}},
+]
+"""A passed check and a skipped run of `ci-cancel.yml` (suite 11) as GitHub lists the check runs of the head."""
+
+
+def test_workflow_runs_that_do_not_read_keep_the_checks_a_failure() -> None:
+    """Review 1 of #1228 at 500ab08: while the trusted lifecycle names `ignored_workflows`, the workflow runs decide
+    which check runs are no result; when they do not read (`ignored_suites` None), `checks` is `failure` (fail closed),
+    and with them the skipped run of the ignored workflow is left out."""
+    cancel = {**wf(CANCEL_YML, "skipped", ident=2), "check_suite_id": 11}
+    assert facts_read(ignoring([cancel])).facts["checks"] == "success"
+    assert facts_read(ignoring(GitHubError("server_error", status=502))).facts["checks"] == "failure"
+
+
+def test_a_skipped_run_of_an_ignored_workflow_is_left_out_by_its_suite_alone() -> None:
+    """DFXswiss/app's `cancel older run` (`light-cancel-pr-ci.yml`, ignored by its trusted lifecycle): no canceller
+    name, its suite decides; the same run outside an ignored suite stays `failure` (fail closed)."""
+    cancel = {**run("cancel older run", "skipped"), "suite": 22}
+    light = [{**run("Lint and Markdown format"), "suite": 21}, {**run("Build and test"), "suite": 21}]
+    assert automerge.ran_state([*light, cancel], [], AGENT_VERDICTS, frozenset({22})) == "success"
+    assert automerge.ran_state([cancel], [], AGENT_VERDICTS, frozenset({22})) == "none"
+    assert automerge.ran_state([*light, cancel], [], AGENT_VERDICTS, frozenset()) == "failure"
+    cancelled = [light[0], {**run("Build and test", "cancelled"), "suite": 21}, cancel]
+    assert automerge.ran_state(cancelled, [], AGENT_VERDICTS, frozenset({22})) == "failure"
+
+
+def test_the_ignored_suites_are_read_from_the_trusted_lifecycle() -> None:
+    """`ignored_suites`: the check suites of the workflow runs of the head and the merge commit whose path the trusted
+    file's `lifecycle.ignored_workflows` names; nothing is read without them; runs that do not read are None."""
+    config = {"lifecycle": {"required_workflows": [CI], "ignored_workflows": [".github/workflows/ci-cancel.yml"]}}
+    head_runs = [
+        {**wf(".github/workflows/ci-cancel.yml", "skipped", ident=2), "check_suite_id": 11},
+        {**wf(CI, ident=3), "check_suite_id": 1},
+        {**wf(".github/workflows/ci-cancel.yml", "skipped", ident=4)},  # no suite named
+    ]
+    client = FakeClient(
+        {
+            ("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}"): head_runs,
+            ("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={MERGE}"): [
+                {**wf(".github/workflows/ci-cancel.yml", "skipped", ident=5), "check_suite_id": 12}
+            ],
+        }
+    )
+    found = asyncio.run(automerge.ignored_suites(cast(Any, client), REPO, 5, config, (HEAD, MERGE)))
+    assert found == frozenset({11, 12})
+    empty = FakeClient()
+    assert asyncio.run(automerge.ignored_suites(cast(Any, empty), REPO, 5, {"lifecycle": {}}, (HEAD,))) == frozenset()
+    assert asyncio.run(automerge.ignored_suites(cast(Any, empty), REPO, 5, {}, (HEAD,))) == frozenset()
+    assert empty.calls == []  # nothing to leave out: nothing read
+    assert asyncio.run(automerge.ignored_suites(cast(Any, empty), REPO, 5, config, (HEAD,))) is None
 
 
 def requiring(
@@ -931,9 +1085,11 @@ def test_a_required_workflow_without_named_checks_needs_only_its_run() -> None:
 def test_without_a_required_workflow_no_workflow_run_is_read() -> None:
     lifecycle = {**LIFECYCLE, "required_workflows": [], "conditional_workflows": [], "required_checks": {}}
     for config in (CONFIG, {**CONFIG, "lifecycle": lifecycle}):
-        client = requiring([run("lint", "skipped")], config=config)
-        assert facts_read(client).facts["checks"] == "success"  # Ready's reading: an optional skipped check is green
+        client = requiring([run("lint")], config=config)
+        assert facts_read(client).facts["checks"] == "success"
         assert not any("/actions/runs" in path for path in client.paths("ITEMS"))
+        skipped = requiring([run("lint", "skipped")], config=config)
+        assert facts_read(skipped).facts["checks"] == "failure"  # an optional skipped check is no pass either
     disabled = requiring([run("lint")], config={**CONFIG, "lifecycle": {**LIFECYCLE, "enabled": False}})
     assert facts_read(disabled).facts["checks"] == "pending"  # what the file requires holds also while it is off
 
@@ -1204,12 +1360,18 @@ GATE = (
     "src/agent_hub/db/migrations/20261211124936_auto_merge.sql",
     "src/agent_hub/db/migrations/20261212055535_auto_merge_restarted.sql",
     "src/agent_hub/db/migrations/20261214104512_auto_merge_classed.sql",
+    "src/agent_hub/db/migrations/20261214182732_auto_merge_finished.sql",
+    "src/agent_hub/operations/releases.py",
+    "src/agent_hub/operations/register.py",
     "src/agent_runner/github/automerge.py",
     "src/agent_runner/github/watch.py",
     "src/agent_runner/github/approval_policy.py",
     "src/agent_runner/github/approval-policy.json",
     "src/agent_runner/github/approval_gate.py",
     "src/agent_runner/github/merge.py",
+    "src/agent_runner/github/merge_release.py",
+    "src/agent_runner/github/review_rule.py",
+    "src/agent_runner/github/checks_rule.py",
     "src/agent_runner/crypto/prnotice.py",
     "src/agent_runner/reviews/criteria.py",
     "src/agent_runner/store/migrations/20261211125621_auto_merge_attempt.sql",
@@ -1217,6 +1379,7 @@ GATE = (
     "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
     "docs/pull-request-lifecycle.md",
     "contracts/changes/ADR-695.md",
+    "contracts/changes/MERGE-RELEASE-BASE.md",
     "contracts/modes/auto_merge.json",
     "contracts/api/workgroup-auto-merge.request.json",
     "contracts/api/workgroup-auto-merge.response.json",
@@ -1609,14 +1772,47 @@ def second_run(defects: Any) -> dict[str, Any]:
     return {"body": f"<!-- A38-REVIEW:v1\n{block}\n-->"}
 
 
+REVIEW_BLOCKS: dict[str, dict[str, Any]] = {
+    "zero": {"defects": 0, "head": HEAD},
+    "zero-upper": {"defects": 0, "head": HEAD.upper()},
+    "two": {"defects": 2, "head": HEAD},
+    "zero-older": {"defects": 0, "head": OTHER},
+    "two-older": {"defects": 2, "head": OTHER},
+    "zero-no-head": {"defects": 0},
+    "false": {"defects": False, "head": HEAD},
+    "float": {"defects": 0.0, "head": HEAD},
+    "text": {"defects": "0", "head": HEAD},
+}
+"""The machine blocks of review comments as `parse_review_block` reads them (`broken`: one that does not parse)."""
+
+
+def parsed_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    def parse(body: str) -> dict[str, Any]:
+        if body == "broken":
+            raise a38_review.ReviewError("no block")
+        return REVIEW_BLOCKS[body]
+
+    monkeypatch.setattr(a38_review, "parse_review_block", parse)
+
+
 @pytest.mark.parametrize(
     ("status_word", "comment", "expected"),
     [
         ("blocking", None, "defects"),
         ("clear", "zero", "clean"),
+        ("clear", "zero-upper", "clean"),
         ("clear", "two", "defects"),
         ("clear", "broken", "missing"),
         ("clear", None, "missing"),
+        # a second run the guard lets cover the head although it names an older one is no Review 2 of this head
+        ("clear", "zero-older", "missing"),
+        # a run with defects stays `defects`, whichever head it names: it never lets a head merge
+        ("clear", "two-older", "defects"),
+        ("clear", "zero-no-head", "missing"),
+        # defects that are no integer are no result: `false == 0` and `0.0 == 0` in Python
+        ("clear", "false", "missing"),
+        ("clear", "float", "missing"),
+        ("clear", "text", "defects"),  # the review rule reads a defects count that is not 0 as defects
         ("absent", None, "missing"),
         ("review is stale: aaaaaaa -> bbbbbbb", None, "missing"),
         ("review ancestry unavailable", None, "missing"),
@@ -1625,18 +1821,23 @@ def second_run(defects: Any) -> dict[str, Any]:
 def test_review_2_is_the_guards_newest_second_run(
     monkeypatch: pytest.MonkeyPatch, status_word: str, comment: Any, expected: str
 ) -> None:
-    """Stricter than the guard: a second run with any defect is `defects`, also when they do not block the merge."""
-    parsed = {"zero": {"defects": 0}, "two": {"defects": 2}}
-
-    def parse(body: str) -> dict[str, Any]:
-        if body == "broken":
-            raise a38_review.ReviewError("no block")
-        return parsed[body]
-
-    monkeypatch.setattr(a38_review, "parse_review_block", parse)
+    """Stricter than the guard: a second run with any defect is `defects`, also when they do not block the merge, and
+    only a second run that names exactly the head is clean."""
+    parsed_blocks(monkeypatch)
     monkeypatch.setattr(a38_review, "is_stale_review_reason", lambda reason: str(reason).startswith("review is stale"))
     found = None if comment is None else {"body": comment}
-    assert automerge.review2_of(status_word, found) == expected
+    assert automerge.review2_of(status_word, found, HEAD) == expected
+
+
+def test_no_opener_waives_review_2_and_another_model_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`one_review_authors` waives no Review 2 for a merge (ADR-1153): no second run is `missing` for every opener, and
+    a clean second run whose lanes do not name the model the base names is `missing` as well."""
+    parsed_blocks(monkeypatch)
+    monkeypatch.setattr(a38_review, "is_stale_review_reason", lambda reason: str(reason).startswith("review is stale"))
+    assert automerge.review2_of("absent", None, HEAD) == "missing"
+    assert automerge.review2_of("review is stale: aaaaaaa -> bbbbbbb", None, HEAD) == "missing"
+    assert automerge.review2_of("clear", {"body": "zero"}, HEAD) == "clean"
+    assert automerge.review2_of("clear", {"body": "zero"}, HEAD, "another-model") == "missing"
 
 
 class StubApi:
@@ -1702,7 +1903,9 @@ def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
     monkeypatch.setattr(a38_review, "select_review_comment", answer("select", (first, [])))
     monkeypatch.setattr(a38_review, "_second_run_selection", answer("second", ("clear", second)))
     monkeypatch.setattr(a38_review, "_declared_sha", lambda body: HEAD)
-    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "lanes": FABLE_LANES})
+    monkeypatch.setattr(
+        a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "head": HEAD, "lanes": FABLE_LANES}
+    )
     monkeypatch.setattr(a38_guard, "load_draft_hold", answer("hold", ("ok", HOLD)))
     return seen
 
@@ -1711,7 +1914,7 @@ def test_the_guards_readers_give_the_hold_and_review_2(monkeypatch: pytest.Monke
     seen = guard_world(monkeypatch)
     api: Any = StubApi()
     # the first run released the hold; the merge account and the people of the head (author, Review 1 and 2 posters)
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("none", "clean", 11, PEOPLE, "merger")
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("none", "clean", 11, PEOPLE, "merger", "clean")
     covering = next(kwargs for name, kwargs in seen if name == "covering")
     assert covering == {"base_sha": OTHER, "author_id": 3, "guard_user_id": 11}
     second = next(kwargs for name, kwargs in seen if name == "second")
@@ -1726,12 +1929,16 @@ def test_a_review_2_of_another_model_than_the_policy_names_is_missing(monkeypatc
     model does not count - `missing`, also for a one-review opener. A base it names none for takes any."""
     guard_world(monkeypatch)
     other = [{**lane, "model_number": "claude-opus-5-5"} for lane in FABLE_LANES]
-    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "lanes": other})
+    monkeypatch.setattr(
+        a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "head": HEAD, "lanes": other}
+    )
     api: Any = StubApi()
     assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "missing"
     assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "missing"
     guard_world(monkeypatch, fetch_pull=replace(SNAP, base_ref="feature-base"))
-    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "lanes": other})
+    monkeypatch.setattr(
+        a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "head": HEAD, "lanes": other}
+    )
     assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "clean"
 
 
@@ -1747,17 +1954,18 @@ def test_a_one_review_opener_has_no_review_2_waived(monkeypatch: pytest.MonkeyPa
 @pytest.mark.parametrize(
     ("answers", "expected"),
     [
-        ({"fetch_pull": GuardError("gone")}, ("unavailable", "missing", None, None)),
-        ({"rules_bound": None}, ("held", "missing", 11, None)),
-        ({"committed_at": None}, ("held", "missing", 11, None)),
-        ({"fetch_pull": replace(SNAP, head_sha=OTHER)}, ("held", "missing", 11, None)),
-        ({"collect_comments": GuardError("gone")}, ("held", "missing", 11, None)),
-        ({"select": (None, ["review completion comment missing"])}, ("held", "clean", 11, PEOPLE)),
-        ({"second": ("absent", None)}, ("none", "missing", 11, frozenset({3}))),
-        ({"second": ("clear", {"body": "zero"})}, ("none", "clean", 11, None)),  # a counted poster unknown
-        ({"hold": GuardError("timeline")}, ("unavailable", "clean", 11, PEOPLE)),
-        ({"hold": ("unavailable", None)}, ("unavailable", "clean", 11, PEOPLE)),
-        ({"hold": ("ok", None)}, ("none", "clean", 11, PEOPLE)),
+        # the last word is `review1`: the guard's first run on the head, `missing` when the review read failed
+        ({"fetch_pull": GuardError("gone")}, ("unavailable", "missing", None, None, "missing")),
+        ({"rules_bound": None}, ("held", "missing", 11, None, "missing")),
+        ({"committed_at": None}, ("held", "missing", 11, None, "missing")),
+        ({"fetch_pull": replace(SNAP, head_sha=OTHER)}, ("held", "missing", 11, None, "missing")),
+        ({"collect_comments": GuardError("gone")}, ("held", "missing", 11, None, "missing")),
+        ({"select": (None, ["review completion comment missing"])}, ("held", "clean", 11, PEOPLE, "missing")),
+        ({"second": ("absent", None)}, ("none", "missing", 11, frozenset({3}), "clean")),
+        ({"second": ("clear", {"body": "zero"})}, ("none", "clean", 11, None, "clean")),  # a counted poster unknown
+        ({"hold": GuardError("timeline")}, ("unavailable", "clean", 11, PEOPLE, "clean")),
+        ({"hold": ("unavailable", None)}, ("unavailable", "clean", 11, PEOPLE, "clean")),
+        ({"hold": ("ok", None)}, ("none", "clean", 11, PEOPLE, "clean")),
     ],
 )
 def test_the_guards_readers_fail_closed(
@@ -1765,8 +1973,10 @@ def test_the_guards_readers_fail_closed(
 ) -> None:
     guard_world(monkeypatch, **answers)
     api: Any = StubApi()
+    *guarded, review1 = expected
     login = None if expected[2] is None else "merger"  # the merge account's own login with its user
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == replace(automerge.Guarded(*expected), merger_login=login)
+    found = replace(automerge.Guarded(*guarded), merger_login=login, review1=review1)
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == found
 
 
 def test_a_failure_after_the_selection_leaves_the_people_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1778,7 +1988,7 @@ def test_a_failure_after_the_selection_leaves_the_people_unknown(monkeypatch: py
 
     monkeypatch.setattr(a38_review, "_record_review_comment", broken)
     api: Any = StubApi()
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("held", "missing", 11, None, "merger")
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("held", "missing", 11, None, "merger", "missing")
 
 
 def test_the_guards_readers_fail_closed_without_their_own_user(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1932,6 +2142,7 @@ class Merger:
         self.migration: str | None = None
         self.migrations: list[tuple[str, frozenset[str]]] = []
         self.leaving: BaseException | None = None
+        self.checked: list[tuple[str, int, str]] = []  # the Ready rule's calls of `ready` (`readier`, ADR-1298)
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         @asynccontextmanager
@@ -1983,6 +2194,174 @@ def test_an_attempt_on_the_same_head_and_facts_merges_exactly_that_head_once(
         assert await carried(env, read_as()) is None  # the same ID again: never carried out twice
         assert len(merger.puts()) == 1
         assert any("outcome=merged" in line for line in env.lines)
+
+    with_env(store_dsn, body)
+
+
+class LostAnswer(FakeClient):
+    """GitHub merges on the merge call but its answer is lost (`502`); the pull request then reads merged when
+    `merged` is true."""
+
+    def __init__(self, routes: dict[tuple[str, str], Any], merged: bool, head: str = HEAD) -> None:
+        super().__init__(routes)
+        self.merged = merged
+        self.head = head
+        self.unreadable = False
+        """After the merge call, GitHub answers no read of the pull request (`502`) while this is true."""
+        self.called = False
+
+    async def request(self, method: str, path: str, *, body: Any = None, params: Any = None, **_: Any) -> Answer:
+        if method == "PUT":
+            self.calls.append((method, path, body))
+            self.called = True
+            head = {"sha": self.head, "ref": "feature-x", "repo": {"full_name": REPO}}
+            self.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(state="closed", merged=self.merged, head=head)
+            raise GitHubError("server_error", status=502)
+        if self.called and self.unreadable and method == "GET" and path == f"/repos/{REPO}/pulls/5":
+            raise GitHubError("server_error", status=502)
+        return await super().request(method, path, body=body, params=params)
+
+
+@pytest.mark.parametrize(
+    ("merged", "head", "expected"),
+    [
+        (True, HEAD, "merged"),
+        # not merged on the first read, or merged at another head than the ordered one: nothing is decided yet, the row
+        # keeps no outcome and a later round settles it (`outdated` when GitHub still reports no merge of the head)
+        (False, HEAD, "outdated"),
+        (True, OTHER, "outdated"),
+    ],
+)
+def test_a_merge_whose_answer_was_lost_is_reported_merged(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, merged: bool, head: str, expected: str
+) -> None:
+    """Owner decision of 2026-12-15: every merge writes its `pr.auto_merge` row `merged`. A merge call whose answer is
+    lost or out of form is `merged` once GitHub reports the pull request merged at exactly the ordered head, so the hub
+    audits it (develop reported it `refused`, and the merge had no row `merged`). It is never `refused` on the first
+    read (Review 2 of #1228 at abe01b1): GitHub may complete the merge moments later, so a first read without the merge
+    keeps the row without an outcome, and `outcome_of` settles it on the hub's next order - `outdated` while GitHub
+    still reports no merge of the ordered head."""
+    merger = Merger()
+    merger.client = LostAnswer(merger.client.routes, merged, head)
+    merger.install(monkeypatch)
+    order = replace(ORDER, attempt=ATTEMPT)
+
+    async def body(env: Any) -> None:
+        settled = expected == "merged"
+        assert await carried(env, read_as()) == (automerge.MERGED if settled else automerge.UNSETTLED)
+        assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
+        first = ("merged", None) if settled else (None, None)
+        # an unsettled row is not done, like a row the daemon stopped in
+        assert await rows(env) == [(ATTEMPT_ID, TASK, *first, settled, False)]
+        # the round of the call reports nothing of an unsettled attempt; the next one settles it from the pull request
+        assert await automerge.outcome_of(env, TARGET, order, unsettled=None if settled else ATTEMPT_ID) == (
+            {"id": ATTEMPT_ID, "outcome": "merged", "code": None} if settled else None
+        )
+        # not merged: `outdated` with `upstream_error`, which the hub counts against the head like a refusal
+        code = None if settled else "upstream_error"
+        if not settled:
+            assert await automerge.outcome_of(env, TARGET, order) == {
+                "id": ATTEMPT_ID,
+                "outcome": expected,
+                "code": code,
+            }
+        assert [row[2:4] for row in await rows(env)] == [(expected, code)]
+        assert len(merger.puts()) == 1
+
+    with_env(store_dsn, body)
+
+
+def test_a_lost_merge_answer_not_merged_on_the_first_read_is_merged_on_the_next(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1228 at abe01b1: the merge call's answer is lost (`502`) and the read right after it still finds the
+    pull request open; GitHub completes the merge moments later. The first read decides nothing (develop finished the
+    row `refused` `upstream_error`: no `merged` row, and the task was told GitHub refused); the next round, on the hub's
+    next order, reads the merge at the ordered head and reports `merged`, so the hub writes its `merged` row."""
+    merger = Merger()
+    lost = LostAnswer(merger.client.routes, merged=False)
+    merger.client = lost
+    merger.install(monkeypatch)
+    order = replace(ORDER, attempt=ATTEMPT)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == automerge.UNSETTLED
+        assert [row[2:4] for row in await rows(env)] == [(None, None)]
+        assert await automerge.outcome_of(env, TARGET, order, unsettled=ATTEMPT_ID) is None
+        head = {"sha": HEAD, "ref": "feature-x", "repo": {"full_name": REPO}}
+        lost.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(state="closed", merged=True, head=head)
+        assert await automerge.outcome_of(env, TARGET, order) == {"id": ATTEMPT_ID, "outcome": "merged", "code": None}
+        assert [row[2:4] for row in await rows(env)] == [("merged", None)]
+        assert await carried(env, read_as()) is None  # never carried out twice
+        assert len(merger.puts()) == 1
+
+    with_env(store_dsn, body)
+
+
+@pytest.mark.parametrize(("carried_out", "unsettled"), [(automerge.UNSETTLED, ATTEMPT_ID), ("refused", None)])
+def test_the_round_of_a_lost_answer_reports_no_outcome_of_it(
+    monkeypatch: pytest.MonkeyPatch, carried_out: str, unsettled: str | None
+) -> None:
+    """`item`: the round whose merge call lost its answer asks `outcome_of` to leave that attempt unsettled, so only the
+    round after it, on the hub's next order, reads the pull request again and settles it (Review 2 of #1228 at
+    abe01b1); any other outcome is reported in the same round."""
+    asked: list[str | None] = []
+
+    async def carry_out(*_: Any, **__: Any) -> str:
+        return carried_out
+
+    async def outcome_of(env: Any, target: Any, order: Any, *, unsettled: str | None = None) -> None:
+        asked.append(unsettled)
+
+    async def facts_of(*_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(automerge, "carry_out", carry_out)
+    monkeypatch.setattr(automerge, "outcome_of", outcome_of)
+    monkeypatch.setattr(automerge, "facts_of", facts_of)
+    attempt = {"id": ATTEMPT_ID, "head_key": ATTEMPT.head_key, "facts_key": ATTEMPT.facts_key, "merge_method": "merge"}
+    raw = {
+        "identity_id": IDENTITY,
+        "protected_paths": [".github/workflows/**"],
+        "release_bases": ["main", "staging"],
+        "checks": [],
+        "attempt": attempt,
+    }
+    order = automerge.order_of(raw)
+    assert order is not None
+    assert order.attempt is not None
+    assert asyncio.run(automerge.item(SENTINEL, TARGET, raw)) == {"facts": None, "attempt": None}
+    assert asked == [unsettled]
+
+
+@pytest.mark.parametrize(("merged", "expected"), [(True, "merged"), (False, "outdated")])
+def test_a_lost_merge_answer_github_cannot_tell_is_settled_once_it_reads(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, merged: bool, expected: str
+) -> None:
+    """Review 1 of #1228 at c82bd66: the merge call's answer is lost (`502`) and GitHub then cannot be read either. The
+    attempt is not `refused` - GitHub may have merged, and the hub would write no `merged` row and tell the task a
+    refusal - but keeps no outcome, like a row the daemon stopped in; once GitHub reads again `outcome_of` settles it
+    from the pull request: `merged` at the ordered head (the hub writes its `merged` row), else `outdated`."""
+    merger = Merger()
+    lost = LostAnswer(merger.client.routes, merged)
+    lost.unreadable = True
+    merger.client = lost
+    merger.install(monkeypatch)
+    order = replace(ORDER, attempt=ATTEMPT)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == automerge.UNSETTLED
+        assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
+        assert [row[2:4] for row in await rows(env)] == [(None, None)]
+        assert any("outcome=unsettled" in line for line in env.lines)
+        assert await automerge.outcome_of(env, TARGET, order) is None  # GitHub still cannot tell: nothing reported
+        assert [row[2:4] for row in await rows(env)] == [(None, None)]
+        lost.unreadable = False
+        code = None if merged else "upstream_error"  # counted against the head by the hub
+        assert await automerge.outcome_of(env, TARGET, order) == {"id": ATTEMPT_ID, "outcome": expected, "code": code}
+        assert [row[2:4] for row in await rows(env)] == [(expected, code)]
+        assert await carried(env, read_as()) is None  # never carried out twice
+        assert len(merger.puts()) == 1
 
     with_env(store_dsn, body)
 
@@ -2055,11 +2434,9 @@ def test_an_attempt_on_another_head_or_other_facts_is_outdated_without_a_merge_c
     [
         (GitHubError("unprocessable", status=405), "rights_denied"),
         (GitHubError("conflict", status=409), "merge_outdated"),
-        (GitHubError("server_error", status=502), "upstream_error"),
-        (GitHubError("unreachable", retryable=True), "upstream_error"),
-        ({"merged": False}, "upstream_error"),
-        ("not an object", "upstream_error"),
-        (RuntimeError("broken"), "upstream_error"),
+        # Review 2 of #1228 at 92738b7: a clear refusal is refused and counted against the head, never unsettled
+        (GitHubError("forbidden", status=403), "rights_denied"),
+        (GitHubError("unprocessable", status=422), "rights_denied"),
         (ops.NotConnected(), "github_not_connected"),
     ],
 )
@@ -2073,6 +2450,35 @@ def test_a_refused_merge_call_is_refused_with_its_code(
         assert await carried(env, read_as()) == automerge.REFUSED
         assert await rows(env) == [(ATTEMPT_ID, TASK, "refused", code, True, False)]
         assert await automerge.outcome_of(env, TARGET, ORDER) == {"id": ATTEMPT_ID, "outcome": "refused", "code": code}
+
+    with_env(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        GitHubError("server_error", status=502),
+        GitHubError("unreachable", retryable=True),
+        {"merged": False},
+        "not an object",
+        RuntimeError("broken"),
+    ],
+)
+def test_a_merge_call_without_a_clear_answer_is_never_refused(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, answer: Any
+) -> None:
+    """Review 2 of #1228 at abe01b1: a merge call whose answer is lost or out of form (`upstream_error`) refuses
+    nothing, since GitHub may still complete the merge. The row keeps no outcome and is not done; a later round settles
+    it from the pull request, `outdated` while GitHub reports it not merged."""
+    merger = Merger(answer)
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == automerge.UNSETTLED
+        assert await rows(env) == [(ATTEMPT_ID, TASK, None, None, False, False)]
+        unclear = {"id": ATTEMPT_ID, "outcome": "outdated", "code": "upstream_error"}
+        assert await automerge.outcome_of(env, TARGET, ORDER) == unclear
+        assert await rows(env) == [(ATTEMPT_ID, TASK, "outdated", "upstream_error", True, False)]
 
     with_env(store_dsn, body)
 
@@ -2146,7 +2552,11 @@ def test_the_facts_are_read_again_under_githubs_merge_lock_of_the_base(
         # `github.merge`'s own read finds the pull request closed, another head or another base
         ((SETTINGS, [pull_data(), pull_data(state="closed")], None), ("outdated", None)),
         ((SETTINGS, [pull_data(), pull_data(head={"sha": OTHER})], None), ("outdated", None)),
+        ((SETTINGS, [pull_data(), pull_data(base={"ref": "release-x"})], None), ("outdated", None)),
+        # a pull request retargeted onto a release base after the hub decided is never merged either (the hub never
+        # orders one: its fact `base_release`, `head_release`)
         ((SETTINGS, [pull_data(), pull_data(base={"ref": "main"})], None), ("outdated", None)),
+        ((SETTINGS, [pull_data(), pull_data(base={"ref": "staging"})], None), ("outdated", None)),
         # the base cannot be read: nothing is called
         ((SETTINGS, [GitHubError("server_error", status=502)], None), ("outdated", None)),
     ],
@@ -2299,8 +2709,67 @@ def test_an_attempt_the_daemon_stopped_in_is_settled_by_the_pull_request(
         assert await automerge.begin(env, TARGET, ATTEMPT)
         assert await automerge.outcome_of(env, TARGET, None) is None  # no order: unread
         found = await automerge.outcome_of(env, TARGET, ORDER)
-        assert found == {"id": ATTEMPT_ID, "outcome": expected, "code": None}
+        code = None if merged else "upstream_error"  # a merge call without a clear answer, counted by the hub
+        assert found == {"id": ATTEMPT_ID, "outcome": expected, "code": code}
         assert merger.opened == [(ops.READ_CONTENTS, automerge.READS)]
+        assert merger.puts() == []
+
+    with_env(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("head", "expected"),
+    [(HEAD, "merged"), (OTHER, "outdated"), ("not a sha", "outdated")],
+)
+def test_an_attempt_the_order_still_names_is_settled_merged_only_at_its_head(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, head: str, expected: str
+) -> None:
+    """A row the daemon stopped in while the order still names its attempt: only a merge of exactly the ordered head
+    (`Attempt.head_key`) is its outcome; a pull request merged at another head - a person's merge of a newer head - or
+    with a head out of form is `outdated`, so the hub writes no `merged` row for a merge it did not order."""
+    merger = Merger()
+    merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(
+        state="closed", merged=True, head={"sha": head, "ref": "feature-x", "repo": {"full_name": REPO}}
+    )
+    merger.install(monkeypatch)
+    order = replace(ORDER, attempt=ATTEMPT)
+
+    async def body(env: Any) -> None:
+        assert await automerge.begin(env, TARGET, ATTEMPT)
+        code = None if expected == "merged" else "upstream_error"
+        assert await automerge.outcome_of(env, TARGET, order) == {"id": ATTEMPT_ID, "outcome": expected, "code": code}
+        assert merger.puts() == []
+
+    with_env(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("head", "recorded", "expected"), [(HEAD, True, "merged"), (OTHER, True, "outdated"), (HEAD, False, "outdated")]
+)
+def test_an_attempt_named_only_by_its_id_is_merged_only_at_its_recorded_head(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, head: str, recorded: bool, expected: str
+) -> None:
+    """Review 2 of #1228 at 92738b7: the order no longer names the attempt with its head (`ORDER`), so the head its row
+    recorded at `begin` decides - a merge of another head is `outdated`, and a row without a recorded head (written
+    before the column) is never `merged` (fail closed)."""
+    merger = Merger()
+    merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(
+        state="closed", merged=True, head={"sha": head, "ref": "feature-x", "repo": {"full_name": REPO}}
+    )
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        if recorded:
+            assert await automerge.begin(env, TARGET, ATTEMPT)
+        else:
+            async with env.transaction() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag)"
+                    " VALUES (%s, %s, %s, %s, %s)",
+                    (ATTEMPT_ID, TARGET.task_id, TARGET.wg_id, TARGET.epoch, TARGET.tag),
+                )
+        code = None if expected == "merged" else "upstream_error"
+        assert await automerge.outcome_of(env, TARGET, ORDER) == {"id": ATTEMPT_ID, "outcome": expected, "code": code}
         assert merger.puts() == []
 
     with_env(store_dsn, body)
@@ -2333,7 +2802,14 @@ def test_the_report_item_carries_out_the_ordered_attempt_then_reads_the_facts(
         return read_as()
 
     monkeypatch.setattr(automerge, "facts_of", facts_of)
-    raw = order_json(attempt={"id": ATTEMPT_ID, "head_key": ATTEMPT.head_key, "facts_key": ATTEMPT.facts_key})
+    raw = order_json(
+        attempt={
+            "id": ATTEMPT_ID,
+            "head_key": ATTEMPT.head_key,
+            "facts_key": ATTEMPT.facts_key,
+            "merge_method": "merge",
+        }
+    )
 
     async def body(env: Any) -> None:
         found = await automerge.item(env, TARGET, raw)
@@ -2402,7 +2878,7 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> tuple[Merger, list[Any]]:
     return merger, reads
 
 
-FULL = {"id": ATTEMPT_ID, "head_key": ATTEMPT.head_key, "facts_key": ATTEMPT.facts_key}
+FULL = {"id": ATTEMPT_ID, "head_key": ATTEMPT.head_key, "facts_key": ATTEMPT.facts_key, "merge_method": "merge"}
 
 
 @pytest.mark.parametrize("identity", [IDENTITY, None])
@@ -2466,7 +2942,7 @@ def test_an_order_without_a_merge_account_opens_no_client(store_dsn: str, monkey
         with pytest.raises(ops.NotConnected):
             async with automerge.merger_client(env, TARGET, order, ops.READ_CONTENTS):
                 pass  # never entered: the client is refused before its body
-        assert await automerge.merged_now(env, TARGET, order) is None
+        assert await automerge.merged_now(env, TARGET, order, ATTEMPT.head_key) is None
         assert looked_up == []
 
     with_env(store_dsn, body)
@@ -2589,9 +3065,12 @@ def test_the_facts_are_read_with_the_merge_account_and_any_failure_is_none(monke
     merger.install(monkeypatch)
     answers: list[Any] = [read_as(), automerge.Unread("x")]
 
-    async def read_facts(client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any) -> Any:
+    async def read_facts(
+        client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any, names: Any
+    ) -> Any:
         assert (client, pool, settings, target, order) == (merger.client, "pool", SETTINGS, TARGET, ORDER)
         assert gate is None  # no gated repository on this device (`merge.gate_of`)
+        assert names == NAMES  # the release branches of the hub's desired state (`merge_release.release_names`)
         found = answers.pop(0)
         if isinstance(found, BaseException):
             raise found
@@ -2599,7 +3078,10 @@ def test_the_facts_are_read_with_the_merge_account_and_any_failure_is_none(monke
 
     monkeypatch.setattr(automerge, "read_facts", read_facts)
     lines: list[str] = []
-    env: Any = SimpleNamespace(context=SimpleNamespace(pool="pool"), log=lines.append)
+    desired = {
+        "limits": {"api": 5, "release_bases": ["staging", "main"], "release_heads": ["develop", "staging", "main"]}
+    }
+    env: Any = SimpleNamespace(context=SimpleNamespace(pool="pool"), log=lines.append, desired=desired)
 
     async def body() -> None:
         assert await automerge.facts_of(env, TARGET, ORDER) == read_as()
@@ -3001,27 +3483,25 @@ def test_a_class_lifts_no_protected_path() -> None:
         ([], CLASSES_FILE),  # an empty list
     ],
 )
-def test_a_head_in_no_class_reads_nothing_else(files: list[dict[str, Any]], classes: Any) -> None:
+def test_a_head_in_no_class_has_every_fact(files: list[dict[str, Any]], classes: Any) -> None:
+    """Owner decision of 2026-12-14: a link nobody set is a candidate on every head, so a head in no class is read like
+    any other - every fact, and the class `none` for the audit. Red on the old state: such a head was reported with
+    every fact at its failing value and never merged."""
     client = FakeClient(class_routes(files, classes))
     found = facts_read(client, BY_CLASS)
     facts = {name: value for name, value in found.facts.items() if name not in ("head_key", "facts_key")}
-    assert found.facts["head_key"] == prnotice.head_key(KEYS.head, head_sha=HEAD, tag=TAG)
     assert found.facts["facts_key"] == prnotice.facts_key(KEYS.facts, facts=facts, head_sha=HEAD, tag=TAG)
-    assert now_between(facts.pop("head_at"), datetime(2026, 1, 1, tzinfo=UTC))
-    assert facts == {**automerge.UNCLASSED, "named_checks": "none", "change_class": "none"}
-    # neither the trusted guard file nor any check, review or guard reader: only the class
+    assert facts["change_class"] == "none"
+    assert (facts["open"], facts["guard"], facts["review2"], facts["checks"]) == (True, "success", "clean", "success")
     read = client.paths("GET") + client.paths("ITEMS")
-    assert f"/repos/{REPO}/contents/.github/pr-guard.json" not in read
-    assert not any("/check-runs" in path or "/reviews" in path or "/status" in path for path in read)
-    assert client.paths("PUT") == []
-    if classes is None:  # without a file the list of changed paths is not read either
-        assert f"/repos/{REPO}/pulls/5/files" not in read
+    assert f"/repos/{REPO}/contents/.github/pr-guard.json" in read
+    assert client.paths("ITEMS").count(f"/repos/{REPO}/pulls/5/files") == 1
 
 
-def test_named_checks_of_a_head_in_no_class_fail() -> None:
-    order = replace(BY_CLASS, checks=("e2e",))
+def test_named_checks_of_a_head_in_no_class_are_read() -> None:
+    order = replace(BY_CLASS, checks=("lint",))
     found = facts_read(FakeClient(class_routes([file("src/app.ts")])), order).facts
-    assert (found["change_class"], found["named_checks"]) == ("none", "failure")
+    assert (found["change_class"], found["named_checks"]) == ("none", "success")
 
 
 def test_a_merge_without_a_class_in_its_facts_posts_no_comment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3105,3 +3585,615 @@ def test_a_comment_that_fails_leaves_the_merge_as_it_is(store_dsn: str, monkeypa
         assert any("comment_failed" in line for line in env.lines)
 
     with_env(store_dsn, body)
+
+
+# --- the owner's rule of 2026-12-14: the facts of a finished pull request, the method, the start and the notice -------
+
+FINISHED = replace(ORDER, finished=True)
+RULES_ROUTE = ("GET", f"/repos/{REPO}/rules/branches/develop")
+REPO_ROUTE = ("GET", f"/repos/{REPO}")
+SQUASH_ONLY = [{"type": "pull_request", "parameters": {"allowed_merge_methods": ["squash"]}}]
+MERGE_ONLY = [{"type": "pull_request", "parameters": {"allowed_merge_methods": ["merge"]}}]
+EVERY_SETTING = {"allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": True}
+HUB_SERIES = (migration_numbers.Series("hub", "src/agent_hub/db/migrations", True),)
+A_MIGRATION = "src/agent_hub/db/migrations/20261214182732_auto_merge_finished.sql"
+
+
+def finished_client(**changes: Any) -> FakeClient:
+    """`requiring` of a head whose light workflows never ran, with the reads of the owner's rule: DFXswiss/agent's
+    ruleset that allows only a squash."""
+    client = requiring(**changes)
+    client.routes[REPO_ROUTE] = {"default_branch": "main", **EVERY_SETTING}
+    client.routes[RULES_ROUTE] = SQUASH_ONLY
+    return client
+
+
+def test_an_order_of_the_owners_rule_is_read_and_only_true_is_its_form() -> None:
+    assert automerge.order_of(order_json(finished=True)) == FINISHED
+    for value in (False, None, 1, "true"):
+        assert automerge.order_of(order_json(finished=value)) is None, value
+
+
+@pytest.mark.parametrize("method", ["merge", "squash"])
+def test_an_attempt_names_the_method_the_hub_chose(method: str) -> None:
+    raw = {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2), "merge_method": method}
+    assert automerge.attempt_of(raw) == automerge.Attempt(ATTEMPT_ID, key_of(1), key_of(2), method)
+
+
+@pytest.mark.parametrize("method", [..., None, "rebase", "MERGE", 1])
+def test_an_attempt_without_a_method_of_the_hub_is_out_of_form(method: Any) -> None:
+    """ADR-820: the device chooses no method of its own; an attempt without one is never carried out."""
+    raw: dict[str, Any] = {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2)}
+    if method is not ...:
+        raw["merge_method"] = method
+    assert automerge.attempt_of(raw) is None
+    assert automerge.order_of(order_json(attempt=raw)) is None
+
+
+def test_the_facts_of_a_finished_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The case of #1196 in DFXswiss/agent: a clean Review 1 on the head, the gate's check run absent where the guard is
+    removed (`approval`), no migration file in the head, a valid text, a ruleset that allows only a squash and light
+    workflows that never ran. Red on the old state: none of these facts was reported."""
+    monkeypatch.setattr(
+        automerge, "guard_sync", lambda api, repo, number, head, config: replace(GUARDED, review1="clean")
+    )
+
+    async def removed(client: Any, repo: str, head: str, base_ref: str) -> tuple[str, str]:
+        return "missing", "approval"
+
+    async def series(client: Any, repo: str, ref: str) -> Any:
+        return HUB_SERIES
+
+    monkeypatch.setattr(automerge, "guard_of", removed)
+    monkeypatch.setattr(migration_numbers, "read_series", series)
+    client = finished_client(workflows=[])
+    facts = dict(facts_read(client, FINISHED).facts)
+    assert (facts["guard"], facts["guard_source"], facts["review1"]) == ("missing", "approval", "clean")
+    assert (facts["migration_files"], facts["wording"]) == (False, True)
+    assert (facts["merge_methods"], facts["light_missing"], facts["checks"]) == (["squash"], True, "pending")
+    assert (facts["red_checks"], facts["head_release"]) == (False, False)
+    # the key of the facts covers the new ones: another method is other facts
+    head_key, facts_key = facts.pop("head_key"), facts.pop("facts_key")
+    assert facts_key == prnotice.facts_key(KEYS.facts, facts=facts, head_sha=HEAD, tag=TAG)
+    other = {**facts, "merge_methods": ["merge", "squash"]}
+    assert prnotice.facts_key(KEYS.facts, facts=other, head_sha=HEAD, tag=TAG) != facts_key
+    assert head_key == prnotice.head_key(KEYS.head, head_sha=HEAD, tag=TAG)
+    # an order of an older hub (without `finished`) reads and reports none of them
+    plain = finished_client(workflows=[])
+    found = facts_read(plain).facts
+    news = {"head_release", "review1", "guard_source", "migration_files", "wording", "merge_methods", "light_missing"}
+    assert not (news | {"red_checks"}) & set(found)
+    assert RULES_ROUTE[1] not in plain.paths("GET")
+
+
+def test_red_checks_leave_out_the_verdicts_on_a38(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 finding 5 at b3b8a13: the gate's check run `agent/approval` and the guard's status stay red while the
+    light checks are missing, so `red_checks` leaves them out (`own_verdicts`); every other red check counts, and
+    without the shipped policy the gate's run counts too (fail closed)."""
+    guard = {"context": "A38 / report (develop)", "state": "failure"}
+    verdicts = ([run("agent/approval", "failure")], [guard])
+    assert automerge.own_verdicts("develop") == frozenset({"A38 / report (develop)", "agent/approval"})
+    assert automerge.red_checks(verdicts, "develop") is False
+    assert automerge.red_checks(([], []), "develop") is False
+    running = run("lint", None, "in_progress")
+    assert automerge.red_checks(([*verdicts[0], running], verdicts[1]), "develop") is False
+    assert automerge.red_checks(([*verdicts[0], run("lint", "failure")], verdicts[1]), "develop") is True
+    other = {"context": "agent/migrations", "state": "error"}
+    assert automerge.red_checks((verdicts[0], [guard, other]), "develop") is True
+    # the guard's status of another base is no verdict on this pull request
+    assert automerge.red_checks(verdicts, "main") is True
+
+    def invalid() -> Any:
+        raise approval_policy.PolicyInvalid("out of form")
+
+    monkeypatch.setattr(approval_policy, "load", invalid)
+    assert automerge.own_verdicts("develop") == frozenset({"A38 / report (develop)"})
+    assert automerge.red_checks(verdicts, "develop") is True
+
+
+def test_the_finished_facts_report_red_checks_besides_the_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The facts of a head whose light checks never ran in a repository whose guard is removed: the gate's check run
+    `agent/approval` is red on the head, so `checks` is `failure`, but `red_checks` is false - the hub starts the light
+    checks. A list that does not read is a red check."""
+    monkeypatch.setattr(
+        automerge, "guard_sync", lambda api, repo, number, head, config: replace(GUARDED, review1="clean")
+    )
+    client = finished_client(runs=[run("lint"), run("agent/approval", "failure")], workflows=[])
+    facts = facts_read(client, FINISHED).facts
+    assert (facts["checks"], facts["red_checks"], facts["light_missing"]) == ("failure", False, True)
+    # another red check is one
+    client = finished_client(runs=[run("lint", "failure"), run("agent/approval", "failure")], workflows=[])
+    assert facts_read(client, FINISHED).facts["red_checks"] is True
+    # check runs that do not read are a red check
+    unread = finished_client(workflows=[])
+    del unread.routes[("ITEMS", f"/repos/{REPO}/commits/{HEAD}/check-runs")]
+    assert facts_read(unread, FINISHED).facts["red_checks"] is True
+
+
+@pytest.mark.parametrize(
+    ("runs", "expected"),
+    [
+        ([], ("pending", True)),
+        ([wf(conclusion=None, status_word="in_progress")], ("pending", False)),
+        ([wf()], ("success", False)),
+        ([wf(conclusion="failure")], ("failure", False)),
+    ],
+)
+def test_light_checks_that_never_ran_are_missing(runs: list[dict[str, Any]], expected: tuple[str, bool]) -> None:
+    """`light_missing`: a workflow the lifecycle requires has no run at all on the head or the merge commit; a running
+    or finished one is no missing check."""
+    client: Any = FakeClient({("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}"): runs})
+    config = {"lifecycle": {**LIFECYCLE, "conditional_workflows": [], "required_checks": {}}}
+
+    async def body() -> tuple[str, bool]:
+        return await automerge.lifecycle_of(
+            client, REPO, 5, pull_data(), config, shas=(HEAD,), base_ref="develop", lists=([], [])
+        )
+
+    assert asyncio.run(body()) == expected
+
+
+@pytest.mark.parametrize(("config", "expected"), [({}, ("success", False)), (REQUIRING, ("failure", False))])
+def test_light_checks_are_not_missing_without_a_lifecycle_or_when_the_runs_do_not_read(
+    config: dict[str, Any], expected: tuple[str, bool]
+) -> None:
+    client: Any = FakeClient()
+
+    async def body() -> tuple[str, bool]:
+        return await automerge.lifecycle_of(
+            client, REPO, 5, pull_data(), config, shas=(HEAD,), base_ref="develop", lists=([], [])
+        )
+
+    assert asyncio.run(body()) == expected
+
+
+@pytest.mark.parametrize(
+    ("settings", "rules", "expected"),
+    [
+        (EVERY_SETTING, SQUASH_ONLY, ["squash"]),  # DFXswiss/agent: its ruleset allows only a squash
+        (EVERY_SETTING, [], ["merge", "squash", "rebase"]),
+        ({**EVERY_SETTING, "allow_merge_commit": False}, [], ["squash", "rebase"]),
+        ({}, SQUASH_ONLY, ["squash"]),  # settings the account cannot see restrict nothing
+        ({}, [], []),  # nothing names the methods: none (fail closed)
+        ({}, [{"type": "pull_request", "parameters": {}}], []),
+        ({}, [{"type": "deletion", "parameters": None}], []),
+        (EVERY_SETTING, [*SQUASH_ONLY, *MERGE_ONLY], []),  # two rulesets that allow no common method
+        (EVERY_SETTING, [{"type": "pull_request", "parameters": {"allowed_merge_methods": "squash"}}], []),
+        (EVERY_SETTING, ["not a rule"], []),
+        (EVERY_SETTING, {"rules": []}, []),
+        ([], SQUASH_ONLY, []),
+        (GitHubError("server_error", status=500), SQUASH_ONLY, []),
+        (EVERY_SETTING, GitHubError("forbidden", status=403), []),
+    ],
+)
+def test_the_merge_methods_github_allows_on_the_base(settings: Any, rules: Any, expected: list[str]) -> None:
+    client: Any = FakeClient({REPO_ROUTE: settings, RULES_ROUTE: rules})
+    assert asyncio.run(automerge.merge_methods(client, REPO, "develop")) == expected
+
+
+@pytest.mark.parametrize(
+    ("series", "paths", "expected"),
+    [
+        (HUB_SERIES, ["src/app.py"], False),
+        (HUB_SERIES, [A_MIGRATION], True),
+        (HUB_SERIES, ["src/app.py", A_MIGRATION], True),
+        ((), [A_MIGRATION], False),  # the base declares no series
+        (HUB_SERIES, None, True),  # a list that may be cut
+        (migration_numbers.SeriesError("/series"), ["src/app.py"], True),
+        (GitHubError("server_error", status=500), ["src/app.py"], True),
+    ],
+)
+def test_a_head_that_changes_a_migration_file(
+    monkeypatch: pytest.MonkeyPatch, series: Any, paths: list[str] | None, expected: bool
+) -> None:
+    async def read_series(client: Any, repo: str, ref: str) -> Any:
+        if isinstance(series, BaseException):
+            raise series
+        return series
+
+    monkeypatch.setattr(migration_numbers, "read_series", read_series)
+    client: Any = FakeClient()
+    assert asyncio.run(automerge.migration_files(client, REPO, "develop", paths)) is expected
+
+
+@pytest.mark.parametrize(
+    ("first", "expected"),
+    [
+        (None, "missing"),
+        ({"body": "broken"}, "missing"),
+        ({"body": "zero"}, "clean"),
+        ({"body": "two"}, "defects"),
+        ({"body": "zero-older"}, "missing"),
+        ({"body": "zero-no-head"}, "missing"),
+        ({"body": "false"}, "missing"),
+    ],
+)
+def test_review_1_is_the_guards_first_run_judged_by_its_defects(
+    monkeypatch: pytest.MonkeyPatch, first: Any, expected: str
+) -> None:
+    """Only a first run that names exactly the head is judged; its defects must be an integer."""
+    parsed_blocks(monkeypatch)
+    assert automerge.review1_of(first, HEAD) == expected
+
+
+def test_the_guard_reader_reports_review_1(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`guard_sync` reports the first run it chose (`review1`), `missing` when the review's facts fail."""
+    guard_world(monkeypatch)
+    api: Any = StubApi()
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review1 == "clean"
+    guard_world(monkeypatch, collect_comments=RuntimeError("boom"))
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review1 == "missing"
+    guard_world(monkeypatch, hold=RuntimeError("boom"))
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review1 == "clean"  # a hold that does not read keeps the review
+
+
+@pytest.mark.parametrize(
+    ("removed", "answer", "expected"),
+    [
+        (False, {approval_policy.GUARD_CHECK.replace("{base}", "develop"): "success"}, ("success", "status")),
+        (False, {}, ("missing", "status")),
+        (False, GitHubError("server_error", status=500), ("failure", "status")),
+        (True, "missing", ("missing", "approval")),
+        (True, "failure", ("failure", "approval")),
+        (True, GitHubError("server_error", status=500), ("failure", "approval")),
+    ],
+)
+def test_the_guard_and_where_it_comes_from(
+    monkeypatch: pytest.MonkeyPatch, removed: bool, answer: Any, expected: tuple[str, str]
+) -> None:
+    """`guard_of`: the gate's check run where the shipped policy removed the guard (`approval`), else the guard's
+    status (`status`); a read that fails is `failure` of its source."""
+    policy = replace(approval_policy.load(), a38_guard_removed=(REPO,) if removed else ())
+    monkeypatch.setattr(approval_policy, "load", lambda: policy)
+
+    async def found(*_args: Any) -> Any:
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(automerge, "approval_state", found)
+    monkeypatch.setattr(approval_gate, "trusted_states", found)
+    client: Any = FakeClient()
+    assert asyncio.run(automerge.guard_of(client, REPO, HEAD, "develop")) == expected
+
+
+def test_a_policy_that_does_not_load_is_a_failed_guard_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken() -> Any:
+        raise approval_policy.PolicyInvalid("x")
+
+    monkeypatch.setattr(approval_policy, "load", broken)
+    client: Any = FakeClient()
+    assert asyncio.run(automerge.guard_of(client, REPO, HEAD, "develop")) == ("failure", "status")
+
+
+def test_a_squash_the_hub_ordered_is_called_as_a_squash(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The merge call takes the hub's method: DFXswiss/agent's ruleset allows only a squash, and a merge commit was
+    refused with 405 (#1181, #1196)."""
+    merger = Merger()
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as(), replace(ATTEMPT, merge_method="squash")) == automerge.MERGED
+        assert merger.puts() == [{"sha": HEAD, "merge_method": "squash"}]
+
+    with_env(store_dsn, body)
+
+
+# --- the start of the light checks ------------------------------------------------------------------------------------
+
+DISPATCHES = f"/repos/{REPO}/actions/workflows/ci-after-review-1.yml/dispatches"
+HEAD_KEY = prnotice.head_key(KEYS.head, head_sha=HEAD, tag=TAG)
+START = {"head_key": HEAD_KEY, "workflow": "ci-after-review-1.yml"}
+
+
+def dispatcher(monkeypatch: pytest.MonkeyPatch, answer: Any = None) -> Merger:
+    merger = Merger()
+    merger.client.routes[("POST", DISPATCHES)] = answer
+    merger.install(monkeypatch)
+    return merger
+
+
+def test_the_ci_gate_is_started_for_the_ordered_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With the merge account, on the default branch, for the pull request: the gate checks Review 1 of the head and
+    dispatches the light workflows for exactly that head (ADR-902)."""
+    merger = dispatcher(monkeypatch)
+    lines: list[str] = []
+    env: Any = SimpleNamespace(log=lines.append)
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START)) is True
+    assert merger.opened == [(automerge.DISPATCH_TYPE, ())]
+    posts = [(path, body) for method, path, body in merger.client.calls if method == "POST"]
+    assert posts == [(DISPATCHES, {"ref": "main", "inputs": {"pr": "5"}})]
+    assert app.WANTED[automerge.DISPATCH_TYPE] == {**app.META, "actions": "write", "pull_requests": "read"}
+    assert any("dispatched" in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("order", "wanted"),
+    [
+        (replace(ORDER, identity_id=None), START),
+        (ORDER, {**START, "head_key": "short"}),
+        (ORDER, {**START, "workflow": "../evil.yml"}),
+        (ORDER, {**START, "workflow": 5}),
+        (ORDER, {"head_key": HEAD_KEY}),
+        (ORDER, None),
+    ],
+)
+def test_an_order_to_start_out_of_form_starts_nothing(monkeypatch: pytest.MonkeyPatch, order: Any, wanted: Any) -> None:
+    merger = dispatcher(monkeypatch)
+    env: Any = SimpleNamespace(log=lambda _line: None)
+    assert asyncio.run(automerge.dispatch(env, TARGET, order, wanted)) is False
+    assert merger.opened == []
+
+
+def test_a_moved_head_or_a_failed_call_starts_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines: list[str] = []
+    env: Any = SimpleNamespace(log=lines.append)
+    moved = {**START, "head_key": prnotice.head_key(KEYS.head, head_sha=OTHER, tag=TAG)}
+    merger = dispatcher(monkeypatch)
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, moved)) is False
+    assert [call for call in merger.client.calls if call[0] == "POST"] == []
+    assert any("dispatch_moved" in line for line in lines)
+    refusing = dispatcher(monkeypatch, GitHubError("forbidden", status=403))  # e.g. no `actions: write`
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START)) is False
+    assert [path for method, path, _body in refusing.client.calls if method == "POST"] == [DISPATCHES]
+    assert any("dispatch_failed" in line and "GitHubError" in line for line in lines)
+
+
+def test_a_repository_without_the_ci_gate_is_told_to_the_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 nit at b3b8a13: GitHub answers the start of a workflow the repository does not have with 404; that is
+    told to the task (`NO_WORKFLOW`) instead of a log line nobody reads."""
+    env: Any = SimpleNamespace(log=lambda _line: None)
+    dispatcher(monkeypatch, GitHubError("not_found", status=404))
+    told: list[dict[str, Any]] = []
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START, told)) is False
+    expected = {"event": "no_workflow", "reason": None, "code": None, "head_key": HEAD_KEY}
+    assert told == [{**expected, "workflow": "ci-after-review-1.yml"}]
+    text = automerge.tell_text(told[0], REPO, 5, HEAD)
+    assert text is not None
+    assert "no workflow ci-after-review-1.yml" in text
+    assert HEAD in text
+    # a workflow name out of form is not written into the notice
+    assert "of the CI gate" in str(automerge.tell_text({**told[0], "workflow": "../x"}, REPO, 5, HEAD))
+    # without a list to tell into nothing is told
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START)) is False
+
+
+def test_a_start_that_fails_otherwise_is_told_to_the_task_with_its_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 at 7d03ccb: the hub orders the start once per head, so a start that fails with anything but the 404 of
+    the start itself - a merge account without `actions: write` (403), a pull request that does not read (its 404 is
+    no missing workflow), an account that does not open - is told to the task (`NOT_DISPATCHED`) with its code."""
+    env: Any = SimpleNamespace(log=lambda _line: None)
+    dispatcher(monkeypatch, GitHubError("forbidden", status=403))
+    told: list[dict[str, Any]] = []
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START, told)) is False
+    expected = {"event": "dispatch_failed", "reason": None, "head_key": HEAD_KEY, "workflow": "ci-after-review-1.yml"}
+    assert told == [{**expected, "code": "GitHub 403"}]
+    text = automerge.tell_text(told[0], REPO, 5, HEAD)
+    assert text is not None
+    assert "failed (GitHub 403)" in text
+    assert HEAD in text
+    assert "Actions: write" in text
+    unread = dispatcher(monkeypatch)
+    unread.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = GitHubError("unreachable")
+    other: list[dict[str, Any]] = []
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START, other)) is False
+    assert other == [{**expected, "code": "GitHub unreachable"}]
+    missing = dispatcher(monkeypatch)
+    missing.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = GitHubError("not_found", status=404)
+    gone: list[dict[str, Any]] = []
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START, gone)) is False
+    assert gone == [{**expected, "code": "GitHub 404"}]  # the pull request's 404, not a missing workflow
+
+
+def test_the_code_of_a_failed_call_names_no_message() -> None:
+    assert automerge.failure_code(GitHubError("forbidden", status=403, message="repo x/y")) == "GitHub 403"
+    assert automerge.failure_code(GitHubError("unreachable")) == "GitHub unreachable"
+    assert automerge.failure_code(RuntimeError("path a/b")) == "RuntimeError"
+
+
+# --- the Ready step ---------------------------------------------------------------------------------------------------
+
+READY = {"head_key": HEAD_KEY}
+NODE = "PR_kwDOAbc123"
+
+
+def readier(monkeypatch: pytest.MonkeyPatch, answer: Any = None, *, refuse: str | None = None, **pull: Any) -> Merger:
+    """The merge account's client of a draft whose Ready rule (ADR-1298) passes, or refuses with `refuse`; the rule's
+    reads are its own tests' (`test_ready_rule`), here it records the pull request and head it was asked for
+    (`Merger.checked`), and the client records the permit each mutation went out under (`FakeClient.permits`)."""
+    merger = Merger()
+    merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(**{"draft": True, "node_id": NODE, **pull})
+    merger.client.routes[("GRAPHQL", "")] = answer
+    merger.install(monkeypatch)
+
+    async def check(_client: Any, repo: str, number: int, found: Any) -> ready_rule.Permit:
+        merger.checked.append((repo, number, found["head"]["sha"]))
+        if refuse is not None:
+            raise ready_rule.Denied(refuse)
+        return ready_rule.Permit(found["node_id"], repo, number, ready_rule._SEAL)
+
+    monkeypatch.setattr(ready_rule, "check", check)
+    return merger
+
+
+def mutations(merger: Merger) -> list[Any]:
+    return [(query, variables) for method, query, variables in merger.client.calls if method == "GRAPHQL"]
+
+
+def test_a_finished_draft_is_marked_ready_for_the_ordered_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner decision of 2026-12-14 ("Ready"): with the merge account and a token that may change the draft state
+    (`contents: write`, which GitHub needs for the mutation), only for the ordered head of a draft."""
+    merger = readier(monkeypatch)
+    lines: list[str] = []
+    env: Any = SimpleNamespace(log=lines.append)
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is True
+    assert merger.opened == [(automerge.READY_TYPE, ())]
+    assert mutations(merger) == [(pull_update.TO_READY, {"id": NODE})]
+    # the device's own Ready rule passed for exactly the head it read, and the mutation went out under its permit
+    assert merger.checked == [(REPO, 5, HEAD)]
+    assert merger.client.permits == [frozenset({NODE, ready_shapes.pull_key(REPO, 5)})]
+    assert ready_shapes.PERMIT.get() == frozenset()
+    assert app.WANTED[automerge.READY_TYPE] == {**app.META, "pull_requests": "write", "contents": "write"}
+    assert any("readied" in line for line in lines)
+
+
+@pytest.mark.parametrize("code", ["review1_missing", "review2_defects", "review_head_mismatch", "guard_owns_ready"])
+def test_the_ready_rule_refuses_the_hubs_order_without_both_reviews_of_the_head(
+    monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    """ADR-1298 after the merge of ADR-695's Ready step: the hub's order is no permit. The device runs its own Ready
+    rule on the head it read and sends nothing when it refuses; the task is told `ready_refused` with the rule's code,
+    not the merge account's rights (`not_ready`)."""
+    lines: list[str] = []
+    env: Any = SimpleNamespace(log=lines.append)
+    merger = readier(monkeypatch, refuse=code)
+    told: list[dict[str, Any]] = []
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY, told)) is False
+    assert merger.checked == [(REPO, 5, HEAD)]
+    assert mutations(merger) == []
+    assert told == [
+        {"event": automerge.READY_REFUSED, "reason": None, "code": f"ready_rule={code}", "head_key": HEAD_KEY}
+    ]
+    assert any(f"ready_refused session_id={TARGET.session_id} code={code}" in line for line in lines)
+    text = automerge.tell_text(told[0], REPO, 5, HEAD)
+    assert text is not None
+    assert f"refused it (ready_rule={code}, ADR-1298)" in text
+    assert HEAD in text
+
+
+@pytest.mark.parametrize(
+    ("order", "wanted"),
+    [(replace(ORDER, identity_id=None), READY), (ORDER, {"head_key": "short"}), (ORDER, {}), (ORDER, None)],
+)
+def test_an_order_to_mark_ready_out_of_form_marks_nothing(
+    monkeypatch: pytest.MonkeyPatch, order: Any, wanted: Any
+) -> None:
+    merger = readier(monkeypatch)
+    env: Any = SimpleNamespace(log=lambda _line: None)
+    assert asyncio.run(automerge.ready(env, TARGET, order, wanted)) is False
+    assert merger.opened == []
+
+
+def test_a_moved_head_a_draft_no_more_or_a_failed_call_marks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines: list[str] = []
+    env: Any = SimpleNamespace(log=lines.append)
+    moved = {"head_key": prnotice.head_key(KEYS.head, head_sha=OTHER, tag=TAG)}
+    merger = readier(monkeypatch)
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, moved)) is False
+    assert mutations(merger) == []
+    assert merger.checked == []  # the rule is not asked for a head that moved
+    assert any("ready_moved" in line for line in lines)
+    ready_already = readier(monkeypatch, draft=False)  # a person marked it ready meanwhile
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is False
+    assert mutations(ready_already) == []
+    refusing = readier(monkeypatch, GitHubError("forbidden", status=403))
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is False
+    assert len(mutations(refusing)) == 1
+    assert any("ready_failed" in line and "GitHubError" in line for line in lines)
+
+
+def test_a_draft_that_could_not_be_marked_ready_is_told_to_the_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 at 7d03ccb: a failed mutation is told (`NOT_READY`, with its code) - the pull request is still a draft
+    and the hub does not order it again for the head; a moved head or a draft a person already marked tells nothing."""
+    env: Any = SimpleNamespace(log=lambda _line: None)
+    readier(monkeypatch, GitHubError("forbidden", status=403))
+    told: list[dict[str, Any]] = []
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY, told)) is False
+    assert told == [{"event": "not_ready", "reason": None, "code": "GitHub 403", "head_key": HEAD_KEY}]
+    text = automerge.tell_text(told[0], REPO, 5, HEAD)
+    assert text is not None
+    assert "failed (GitHub 403), so it is still a draft" in text
+    assert HEAD in text
+    quiet: list[dict[str, Any]] = []
+    readier(monkeypatch, draft=False)
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY, quiet)) is False
+    readier(monkeypatch)
+    moved = {"head_key": prnotice.head_key(KEYS.head, head_sha=OTHER, tag=TAG)}
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, moved, quiet)) is False
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY, quiet)) is True
+    assert quiet == []
+
+
+# --- the notice to the task ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tell", "words"),
+    [
+        ({"event": "merged", "reason": None, "code": None}, f"The hub merged pull request {REPO}#5 at head {HEAD}"),
+        ({"event": "refused", "reason": "refused", "code": "rights_denied"}, "(rights_denied)"),
+        ({"event": "refused", "reason": "refused", "code": "rights_denied"}, "or the device's own check right before"),
+        ({"event": "refused", "reason": "refused", "code": "upstream_error"}, "GitHub refused the hub's merge"),
+        ({"event": "refused", "reason": "refused", "code": "github_not_connected"}, "The device (the workgroup's"),
+        ({"event": "stopped", "reason": "stopped", "code": None}, "after three refused merges (no code)"),
+        ({"event": "stopped", "reason": "stopped", "code": "github_not_connected"}, "came from the device (the"),
+        ({"event": "waiting", "reason": "checks", "code": None}, "a check of the head is red"),
+        ({"event": "readied", "reason": "draft", "code": None}, "had the draft marked ready for review"),
+        ({"event": "waiting", "reason": "merge_method", "code": None}, "neither a merge commit nor a squash"),
+    ],
+)
+def test_the_notice_names_the_pull_request_the_head_and_why(tell: dict[str, Any], words: str) -> None:
+    text = automerge.tell_text({**tell, "head_key": HEAD_KEY}, REPO, 5, HEAD)
+    assert text is not None
+    assert words in text
+    assert HEAD in text
+
+
+@pytest.mark.parametrize(
+    ("source", "words"),
+    [
+        ("status", "the guard's commit status A38 / report on the head is red"),
+        ("approval", "the approval gate's check run agent/approval is red"),
+        (None, "the guard's verdict on the head is red"),  # facts that named no source
+        ("workflow", "the guard's verdict on the head is red"),
+    ],
+)
+def test_a_red_guard_is_named_by_its_source(source: Any, words: str) -> None:
+    tell = {"event": "waiting", "reason": "guard", "code": None, "head_key": HEAD_KEY}
+    text = automerge.tell_text(tell, REPO, 5, HEAD, source)
+    assert text is not None
+    assert f"merge it: {words}." in text
+
+
+def test_an_outcome_of_a_head_the_device_did_not_read_is_told_without_it() -> None:
+    tell = {"event": "merged", "reason": None, "code": None, "head_key": HEAD_KEY}
+    text = automerge.tell_text(tell, REPO, 5, None)
+    assert text is not None
+    assert f"The hub merged pull request {REPO}#5 at head {automerge.UNKNOWN_HEAD}:" in text
+
+
+@pytest.mark.parametrize(
+    "tell",
+    [None, {"event": "ordered"}, {"event": "waiting", "reason": "draft"}, {"event": "waiting", "reason": None}],
+)
+def test_a_tell_out_of_form_has_no_notice(tell: Any) -> None:
+    assert automerge.tell_text(tell, REPO, 5, HEAD) is None
+
+
+def test_every_reason_the_hub_tells_has_a_text() -> None:
+    """The texts cover the reasons of the hub's `agent_hub.automerge.store.TOLD`, pinned here (the device does not
+    import the hub)."""
+    told = {
+        "guard",
+        "checks",
+        "migrations",
+        "not_mergeable",
+        "changes_requested",
+        "pr_text",
+        "merge_criteria",
+        "protected_path",
+        "merge_method",
+    }
+    assert set(automerge.REASON_TEXTS) == told
+    # the hub's events, and the device's own notices of a start or a Ready that failed
+    assert set(automerge.TELL_TEXTS) == {
+        "merged",
+        "refused",
+        "stopped",
+        "readied",
+        "waiting",
+        automerge.NO_WORKFLOW,
+        automerge.NOT_DISPATCHED,
+        automerge.NOT_READY,
+        automerge.READY_REFUSED,
+    }

@@ -5287,6 +5287,8 @@ covers that.
   - Items: GA-46
 - Module: `src/agent_runner/github/merge.py`
   - Items: DW-03, DY-01, DY-02, EE-05, GA-47, GA-48, GA-49, GA-50
+- Module: `src/agent_runner/github/merge_release.py`
+  - Items: none - measures a merge's branches against the release branches the hub names, for the hub, which refuses (ADR-983); refuses nothing
 - Module: `src/agent_runner/github/merge3.py`
   - Items: GA-51
 - Module: `src/agent_runner/github/merge_base.py`

@@ -25,7 +25,7 @@ from agent_hub.crypto import invite as invite_codes
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.keys import ed25519_public_raw, x25519_public_raw
 from agent_hub.log.entries import entry_hash, sign_platform_entry
-from agent_hub.platform import log as platform_log
+from agent_hub.orgs import logs
 from agent_hub.stream import publish
 from tests.platform.hub.auth.authenticator import remember_invite
 from tests.platform.hub.conftest import CURRENT_RUNNER_FEATURES, HubHarness, root_private_key, uuid7
@@ -195,9 +195,9 @@ class Platform:
 @pytest.fixture(autouse=True)
 def fresh_cache() -> Iterator[None]:
     """Every test starts without a cached platform log."""
-    platform_log.CACHE.clear()
+    logs.PLATFORM_LOGS.clear()
     yield
-    platform_log.CACHE.clear()
+    logs.PLATFORM_LOGS.clear()
 
 
 @pytest.fixture

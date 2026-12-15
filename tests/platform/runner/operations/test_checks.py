@@ -496,6 +496,22 @@ def test_without_settings_no_branch_is_protected(op_type: str) -> None:
     assert checked["branch"] == "main"
 
 
+@pytest.mark.parametrize(
+    ("op_type", "branch"),
+    [
+        (op_type, branch)
+        for op_type in ("github.create_branch", "github.commit", "github.push", "github.rebase")
+        for branch in ("staging", "main", "refs/heads/staging")
+    ],
+)
+def test_the_release_branches_are_refused_to_every_write_once_protected(op_type: str, branch: str) -> None:
+    """ADR-695 addendum of 2026-12-14, point 5: a workgroup that protects `staging` and `main` gets every write onto
+    them refused (`branch_protected`) - a branch, a commit, a push and a rebase of the branch; without the setting only
+    GitHub's own protection stops them (`test_without_settings_no_branch_is_protected`)."""
+    settings = replace(SETTINGS, protected_branches=("staging", "main"))
+    assert refused(op_type, with_(op_type, branch=branch), settings=settings).code == "branch_protected"
+
+
 def test_a_protected_base_or_a_nested_release_branch_is_fine() -> None:
     checks.check(request("github.create_pull_request", with_("github.create_pull_request", base="main")))
     checks.check(request("github.create_branch", with_("github.create_branch", branch="release/1/hotfix")))

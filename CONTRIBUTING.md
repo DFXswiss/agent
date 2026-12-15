@@ -16,11 +16,23 @@ The review does not change files.
   the former exception for the registry token of the CI controller is withdrawn ([E-78](docs/platform/KONZEPT.md#e-78)); fixes of the functions that still exist on runner devices until the strip are allowed.
 - **A device decides nothing** ([KONZEPT E-76](docs/platform/KONZEPT.md#e-76), [ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)): a general rule of the owner, in the owner's words:
   „Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“
-  The code that runs on a device - the runner (`src/agent_runner`, with the legacy modules it imports) and the guest agent (`src/agent_guest`) - measures and reports, executes what the hub sends and reports back.
+  The code that runs on a device - the runner (`src/agent_runner`, with the legacy modules it imports) and the guest agent (`src/agent_guest`) - measures and reports, executes the CI jobs, sessions and VMs the hub sends and reports back.
   Never build a choice, ranking, estimate, fallback, retry policy, admission by a rule of its own, schedule, election or policy threshold into it: the hub (or, for content the hub must not read, the central executor) decides and sends the result, and where the device cannot carry it out it fails visibly.
+  Coordination the device does not carry out either: the hub decides it and carries it out itself (next point, [ADR-1316](docs/platform/adr/1316-hub-work-runs-only-on-the-hub.md)).
   Only the physical necessities of ADR-820 §3 stay on the device.
   The inventory [runner-logic-inventory.md](docs/platform/runner-logic-inventory.md) lists what still decides today and the work packages that move it;
   `tests/platform/test_runner_decisions.py` and its allow-lists in `tests/platform/runner_decisions/` (one file per work package with its own `ceiling`) fail on every new name of the device that has the shape of a decision (a net, not a proof: the review finds the rest), and the allow-lists only shrink.
+- **Hub work runs only on the hub** ([KONZEPT E-88](docs/platform/KONZEPT.md#e-88), [ADR-1316](docs/platform/adr/1316-hub-work-runs-only-on-the-hub.md)): a rule of the owner, in the owner's words: "Hub work happens on the hub and nowhere else.
+  If any other activity that has nothing to do with executing tasks lives on the runner devices, it must be corrected completely.
+  The central coordination is the hub; the runners do CI, Claude sessions and Ubuntu VMs."
+  A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs (work VMs and guests), plus only what these strictly need: pairing, heartbeat and capacity, receiving its own jobs and reporting their results.
+  Everything else is coordination and runs on the hub only: every GitHub read and write for coordination, telling sessions, scheduling, cleanup jobs, audits and every periodic or background job that does not execute a task.
+  GitHub coordination is the pull request state and watch, the auto-merge decision and its execution, the dispatch of CI gate workflows, ready marking, conflict detection and the instructions about conflicts.
+  The hub carries coordination out itself, with its own GitHub credentials and its own rate-limit budget, and shows every read failure with GitHub's error and the account's quota, never as a silent wait; there is no device fallback.
+  Never add coordination to `src/agent_runner` or `src/agent_guest`.
+  The inventory [runner-coordination-inventory.md](docs/platform/runner-coordination-inventory.md) lists what is still coordination on the device and the work packages P1 to P12 that move it;
+  `tests/platform/test_runner_coordination.py` and its allow-lists in `tests/platform/runner_coordination/` (`execution.json` and one file per work package with its own `ceiling`) fail on every new daemon task, device request kind, reconcile step, WebSocket hint, device route and module that calls GitHub they do not name (a net, not a proof: the review finds the rest).
+  The package files only shrink (`tests/platform/test_runner_coordination_ceiling.py`).
 - **Runner devices are plain, interchangeable VM hosts - no exception** ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78)): a rule of the owner, in the owner's words: „Und das Einzige, was die machen, ist einfach eine Virtual Machine hochfahren und laufen lassen.
   Nichts anderes.“
   A runner device of the platform offers compute capacity: it starts the Lima VMs the hub orders and runs them.
@@ -83,7 +95,7 @@ The review does not change files.
   A task that already holds written files without a draft opens it immediately, as the next rule says for a commit.
 - As soon as the first signed task commit exists, push and open a **draft** pull request immediately ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md)).
   Stay draft until **Ready for review** (below).
-  A human merges; only then is the pull request completed.
+  The merge completes the pull request: the hub's merge of a finished pull request (**Auto-merge** below), or a person's for what stays with a person.
 - Sign commits with the GitHub identity that owns the commits.
 - Public repository: English for commits and comments.
   The visible pull-request summary is an `EN:` block, optionally followed by a labeled `DE:` block.
@@ -226,14 +238,20 @@ The review does not change files.
   The platform then instructs that task: run the missing reviews at the merged head, post them on the merged pull request, and fix every defect in a follow-up pull request of the task into the base branch.
   The obligation is met only when those review comments exist and, after a Review 2 defect, the fix pull request is merged.
   Until then the task is not done, and the link is shown as "merged, review pending" or "merged, fix pending": on the web page "Pull requests" of the workgroup, whose sub-page "Merged, reviews or fixes pending" lists every such link, in `agent-platform pr list --obligations` and in `pr show` of the pull request.
-- **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
-  where this file says "a human merges", agent.dfx.swiss merges instead while a person switched auto-merge on for the task (working mode `auto_merge`) or for the pull request - never by default, never a session or a model, only into an allowed base (`develop`),
-  only with the organization's separate merge account and only once every condition of ADR-695 §3 holds on exactly the current head.
-  Auto-merge and **Merge** above need the same Review 2: a Review 2 of exactly that head without any defect.
-  It merges the same way, without a setting or a mode, a pull request whose every changed file falls in a class of the trusted `.github/auto-merge.json` (Markdown-only or tests-only, ADR-695 addendum of 2026-12-14).
-  A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request.
+- **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
+  the owner's words: "du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!"
+  Where this file says "a human merges", the hub merges instead, by default and without any setting, every finished pull request into an allowed base (`develop`) - never a session or a model, only with the organization's separate merge account.
+  Finished means, on exactly the current head: a Review 1 and a Review 2 comment of exactly that head without any defect (the same Review 2 as **Merge** above), every check ran and passed with the light checks included, no conflict, no draft and no draft hold, no current change request, a pull request text that keeps "Pull request text" below, and every other condition of ADR-695 §3.
+  Every check run and status of the head and of GitHub's merge commit must have run and concluded success: a skipped, neutral or cancelled check fails.
+  Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
+  A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
+  The hub merges with the method the base's rulesets and settings allow (a merge commit, else a squash; here a squash), and when a finished head has no run of its light checks it has the CI gate of ADR-902 started once for that head.
+  It tells the task's session when it merged, when GitHub refused the merge, and why a finished head cannot be merged.
+  A finished pull request that a person has to merge by hand is a bug of the hub.
+  The class of a pull request (`.github/auto-merge.json`, Markdown-only or tests-only) no longer decides whether the hub merges it: the hub records the class of each head in the audit, and after it merged a head in a class the merge account posts one comment that names the class and the head.
+  A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that neither the audit nor that comment calls such a change tests-only.
   A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
-  An agent never merges and never switches auto-merge on; it may switch it off.
+  A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent never merges and never switches auto-merge on, and it may switch it off.
 - **A test or a review you started yourself runs to the end.**
   This is a rule of an agent's own local work, not of the GitHub CI above: a test run, a suite, a review lane or a review subagent that an agent starts in its session, its work VM or with `test.run` is not cancelled because new commits arrived or because it takes long; its result is recorded and used, also for an older head.
   Only the agent that started it, or a person, may decide to stop it.
@@ -488,12 +506,14 @@ Ready for review requires all of:
    The light checks (`platform-static`, `platform-pr-check`) of an ordinary pull request run only once a Review 1 comment names its current head ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md)): before that the head has no run of them, which is not green, and a head pushed after Review 1 needs a new Review 1 comment.
    A draft also needs the label `ci` before that comment (the order rule of "Pull request CI on GitHub" above); leaving draft starts no run.
    No workflow of this repository moves a pull request between Draft and Ready any more (ADR-871 phase 3): a pull request marked Ready without a green run of its light checks on its head must not be merged.
+   The hub's Ready step of auto-merge is the one exception ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), owner decision of 2026-12-14): it marks a draft ready whose Review 1 and Review 2 are clean on its head and on which no check is red, so that its light checks can run, and it merges only once they passed.
    The gate's `agent/approval` does not check that the light checks ran (it stays red only while a check the ruleset requires is missing or any check of the head is red), so a person who merges checks it; auto-merge requires `platform-pr-check` itself (`lifecycle.required_workflows` of `.github/pr-guard.json`).
    The release pull requests (drafts of `auto-release-pr.yaml`) take their light checks from the push run of their head's commit ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)), without a label and without Review 1.
    The heavy suites run only by hand and are no check of the pull request.
    A verified author A38 report on this head may treat a matching required check that concluded `skipped` or `neutral` as green; `cancelled` and failed still block.
    The local-CI comment schema for **private** product repositories is defined in [docs/local-ci-v1.md](docs/local-ci-v1.md) and verified by `agent local-ci verify`.
 7. Stay draft until both review runs are valid for this head and CI above is green on this head.
+   The hub may end the draft earlier: a draft with both reviews clean on its head and no red check is marked ready by the hub so that its light checks can run (point 6); a person's draft hold keeps it draft.
    Two review runs are required.
    The first review run is required, and so is the second.
    One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
@@ -509,7 +529,7 @@ Ready for review requires all of:
    When spine and pr-review are attached, `agent allow --action pr-ready` only checks task state (`pushing` or `pr-review`); it is not the leave-draft verdict.
    Do not mark ready if it denies.
    Ready for review is still not merge and not completion.
-8. A human merges, only with every check of the head green and a Review 2 without any defect (**Merge** above); while auto-merge is on, the platform merges instead (**Auto-merge** above).
+8. A human merges, only with every check of the head green and a Review 2 without any defect (**Merge** above), only what stays with a person; every finished pull request into `develop` is merged by the hub (**Auto-merge** above).
    This holds for every opener: `one_review_authors` does not waive Review 2 for a merge.
    Claim pull-request completion only after that merge is verified.
    When spine is attached, `agent allow --action task-done` still needs the workflow checklist and both summary sentences; that ledger state is not proof of pull-request completion.

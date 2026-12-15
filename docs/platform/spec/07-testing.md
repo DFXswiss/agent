@@ -307,6 +307,7 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): Two turns of a session; between them the guest's API process is restarted; a refused settings write from the page
   - Asserted outcomes: `request.refused` of the write after the rollback; the second turn shows `session.error credential_missing` in the chat and its answer; `event.append_batch` rows and no `event.append` of the session kinds; task and session runtime and the device reachable in the web
+  - Addendum of 2026-12-15 (ADR-063 section 4): no `event.append` of the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result` either; they are counted in `event.append_batch` rows
 - ID: E2E-48
   - Name: Work VM on request (KOR-29, ADR-059)
   - Topology: T1

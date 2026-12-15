@@ -4538,8 +4538,14 @@ on the default branch (default `develop`), the hub's `release_bases`, the defaul
 the release rule in the shipped approval policy; the guard's status `A38 / report (<base>)` from the guard's accounts - for a repository in `a38.guard_removed` of the
 shipped approval policy instead the gate's verdict, the newest check run `agent/approval` on the head from the App
 `check_app_id` (ADR-871, second addendum of 2026-12-11);
-the newest second-run review comment the guard counts on the head (`clean` only with defects 0, `waived` for an opener
-in `one_review_authors` without a second run); the checks of the head and of GitHub's merge commit as Ready reads them;
+the newest second-run review comment the guard counts on the head (`clean` only when its block names exactly the head
+and reports the integer defects 0, else `defects` or `missing`, also for an opener in `one_review_authors` without a
+second run), and with `finished` the first run the same way (`review1`); the checks of the head and of GitHub's merge
+commit, `success` only when every one ran and concluded `success` (skipped, neutral and cancelled are `failure`; left
+out are only the runs of the workflows the trusted file lists in `lifecycle.ignored_workflows`, matched by check suite
+whatever their conclusion, for a run without a check suite the cancellers' skipped `nothing to run` job, and the
+unexpanded matrix placeholder; a head with nothing but such runs and the verdicts is `none`; workflow runs that do not
+read keep `failure`; ADR-695 addendum of 2026-12-15);
 `agent/migrations` (`undeclared` without `.agent/migrations.json` on the base); `mergeable` with `mergeable_state`
 `clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
 merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a

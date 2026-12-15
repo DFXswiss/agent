@@ -86,6 +86,8 @@ Why it passed:
    On every other host and path - another service's GraphQL API such as Linear's `/graphql`, and every REST write, also to GitHub's API - only the three names `createPullRequest`, `revertPullRequest` and `markPullRequestReadyForReview` are refused, in any text and any reading: Linear's `commentCreate` goes out, an issue comment about mutation testing goes out, and the REST checks of pull request paths are unchanged.
    The client keeps the allowlist on every GraphQL path (point 6): it talks only to GitHub.
    The hub's read-only reader of the core pull requests (`agent_hub.pulls.github_app`) refuses a query that names the mutation.
+   The Ready step of auto-merge (ADR-695, `automerge.ready`, owner decision of 2026-12-14) marks a finished draft ready with the merge account when the hub orders it; the hub's order is no permit: the device runs this rule itself on the head it read (`ready_rule.check`) and sends the mutation only under the rule's permit (`ready_rule.permit`), as `pull_update.ready` does.
+   A refusal sends nothing and tells the task `ready_refused` with `ready_rule=<code>` (`automerge.READY_REFUSED`), not the merge account's rights (`not_ready`).
    The A38 guard of the repositories that install it (`agent_cli.pr_lifecycle`, running on GitHub Actions with its own token) is the one that owns Ready there (point 2), and is not changed.
 8. **Outside the platform, outside this block.**
    Two writers of Ready are no path of the platform and so outside this decision: the A38 guard (`agent_cli.pr_lifecycle`, point 7) and the local coordinator of the agent tool in its mode without A38 (`agent_cli.coordinator_github`, `gh pr ready`), which runs on a person's own computer with that person's own `gh` sign-in.

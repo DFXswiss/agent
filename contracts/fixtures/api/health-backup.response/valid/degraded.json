@@ -1,0 +1,10 @@
+{
+  "status": "degraded",
+  "reasons": [
+    "space_unknown",
+    "space_low"
+  ],
+  "last_success_at": "2026-12-15T02:10:04.000Z",
+  "last_dump_at": "2026-12-15T02:04:31.000Z",
+  "generations_fit": null
+}
