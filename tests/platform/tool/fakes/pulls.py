@@ -390,8 +390,11 @@ def install_auto_merge(
         found.releases[wg] = {**body, "set_by": request.user, "set_at": now_ms_text()}
         return 200, found.releases[wg]
 
-    links = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)"
-    hub.add_route("PUT", links + "/auto-merge", setting)
+    hub.add_route(
+        "PUT",
+        r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)/auto-merge",
+        setting,
+    )
     hub.add_route("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/auto-merge", release_get)
     hub.add_route("PUT", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/auto-merge", release_put)
 
