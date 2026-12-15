@@ -9,7 +9,8 @@
 --   `broken_seq` the row after it that does not verify (or is missing), null while none was found;
 -- - `checked_at`: the time of the job's newest step;
 -- - `sweep_started_at`, `sweep_seq`, `sweep_hash`, `sweep_broken_seq`: the current verification of every row again
---   from `seq` 1 up to the tail (the sweep), how far it came and the row it found that does not verify;
+--   from `seq` 1 up to the tail (the sweep), how far it came and the row a sweep found that does not verify (kept by
+--   the next sweep until it verified past that row);
 -- - `swept_started_at`, `swept_seq`: the start of the newest sweep that reached the tail and the row it reached.
 --
 -- The row is derived from `hub.audit` and replaced by the job's own steps only (class `cursor`); the job's first step

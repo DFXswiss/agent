@@ -3,8 +3,9 @@ behind it answer within 100 ms each over a long audit chain (`ROWS`), while the 
 and once it caught up; and one step of the job `audit.verify` holds its connection and lock for less than 100 ms. The
 answer reads the head (by the primary key backwards, which the plan check asserts), the stored row and the checkpoint
 by their keys and recomputes no hash, so its time does not grow with the chain: the same test with `ROWS` at 12
-million (production held about 11.8 million rows on 2026-12-14) measured 13.1 ms for the route and 41.5 ms for a step
-of 1000 rows (pull request #1312), but its insert alone takes longer than a test may run (180 s, `pytest.ini`).
+million (production held about 11.8 million rows on 2026-12-14) measured, as the slowest single call of two runs,
+16.3 ms for the route and 35.8 ms for a step of `STEP_ROWS` (500) rows (pull request #1312), but its insert alone takes
+nearly as long as a test may run (180 s, `pytest.ini`).
 
 The rows of the long chain are written by SQL with stand-in hashes (each links to the one before, but the hashes are
 no audit hashes): the route reads no row but the head and the checkpoint's, and the job's steps are measured on valid

@@ -23,7 +23,10 @@ to the ones before:
   up to the tail, so a row changed after the tail verified it is found. A sweep starts in a step in which the tail has
   nothing to verify, at most once per `SWEEP_INTERVAL` since the start of the one before. A sweep that reaches the tail
   is complete: `swept_started_at` and `swept_seq` name the newest complete sweep. A sweep that finds a row that does
-  not verify stops there (`sweep_broken_seq`) until the next sweep is due.
+  not verify stops right before it (`sweep_broken_seq` is `sweep_seq + 1`) until the next sweep is due. The next sweep
+  keeps that finding until it has verified past the row (then it clears it) or finds a row that does not verify
+  itself, so the answer never forgets a known broken row while a sweep is on its way to it; no step of a sweep ends
+  right before an earlier finding (`_sweep_through`), so a sweep that stopped and one on its way stay apart.
 
 The tail goes first: the sweep moves only in a step in which the tail verified nothing. `checked_at` is the time of the
 newest step.
@@ -36,9 +39,8 @@ the full check does (`checkpoint_valid`: its signature and the stored hash at it
 `swept` the newest complete sweep (`{started_at, seq}`, null before the first). `ok` is true when no row was found that
 does not verify and the checkpoint holds (or none exists yet).
 
-**Where the cursors start** (`chain_start`): at the row before `seq` 1. A chain that lacks rows before a signed anchor
-(pull request #1302, `agent_hub.audit.anchor`) starts both cursors at the anchor's `seq` and hash there, so neither
-cursor reaches the rows the anchor documents as removed; the rows up to the anchor stay proven by the full check.
+**Where the cursors start** (`chain_start`): at the row before `seq` 1 (`seq` 0, no hash). It is the one place that
+names where the tail and every sweep start.
 """
 
 from __future__ import annotations
@@ -62,8 +64,8 @@ Connection = psycopg.Connection[Any]
 VERIFY_LOCK = 742180105
 """Advisory lock of the verification job (next to the checkpoint and event-batch locks 742180103 and 742180104)."""
 STEP_ROWS = 500
-"""The most rows one step verifies (half a batch of `read_audit`): about 20 ms of the hub's work at production's length
-(`tests/platform/hub/audit_api/test_verify_timing.py`)."""
+"""The most rows one step verifies (half a batch of `read_audit`): the slowest single step took 35.8 ms over a chain of
+12 million rows (`tests/platform/hub/audit_api/test_verify_timing.py` with `ROWS` at 12 million, pull request #1312)."""
 CHECK_SECONDS = 10.0
 PASS_SECONDS = 5.0
 PAUSE_SECONDS = 0.05
@@ -98,11 +100,12 @@ class Verification:
 
     @property
     def sweeping(self) -> bool:
-        """A sweep has started, is not complete and found no row that does not verify."""
+        """A sweep has started, is not complete and has not stopped before a row that does not verify (a finding of an
+        earlier sweep further on does not stop it)."""
         return (
             self.sweep_started_at is not None
             and self.swept_started_at != self.sweep_started_at
-            and self.sweep_broken_seq is None
+            and self.sweep_broken_seq != self.sweep_seq + 1
         )
 
 
@@ -172,6 +175,16 @@ def _tail(connection: Connection, state: Verification, head: int) -> tuple[Verif
     return replace(state, seq=check.head_seq, hash=check.head_hash, broken_seq=check.broken_seq), check.ok
 
 
+def _sweep_through(state: Verification) -> int:
+    """The last row of the sweep's next step: `STEP_ROWS` on, at most the tail, and one row further when the step would
+    end right before the row of an earlier finding, so that a clean step never leaves the state of a sweep that stopped
+    there (module docstring)."""
+    through = min(state.seq, state.sweep_seq + STEP_ROWS)
+    if state.sweep_broken_seq is not None and through == state.sweep_broken_seq - 1:
+        return min(state.seq, state.sweep_broken_seq)
+    return through
+
+
 def _sweep(connection: Connection, state: Verification, now: datetime) -> tuple[Verification, bool]:
     """One step of the sweep; the new state and whether it verified rows and has more to verify."""
     if not state.sweeping:
@@ -179,9 +192,17 @@ def _sweep(connection: Connection, state: Verification, now: datetime) -> tuple[
         if not due or state.seq == 0:
             return state, False
         start, start_hash = chain_start(connection)
-        state = replace(state, sweep_started_at=now, sweep_seq=start, sweep_hash=start_hash, sweep_broken_seq=None)
-    check = verify_range(connection, state.sweep_seq, state.sweep_hash, min(state.seq, state.sweep_seq + STEP_ROWS))
-    state = replace(state, sweep_seq=check.head_seq, sweep_hash=check.head_hash, sweep_broken_seq=check.broken_seq)
+        # the finding of the sweep before stays until this sweep has verified past its row (module docstring)
+        state = replace(state, sweep_started_at=now, sweep_seq=start, sweep_hash=start_hash)
+    earlier = state.sweep_broken_seq
+    check = verify_range(connection, state.sweep_seq, state.sweep_hash, _sweep_through(state))
+    if not check.ok:
+        found = check.broken_seq
+    elif earlier is not None and check.head_seq < earlier:
+        found = earlier
+    else:
+        found = None
+    state = replace(state, sweep_seq=check.head_seq, sweep_hash=check.head_hash, sweep_broken_seq=found)
     if check.ok and check.head_seq >= state.seq:
         return replace(state, swept_started_at=state.sweep_started_at, swept_seq=check.head_seq), False
     return state, check.ok

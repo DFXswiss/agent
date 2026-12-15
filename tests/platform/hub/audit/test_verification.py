@@ -146,6 +146,55 @@ def test_the_sweep_finds_a_row_changed_after_the_tail_verified_it(
     assert answer(writer)["broken_seq"] is None
 
 
+def test_a_new_sweep_keeps_the_finding_of_the_last_one_until_it_verified_past_its_row(
+    writer: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    append(writer, 9)
+    steps(writer, T0)
+    change(migrated_db, "UPDATE hub.audit SET result = 'denied' WHERE seq = 8")
+    due = T0 + SWEEP_INTERVAL
+    assert steps(writer, due) == [True, True, False]  # rows 1-6 verify, row 8 does not
+    assert (read_verification(writer).sweep_seq, read_verification(writer).sweep_broken_seq) == (7, 8)
+    # the next sweep starts from seq 1; its first step (rows 1-3) lies before row 8: the finding stays in the answer
+    later = due + SWEEP_INTERVAL
+    assert verify_step(writer, later) is True
+    state = read_verification(writer)
+    assert (state.sweep_started_at, state.sweep_seq, state.sweep_broken_seq) == (later, 3, 8)
+    found = answer(writer)
+    assert (found["ok"], found["broken_seq"]) == (False, 8)
+    assert verify_step(writer, later) is True  # rows 4-6, still before row 8
+    assert (answer(writer)["ok"], answer(writer)["broken_seq"]) == (False, 8)
+    # it reaches row 8 again: still broken, so it stops before it, as the sweep before did
+    assert verify_step(writer, later) is False
+    assert (read_verification(writer).sweep_seq, read_verification(writer).sweep_broken_seq) == (7, 8)
+    assert verify_step(writer, later) is False  # a stopped sweep waits for its next day
+    # repaired, the sweep after verifies past row 8 and clears the finding
+    change(migrated_db, "UPDATE hub.audit SET result = 'ok' WHERE seq = 8")
+    assert steps(writer, later + SWEEP_INTERVAL) == [True, True, False]
+    found = answer(writer)
+    assert (found["ok"], found["broken_seq"], found["swept"]["seq"]) == (True, None, 9)
+
+
+def test_a_sweep_step_never_ends_right_before_an_earlier_finding(
+    writer: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    append(writer, 9)
+    steps(writer, T0)
+    change(migrated_db, "UPDATE hub.audit SET result = 'denied' WHERE seq = 4")
+    due = T0 + SWEEP_INTERVAL
+    assert steps(writer, due) == [True, False]  # rows 1-3 verify, row 4 does not: stopped before it
+    assert (read_verification(writer).sweep_seq, read_verification(writer).sweep_broken_seq) == (3, 4)
+    change(migrated_db, "UPDATE hub.audit SET result = 'ok' WHERE seq = 4")
+    # the next sweep's first step would end at row 3, right before the finding: it takes row 4 as well
+    later = due + SWEEP_INTERVAL
+    assert verify_step(writer, later) is True
+    state = read_verification(writer)
+    assert (state.sweep_seq, state.sweep_broken_seq) == (4, None)
+    assert answer(writer)["ok"] is True
+    assert steps(writer, later) == [True, False]
+    assert answer(writer)["swept"] == {"started_at": format_time(later), "seq": 9}
+
+
 def test_the_tail_stops_before_a_row_that_does_not_verify_and_goes_on_once_it_does(
     writer: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
