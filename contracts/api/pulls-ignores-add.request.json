@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pulls-ignores-add.request.json",
+  "title": "POST /v1/orgs/{org}/pulls/ignores request",
+  "description": "body of POST /v1/orgs/{org}/pulls/ignores (03-api.md section 4.20, ADR-1035 amendment 1 as ADR-1137 re-keys it): the caller ignores a pull request of a listed core repository, named by its repository (owner/name or alias) and number; the same pull request again answers the active row with added false",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+        }
+      ]
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    }
+  },
+  "required": [
+    "repo",
+    "number"
+  ],
+  "additionalProperties": false
+}

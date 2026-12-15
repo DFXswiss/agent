@@ -6312,6 +6312,64 @@
       "owner": "ADR-1137"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/ignores",
+      "name": "pulls-ignores",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/pulls-ignores.request.json",
+      "response": "api/pulls-ignores.response.json",
+      "read_resource": "org.pull_ignores",
+      "streaming": false,
+      "owner": "ADR-1137"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/pulls/ignores",
+      "name": "pulls-ignores-add",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/pulls-ignores-add.request.json",
+      "response": "api/pulls-ignores-add.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1137"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/pulls/ignores/{id}/remove",
+      "name": "pulls-ignores-remove",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/pulls-ignores-remove.request.json",
+      "response": "api/pulls-ignores-remove.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1137"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/host/request",
       "name": "device-host-request",

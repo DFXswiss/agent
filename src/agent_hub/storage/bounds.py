@@ -282,6 +282,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
+        "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "task_watcher": (

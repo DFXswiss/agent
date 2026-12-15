@@ -17,10 +17,15 @@
   yet, sealed under the key of the workgroup (default: the organization's default workgroup, whose readers are every
   member; name another for a private repository) with an ID the tool makes (`POST /v1/orgs/{org}/repo-watches`).
 - `repo watch remove --org ORG <owner/name>` (org admins): ends the entry; what was read for it stays.
+- `repo ignore add|remove --org ORG <owner/name>#<n>...` (`<alias>#<n>` as well): the user's own list of ignored pull
+  requests of the core repositories (ADR-1035 amendment 1 as ADR-1137 re-keys it; `POST /v1/orgs/{org}/pulls/ignores`,
+  `.../ignores/{id}/remove`). The hub's reads of the core pull requests (`/v1/orgs/{org}/pulls...`) leave them out of
+  the user's lists, counts and changes; `repo ignore list --org ORG` names them with their number, title and state
+  (`GET /v1/orgs/{org}/pulls/ignores`). These read no switch: the routes of ADR-1137 have none.
 
-The feature is the hub's switch (ADR-906 section 11, ADR-1035 section 9): every command reads `features.repo_overview`
-of `GET /v1/config` first, and while it is not true it ends as `hub_refused`, `reason` `repo_overview_off`, before a
-route of the overview is asked (as `deviceretire` and `work`).
+The feature is the hub's switch (ADR-906 section 11, ADR-1035 section 9): every `overview` and `watch` command reads
+`features.repo_overview` of `GET /v1/config` first, and while it is not true it ends as `hub_refused`, `reason`
+`repo_overview_off`, before a route of the overview is asked (as `deviceretire` and `work`).
 
 A row whose key the user does not hold is `locked` (its repository and pull requests are not named); a row whose name
 does not open is `unverified` (named by nobody, its pull requests left out); a body that does not open is left out
@@ -30,6 +35,7 @@ and counted per repository (`unopened`). A pull request's task carries the link 
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -65,6 +71,11 @@ CHANGE_PAGES = 20
 FEATURE = "repo_overview"
 CONFIG = "/v1/config"
 SWITCHED_OFF = "repo_overview_off"
+REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+ALIAS_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+NUMBER_RE = re.compile(r"[1-9][0-9]{0,9}")
+"""A pull request of `repo ignore`: as the hub's routes take it (`agent_hub.pulls.routes`); a number beyond 2^31-1 the
+hub refuses."""
 
 
 def require(account: Account) -> None:
@@ -359,6 +370,69 @@ def watch_remove(account: Account, org: str, repo: str) -> dict[str, Any]:
     return {"repo": repo, "removed": [item["watch_id"] for item in found]}
 
 
+def _pull_ref(text: str) -> tuple[str, int]:
+    """`<owner/name>#<n>` or `<alias>#<n>` as the repository and the number, else `invalid_argument` naming it."""
+    repo, _sep, number = text.partition("#")
+    if not (REPO_RE.fullmatch(repo) or ALIAS_RE.fullmatch(repo)) or not NUMBER_RE.fullmatch(number):
+        raise PlatformError("invalid_argument", argument="pull", value=text)
+    return repo, int(number)
+
+
+def _ignore_rows(account: Account, org: str) -> list[dict[str, Any]]:
+    answer = account.call("GET", f"/v1/orgs/{segment(org)}/pulls/ignores")
+    rows = answer.get("ignores")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise unverified("response_invalid")
+    return rows
+
+
+def _named(row: dict[str, Any], repo: str, number: int) -> bool:
+    return row.get("number") == number and repo.lower() in (str(row.get("repo")), str(row.get("alias")))
+
+
+def ignore_list(account: Account, org: str) -> dict[str, Any]:
+    """`repo ignore list` (module docstring)."""
+    org = member_org(account, org)
+    found = [
+        {
+            **{name: row.get(name) for name in ("id", "repo", "alias", "number", "title", "state", "created_at")},
+            "url": f"https://github.com/{row.get('repo')}/pull/{row.get('number')}",
+        }
+        for row in _ignore_rows(account, org)
+    ]
+    return {"ignores": found}
+
+
+def ignore_add(account: Account, org: str, refs: list[str]) -> dict[str, Any]:
+    """`repo ignore add` (module docstring): every pull request in the order given; one the user ignores already is
+    named under `ignored_already`."""
+    org = member_org(account, org)
+    wanted = [(ref, *_pull_ref(ref)) for ref in refs]
+    added: list[dict[str, Any]] = []
+    kept: list[dict[str, Any]] = []
+    for ref, repo, number in wanted:
+        answer = account.call("POST", f"/v1/orgs/{segment(org)}/pulls/ignores", {"repo": repo, "number": number})
+        (added if answer.get("added") is True else kept).append({"pull": ref, "id": answer.get("id")})
+    return {"added": added, "ignored_already": kept}
+
+
+def ignore_remove(account: Account, org: str, refs: list[str]) -> dict[str, Any]:
+    """`repo ignore remove` (module docstring): ends the user's row of every pull request given; `not_found` for one
+    the user does not ignore (nothing is ended then)."""
+    org = member_org(account, org)
+    wanted = [(ref, *_pull_ref(ref)) for ref in refs]
+    rows = _ignore_rows(account, org)
+    targets = []
+    for ref, repo, number in wanted:
+        found = next((row for row in rows if _named(row, repo, number)), None)
+        if found is None:
+            raise PlatformError("not_found", pull=ref)
+        targets.append((ref, str(found.get("id"))))
+    for _ref, row in targets:
+        account.call("POST", f"/v1/orgs/{segment(org)}/pulls/ignores/{segment(row)}/remove", {})
+    return {"removed": [{"pull": ref, "id": row} for ref, row in targets]}
+
+
 def _overview(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return overview(account, args)
 
@@ -419,3 +493,38 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--org", required=True)
     sub.add_argument("repo")
+    ignored = tree.group("ignore", "the core pull requests you leave out of your own reads", parent=group)
+    sub = tree.command(
+        ignored,
+        "list",
+        lambda account, args, context: ignore_list(account, args.org),
+        "the core pull requests you ignore, with repository, number, title and state",
+        example="agent-platform repo ignore list --org <org_id>",
+        words="ignorieren ignoriert ausgeblendet ignore ignored hidden pull requests",
+        then="agent-platform repo ignore remove --org <org_id> <owner/name>#<number>",
+    )
+    sub.add_argument("--org", required=True)
+    sub = tree.command(
+        ignored,
+        "add",
+        lambda account, args, context: ignore_add(account, args.org, args.pulls),
+        "leave core pull requests out of your own lists, counts and changes (only yours)",
+        writes=True,
+        example="agent-platform repo ignore add --org <org_id> <owner/name>#<number>...",
+        words="ignorieren ausblenden ignore hide pull request",
+        then="agent-platform repo ignore list --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("pulls", nargs="+", metavar="owner/name#number")
+    sub = tree.command(
+        ignored,
+        "remove",
+        lambda account, args, context: ignore_remove(account, args.org, args.pulls),
+        "show ignored core pull requests in your own reads again",
+        writes=True,
+        example="agent-platform repo ignore remove --org <org_id> <owner/name>#<number>...",
+        words="nicht mehr ignorieren einblenden unignore show again",
+        then="agent-platform repo ignore list --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("pulls", nargs="+", metavar="owner/name#number")

@@ -3425,30 +3425,43 @@ key (`04-crypto.md` §4.11c); the hub counts the clear states.
 The state the hub keeps of the pull requests of the core repositories of `docs/a38.md`, in the clear (ADR-1137 sections 4 and 8; `agent_hub.pulls`).
 No feature switch.
 Each route is one statement over the columns written at write time, for a member of the organization; only the organization of `AGENT_HUB_CORE_REPOS_ORG` has rows, every other one answers empty.
-Each read's duration goes into the histogram `agent_hub_pulls_read_seconds` (label `route`) of the hub's textfile.
+Each read's duration goes into the histogram `agent_hub_pulls_read_seconds` (label `route`: `summary`, `pulls`, `pull`, `changes`, `ignores`) of the hub's textfile.
 A malformed query value is `400 request_invalid` with its pointer; a malformed path value, an unknown organization, a non-member or an unknown pull request is `404 not_found`.
+Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller ignores (`/pulls/ignores` below) are left out of the summary's counts, of the list and of the feed (`ignored=0`, the default), and `ignored=1` lists only them; each pull request says whether the caller ignores it (`ignored`).
 
 - Method and path: `GET /v1/orgs/{org}/pulls/summary`
   - Auth, right: browser, `org:member`
-  - Answer: `{repos:[{id, repo, alias, github_id, private, default_branch, listed_at, read_at, read_error, reader:{state, reconcile_seconds, reset_at}, branches:[{name, head_sha, ci, ci_counts, read_at}], blocked, counts:{open, draft, conflict, red, merge_ready, superseded, release, open_issues}}], totals, blocked}` (read resource `org.pulls_summary`)
+  - Answer: `{repos:[{id, repo, alias, github_id, private, default_branch, listed_at, read_at, read_error, reader:{state, reconcile_seconds, reset_at}, branches:[{name, head_sha, ci, ci_counts, read_at}], blocked, counts:{open, draft, conflict, red, merge_ready, superseded, release, open_issues}, ignored}], totals, blocked, ignored}` (read resource `org.pulls_summary`)
   - The listed core repositories in the order they were listed; `open` counts the counted open pull requests, `draft`, `conflict`, `red`, `superseded` the counted ones of that class, `merge_ready` the counted ones ready to merge, `release` the open release pull requests; `blocked` a red `develop` or `staging`.
-- Method and path: `GET /v1/orgs/{org}/pulls?repo&state&class&mergeable&merge_ready&release&author&task&after`
+  - Every count leaves out the open pull requests the caller ignores; `ignored` names how many open ones it left out, per repository and in total **(ADR-1035 amendment 1)**.
+- Method and path: `GET /v1/orgs/{org}/pulls?repo&state&class&mergeable&merge_ready&release&author&task&ignored&after`
   - Auth, right: browser, `org:member`
   - Answer: `{pulls:[pull], more, next}` (read resource `org.pulls`)
   - A `pull` is `{id, repo, alias, number, title, author, draft, labels, state, base, head, head_sha, merged_by, created_at, updated_at, merged_at, closed_at, review_decision}`;
     with `{mergeable, mergeable_for, mergeable_current, mergeable_pending_since, ci, ci_counts, review1, review2, comments, comment}`;
-    and `{class, counted, merge_ready, release, read_at, written_by, delivery_seq, task}`.
+    and `{class, counted, merge_ready, release, read_at, written_by, delivery_seq, task, ignored}`.
   - At most 1000 per page, newest repository row and number first; `more` true: the next page with `after` the ID `next`; an `after` that names no pull request of the organization is `400 request_invalid`.
   - `repo` an `owner/name` or an alias, `state` default `open`, `task=none` only those without a task; `task` is `{id, number, state, living, source, role}` or null.
   - The release pull requests are listed only when asked for: `release=1` or `class=release` lists only them, without either none of them, and `release=0` leaves them out also with `class=release`.
-- Method and path: `GET /v1/orgs/{org}/pulls/changes?since&after`
+  - `ignored=0` (the default) leaves out the pull requests the caller ignores, `ignored=1` lists only them - release or not, unless `release` or `class` says otherwise; each says `ignored` accordingly **(ADR-1035 amendment 1)**.
+- Method and path: `GET /v1/orgs/{org}/pulls/changes?since&after&ignored`
   - Auth, right: browser, `org:member`
   - Answer: `{changes:[{id, repo, alias, number, at, kind, from, to, cause, delivery_seq}], more, next}` oldest by time and ID first, at most 1000 (read resource `org.pull_changes`)
   - `since` the changes after that time, `after` the changes after that change (its exact time and ID; `next` of the page before); both together, or an `after` that names no change of the organization, `400 request_invalid`.
   - The feed holds the changes of every repository of the organization, also of one no longer listed: its rows stay (E-66).
+  - `ignored=0` (the default) leaves out the changes of the pull requests the caller ignores, `ignored=1` lists only theirs; filtered in the statement, so a page, `more` and `next` count only what the caller gets **(ADR-1035 amendment 1)**.
 - Method and path: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
   - Auth, right: browser, `org:member`
-  - Answer: the pull request as in the list, with `checks:[{kind, name, workflow, status, conclusion, github_id, started_at, completed_at, updated_at, heavy, read_at}]` of its head and `reviews:[{comment_id, run, head_sha, result, defects, author, at, read_at}]` (read resource `org.pull`)
+  - Answer: the pull request as in the list, with `checks:[{kind, name, workflow, status, conclusion, github_id, started_at, completed_at, updated_at, heavy, read_at}]` of its head and `reviews:[{comment_id, run, head_sha, result, defects, author, at, read_at}]` (read resource `org.pull`); also a pull request the caller ignores (`ignored` true)
+- Method and path: `GET /v1/orgs/{org}/pulls/ignores` **(ADR-1035 amendment 1)**
+  - Auth, right: browser, `org:member`
+  - Answer: `{ignores:[{id, pull_id, repo, alias, number, title, state, created_at}], max}` the caller's own active rows of pull requests of the listed core repositories, oldest first, at most 500 (read resource `org.pull_ignores`)
+- Method and path: `POST /v1/orgs/{org}/pulls/ignores` **(ADR-1035 amendment 1)**
+  - Auth, right: browser, `org:member`
+  - Answer: `{repo, number}` (`owner/name` in any case, or the alias) → `{id, pull_id, added}`; the same pull request again answers its active row with `added` false; a pull request that is none of a listed core repository of the organization `404 not_found`, beyond 500 active rows (every active row counts, also one of a repository no longer listed) `quota_exceeded`; audit `pull_ignore.add`
+- Method and path: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` **(ADR-1035 amendment 1)**
+  - Auth, right: browser, `org:member`, only the caller's own row
+  - Answer: `{}` → `{id, pull_id, removed:true}` (the row stays, E-66); an unknown, ended or another person's row `404 not_found`; audit `pull_ignore.remove`
 
 ## 5. Browser live channel
 

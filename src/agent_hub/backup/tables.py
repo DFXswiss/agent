@@ -297,6 +297,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
+    # the core pull requests a member ignores in their own reads (ADR-1035 amendment 1), after the pull requests
+    TableRule("core_pull_ignore", ORG_ROWS),
     # the stages of a merged core pull request and its revert (TASK-GLANCE), after the repository (foreign key)
     TableRule("core_pull_stage", ORG_ROWS),
     TableRule("core_pull_revert", ORG_ROWS, append_only=True),
