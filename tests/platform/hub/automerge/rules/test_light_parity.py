@@ -82,9 +82,7 @@ def test_the_judgement_and_the_refusal_agree() -> None:
                 expected_workflows = asyncio.run(device.workflow_runs(client, "o/r", "a" * 40))
                 workflows = [light.workflow_run_of(item) for item in raw]
                 assert workflows == expected_workflows
-                runs = [
-                    gate.Status(rng.choice(NAMES), rng.choice(STATES), "", None) for _ in range(rng.randint(0, 4))
-                ]
+                runs = [gate.Status(rng.choice(NAMES), rng.choice(STATES), "", None) for _ in range(rng.randint(0, 4))]
                 ported = [device_merge.Status(*vars(run).values()) for run in runs]
                 bad = light.judge(found_light, workflows, runs)
                 assert bad == device.judge(expected_light, expected_workflows, ported)

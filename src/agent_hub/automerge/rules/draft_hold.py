@@ -1,0 +1,128 @@
+"""The draft hold of a pull request for auto-merge (ADR-1316 P5): copies of the A38 guard's reading of the timeline
+(`agent_cli.a38_guard.load_draft_hold` with its `DraftHold`) and of the device's classification of it
+(`agent_runner.github.automerge.hold_state`, which is `agent_cli.pr_lifecycle._draft_hold_state` as lifecycle
+reconciliation lets it hold), the guard's words kept, compared with them by
+`tests/platform/hub/automerge/rules/test_draft_hold_parity.py`.
+
+A person who sets a pull request to draft holds it there (`held`) until a person marks it ready again or a first-run
+review comment names the current head and is newer than the hold. Draft events of a bot or app and the guard's own do
+not hold. A timeline that does not read is `unavailable`; with no person's hold and a Ready as the newest draft or
+ready event, the hold is `pending` while the pull request is still a draft (the timeline has not caught up) and `none`
+once it is ready.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from agent_hub.automerge.rules.guard_copy import _utc
+from agent_hub.automerge.rules.guard_reviews import RateLimited
+
+
+class TimelineUnavailable(Exception):
+    """The timeline cannot be read (the guard's `_TimelineUnavailable`: 401, 403 or 404 while paginating); raised by the
+    iteration of the events."""
+
+
+@dataclass(frozen=True)
+class DraftHold:
+    """Newest person who set the pull request to draft without a later release (`a38_guard.DraftHold`)."""
+
+    actor_id: int
+    login: str
+    created_at: str
+
+
+def load_draft_hold(events: Iterable[Any], *, guard_user_id: int) -> tuple[str, DraftHold | None]:  # noqa: PLR0911, PLR0912 - the guard's code
+    """The newest human draft hold, or a reason no hold can be read (`a38_guard.load_draft_hold`): `events` the issue
+    timeline newest first, whose iteration raises `TimelineUnavailable` for a timeline that does not read."""
+    newest_is_ready = False
+    seen_event = False
+    ready_released = False
+    try:
+        for event in events:
+            if not isinstance(event, Mapping):
+                return "unavailable", None
+            kind = event.get("event")
+            if not isinstance(kind, str) or not kind:
+                return "unavailable", None
+            if kind not in {"ready_for_review", "convert_to_draft"}:
+                continue
+            if not seen_event:
+                seen_event = True
+                newest_is_ready = kind == "ready_for_review"
+            created_at = event.get("created_at")
+            event_id = event.get("id")
+            actor = event.get("actor")
+            if kind == "ready_for_review":
+                if ready_released:
+                    continue
+                if not isinstance(created_at, str) or type(event_id) is not int:
+                    continue
+                if not isinstance(actor, Mapping):
+                    continue
+                if actor.get("type") != "User":
+                    continue
+                login = actor.get("login")
+                actor_id = actor.get("id")
+                if not isinstance(login, str) or type(actor_id) is not int:
+                    continue
+                # A person's Ready event ends every older hold. Keep walking so an older draft event still cannot hold.
+                ready_released = True
+                continue
+            if ready_released:
+                # Older than the newest person's Ready event, so it cannot hold, and its shape no longer matters.
+                continue
+            if not isinstance(actor, Mapping):
+                return "unavailable", None
+            actor_type = actor.get("type")
+            if not isinstance(actor_type, str) or not actor_type:
+                return "unavailable", None
+            if actor_type != "User":
+                continue
+            if not isinstance(created_at, str) or type(event_id) is not int:
+                return "unavailable", None
+            login = actor.get("login")
+            actor_id = actor.get("id")
+            if not isinstance(login, str) or not login or type(actor_id) is not int:
+                return "unavailable", None
+            if actor_id == guard_user_id:
+                continue
+            return "ok", DraftHold(actor_id=actor_id, login=login, created_at=created_at)
+    except TimelineUnavailable:
+        return "unavailable", None
+    if newest_is_ready:
+        return "pending", None
+    return "ok", None
+
+
+def hold_state(
+    status: str, hold: DraftHold | None, *, draft: bool, head: str, first_head: str, first_created_at: str
+) -> str:
+    """The draft hold as lifecycle reconciliation lets it hold (`automerge.hold_state`): `none`, `held`, `pending` or
+    `unavailable`; a hold is released by a first-run review comment that names the current head and is newer than it."""
+    if status == "pending":
+        return "pending" if draft else "none"
+    if status != "ok":
+        return "unavailable"
+    if hold is None:
+        return "none"
+    named, held = _utc(first_created_at) if first_created_at else None, _utc(hold.created_at)
+    released = bool(first_head) and first_head == head and named is not None and held is not None and named > held
+    return "none" if released else "held"
+
+
+def draft_hold(
+    events: Iterable[Any], *, guard_user_id: int, draft: bool, head: str, first_head: str, first_created_at: str
+) -> str:
+    """The fact `draft_hold` (`automerge.guard_sync`'s last step): the hold of the timeline classified; a timeline the
+    guard's code fails on is `unavailable`."""
+    try:
+        status, hold = load_draft_hold(events, guard_user_id=guard_user_id)
+    except RateLimited:
+        raise
+    except Exception:  # fail closed, as the device does on a timeline the guard's code does not expect
+        return "unavailable"
+    return hold_state(status, hold, draft=draft, head=head, first_head=first_head, first_created_at=first_created_at)
