@@ -17,14 +17,14 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   `stopped`). Only a candidate's assignment item, and that of a link whose outcome is pending, carries `auto_merge`
   (`assignments`). The workgroup switch is an emergency stop; the setting `off` of one link is the explicit opt-out.
 - **Classes** (ADR-695 addendum of 2026-12-14, ADR-1276, rule of the owner of 2026-12-15): only a head in a class of
-  its repository merges automatically - tests, a feature behind a switch that is off in production, or a bug fix
-  (`conditions.CLASSES`) -, whatever wants the link. The assignment of every candidate carries `by_class` true, so the
-  device reports the class of the head (`change_class`, from the trusted `.github/auto-merge.json` on the default
-  branch, the pull request's changed paths, its text, the repository's feature switches and the two review comments;
-  `none` with a `class_reason` otherwise). A head in no class waits `not_eligible` (`conditions.first_missing`) with the
-  device's `class_reason`, stored with the state (`State.class_reason`), shown on the link (`view`) and audited, so
-  everybody sees why it does not merge; a person merges it. `classed` records that the row was decided for a link
-  whose setting is `inherit` while its task's mode is off.
+  its repository merges automatically (`conditions.CLASSES`: tests only, and the Markdown records of tests), whatever
+  wants the link. The assignment of every candidate carries `by_class` true, so the device reports the class of the
+  head it already reports for the audit (`change_class`, from the trusted `.github/auto-merge.json` and the changed
+  paths); no new read of the device. A head in no class waits `not_eligible` (`conditions.first_missing`) with its
+  `class_reason` (`no_class`, or `unread` without a reported class), stored with the state (`State.class_reason`),
+  shown on the link only while it waits so (`view`) and audited, so everybody sees why it does not merge; a person
+  merges it. The classes `feature_off` and `bugfix` follow when the hub reads the facts itself (ADR-1316, P5).
+  `classed` records that the row was decided for a link whose setting is `inherit` while its task's mode is off.
 - **Finished** (owner decision of 2026-12-14): every assignment carries `finished` true, and the device reports the
   facts of the owner's rule besides those of ADR-695 section 10: `head_release`, `review1`, `guard_source`,
   `migration_files`, `wording`, `merge_methods`, `light_missing` and `red_checks` (`conditions`); an older device
@@ -503,9 +503,10 @@ def view(link: Link) -> dict[str, Any]:
         "conditions": conditions_json(link.conditions),
         "effective": link.candidate,
         **shown,
-        "class_reason": (why or "unread") if shown["reason"] == NOT_ELIGIBLE else None,
         "refusals": 0 if state is None else state.refusals,
         "updated_at": None if state is None or state.updated_at is None else format_time(state.updated_at),
+        # only while the head waits `not_eligible` (ADR-1276): a client before it reads every other row as before
+        **({"class_reason": why or "unread"} if shown["reason"] == NOT_ELIGIBLE else {}),
     }
 
 

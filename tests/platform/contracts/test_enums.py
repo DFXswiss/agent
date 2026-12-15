@@ -795,8 +795,8 @@ def test_enum_files_are_described() -> None:
 
 
 SPEC_AUTO_MERGE_REASONS = (
-    "workgroup_off no_merge_account unread not_eligible closed draft fork release_base base_not_allowed draft_hold guard review1"
-    " review2 checks migrations not_mergeable changes_requested pr_text merge_criteria protected_path merge_method"
+    "workgroup_off no_merge_account unread not_eligible closed draft fork release_base base_not_allowed draft_hold guard"
+    " review1 review2 checks migrations not_mergeable changes_requested pr_text merge_criteria protected_path merge_method"
     " approvals named_checks quiet_time refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons" and contracts/changes/ADR-1276.md (`not_eligible`): the conditions in the

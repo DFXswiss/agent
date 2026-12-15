@@ -124,9 +124,9 @@ def test_auto_merge_line_shows_the_hubs_answer() -> None:
 
 def test_a_head_in_no_class_shows_why() -> None:
     """ADR-1276: `not_eligible` with the hub's `class_reason`; a hub before it sends no field."""
-    waiting = {**MERGE, "reason": "not_eligible", "class_reason": "paths"}
+    waiting = {**MERGE, "reason": "not_eligible", "class_reason": "no_class"}
     assert pulls.valid_auto_merge(waiting)
-    assert pulls.auto_merge_line(waiting) == "Auto-merge: waiting - not_eligible: paths"
+    assert pulls.auto_merge_line(waiting) == "Auto-merge: waiting - not_eligible: no_class"
     for why in pulls.AUTO_MERGE_CLASS_REASONS:
         assert pulls.valid_auto_merge({**waiting, "class_reason": why})
     assert pulls.valid_auto_merge({**MERGE, "class_reason": None})

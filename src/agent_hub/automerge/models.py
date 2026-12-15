@@ -49,25 +49,9 @@ class FactsModel(BaseModel):
     approvals: int = Field(ge=0, le=100)
     named_checks: Literal["success", "failure", "pending", "missing", "none"]
     head_at: Time
-    change_class: Literal["markdown", "tests", "feature_off", "bugfix", "none"] | None = None
-    """Optional (ADR-695 addendum of 2026-12-14, ADR-1276): for an item whose assignment carried `by_class`."""
-    class_reason: (
-        Literal[
-            "unread",
-            "no_classes",
-            "undeclared",
-            "declaration_invalid",
-            "paths",
-            "flag_missing",
-            "flag_on",
-            "features_changed",
-            "flag_unused",
-            "no_regression_test",
-            "unconfirmed",
-        ]
-        | None
-    ) = None
-    """Optional (ADR-1276): why the head is in no class, only with `change_class` `none`."""
+    change_class: Literal["markdown", "tests", "none"] | None = None
+    """Optional (ADR-695 addendum of 2026-12-14): for an item whose assignment carried `by_class` (every candidate of a
+    hub of ADR-1276)."""
     review1: Literal["clean", "defects", "missing"] | None = None
     """Optional, like the other facts below (owner decision of 2026-12-14): only for an item whose assignment carried
     `finished`; absent, each fails closed (`agent_hub.automerge.conditions`), so the report of an older device that

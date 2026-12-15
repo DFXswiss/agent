@@ -89,7 +89,7 @@ describe('the link’s auto_merge', () => {
     // a hub before ADR-1276 sends no field; a null or a reason beside another reason shows none
     expect(parseAutoMerge(waiting)!.classReason).toBeNull();
     expect(parseAutoMerge({ ...waiting, class_reason: null })!.classReason).toBeNull();
-    expect(parseAutoMerge({ ...MERGE, class_reason: 'paths' })!.classReason).toBeNull();
+    expect(parseAutoMerge({ ...MERGE, class_reason: 'no_class' })!.classReason).toBeNull();
     for (const wrong of ['because', 1, true, 'not_eligible']) {
       expect(parseAutoMerge({ ...waiting, class_reason: wrong }), String(wrong)).toBeNull();
     }

@@ -107,27 +107,11 @@ The conditions of ADR-695 §3 stay the same.
 
 ## Only changes that alter nothing in production (ADR-1276)
 
-[ADR-1276](../adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (owner's rule of 2026-12-15): every automatic merge needs a head in a class of the trusted `.github/auto-merge.json`, also for a pull request set `on` or a task with the mode.
-A head in no class waits `not_eligible`, and the pull request shows why ("Auto-merge: waiting - not_eligible: <reason>").
-Besides `markdown` and `tests` the file may name:
-
-```json
-"feature_off": {
-  "paths": ["src/**", "web/src/**", "tests/**"],
-  "except": ["**/migrations/**", "**/*.sql"],
-  "flags": { "file": "src/agent_hub/features.json", "environment": "prd" }
-},
-"bugfix": {
-  "paths": ["src/**", "web/src/**", "tests/**"],
-  "except": ["**/migrations/**", "**/*.sql", "src/agent_hub/features.json"],
-  "regression_test": true
-}
-```
-
-- `feature_off`: the pull request's text declares `Auto-merge class: feature_off` and `Feature flag: <name>` (one line per switch, at most eight); the switch file is of the schema `features/v1`.
-- `bugfix`: the text declares `Auto-merge class: bugfix`; with `regression_test` a changed path of the class `tests` must prove the fix.
-- Both: Review 1 and Review 2 of the head each name the class in a line `Auto-merge class: <class>` (CONTRIBUTING.md, docs/a38.md rule 7).
-- A runner before ADR-1276 reads a file with these classes as no classes: nothing merges automatically on its devices until it is updated.
+[ADR-1276](../adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (owner's rule of 2026-12-15): every automatic merge needs a head in a class of the trusted `.github/auto-merge.json` (`tests`, with the Markdown records of `markdown`), also for a pull request set `on` or a task with the mode.
+A head in no class waits `not_eligible`, and the pull request shows why ("Auto-merge: waiting - not_eligible: <reason>"); the task's session is not told of it.
+A bug fix and a feature behind a switch that is off for `prd` are in no class the hub decides today (ADR-1276 section 3): a person merges them.
+- The hub asks every candidate's device for the class (`by_class`); the device reads it as for any link left `inherit`.
+- A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
 
 ## What the task is told
 
@@ -191,15 +175,12 @@ every pull request a person set `off`.
 - Shown: `release_base`, `protected_path`, `fork`
   - Meaning: never automatic
   - Remedy: a person merges
-- Shown: `not_eligible: paths`, `undeclared`, `declaration_invalid`, `flag_missing`, `flag_on`, `features_changed`, `flag_unused`, `no_regression_test`, `no_classes`
-  - Meaning: the head is in no class of ADR-1276: it changes production or its class is not proven
-  - Remedy: a person merges it; or the author splits the change, declares the right class or adds the missing switch or regression test, and the reviews run again
-- Shown: `not_eligible: unconfirmed`
-  - Meaning: the machine's checks of the declared class hold, but Review 1 and Review 2 of the head do not both confirm it
-  - Remedy: the reviews of the head write the line `Auto-merge class: <class>` when the class is true; otherwise a person merges
+- Shown: `not_eligible: no_class`
+  - Meaning: the head is in no class of ADR-1276 the hub merges: it is not tests only (also a bug fix or a feature behind a switch that is off, which the hub does not decide yet)
+  - Remedy: a person merges it
 - Shown: `not_eligible: unread`
-  - Meaning: the class could not be read (a file list GitHub cut, a switch file that does not read, or a runner before ADR-1276)
-  - Remedy: update the runner; a pull request with a cut file list is merged by a person
+  - Meaning: the device reported no class for the head (a runner before the classes)
+  - Remedy: update the runner; until then a person merges it
 - Shown: `guard` for a pull request of a repository in `a38.guard_removed`
   - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks Review 1 and Review 2 itself)
   - Remedy: read the gate's check run on the head; it is red while a check the ruleset requires is missing or red

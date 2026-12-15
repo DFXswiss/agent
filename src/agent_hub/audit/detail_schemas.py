@@ -2591,25 +2591,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "protected": [{"type": "boolean"}],
             "approvals": [{"type": "integer", "minimum": 0, "maximum": 100}],
             "named_checks": [{"type": "string", "enum": ["success", "failure", "pending", "missing", "none"]}],
-            "change_class": [{"type": "string", "enum": ["markdown", "tests", "feature_off", "bugfix", "none"]}],
-            "class_reason": [
-                {
-                    "type": "string",
-                    "enum": [
-                        "unread",
-                        "no_classes",
-                        "undeclared",
-                        "declaration_invalid",
-                        "paths",
-                        "flag_missing",
-                        "flag_on",
-                        "features_changed",
-                        "flag_unused",
-                        "no_regression_test",
-                        "unconfirmed",
-                    ],
-                }
-            ],
+            "change_class": [{"type": "string", "enum": ["markdown", "tests", "none"]}],
+            "class_reason": [{"type": "string", "enum": ["unread", "no_class"]}],
             "review1": [{"type": "string", "enum": ["clean", "defects", "missing"]}],
             "guard_source": [{"type": "string", "enum": ["status", "approval"]}],
             "migration_files": [{"type": "boolean"}],

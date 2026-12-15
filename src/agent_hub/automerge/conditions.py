@@ -48,12 +48,13 @@ the condition's reason.
   head's commit.
 
 `classed` is the class of the head (ADR-1276, rule of the owner of 2026-12-15): it holds only for a `change_class` of
-`CLASSES` - `markdown`, `tests`, `feature_off` or `bugfix` - and fails closed for `none`, a class the device did not
-report (None) and any other value. Every link a person did not set `off` is a candidate (owner decision of 2026-12-14,
-`agent_hub.automerge.store` "Candidate"), but only a head in a class may merge: `not_eligible` is missing while the head
-is in no class. It is checked twice: right after `unread` for every reason the device names (`class_reason`) but
-`unconfirmed`, so a head that can never merge shows why at once, and right after `review2` for a head whose class only
-the reviews have not confirmed yet, so a head that waits for its reviews shows `guard`, `review1` or `review2` first.
+`CLASSES` - `markdown` or `tests`, which the device already reports from the paths of the head - and fails closed for
+`none`, a class the device did not report (None) and any other value. Every link a person did not set `off` is a
+candidate (owner decision of 2026-12-14, `agent_hub.automerge.store` "Candidate"), but only a head in a class may
+merge: `not_eligible` is missing while the head is in no class, right after `unread`, so a head that can never merge
+shows why at once (`class_reason`: `unread` without a reported class, else `no_class`). The classes `feature_off` and
+`bugfix` of ADR-1276 are decided by the hub once it reads the facts itself (ADR-1316, P5); until then such a head is in
+no class and a person merges it.
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -97,25 +98,11 @@ REASONS = (
 """The conditions in the order they are checked (contracts/changes/ADR-695.md, "Reasons")."""
 OUTCOMES = ("refused", "outdated", "stopped")
 """The reasons after an attempt (`refused`, `outdated`) and after three refusals of one head (`stopped`)."""
-CLASSES = ("markdown", "tests", "feature_off", "bugfix")
-"""The classes of a head that may merge automatically (module docstring, ADR-1276): only tests, a feature behind a
-switch that is off in production, or a bug fix - and the Markdown documents of the tests class's records."""
-CLASS_REASONS = (
-    "unread",
-    "no_classes",
-    "undeclared",
-    "declaration_invalid",
-    "paths",
-    "flag_missing",
-    "flag_on",
-    "features_changed",
-    "flag_unused",
-    "no_regression_test",
-    "unconfirmed",
-)
-"""Why the device found a head in no class (`Facts.class_reason`, contracts/changes/ADR-1276.md); shown after
-`not_eligible`."""
-UNCONFIRMED = "unconfirmed"
+CLASSES = ("markdown", "tests")
+"""The classes of a head that may merge automatically today (module docstring, ADR-1276): tests only, and the
+Markdown records of tests."""
+CLASS_REASONS = ("unread", "no_class")
+"""Why a head is in no class (`class_reason`, contracts/changes/ADR-1276.md), shown after `not_eligible`."""
 METHODS = ("merge", "squash")
 """The merge methods the hub orders, in the order it prefers them (`method_of`): a merge commit keeps the reviewed,
 signed commits; a squash commit holds exactly the reviewed tree. A rebase is never ordered: it writes new commits that
@@ -149,8 +136,8 @@ class Facts:
     named_checks: str
     head_at: datetime
     change_class: str | None = None
-    """The class of the head (`markdown`, `tests`, `feature_off`, `bugfix`, `none`); None when the report carried none
-    (a runner before the classes)."""
+    """The class of the head (`markdown`, `tests`, `none`); None when the report carried none (a runner before the
+    classes)."""
     review1: str | None = None
     """The Review 1 comment the guard counts on the head: `clean`, `defects` or `missing`; None from a device that does
     not report it (module docstring)."""
@@ -171,9 +158,6 @@ class Facts:
     red_checks: bool | None = None
     """A check failed other than the verdicts on A38 (the gate's `agent/approval`, the guard's status), which stay red
     while the light checks are missing; None from a device that does not report it, which counts as a red check."""
-    class_reason: str | None = None
-    """Why the head is in no class (`CLASS_REASONS`), only with `change_class` `none`; None otherwise or from a runner
-    before ADR-1276."""
 
 
 def classed(facts: Facts) -> bool:
@@ -182,15 +166,9 @@ def classed(facts: Facts) -> bool:
 
 
 def class_reason(facts: Facts) -> str:
-    """The reason shown after `not_eligible` for a head in no class: the device's word when it is one of
-    `CLASS_REASONS`, else `unread` (no class reported, or a word the hub does not know)."""
-    found = facts.class_reason
-    return found if found is not None and found in CLASS_REASONS else "unread"
-
-
-def _ineligible(facts: Facts) -> bool:
-    """The head is in no class for a reason that no review can change (module docstring)."""
-    return not classed(facts) and class_reason(facts) != UNCONFIRMED
+    """The reason shown after `not_eligible` for a head in no class: `unread` when the report carried no class (a
+    runner before the classes), else `no_class` (`none`, or a word the hub does not know)."""
+    return "unread" if facts.change_class is None else "no_class"
 
 
 def method_of(facts: Facts) -> str | None:
@@ -248,7 +226,7 @@ def _quiet(facts: Facts, conditions: Conditions, now: datetime) -> bool:
 
 Missing = Callable[[Facts, Conditions, datetime], bool]
 CHECKS: tuple[tuple[str, Missing], ...] = (
-    ("not_eligible", lambda facts, _conditions, _now: _ineligible(facts)),
+    ("not_eligible", lambda facts, _conditions, _now: not classed(facts)),
     ("closed", lambda facts, _conditions, _now: facts.open is not True),
     ("draft", lambda facts, _conditions, _now: facts.draft is not False),
     ("fork", lambda facts, _conditions, _now: facts.fork is not False),
@@ -258,7 +236,6 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("guard", lambda facts, _conditions, _now: _guard(facts)),
     ("review1", lambda facts, _conditions, _now: facts.review1 != "clean"),
     ("review2", lambda facts, _conditions, _now: facts.review2 != "clean"),
-    ("not_eligible", lambda facts, _conditions, _now: not classed(facts)),  # the reviews have not confirmed it yet
     ("checks", lambda facts, _conditions, _now: facts.checks != "success"),
     ("migrations", lambda facts, _conditions, _now: _migrations(facts)),
     ("not_mergeable", lambda facts, _conditions, _now: facts.mergeable is not True),
@@ -271,7 +248,7 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("named_checks", lambda facts, conditions, _now: bool(conditions.checks) and facts.named_checks != "success"),
     ("quiet_time", _quiet),
 )
-"""The conditions on the facts, in the order of `REASONS` after `unread` (`not_eligible` twice, module docstring): each
+"""The conditions on the facts, in the order of `REASONS` after `unread` (module docstring): each
 predicate is true while its condition is missing."""
 
 

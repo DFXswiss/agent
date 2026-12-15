@@ -2,14 +2,14 @@
 
 Status: Accepted (2026-12-15, rule of the owner; the decisions of section 9 taken on 2026-12-15).
 Extends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge per task and pull request), its addendum of 2026-12-14 (the classes) and the owner decision of 2026-12-14 (merge by default); it weakens no condition of them.
-Builds on [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (no merge without Review 1 and a defect-free Review 2 of the merged head).
+Builds on [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (no merge without Review 1 and a defect-free Review 2 of the merged head) and follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only).
 
-- [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60)
+- [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no (ADR-695 recorded the deviation of automatic merges)
 - Summary: The hub merges a pull request automatically only when its head is in a class that changes nothing in production: tests only, a new feature completely behind a feature switch that is off in production, or a bug fix.
-  This holds for every candidate, also when the pull request's setting, the task's working mode or the workgroup switch is on, in every workgroup of every organization of the platform.
-  The class is checked by machine on the watching device: the changed paths, the pull request's text, the repository's feature switches, and a confirmation by Review 1 and Review 2 of exactly that head.
-  A head in no class does not merge, and the pull request shows why: "Auto-merge: waiting - not_eligible: <reason>".
+  This holds for every candidate, whatever the pull request's setting, the task's working mode or the workgroup switch say, in every workgroup of every organization of the platform.
+  Built now: the class gate on the hub with the class `tests` (and the Markdown records of tests) that the device already reports; a head in no class waits "Auto-merge: waiting - not_eligible: <reason>" and a person merges it.
+  The classes `feature_off` and `bugfix` are decided by the hub once it reads the facts of a pull request itself (ADR-1316, work package P5); until then a person merges such a pull request.
   The switch per pull request stays as it is (`on`, `off`, `inherit`), and `off` always wins.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -29,13 +29,14 @@ What existed before this decision:
 - Since the owner decision of 2026-12-14 ([#1228](https://github.com/DFXswiss/agent/pull/1228), "merge by default") every link a person did not set `off` is a candidate, and the class of the head (`markdown`, `tests`, `none`) decided nothing.
   The hub merged every finished change: a new feature that is on in production, a migration, a backfill.
 - [#1088](https://github.com/DFXswiss/agent/pull/1088) resolves conflicts of task pull requests automatically; a resolution is a new head, which needs its own reviews and its own class.
+- The same day the owner set rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)): every GitHub read for coordination, the auto-merge facts among them, runs on the hub, and no change may add coordination to the runner device.
 
 ## Decision
 
 ### 1. Switches per pull request, task and workgroup stay as they are
 
 - Per pull request `on`, `off` or `inherit` ([ADR-695](695-auto-merge-per-task-and-pull-request.md) §1): in the web's pull request view (the task's tab and the workgroup's "Pull requests" page), with the agent tool `pr auto-merge --task <t> --pr <n> on|off|inherit`, and through `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`.
-- `off` always wins: a link set `off` is never a candidate, whatever the task's mode, the workgroup switch or the class say (`agent_hub.automerge.store.Link.candidate`: `off` is neither `wanted` nor `by_class`).
+- `off` always wins: a link set `off` is never a candidate, whatever the task's mode, the workgroup switch or the class say (`agent_hub.automerge.store.Link.candidate`).
 - A session may only set `off`.
 - The switches are necessary, never sufficient: none of them lets a head in no class merge.
 
@@ -43,77 +44,69 @@ What existed before this decision:
 
 A head is in exactly one of these classes, or in none:
 
-- `tests`: every changed path is a test file of the class `tests` of the trusted `.github/auto-merge.json` (as since the addendum of 2026-12-14).
+- `tests`: every changed path is a test file of the class `tests` of the trusted `.github/auto-merge.json`.
   `markdown` stays a part of it: the acceptance, measurement and manual-check records of the class `markdown` are the written results of tests (decision P1 of section 9).
-- `feature_off`: a new feature completely behind a feature switch that is off in production.
+- `feature_off`: a new feature completely behind a feature switch that is off in production, and nothing that runs differently while the switch is off (no unswitched job, query rework or data backfill).
 - `bugfix`: the change fixes a proven wrong behaviour and adds no new function.
 
 Everything else is in no class: a feature that is on in production, a migration or a backfill, a change of CI, deploy or dependencies, a refactoring, a mix of a class with anything else.
 
-### 3. How the class is decided and proven
+### 3. How the class is decided
 
-As much as possible by machine, on the watching device (ADR-820: the device measures, the hub decides), with the reviews as the confirmation of what no machine can judge:
+- **Now:** the hub decides the class gate (`agent_hub.automerge.conditions`: `CLASSES`, the condition `not_eligible`) on the class the watching device already reports from the trusted `.github/auto-merge.json` and the changed paths (ADR-695 addendum of 2026-12-14).
+  The hub asks every candidate's device for it (`by_class` in the assignment); the device reads nothing it did not read before for a link left `inherit`, and gains no new read, no new decision and no new notice (rule E-88).
+  `tests` and `markdown` are therefore decided by the paths alone, by the repository's own patterns.
+- **With P5 of ADR-1316:** when the hub reads the facts of a pull request itself (its reader of ADR-1137), it decides `feature_off` and `bugfix` there, by machine as far as possible:
+  - a declaration in the pull request's text, exactly one line `Auto-merge class: <class>`, and for `feature_off` one line `Feature flag: <name>` per switch;
+  - every changed path in the class's `paths` of the trusted file (no migration, no CI, deploy or dependency file; for a bug fix no feature switch and no contract);
+  - for `feature_off`: each named switch exists in `src/agent_hub/features.json` and is `false` for `prd` at the head and at the base, no other switch goes on for `prd`, and the change reads the switch in a code file;
+  - for `bugfix`: a changed test of the class `tests` as the regression test;
+  - a confirmation by the counted Review 1 and Review 2 comments of the head, each naming the class; whether a feature is completely behind its switch, and whether a bug fix fixes a proven wrong behaviour without a new function, is part of both reviews, and a wrong class is a defect of the review.
 
-1. **Paths** (all classes): the full list of changed paths at the head, both paths of a rename, from GitHub; a list GitHub may have cut is in no class.
-   `tests` and `markdown` are decided by the paths alone.
-   `feature_off` and `bugfix` take only the paths their class's `paths` match and its `except` does not; `DFXswiss/agent` leaves out migrations (`**/migrations/**`, `**/*.sql`), the legacy client and the guard, the guest, build configuration and, for a bug fix, the feature switches and the contracts.
-2. **Declaration** (`feature_off`, `bugfix`): exactly one class in lines `Auto-merge class: <class>` of the pull request's text, usually as a further line of `Production impact` (CONTRIBUTING.md "Pull request text" allows further lines there).
-   No line is `undeclared`, a value that is no class or two different values are `declaration_invalid`.
-3. **Feature switches** (`feature_off`): one to eight lines `Feature flag: <name>`.
-   In the repository's switch file of the schema `features/v1` (`flags.file`, for `DFXswiss/agent` `src/agent_hub/features.json`) each named switch exists at the head (`flag_missing`) and is off in the production environment (`flags.environment`, `prd`) at the head and at the base (`flag_on`).
-   The change switches no other feature on in production and removes none that was on (`features_changed`).
-   Each named switch appears as a word in a line the change adds outside the switch file and the tests (`flag_unused`): the new code reads the switch.
-4. **Regression test** (`bugfix` with `regression_test`): at least one changed path is a test file of the class `tests` (`no_regression_test`).
-5. **Confirmation** (`feature_off`, `bugfix`): the counted Review 1 comment and the counted Review 2 comment of exactly that head each name the declared class once in a line `Auto-merge class: <class>` (`unconfirmed` otherwise).
-   The reviewers confirm only what is true; whether a feature is completely behind its switch (no unswitched job, query rework or backfill that runs while it is off), and whether a bug fix fixes a proven wrong behaviour without a new function, is part of Review 1 and Review 2 ([docs/a38.md](../../a38.md)): a wrong declaration is a defect, and a Review 2 with a defect never merges (ADR-1153).
+Why this split:
 
-Why this design:
-
-- The paths and the switches are facts no author can talk around: a migration or a switch that is on stops the merge whatever the text says.
-- The declaration makes the author's claim explicit and visible on the pull request.
-- The confirmation binds the claim to the reviewed head: the review comments name the head, so a text edited after the reviews needs reviews that confirm the new class, and a new head needs new reviews anyway (ADR-695 §3, ADR-1153).
-- The patterns and the switch file are the repository's own (`.github/auto-merge.json`, a protected path of ADR-695 §4), so every repository of the organization sets its own conventions, and a repository without the file has no class and nothing of it merges automatically (fail closed).
+- The class gate itself is a decision of the hub, which E-76 and E-88 ask for, and it fails closed at once: no switch can merge a production change any more.
+- The checks of `feature_off` and `bugfix` need reads of GitHub (the switch file at two commits, the patches, the text and the review comments); built on the device they would add coordination to the runner, which rule E-88 forbids, and they would spend the bucket whose exhaustion caused the incident of ADR-1316.
+- A class the hub does not decide yet is no class: such a pull request is merged by a person, which is what the rule asks for every change in doubt.
 
 ### 4. Fail closed and visible
 
 - A head in no class is no merge, also with every other condition met.
-- A candidate whose head is in no class waits `not_eligible`, and the device's reason is shown with it: "Auto-merge: waiting - not_eligible: <reason>" in the web, in `pr show` of the agent tool and in the link answer (`class_reason`); the reason is audited on the task (`pr.auto_merge`, event `waiting`).
-- `not_eligible` is checked right after `unread`, before every other condition, so a head that can never merge shows why at once.
-  Only `unconfirmed` is checked after `review2`: a head whose class only lacks the reviews' confirmation shows `guard`, `review1` or `review2` first.
+- A candidate whose head is in no class waits `not_eligible`, checked right after `unread` and before every other condition, so a head that can never merge shows why at once.
+- The link answer carries `class_reason` only while it waits so: `no_class` when the device reported the head in no class, `unread` when the report carried no class (a runner before the classes).
+  The web and `pr show` of the agent tool show "Auto-merge: waiting - not_eligible: <reason>"; the reason is audited on the task (`pr.auto_merge`, event `waiting`).
+- The task's session is not told of `not_eligible`: the device writes the notices of auto-merge today, and a new notice there is coordination on the runner; the hub tells it once it writes the notices itself (ADR-1316, P4).
 - The hub marks no draft in no class ready and starts no light checks for it (`ready_wanted`, `dispatch_wanted`): a person merges it.
-- A reason the device cannot read (a file, a list or a switch file that does not read) is `unread`, never a pass.
 
 ### 5. Organization level
 
-The hub applies the rule to every candidate of every workgroup, so it holds in every workgroup of the organization DFX and of every other organization of the platform, without a setting.
+The hub applies the rule to every candidate of every workgroup, so it holds in every workgroup of the organization DFX and of every other organization of the platform, without a setting (decision P3).
 No workgroup, task or pull request setting can lift it.
 
 ### 6. Where it is built
 
 - Hub: `agent_hub.automerge.conditions` (`not_eligible`, `CLASSES`, `CLASS_REASONS`), `agent_hub.automerge.store` (`by_class` for every candidate, `class_reason` with the state, the view and the audit), migration `20261215105049_auto_merge_class_reason`.
-- Device: `agent_runner.github.automerge` (`classify`, `declaration`, `declared_flags`, `switch_reason`, `used`, `confirmation`).
+- Device: unchanged.
 - Contracts: `contracts/changes/ADR-1276.md`.
 - Clients: the web's auto-merge line and the agent tool's `pr show` show `not_eligible: <reason>`.
-- Repository: the classes `feature_off` and `bugfix` in `.github/auto-merge.json`; the rule in CONTRIBUTING.md (**Auto-merge**), in [docs/a38.md](../../a38.md) for the reviewers and in the runbook [auto-merge](../runbooks/auto-merge.md).
+- Repository: the rule in CONTRIBUTING.md and the runbook [auto-merge](../runbooks/auto-merge.md).
 
 ### 7. Open pull requests
 
 - **#1228** (merged: the hub merges every finished pull request by itself): this ADR is the class gate that #1228 needs.
-  Together they read: the hub merges every finished pull request into `develop` by itself, if and only if its head is in a class of section 2.
-  The default of #1228 decides which links are candidates, this ADR decides which heads of them may merge (decision P2).
+  Together they read: the hub merges every finished pull request into `develop` by itself, if and only if its head is in a class of section 2 (decision P2).
 - **#1088** (fixes conflicts automatically): a resolved conflict is a new head; it needs its own Review 1 and Review 2 and its own class, and it merges automatically only in a class.
-  A merge commit that brings the base into the branch adds the base's paths to no class, because the class reads the pull request's own changed paths.
+  The class reads the pull request's own changed paths, so the base's files that a merge commit brings in add nothing to them.
 
 ### 8. Consequences
 
-- A pull request that changes production behaviour other than through a bug fix - a feature that is on, a migration, a configuration - always stays with a person, also with auto-merge switched on.
-- Authors of a bug fix or of a switched-off feature write two or three lines more into the pull request's text, and reviewers confirm the class in their comments.
-- A runner before this ADR reads the new `.github/auto-merge.json` as no classes and merges nothing automatically until it is updated (fail closed).
+- A pull request that changes production behaviour - a feature that is on, a migration, a configuration - always stays with a person, also with auto-merge switched on.
+- Until P5, bug fixes and features behind a switch that is off are merged by a person as well; only tests-only pull requests merge automatically.
 - Switching a feature on in production is never automatic: the pull request that sets its `prd` to `true` is in no class.
 
 ## 9. Decisions of the owner
 
-The owner answered on 2026-12-15 (22:15 CET): "P1 yes, P2 yes, P3 keep as it is".
+The owner answered on 2026-12-15 (22:15 CET), verbatim: "P1 yes, P2 yes, P3 keep as it is".
 
 - #: P1
   - Question: May the class `markdown` (only acceptance, measurement and manual-check records) stay as a part of the tests?
@@ -124,12 +117,12 @@ The owner answered on 2026-12-15 (22:15 CET): "P1 yes, P2 yes, P3 keep as it is"
   - Proposal: yes for all classes; `off` on the pull request always stops it
   - Owner's answer (2026-12-15): yes
 - #: P3
-  - Question: May the rule hold for every organization of the platform, which is stricter than DFX alone?
+  - Question: The rule was built for every organization of the platform, which is stricter than DFX alone; keep it so?
   - Proposal: yes, no organization gets automatic merges of production changes
-  - Owner's answer (2026-12-15): keep it as it is
+  - Owner's answer (2026-12-15): "keep as it is", read as: the rule stays built for every organization
 
 ## Alternatives considered
 
-- **A label or a field in the pull request's text alone**: a self-declaration anyone can write; rejected as the only proof, kept as the declaration that the machine checks and the reviews confirm.
+- **The checks of `feature_off` and `bugfix` on the device**: drafted first in this pull request; Review 1 found them to be new coordination on the runner, which rule E-88 forbids; moved to P5 on the hub.
+- **A label or a field in the pull request's text alone**: a self-declaration anyone can write; kept only as the declaration that the hub checks and the reviews confirm.
 - **A classification by a model on the platform**: not reproducible and not reviewable; rejected.
-- **Running the regression test against the base** to prove that it fails without the fix: the strongest proof of a bug fix, but it needs a test run per head on the device; left for later, the reviews confirm it until then.

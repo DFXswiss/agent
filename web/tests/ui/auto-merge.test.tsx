@@ -175,13 +175,13 @@ describe('the auto-merge of a linked pull request', () => {
     const why = await sealedRow(t, { task: TASK, ref: REF });
     const bare = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
     await tab(t, [
-      { ...why, auto_merge: { ...MERGE, reason: 'not_eligible', class_reason: 'flag_on' } },
+      { ...why, auto_merge: { ...MERGE, reason: 'not_eligible', class_reason: 'no_class' } },
       { ...bare, auto_merge: { ...MERGE, reason: 'not_eligible' } },
     ]);
     const [first, second] = screen.getAllByTestId('pulls.auto-merge');
-    expect(first).toHaveTextContent('Auto-merge: waiting – not eligible: the feature switch is on in production');
-    expect(first).toHaveAttribute('data-class-reason', 'flag_on');
-    expect(second).toHaveTextContent('not eligible: auto-merge is only for tests, features behind a switch');
+    expect(first).toHaveTextContent('Auto-merge: waiting – not eligible: the change is not tests only');
+    expect(first).toHaveAttribute('data-class-reason', 'no_class');
+    expect(second).toHaveTextContent('not eligible: auto-merge is only for changes that alter nothing in production');
     expect(second).toHaveAttribute('data-class-reason', '');
   });
 

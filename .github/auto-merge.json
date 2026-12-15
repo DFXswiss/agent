@@ -77,54 +77,6 @@
         "web/tests/scripts/**",
         "web/tests/core/org-skills/skills.test.ts"
       ]
-    },
-    "feature_off": {
-      "paths": [
-        "src/**",
-        "web/src/**",
-        "tests/**",
-        "web/tests/**",
-        "web/e2e/**",
-        "e2e/platform/**",
-        "docs/**",
-        "contracts/**"
-      ],
-      "except": [
-        "**/migrations/**",
-        "**/*.sql",
-        "**/released.txt",
-        "src/agent_cli/**",
-        "src/agent_core/**",
-        "src/agent_guest/**",
-        "web/src/**/*.config.*",
-        "contracts/enums/**"
-      ],
-      "flags": {
-        "file": "src/agent_hub/features.json",
-        "environment": "prd"
-      }
-    },
-    "bugfix": {
-      "paths": [
-        "src/**",
-        "web/src/**",
-        "tests/**",
-        "web/tests/**",
-        "web/e2e/**",
-        "e2e/platform/**",
-        "docs/**"
-      ],
-      "except": [
-        "**/migrations/**",
-        "**/*.sql",
-        "**/released.txt",
-        "src/agent_cli/**",
-        "src/agent_core/**",
-        "src/agent_guest/**",
-        "src/agent_hub/features.json",
-        "web/src/**/*.config.*"
-      ],
-      "regression_test": true
     }
   }
 }

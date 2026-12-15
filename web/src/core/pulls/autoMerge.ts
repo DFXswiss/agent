@@ -52,19 +52,7 @@ export const AUTO_MERGE_REASONS = [
   'stopped',
 ] as const;
 /** `auto_merge_class_reason` (ADR-1276): why a head is in no class; every one has a text in de and en. */
-export const AUTO_MERGE_CLASS_REASONS = [
-  'unread',
-  'no_classes',
-  'undeclared',
-  'declaration_invalid',
-  'paths',
-  'flag_missing',
-  'flag_on',
-  'features_changed',
-  'flag_unused',
-  'no_regression_test',
-  'unconfirmed',
-] as const;
+export const AUTO_MERGE_CLASS_REASONS = ['unread', 'no_class'] as const;
 
 export const APPROVALS_MAX = 10;
 export const CHECKS_MAX = 20;

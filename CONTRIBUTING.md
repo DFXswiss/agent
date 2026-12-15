@@ -239,18 +239,12 @@ The review does not change files.
   The obligation is met only when those review comments exist and, after a Review 2 defect, the fix pull request is merged.
   Until then the task is not done, and the link is shown as "merged, review pending" or "merged, fix pending": on the web page "Pull requests" of the workgroup, whose sub-page "Merged, reviews or fixes pending" lists every such link, in `agent-platform pr list --obligations` and in `pr show` of the pull request.
 - **Auto-merge only for changes that alter nothing in production** (owner's rule of 2026-12-15, [ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)), in the owner's words: „Auto-Merge ist nur für Tests, Funktionen hinter einem deaktivierten PRD-Schalter oder Bugfixes.“
-  The platform merges a pull request automatically only when its head is in exactly one class of the trusted `.github/auto-merge.json`, whatever the pull request's setting, the task's mode or the workgroup switch say; `off` on the pull request always wins.
+  The platform merges a pull request automatically only when its head is in a class of the trusted `.github/auto-merge.json`, whatever the pull request's setting, the task's mode or the workgroup switch say; `off` on the pull request always wins.
   It holds in every workgroup of the organization, and it narrows **Auto-merge** below: a finished pull request in no class is not merged by the hub, and a person merges it.
-  - `tests`: every changed file is a test file of the class (the acceptance and measurement records of the class `markdown` count as tests).
-    The paths alone decide; nothing is declared.
-  - `feature_off`: a new feature completely behind a feature switch that is `false` for `prd` in `src/agent_hub/features.json`, also nothing that runs differently while the switch is off (no unswitched job, query rework or data backfill).
-    The pull request's text carries the lines `Auto-merge class: feature_off` and `Feature flag: <name>` (one per switch), best as further lines of `Production impact`.
-    The machine checks that every changed path is in the class (no migration), that each switch exists and is off for `prd` at the head and at the base, that no other switch goes on for `prd`, and that the new code reads each switch.
-  - `bugfix`: the change fixes a proven wrong behaviour and adds no function.
-    The text carries the line `Auto-merge class: bugfix`; every changed path is in the class (no migration, no feature switch, no contract), and at least one changed file is a test of the class `tests`: the regression test.
-  - Review 1 and Review 2 confirm a declared class: each comment of the final head names it once in a line `Auto-merge class: <class>` inside its `<details>`, and only when it is true; a wrong or unproven class is a defect ([docs/a38.md](docs/a38.md)).
-  - Everything else - a feature that is on in production, a migration, CI, deploy or dependency changes, a refactoring, a mix - is merged by a person, also with auto-merge switched on.
-    The pull request then shows "Auto-merge: waiting - not_eligible: <reason>", for example `paths`, `undeclared`, `flag_on` or `unconfirmed`.
+  - The class the hub merges is `tests`: every changed file is a test file of the class (the acceptance and measurement records of the class `markdown` count as tests); the paths alone decide.
+  - A feature behind a switch that is off for `prd` and a bug fix are classes of the rule that the hub does not decide on its own facts (ADR-1276 section 3, rule E-88): a person merges such a pull request.
+  - Everything else - a feature that is on in production, a migration, CI, deploy or dependency changes, a refactoring, a mix - is merged by a person as well, also with auto-merge switched on.
+  - The pull request then shows "Auto-merge: waiting - not_eligible: no_class" on the platform; the task's session is not told of it (ADR-1276 section 4).
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   the owner's words: "du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!"
   Where this file says "a human merges", the hub merges instead, by default and without any setting, every finished pull request into an allowed base (`develop`) - never a session or a model, only with the organization's separate merge account.
@@ -259,7 +253,7 @@ The review does not change files.
   Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
   A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
   The hub merges with the method the base's rulesets and settings allow (a merge commit, else a squash; here a squash), and when a finished head has no run of its light checks it has the CI gate of ADR-902 started once for that head.
-  It tells the task's session when it merged, when GitHub refused the merge, and why a finished head cannot be merged.
+  It tells the task's session when it merged, when GitHub refused the merge, and why a finished head cannot be merged, except a head in no class, which it shows and audits only (ADR-1276 section 4).
   A finished pull request in a class (**Auto-merge only for changes that alter nothing in production** above) that a person has to merge by hand is a bug of the hub.
   The hub records the class of each head in the audit, and after it merged a head in a class the merge account posts one comment that names the class and the head.
   A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that such a change is never tests-only.

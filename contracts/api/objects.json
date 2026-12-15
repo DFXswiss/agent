@@ -7348,15 +7348,8 @@
           ]
         },
         "class_reason": {
-          "description": "contracts/changes/ADR-1276.md: optional (a hub before ADR-1276 sends none); why the head is in no class of its repository while reason is not_eligible, null otherwise",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/auto_merge_class_reason"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "description": "contracts/changes/ADR-1276.md: optional, present only while reason is not_eligible (a hub before ADR-1276 sends none): why the head is in no class of its repository",
+          "$ref": "#/$defs/auto_merge_class_reason"
         }
       },
       "required": [
@@ -7371,20 +7364,11 @@
       "additionalProperties": false
     },
     "auto_merge_class_reason": {
-      "description": "contracts/changes/ADR-1276.md: why the head of a candidate is in no class of its repository (the closed list of agent_hub.automerge.conditions.CLASS_REASONS); the clients translate it",
+      "description": "contracts/changes/ADR-1276.md: why the head of a candidate is in no class of its repository (the closed list of agent_hub.automerge.conditions.CLASS_REASONS): no_class (the device reported the head in no class) or unread (the report carried no class); the clients translate it",
       "type": "string",
       "enum": [
         "unread",
-        "no_classes",
-        "undeclared",
-        "declaration_invalid",
-        "paths",
-        "flag_missing",
-        "flag_on",
-        "features_changed",
-        "flag_unused",
-        "no_regression_test",
-        "unconfirmed"
+        "no_class"
       ]
     },
     "auto_merge_order": {
@@ -7480,7 +7464,7 @@
           "additionalProperties": false
         },
         "by_class": {
-          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: present (true) when the device reports change_class (and class_reason for none) with the facts; a hub of ADR-1276 sends it for every candidate, because only a head in a class merges (a hub before it only for a link whose setting is inherit while its task's mode is off)",
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: present (true) when the device reports change_class with the facts; a hub of ADR-1276 sends it for every candidate, because only a head in a class merges (a hub before it only for a link whose setting is inherit while its task's mode is off)",
           "const": true
         },
         "finished": {
@@ -7614,19 +7598,13 @@
           "$ref": "../common.json#/$defs/time"
         },
         "change_class": {
-          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: only for an item whose assignment carried by_class: markdown or tests when every changed path of the head (both paths of a rename) falls in that class of the trusted .github/auto-merge.json on the default branch; feature_off or bugfix when the pull request's text declares it, its paths, switches or regression test hold and both counted review comments confirm it; else none; with none every other fact is its failing value (not read), except for class_reason unconfirmed",
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: only for an item whose assignment carried by_class: markdown or tests when every changed path of the head (both paths of a rename) falls in that class of the trusted .github/auto-merge.json on the default branch, else none; since ADR-1276 only a head in a class merges",
           "type": "string",
           "enum": [
             "markdown",
             "tests",
-            "feature_off",
-            "bugfix",
             "none"
           ]
-        },
-        "class_reason": {
-          "description": "contracts/changes/ADR-1276.md: optional, only with change_class none: why the head is in no class",
-          "$ref": "#/$defs/auto_merge_class_reason"
         },
         "review1": {
           "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: only for an item whose assignment carried finished, like every fact below: the Review 1 comment the guard counts on the head - clean only when its block names exactly this head and reports the integer defects 0 (owner decision of 2026-12-15), defects, or missing (none, a stale one, one of an older head - also with only Markdown changes after it -, or one that does not read)",

@@ -189,31 +189,20 @@
       ]
     },
     "change_class": {
-      "description": "ADR-695 addendum of 2026-12-14 and ADR-1276: the class of the head the hub decided on (markdown, tests, feature_off, bugfix or none); absent when the report carried none and in a row with reason not_eligible, whose class_reason stands for it",
+      "description": "ADR-695 addendum of 2026-12-14 and ADR-1276: the class of the head the hub decided on (markdown, tests or none); absent when the report carried none and in a row with reason not_eligible, whose class_reason stands for it",
       "type": "string",
       "enum": [
         "markdown",
         "tests",
-        "feature_off",
-        "bugfix",
         "none"
       ]
     },
     "class_reason": {
-      "description": "ADR-1276: why the head is in no class, only with reason not_eligible (contracts/changes/ADR-1276.md)",
+      "description": "ADR-1276: why the head is in no class, only with reason not_eligible (contracts/changes/ADR-1276.md): no_class, or unread when the report carried no class",
       "type": "string",
       "enum": [
         "unread",
-        "no_classes",
-        "undeclared",
-        "declaration_invalid",
-        "paths",
-        "flag_missing",
-        "flag_on",
-        "features_changed",
-        "flag_unused",
-        "no_regression_test",
-        "unconfirmed"
+        "no_class"
       ]
     },
     "review1": {

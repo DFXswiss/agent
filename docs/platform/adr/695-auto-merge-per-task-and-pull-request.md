@@ -551,8 +551,8 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
 
 ## Addendum of 2026-12-15: only changes that alter nothing in production
 
-[ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (rule of the owner of 2026-12-15) adds a condition to section 3 for every candidate: the head is in a class of the trusted `.github/auto-merge.json` - tests, a feature behind a switch that is off in production (`feature_off`), or a bug fix (`bugfix`).
-It narrows the merge by default of the owner decision of 2026-12-14: every link a person did not set `off` stays a candidate, but a head in no class waits `not_eligible` with the device's reason, and a person merges it.
+[ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (rule of the owner of 2026-12-15) adds a condition to section 3 for every candidate: the head is in a class the hub merges - today `tests`, with the Markdown records of `markdown`, of the trusted `.github/auto-merge.json`.
+It narrows the merge by default of the owner decision of 2026-12-14: every link a person did not set `off` stays a candidate, but a head in no class waits `not_eligible` with its `class_reason`, and a person merges it.
 The settings of section 1 stay as they are, and `off` on the pull request still wins.
 Section 10 point 2 changes accordingly: the assignment of every candidate carries `by_class`, and the device reports the class of every candidate's head.
 

@@ -523,46 +523,44 @@ def test_a_merge_is_ordered_once_every_condition_holds(
 
 
 def test_a_link_set_on_merges_only_a_head_in_a_class(checkpoints: Checkpoints) -> None:
-    """ADR-1276: the setting `on` is necessary, never sufficient. A head in no class waits `not_eligible` with the
-    device's reason - shown on the link, audited on the task, told again when the reason changes - and only a head in a
-    class is ordered; `unconfirmed` waits behind the reviews, a runner before the classes is `unread`."""
+    """ADR-1276: the setting `on` is necessary, never sufficient. A head in no class waits `not_eligible` with its
+    reason - shown on the link only while it waits so, audited on the task, audited again when the reason changes - and
+    only a head in a class is ordered; a runner before the classes is `unread`."""
     desk = checkpoints.outbox.desk
     ready(checkpoints)
     assert assignment(checkpoints)["by_class"] is True  # the device reports the class of a wanted link too
     reports: list[tuple[dict[str, Any], str, str | None]] = [
-        (facts(change_class="none", class_reason="paths"), "not_eligible", "paths"),
-        (facts(change_class="none", class_reason="paths", guard="pending"), "not_eligible", "paths"),
-        (facts(change_class="none", class_reason="flag_on"), "not_eligible", "flag_on"),
+        (facts(change_class="none"), "not_eligible", "no_class"),
+        (facts(change_class="none", guard="pending"), "not_eligible", "no_class"),
         (UNCLASSED, "not_eligible", "unread"),
-        (facts(change_class="none", class_reason="unconfirmed", review2="missing"), "review2", None),
-        (facts(change_class="none", class_reason="unconfirmed"), "not_eligible", "unconfirmed"),
+        (facts(change_class="markdown", review2="missing"), "review2", None),
     ]
     for found, reason, why in reports:
         assert decided(checkpoints, merge_item(found)) == [{"state": "waiting", "reason": reason, "attempt": None}]
         view = shown(checkpoints)
-        assert (view["effective"], view["state"], view["reason"], view["class_reason"]) == (
+        assert (view["effective"], view["state"], view["reason"], view.get("class_reason")) == (
             True,
             "waiting",
             reason,
             why,
         )
+        # a client before ADR-1276 reads a row without `not_eligible` as before: no new key there
+        assert ("class_reason" in view) is (reason == "not_eligible")
     rows = audit_rows(desk, store.AUDIT)
     assert [(row[3]["reason"], row[3].get("class_reason"), row[3].get("change_class")) for row in rows] == [
         # `class_reason` stands for `change_class` in a row `not_eligible` (at most 32 keys of a detail)
-        ("not_eligible", "paths", None),
-        ("not_eligible", "flag_on", None),
+        ("not_eligible", "no_class", None),
         ("not_eligible", "unread", None),
-        ("review2", None, "none"),
-        ("not_eligible", "unconfirmed", None),
+        ("review2", None, "markdown"),
     ]
-    assert desk.rows("SELECT class_reason FROM hub.auto_merge_state") == [("unconfirmed",)]
-    # confirmed by both reviews: the class holds and the merge is ordered, the reason is gone
+    assert desk.rows("SELECT class_reason FROM hub.auto_merge_state") == [(None,)]
+    # a class the contract does not know (the classes of P5, ADR-1316) is refused as the whole report is
     for change in ("feature_off", "bugfix"):
-        [found] = decided(checkpoints, merge_item(facts(change_class=change, facts_key=OTHER_FACTS, guard="pending")))
-        assert (found["reason"], shown(checkpoints)["class_reason"]) == ("guard", None)
+        status, _body = report(checkpoints, merge_item(facts(change_class=change)), extensions=NOT_CONTRACT)
+        assert status == 400, change
     attempt = ordered(checkpoints, facts_key=THIRD_FACTS)
     assert desk.rows("SELECT state, class_reason FROM hub.auto_merge_state") == [("merging", None)]
-    assert [row[3].get("change_class") for row in audit_rows(desk, store.AUDIT)[-2:]] == ["feature_off", "tests"]
+    assert audit_rows(desk, store.AUDIT)[-1][3]["change_class"] == "tests"
     assert assignment(checkpoints)["attempt"] == attempt
     # the merge reported with facts of a runner before the classes: its row names no class and no reason
     merged = decided(checkpoints, merge_item(UNCLASSED, outcome(attempt, "merged")))
@@ -580,7 +578,7 @@ def test_off_on_the_pull_request_wins_over_the_mode_and_the_class(checkpoints: C
     assert assignment(checkpoints) == pending(identity)
     assert setting(checkpoints, "off")[0] == 200
     assert "auto_merge" not in watched(checkpoints)["items"][0]
-    assert decided(checkpoints, merge_item(facts(change_class="bugfix"))) == [
+    assert decided(checkpoints, merge_item(facts(change_class="tests"))) == [
         {"state": "waiting", "reason": None, "attempt": None}
     ]
     assert shown(checkpoints) == {**NO_AUTO_MERGE, "setting": "off"}
@@ -1692,13 +1690,13 @@ def test_a_finished_pull_request_is_merged_by_the_hub_without_any_opt_in(checkpo
         migrations="missing",
         migration_files=False,
         merge_methods=["squash"],
-        change_class="bugfix",  # ADR-1276: only a head in a class merges (a confirmed bug fix here)
+        change_class="tests",  # ADR-1276: only a head in a class merges (tests only here)
     )
     # the same finished head in no class is not merged: it waits `not_eligible`, and a person merges it
-    unclassed = {**head, "change_class": "none", "class_reason": "undeclared"}
+    unclassed = {**head, "change_class": "none"}
     [held] = decided(checkpoints, merge_item(unclassed))
     assert (held["state"], held["reason"], held["attempt"]) == ("waiting", "not_eligible", None)
-    assert shown(checkpoints)["class_reason"] == "undeclared"
+    assert shown(checkpoints)["class_reason"] == "no_class"
     [answer_] = decided(checkpoints, merge_item(head))
     assert (answer_["state"], answer_["reason"]) == ("merging", None)
     attempt = answer_["attempt"]
@@ -1729,10 +1727,10 @@ def test_a_finished_pull_request_is_merged_by_the_hub_without_any_opt_in(checkpo
     ]
     assert (rows[0][3]["reason"], rows[0][3]["class_reason"], "change_class" in rows[0][3]) == (
         "not_eligible",
-        "undeclared",
+        "no_class",
         False,
     )
-    assert rows[1][3]["change_class"] == "bugfix"
+    assert rows[1][3]["change_class"] == "tests"
     assert {row[0] for row in desk.rows("SELECT task_id::text FROM hub.audit WHERE action = %s", store.AUDIT)} == {task}
 
 
@@ -2146,13 +2144,13 @@ def test_a_class_decides_and_the_audit_names_it(checkpoints: Checkpoints) -> Non
     class, or why the head is in none."""
     by_default(checkpoints)
     for found, reason in (
-        (facts(change_class="none", class_reason="undeclared", guard="pending"), "not_eligible"),
+        (facts(change_class="none", guard="pending"), "not_eligible"),
         (facts(change_class="markdown", head_key=NEW_HEAD, protected=True), "protected_path"),
     ):
         assert decided(checkpoints, merge_item(found)) == [{"state": "waiting", "reason": reason, "attempt": None}]
     rows = audit_rows(checkpoints.outbox.desk, store.AUDIT)
     assert [(row[3]["reason"], row[3].get("change_class"), row[3].get("class_reason")) for row in rows] == [
-        ("not_eligible", None, "undeclared"),
+        ("not_eligible", None, "no_class"),
         ("protected_path", "markdown", None),
     ]
 
