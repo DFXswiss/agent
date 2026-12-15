@@ -935,6 +935,18 @@ class Estate:
                 " %s, %s, 4096 FROM hub.session WHERE id = %s",
                 (now, now, self.session),
             ),
+            # the runner usage of the session (migration 20261215032233_runner_usage): its measured span, and the sums
+            # of its two-hour bucket for its person (`numeric` written as exact digits)
+            (
+                "INSERT INTO hub.runner_usage_entity (entity_kind, entity_id, session_id, owner_id, wg_id, first_at,"
+                " last_at) SELECT 'session', id::text, id, owner_id, wg_id, %s, %s FROM hub.session WHERE id = %s",
+                (now, now, self.session),
+            ),
+            (
+                "INSERT INTO hub.runner_usage_2h (wg_id, ts, owner_id, entity_kind, core_seconds, cpu_seconds)"
+                " SELECT wg_id, '2026-11-21T12:00:00Z', owner_id, 'session', 30.50, 60 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
             (
                 # the capacity a VM reserved for the session at the market price of the migration, and the session's
                 # egress (ADR-477 section 7)

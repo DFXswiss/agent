@@ -63,6 +63,7 @@ from agent_hub.monitoring.rollup import (
     GAUGE_SUMS,
     NEVER,
     SAMPLE_SECONDS,
+    TOTAL_KINDS,
     bucket_start,
     coarse_start,
     owners,
@@ -523,9 +524,111 @@ def _no_jit(connection: Connection) -> None:
     connection.execute("SET LOCAL jit = off")
 
 
+def usage_progress(connection: Connection) -> datetime | None:
+    """From where `runner_usage_entity` and `runner_usage_2h` are complete (None before their back-fill's first step,
+    the epoch once it is done)."""
+    found = connection.execute("SELECT usage_before FROM hub.metric_rollup_cursor WHERE id = 1").fetchone()
+    return None if found is None else cast(datetime | None, found[0])
+
+
+_MEASURED_ROW = {"coarse": "r.cpu_core_seconds IS NOT NULL", "fine": "r.cpu_ratio_avg IS NOT NULL"}
+"""Per rolled-up source: its row `r` holds a CPU value (a two-hour row's sum is null only when none of its 5-minute
+rows has one)."""
+
+
+def _counted(parts: list[tuple[str, str, str]], rolled: bool) -> str:
+    """The rows `u` of `runner_usage_entity` that measured CPU in the rolled-up part of the window, `[start, edge)`: an
+    entity whose first measured bucket lies before the edge and whose last one at or after the start - and, only when
+    it measured both before the start and at or after the edge, one of its rows in a rolled-up part of the plan holds a
+    CPU value (it may have paused over the whole part)."""
+    if not rolled:
+        return "false"
+    inside = " OR ".join(
+        f"EXISTS (SELECT 1 FROM {_TABLES[source]} r WHERE r.entity_kind = u.entity_kind AND r.entity_id = u.entity_id"
+        f" AND {condition} AND {_MEASURED_ROW[source]})"
+        for source, condition, _ in parts
+        if source != "raw"
+    )
+    return (
+        "u.wg_id = ANY(%(wgs)s::uuid[]) AND u.last_at >= %(start)s AND u.first_at < %(edge)s"
+        f" AND CASE WHEN u.first_at >= %(start)s OR u.last_at < %(edge)s THEN true ELSE {inside} END"
+    )
+
+
 def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Window, plan: Plan) -> list[Measured]:
+    """`measured_entities` read per person and bucket, never per session (Review 2 of #1234, defect 1): the whole
+    two-hour buckets of the plan from the sums of `runner_usage_2h`, the 5-minute edges from `metric_rollup` with the
+    person and workgroup of each entity from `runner_usage_entity`, the raw part after the rollup pass from the raw
+    samples of that part; the counts of sessions and work VMs from the measured span of each entity
+    (`runner_usage_entity`, `_counted`) and the entities of the raw part that measured nothing before it. Every part is
+    bounded by the window and an index (the sums by workgroup and bucket, the entities by workgroup and last bucket,
+    the rollups and samples by time), so the cost follows the people, the buckets and the entities at the edges.
+    It gives what `measured_entities` gives for samples within the lifetime of their session plus `SESSION_GRACE` and
+    a work VM that keeps its session; the caller uses it once the back-fill of both tables reached the window
+    (`usage_progress`)."""
+    parts, bounds = _parts(plan)
+    edge = plan.raw[0] if plan.raw is not None else window.end
+    counted = _counted(parts, edge > window.start)
+    sums = []
+    for source, condition, _ in parts:
+        if source == "coarse":
+            sums.append(
+                "SELECT r.owner_id, r.entity_kind, r.core_seconds AS core, r.cpu_seconds AS secs"
+                f" FROM hub.runner_usage_2h r WHERE r.wg_id = ANY(%(wgs)s::uuid[]) AND {condition}"
+            )
+        elif source == "fine":
+            sums.append(
+                f"SELECT u.owner_id, r.entity_kind, {_USAGE['fine'][0]} AS core, {_USAGE['fine'][1]} AS secs"
+                " FROM hub.metric_rollup r"
+                " JOIN hub.runner_usage_entity u ON u.entity_kind = r.entity_kind AND u.entity_id = r.entity_id"
+                f" WHERE r.entity_kind = ANY(%(kinds)s) AND {condition} AND u.wg_id = ANY(%(wgs)s::uuid[])"
+            )
+    sums.append("SELECT t.owner_id, t.entity_kind, t.core, t.secs FROM tail t")
+    raw = (
+        f"SELECT r.entity_kind, r.entity_id, sum({_RAW_CORE}) AS core, sum({_RAW_SECONDS}) AS secs"
+        " FROM hub.metric_sample r WHERE r.entity_kind = ANY(%(kinds)s) AND r.ts >= %(edge)s AND r.ts < %(end)s"
+        f" AND {ran('r')}"
+        " GROUP BY r.entity_kind, r.entity_id"
+    )
+    rows = connection.execute(
+        f"WITH x AS ({raw}),"
+        # the raw part: each entity with the session `owners` gives it, a session by its lifetime and grace as in
+        # `measured_entities`; whether it counted before the raw part already
+        " tail AS (SELECT g.owner_id, x.entity_kind, x.core, x.secs, EXISTS (SELECT 1 FROM hub.runner_usage_entity u"
+        f" WHERE u.entity_kind = x.entity_kind AND u.entity_id = x.entity_id AND {counted}) AS before"
+        f" FROM x JOIN ({owners('x')}) o ON o.entity_kind = x.entity_kind AND o.entity_id = x.entity_id"
+        " JOIN hub.session g ON g.id = o.session_id AND g.org_id = %(org)s AND g.wg_id = ANY(%(wgs)s::uuid[])"
+        " WHERE x.core IS NOT NULL AND (x.entity_kind = 'workvm' OR (g.created_at < %(end)s"
+        " AND (g.ended_at IS NULL OR g.ended_at >= %(start)s)"
+        f" AND (g.ended_at IS NULL OR g.ended_at >= %(edge)s - make_interval(secs => {SESSION_GRACE}))))),"
+        f" s AS (SELECT owner_id, entity_kind, sum(core) AS core, sum(secs) AS secs FROM ({' UNION ALL '.join(sums)}) p"
+        " GROUP BY owner_id, entity_kind),"
+        " n AS (SELECT owner_id, entity_kind, sum(entities) AS entities FROM (SELECT u.owner_id, u.entity_kind,"
+        f" count(*) AS entities FROM hub.runner_usage_entity u WHERE {counted} GROUP BY u.owner_id, u.entity_kind"
+        " UNION ALL SELECT t.owner_id, t.entity_kind, count(*) FROM tail t WHERE NOT t.before"
+        " GROUP BY t.owner_id, t.entity_kind) c GROUP BY owner_id, entity_kind)"
+        " SELECT n.owner_id, n.entity_kind, s.core::float8, s.secs, n.entities FROM n JOIN s"
+        " ON s.owner_id = n.owner_id AND s.entity_kind = n.entity_kind",
+        {
+            "org": org,
+            "wgs": list(wgs),
+            "kinds": list(TOTAL_KINDS),
+            "start": window.start,
+            "edge": edge,
+            "end": window.end,
+            **bounds,
+        },
+    ).fetchall()
+    return [Measured(str(row[0]), str(row[1]), float(row[2]), int(row[3]), int(row[4])) for row in rows]
+
+
+def measured_entities(
+    connection: Connection, org: UUID, wgs: Sequence[str], window: Window, plan: Plan
+) -> list[Measured]:
     """The sessions and work VMs of the workgroups `wgs` of `org` that measured CPU in the window, each with the owner
-    of its session (module docstring), summed over the parts of `plan` (`usage_plan`)."""
+    of its session (module docstring), summed over the parts of `plan` (`usage_plan`): one look per session and work
+    VM, so its cost grows with the sessions of the workgroups - read only until the back-fill of the tables of
+    `measured` reached the window."""
     parts, bounds = _parts(plan)
     # a part that starts after a session ended (one bucket of grace for a clock ahead) holds none of its samples: it is
     # not read for that session (`SESSION_GRACE`); a work VM has no end of its own and reads every part
@@ -573,5 +676,7 @@ def runner_usage(connection: Connection, org: UUID, user: UUID, window: Window) 
         _no_jit(connection)
         wgs = read.readable_wgs(connection, org, user)
         plan = usage_plan(window, *progress(connection))
-        found = measured(connection, org, wgs, window, plan)
+        usage = usage_progress(connection)
+        read_by = measured if usage is not None and usage <= window.start else measured_entities
+        found = read_by(connection, org, wgs, window, plan)
     return {**window.json(), **people_of(found, window.seconds)}

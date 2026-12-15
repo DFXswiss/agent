@@ -556,6 +556,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "a device's averaged CPU and memory per chart step, replaced only by their recomputation; the rollups are"
             " in metric_rollup and metric_rollup_removed (monitoring.rollup.STEP_FILL)",
         ),
+        "runner_usage_entity": (
+            "3c",
+            "a session's or work VM's first and last measured 5-minute bucket and its person, widened only by the"
+            " rollup pass; the rollups are in metric_rollup and metric_rollup_removed"
+            " (monitoring.rollup.USAGE_ENTITY_FILL)",
+        ),
+        "runner_usage_2h": (
+            "3c",
+            "the sums of the two-hour rollups per workgroup, person and kind, replaced only by their recomputation; the"
+            " rollups are in metric_rollup_2h (monitoring.rollup.USAGE_FILL)",
+        ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_device": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
