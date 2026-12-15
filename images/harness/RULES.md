@@ -457,7 +457,10 @@ Operation types and parameter examples:
   with `checks_rule=<code>`).
   `method` (`merge`, the default, `squash` or `rebase`) names the merge method; a base branch that allows only some of
   them (for example squash only) is refused by GitHub, and the refusal names the methods it allows - request it again
-  with one of them, never with `merge_method`:
+  with one of them, never with `merge_method`.
+  A release is never merged by the platform: a pull request into `staging` or `main`, or one from `develop`,
+  `staging` or `main` of the same repository, is refused with `merge_release_base` - a person merges releases; never
+  look for another way to merge it:
   `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "method": "squash"}}`
 - `mail.find` – read a mailbox its owner released to this workgroup, named by its name or ID: the newest mails by
   sender, subject, time and folder (`inbox`, `spam`, `all`), or one mail (`id`) with its text and links; with
@@ -1068,6 +1071,8 @@ and change nothing.
 ## Working mode: auto_merge
 
 A person chose that the platform merges the pull requests of this task by itself (ADR-695).
+Since the owner decision of 2026-12-14 the platform merges every finished pull request into `develop` this way also without the mode, so the mode adds nothing more ("merge by default"; a pull request a person set `off` stays out).
+The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request cannot be merged; act on that notice.
 It changes nothing in how
 you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
 say.

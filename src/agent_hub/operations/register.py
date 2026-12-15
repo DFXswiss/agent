@@ -9,9 +9,11 @@ registration runs in one transaction:
 2. The `operation.params` event is stored with the event rules (`agent_hub.events.store.append_events`, author = the
    device); its header must be of kind `operation.params` and name the operation (`ref`), the request's workgroup
    (`scope_id`), task and session, and the epoch of the dedupe tag; the request's task and workgroup must be the
-   session's (`400 request_invalid` with the pointer otherwise). Then the global audit lock is taken (`append_events`
-   takes it already when it stores the event; a repetition stores nothing), so every registration holds it before the
-   task row and the dedupe slot - the lock order events → audit → task → slot of every registration.
+   session's (`400 request_invalid` with the pointer otherwise). Then the global audit lock is taken explicitly:
+   `append_events` writes no audit row for the `operation.params` event (its kind is in
+   `agent_hub.audit.eventbatch.BATCHED_KINDS` since the owner decision of 2026-12-15, ADR-063 section 4), and a
+   repetition stores nothing, so this explicit lock is what makes every registration hold it before the task row and
+   the dedupe slot - the lock order events → audit → task → slot of every registration.
 3. Idempotency: the operation row is inserted in state `received` (transition 1, `at` = `requested_at`, by the
    device). An operation ID that exists already is a repetition: with the same content (session, task, workgroup,
    type, `requested_at`, dedupe slot, params event, local check and its error code) the original decision is
@@ -55,6 +57,9 @@ registration runs in one transaction:
      review whose kind, head, result or the pull request's reviews are not known, or that repeats a review of the same
      kind and head with the same result (`defects`, for Review 2 also `blocks_merge`) - before anything is forwarded
      to a device;
+   - H3c a release (ADR-695 addendum of 2026-12-14, `agent_hub.operations.releases`): a `github.merge` is `rejected`
+     with `rights_denied` when its registration names no `merge_release`, and with `merge_release_base` when its base
+     or head is a release branch or could not be read - a person merges releases;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -163,7 +168,7 @@ from agent_hub.macbooking import store as mac_store
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
-from agent_hub.operations import children, dedupe, dispatch, labels, limits, remote, reviews
+from agent_hub.operations import children, dedupe, dispatch, labels, limits, releases, remote, reviews
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import (
@@ -240,6 +245,8 @@ class RegistrationRequest(Strict):
     review_once: reviews.ReviewFacts | None = None
     """For a type that can write a review comment and passed the local checks: the facts of the review comments of
     the pull request's head (ADR-1145, H3b)."""
+    merge_release: releases.ReleaseFacts | None = None
+    """For a `github.merge` that passed the local checks: whether its base or head is a release branch (H3c)."""
     mac_booking: mac_registration.MacFacts | None = None
     """For a `mac.request` that passed the local checks: its duration in plaintext (ADR-1106, step 5c)."""
     dispatch_pull: dispatch.DispatchFacts | None = None
@@ -256,6 +263,8 @@ class RegistrationRequest(Strict):
             raise HubError("request_invalid", detail={"pointers": ["/label_ci"]})
         if self.review_once is not None and self.local_check != "passed":
             raise HubError("request_invalid", detail={"pointers": ["/review_once"]})
+        if self.merge_release is not None and (self.local_check != "passed" or self.type != releases.MERGE_TYPE):
+            raise HubError("request_invalid", detail={"pointers": ["/merge_release"]})
         if self.dispatch_pull is not None and (self.local_check != "passed" or self.type != dispatch.TYPE):
             raise HubError("request_invalid", detail={"pointers": ["/dispatch_pull"]})
         if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
@@ -591,14 +600,18 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
 
 
 def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
-    """H3, H3a and H3b (module docstring): `unknown_type` (also a type of a feature that is off here),
+    """H3, H3a, H3b and H3c (module docstring): `unknown_type` (also a type of a feature that is off here),
     `label_forbidden` or `params_invalid` (`labels.refusal`), `review_duplicate` or `params_invalid`
-    (`reviews.refusal`), None when all pass."""
+    (`reviews.refusal`), `merge_release_base` or `rights_denied` (`releases.refusal`), None when all pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
         return "unknown_type"
-    return labels.refusal(request.type, request.label_ci) or reviews.refusal(request.type, request.review_once)
+    return (
+        labels.refusal(request.type, request.label_ci)
+        or reviews.refusal(request.type, request.review_once)
+        or releases.refusal(request.type, request.merge_release)
+    )
 
 
 def _refusal(

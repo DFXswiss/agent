@@ -923,6 +923,40 @@ Only sessions of workgroups the caller reads (`wg:read`) count, as in the overvi
 The per-person sums are one pure function (`agent_hub.monitoring.capacity.people_of`): the persons with any measured CPU in the window, each with its core-seconds, the seconds measured, the core-seconds of its sessions and of its work VMs, the number of its sessions and work VMs, its mean cores over the window and its share of everybody's core-seconds.
 Nothing measured is null, never 0: a person without a measured CPU value is not listed, and the total's core-seconds are null when nobody has one.
 
+### 6.3a Used device capacity per hour (feature `start_device_capacity`, ADR-1291)
+
+Below the chart "Net free over time" of the devices, on the start page and on the monitoring page, two hourly bar charts show the used device capacity: per UTC hour the measured CPU in core hours, one stacked by person and one by kind - Claude sessions (`session`), Ubuntu VMs (`workvm`) and CI runs (`ci`).
+They belong to the hub switch `start_device_capacity` of `src/agent_hub/features.json`; while it is off, the hub is built without the route `GET /v1/monitoring/runner-hours` (`03-api.md` §4.11), and the web client shows neither chart.
+The ranges are those of §6.3; the bars are the UTC hours the range's window touches, from the hour holding its start to the hour holding its end.
+
+**Measurement.**
+The figures are those of the runner capacity per person (§6.3): the core-seconds of the 5-minute rollups of the sessions and work VMs, each with the person and workgroup of `runner_usage_entity`, only of the workgroups the caller reads.
+The rollup pass keeps them per workgroup, UTC hour, person and kind in `runner_usage_hour`, per workgroup, hour and kind in `runner_usage_hour_kind` and per workgroup, UTC day and person in `runner_usage_person_day` (migration `20261215132200_runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`).
+It recomputes every hour a received sample or a newly recorded CI VM touches (`TOUCHED_HOURS`) and back-fills the history the same way in bounded, restartable steps behind `runner_usage_entity` (`hours_before`).
+The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, in `numeric`.
+A key an hour no longer holds keeps its row with 0, in the pass and in the back-fill alike; no row is deleted (E-66), and nothing is counted twice.
+An hour before the back-fill's bound has no figures (null, never 0), nor has an hour the hub clock has not reached (the window of `30d` and `90d` ends with a step of 2 or 6 hours that holds the clock); the hour holding the clock counts what the pass has written of it, up to one pass (5 minutes) behind.
+
+**The kind CI.**
+A CI VM is a work VM of the scope `ci` (16-ci-runners.md §17): the runner samples it as a work VM (entity `workvm`, with the session that created the pull request), so its CPU was measured all along, but counted as a work VM.
+What names it a CI VM are its `runtime` items (`vm_kind` `ci`, every 5 s of the meter), which the hub counts in `reservation_counter` (ADR-477 §7).
+Each rollup pass takes the CI VMs of that counter it does not know yet into `hub.ci_vm`, with the session that bore them and the time of the pass (`agent_hub.monitoring.rollup.CI_VMS_FILL`, by the partial index `reservation_counter_ci`), and counts a work VM `hub.ci_vm` names as `ci`; the handler of the `runtime` item is unchanged.
+The items and the samples drain through separate queues of the runner, so the first item may arrive after the samples, by any delay: the pass that takes the VM in recomputes every hour of its rollups, which moves its core-seconds to CI.
+The migration fills `hub.ci_vm` from every VM the counter holds with `vm_kind` `ci`, the counter the hub keeps since migration `0070_task_consumption` (its prices start on 2026-12-02).
+So the CI runs count as CI from 2026-12-02 on, as far back as the hours reach (the 90 days of the rollups); a CI run before it counts as an Ubuntu VM.
+Nothing is estimated, and the runner sends nothing new.
+
+**The answer.**
+Per hour everybody's core-seconds, one line per kind (always all three), and the people: a bar has at most four parts, one colour each, so the answer names every person with use while there are at most four, else the three who used most and the hub's sum of the others (`people_rest`, per hour everybody's hour less the three shown), with the number of people (`people_count`).
+Who used most is read from the day sums `runner_usage_person_day` for the whole UTC days of the window and from `runner_usage_hour` for the hours of the days at its edges; the lines of the kinds and the hours from `runner_usage_hour_kind`, the lines of the people shown from `runner_usage_hour` by its index on the person.
+So a request reads a bounded number of rows per hour, whatever the number of people.
+
+**The bound of 100 ms.**
+`GET /v1/monitoring/runner-hours` is held to the bound for every single request (CONTRIBUTING.md, "Every hub call within 100 ms").
+It was measured through the whole hub pipeline of the test suite (routing, rights, read log, the answer as JSON), each request timed from sending to reading the last byte with the client's signing included, so the figures are an upper bound of the hub's own time; one warm request, then 20 per range, on a work VM of 8 CPUs with PostgreSQL 16 after `VACUUM ANALYZE` and `CHECKPOINT`.
+The data were 90 days of hours in which every person of the organization's two workgroups used a session, a work VM and a CI VM in every other hour (the worst case), beside as many rows of 200 or 400 further workgroups: 1.4 million rows with 20 people and 3.0 million with 60.
+The slowest single request of any range took 44 ms with 20 people and 62 ms with 60 (`90d`, an answer of 0.37 MB); `24h`, the default range, at most 17 ms.
+
 ## 7. Tests
 
 - Unit: parsers for every probe command with recorded fixtures (incl. failure outputs), textfile renderer

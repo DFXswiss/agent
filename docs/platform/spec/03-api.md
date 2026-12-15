@@ -108,6 +108,7 @@ in the hub process), `SIGNING_KEY` (Ed25519 seed hex), `HUB_KEY_ID`, `PLATFORM_R
 `TEXTFILE_DIR` (absolute path of the node_exporter textfile directory for `agent_hub.prom`; unset: no file; ADR-111 §4),
 `DATA_VOLUME_DIR` (absolute path of an existing directory on the database's file system; unset: its size and free space are not measured; ADR-111 addendum 2026-12-07),
 `CONTEXT_ORG_BYTES` (200 GiB of checkpoints per organisation; all three ADR-072 §6, 1 to 2^53−1 bytes).
+`BACKUP_STATUS_DIR` is the absolute path of an existing directory, mounted read-only, in which the backup script of the hub host writes `agent_hub_backup.prom`; unset, `GET /v1/health/backup` answers `404 not_found` (§4.1).
 `HUB_KEY_ID` MUST match `[a-z0-9-]{1,64}` (required by the reused `HubSigner`).
 Tests: `AGENT_HUB_TEST_POSTGRES`.
 `TRUSTED_PROXIES` (comma-separated addresses or networks; empty = none) and `FORWARDED_HEADER` (`x-forwarded-for`
@@ -187,6 +188,29 @@ The hub is operated as exactly one process
     `commit` is the full SHA (40 lower-case hex) of the commit the running hub image was built from (`AGENT_HUB_COMMIT`, §2), or `"unknown"` when the image names none or a malformed one - never another value and never a reason for `503`.
     `version` is the package version and the same on every environment; which commit an environment runs after its release is read here (`runbooks/platform-release.md` §0).
     The commit is that of a public repository and also in the public `build-manifest.json` of the web build, so the anonymous answer reveals nothing secret (contracts/changes/HEALTH-COMMIT.md)
+- Endpoint: `GET /v1/health/backup`
+  - Right: anon
+  - Request → Response: → `{"status":"ok"|"degraded","reasons":[…],"last_success_at":<time>|null,"last_dump_at":<time>|null,"generations_fit":<number>|null}`, the state of the daily backup of the hub database for an outside monitor (contracts/changes/HEALTH-BACKUP.md).
+    The job `health.backup_state` of each hub process reads only the status file `agent_hub_backup.prom` that the backup script writes into `AGENT_HUB_BACKUP_STATUS_DIR` (§2), only a regular file, at most 64 KiB, every 15 seconds in a worker thread of the job runner, one run at a time, and stores its state in the process; no database access, and the hub sends nothing itself.
+    The request only reads that stored state and never waits for the file, so it answers within the bound of ADR-1191 also while a read hangs.
+    A hung read holds one worker thread of the event loop's shared default executor, which requests' `asyncio.to_thread` calls also use; the job's loop awaits it, so never more than one.
+    `O_NONBLOCK` protects only the open against FIFOs and devices; a read on a dead mount can still block that one thread.
+    A stored state is served for 60 seconds after its read ended, four job intervals, so a run that waits for a worker thread of that busy executor does not make the answer `unknown`.
+    With no read ended in the last 60 seconds (a hung read, or the job not running) the answer is `unknown` with `status_unreadable`, never the older state, until the next read ends.
+    That is the age of the last read, not the age of the backup (`last_success_too_old` below).
+    The job's first run starts when the hub starts, before its first request is served; until that read has ended, a few milliseconds in the normal case, the answer is `unknown` with `status_unreadable`.
+    `Cache-Control: public, max-age=<s>` gives the rest of the 60 seconds of the stored state (0 for `unknown` without one), so a shared cache serves no state later either.
+    `failed`, `stale` and `unknown` are `503 backup_unhealthy` (§11), whose `detail` carries the same five fields with that `status`.
+    `unknown`: no readable file (`status_unreadable`, also a value that is no whole number from 0 to 2^53 in decimal digits), no gauges of a full run (`no_run_recorded`), or a time of the file more than 1 hour after the hub's time, also one after the year 9999 (`clock_skew`).
+    `failed`: the last full run failed (`last_run_failed`), or free plus prunable space less the reserve is below the estimate of the next dump (`no_space_for_dump`).
+    `stale`: no complete backup, its time absent or 0 (`no_success_recorded`; a time after the year 9999 is `clock_skew` only), or the last one is older than 26 hours (`last_success_too_old`).
+    `degraded`: fewer than 2 further full backups fit, or free plus prunable space less the reserve is below 0, also when the estimates are absent or 0 (`space_low`); `generations_fit` is that number, one decimal rounded down.
+    `space_unknown`: free space, reserve, the estimate of the next full run (absent or 0) or of the next dump (absent; 0 is a figure) is missing, so the verdict that needs it is not given and the state stays `ok`.
+    An absent prunable space never counts as 0, and the answer is then never `failed` for the space: free space less the reserve below 0 is `degraded` with `space_unknown` and `space_low` (`generations_fit` `null`).
+    Otherwise it is judged against each estimate that is present: below the next dump or below 2 further full backups is `degraded` with `space_unknown` (`generations_fit` `null`); holding both is `ok` without a space reason, holding the one present `ok` with `space_unknown`.
+    The worst reason wins, and the answers name no path, byte figure or host name.
+    A monitor alerts on a status other than `200` and warns on a `200` whose body does not hold `"status":"ok"`: that is `degraded`, the backup still works but the backup disk must grow or old backups must go before the space runs out.
+    Unset `AGENT_HUB_BACKUP_STATUS_DIR`: `404 not_found`
 - Endpoint: `GET /v1/config`
   - Right: anon
   - Request → Response: → `{"rp_id","origin","platform_root_key","hub_key":{"id","public_key"},"version","limits":{…},"models":{"platform":[ids],"api_key":[ids],"subscription":[ids]},"defaults":{"platform":"deepseek/deepseek-v4.1-flash-1017"},"features":{"work_management":bool,"device_retirement":bool,"cost_monitoring":bool,"multi_agent":bool}}` (model allow-lists per access kind,
@@ -548,7 +572,7 @@ New audit actions: `auth.method_add`,
     Taking it back is always possible
 - Endpoint: `GET /v1/workgroups/{wg}/auto-merge` / `PUT …/auto-merge` **(ADR-695 §10)**
   - Right: wg:read / org:admin
-  - Request → Response: → `{enabled, identity_id, set_by, set_at}` / `{enabled:bool, identity_id:uuid|null}` → the same: the auto-merge switch of the workgroup and its merge account (`hub.auto_merge_release`; without a row `enabled` false and the rest null; nothing merges unless `enabled` is true and `identity_id` names a merge account).
+  - Request → Response: → `{enabled, identity_id, set_by, set_at}` / `{enabled:bool, identity_id:uuid|null}` → the same: the auto-merge switch of the workgroup and its merge account (`hub.auto_merge_release`; without a row `enabled` true and the rest null - owner decision of 2026-12-14, ADR-695 "merge by default"; nothing merges unless `enabled` is true and `identity_id` names a merge account).
     Only an admin of its organization switches it, not on an archived workgroup (`403`); `identity_id` must be a company GitHub record of the organization enabled for the workgroup (ADR-681, ADR-113; `400 request_invalid` at `/identity_id` otherwise); the same values again change nothing; audit `workgroup.auto_merge {enabled, identity_id}`; read audit `read.workgroup.auto_merge`
 - Endpoint: `GET /v1/workgroups/{wg}/mac-booking` / `POST …/mac-booking` / `PUT …/mac-booking/holder` / `POST …/mac-booking/end` **(ADR-1106, only while the switch `mac_booking` is on)**
   - Right: wg:read / wg:write / wg:write / wg:write
@@ -580,10 +604,11 @@ New audit actions: `auth.method_add`,
     the link of an open task - its own or one that works on the link of a closed task - whose current conflict no session of that task was told of, or that no report read, for longer than the bound of 15 minutes (`watch.BOUND_S`), with the time it counts from (the time the conflict became untold - its first report, or the first key after one a session of the task was told of,
     the last report that read the link, or the link's creation without any report) and the hub's reason - `unsealed`, `no_session`, `unplaced`, `device_away`, `session_ended` from its own rows first, then the device's reported reason, else `unreported`, `untold` or `unread`), `auto_merge` the link's auto-merge as the hub decides it (ADR-695 §10 point 7,
     `api/objects.json#/$defs/pr_link_auto_merge`): `{setting,conditions,effective,state,reason,refusals,updated_at}` - the setting (`on`, `off`, `inherit`:
-    the task's working mode `auto_merge` decides) with its extra conditions `{github_approvals,checks,quiet_minutes}`, `effective` whether the link is a candidate (the setting or the mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not ended it), `state` (null for a link nothing wants,
+    a candidate by default since the owner decision of 2026-12-14, ADR-695 "merge by default"; `off` is the opt-out) with its extra conditions `{github_approvals,checks,quiet_minutes}`,
+    `effective` whether the link is a candidate (the setting is not `off`, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not ended it), `state` (null for a link nothing wants,
     for a link of a closed task and for a link whose pull request ended without the hub's merge - only the hub's own `merged` stays shown, and `merging` while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken -;
-    a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows `waiting` already before the hub's first decision, with `unread` or the switch's reason; else `waiting`, `merging`, `merged`, `stopped`) with its `reason` (`enums/auto-merge-reasons.json`;
-    a link the setting or the mode wants that the switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`, `merging` instead while the outcome of an ordered merge is pending), the refusals of the current head and the time of the last change; `404 not_found` for an unknown or malformed epoch or tag (ADR-072 §8, ADR-084 §1);
+    a link that is not set `off`, while its task is open and its pull request has not ended, shows `waiting` already before the hub's first decision, with `unread` or the switch's reason; else `waiting`, `merging`, `merged`, `stopped`) with its `reason` (`enums/auto-merge-reasons.json`;
+    a link not set `off` that the switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`, `merging` instead while the outcome of an ordered merge is pending), the refusals of the current head and the time of the last change; `404 not_found` for an unknown or malformed epoch or tag (ADR-072 §8, ADR-084 §1);
     `obligation` what the merge of the link left open as in the list below (ADR-1153 decision 8, `api/objects.json#/$defs/pr_link_obligation`; null without one), so `pr show` and the involvement read (`link` of `GET …/pr-involvement/{epoch}/{tag}` and `GET /v1/me/pr-involvement`) carry it too
 - Endpoint: `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=&state=` **(KOR-48)**
   - Right: wg:read
@@ -600,22 +625,28 @@ New audit actions: `auth.method_add`,
     every row of this list also carries `assignee_id` (the responsible person a member set for the link by hand, or null: the responsible person of its task) and `stale`;
     `stale` says whether the link is still open, as the open list, and older than 24 hours by the hub's clock (`created_at`; the hub decides the age, KONZEPT E-58);
     both are optional in `pr_link_row` because the other forms do not carry them (contracts/changes/PR-AGE-RESPONSIBLE.md);
-    the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale}` over every link the hub keeps as open, not only the page's - kept watch state `conflict`, `untold` past the bound of ADR-608, auto-merge state `waiting` (ADR-695) and `stale` -, read with the same functions as the rows
+    the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale}` over every link the hub keeps as open, not only the page's - kept watch state `conflict`, `untold` past the bound of ADR-608, auto-merge state `waiting` (ADR-695) and `stale` -, read with the same functions as the rows;
+    while the feature `pulls_stale_by_person` is on (§4.1, contracts/changes/PR-STALE-BY-PERSON.md) every row of this list also carries `person_id`, the link's responsible person by the hub's one rule (`agent_hub.contexts.store.responsible_sql`: `assignee_id`, else the task's `assignee_id`, else its `owner_id`, an agent read as its user, `agent_hub.tasks.people.PERSON_SQL`);
+    and that first page adds `stale_people` `[{person_id,count}]`, per responsible person the number of open links older than 24 hours, the most first and then by `person_id`, counted from the same rows and the same line as `counts.stale`, so the numbers add up to it and every link has a person;
+    that first page reads every open link in one statement, so its rows, `counts` and `stale_people` are of one moment and `counts.stale` and `stale_people` always agree, while a row's `stale` flag is derived with the separately read kept watch state, so a watch state written between the two reads can make a single row differ for that answer, and a later page is read at its own, later moment
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
   - Right: task:write
   - Request → Response: `{assignee_id:uuid|null}` → `{assignee_id}`: a member sets the responsible person of one link by hand (`hub.pr_link.assignee_id`), or null for the responsible person of its task.
+    While the feature `pulls_stale_by_person` is on the answer adds `person_id`, the link's responsible person now by the hub's rule (PR-STALE-BY-PERSON).
     The person is an active user member of the organization, as for a task (`400 request_invalid` at `/assignee_id` otherwise); the same value changes nothing.
     Audit `pr.assignee {epoch, assignee_id}` with the tag as target; an unknown or malformed link `404`
 - Endpoint: `POST /v1/workgroups/{wg}/pr-links` **(KOR-48)**
   - Right: wg:write
   - Request → Response: `{epoch,tag,sealed,task_id}` → `201 {created:true,link}` or, for a tag linked already under that epoch (by anybody, for any task), `200 {created:false,link}`: a person links a pull request to a task by its address; the task must be in the workgroup (`400` at `/task_id`), the epoch the workgroup's current one (`400 epoch_stale`); audit `pr.linked {epoch, replaced:false}`
+    While the feature `pulls_stale_by_person` is on the `link` of the answer adds `person_id`, the link's responsible person by the hub's rule (PR-STALE-BY-PERSON).
 - Endpoint: `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` **(KOR-48)**
   - Right: wg:write
   - Request → Response: → `{deleted:true}`: removes a link a person made (audit `pr.unlinked {epoch}`; the row with `linked_by` stays in `row_history`, E-66); a link the device registered stays (`409 id_conflict`); unknown `404`
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` **(ADR-695 §10)**
   - Right: wg:write
   - Request → Response: `{setting, conditions?}` (`setting` `on`, `off` or `inherit`; `conditions` `{github_approvals 0-10, checks (0-20 distinct names of printable ASCII, 1-200 characters, no space at either end), quiet_minutes 0-1440}`, each field optional and absent meaning none;
-    `conditions` absent keeps the stored ones - the agent tool sends none without a condition option -, `{}` clears them) → the link's `auto_merge` (as in `GET …/pr-links/{epoch}/{tag}`): a person sets auto-merge of one link (`hub.pr_link_auto_merge`; the setting replaces the previous one and wins over the task's mode).
+    `conditions` absent keeps the stored ones - the agent tool sends none without a condition option -, `{}` clears them) → the link's `auto_merge` (as in `GET …/pr-links/{epoch}/{tag}`): a person sets auto-merge of one link (`hub.pr_link_auto_merge`; the setting replaces the previous one).
+    `off` is the opt-out of the merge by default of the owner decision of 2026-12-14; `on` and `inherit` both leave the link a candidate.
     A link the hub stopped (three refusals) or that holds a refusal of its current head starts afresh (`waiting`, no attempt, no refusals).
     A link that waits for the outcome of an ordered merge (`merging`) keeps that attempt for the report only (`hub.auto_merge_state.restarted`; the device may have merged it already): it is never ordered again, its reported `merged` is taken (audit and metric), and a refusal or an outdated attempt then starts the link afresh as the setting asks.
     The same setting and conditions of a link that holds none of these, or whose attempt was restarted already, change nothing; audit `pr.auto_merge_setting {epoch, setting, github_approvals, checks (their number, never a name), quiet_minutes}` on the link's task; an unknown or malformed link `404`
@@ -2893,6 +2924,16 @@ Follow-up requests
     Numbers and IDs only: the clients name the people by the organization's member list.
     Errors as for `GET /v1/monitoring/capacity`; read log `read.monitoring.runner_usage`.
 - While the hub switch `device_capacity_charts` (`src/agent_hub/features.json`) is off, both routes do not exist and answer like any unknown path; the clients read the switch in `features` of `GET /v1/config`.
+- Endpoint: `GET /v1/monitoring/runner-hours` **(feature `start_device_capacity`, ADR-1291)**
+  - Right: org:member; only sessions of workgroups with wg:read count
+  - Request → Response:
+    `?org=&range=` (the ranges of `GET /v1/monitoring/capacity`) →
+    `{since,until,complete_from|null,total|null,hours:[{start,core_seconds|null}],people:[{user_id,total,core_seconds:[…]}],people_count,people_rest:{count,total,core_seconds:[…]}|null,kinds:[{kind,total|null,core_seconds:[…]}]}`: the used device capacity per UTC hour (08-monitoring.md §6.3a).
+    `hours` holds every UTC hour from the one holding the window's start (`since`) to the one holding its end (`until`), oldest first; each line holds one value per hour in that order.
+    `kinds` is always `session`, `workvm`, `ci` in this order; `people` every person with use while there are at most four, else the three who used most, with `people_rest` the sum of the others (null else) and `people_count` the number of people; people by total (descending), then `user_id`.
+    Every figure is in core-seconds, null for an hour before `complete_from` (from where the hub's hours are complete; null while none is) and for an hour not begun by the hub clock (the end of a `30d` or `90d` window); `total` null while no hour is complete.
+    Errors as for `GET /v1/monitoring/capacity`; read log `read.monitoring.runner_hours`.
+- While the hub switch `start_device_capacity` is off, the route does not exist and answers like any unknown path.
 - Endpoint: `GET /v1/orgs/{org}/audit`
   - Right: org:admin (all), org:member (rows of wgs with wg:read and own actions)
   - Request → Response: `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58;
@@ -2906,8 +2947,8 @@ Follow-up requests
 Neither list - nor the device's audit read of a workgroup for a process analysis (§6.1) - answers the rows `task.rank`
 with `cause` `spread`: the one spread row of each move request of the hub-internal rank (§4.6.12,
 `agent_hub.audit.query.HIDDEN`), whose `shifted` depends on tasks the reader may not read (ADR-906 §12, invariant 2).
-The row is kept like every other (invariant 5): in the chain, in `…/audit/verify`, which recomputes the whole chain at
-the hub (a client receives no hash field and verifies no chain of its own), and in the export.
+The row is kept like every other (invariant 5): in the chain, in `…/audit/verify` and in the export.
+The hub job behind `…/audit/verify` verifies the whole chain, this row included (a client receives no hash field and verifies no chain of its own).
 Rows that no list answers exist already: a row without an organization whose actor is the hub or a device
 (`invite.release`, `relay_grant.put`) reaches neither list.
 `seq` is the row's place in the hub's one chain, and one request's rows stand together in it (the audit lock is held
@@ -2917,7 +2958,13 @@ other organizations, of workgroups the reader cannot read (a `task.create` there
 row a reader does not see.
 - Endpoint: `GET /v1/orgs/{org}/audit/verify`
   - Right: org:admin
-  - Request → Response: → `{ok,head:{seq,hash},checkpoint}`
+  - Request → Response: → `{ok,state,head:{seq,hash},checkpoint,verified:{seq,hash,at},unverified,broken_seq,swept}`
+  - Notes: the answer reads what the hub job `audit.verify` verified and stored (`hub.audit_verify`, ADR-1191 §4, `agent_hub.audit.verification`) and recomputes no hash, so it holds 100 ms at any length of the chain.
+    The job verifies the rows after the last verified one in steps of at most 500 rows (`verified`: the last verified row and the time of the job's newest step, `{seq: 0, hash: "0" * 64, at: null}` before its first step), and again every row from `seq` 1 at most once a day (`swept`: `{started_at,seq}` of the newest complete sweep, or null).
+    `unverified` is the number of rows of `head` after `verified`; `broken_seq` the first row the job found that does not verify, or null.
+    `ok` is true when no such row was found and the newest checkpoint holds (its signature and the stored hash at its `seq`), or none exists yet.
+    `state` is the hub's one statement about the chain, which a client shows as it comes: `broken_row` when a row was found that does not verify (`broken_seq`), `broken` when the checkpoint does not hold, `pending` while `unverified` is above 0, `intact` otherwise.
+    The operator's `agent-hub audit verify` recomputes the whole chain itself (`agent_hub.audit.query.verify`)
 - Endpoint: `POST /v1/telemetry/ui`
   - Right: anon
   - Request → Response: `{version,views:{<view type>:{count,blocked_ms,max_bucket}}}` (≤ 64 views, body ≤ 8 KiB; view types `contracts/enums/ui-views.json`, an unknown one counts as `other`; values clamped) → `{}`; anonymous UI health report, stored only as daily counters per version and view type (`08-monitoring.md` §6.1, ADR-086 §5)
@@ -4853,7 +4900,7 @@ all others → `{}`.
 ### 8.3 Operation registration (runner → hub)
 
 `POST /v1/device/operations`:
-`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,posted,pull},dispatch_pull?:{epoch,tags,workflow?}}`
+`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,posted,pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?}}`
 → `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused}}` (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
@@ -4866,7 +4913,9 @@ head (ADR-1145): a type that can write a review comment (`github.comment`, `web.
 sent only to a hub with `limits.api` 3) and with `review_duplicate` when it is a review whose `run`, `head`,
 `defects`, `posted` or `pull` is `null`, or a posted review of the same kind and head has the same result (`defects`,
 for a second run also `blocks_merge`; a Review 2 with `blocks_merge` false clears an older blocking one) or an unknown
-`defects`, or (after H5) another accepted operation that has not failed holds the same pull request, head, kind and result (`hub.review_claim`); H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
+`defects`, or (after H5) another accepted operation that has not failed holds the same pull request, head, kind and result (`hub.review_claim`); H3c a release (ADR-695 addendum of 2026-12-14): a `github.merge` is
+`rejected` with `rights_denied` when its registration names no `merge_release` (`{base_release,head_release}`, sent only
+to a hub with `limits.api` 5) and with `merge_release_base` when either fact is not `false`; H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
 `dedupe_slot` (`wg_id`,`epoch`,`tag`) held by an operation in `accepted|executing|succeeded` whose slot has not
 expired → `duplicate`; H6 accept: take the slot with `expires_at = now + window`.
 `local_check:"rejected"` is
@@ -5332,6 +5381,11 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     Review 1 and a Review 2 without any defect must both name exactly the merged head (ADR-1153 decision 1; a Review 2 the A38 guard carries over a merge of the base counts for Ready only, never for the merge);
     the light-check rule of ADR-1153 decision 10, whatever the workgroup's criteria say, in the pre-check and again right before the merge call: `rights_denied` with `checks_rule=<code>`, the first that holds of `light_unreadable`, `light_failed`, `light_pending`, `light_missing`;
     the light checks are judged on the newest run of each light check the repository's trusted `.github/pr-guard.json` names, on exactly the head
+  - Hub check H3c (ADR-695 addendum of 2026-12-14): the hub refuses a release with `merge_release_base`, because a person merges releases.
+    A release is a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base.
+    The hub decides on `merge_release` of the registration, which the runner measures from the branches its pre-check read against the hub's `limits.release_bases` and `limits.release_heads`.
+    A fact that could not be read refuses as well, and a merge without `merge_release` is refused with `rights_denied`.
+    Right before the merge call the executor merges only while base and head are the branches the pre-check read (`merge_outdated` otherwise).
   - Dedupe fields: repo, number, head_sha
   - Window: 24 h
   - Result: `{merged:true,sha,number}`; `PUT …/pulls/{n}/merge` with `sha` = `head_sha` and `method` (default `merge`; the device chooses none, KONZEPT E-76; a squash takes the pull request's title with ` (#<n>)` and `* ` with each commit's message, without skip markers);
@@ -5752,6 +5806,7 @@ of `agent_core.passkey.errors` (`client_data_invalid`, `challenge_mismatch`, `or
 `device_not_assigned`. 404: `not_found`, `invite_unknown`. 409: `id_conflict`, `event_conflict`, `seq_conflict`,
 `version_conflict`, `origin_seq_gap`, `origin_seq_conflict`, `no_device` (no longer answered, ADR-075), `already_assigned`, `rotation_required`, `placement_invalid` (a chosen VM that is no live VM, or a chosen device closed for new sessions). 403 also: `placement_forbidden`.
 410: `invite_expired`. 413: `size_exceeded`, `quota_exceeded` (a context checkpoint over its quota, `detail.quota`, ADR-072 §6; the links of a task; a statement of a read with a query stopped at its time, scope `query`, ADR-906 §6). 429: `rate_limited`. 503: `unavailable` (with `detail.reason` `device_short` and `Retry-After` for an operation registration while its task moves, ADR-631, §8.3).
+Backup state (§4.1, contracts/changes/HEALTH-BACKUP.md): `backup_unhealthy` (503, `detail.status`, `detail.reasons`, `detail.last_success_at`, `detail.last_dump_at` and `detail.generations_fit`).
 Additional: `platform_invite_required` (403), `platform_access_denied` (403), `no_device_available` (409), `invite_registered` (409, invitation already bound to another user), and every code of `04-crypto.md` §8 (e.g. `author_not_writer`, `invite_not_in_log`) with status 400 unless listed above.
 Delegated agent access (`11-agent-access.md` §4): `pairing_unknown` (404), `pairing_gesture_required` (403), `claim_invalid` (401); pairing from another computer (§5.4 there, ADR-072): `handover_required` (400), `handover_unexpected` (400).
 Own identity of the agent (ADR-082): `client_outdated` (409, the old confirmation form from a browser), `agent_batches_incomplete` (409, `detail.orgs` or the `CK` epoch in `detail.expected`), `agent_gen_mismatch` (409, the generation to sign in `detail.expected`);
@@ -5767,6 +5822,7 @@ Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_
 the host operations of ADR-904 stages S4a and S4b), `label_forbidden` (the operation would add the label `ci` to a pull request without a defect-free Review 1 comment of its current head, or to an issue; ADR-983),
 `review_duplicate` (a review comment that repeats a review of the same kind for the same head with the same result - its number of defects, for Review 2 also its `blocks_merge` -, or whose repetition the hub cannot rule out; ADR-1145).
 `vm_size_invalid` (a `workvm.request`, `test.run` or a work VM tool that must obtain a VM names no cores and its command no declaration with `cpus`, names cores that are no size of the table of the device's class, a size name, or a RAM or disk that does not follow from the cores; the runner refuses it before any other check, `13-work-vm.md` §2).
+`merge_release_base` (the hub refuses a `github.merge` of a release, which only a person merges: a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base, also when its base or head cannot be read; ADR-695 addendum of 2026-12-14).
 Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,

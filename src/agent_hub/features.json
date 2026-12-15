@@ -129,7 +129,23 @@
         "local": true
       }
     },
+    "pulls_stale_by_person": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "auto_fix_conflicts": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "start_device_capacity": {
       "environments": {
         "dev": true,
         "stg": false,

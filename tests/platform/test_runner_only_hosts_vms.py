@@ -100,6 +100,7 @@ DEVIATIONS = frozenset(
         "E-62 Telegram-Brücke des gehosteten Orchestrators",
         "E-76 Ein Gerät entscheidet nichts",
         "E-78 Runner-Geräte sind austauschbare VM-Hoster",
+        "E-78, E-88 Koordination auf den Runner-Geräten",
         "E-79, E-84 Mindesthardware und Preis",
     }
 )

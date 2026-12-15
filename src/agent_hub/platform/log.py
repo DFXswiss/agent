@@ -12,14 +12,14 @@ when a person joined or left, the admins of every org with an active release are
 audit row of that org), and the rotations the releases now owe are added to those orgs' `rotation_pending` under their
 row locks, in org order.
 
-Stored entries were verified when they were appended; the verified state is rebuilt from them on demand and kept in
-a small cache keyed by the head hash (a hash chain names the whole log, so equal heads mean equal logs).
+Stored entries were verified when they were appended; the batch is verified on top of the verified state of the stored
+log (`agent_hub.orgs.logs.platform_state`, kept per process at its head), and the route keeps the state after the batch
+once the transaction committed (`agent_hub.orgs.logs.PLATFORM_LOGS`), so the next reader verifies nothing (ADR-1300).
 """
 
 from __future__ import annotations
 
 import json
-import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -37,7 +37,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.features import LOG_ADMIT, LOG_POLICY, LOG_SUPPORT, outdated_devices
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.log.entries import Head, entry_hash
-from agent_hub.log.platform import PlatformState, VerifiedPlatformLog, append_platform, apply_platform
+from agent_hub.log.platform import PlatformState, apply_platform
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import projection
@@ -54,9 +54,10 @@ HUB_CODES = {"platform_root_mismatch": "log_genesis"}
 
 @dataclass(frozen=True)
 class AppendResult:
-    """The new head and the appended entries (`seq`, body) in order."""
+    """The new head, the verified state at it and the appended entries (`seq`, body) in order."""
 
     head: Head
+    state: PlatformState
     appended: tuple[tuple[int, dict[str, object]], ...]
     decertified: tuple[str, ...] = field(default=())
     revoked: tuple[tuple[UUID, UUID], ...] = field(default=())
@@ -65,32 +66,6 @@ class AppendResult:
     """`(device, session)` of those orchestrators: the hint `session.orchestrator` after the commit."""
     notices: tuple[Notification, ...] = field(default=())
     """`support.people` rows to publish after the commit (ADR-096)."""
-
-
-class _Cache:
-    """The last verified log of this process (any database: the head hash identifies the log)."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._log: VerifiedPlatformLog | None = None
-
-    def get(self, root: str, head: Head) -> VerifiedPlatformLog | None:
-        with self._lock:
-            log = self._log
-        if log is not None and log.state.root == root and log.state.head_value() == head:
-            return log
-        return None
-
-    def put(self, log: VerifiedPlatformLog) -> None:
-        with self._lock:
-            self._log = log
-
-    def clear(self) -> None:
-        with self._lock:
-            self._log = None
-
-
-CACHE = _Cache()
 
 
 USER_TYPES = frozenset({"user_certify", "user_decertify"})
@@ -128,30 +103,6 @@ def stored_entries(
         query += " LIMIT %s"
         params = (after, limit)
     return [(int(seq), cast(dict[str, object], json.loads(text))) for seq, text in connection.execute(query, params)]
-
-
-def load(connection: psycopg.Connection[Any], root: bytes) -> VerifiedPlatformLog | None:
-    """The verified stored log (None while it is empty); a stored log that does not verify is a hard error."""
-    head = stored_head(connection)
-    if head is None:
-        return None
-    root_text = b64u_encode(root)
-    cached = CACHE.get(root_text, head)
-    if cached is not None:
-        return cached
-    entries = [entry for _seq, entry in stored_entries(connection)]
-    try:
-        log = append_platform(None, entries, root_text)
-    except CryptoError as error:
-        raise RuntimeError("the stored platform log does not verify against the configured root key") from error
-    CACHE.put(log)
-    return log
-
-
-def state(connection: psycopg.Connection[Any], root: bytes) -> PlatformState | None:
-    """The current verified platform state (None while the log is empty)."""
-    log = load(connection, root)
-    return None if log is None else log.state
 
 
 def _subject(body: dict[str, object]) -> UUID | None:
@@ -219,24 +170,22 @@ def append(
     if not entries:
         raise HubError("log_empty")
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (PLATFORM_LOG_LOCK,))
-    log = load(connection, root)
-    next_seq = 0 if log is None else log.state.seq + 1
+    state = org_logs.platform_state(connection, root)
+    next_seq = 0 if state is None else state.seq + 1
     if expected_seq != next_seq:
         raise HubError("seq_conflict", detail={"expected_seq": next_seq})
     root_text = b64u_encode(root)
-    states = list(() if log is None else log.states)
-    stored_list = list(() if log is None else log.entries)
     appended: list[tuple[int, dict[str, object]]] = []
     decertified: list[str] = []
     revoked: list[tuple[UUID, UUID]] = []
     for index, entry in enumerate(entries):
         pointer = f"/entries/{index}"
         try:
-            states.append(apply_platform(states[-1] if states else None, entry, root_text, first_of_append=index == 0))
+            state = apply_platform(state, entry, root_text, first_of_append=index == 0)
         except CryptoError as error:
             raise hub_error(error, pointer) from error
         body = cast(dict[str, object], cast(dict[str, object], entry)["body"])
-        seq = states[-1].seq
+        seq = state.seq
         _check_hub_rules(connection, body, now, pointer)
         stored = cast(dict[str, object], entry)
         connection.execute(
@@ -253,13 +202,11 @@ def append(
             revoked += orchestrator.revoke_unfit(connection, now, device=UUID(cast(str, body["device"])))
         _audit(connection, body, seq, now)
         appended.append((seq, body))
-        stored_list.append(stored)
-    final = VerifiedPlatformLog(tuple(stored_list), tuple(states))
-    # Cached before the commit: harmless, a cache hit needs the stored head to equal the cached one.
-    CACHE.put(final)
-    notices = _support_changes(connection, final.state, now)
+    final = cast(PlatformState, state)  # `entries` is not empty: the loop set it
+    notices = _support_changes(connection, final, now)
     return AppendResult(
-        head=final.state.head_value(),
+        head=final.head_value(),
+        state=final,
         appended=tuple(appended),
         decertified=tuple(decertified),
         revoked=tuple(revoked),

@@ -105,6 +105,20 @@ DEVICE_CAPACITY_CHARTS = "device_capacity_charts"
 """The two charts of the monitoring page (08-monitoring.md section 6.3): the routes `GET /v1/monitoring/capacity` and
 `GET /v1/monitoring/runner-usage` of `agent_hub.monitoring.capacity`. They only read the stored samples and rollups,
 so nothing is recorded behind the switch."""
+PULLS_STALE_BY_PERSON = "pulls_stale_by_person"
+"""The open pull requests older than 24 hours per responsible person (contracts/changes/PR-STALE-BY-PERSON.md): the
+hub's responsible person on every row of a workgroup's link list (`person_id`), in the link of the answer of a new link
+(`POST .../pr-links`) and in the answer of a link's person (`PUT .../assignee`), and `stale_people` on the first page
+of a workgroup's open list (`agent_hub.contexts.store`), which the page "Pull requests" shows at its figure "Older than
+24 h" and `agent-platform pr list --by-person` prints. Off, the hub answers as before; nothing is recorded behind the
+switch."""
+START_DEVICE_CAPACITY = "start_device_capacity"
+"""The device capacity on the start page and the used device capacity per hour (ADR-1291): the route
+`GET /v1/monitoring/runner-hours` of `agent_hub.monitoring.runner_hours`, and in the web client the chart "Net free over
+time" of the devices below the one of the subscriptions on the start page and the two hourly charts there and on the
+monitoring page. The recording of `hub.runner_usage_hour`, `hub.runner_usage_hour_kind`,
+`hub.runner_usage_person_day` and `hub.ci_vm` is not behind it: it only adds rows, and a period switched on later must
+already have its history."""
 AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
 """The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
 `agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
@@ -130,7 +144,9 @@ FEATURES = (
     TASK_GLANCE,
     VM_CLASSES,
     DEVICE_CAPACITY_CHARTS,
+    PULLS_STALE_BY_PERSON,
     AUTO_FIX_CONFLICTS,
+    START_DEVICE_CAPACITY,
     URGENCY_QUOTA_PAUSE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
