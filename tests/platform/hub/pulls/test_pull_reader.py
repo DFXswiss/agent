@@ -633,6 +633,107 @@ def test_a_failed_read_is_logged_with_its_code_only(scene: Scene, caplog: pytest
     assert NAME not in caplog.text
 
 
+FAILURE = (
+    "SELECT read_failure, read_failure_status, read_failure_message, read_failure_at, read_failure_remaining,"
+    " read_failure_reset_at FROM hub.core_repo WHERE full_name = %s"
+)
+"""The newest failed read of a repository the reader records (ADR-1316 P5)."""
+RESET = FIXED_NOW.replace(hour=13, minute=0, second=0, microsecond=0)
+"""The window's reset the double answers (`GitHub.reset_at`)."""
+
+
+def rate_refusal(status: int, message: str, **headers: str) -> httpx.Response:
+    """A REST refusal of GitHub's rate limits with its JSON body."""
+    return httpx.Response(status, headers=headers, json={"message": message, "status": str(status)})
+
+
+AT = FIXED_NOW + timedelta(seconds=3)
+"""The time of the failed read in the tests below (the second pass, three seconds after the first)."""
+
+
+@pytest.mark.parametrize(
+    ("answer", "status", "message", "reset"),
+    [
+        (
+            rate_refusal(
+                403,
+                "API rate limit exceeded for installation ID 77.",
+                **{"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(FIXED_NOW.timestamp()) + 1800)},
+            ),
+            403,
+            "API rate limit exceeded for installation ID 77.",
+            FIXED_NOW.replace(microsecond=0) + timedelta(seconds=1800),  # GitHub names whole seconds
+        ),
+        (
+            rate_refusal(429, "You have exceeded a secondary rate limit.", **{"retry-after": "45"}),
+            429,
+            "You have exceeded a secondary rate limit.",
+            AT + timedelta(seconds=45),
+        ),
+        (httpx.Response(429, headers={"x-ratelimit-remaining": "0"}), 429, None, AT + timedelta(seconds=60)),
+    ],
+    ids=["primary-403", "secondary-retry-after", "429-without-body"],
+)
+def test_a_spent_budget_is_recorded_with_githubs_words_and_the_reset(
+    scene: Scene, answer: httpx.Response, status: int, message: str | None, reset: Any
+) -> None:
+    """Incident of 2026-12-15: a read GitHub refused for the rate limit was only logged. The reader now records it on
+    the repository - GitHub's code, status and message, the points the guard saw remaining and the time GitHub names
+    for the reset - and its state is `throttled` until then; a later successful reconciliation clears it."""
+    scene.run()
+    scene.github.answers.append(answer)
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "comment")
+    scene.run(3)
+    assert scene.one(FAILURE, NAME) == ("rate_limited", status, message, AT, 4990, reset)
+    scene.run(1)
+    assert scene.one("SELECT reader, reader_reset_at FROM hub.core_repo WHERE full_name = %s", NAME) == (
+        "throttled",
+        reset,
+    )
+    # the guard's own refusal while held sends nothing and records nothing new
+    assert scene.one(FAILURE, NAME)[3] == AT
+    scene.run(1800 + 60)
+    assert scene.one(FAILURE, NAME) == (None, None, None, None, None, None)
+    assert scene.one("SELECT reader FROM hub.core_repo WHERE full_name = %s", NAME) == ("ok",)
+
+
+def test_a_failed_read_is_recorded_with_githubs_code_and_message(scene: Scene) -> None:
+    """A 5xx of GitHub, and an answer that does not parse, are recorded on the repository (ADR-1316 P5) and logged
+    with their code only; the guard's budget then is kept with them."""
+    scene.run()
+    scene.github.answers.append(rate_refusal(502, "Server Error"))
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "comment")
+    scene.run(3)
+    at = AT
+    assert scene.one(FAILURE, NAME) == ("unavailable", 502, "Server Error", at, 4990, RESET)
+    scene.github.answers.append(
+        httpx.Response(
+            200,
+            json={
+                "data": {
+                    "rateLimit": {"remaining": 4000, "resetAt": "2026-11-21T13:00:00Z"},
+                    "repository": {"databaseId": "not a number"},
+                }
+            },
+        )
+    )
+    scene.reader.queue.enqueue(Key.repo(scene.repo().id), "issues")
+    scene.run(3)
+    assert scene.one(FAILURE, NAME) == ("invalid_answer", None, None, at + timedelta(seconds=3), 4000, RESET)
+    scene.run(60)
+    assert scene.one(FAILURE, NAME) == (None, None, None, None, None, None)
+
+
+def test_a_failure_out_of_the_known_codes_is_recorded_as_an_invalid_answer(scene: Scene) -> None:
+    """`store.set_read_failure` keeps only GitHub's codes and statuses: anything else is an invalid answer without a
+    status, and a negative budget is none left."""
+    scene.run()
+    repo = scene.repo()
+    with scene.writer.transaction():
+        store.set_read_failure(scene.writer, repo, store.Failure("throttled", 99, None, -1, None), FIXED_NOW)
+    assert scene.one(FAILURE, NAME) == ("invalid_answer", None, None, FIXED_NOW, 0, None)
+
+
 def test_every_page_is_read(scene: Scene) -> None:
     scene.github.page = 1
     pull = scene.github.repos[NAME].pulls[11]

@@ -10,6 +10,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `set_reader`: the reader's state of a repository (`ok` with `reconcile_seconds`, `throttled` with
   `reader_reset_at`, `not_configured`), written only when it changed.
 - `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`).
+- `set_read_failure`: the newest failed read of a repository (`Failure`: GitHub's code, status and message and the
+  App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
 - `write_branch`: a listed branch's head, CI and checks.
 - `stored_pulls`: the state fields of the stored pull requests of a repository (with base, head and `counted`, and
   the facts, class and `merge_ready` the derivation reads and wrote), for the reconciliation's comparison.
@@ -111,6 +113,48 @@ def set_read_error(connection: Any, repo: Repo, error: str, now: datetime) -> bo
     return repo.read_error != error
 
 
+FAILURES = frozenset(
+    {
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "rate_limited",
+        "unavailable",
+        "timeout",
+        "unreachable",
+        "invalid_answer",
+        "refused",
+    }
+)
+"""The codes of a failed read `hub.core_repo.read_failure` keeps: the App client's codes of a request GitHub answered
+or that did not reach it (`github_app.GitHubAppError.code`), without `throttled` - the guard refused that read before
+any request, and the reader's state names it (`set_reader`)."""
+
+
+@dataclass(frozen=True)
+class Failure:
+    """A failed read of a repository (`set_read_failure`)."""
+
+    code: str
+    status: int | None
+    message: str | None
+    remaining: int | None
+    reset_at: datetime | None
+
+
+def set_read_failure(connection: Any, repo: Repo, failure: Failure, now: datetime) -> None:
+    """Record the newest failed read of `repo` (module docstring); its other values stay. A code outside `FAILURES`
+    and a status outside 100-599 are no failure of GitHub's and are recorded without (`invalid_answer`, no status)."""
+    code = failure.code if failure.code in FAILURES else "invalid_answer"
+    status = failure.status if failure.status is not None and 100 <= failure.status <= 599 else None
+    remaining = None if failure.remaining is None else max(failure.remaining, 0)
+    connection.execute(
+        "UPDATE hub.core_repo SET read_failure = %s, read_failure_status = %s, read_failure_message = %s,"
+        " read_failure_at = %s, read_failure_remaining = %s, read_failure_reset_at = %s WHERE id = %s",
+        (code, status, failure.message, now, remaining, failure.reset_at, repo.id),
+    )
+
+
 def write_repo(
     connection: Any,
     repo: Repo,
@@ -122,9 +166,9 @@ def write_repo(
     one_review_authors: tuple[str, ...] | None,
     now: datetime,
 ) -> bool:
-    """GitHub's facts of a repository after a successful read (its read error cleared) and, when the reader read the
-    guard file this time, its `one_review_authors` (an empty list for a missing file or key); True when an answered
-    value changed."""
+    """GitHub's facts of a repository after a successful read (its read error and its failed read cleared) and, when
+    the reader read the guard file this time, its `one_review_authors` (an empty list for a missing file or key); True
+    when an answered value changed."""
     before = connection.execute(
         "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors FROM hub.core_repo"
         " WHERE id = %s FOR UPDATE",
@@ -133,7 +177,9 @@ def write_repo(
     authors = before[5] if one_review_authors is None else list(one_review_authors)
     connection.execute(
         "UPDATE hub.core_repo SET github_id = %s, private = %s, default_branch = %s, open_issues = %s,"
-        " read_error = NULL, one_review_authors = %s, read_at = %s WHERE id = %s",
+        " read_error = NULL, one_review_authors = %s, read_at = %s, read_failure = NULL, read_failure_status = NULL,"
+        " read_failure_message = NULL, read_failure_at = NULL, read_failure_remaining = NULL,"
+        " read_failure_reset_at = NULL WHERE id = %s",
         (github_id, private, default_branch, open_issues, authors, now, repo.id),
     )
     return tuple(before) != (github_id, private, default_branch, open_issues, None, authors)

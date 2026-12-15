@@ -26,6 +26,7 @@ from agent_hub.automerge.conditions import (
     method_of,
     ready_wanted,
 )
+from agent_hub.automerge.reads import READ_REASONS
 
 NOW = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
 PASSING = Facts(
@@ -124,7 +125,8 @@ def test_the_workgroup_and_the_merge_account_come_first() -> None:
     assert missing(None, enabled=False, account=False) == "workgroup_off"
     assert missing(account=False) == "no_merge_account"
     assert missing(None, account=False) == "no_merge_account"
-    assert missing(None) == "unread"
+    # without facts: the pure function names no cause (`store.decide` names it from `reads`), never the silent `unread`
+    assert missing(None) == "not_read_yet"
 
 
 CASES = [
@@ -244,8 +246,9 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
             changes.update(change)
         named.append(missing(broken(**changes), conditions))
     assert named == [reason for reason, _change in breaks]
-    assert ["workgroup_off", "no_merge_account", "unread", *named] == list(REASONS)
-    assert [reason for reason, _check in CHECKS] == list(REASONS[3:])
+    # without facts the hub names why (`reads.READ_REASONS`); `unread` stays only on rows of a previous hub
+    assert ["workgroup_off", "no_merge_account", *READ_REASONS, "unread", *named] == list(REASONS)
+    assert [reason for reason, _check in CHECKS] == list(REASONS[7:])
 
 
 def test_an_unknown_value_never_passes() -> None:

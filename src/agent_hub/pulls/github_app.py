@@ -25,7 +25,10 @@ Every failure is a `GitHubAppError` with a `code`: `unauthorized` (401), `forbid
 `unavailable` (5xx), `timeout`, `unreachable` (transport), `invalid_answer` (a body that cannot be decoded, is no
 JSON of the expected shape, is nested too deeply to parse, or is longer than `MAX_BODY_BYTES`) and `refused` (any
 other status, a redirect included, which is never followed). Its text is the code and the status only: no body,
-no header, no key and no token. Nothing is logged.
+no header, no key and no token. Nothing is logged. Apart from its text it keeps GitHub's own `message` (the `message`
+of a REST answer's JSON, else of the first GraphQL error; `github_message`: printable characters only, whitespace
+folded, at most `MESSAGE_CHARS`), so the reader can record why GitHub refused a read (ADR-1316 P5) - such as
+"API rate limit exceeded for installation ID 1." -, never a body or a header beyond it.
 """
 
 from __future__ import annotations
@@ -76,20 +79,40 @@ MAX_TOKEN_CHARS = 4096
 no documented maximum, so the bound is generous; the characters are those of a JWT, safe in a header."""
 _TOKEN_RE = re.compile(rf"[A-Za-z0-9_.-]{{1,{MAX_TOKEN_CHARS}}}")
 _SECONDARY = b"secondary rate limit"
+MESSAGE_CHARS = 200
+"""The longest GitHub message an error keeps (`github_message`)."""
+_UNPRINTABLE = re.compile(r"[^ -~]+")
+
+
+def github_message(value: object) -> str | None:
+    """GitHub's message as an error keeps it (module docstring): runs of characters outside printable ASCII become one
+    space, whitespace is folded and the text cut to `MESSAGE_CHARS`; None for no text or an empty one."""
+    if not isinstance(value, str):
+        return None
+    found = " ".join(_UNPRINTABLE.sub(" ", value).split())[:MESSAGE_CHARS].rstrip()
+    return found or None
 
 
 class GitHubAppError(Exception):
     """A failed call of the App client: `code` (module docstring), the HTTP `status` when there was one, `reset_at`
-    (epoch seconds) for `rate_limited` and `throttled`, and the GraphQL error `types` of a failed query."""
+    (epoch seconds) for `rate_limited` and `throttled`, the GraphQL error `types` of a failed query and GitHub's own
+    `message` (`github_message`, None when GitHub named none)."""
 
     def __init__(
-        self, code: str, status: int | None = None, *, reset_at: float | None = None, types: tuple[str, ...] = ()
+        self,
+        code: str,
+        status: int | None = None,
+        *,
+        reset_at: float | None = None,
+        types: tuple[str, ...] = (),
+        message: str | None = None,
     ) -> None:
         super().__init__(code if status is None else f"{code} ({status})")
         self.code = code
         self.status = status
         self.reset_at = reset_at
         self.types = types
+        self.message = message
 
 
 @dataclass(frozen=True)
@@ -103,10 +126,12 @@ class AppCredentials:
 
 @dataclass(frozen=True)
 class GraphQLIssue:
-    """One entry of a GraphQL answer's `errors`: its `type` (`UNKNOWN` when GitHub names none) and `path`."""
+    """One entry of a GraphQL answer's `errors`: its `type` (`UNKNOWN` when GitHub names none), `path` and GitHub's
+    `message` (`github_message`)."""
 
     type: str
     path: tuple[str | int, ...]
+    message: str | None = None
 
 
 @dataclass(frozen=True)
@@ -298,7 +323,18 @@ def _issue(item: object) -> GraphQLIssue:
     found = item if isinstance(item, dict) else {}
     kind, path = found.get("type"), found.get("path")
     steps = tuple(step for step in path if isinstance(step, str | int)) if isinstance(path, list) else ()
-    return GraphQLIssue(kind if isinstance(kind, str) else "UNKNOWN", steps)
+    return GraphQLIssue(kind if isinstance(kind, str) else "UNKNOWN", steps, github_message(found.get("message")))
+
+
+def _first_message(issues: tuple[GraphQLIssue, ...]) -> str | None:
+    """The message of the first GraphQL error that names one."""
+    return next((issue.message for issue in issues if issue.message is not None), None)
+
+
+def _rest_message(body: bytes) -> str | None:
+    """The `message` of a REST answer's JSON body (`github_message`), None for any other body."""
+    found = _json(body)
+    return github_message(found.get("message")) if isinstance(found, dict) else None
 
 
 def _rate(data: Mapping[str, Any]) -> tuple[int, float] | None:
@@ -384,10 +420,11 @@ class GitHubApp:
     def _refusal(self, status: int, headers: httpx.Headers, body: bytes) -> GitHubAppError:
         now = self._clock()
         until = _hold_until(status, headers, body, now)
+        message = _rest_message(body)
         if until is not None:
             self.guard.hold(until)
-            return GitHubAppError("rate_limited", status, reset_at=until)
-        return GitHubAppError(_code(status), status)
+            return GitHubAppError("rate_limited", status, reset_at=until, message=message)
+        return GitHubAppError(_code(status), status, message=message)
 
     async def _exchange(self) -> _Token:
         now = self._clock()
@@ -447,11 +484,11 @@ class GitHubApp:
             reset_at = self.guard.reset_at
             until = reset_at if reset_at is not None and reset_at > now else now + HOLD_SECONDS
             self.guard.hold(until)
-            raise GitHubAppError("rate_limited", status, reset_at=until, types=types)
+            raise GitHubAppError("rate_limited", status, reset_at=until, types=types, message=_first_message(issues))
         if isinstance(data, dict):
             return GraphQLAnswer(data, issues)
         if types:
-            raise GitHubAppError(_query_code(types), status, types=types)
+            raise GitHubAppError(_query_code(types), status, types=types, message=_first_message(issues))
         raise GitHubAppError("invalid_answer", status)
 
     async def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> GraphQLAnswer:

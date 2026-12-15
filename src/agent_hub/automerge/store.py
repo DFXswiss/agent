@@ -83,8 +83,8 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   because every merge writes its audit row `merged` (`_merged`); `refused` counts against the head
   (`refusals`; after `MAX_REFUSALS` refusals of one head the state is `stopped`), and the hub orders again only on
   new facts; `outdated` drops the attempt and the hub decides again on the facts of the same report. Then, for a
-  candidate without an open attempt: no facts -> `waiting`/`unread`, audited as the event `waiting` (without facts)
-  unless the link already waits `unread`; the first missing condition (`conditions.first_missing`) -> `waiting` with
+  candidate without an open attempt: no facts -> `waiting` with the reason that says why ("Without facts");
+  the first missing condition (`conditions.first_missing`) -> `waiting` with
   it, audited as the event `waiting` whenever the head or that condition is new (the task learns why the merge waits;
   a report in between that could not be read repeats it); none missing and the facts differ from those of the last
   ordered attempt -> a new attempt (`merging`), which the answer hands to the device at once. A link the workgroup
@@ -92,6 +92,16 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   reason is only shown (`views`). A new head resets the refusals. While an attempt is open, a report without its
   outcome changes nothing: the assignment carries the attempt (while the link may carry it out, else its ID only)
   until the device reports it.
+- **Without facts** (ADR-1316 P5; incident of 2026-12-15, when ten finished pull requests waited `unread` without a
+  word why): a report of a candidate without facts is decided with the reason `agent_hub.automerge.reads.why` names
+  from the hub's own records of the link's pull request - `read_throttled`, `read_failed`, `not_core` or
+  `not_read_yet` - and its detail (`State.detail`, `hub.auto_merge_state.reason_detail`: GitHub's code, status and
+  message, the reset and the remaining points of the reader's budget, the source of a failed read). It is audited as
+  the event `waiting` with the detail, flat and without GitHub's message (`READ_AUDIT`, `read_<name>`), whenever the
+  reason or its detail changed, shown with the link
+  (`detail`) and told to the task once per new reason (`tell` with `detail`; not by `told_key`, which needs a head).
+  Every other reason carries no detail. `unread` is never decided any more; a row a previous hub wrote keeps it until
+  the link is decided again.
 - **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a
   candidate (`effective`), and the state with its reason: a link that the workgroup switch or a missing merge account
   holds shows `waiting` with `workgroup_off` or `no_merge_account`; a link nothing wants any more (setting `off`, or
@@ -121,6 +131,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.automerge import reads
 from agent_hub.automerge.conditions import (
     Conditions,
     Facts,
@@ -129,6 +140,7 @@ from agent_hub.automerge.conditions import (
     method_of,
     ready_wanted,
 )
+from agent_hub.automerge.reads import READ_REASONS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -237,6 +249,10 @@ FINISHED_FLAGS = (
 """The facts of the owner's rule of 2026-12-14 an audit row carries when the device reported them (flat values).
 `red_checks` is not among them: a row holds at most 32 keys (`audit.chain.MAX_DETAIL_KEYS`), and the start it decides
 is audited as the event `dispatched`."""
+READ_AUDIT = ("source", "code", "status", "at", "remaining", "reset_at", "reconcile_seconds")
+"""The values of a reason without facts an audit row carries, as `read_<name>` (module docstring, "Without facts"):
+every value of `reads` but GitHub's message, which is text and stays with the state and the link's answer. A row of
+such a reason carries no facts, so it stays far below `audit.chain.MAX_DETAIL_KEYS`."""
 
 
 @dataclass(frozen=True)
@@ -268,6 +284,9 @@ class State:
     ordered: UUID | None = None
     """The attempt the hub last ordered for the link (`_facts`): it stays when the state lets the attempt go, so a
     `merged` outcome of it that comes later is still taken and audited (`_merged`) without a read of the audit."""
+    detail: dict[str, Any] | None = None
+    """What the hub knows about a reason of `reads.READ_REASONS` (module docstring, "Without facts"); None with every
+    other reason."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -284,6 +303,7 @@ class State:
             self.readied,
             self.told_key,
             self.ordered,
+            self.detail,
         )
 
 
@@ -364,7 +384,7 @@ _LINKS = (
     " EXISTS (SELECT 1 FROM hub.credential c JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = l.wg_id"
     " WHERE c.id = r.identity_id AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = t.org_id),"
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
-    " a.dispatched, a.method, a.readied, a.told_key, a.ordered"
+    " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.reason_detail"
     " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
@@ -401,7 +421,7 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method, readied, told_key, ordered) = row  # fmt: skip
+     method, readied, told_key, ordered, detail) = row  # fmt: skip
     return Link(
         wg_id=cast(UUID, wg_id),
         epoch=cast(int, epoch),
@@ -433,6 +453,7 @@ def _link(row: tuple[Any, ...]) -> Link:
             readied,
             told_key,
             ordered,
+            detail,
         ),
     )
 
@@ -472,6 +493,7 @@ def view(link: Link) -> dict[str, Any]:
     shown: dict[str, Any] = {
         "state": None if state is None else state.state,
         "reason": None if state is None else state.reason,
+        "detail": None if state is None else state.detail,
     }
     # nothing wants it any more, or its pull request ended without the hub's merge (a person merged or closed it,
     # `ended`): no old state, only the hub's merge stays shown - and a pending outcome (`merging`) until it is taken
@@ -480,11 +502,12 @@ def view(link: Link) -> dict[str, Any]:
     if link.outcome_pending:
         pass  # the stored `merging`
     elif gone and (state is None or state.state != MERGED):
-        shown = {"state": None, "reason": None}
+        shown = {"state": None, "reason": None, "detail": None}
     elif link.candidate:
-        shown = {"state": WAITING, "reason": "unread"} if state is None else shown
+        # before the hub's first decision of the link: no report has reached it yet
+        shown = {"state": WAITING, "reason": "not_read_yet", "detail": None} if state is None else shown
     elif not link.done:  # wanted, task open, not ended (above) and no candidate: the workgroup holds it (`blocker`)
-        shown = {"state": WAITING, "reason": link.blocker}
+        shown = {"state": WAITING, "reason": link.blocker, "detail": None}
     return {
         "setting": link.setting,
         "conditions": conditions_json(link.conditions),
@@ -601,14 +624,15 @@ class Decision:
     """The head key whose draft is to be marked ready for review now (module docstring, "Ready")."""
     waiting: str | None = None
     """The waiting reason of the report's head the task is to be told of now (`_told`, and not told for this head
-    yet: `State.told_key`)."""
+    yet: `State.told_key`), or a reason without facts that is new for the link (`_facts`, module docstring "Without
+    facts")."""
 
 
 def _locked(connection: Connection, key: Key) -> State | None:
     row = connection.execute(
         "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,"
-        " method, readied, told_key, ordered FROM hub.auto_merge_state WHERE wg_id = %s AND epoch = %s AND tag = %s"
-        " FOR UPDATE",
+        " method, readied, told_key, ordered, reason_detail FROM hub.auto_merge_state"
+        " WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
         key,
     ).fetchone()
     return None if row is None else State(*row)
@@ -692,14 +716,24 @@ def _outcome(decision: Decision, outcome: Outcome, *, ordered: bool = False) -> 
     return False
 
 
-def _facts(decision: Decision, link: Link, facts: Facts | None, now: datetime) -> None:
-    """The decision of a candidate without an open attempt on the facts of the report (module docstring)."""
+def _facts(
+    decision: Decision,
+    link: Link,
+    facts: Facts | None,
+    now: datetime,
+    unread: tuple[str, dict[str, Any]] | None = None,
+) -> None:
+    """The decision of a candidate without an open attempt on the facts of the report (module docstring); `unread` is
+    the reason and detail of a report without facts (`reads.why`)."""
     state = replace(decision.state or State(WAITING), classed=link.by_class)
     if facts is None:
-        if not (state.state == WAITING and state.reason == "unread"):
-            # the device could not read the head: told once, not on every unread report (no facts to audit)
-            decision.events.append((WAITING_EVENT, None, "unread", None))
-        decision.state = replace(state, state=WAITING, reason="unread")
+        reason, detail = cast(tuple[str, dict[str, Any]], unread)  # `decide` reads it for every report without facts
+        if not (state.state == WAITING and state.reason == reason and state.detail == detail):
+            # why the hub has no facts: audited with its detail whenever it changed, not on every report alike
+            decision.events.append((WAITING_EVENT, None, reason, None))
+        if not (state.state == WAITING and state.reason == reason):
+            decision.waiting = reason  # the task is told once per new reason (module docstring, "Without facts")
+        decision.state = replace(state, state=WAITING, reason=reason, detail=detail)
         return
     waited = (state.head_key, state.reason)
     if facts.head_key != state.head_key:
@@ -784,29 +818,44 @@ def _tell(decision: Decision, attempted: str | None) -> dict[str, Any] | None:
     reason, code = found[name]
     # an outcome is taken only from a state row that holds or ordered its attempt, and the schema keeps both keys with
     # every attempt (`auto_merge_state_attempt`), so the head of an outcome is always known (`_merged`)
-    head = cast(State, decision.state).head_key if name in (WAITING_EVENT, READIED) else attempted
-    return {"event": name, "reason": reason, "code": code, "head_key": head}
+    state = cast(State, decision.state)
+    head = state.head_key if name in (WAITING_EVENT, READIED) else attempted
+    told: dict[str, Any] = {"event": name, "reason": reason, "code": code, "head_key": head}
+    if name == WAITING_EVENT and reason in READ_REASONS:
+        told["detail"] = state.detail  # why the hub has no facts (module docstring, "Without facts")
+    return told
 
 
 def _write(connection: Connection, key: Key, before: State | None, after: State | None, now: datetime) -> None:
     if after is None or (before is not None and before.values() == after.values()):
         return
+    *values, detail = after.values()
     connection.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
-        " restarted, classed, dispatched, method, readied, told_key, ordered, updated_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " restarted, classed, dispatched, method, readied, told_key, ordered, reason_detail, updated_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason,"
         " head_key = EXCLUDED.head_key, facts_key = EXCLUDED.facts_key, attempt = EXCLUDED.attempt,"
         " refusals = EXCLUDED.refusals, restarted = EXCLUDED.restarted, classed = EXCLUDED.classed,"
         " dispatched = EXCLUDED.dispatched, method = EXCLUDED.method, readied = EXCLUDED.readied,"
-        " told_key = EXCLUDED.told_key, ordered = EXCLUDED.ordered, updated_at = EXCLUDED.updated_at",
-        (*key, *after.values(), now),
+        " told_key = EXCLUDED.told_key, ordered = EXCLUDED.ordered, reason_detail = EXCLUDED.reason_detail,"
+        " updated_at = EXCLUDED.updated_at",
+        (*key, *values, None if detail is None else Jsonb(detail), now),
     )
 
 
 def _audit(
-    connection: Connection, link: Link, scope: Scope, event: Event, *, facts: Facts | None, now: datetime
+    connection: Connection,
+    link: Link,
+    scope: Scope,
+    event: Event,
+    *,
+    facts: Facts | None,
+    now: datetime,
+    read: dict[str, Any] | None = None,
 ) -> None:
+    """The row `pr.auto_merge` of one event; `read` the detail of a reason without facts (`reads`), flat as every
+    audit detail (`READ_AUDIT`)."""
     name, attempt, reason, code = event
     detail: dict[str, Any] = {
         "epoch": link.epoch,
@@ -815,6 +864,11 @@ def _audit(
         "reason": reason,
     }
     detail["code"] = code
+    if reason in READ_REASONS:
+        # why the hub has no facts (module docstring, "Without facts"): metadata only - GitHub's message stays with the
+        # state and the link's answer, never in the audit (02-data-model.md section 2.9)
+        found = read or {}
+        detail.update({f"read_{key}": found[key] for key in READ_AUDIT if key in found})
     if facts is not None:
         detail.update({flag: getattr(facts, flag) for flag in FACT_FLAGS})
         if facts.change_class is not None:
@@ -858,16 +912,23 @@ def decide(
     if not ended and link.candidate:
         current = decision.state
         if current is None or current.state != MERGING:
-            _facts(decision, link, report.facts, now)
+            unread = reads.why(connection, key) if report.facts is None else None
+            _facts(decision, link, report.facts, now, unread)
             link = replace(link, state=decision.state)
+    if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:
+        # a detail goes only with a reason without facts (module docstring, "Without facts")
+        decision.state = replace(decision.state, detail=None)
+        link = replace(link, state=decision.state)
     tell = _tell(decision, attempted) if link.task_open else None  # a closed task is told nothing
-    if tell is not None and tell["event"] == WAITING_EVENT:
-        # what the task was told, so the same head and reason is told only once (`State.told_key`)
+    if tell is not None and tell["event"] == WAITING_EVENT and tell["reason"] not in READ_REASONS:
+        # what the task was told, so the same head and reason is told only once (`State.told_key`); a reason without
+        # facts is told once per change of the reason instead (`_facts`)
         decision.state = replace(cast(State, decision.state), told_key=told_key_of(tell["head_key"], tell["reason"]))
         link = replace(link, state=decision.state)
     _write(connection, key, before, decision.state, now)
+    detail = None if decision.state is None else decision.state.detail
     for event in decision.events:
-        _audit(connection, link, scope, event, facts=report.facts, now=now)
+        _audit(connection, link, scope, event, facts=report.facts, now=now, read=detail)
     shown = view(link)
     answer = {
         "state": shown["state"] or WAITING,

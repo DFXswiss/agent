@@ -1619,11 +1619,12 @@ def _tell_notice(kept: Memory, link: Link, tell: object) -> tuple[str, str, str]
     seeded with) of the notice of one `tell` (`automerge.tell_text`), None for one out of form. The head
     is the one a round read under the tell's head key (`Memory.seen`); an outcome (`merged`, `refused`, `stopped`) of a
     head this device did not read is handed all the same, without the head, and a waiting reason only for a head it
-    read (the hub tells one only on the facts of the report it answers)."""
+    read (the hub tells one only on the facts of the report it answers) - except a reason without facts of the head
+    (`automerge.READ_REASONS`, ADR-1316 P5), which names no head of this device's read."""
     head_key = _field(tell, "head_key")
     event = _field(tell, "event")
     known = kept.seen.get(link.report_key, {}).get(head_key) if isinstance(head_key, str) else None
-    if known is None and event == "waiting":
+    if known is None and event == "waiting" and _field(tell, "reason") not in automerge.READ_REASONS:
         return None
     head, source = (None, None) if known is None else known
     text = automerge.tell_text(tell, link.repo, link.number, head, source)

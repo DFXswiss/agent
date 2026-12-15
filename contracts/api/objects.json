@@ -7143,10 +7143,14 @@
     },
     "auto_merge_reason": {
       "type": "string",
-      "description": "contracts/changes/ADR-695.md: a reason of auto-merge, exactly enums/auto-merge-reasons.json (the conditions in the order the hub checks them, then refused, outdated, stopped)",
+      "description": "contracts/changes/ADR-695.md: a reason of auto-merge, exactly enums/auto-merge-reasons.json (the conditions in the order the hub checks them, then refused, outdated, stopped); without facts of the head the hub names why (read_throttled, read_failed, not_core, not_read_yet, ADR-1316 P5), and unread stays only on a row a previous hub wrote",
       "enum": [
         "workgroup_off",
         "no_merge_account",
+        "read_throttled",
+        "read_failed",
+        "not_core",
+        "not_read_yet",
         "unread",
         "closed",
         "draft",
@@ -7172,6 +7176,52 @@
         "outdated",
         "stopped"
       ]
+    },
+    "auto_merge_read_detail": {
+      "type": "object",
+      "description": "ADR-1316 P5 (agent_hub.automerge.reads): what the hub knows about a reason without facts of the head - source (hub: its own reader of the core repositories, device: the watching device's read of the facts), GitHub's code of the failed read (the App client's code, or not_configured, not_installed, forbidden, alias_unmapped), its HTTP status and GitHub's own message (printable characters, at most 200), the time of the failed read (at), the points of the reader's budget remaining then and the time it reads again (reset_at), and for not_read_yet the period of the reader's reconciliation; only flags, codes, counts, times and GitHub's message, never a name, path or text of a repository",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "device"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}$"
+        },
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[ -~]+$"
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "remaining": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reset_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "reconcile_seconds": {
+          "type": "integer",
+          "enum": [
+            60,
+            300
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "auto_merge_check_name": {
       "type": "string",
@@ -7319,6 +7369,17 @@
             }
           ]
         },
+        "detail": {
+          "description": "ADR-1316 P5: what the hub knows about a reason without facts of the head (auto_merge_read_detail); null with every other reason",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/auto_merge_read_detail"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "refusals": {
           "type": "integer",
           "minimum": 0,
@@ -7341,6 +7402,7 @@
         "effective",
         "state",
         "reason",
+        "detail",
         "refusals",
         "updated_at"
       ],
@@ -7805,7 +7867,7 @@
           ]
         },
         "tell": {
-          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text",
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text; or waiting with a reason without facts of the head (read_throttled, read_failed, not_core, not_read_yet, ADR-1316 P5) and its detail, once per new reason",
           "anyOf": [
             {
               "type": "object",
@@ -7848,7 +7910,19 @@
                   ]
                 },
                 "head_key": {
-                  "$ref": "../common.json#/$defs/b64u_32"
+                  "description": "the head the event concerns; null for a reason without facts of a link the hub never had facts of (ADR-1316 P5)",
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/b64u_32"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "detail": {
+                  "description": "ADR-1316 P5: only with waiting and a reason without facts, told once per new reason: what the hub knows about it (auto_merge_read_detail)",
+                  "$ref": "#/$defs/auto_merge_read_detail"
                 }
               },
               "required": [
