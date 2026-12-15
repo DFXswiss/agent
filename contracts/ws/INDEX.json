@@ -71,6 +71,10 @@
           "data": "ws/sse/repo_overview.json"
         },
         {
+          "type": "pulls",
+          "data": "ws/sse/pulls.json"
+        },
+        {
           "type": "pr_watch",
           "data": "ws/sse/pr_watch.json"
         },

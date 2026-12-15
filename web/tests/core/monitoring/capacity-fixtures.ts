@@ -1,0 +1,69 @@
+// Answers of `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-usage` in the form of their contracts
+// (`contracts/api/monitoring-capacity.response.json`, `monitoring-runner-usage.response.json`).
+export const ORG = '0193002d-0000-7000-8000-000000000001';
+export const DEV_A = '0193002d-0000-7000-8000-0000000000a1';
+export const DEV_B = '0193002d-0000-7000-8000-0000000000b2';
+export const T1 = '2026-12-14T09:05:00.000Z';
+export const T2 = '2026-12-14T09:10:00.000Z';
+export const USER_A = '0193002d-0000-7000-8000-0000000000c1';
+export const USER_B = '0193002d-0000-7000-8000-0000000000c2';
+
+export const CAPACITY = {
+  from: T1,
+  to: '2026-12-14T10:05:00.000Z',
+  step: 300,
+  rollup: false,
+  points: [
+    [T1, 41.3],
+    [T2, null],
+  ],
+  available: [
+    [T1, 2],
+    [T2, 0],
+  ],
+  devices: [
+    {
+      device_id: DEV_A,
+      name_hint: 'Mac Studio M5 Ultra',
+      cpus: 24,
+      points: [
+        [T1, 63],
+        [T2, null],
+      ],
+    },
+    { device_id: DEV_B, cpus: null, points: [[T2, 12.5]] },
+  ],
+  devices_truncated: false,
+};
+
+export const RUNNER_USAGE = {
+  from: T1,
+  to: '2026-12-15T09:05:00.000Z',
+  step: 1800,
+  rollup: true,
+  people: [
+    {
+      user_id: USER_A,
+      core_seconds: 86400,
+      measured_seconds: 50400,
+      session_core_seconds: 7200,
+      workvm_core_seconds: 79200,
+      sessions: 3,
+      workvms: 2,
+      mean_cores: 0.143,
+      share: 0.8,
+    },
+    {
+      user_id: USER_B,
+      core_seconds: 21600,
+      measured_seconds: 21600,
+      session_core_seconds: 21600,
+      workvm_core_seconds: null,
+      sessions: 2,
+      workvms: 0,
+      mean_cores: 0.036,
+      share: 0.2,
+    },
+  ],
+  total: { people: 2, core_seconds: 108000, measured_seconds: 72000, sessions: 5, workvms: 2, mean_cores: 0.179 },
+};

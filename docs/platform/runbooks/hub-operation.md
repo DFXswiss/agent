@@ -91,6 +91,8 @@ Only production runs the reader: one App installation is one rate limit bucket.
 STG and DEV leave the variables unset, or get an App of their own.
 The variables below exist from the release that carries the App client of ADR-1137 on; a hub before it refuses every unknown `AGENT_HUB_*` name, so set them only once the environment's branch contains that release.
 Without them the reader does not run and every answer of the pull request routes says `reader: "not_configured"`.
+A partial or malformed set of the three App variables refuses the hub's start; the message names the variable and never its value.
+With them the job `pulls.read` reconciles every listed repository every 60 seconds (300 below 1,000 remaining GraphQL points) and writes the reader's state on every core repository.
 
 1. **The webhook secret** (platform operator): `agent-platform github webhook create --owner DFXswiss` (or `POST /v1/platform/github-hooks {"owner":"DFXswiss"}`) answers the secret once; keep it only for the next step.
    A second hook of the same owner is a rotation (ADR-798 A1.2): the older secret ends after one day.

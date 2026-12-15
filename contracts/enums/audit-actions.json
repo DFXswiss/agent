@@ -806,6 +806,14 @@
       "group": "read"
     },
     {
+      "action": "read.monitoring.capacity",
+      "group": "read"
+    },
+    {
+      "action": "read.monitoring.runner_usage",
+      "group": "read"
+    },
+    {
       "action": "read.notifications",
       "group": "read"
     },
@@ -1403,6 +1411,10 @@
     },
     {
       "action": "read.subscription",
+      "group": "read"
+    },
+    {
+      "action": "read.subscription.limits",
       "group": "read"
     },
     {

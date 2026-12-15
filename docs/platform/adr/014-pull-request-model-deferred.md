@@ -1,7 +1,9 @@
 # ADR-014: Pull-request data model deferred (KONZEPT §11, §14.7)
 
 Status: Accepted (2026-11-21); amended by [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)
-(2026-12-04): the hub keeps the merge state of each link and a sealed conflict notice (amendment below)
+(2026-12-04): the hub keeps the merge state of each link and a sealed conflict notice (amendment below); superseded
+for the core repositories' pull requests by [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)
+(the owner's decision of 2026-12-14, amendment below)
 
 - [KONZEPT](../KONZEPT.md): §11, §14.7
 - Deviates from DESIGN.md: no
@@ -47,6 +49,30 @@ The detailed model of §11 Punkt 7 stays deferred.
 touched a pull request the same opaque tag and sealed body as a link, with the acting task and session, the role and
 the time.
 It holds no plaintext pull-request data and no states either.
+
+
+## Amendment (2026-12-14, ADR-1137)
+[ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) records the owner's decision of
+2026-12-14, which supersedes this ADR for the pull requests of the core repositories of `docs/a38.md`.
+The owner's words, as ADR-1137 quotes them:
+
+> Ich will, dass Agent vollständig Bescheid weiß über alle Pull-Requests der Repos, welche Agent aktiv monitort.
+> Alle Repos, die wir als Core-DFX-Repos deklariert haben, müssen zwingend fortlaufend aktiv gemonitort werden von Agent.
+> Alles läuft zentral auf dem Agent Hub, kein anderes Gerät.
+
+> In einer zentralen Datenbank müssen diese Pull Requests alle dokumentiert sein mit dem aktuellen Zustand.
+> Nicht ein veralteter Zustand, immer der aktuellste Zustand.
+
+> All diese Informationen müssen vollständig gesynkt in der Hub-Datenbank liegen.
+
+For those repositories the hub keeps the current pull request state in the clear in the tables of ADR-1137 section 4
+(`hub.core_repo`, `hub.core_branch`, `hub.core_pull`, `hub.core_check`, `hub.core_review`, `hub.core_pull_change`,
+`hub.core_pull_task`) and of its follow-up TASK-GLANCE (`hub.core_pull_stage`, `hub.core_pull_revert`); each row
+names its organization and a listed core repository.
+Everything else of this ADR stays: no other pull request table at the hub or in the runner store, and for every other
+repository the hub holds no plaintext pull request data (the link tables above keep only opaque tags, sealed bodies
+and states).
+`tests/platform/hub/operations/test_register.py::test_no_pull_request_table` pins both.
 
 ## Alternatives considered
 Plaintext PR table at the hub (violates §5); encrypted PR index events now (scope creep against the explicit deferral).

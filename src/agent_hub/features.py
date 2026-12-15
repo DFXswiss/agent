@@ -96,6 +96,10 @@ workgroups of the organization that owns it (`agent_hub.scheduler.load.class_all
 serves every workgroup assigned to it, as before the classes. Not behind it: the classes themselves - the class of a
 device, the sizes, RAM and disk, the device state, the prices - and the rule that a device's class must offer the
 session VM size (a device without a class takes nothing), which moves no organization."""
+DEVICE_CAPACITY_CHARTS = "device_capacity_charts"
+"""The two charts of the monitoring page (08-monitoring.md section 6.3): the routes `GET /v1/monitoring/capacity` and
+`GET /v1/monitoring/runner-usage` of `agent_hub.monitoring.capacity`. They only read the stored samples and rollups,
+so nothing is recorded behind the switch."""
 AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
 """The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
 `agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
@@ -115,6 +119,7 @@ FEATURES = (
     START_NET_FREE,
     TASK_GLANCE,
     VM_CLASSES,
+    DEVICE_CAPACITY_CHARTS,
     AUTO_FIX_CONFLICTS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

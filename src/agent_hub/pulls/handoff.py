@@ -66,7 +66,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, TypeGuard
+from typing import Any
 from uuid import UUID
 
 import psycopg
@@ -200,15 +200,8 @@ def _int(value: object, top: int) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= top else None
 
 
-def _storable(value: object) -> TypeGuard[str]:
-    """A text PostgreSQL stores: valid UTF-8 (no lone surrogate, which JSON allows) and no NUL character."""
-    if not isinstance(value, str) or "\x00" in value:
-        return False
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
+_storable = derive.storable
+"""A text PostgreSQL stores (`derive.storable`, the rule the reader applies as well)."""
 
 
 def _text(value: object, top: int) -> str | None:
@@ -372,16 +365,8 @@ def _change(
     connection.execute(
         "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause,"
         " delivery_seq) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'delivery', %s)",
-        (new_id(now), repo.org_id, repo.id, number, now, kind, _value(old), _value(new), seq),
+        (new_id(now), repo.org_id, repo.id, number, now, kind, derive.change_value(old), derive.change_value(new), seq),
     )
-
-
-def _value(value: object) -> str | None:
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    return str(value)
 
 
 def derived(facts: derive.Facts, repo: Repo, author: str, old: Mapping[str, Any] | None) -> dict[str, object]:
