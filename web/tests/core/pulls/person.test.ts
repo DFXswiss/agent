@@ -214,7 +214,7 @@ describe('the figures and the store', () => {
     }
   });
 
-  it("takes the hub's person of a link from the answer of a change and reads the figures anew", async () => {
+  it("takes the hub's person of a link from the answer of a change and reads the figures anew only with a breakdown", async () => {
     const t = await taskWorld();
     const key = listKey(t.wg, null);
     const own = link('a', { wg: t.wg, personId: TASK });
@@ -225,19 +225,32 @@ describe('the figures and the store', () => {
     let put: unknown = { assignee_id: P1, person_id: P1 };
     t.client.on(`PUT /v1/workgroups/${t.wg}/pr-links/1/a/assignee`, () => put);
     const people = [{ person_id: P1, count: 1 }];
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
-      items: [],
-      next_cursor: null,
-      counts: { open: 1, conflict: 0, untold: 0, waiting: 0, stale: 1 },
-      stale_people: people,
-    }));
+    let reads = 0;
+    let sent: Record<string, unknown> = { stale_people: people };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => {
+      reads += 1;
+      return {
+        items: [],
+        next_cursor: null,
+        counts: { open: 1, conflict: 0, untold: 0, waiting: 0, stale: 1 },
+        ...sent,
+      };
+    });
     await setAssignee(t.context, t.org, own, P1);
     expect(t.store.getState().pulls.links[`${t.wg} 1 a`]).toMatchObject({ assigneeId: P1, personId: P1 });
     expect(linkList(t.store.getState().pulls, key).stalePeople).toEqual([{ person: P1, count: 1 }]);
-    // an older hub names no person: the row drops the one it had
+    expect(reads).toBe(1);
+    // the hub switched the feature off: the answer carries no breakdown, so the list has none and a further change
+    // of a person reads nothing more (develop's requests: the counts do not change with a person)
+    sent = {};
+    await setAssignee(t.context, t.org, own, P1);
+    expect(reads).toBe(2);
+    expect(linkList(t.store.getState().pulls, key)).not.toHaveProperty('stalePeople');
+    // an older hub names no person: the row drops the one it had, and no figure is read
     put = { assignee_id: null };
     await setAssignee(t.context, t.org, own, null);
     expect(t.store.getState().pulls.links[`${t.wg} 1 a`]).not.toHaveProperty('personId');
+    expect(reads).toBe(2);
     put = { assignee_id: null, person_id: 'someone' };
     await expect(setAssignee(t.context, t.org, own, null)).rejects.toMatchObject({ code: 'unavailable' });
   });

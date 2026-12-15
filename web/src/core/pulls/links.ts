@@ -479,8 +479,8 @@ export async function unlinkPull(context: TasksContext, link: PullLink): Promise
 
 /** Sets the responsible person of a link (null: the one of its task again; module comment) of organization `org`: the
  *  answer's person and, from a hub with the feature `pulls_stale_by_person` on, the link's responsible person now
- *  (`person_id`) enter the link, and the figures of the workgroup are read anew (`refreshCounts`), since the old pull
- *  requests of a person may have changed. */
+ *  (`person_id`) enter the link, and while the workgroup's list holds the hub's breakdown per person (`stalePeople`)
+ *  its figures are read anew (`refreshCounts`), since the old pull requests of a person may have changed. */
 export async function setAssignee(
   context: TasksContext,
   org: string,
@@ -501,7 +501,11 @@ export async function setAssignee(
   }
   const person = typeof answer.person_id === 'string' ? answer.person_id : null;
   setLinkAssignee(context.store, link, answer.assignee_id as string | null, person);
-  await refreshCounts(context, org, link.wg);
+  // the counts do not change with a link's person, only its breakdown per person: read anew only for a list that holds
+  // the hub's breakdown, so a hub with the feature off gets no request more than before
+  if (context.store.getState().pulls.lists[listKey(link.wg, null)]?.stalePeople !== undefined) {
+    await refreshCounts(context, org, link.wg);
+  }
 }
 
 /** The catalog code of a failed link step. */
