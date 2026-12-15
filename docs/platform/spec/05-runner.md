@@ -5578,7 +5578,8 @@ It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold f
   The trees and bundles downwards and the commit snapshot, the workspace listing and the keeper's export upwards take the chunked form of 04-crypto.md §4.15f; the runner carries the parts and opens none, over the transport D-538-6 decides.
 - **Outcome reads.**
   Once the hub names `pull_outcomes`, the runner stops reading outcomes (`contexts/outcomes.py`) and hands nothing new: the central executor opens the link bodies the hub holds under the workgroup key (`POST /v1/device/pr-links`, 04-crypto.md §4.11a) and reports the outcomes with the review facts of ADR-1153 (`reviews` on the hub's `read_reviews`).
-  The obligation's instruction stays with the runner of the task's newest main session: for every entry of `central.obligations` in its desired state it hands the instruction to that session as it does today after its own report, and reports `instructed` with an item of `POST /v1/device/pr-outcomes` for that session that repeats the entry's `outcome`.
+  The obligation's instruction stays with the runner of the task's newest main session: for every entry of `central.obligations` in its desired state it hands the instruction to that session as it does today after its own report.
+  It reports that by the entry's `obligation_id` and `session_id` with `POST /v1/device/obligations/instructed` (never as a `pr-outcomes` item, whose link may belong to another session).
 - **Branch keeper.**
   For a handed-over session the hub times the round and the central executor reads, merges, signs and pushes; the runner only carries the sealed export and import.
   The keeper of §12.1 runs as today for every other session.

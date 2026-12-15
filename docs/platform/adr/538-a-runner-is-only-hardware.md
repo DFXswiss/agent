@@ -32,6 +32,7 @@ Amended 2026-12-14 (owner decision 14.12.2026, rule E-83, pull request #1137, [A
 no runner device holds or reads anything for it.
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): where this decision bounds a declared work VM size by the device's setting, that setting is `WORKVM_MAX_CPUS`, the number of cores, instead of `WORKVM_MAX_SIZE`.
 Amended 2026-12-15 (pull request #1320, step P4 part 0): section 4b fixes the protocol of the operations that run centrally - the hand-over per session, the items sealed between the guest and the central executors, the results, the pre-checks, the outcome reads and the branch keeper; the transport of large archives stays open as Q1 (D-538-6, section 9).
+The same amendment narrows "sealed to the central executor" of section 1 for the content of one operation, which is never stored: before P5 it is sealed only to the one executor the hub names (section 4b point 2).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -155,6 +156,7 @@ sentence names devices of an organization itself, that sentence holds.
   device keys (the orchestrator state of section 2, the operator's secrets).
   Never the platform key of ADR-470, which
   every runner device holds until P6.
+  Narrowed 2026-12-15 (pull request #1320): the content of one operation, which is never stored, is sealed before P5 only to the one central executor the hub names for that operation (section 4b point 2), not to every certified central executor.
 - **The hub stays blind.**
   The central executor shares no key, account or process with the hub application; the hub
   stores what it stores today (ciphertext, wraps, signatures, metadata) and routes work to the central executor by
@@ -762,7 +764,8 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - For a merged pull request that is the review facts `reviews {review1, review2}` at the merged head when the hub orders them (`read_reviews`), and `pull {repo, number}` in clear for a core repository the hub names in `core_repos`.
 - The obligation of ADR-1153 (`hub.merge_obligation`) opens from those facts as today.
 - Its instruction (`obligation.instruct`) goes to the task's newest main session, which runs on a runner device, not on the executor: the hub names the obligation to that session's device in its desired state (`obligations`, at most `PAGE`), and that device hands the instruction to the session as the reporting device does today.
-- That device then reports `instructed` with an item of `POST /v1/device/pr-outcomes` for its own session that repeats the link's stored outcome, as a device reports it today.
+- That device then reports `instructed` by the obligation's ID with `POST /v1/device/obligations/instructed` (03-api.md §6.1), not with a link-bound item of `pr-outcomes`, because the link may belong to another session (a subagent that opened the pull request, a restarted or moved task).
+- The hub takes that report only from the device `central.obligations` named for that obligation, for the session it named.
 - A runner stops reading outcomes itself once the hub names `pull_outcomes` in the flag of the desired state; it keeps handing the obligation's instruction to its sessions.
 
 **7. Branch keeper.**
