@@ -28,7 +28,7 @@ from agent_runner.model import access, ordered
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.queries import refetch
-from agent_runner.sessions import harness, records
+from agent_runner.sessions import failure, harness, records
 from agent_runner.sessions import start as start_module
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.start import Starter, StartTimer
@@ -303,6 +303,34 @@ def test_vm_failures(rig: Rig, error: Exception, reason: str) -> None:
         assert found.guest.calls == []
 
     run(rig, body)
+
+
+def test_a_capacity_refusal_names_the_resource(rig: Rig) -> None:
+    """2026-12-15: a subagent refused for the disk ended as a bare `failed`. The failure names the step and the refused
+    resource (`details` of its `session.status` event and the fact line)."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        found.vms.error = RunnerError("capacity_exhausted", "disk")
+        await _fails(found, "capacity_exhausted")
+        sid = desired().session_id
+        line = f"start_failed session_id={sid} reason=capacity_exhausted step=vm capacity=disk"
+        assert any(line in text for text in found.lines)
+
+    run(rig, body)
+
+
+def test_the_details_of_a_capacity_refusal() -> None:
+    details = failure.vm_details("capacity_exhausted", "disk")
+    assert details == {
+        "step": "vm",
+        "capacity": "disk",
+        "cause": "The device had no disk space for its VM (capacity_exhausted, disk).",
+    }
+    assert failure.vm_details("vm_start_failed", None) is None
+    unknown = failure.vm_details("capacity_exhausted", None)
+    assert unknown is not None
+    assert unknown["capacity"] == "unknown"
 
 
 @pytest.mark.parametrize(

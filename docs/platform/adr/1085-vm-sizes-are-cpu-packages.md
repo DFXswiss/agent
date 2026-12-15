@@ -99,6 +99,20 @@ Consequence: a session VM, which had 20 GiB, now gets 15 GiB per core (4 cores =
 So the sum of the disks on a device grows, and fewer VMs may fit on a device than before.
 That is the owner's rule, not overbooking.
 
+Addendum of 2026-12-15 (task 01a27a11): the booking follows the real disk of the VM volume.
+The defect: after the runner update to 248559d9 every VM of guest 0.69.0 counted as unsupported, so every new session needed a new VM.
+On the platform's Mac mini (228 GiB volume) the booking left 8 GiB for a new VM of 60 GiB, although 119 GiB were really free (`vm.slot_refused ... reason=disk`).
+The stopped VMs of the unsupported guest are never started again, yet each kept its whole nominal disk booked.
+The owner's words: „Plattenbuchung an der realen freien Platte ausrichten, abgelehnte Kinder auf ein anderes Gerät legen bzw. erneut versuchen, und der Session einen klaren Grund melden“.
+The rule: a VM that may grow - in the pool, assigning, running or stopping - books its whole disk, as before.
+A stopped workgroup VM cannot grow, so it books only the GiB its instance really allocated on the volume (the blocks of its sparse disk, `vm.capacity.booked_disk_gib`), never more than its disk.
+Its restart books the rest of its disk and is checked against the room like the disk of a new VM (`VmManager._restart_disk`), so a running VM always has room to grow to its whole disk.
+The sum of what every VM books therefore stays within the volume less `HOST_DISK_RESERVE_GIB`, and the device is never filled beyond its volume.
+A VM whose instance cannot be measured books its whole disk.
+The check that the volume really has the new VM's disk free (`disk_free_mib`) stays as it is.
+Work VMs, which the work VM area stops and starts itself, keep booking their whole disk.
+Reason: the device measures what it really holds (ADR-820), and a disk nobody can ever use again no longer refuses a new VM.
+
 ### D4 - Old names only for history and device configuration
 
 The old names are read in two ways, never as a request.

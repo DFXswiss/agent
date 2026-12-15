@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -42,7 +42,7 @@ from psycopg.rows import dict_row
 from agent_runner import vm_size
 from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir, write_new_file
-from agent_runner.vm.capacity import LEGACY_VM_DISK_GIB, Candidate
+from agent_runner.vm.capacity import LEGACY_VM_DISK_GIB, Candidate, booked_disk_gib
 
 COLUMNS = (
     "id, lima_name, golden_version, wg_id::text AS wg_id, org_id::text AS org_id, state, control_token_hash, cpus,"
@@ -249,16 +249,30 @@ async def slot_rows(db: Any) -> list[tuple[str, int]]:
     return [(row["state"], int(row["memory_mib"])) for row in rows]
 
 
-async def disk_promised(db: Any) -> int:
+async def disk_promised(db: Any, allocated: Callable[[str], Awaitable[int | None]] | None = None) -> int:
     """GiB of disk the workgroup VMs of the device hold: every row that is not deleted - in the pool, assigning,
-    running, stopping or stopped (a stopped VM keeps its disk) - with its `disk_gib`, a row from before the packages
-    with `LEGACY_VM_DISK_GIB` (`vm.capacity.disk_room_gib`, ADR-1085 D3)."""
+    running, stopping or stopped - with its `disk_gib`, a row from before the packages with `LEGACY_VM_DISK_GIB`
+    (`vm.capacity.disk_room_gib`, ADR-1085 D3). With `allocated` (the GiB a Lima instance really allocated,
+    `capacity.allocated_gib`) a stopped VM, which cannot grow, books only what it allocated (`capacity.booked_disk_gib`,
+    addendum of 2026-12-15): a stopped VM of a guest the runner no longer supports is never started again, and its
+    nominal disk refused every new VM on a Mac mini with 119 GiB really free."""
     rows = await _rows(
         db,
-        "SELECT coalesce(sum(coalesce(disk_gib, %s)), 0) AS gib FROM runner.vm WHERE state <> 'deleted'",
+        "SELECT state, lima_name, coalesce(disk_gib, %s) AS gib FROM runner.vm WHERE state <> 'deleted'",
         (LEGACY_VM_DISK_GIB,),
     )
-    return int(rows[0]["gib"])
+    total = 0
+    for row in rows:
+        nominal, state = int(row["gib"]), str(row["state"])
+        found = await allocated(str(row["lima_name"])) if allocated is not None and state == "stopped" else None
+        total += booked_disk_gib(state, nominal, found)
+    return total
+
+
+async def disk_of(db: Any, vm_id: str) -> int:
+    """The disk of one VM row (`disk_gib`, a row from before the packages `LEGACY_VM_DISK_GIB`); 0 for no such row."""
+    rows = await _rows(db, "SELECT coalesce(disk_gib, %s) AS gib FROM runner.vm WHERE id = %s", (LEGACY_VM_DISK_GIB, vm_id))
+    return int(rows[0]["gib"]) if rows else 0
 
 
 _USAGE = """

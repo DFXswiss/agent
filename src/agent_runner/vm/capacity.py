@@ -49,10 +49,12 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from agent_runner import spawner
 from agent_runner.metrics.parsers import ProbeError, parse_vm_stat
+from agent_runner.vm.guest_stand import allocated_bytes
 
 # VM states that occupy a slot (05 section 3.4).
 SLOT_STATES = frozenset({"pool", "assigning", "running", "stopping"})
@@ -308,11 +310,29 @@ def disk_total_gib(path: str, usage: Callable[[str], Any] = shutil.disk_usage) -
 
 def disk_room_gib(total_gib: int | None, promised_gib: int) -> int | None:
     """The disk a new VM may still be promised: the volume less `HOST_DISK_RESERVE_GIB` less the disks of every VM
-    of the device that is not deleted - running, stopped, in a warm pool, of every kind (`promised_gib`); negative when
+    of the device that is not deleted - running, stopped, in a warm pool, of every kind (`promised_gib`; a stopped
+    workgroup VM with what it really allocated, `booked_disk_gib`); negative when
     more is promised than there is, None when the volume's size is unknown (the check then holds nothing back)."""
     if total_gib is None:
         return None
     return total_gib - HOST_DISK_RESERVE_GIB - promised_gib
+
+
+def booked_disk_gib(state: str, nominal_gib: int, allocated: int | None) -> int:
+    """The disk one workgroup VM row books in `disk_room_gib` (ADR-1085 D3, addendum of 2026-12-15): a VM that may
+    grow - in the pool, assigning, running, stopping - its whole disk; a `stopped` VM cannot grow, so the GiB it really
+    has allocated on the volume (`allocated`, the sparse disk with what it really uses), never more than its disk; its
+    restart books the rest (`VmManager._restart`). None (not measured): the whole disk."""
+    if state != "stopped" or allocated is None:
+        return nominal_gib
+    return max(min(allocated, nominal_gib), 0)
+
+
+def allocated_gib(home: str | os.PathLike[str], lima_name: str) -> int | None:
+    """The GiB the instance directory of `lima_name` below the Lima home `home` really has allocated, rounded up
+    (`guest_stand.allocated_bytes`: the blocks of its sparse disk, not its size); None when it cannot be read."""
+    found = allocated_bytes(Path(home) / lima_name)
+    return None if found is None else -(-found // GIB)
 
 
 def physical_memory_mib(sysconf: Callable[[str], int] = os.sysconf) -> int:
