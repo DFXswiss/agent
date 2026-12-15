@@ -12,9 +12,10 @@ from typing import Any
 import pytest
 
 from agent_runner import vm_size
-from agent_runner.operations.extensions import CheckFailed
+from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.operations.pipeline import Pipeline
 from agent_runner.subagents import guest_features
+from agent_runner.workvm import testrun
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -118,6 +119,38 @@ def test_the_pipeline_keeps_the_parameters_of_every_other_request(guests: list[s
     other = {"size": "large"}
     assert asyncio.run(run(_pipeline(vm_size.M6), _op("browser.open", other))) is other
     assert guests == ["vm-new"]  # the guest is asked only for a sized type that names a size
+
+
+@pytest.mark.parametrize(("vm_id", "expected"), [("vm-old", 4), ("vm-new", None)])
+def test_a_test_run_of_an_older_guest_without_cores_gets_the_former_default_size(
+    monkeypatch: pytest.MonkeyPatch, vm_id: str, expected: int | None
+) -> None:
+    """`test.run` without `cpus` and without a declaration: the former default size for a guest without the cores,
+    `cores missing` for one with them."""
+
+    async def current_guest(_db: Any, found: str | None, version: Any = guest_features.CURRENT) -> bool:
+        return found == "vm-new"
+
+    async def declared(*_args: Any) -> None:
+        return None
+
+    monkeypatch.setattr(testrun, "current_guest", current_guest)
+    monkeypatch.setattr(testrun.resources, "declared", declared)
+
+    def size_for(need: Any, requested: int | None = None) -> Any:
+        return None if requested is None else SimpleNamespace(cpus=requested)
+
+    deps = SimpleNamespace(db=None, settings=SimpleNamespace(vm_class=vm_size.M6))
+    runs: Any = SimpleNamespace(workvms=SimpleNamespace(size_for=size_for, deps=deps))
+    params = {"kind": "unit", "command": "true"}
+    session: Any = SimpleNamespace(vm_id=vm_id)
+    choose = testrun.TestRuns._choice
+    if expected is None:
+        with pytest.raises(OperationFailed) as caught:
+            asyncio.run(choose(runs, Path("x.tar"), params, None, session))
+        assert caught.value.message == vm_size.message(vm_size.CORES_MISSING)
+    else:
+        assert asyncio.run(choose(runs, Path("x.tar"), params, None, session)).cpus == expected
 
 
 def test_the_pipeline_refuses_an_unknown_size_name_on_its_pointer(guests: list[str]) -> None:

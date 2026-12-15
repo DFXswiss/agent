@@ -1786,6 +1786,21 @@ def test_a_call_of_an_older_guest_without_cores_starts_the_former_default_size(w
     assert sets[:2] == [".cpus=4", '.memory="8GiB"']
 
 
+def test_an_older_guest_on_a_device_without_the_former_default_size_is_told_so(world: World) -> None:
+    """A device whose largest work VM is below the former default size refuses the start with its sentence."""
+    guest_version(world, "0.40.0")
+
+    async def body(vms: WorkVms) -> CallFailed:
+        vms.deps.settings = replace(vms.deps.settings, max_cpus=2)
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
+        return caught.value
+
+    failed = world.run(body)
+    assert failed.error == "params_invalid"
+    assert world.started == []
+
+
 def test_a_call_without_cores_runs_on_the_vm_the_scope_has(world: World) -> None:
     """`cpus` is only for a call that must obtain a VM: with a VM of the scope, a call without it runs there."""
     world.scripts["true"] = (b"", "exited", 0)

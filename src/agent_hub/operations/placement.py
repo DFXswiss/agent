@@ -14,8 +14,10 @@ global audit lock (`agent_hub.operations.register`), so two registrations never 
   credential key, paid, with a fresh load score and a free place), in scheduler order (the lowest load score first);
 - the parent's device is kept while it is a candidate that has **room** for the child - which says that it is not
   **short** either: a short device's capacity warning is on (`agent_hub.capacity.room.is_short`), and a device whose
-  warning is on has no room;
-- else the first other candidate with room; with none, the parent's device as today.
+  warning is on has no room - and is not strained (`agent_hub.scheduler.core.room_key`, ADR-1284: VMs wait in its
+  queue, or it has no free VM slot and no ready pool VM), since every work VM of the child would start and wait there;
+- else the first other candidate with room, the least strained first (`room_key`) and the scheduler's order among
+  equals; with none, the parent's device as today.
 
 **The task's model** (ADR-641 section 2 as amended 2026-12-12), independent of the switch: when the task's model is
 chosen and the parent's device has not announced `task.model` (`outdated_parent`; its runner would run the access
@@ -57,7 +59,7 @@ import psycopg
 from agent_hub.capacity import room as capacity_room
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL, announced, outdated_devices
 from agent_hub.scheduler import load
-from agent_hub.scheduler.core import Candidate
+from agent_hub.scheduler.core import NOT_STRAINED, Candidate, room_key
 from agent_hub.sessions.taskstate import TaskRow
 
 Connection = psycopg.Connection[Any]
@@ -149,12 +151,13 @@ def device_for(
         load.task_model(connection, task.id),
     )
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
-    ordered = [item for item, _fit in capacity_room.eligible(candidates, now)]
+    # the least strained first (`room_key`, ADR-1284), the scheduler's order among equals (the sort is stable)
+    judged = sorted(capacity_room.eligible(candidates, now), key=lambda pair: room_key(*pair))
     own = str(parent_device)
-    for item in ordered:
-        if item.device_id == own and room(connection, item, now):
+    for item, fit in judged:
+        if item.device_id == own and room_key(item, fit) == NOT_STRAINED and room(connection, item, now):
             return parent_device
-    for item in ordered:
+    for item, _fit in judged:
         if item.device_id != own and room(connection, item, now):
             return UUID(item.device_id)
     return parent_device
