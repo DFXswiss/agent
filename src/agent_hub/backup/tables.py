@@ -17,8 +17,10 @@ Values are written by their column type (`encode`/`decode`): `uuid` and text as 
 JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the stored precision), `date` as
 `YYYY-MM-DD`, `time` (without a zone) as `HH:MM:SS` (`.ffffff` only for a value with fractions), `bytea` as b64u,
 `jsonb` as its JSON value, `real` as a JSON number, `numeric` as a JSON string of its exact decimal digits
-(`-?[0-9]+(.[0-9]+)?`, never an exponent, so no digit is lost), `text[]` as a JSON array of strings. A column of any
-other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
+(`-?[0-9]+(.[0-9]+)?`, never an exponent, so no digit is lost), `text[]` as a JSON array of strings, `uuid[]` as a JSON
+array of `uuid` strings (read back as `uuid[]`; a file written before kept such a column only when it was empty, `[]`).
+An array column is known by its element type (`Column.data_type` `<element>[]`, from the catalog's `udt_name`). A column
+of any other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
 
 from __future__ import annotations
@@ -212,6 +214,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("membership_entry", ORG_ROWS, append_only=True),
     TableRule("platform_entry", ALL_ROWS, append_only=True),
     TableRule("org_member", ORG_ROWS),
+    # every membership of a member, one row per join (migration of `org_member_span`, a projection of the log)
+    TableRule("org_member_span", ORG_ROWS),
     TableRule("wg", ORG_ROWS),
     TableRule("wg_access", WG_ROWS),
     TableRule("wg_device", WG_ROWS),
@@ -423,6 +427,13 @@ RULES: tuple[TableRule, ...] = (
     # the tokens of the org's sessions per slot, person and access kind (ADR-896 section 8), by token_usage_org
     TableRule("token_usage", ORG_ROWS),
     TableRule("metric_total", SESSION_ROWS),
+    # the runner usage of the capacity charts (migration 20261215032233_runner_usage): per session and work VM of the
+    # org its measured span, per workgroup, day and person how many have their last measured bucket on that day, and
+    # per workgroup, two-hour bucket and person the sums of its two-hour rollups
+    TableRule("runner_usage_entity", SESSION_ROWS),
+    TableRule("runner_usage_last", WG_ROWS),
+    TableRule("runner_usage_2h", WG_ROWS),
+    TableRule("runner_usage_day", WG_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),
     # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)
@@ -574,6 +585,12 @@ EXCLUDED: Mapping[str, str] = {
         "the sessions that spent a request of the platform's GitHub budget per window, for the fair share: no org's"
         " export, and a past window counts for nothing"
     ),
+    "org_member_span_fill": (
+        "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"
+        " with the IDs of other orgs it could not fill yet: no org's data; the job's first pass writes its row (no row:"
+        " the fill has not started), so a restore starts without one and the hub's first start fills again, which"
+        " writes the span rows the restore holds already"
+    ),
 }
 
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery"})
@@ -600,7 +617,8 @@ class ValueInvalid(ValueError):
 
 @dataclass(frozen=True)
 class Column:
-    """One column of a hub table: its name and `information_schema` data type (`ARRAY` for `text[]`)."""
+    """One column of a hub table: its name and `information_schema` data type, for an array its element type and `[]`
+    (`text[]`, `uuid[]`; `array_type`)."""
 
     name: str
     data_type: str
@@ -623,15 +641,21 @@ class Table:
         return tuple(row[name] for name in self.key)
 
 
+def array_type(data_type: str, udt_name: str) -> str:
+    """The data type of a column as the export names it: an array (`ARRAY`, `udt_name` `_<element>`) by its element
+    type, `<element>[]`; every other type as the catalog names it."""
+    return f"{udt_name.removeprefix('_')}[]" if data_type == "ARRAY" else data_type
+
+
 def schema_tables(connection: psycopg.Connection[Any]) -> dict[str, Table]:
     """Every table of the schema `hub` with its columns and primary key, from the catalog."""
     columns: dict[str, list[Column]] = {}
-    for table, name, data_type in connection.execute(
-        "SELECT table_name, column_name, data_type FROM information_schema.columns"
+    for table, name, data_type, udt in connection.execute(
+        "SELECT table_name, column_name, data_type, udt_name FROM information_schema.columns"
         " WHERE table_schema = %s ORDER BY table_name, ordinal_position",
         (SCHEMA,),
     ):
-        columns.setdefault(str(table), []).append(Column(str(name), str(data_type)))
+        columns.setdefault(str(table), []).append(Column(str(name), array_type(str(data_type), str(udt))))
     keys: dict[str, tuple[str, ...]] = {}
     for table, key in connection.execute(
         "SELECT c.relname, array_agg(a.attname::text ORDER BY k.ordinality)"
@@ -672,6 +696,10 @@ def _is_texts(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
+def _is_uuids(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, UUID) for item in value)
+
+
 Encoder = tuple[Callable[[object], bool], Callable[[Any], object]]
 _ENCODERS: Mapping[str, Encoder] = {
     "uuid": (lambda value: isinstance(value, UUID), str),
@@ -697,7 +725,9 @@ _ENCODERS: Mapping[str, Encoder] = {
     "double precision": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
     # the exact sums of `metric_rollup_2h`: the digits as stored, never an exponent
     "numeric": (lambda value: isinstance(value, Decimal) and value.is_finite(), lambda value: format(value, "f")),
-    "ARRAY": (_is_texts, _same),
+    "text[]": (_is_texts, _same),
+    # the sessions of a vault item's VM use (ADR-904), the orgs a fill could not reach yet: the strings of their IDs
+    "uuid[]": (_is_uuids, lambda value: [str(item) for item in value]),
 }
 
 
@@ -779,6 +809,12 @@ def _texts(value: object) -> list[str]:
     return cast(list[str], value)
 
 
+def _uuids(value: object) -> list[UUID]:
+    if not isinstance(value, list):
+        raise _Invalid()
+    return [_uuid(item) for item in value]
+
+
 _DECODERS: Mapping[str, Callable[[object], object]] = {
     "uuid": _uuid,
     "text": _text,
@@ -794,7 +830,8 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "real": _real,
     "double precision": _real,
     "numeric": _decimal,
-    "ARRAY": _texts,
+    "text[]": _texts,
+    "uuid[]": _uuids,
 }
 
 

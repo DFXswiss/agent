@@ -1,0 +1,57 @@
+// The state of a hub read while its answer is not there, and a failed re-read beside the answer a page still shows
+// (06-web.md section 9): "Loading", or the failure with its reason in words (`useReason`, never the raw code) and the
+// error page's "Reload". Shared by the pages that read one answer at a time - the cost monitoring and the device
+// capacity charts of the monitoring page; each names the sentence of its failure, its loading text and the prefix of
+// the test IDs (`<prefix>.failed`, `<prefix>.reload`, `<prefix>.loading`).
+import { useI18n } from '../i18n';
+import { useReason } from '../settings/sections/github/reason';
+
+/** What a page knows of its read. */
+export interface HubReadView {
+  /** The answer, null until it is read. */
+  readonly answer: unknown;
+  /** The code of the newest failed read, null while none failed. */
+  readonly error: string | null;
+  readonly reload: () => void;
+}
+
+export interface ReadStateProps {
+  readonly read: HubReadView;
+  /** The catalog key of the failure's sentence (with `{reason}`). */
+  readonly failed: string;
+  /** The catalog key of the loading text. */
+  readonly loading: string;
+  /** The prefix of the test IDs. */
+  readonly testId: string;
+}
+
+/** While the answer is not there: a failed read with its reason and "Reload", else "Loading"; with an answer, a failed
+ *  re-read the same way (above what the page still shows), else nothing. */
+export function ReadState({ read, failed, loading, testId }: ReadStateProps) {
+  const { t } = useI18n();
+  const reason = useReason();
+  if (read.error !== null)
+    return (
+      <p role="alert" className="text-sm text-red-800" data-testid={`${testId}.failed`} data-code={read.error}>
+        {t(failed, { reason: reason(read.error) })}{' '}
+        <button type="button" className="min-h-11 underline" onClick={read.reload} data-testid={`${testId}.reload`}>
+          {t('app.error.reload')}
+        </button>
+      </p>
+    );
+  if (read.answer === null)
+    return (
+      <p role="status" className="text-sm text-gray-600" data-testid={`${testId}.loading`}>
+        {t(loading)}
+      </p>
+    );
+  return null;
+}
+
+/** A failed read beside the answer a page still shows (an automatic re-read, or a further page): its reason and
+ *  "Reload" above the kept rows, so they never look current. Nothing without an answer: the page's empty state says
+ *  the read then (`ReadState`). */
+export function StaleFailure(props: ReadStateProps) {
+  if (props.read.answer === null || props.read.error === null) return null;
+  return <ReadState {...props} />;
+}

@@ -246,6 +246,43 @@ def answering(answer: dict[str, Any]) -> Any:
     return lambda body, request: (200, answer)
 
 
+def test_monitoring_capacity_and_runner_usage(tool: Tool, hub: HubFake, account: User) -> None:
+    """`monitoring --capacity|--runner-usage` (feature `device_capacity_charts`): the tool asks the hub's route with
+    the org and the range and prints the answer as it came; an answer without its lists is refused."""
+    org = private_org(hub, account)
+    window = {"from": "2026-12-14T00:00:00.000Z", "to": "2026-12-15T00:00:00.000Z", "step": 300, "rollup": True}
+    device = {"device_id": "d", "name_hint": None, "cpus": 8, "points": [["2026-12-14T00:00:00.000Z", 40.5]]}
+    free = {
+        **window,
+        "points": [["2026-12-14T00:00:00.000Z", 40.5]],
+        "available": [["2026-12-14T00:00:00.000Z", 1]],
+        "devices": [device],
+        "devices_truncated": False,
+    }
+    total = {"people": 0, "core_seconds": None, "measured_seconds": 0, "sessions": 0, "workvms": 0, "mean_cores": None}
+    usage = {**window, "people": [], "total": total}
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(free)
+    hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(usage)
+    code, shown = tool.run("monitoring", "--org", org, "--capacity", "--range", "24h")
+    assert code == 0, shown
+    assert shown == {"ok": True, "org_id": org, **free}
+    assert [r.query for r in hub.requests if r.path == "/v1/monitoring/capacity"] == [{"org": org, "range": "24h"}]
+    code, shown = tool.run("monitoring", "--org", org, "--runner-usage")
+    assert code == 0, shown
+    assert shown == {"ok": True, "org_id": org, **usage}
+    assert [r.query for r in hub.requests if r.path == "/v1/monitoring/runner-usage"] == [{"org": org, "range": "1h"}]
+    for argv in (
+        ("--capacity", "--runner-usage"),
+        ("--capacity", "--entity-kind", "session", "--entity-id", uuid7(), "--metric", "cpu_ratio"),
+    ):
+        assert tool.run("monitoring", "--org", org, *argv)[1]["error"] == "invalid_argument", argv
+    assert tool.run("monitoring", "--org", "x", "--capacity")[1]["error"] == "invalid_argument"
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering({**free, "devices": None})
+    assert tool.run("monitoring", "--org", org, "--capacity")[1]["reason"] == "response_invalid"
+    hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering({"total": total})
+    assert tool.run("monitoring", "--org", org, "--runner-usage")[1]["reason"] == "response_invalid"
+
+
 def test_monitoring_prints_the_figures_of_the_shared_fixtures(tool: Tool, hub: HubFake, account: User) -> None:
     """M6 (`contracts/fixtures/api/monitoring-overview.response/valid/figures.json` and
     `monitoring-series.response/valid/range.json`, which the hub tests produce and the web client renders): the tool

@@ -204,7 +204,7 @@ def create_child(
         on_behalf_of=triggered_by,
     )
     # the hub decides the model access of the child it creates (ADR-818 section 1)
-    access.decide_placed(connection, child, now, trigger=access.CHILD)
+    access.decide_placed(connection, child, now, trigger=access.CHILD, effects=effects)
     if elsewhere:
         # ADR-631 section 7: the request is the child's first instruction there; the parent's device learns of it
         remote.record_start(connection, child, operation_id, now)

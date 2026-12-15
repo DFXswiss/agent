@@ -244,6 +244,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("removed_seq", INT),
         ("consented", BOOL),
     ],
+    # every membership of a member, one row per join (a projection of the log, the device capacity chart)
+    "org_member_span": [
+        ("org_id", U),
+        ("principal_id", U),
+        ("kind", T),
+        ("joined_seq", INT),
+        ("removed_seq", INT),
+    ],
+    # the cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span)
+    "org_member_span_fill": [("id", SI), ("after_org", U), ("done", BOOL), ("pending", A)],
     # `session_vm_cpus`: the cores of the workgroup's session VM (ADR-1085 D5, migration 20261214082227_session_vm_cpus)
     "wg": [
         ("id", U),
@@ -1736,12 +1746,52 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
     # `coarse_before`: how far the back-fill of metric_rollup_2h reached (migration 20261214200254_metric_rollup_2h)
     # `steps_before`: how far the back-fill of device_capacity_step reached (20261214230136_device_capacity_step)
+    # `usage_before`: how far the back-fill of the runner usage reached (20261215032233_runner_usage)
     "metric_rollup_cursor": [
         ("id", SI),
         ("received_through", TS),
         ("folded_through", TS),
         ("coarse_before", TS),
         ("steps_before", TS),
+        ("usage_before", TS),
+    ],
+    # per session and work VM that measured CPU: the session it counts for, its owner and workgroup, the first and the
+    # last measured 5-minute bucket (20261215032233_runner_usage)
+    "runner_usage_entity": [
+        ("entity_kind", T),
+        ("entity_id", T),
+        ("session_id", U),
+        ("owner_id", U),
+        ("wg_id", U),
+        ("first_at", TS),
+        ("last_at", TS),
+    ],
+    # per workgroup, UTC day, owner and kind the entities whose last measured bucket lies on it
+    # (20261215032233_runner_usage)
+    "runner_usage_last": [
+        ("wg_id", U),
+        ("day", "date"),
+        ("owner_id", U),
+        ("entity_kind", T),
+        ("entities", INT),
+    ],
+    # the same sums per UTC day (20261215032233_runner_usage)
+    "runner_usage_day": [
+        ("wg_id", U),
+        ("day", "date"),
+        ("owner_id", U),
+        ("entity_kind", T),
+        ("core_seconds", N),
+        ("cpu_seconds", BI),
+    ],
+    # per workgroup, two-hour bucket, owner and kind the sums of the two-hour rollups (20261215032233_runner_usage)
+    "runner_usage_2h": [
+        ("wg_id", U),
+        ("ts", TS),
+        ("owner_id", U),
+        ("entity_kind", T),
+        ("core_seconds", N),
+        ("cpu_seconds", BI),
     ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
@@ -2132,6 +2182,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("mem_psi_full_avg60_avg", R),
         ("mem_psi_full_avg60_max", R),
         ("oom_kills", BI),
+        # the newest received_at the rollup took in (migration 20261214164822_narrow_archives, decision B)
+        ("received_through", TS),
     ],
     "usage_counter": [
         ("session_id", U),
@@ -2458,6 +2510,9 @@ ARCHIVED = (
 the live columns with their names and types after the order of removal and its time."""
 for _table in ARCHIVED:
     EXPECTED[f"{_table}_removed"] = [("removed_seq", BI), ("removed_at", TS), *EXPECTED[_table]]
+NOT_COPIED = ("outbox_receipt", "request_nonce")
+"""The tables of `ARCHIVED` whose copy trigger and function decision B dropped (migration
+20261214164822_narrow_archives); their archives stay with the rows copied before."""
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
 
@@ -2519,6 +2574,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "request_nonce": ("key_id", "nonce"),
     "membership_entry": ("org_id", "seq"),
     "org_member": ("org_id", "principal_id"),
+    "org_member_span": ("org_id", "principal_id", "joined_seq"),
+    "org_member_span_fill": ("id",),
     "wg_access": ("wg_id", "user_id"),
     "wg_device": ("wg_id", "device_id"),
     "org_device": ("org_id", "device_id"),
@@ -2561,6 +2618,10 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
     "metric_rollup_2h": ("entity_kind", "entity_id", "ts"),  # migration 20261214200254_metric_rollup_2h
     "device_capacity_step": ("device_id", "step", "ts"),  # migration 20261214230136_device_capacity_step
+    "runner_usage_entity": ("entity_kind", "entity_id"),  # migration 20261215032233_runner_usage
+    "runner_usage_2h": ("wg_id", "ts", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
+    "runner_usage_last": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
+    "runner_usage_day": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
@@ -2757,7 +2818,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_workflow_status",),
             ("vault_send_subject",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
-            *((f"{table}_removed",) for table in ARCHIVED),
+            *((f"{table}_removed",) for table in ARCHIVED if table not in NOT_COPIED),
         ]
     )
 
@@ -2982,6 +3043,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("metric_sample_removed", "(device_id)"),
         ("metric_rollup_removed", "(device_id)"),
         ("request_nonce_removed", "(owner_kind, owner_id)"),
+        # the archive trigger of the chunks finds a removed object and the newer checkpoints of its session (migration
+        # 20261214164822_narrow_archives)
+        ("context_object_removed", "(id)"),
+        ("context_object_removed", "(session_id, id) WHERE ((kind = 'context'::text) AND (state = 'complete'::text))"),
         # the owner of a removed credential record for the history of its cascade children (`github_app`)
         (
             "row_history",
@@ -3167,6 +3232,7 @@ def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, def
                 "milestone.at_risk",  # ADR-1049, migration 20261212151830_milestones
                 "milestone.overdue",
                 "milestone.reached",
+                "model.access_none",  # 2026-12-14, migration 20261214221240_model_access_none
             ],
         ),
         ("task_watcher", "source", ["manual", "creator", "assignee", "mention", "rule"]),
@@ -3329,6 +3395,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "unheld_cost_hour",
             "metric_rollup_2h",  # derived, never deleted (E-66, migration 20261214200254_metric_rollup_2h)
             "device_capacity_step",  # derived, never deleted (E-66, migration 20261214230136_device_capacity_step)
+            "runner_usage_entity",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
+            "runner_usage_2h",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
+            "runner_usage_last",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
+            "runner_usage_day",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "task_combination",
             "wg_agent_default",
             "host_bridge",
@@ -3515,7 +3585,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "keep_in_place",
         "nonce_owner",
         "request_nonce_owner",
-        *(f"{table}_removed" for table in ARCHIVED),
+        *(f"{table}_removed" for table in ARCHIVED if table not in NOT_COPIED),
         "session_binding_fixed",
         "task_combination_fixed",
         "device_retired_final",

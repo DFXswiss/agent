@@ -21,7 +21,8 @@ Everything comes from one commit (`git archive`) and its lock (`scripts/macos-pa
    `scripts/macos-package/entitlements/`), **before** the manifest is written; a Mach-O file inside an archive
    (`.gz`, `.zip`, `.whl`, `.tar*`, found by content) cannot be signed there and refuses the build
    (`build_failed` `sign_missing`, the log names each `sign_missing path=…`), since notarisation rejects it;
-6. `release.json` (every file's SHA-256 and the pinned Claude Code download) is written and signed with the release
+6. `release.json` (every file's SHA-256, the pinned Claude Code download and the pinned builds of the second agent
+   program, `codex-<system>-<arch>`, which the installation downloads itself) is written and signed with the release
    key; `pkgbuild` makes the package (signed with `--installer-identity` when given), whose `postinstall` runs the
    root helper;
    the release key must already be listed in the payload's `release_keys.py`; `--trust-build-key` adds the build's
@@ -67,6 +68,11 @@ LOCK = "scripts/macos-package/lock.json"
 REQUIREMENTS = "scripts/macos-package/requirements.lock"
 ENTITLEMENTS = "scripts/macos-package/entitlements"
 VERSIONS = "images/versions.json"
+PROGRAM_LOCK = "codex"
+"""The second agent program in the lock and in `images/versions.json` (the golden's pin); its `fetch` entries are
+`codex-<system>-<arch>` (`install.hosttools.ensure_program`)."""
+PROGRAM_BUILD_RE = re.compile(r"^[a-z]+-(?:arm64|x86-64)$")
+"""A build of the lock (`install.hosttools.device_build`); it becomes part of a `fetch` name, which has no `_`."""
 GOLDEN_PARTS = ("images", "src/agent_guest", "contracts", "src/agent_platform", "src/agent_runner", "src/agent_cli")
 """The golden's sources an own device builds its image from (`vm/golden.py`): the guest, its contracts and the main
 orchestrator's agent tool with what it imports (05-runner.md section 17.4)."""
@@ -222,7 +228,28 @@ def read_lock(source: Path) -> dict[str, Any]:
             raise RunnerError("build_failed", "lock")
     if lock["claude_code"].get("version") != versions.get("claude_code"):
         raise RunnerError("build_failed", "claude_pin")
+    program_builds(lock, versions)
     return lock
+
+
+def program_builds(lock: dict[str, Any], versions: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """The second agent program's builds of the lock (`PROGRAM_LOCK`: `{version, <system>-<arch>: {url, sha256}}`,
+    at least one; `install.hosttools.ensure_program`): `build_failed` `lock` when malformed, `codex_pin` when its
+    version is not the golden's pin (`images/versions.json` `codex`)."""
+    program = lock.get(PROGRAM_LOCK)
+    builds = {name: item for name, item in program.items() if name != "version"} if isinstance(program, dict) else {}
+    if not builds or not all(
+        PROGRAM_BUILD_RE.fullmatch(name) is not None
+        and isinstance(item, dict)
+        and str(item.get("url", "")).startswith("https://")
+        and release.DIGEST_RE.fullmatch(str(item.get("sha256", ""))) is not None
+        for name, item in builds.items()
+    ):
+        raise RunnerError("build_failed", "lock")
+    assert isinstance(program, dict)
+    if program.get("version") != versions.get(PROGRAM_LOCK):
+        raise RunnerError("build_failed", "codex_pin")
+    return {name: {"url": str(item["url"]), "sha256": str(item["sha256"])} for name, item in sorted(builds.items())}
 
 
 def fetch_input(tools: Tools, cache: Path, name: str, item: dict[str, Any]) -> Path:
@@ -474,13 +501,19 @@ def codesign(tools: Tools, options: Options, source: Path, tree: Path) -> int:
 
 def write_manifest(options: Options, tree: Path, version: str, commit: str, lock: dict[str, Any]) -> bytes:
     claude = lock["claude_code"]
+    program = lock[PROGRAM_LOCK]
+    builds = tuple(
+        release.Fetch(f"{PROGRAM_LOCK}-{name}", str(item["url"]), str(item["sha256"]))
+        for name, item in sorted(program.items())
+        if name != "version"
+    )
     manifest = release.Manifest(
         version=version,
         commit=commit,
         hub=options.hub,
         platform_root_key=options.root_key,
         files=release.tree_entries(tree),
-        fetch=(release.Fetch("claude-code", str(claude["url"]), str(claude["sha256"])),),
+        fetch=(release.Fetch("claude-code", str(claude["url"]), str(claude["sha256"])), *builds),
     )
     data = release.canonical(manifest.document())
     release.manifest_from(json.loads(data))

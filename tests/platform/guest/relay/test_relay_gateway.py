@@ -1,16 +1,21 @@
 """The gateway routes of the further programs' families (``agent_guest.relay_gateway``, ADR-1027 sections 7 and 9).
 
-A checked request goes only to the central model relay (``through_relay``, the relay form of ADR-538 section 3a):
-with the session grant as its one credential header, the body unchanged, the answer streamed back. Without a relay
-provisioning - none, or a plaintext one - it ends ``503 combination_unavailable`` detail ``relay`` and nothing leaves
-the VM. A recording ``FORWARD`` shows what the relay upstream gets; a local relay double what goes over the wire.
+A checked request goes to the central model relay (``through_relay``, the relay form of ADR-538 section 3a): with the
+session grant as its one credential header, the body unchanged, the answer streamed back. For the second program's
+family it goes in the direct form to the provider with the injected key or login token (owner decision of
+2026-12-14). Without such a provisioning - none, a plaintext one of another form or another wire - it ends ``503
+combination_unavailable`` detail ``relay`` and nothing leaves the VM. A recording ``FORWARD`` shows what the upstream
+gets; a local double what goes over the wire.
 """
 
 from __future__ import annotations
 
 import http.client
+import io
 import json
+import sys
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -46,6 +51,20 @@ def post(port: int, target: str, body: object, headers: dict[str, str] | None = 
         connection.close()
 
 
+def post_full(
+    port: int, target: str, body: object, headers: dict[str, str]
+) -> tuple[int, list[tuple[str, str]], bytes]:
+    """`post` with the answer's headers as the program reads them."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    try:
+        sent = {"Content-Type": "application/json", **headers}
+        connection.request("POST", target, body=json.dumps(body).encode(), headers=sent)
+        response = connection.getresponse()
+        return response.status, response.getheaders(), response.read()
+    finally:
+        connection.close()
+
+
 def error(raw: bytes) -> dict[str, Any]:
     found: dict[str, Any] = json.loads(raw)["error"]
     return found
@@ -77,13 +96,17 @@ class Relayed:
 
     def __init__(self) -> None:
         self.seen: list[tuple[str, dict[str, str], bytes]] = []
+        self.raw: list[list[tuple[str, str]]] = []
+        """Every header line of each request, also a name sent twice."""
+        self.answer = b'data: {"type":"response.completed"}\n\n'
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 owner.seen.append((self.path, {name.lower(): value for name, value in self.headers.items()}, body))
-                answer = b'data: {"type":"response.completed"}\n\n'
+                owner.raw.append([(name.lower(), value) for name, value in self.headers.items()])
+                answer = owner.answer
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Content-Length", str(len(answer)))
@@ -131,16 +154,62 @@ def provisioning(port: int, wire: str, *, relay: bool = True) -> Credential:
     return parse_credential(body)
 
 
-class Provisioned:
-    """The API process's gateway as ``through_relay`` uses it: the session's current provisioning."""
+class Slots:
+    """The VM's model-request slots of the fake gateway: how many are free, how often one was taken and given back."""
 
-    def __init__(self, credential: Credential | None) -> None:
+    def __init__(self, free: int = 4) -> None:
+        self.free = free
+        self.taken = 0
+        self.given = 0
+
+    def slot(self) -> Any:
+        slots = self
+
+        class Slot:
+            held = False
+
+            def take(self) -> bool:
+                if slots.free <= 0:
+                    return False
+                slots.free -= 1
+                slots.taken += 1
+                self.held = True
+                return True
+
+            def give_back(self) -> None:
+                if self.held:
+                    slots.free += 1
+                    slots.given += 1
+                    self.held = False
+
+        return Slot()
+
+
+class Provisioned:
+    """The API process's gateway as ``through_relay`` uses it: the session's current provisioning, its model-request
+    slots, its turn check and its journal."""
+
+    def __init__(self, credential: Credential | None, observed: float = 0.0) -> None:
         self.credential = credential
+        self.observed = observed
         self.asked: list[str] = []
+        self.slots = Slots()
+        self.confirmed = True
+        self.journaled: list[tuple[str, dict[str, Any], str]] = []
 
     def provisioned(self, session_id: str) -> tuple[Credential, float] | None:
         self.asked.append(session_id)
-        return None if self.credential is None else (self.credential, 0.0)
+        return None if self.credential is None else (self.credential, self.observed)
+
+    def model_slot(self) -> Any:
+        return self.slots.slot()
+
+    def turn(self, session_id: str) -> tuple[bool, bool]:
+        return self.confirmed, False
+
+    def journal(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:
+        self.journaled.append((kind, body, session_id))
+        return len(self.journaled)
 
 
 def gateway(monkeypatch: pytest.MonkeyPatch, credential: Credential | None) -> Provisioned:
@@ -200,19 +269,22 @@ def test_without_a_relay_provisioning_both_routes_are_combination_unavailable_re
 def test_a_model_outside_the_provisioning_never_reaches_the_relay(
     api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    gateway(monkeypatch, provisioning(relayed.port, "openai-responses"))
+    found = gateway(monkeypatch, provisioning(relayed.port, "openai-responses"))
     status, raw = post(api_port, OPENAI, {**RESPONSES, "model": "gpt-other"})
     assert (status, error(raw)["code"]) == (400, "model_not_allowed")
     assert relayed.seen == []
+    assert found.journaled == []  # the relay form journals nothing: the relay reports (05-runner.md section 10.2a)
 
 
 def test_an_unreachable_relay_is_unavailable(api_port: int, session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     gone = Relayed()
     port = gone.port
     gone.close()
-    gateway(monkeypatch, provisioning(port, "openai-responses"))
+    found = gateway(monkeypatch, provisioning(port, "openai-responses"))
     status, raw = post(api_port, OPENAI, RESPONSES)
     assert (status, error(raw)["code"]) == (502, "unavailable")
+    assert error(raw)["message"] == "The central model relay could not be reached."
+    assert found.journaled == []
 
 
 def test_the_gateway_forwards_through_the_relay() -> None:
@@ -308,6 +380,411 @@ def test_a_rate_limited_uid_is_refused() -> None:
     message["Authorization"] = "Bearer x"
     answer = relay_gateway.forward(Control(), "", Request("POST", OPENAI, {}, message), "openai", "/v1/responses")  # type: ignore[arg-type]
     assert (answer.status, json.loads(answer.body)["error"]["code"]) == (429, "rate_limited")  # type: ignore[arg-type]
+
+
+# --- the direct form of the second program (owner decision of 2026-12-14) ----------------------------------------
+
+PROGRAM_KEY = "sk-test-not-a-real-program-key"
+ACCESS_TOKEN = "test-not-a-real-access-token"
+ACCOUNT = "test-account-1"
+
+
+def direct(port: int, access: str) -> Credential:
+    """The direct form the runner provisions for the family (``agent_runner.model.provision.owner_credential``)."""
+    secret = PROGRAM_KEY if access == "api_key" else ACCESS_TOKEN
+    extra = [] if access == "api_key" else [{"name": "chatgpt-account-id", "value": ACCOUNT}]
+    return parse_credential(
+        {
+            "upstream_base_url": f"http://127.0.0.1:{port}/provider",
+            "auth_header": "authorization",
+            "auth_value": f"Bearer {secret}",
+            "extra_headers": extra,
+            "wire": "openai-responses",
+            "access": access,
+            "models_allowed": [{"model_id": "gpt-6-codex", "context_window": 400000}],
+        }
+    )
+
+
+SENT = {
+    "Authorization": f"Bearer {SESSION_TOKEN}",
+    "x-api-key": SESSION_TOKEN,
+    "chatgpt-account-id": "forged-by-the-program",
+    "anthropic-beta": "oauth-2025-04-20",
+    "originator": "codex_cli_rs",
+}
+"""What the program may send: its session token twice, a forged account, a beta of the other family, its own header."""
+
+
+@pytest.mark.parametrize(
+    ("access", "path", "secret"),
+    [("api_key", "/provider/v1/responses", PROGRAM_KEY), ("subscription", "/provider/responses", ACCESS_TOKEN)],
+)
+def test_the_direct_form_injects_the_owners_secret_on_the_programs_route(
+    *,
+    api_port: int,
+    session: Session,
+    relayed: Relayed,
+    monkeypatch: pytest.MonkeyPatch,
+    access: str,
+    path: str,
+    secret: str,
+) -> None:
+    """The gateway injects the key or the login's token (and the login's account) and drops the session token: the
+    program's process sends only its session token, the secret exists only in the gateway (module docstring of
+    ``relay_gateway``, step 3). The subscription goes to the backend's ``/responses`` (pinned program, tag
+    ``rust-v0.166.0``, ``codex-rs/codex-api/src/endpoint/responses.rs`` line 67)."""
+    gateway(monkeypatch, direct(relayed.port, access))
+    status, raw = post(api_port, OPENAI, RESPONSES, SENT)
+    assert (status, raw) == (200, b'data: {"type":"response.completed"}\n\n')
+    [(seen_path, headers, body)] = relayed.seen
+    assert seen_path == path
+    assert headers["authorization"] == f"Bearer {secret}"
+    assert "x-api-key" not in headers
+    assert all(SESSION_TOKEN not in value for value in headers.values())
+    assert "anthropic-beta" not in headers  # the first program's beta never goes to this family
+    assert headers["originator"] == "codex_cli_rs"  # the program's own end-to-end headers pass
+    assert headers["accept-encoding"] == "identity"
+    assert body == json.dumps(RESPONSES).encode()
+    if access == "subscription":
+        # the login's account, never the program's: exactly one such header line reaches the provider
+        assert [value for name, value in relayed.raw[-1] if name == "chatgpt-account-id"] == [ACCOUNT]
+
+
+def test_the_secret_never_reaches_the_program(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The answer the program reads carries neither the key nor the token: the gateway streams the provider's body and
+    end-to-end headers only, and its own error answers name no credential."""
+    for access, secret in (("api_key", PROGRAM_KEY), ("subscription", ACCESS_TOKEN)):
+        gateway(monkeypatch, direct(relayed.port, access))
+        for body in (RESPONSES, {**RESPONSES, "model": "gpt-other"}):
+            status, headers, raw = post_full(api_port, OPENAI, body, SENT)
+            assert status in (200, 400)
+            seen = raw + json.dumps(headers).encode()  # the status line aside, everything the program reads
+            assert secret.encode() not in seen
+            assert ACCOUNT.encode() not in seen
+    gone = Relayed()
+    port = gone.port
+    gone.close()
+    gateway(monkeypatch, direct(port, "subscription"))
+    status, raw = post(api_port, OPENAI, RESPONSES, SENT)
+    assert (status, error(raw)["code"]) == (502, "unavailable")
+    assert ACCESS_TOKEN.encode() not in raw
+
+
+USAGE = {
+    "input_tokens": 120,
+    "input_tokens_details": {"cached_tokens": 20},
+    "output_tokens": 30,
+    "output_tokens_details": {"reasoning_tokens": 7},
+}
+
+
+def usage_records(context: Any) -> list[tuple[str | None, dict[str, Any]]]:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        records, _ = context.journal.read(0, 1000)
+        found = [(record["session_id"], record["body"]) for record in records if record["kind"] == "usage"]
+        if found:
+            return found
+        time.sleep(0.02)
+    return []
+
+
+def test_the_direct_form_journals_the_usage_of_each_request(
+    api_port: int, session: Session, context: Any, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Parity with the first program's direct path (``gateway.Gateway._usage``): one ``usage`` record per forwarded
+    request, with the tokens the Responses answer names - cached input apart, reasoning as thinking."""
+    relayed.answer = (
+        b'data: {"type":"response.created"}\n\n'
+        + b"data: "
+        + json.dumps({"type": "response.completed", "response": {"usage": USAGE}}).encode()
+        + b"\n\n"
+    )
+    gateway(monkeypatch, direct(relayed.port, "subscription"))
+    status, raw = post(api_port, OPENAI, RESPONSES, SENT)
+    assert status == 200
+    assert raw == relayed.answer
+    [(sid, body)] = usage_records(context)
+    assert sid == SESSION_ID
+    assert {name: body[name] for name in ("model", "input_tokens", "cache_read_tokens", "output_tokens")} == {
+        "model": "gpt-6-codex",
+        "input_tokens": 100,
+        "cache_read_tokens": 20,
+        "output_tokens": 30,
+    }
+    assert (body["thinking_tokens"], body["cache_write_tokens"], body["status"]) == (7, 0, 200)
+    assert (body["context_window_tokens"], body["response_bytes"]) == (400000, len(relayed.answer))
+    assert body["request_bytes"] == len(json.dumps(RESPONSES).encode())
+    assert ACCESS_TOKEN not in json.dumps(body)
+    assert ACCOUNT not in json.dumps(body)
+
+
+def test_the_relay_form_journals_no_usage_the_relay_reports(
+    api_port: int, session: Session, context: Any, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gateway(monkeypatch, provisioning(relayed.port, "openai-responses"))
+    assert post(api_port, OPENAI, RESPONSES)[0] == 200
+    time.sleep(0.2)
+    records, _ = context.journal.read(0, 1000)
+    assert [record for record in records if record["kind"] == "usage"] == []
+
+
+def test_the_meter_of_a_responses_answer() -> None:
+    from agent_guest.responses_usage import MAX_ANSWER_BYTES, ResponsesMeter  # noqa: PLC0415
+
+    stream = ResponsesMeter(streaming=True, status=200)
+    data = json.dumps({"type": "response.incomplete", "response": {"usage": USAGE}}).encode()
+    for chunk in (b"event: x\ndata: {bad\n", b"data: " + data[:10], data[10:]):  # split anywhere, no final newline
+        stream.feed(chunk)
+    stream.finish()
+    assert stream.tokens() == {
+        "input_tokens": 100,
+        "output_tokens": 30,
+        "cache_read_tokens": 20,
+        "cache_write_tokens": 0,
+        "thinking_tokens": 7,
+    }
+    plain = ResponsesMeter(streaming=False, status=200)
+    plain.feed(json.dumps({"usage": {"input_tokens": 5, "output_tokens": True}}).encode())
+    plain.finish()
+    assert plain.tokens()["input_tokens"] == 5
+    assert plain.tokens()["output_tokens"] == 0
+    refused = ResponsesMeter(streaming=False, status=403)
+    refused.feed(json.dumps({"error": {"message": "This model is not available for your plan."}}).encode())
+    refused.finish()
+    assert refused.refusal == "model_not_in_plan"
+    big = ResponsesMeter(streaming=False, status=200)
+    big.feed(b"x" * (MAX_ANSWER_BYTES + 1))
+    big.finish()
+    assert big.unread
+    assert big.usage is None
+    assert big.size == MAX_ANSWER_BYTES + 1
+    nothing = ResponsesMeter(streaming=True, status=200)
+    nothing.finish()
+    assert nothing.tokens()["input_tokens"] == 0
+    big.feed(b"more")  # an answer too large to read is only counted from then on
+    assert (big.size, big.unread) == (MAX_ANSWER_BYTES + 5, True)
+    from agent_guest.responses_usage import MAX_LINE_BYTES  # noqa: PLC0415
+
+    long = ResponsesMeter(streaming=True, status=200)
+    long.feed(b"data: " + b"x" * MAX_LINE_BYTES)  # a line too long to read, no line end yet
+    assert long.unread
+    long.finish()
+    assert long.usage is None
+    for raw in (b"not json", b"[1, 2]"):  # a JSON answer that is no object names no usage
+        odd = ResponsesMeter(streaming=False, status=500)
+        odd.feed(raw)
+        odd.finish()
+        assert (odd.usage, odd.refusal) == (None, None)
+
+
+def test_the_usage_record_of_a_refused_or_unjournaled_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refusal the answer names is kept with a status from 400 on, the provider's wait in whole seconds; a journal
+    the control process does not take is reported on stderr, never raised into the answer."""
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from agent_guest.responses_usage import ResponsesMeter  # noqa: PLC0415
+
+    credential = direct(9, "api_key")
+    appended: list[tuple[str, dict[str, Any], str]] = []
+
+    class Control:
+        fail = False
+
+        def append(self, kind: str, body: dict[str, Any], session_id: str) -> None:
+            if self.fail:
+                raise ApiSockError("journal_full")
+            appended.append((kind, body, session_id))
+
+    control = Control()
+    call = SimpleNamespace(
+        checked=SimpleNamespace(model="gpt-6-codex"), raw=b"{}", control=control, session_id=SESSION_ID
+    )
+    meter = ResponsesMeter(streaming=False, status=403)
+    meter.feed(json.dumps({"error": {"message": "This model is not available for your plan."}}).encode())
+    meter.finish()
+    body = relay_gateway.usage_body(call, credential, 403, meter)  # type: ignore[arg-type]
+    assert (body["refusal"], body["status"]) == ("model_not_in_plan", 403)
+    assert "gateway_refusal" not in body  # the provider's answer
+    own = relay_gateway.usage_body(call, credential, 403, meter, own=True)  # type: ignore[arg-type]
+    assert own == {**body, "request_id": own["request_id"], "gateway_refusal": True}
+    assert "refusal" not in relay_gateway.usage_body(call, credential, 200, meter)  # type: ignore[arg-type]
+    for wait, kept in (("30", 30), ("soon", None), ("1234567890", None)):
+        upstream = SimpleNamespace(status=429, getheader=lambda _name, _wait=wait: _wait)
+        relay_gateway._journal(call, credential, upstream)(meter)  # type: ignore[arg-type]
+        assert appended[-1][1].get("retry_after") == kept
+    calm = SimpleNamespace(status=200, getheader=lambda _name: "30")
+    relay_gateway._journal(call, credential, calm)(meter)  # type: ignore[arg-type]
+    assert "retry_after" not in appended[-1][1]  # a wait only with a refusal
+    control.fail = True
+    errors = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", errors)
+    relay_gateway._journal(call, credential, calm)(meter)  # type: ignore[arg-type]
+    assert errors.getvalue() == "agent-guest-api: journal usage failed: journal_full\n"
+
+
+@pytest.mark.parametrize(
+    ("raw", "acts"),
+    [
+        (b"not json", True),  # fail closed
+        (b"\xff", True),
+        (b"[1]", True),
+        (json.dumps(RESPONSES).encode(), False),
+        (json.dumps({**RESPONSES, "tool_choice": "none"}).encode(), False),
+        (json.dumps({**RESPONSES, "tool_choice": "auto"}).encode(), True),
+        (json.dumps({**RESPONSES, "tools": [{"type": "function"}]}).encode(), True),
+    ],
+)
+def test_what_can_make_the_program_act(raw: bytes, acts: bool) -> None:
+    assert relay_gateway._acts(raw) is acts
+
+
+ACTING = {**RESPONSES, "tools": [{"type": "function", "name": "exec_command"}]}
+"""A request that can make the agent act (it offers a tool)."""
+
+
+def test_the_direct_form_forwards_an_acting_request_only_in_a_confirmed_turn(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Parity with the first program's gateway (step 4, ADR-064 section 1): outside a confirmed turn a request that can
+    make the agent act is refused and journaled ``turn_unconfirmed``; one without tools passes."""
+    found = gateway(monkeypatch, direct(relayed.port, "api_key"))
+    found.confirmed = False
+    status, raw = post(api_port, OPENAI, ACTING, SENT)
+    assert (status, error(raw)["code"]) == (403, "turn_unconfirmed")
+    assert relayed.seen == []
+    assert found.journaled[0][:1] == ("guest.error",)
+    assert found.journaled[0][1] == {"code": "turn_unconfirmed"}
+    assert found.journaled[1][0] == "usage"
+    assert found.journaled[1][1]["status"] == 403
+    assert found.journaled[1][1]["gateway_refusal"] is True  # the gateway's own answer, never the provider's
+    assert len(found.journaled) == 2
+    assert post(api_port, OPENAI, {**ACTING, "tool_choice": "none", "tools": []}, SENT)[0] == 200  # cannot act
+    found.confirmed = True
+    assert post(api_port, OPENAI, ACTING, SENT)[0] == 200
+    assert len(relayed.seen) == 2
+    deadline = time.monotonic() + 5  # the handler closes a streamed answer just after the client read it
+    while found.slots.given < 3 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert (found.slots.taken, found.slots.given, found.slots.free) == (3, 3, 4)  # every slot came back
+
+
+def test_the_direct_form_refuses_a_spent_budget(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = {
+        "upstream_base_url": f"http://127.0.0.1:{relayed.port}/provider",
+        "auth_header": "authorization",
+        "auth_value": f"Bearer {PROGRAM_KEY}",
+        "extra_headers": [],
+        "wire": "openai-responses",
+        "access": "api_key",
+        "models_allowed": [{"model_id": "gpt-6-codex", "context_window": 400000}],
+        "budget": {"usd_per_day": 1.0, "spent_usd": 0.5},
+    }
+    found = gateway(monkeypatch, parse_credential(body))
+    found.observed = 0.5  # spent plus observed reaches the daily limit
+    status, raw = post(api_port, OPENAI, RESPONSES, SENT)
+    assert (status, error(raw)["code"]) == (429, "budget_exceeded")
+    assert relayed.seen == []
+    assert found.slots.free == 4
+    [(kind, usage, sid)] = found.journaled
+    assert (kind, sid, usage["status"], usage["gateway_refusal"]) == ("usage", SESSION_ID, 429, True)
+    assert usage["response_bytes"] == len(raw)
+
+
+def test_the_direct_form_shares_the_vms_model_request_slots(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = gateway(monkeypatch, direct(relayed.port, "api_key"))
+    found.slots.free = 0
+    status, raw = post(api_port, OPENAI, RESPONSES, SENT)
+    assert (status, error(raw)["code"]) == (529, "overloaded")
+    assert relayed.seen == []
+
+
+def test_a_direct_form_of_the_family_is_never_forwarded_on_another_wire(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gateway(monkeypatch, direct(relayed.port, "api_key"))
+    status, raw = post(api_port, GOOGLE, {"contents": []}, {"x-goog-api-key": SESSION_TOKEN})
+    assert (status, error(raw)["code"], error(raw)["detail"]) == (503, "combination_unavailable", "relay")
+    assert relayed.seen == []
+
+
+def test_a_model_outside_the_direct_provisioning_never_reaches_the_provider(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = gateway(monkeypatch, direct(relayed.port, "subscription"))
+    status, raw = post(api_port, OPENAI, {**RESPONSES, "model": "gpt-other"})
+    assert (status, error(raw)["code"]) == (400, "model_not_allowed")
+    assert relayed.seen == []
+    # journaled as the gateway's own refusal, like the first program's `model_not_allowed` (`Gateway._admit`)
+    [(kind, usage, sid)] = found.journaled
+    assert (kind, sid, usage["model"], usage["status"]) == ("usage", SESSION_ID, "gpt-other", 400)
+    assert (usage["gateway_refusal"], usage["context_window_tokens"]) == (True, 0)
+
+
+def test_the_direct_form_journals_an_unreachable_provider_as_its_own_answer(
+    api_port: int, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Like the first program's gateway (``Gateway._send``): the ``502`` of a provider it could not reach is its own
+    answer, journaled with ``gateway_refusal`` - no answer of the provider about the access."""
+    gone = Relayed()
+    port = gone.port
+    gone.close()
+    found = gateway(monkeypatch, direct(port, "api_key"))
+    status, raw = post(api_port, OPENAI, RESPONSES, SENT)
+    assert (status, error(raw)["code"]) == (502, "unavailable")
+    [(kind, usage, sid)] = found.journaled
+    assert (kind, sid, usage["status"], usage["gateway_refusal"]) == ("usage", SESSION_ID, 502, True)
+    assert usage["response_bytes"] == len(raw)
+    assert found.slots.free == 4  # the slot came back
+
+
+@pytest.mark.parametrize(
+    ("changes", "pointer"),
+    [
+        ({"wire": "gemini"}, "/wire"),
+        ({"relay": True}, "/wire"),
+        ({"auth_header": "x-api-key", "auth_value": PROGRAM_KEY}, "/auth_header"),
+        ({"auth_value": PROGRAM_KEY}, "/auth_header"),
+    ],
+)
+def test_a_direct_form_out_of_shape_is_refused(changes: dict[str, Any], pointer: str) -> None:
+    from agent_guest.gateway_credentials import CredentialInvalid  # noqa: PLC0415
+
+    body = {
+        "upstream_base_url": "https://api.provider.example",
+        "auth_header": "authorization",
+        "auth_value": f"Bearer {PROGRAM_KEY}",
+        "extra_headers": [],
+        "wire": "openai-responses",
+        "access": "api_key",
+        "models_allowed": [],
+        **changes,
+    }
+    with pytest.raises(CredentialInvalid) as invalid:
+        parse_credential(body)
+    assert invalid.value.pointer == pointer
+
+
+def test_the_first_programs_route_never_sends_a_direct_form_of_another_wire() -> None:
+    """Defence in depth behind the credential route's ``/wire`` check: the Messages route refuses such a credential
+    (``503``) before it would connect anywhere."""
+    from agent_guest.gateway import Gateway, _Call, _Refusal  # noqa: PLC0415
+
+    found = Gateway.__new__(Gateway)
+    call = _Call(SESSION_ID, "gpt-6-codex", b"{}", record_usage=False)
+    with pytest.raises(_Refusal) as refused:
+        found._admit(call, (direct(9, "api_key"), 0.0))
+    answer = refused.value.response
+    assert answer.status == 503
+    assert isinstance(answer.body, bytes)
+    assert PROGRAM_KEY.encode() not in answer.body
 
 
 def test_the_routes_answer_unavailable_when_the_control_process_is_gone() -> None:

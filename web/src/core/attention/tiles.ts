@@ -80,8 +80,8 @@ export function tileSplit(tile: Tile, org: string, across: AttentionAcross | nul
  * The number a tile shows: the hub's counter of `tile` over every org of the user (`counts`, the `total` of
  * `GET /v1/me/attention/summary`), "Needs a decision" with the user's subscriptions that need their owner
  * (`requests`, the hub's `subscription_requests`; no task, so not in `open_total`); null while the counters are
- * unknown. The start page's tiles and, while the start page of net free is on (ADR-1189), the situation links of the
- * landing page of the tasks show it.
+ * unknown. The start page's tiles and, while the start page of net free is on (ADR-1189), the numbers of its overview
+ * of the tasks show it.
  */
 export function tileCount(tile: Tile, counts: AttentionSummary | null, requests: number): number | null {
   return counts === null ? null : counts[TILE_FIELD[tile]] + (tile === 'decision' ? requests : 0);

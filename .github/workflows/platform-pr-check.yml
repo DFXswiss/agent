@@ -3,7 +3,9 @@
 # sets Ready here any more (ADR-871 phase 3). It checks out the head without credentials and checks that the
 # repository's JSON configuration files parse and that every tracked Markdown file keeps one sentence per line, no line
 # over 400 characters and no prose in table cells (scripts/check_markdown.py, ADR-1040, also for a pull request that
-# changes only Markdown), in seconds; the light check of the change itself is platform-static.yml (its paths). When
+# changes only Markdown) and runs the fast consistency tests of the platform and the web client
+# (tests/platform/light-consistency.json: test files that check repository files and need no PostgreSQL, browser,
+# Docker or internet), in a few minutes; lint, format and types are platform-static.yml (its paths). When
 # the change touches what the release build of the web client reads, it also runs the release build checks
 # (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget of
 # web/build/budget.ts; about a minute), on every push run always, so a pull request that crosses the budget cannot be
@@ -62,7 +64,7 @@ jobs:
       github.ref == 'refs/heads/main')) ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
@@ -103,9 +105,23 @@ jobs:
           exit "$status"
       - name: The Markdown files keep one sentence per line (ADR-1040)
         run: python3 -I scripts/check_markdown.py
+      # The fast consistency tests (tests/platform/light-consistency.json, scripts/light_consistency.py): they check
+      # repository files and need no PostgreSQL, browser, Docker or internet. The platform tests run before
+      # `npm ci`, whose node_modules the hygiene scan would walk.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python3 -m pip install -q -e ".[platform,platform-test]"
+      - name: The fast consistency tests of the platform
+        run: python3 -I scripts/light_consistency.py platform
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: web/.nvmrc
+      - run: npm ci --prefix web
+      - name: The fast consistency tests of the web client
+        run: python3 -I scripts/light_consistency.py web
       # The release build checks of the web client (Makefile `platform-web-check`, web/scripts/build-check.mjs). A
       # dispatch skips them only when the web client and every file its build reads are byte-identical to the tip of
       # develop, where the gate's pull requests merge (then the merge result has develop's bytes there, which the push

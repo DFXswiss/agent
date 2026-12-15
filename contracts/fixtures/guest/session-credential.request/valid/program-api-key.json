@@ -1,0 +1,14 @@
+{
+  "upstream_base_url": "https://api.provider.example",
+  "auth_header": "authorization",
+  "auth_value": "Bearer test-not-a-real-key",
+  "extra_headers": [],
+  "wire": "openai-responses",
+  "access": "api_key",
+  "models_allowed": [
+    {
+      "model_id": "gpt-5.2-codex",
+      "context_window": 400000
+    }
+  ]
+}

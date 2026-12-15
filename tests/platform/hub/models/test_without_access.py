@@ -1,5 +1,6 @@
-"""U-HUB-models (KONZEPT E-73, ADR-818 section 6): a live session whose order names no access and no wait is
-decided again. Such an order is no placement (`access.applies`), so it has no access key: no limit, no reading and no
+"""U-HUB-models (KONZEPT E-73, ADR-818 section 6): a live session whose order names no access - also one that waits
+for the next try of a subscription held for a time nobody knows - is decided again.
+Such an order is no placement (`access.applies`), so it has no access key: no limit, no reading and no
 observation of an access leads to its session, and before this it kept that order for good. Now the periodic job
 looks at every live session without an access, and the occasions of a record and of a reading ask for those of the
 organizations the access may serve: a limit whose time has passed, a new version of a record, and a reading that ends
@@ -77,11 +78,13 @@ def test_the_periodic_job_gives_a_session_its_access_again_when_a_limit_has_pass
     assert order == Order("subscription", SHARED, first)
     with keys.hub.pool.connection() as connection:
         assert limits.unserved(connection) is False
-    # the runner of its device refuses the subscription for 300 s, which is no release to wait for: no access
+    # the runner of its device refuses the subscription for 300 s, which is no release: no access to start on, an
+    # order that waits for the next try
     until = _now(keys) + timedelta(seconds=300)
     _limit(keys, first, "runner_refused", session, at=_now(keys), until=until)
     _again(keys, session)
-    assert _current(keys, session)[:5] == (2, None, None, None, None)
+    retry = {"until": format_time(_now(keys) + limits.PROBE), "dfx_choice": False}
+    assert _current(keys, session)[:5] == (2, None, None, None, retry)
     with keys.hub.pool.connection() as connection:
         assert limits.unserved(connection) is True
         # the order is no placement: neither the limit nor the access leads to the session
@@ -112,10 +115,12 @@ def test_a_new_version_of_a_record_serves_the_sessions_without_an_access_of_its_
     # a session of another owner in the organization: the record's owner is not its owner
     session = _session(keys, model_id=OPUS)
     keys.execute("UPDATE hub.session SET owner_id = %s WHERE id = %s", reader, session)
-    # the provider refused the record's version: blocked until a new version, without a release - no access
+    # the provider refused the record's version: blocked until a new version, without a release - no access to start
+    # on, an order that waits for the next try
     _limit(keys, first, "blocked", session, identity="1", at=_now(keys) - timedelta(seconds=1))
-    assert _decide(keys, session, _now(keys), applied=True) == Order(reason=access.UNAVAILABLE)
-    assert _current(keys, session)[:5] == (1, None, None, None, None)
+    retry = _now(keys) + limits.PROBE
+    assert _decide(keys, session, _now(keys), applied=True) == Order(wait_until=retry, reason=access.UNAVAILABLE)
+    assert _current(keys, session)[:4] == (1, None, None, None)
     # a record released for another organization only is no occasion for the session
     elsewhere = _further(keys, writer, 5, orgs=[new_id()])
     assert session not in _stored(keys, writer, record=UUID(elsewhere))
@@ -142,7 +147,7 @@ def test_a_reading_that_ends_a_block_serves_the_sessions_without_an_access(keys:
     # the provider refused the file: its label is blocked until a reading of it taken after the block
     _limit(keys, limits.operator_key("max-01"), "blocked", holder, at=_now(keys))
     session, order = _placed(keys, device)
-    assert order == Order(reason=access.UNAVAILABLE)
+    assert order == Order(wait_until=_now(keys) + limits.PROBE, reason=access.UNAVAILABLE)
     settings.unbind()  # the occasion binds the configuration itself
     # a snapshot that reads nothing new (the reading is older than the block) ends nothing: the session is looked at
     # without a lock and keeps its order
@@ -165,11 +170,14 @@ def test_a_reading_of_a_subscription_asks_for_the_sessions_it_may_serve(keys: Ke
     meter, writer, reader = keys.bill.meter, keys.bill.scene.writer.id, keys.bill.scene.reader.id
     meter.desk.online(meter.low)
     _settings(keys, "subscription")
-    # a further subscription that is used up without a known release (the provider's limit, no reset): no access
-    first = _further(keys, reader, windows=[window("weekly:Fable", 100, None)], fetched=_now(keys))
-    _settings(keys, "subscription", "claude-fable-5-2")
-    session = _session(keys, model_id="claude-fable-5-2")
-    assert _decide(keys, session, _now(keys), applied=True) == Order(reason=access.UNAVAILABLE)
+    # the only further subscription, refused by the runner of the session's device for a second: nothing to start
+    # on, an order without an access that waits for the next try (a subscription used up without a known release is
+    # waited on since 2026-12-14 and names its access)
+    first = _further(keys, reader, 20, fetched=_now(keys))
+    session = _session(keys, model_id=OPUS)
+    _limit(keys, first, "runner_refused", session, at=_now(keys), until=_now(keys) + timedelta(seconds=1))
+    retry = _now(keys) + limits.PROBE
+    assert _decide(keys, session, _now(keys), applied=True) == Order(wait_until=retry, reason=access.UNAVAILABLE)
     # no session is without an access for these keys' owners and organizations
     assert _unserved(keys) == []
     assert _unserved(keys, limits.own_key(reader), new_id(), limits.operator_key("max-01")) == []
@@ -179,9 +187,9 @@ def test_a_reading_of_a_subscription_asks_for_the_sessions_it_may_serve(keys: Ke
     # token files serve the organizations the verified platform log grants the operator's subscriptions
     _grant_operator_subscriptions(keys)
     assert _unserved(keys, limits.operator_key("max-01")) == [session]
-    # the reading that shows the week free again reaches the hub: the session gets the subscription
-    keys.hub.clock.advance(1)
-    body = meter.quota_body(reader, window("weekly:Fable", 40, format_time(LATER)), fetched=format_time(_now(keys)))
+    # the refusal has passed and a reading reaches the hub: the session gets the subscription
+    keys.hub.clock.advance(2)
+    body = meter.quota_body(reader, window("five_hour", 40, format_time(LATER)), fetched=format_time(_now(keys)))
     settings.unbind()
     assert _report(keys, meter.low, ("quota", {**body, "subscription_id": first})) == [("ok", None)]
     assert _current(keys, session)[:5] == (2, "subscription", SHARED, first, None)
