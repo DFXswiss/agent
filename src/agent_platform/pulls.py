@@ -154,7 +154,7 @@ AUTO_MERGE_REASONS = (
 )
 """The closed list of `enums/auto-merge-reasons.json` (ADR-695 section 10 point 7), in the order the hub checks them."""
 AUTO_MERGE_KEYS = frozenset({"setting", "conditions", "effective", "state", "reason", "refusals", "updated_at"})
-AUTO_MERGE_CLASS_REASONS = ("unread", "no_class")
+AUTO_MERGE_CLASS_REASONS = ("unread", "no_class", "not_asked")
 """`auto_merge_class_reason` of contracts/api/objects.json (ADR-1276): why a head is in no class."""
 CONDITION_LIMITS = {"github_approvals": 10, "quiet_minutes": 1440}
 CHECKS_MAX = 20

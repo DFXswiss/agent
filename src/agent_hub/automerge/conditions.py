@@ -48,11 +48,11 @@ the condition's reason.
   head's commit.
 
 `classed` is the class of the head (ADR-1276, rule of the owner of 2026-12-15): it holds only for a `change_class` of
-`CLASSES` - `markdown` or `tests`, which the device already reports from the paths of the head - and fails closed for
-`none`, a class the device did not report (None) and any other value. Every link a person did not set `off` is a
-candidate (owner decision of 2026-12-14, `agent_hub.automerge.store` "Candidate"), but only a head in a class may
-merge: `not_eligible` is missing while the head is in no class, right after `unread`, so a head that can never merge
-shows why at once (`class_reason`: `unread` without a reported class, else `no_class`). The classes `feature_off` and
+`CLASSES` - `markdown` or `tests`, which the device reports from the paths of the head of a link left `inherit` - and
+fails closed for `none`, a class the device did not report (None) and any other value. Every link a person did not set
+`off` is a candidate (owner decision of 2026-12-14, `agent_hub.automerge.store` "Candidate"), but only a head in a
+class may merge: `not_eligible` is missing while the head is in no class, right after `unread`, so a head that can
+never merge shows why at once (`class_reason`). The classes `feature_off` and
 `bugfix` of ADR-1276 are decided by the hub once it reads the facts itself (ADR-1316, P5); until then such a head is in
 no class and a person merges it.
 
@@ -101,7 +101,7 @@ OUTCOMES = ("refused", "outdated", "stopped")
 CLASSES = ("markdown", "tests")
 """The classes of a head that may merge automatically today (module docstring, ADR-1276): tests only, and the
 Markdown records of tests."""
-CLASS_REASONS = ("unread", "no_class")
+CLASS_REASONS = ("unread", "no_class", "not_asked")
 """Why a head is in no class (`class_reason`, contracts/changes/ADR-1276.md), shown after `not_eligible`."""
 METHODS = ("merge", "squash")
 """The merge methods the hub orders, in the order it prefers them (`method_of`): a merge commit keeps the reviewed,
@@ -165,10 +165,13 @@ def classed(facts: Facts) -> bool:
     return facts.change_class in CLASSES
 
 
-def class_reason(facts: Facts) -> str:
-    """The reason shown after `not_eligible` for a head in no class: `unread` when the report carried no class (a
-    runner before the classes), else `no_class` (`none`, or a word the hub does not know)."""
-    return "unread" if facts.change_class is None else "no_class"
+def class_reason(facts: Facts, *, asked: bool = True) -> str:
+    """The reason shown after `not_eligible` for a head in no class: without a reported class `not_asked` for a link
+    whose class the hub asks no device for (`asked` false: set `on` or of a task with the mode) and `unread` for one it
+    asked (a runner before the classes); else `no_class` (`none`, or a word the hub does not know)."""
+    if facts.change_class is None:
+        return "unread" if asked else "not_asked"
+    return "no_class"
 
 
 def method_of(facts: Facts) -> str | None:

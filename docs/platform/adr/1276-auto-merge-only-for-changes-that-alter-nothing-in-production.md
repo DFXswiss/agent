@@ -53,8 +53,9 @@ Everything else is in no class: a feature that is on in production, a migration 
 
 ### 3. How the class is decided
 
-- **Now:** the hub decides the class gate (`agent_hub.automerge.conditions`: `CLASSES`, the condition `not_eligible`) on the class the watching device already reports from the trusted `.github/auto-merge.json` and the changed paths (ADR-695 addendum of 2026-12-14).
-  The hub asks every candidate's device for it (`by_class` in the assignment); the device reads nothing it did not read before for a link left `inherit`, and gains no new read, no new decision and no new notice (rule E-88).
+- **Now:** the hub decides the class gate (`agent_hub.automerge.conditions`: `CLASSES`, the condition `not_eligible`) on the class the watching device already reports from the trusted `.github/auto-merge.json` and the changed paths for a link left `inherit` with its task's mode off (`by_class` in the assignment, as on develop; ADR-695 addendum of 2026-12-14).
+  The hub asks no device for more: no new read, decision or notice on the device (rule E-88).
+  A link set `on` or of a task with the mode reports no class, so its head waits `not_eligible` with `not_asked` until the hub reads the class itself (P5); setting it back to `inherit` lets the hub merge it by its class.
   `tests` and `markdown` are therefore decided by the paths alone, by the repository's own patterns.
 - **With P5 of ADR-1316:** when the hub reads the facts of a pull request itself (its reader of ADR-1137), it decides `feature_off` and `bugfix` there, by machine as far as possible:
   - a declaration in the pull request's text, exactly one line `Auto-merge class: <class>`, and for `feature_off` one line `Feature flag: <name>` per switch;
@@ -73,7 +74,7 @@ Why this split:
 
 - A head in no class is no merge, also with every other condition met.
 - A candidate whose head is in no class waits `not_eligible`, checked right after `unread` and before every other condition, so a head that can never merge shows why at once.
-- The link answer carries `class_reason` only while it waits so: `no_class` when the device reported the head in no class, `unread` when the report carried no class (a runner before the classes).
+- The link answer carries `class_reason` only while it waits so: `no_class` when the device reported the head in no class, `unread` when a link the hub asked reported none (a runner before the classes), `not_asked` for a link set `on` or of a task with the mode.
   The web and `pr show` of the agent tool show "Auto-merge: waiting - not_eligible: <reason>"; the reason is audited on the task (`pr.auto_merge`, event `waiting`).
 - The task's session is not told of `not_eligible`: the device writes the notices of auto-merge today, and a new notice there is coordination on the runner; the hub tells it once it writes the notices itself (ADR-1316, P4).
 - The hub marks no draft in no class ready and starts no light checks for it (`ready_wanted`, `dispatch_wanted`): a person merges it.
@@ -85,7 +86,7 @@ No workgroup, task or pull request setting can lift it.
 
 ### 6. Where it is built
 
-- Hub: `agent_hub.automerge.conditions` (`not_eligible`, `CLASSES`, `CLASS_REASONS`), `agent_hub.automerge.store` (`by_class` for every candidate, `class_reason` with the state, the view and the audit), migration `20261215105049_auto_merge_class_reason`.
+- Hub: `agent_hub.automerge.conditions` (`not_eligible`, `CLASSES`, `CLASS_REASONS`, `class_reason`), `agent_hub.automerge.store` (`class_reason` with the state, the view and the audit), migration `20261215105049_auto_merge_class_reason`.
 - Device: unchanged.
 - Contracts: `contracts/changes/ADR-1276.md`.
 - Clients: the web's auto-merge line and the agent tool's `pr show` show `not_eligible: <reason>`.

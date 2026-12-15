@@ -202,6 +202,7 @@
   "auto-merge.reason.not_eligible.why": "not eligible: {why}",
   "auto-merge.class-reason.unread": "the class of the head could not be read; a person merges it",
   "auto-merge.class-reason.no_class": "the change is not tests only; a person merges it",
+  "auto-merge.class-reason.not_asked": "the class is read only for a pull request set “as the task” without the task's auto-merge; set it so, or a person merges it",
   "auto-merge.reason.closed": "the pull request is closed",
   "auto-merge.reason.draft": "the pull request is a draft",
   "auto-merge.reason.fork": "pull request from a fork, a person merges it",

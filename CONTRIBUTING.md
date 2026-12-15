@@ -245,6 +245,7 @@ The review does not change files.
   - A feature behind a switch that is off for `prd` and a bug fix are classes of the rule that the hub does not decide on its own facts (ADR-1276 section 3, rule E-88): a person merges such a pull request.
   - Everything else - a feature that is on in production, a migration, CI, deploy or dependency changes, a refactoring, a mix - is merged by a person as well, also with auto-merge switched on.
   - The pull request then shows "Auto-merge: waiting - not_eligible: no_class" on the platform; the task's session is not told of it (ADR-1276 section 4).
+  - The class is read only for a pull request left "as the task" while the task's mode is off; one set `on` or of a task with the mode waits `not_eligible: not_asked` (ADR-1276 section 3).
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   the owner's words: "du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!"
   Where this file says "a human merges", the hub merges instead, by default and without any setting, every finished pull request into an allowed base (`develop`) - never a session or a model, only with the organization's separate merge account.

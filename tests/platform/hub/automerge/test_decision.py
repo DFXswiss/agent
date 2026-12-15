@@ -263,7 +263,6 @@ def pending(identity: str | None, attempt: dict[str, Any] | None = None) -> dict
     }
     if attempt is not None:
         found["pending_attempt"] = {"id": attempt["id"]}
-    found["by_class"] = True  # ADR-1276: every candidate reports its head's class
     return found
 
 
@@ -525,14 +524,15 @@ def test_a_merge_is_ordered_once_every_condition_holds(
 def test_a_link_set_on_merges_only_a_head_in_a_class(checkpoints: Checkpoints) -> None:
     """ADR-1276: the setting `on` is necessary, never sufficient. A head in no class waits `not_eligible` with its
     reason - shown on the link only while it waits so, audited on the task, audited again when the reason changes - and
-    only a head in a class is ordered; a runner before the classes is `unread`."""
+    only a head in a class is ordered. The hub asks no device for the class of a link set `on` (rule E-88: the device
+    reads it only for a link left `inherit`, as on develop), so such a head without a class is `not_asked`."""
     desk = checkpoints.outbox.desk
     ready(checkpoints)
-    assert assignment(checkpoints)["by_class"] is True  # the device reports the class of a wanted link too
+    assert "by_class" not in assignment(checkpoints)  # no new read on the device for a link set `on`
     reports: list[tuple[dict[str, Any], str, str | None]] = [
         (facts(change_class="none"), "not_eligible", "no_class"),
         (facts(change_class="none", guard="pending"), "not_eligible", "no_class"),
-        (UNCLASSED, "not_eligible", "unread"),
+        (UNCLASSED, "not_eligible", "not_asked"),
         (facts(change_class="markdown", review2="missing"), "review2", None),
     ]
     for found, reason, why in reports:
@@ -550,7 +550,7 @@ def test_a_link_set_on_merges_only_a_head_in_a_class(checkpoints: Checkpoints) -
     assert [(row[3]["reason"], row[3].get("class_reason"), row[3].get("change_class")) for row in rows] == [
         # `class_reason` stands for `change_class` in a row `not_eligible` (at most 32 keys of a detail)
         ("not_eligible", "no_class", None),
-        ("not_eligible", "unread", None),
+        ("not_eligible", "not_asked", None),
         ("review2", None, "markdown"),
     ]
     assert desk.rows("SELECT class_reason FROM hub.auto_merge_state") == [(None,)]

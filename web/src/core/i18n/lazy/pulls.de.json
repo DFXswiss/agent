@@ -202,6 +202,7 @@
   "auto-merge.reason.not_eligible.why": "nicht zulässig: {why}",
   "auto-merge.class-reason.unread": "die Klasse des Stands konnte nicht gelesen werden; eine Person merget ihn",
   "auto-merge.class-reason.no_class": "die Änderung ist nicht nur Tests; eine Person merget sie",
+  "auto-merge.class-reason.not_asked": "die Klasse wird nur für einen Pull Request „wie der Task“ ohne Auto-Merge des Tasks gelesen; so einstellen, oder eine Person merget ihn",
   "auto-merge.reason.closed": "der Pull Request ist geschlossen",
   "auto-merge.reason.draft": "der Pull Request ist ein Entwurf",
   "auto-merge.reason.fork": "Pull Request aus einem Fork, eine Person merget ihn",

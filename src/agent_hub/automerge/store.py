@@ -18,12 +18,14 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   (`assignments`). The workgroup switch is an emergency stop; the setting `off` of one link is the explicit opt-out.
 - **Classes** (ADR-695 addendum of 2026-12-14, ADR-1276, rule of the owner of 2026-12-15): only a head in a class of
   its repository merges automatically (`conditions.CLASSES`: tests only, and the Markdown records of tests), whatever
-  wants the link. The assignment of every candidate carries `by_class` true, so the device reports the class of the
-  head it already reports for the audit (`change_class`, from the trusted `.github/auto-merge.json` and the changed
-  paths); no new read of the device. A head in no class waits `not_eligible` (`conditions.first_missing`) with its
-  `class_reason` (`no_class`, or `unread` without a reported class), stored with the state (`State.class_reason`),
-  shown on the link only while it waits so (`view`) and audited, so everybody sees why it does not merge; a person
-  merges it. The classes `feature_off` and `bugfix` follow when the hub reads the facts itself (ADR-1316, P5).
+  wants the link. The class is the one the device reports for a link left `inherit` with its task's mode off - the
+  default - whose assignment carries `by_class` as on develop (`change_class`, from the trusted
+  `.github/auto-merge.json` and the changed paths); the hub asks no device for more (rule E-88). A head in no class
+  waits `not_eligible` (`conditions.first_missing`) with its `class_reason` (`conditions.class_reason`: `no_class`,
+  `unread` for a link the hub asked without an answer, `not_asked` for a link set `on` or of a task with the mode,
+  whose class no device reads), stored with the state (`State.class_reason`), shown on the link only while it waits so
+  (`view`) and audited, so everybody sees why it does not merge; a person merges it, or sets the link back to
+  `inherit`. The classes `feature_off` and `bugfix` follow when the hub reads the facts itself (ADR-1316, P5).
   `classed` records that the row was decided for a link whose setting is `inherit` while its task's mode is off.
 - **Finished** (owner decision of 2026-12-14): every assignment carries `finished` true, and the device reports the
   facts of the owner's rule besides those of ADR-695 section 10: `head_release`, `review1`, `guard_source`,
@@ -533,8 +535,8 @@ def assignment(link: Link) -> dict[str, Any] | None:
     }
     if link.outcome_pending and not link.may_carry_out:
         found["pending_attempt"] = {"id": str(cast(State, link.state).attempt)}
-    # every candidate: the device reports the head's class, which every merge needs (module docstring, "Classes")
-    found["by_class"] = True
+    if link.by_class:
+        found["by_class"] = True  # the device reports the head's class, as on develop (module docstring, "Classes")
     return found
 
 
@@ -722,7 +724,7 @@ def _facts(decision: Decision, link: Link, facts: Facts | None, now: datetime) -
     state = replace(state, class_reason=None)
     missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
     if missing is not None:
-        why = class_reason(facts) if missing == NOT_ELIGIBLE else None  # ADR-1276: why the head is in no class
+        why = class_reason(facts, asked=link.by_class) if missing == NOT_ELIGIBLE else None  # ADR-1276
         if dispatch_wanted(facts, missing) and state.dispatched != facts.head_key:
             # a head with a clean Review 1 and no run of a required light workflow: its CI gate is started once per
             # head (module docstring, "Finished"); a red check never starts it
@@ -838,7 +840,7 @@ def _audit(
         if reason == NOT_ELIGIBLE:
             # why the head is in no class (ADR-1276); it stands for `change_class` (then `none` or not reported), so a
             # row keeps within `audit.chain.MAX_DETAIL_KEYS`
-            detail["class_reason"] = class_reason(facts)
+            detail["class_reason"] = class_reason(facts, asked=link.by_class)
         elif facts.change_class is not None:
             detail["change_class"] = facts.change_class  # the class the head was decided in (ADR-1276)
         detail.update({flag: getattr(facts, flag) for flag in FINISHED_FLAGS if getattr(facts, flag) is not None})

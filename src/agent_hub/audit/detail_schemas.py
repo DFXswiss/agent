@@ -2592,7 +2592,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "approvals": [{"type": "integer", "minimum": 0, "maximum": 100}],
             "named_checks": [{"type": "string", "enum": ["success", "failure", "pending", "missing", "none"]}],
             "change_class": [{"type": "string", "enum": ["markdown", "tests", "none"]}],
-            "class_reason": [{"type": "string", "enum": ["unread", "no_class"]}],
+            "class_reason": [{"type": "string", "enum": ["unread", "no_class", "not_asked"]}],
             "review1": [{"type": "string", "enum": ["clean", "defects", "missing"]}],
             "guard_source": [{"type": "string", "enum": ["status", "approval"]}],
             "migration_files": [{"type": "boolean"}],

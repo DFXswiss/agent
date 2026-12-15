@@ -1,10 +1,10 @@
-# Auto-merge: the hub merges every finished pull request
+# Auto-merge: the hub merges every finished pull request of a class
 
 [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (KONZEPT E-60, accepted by the owner on 2026-12-11).
 The platform merges a pull request with auto-merge into an allowed base once every condition of ADR-695 §3 holds on
 exactly its current head; the hub decides, the device that watches the pull request reads the facts and carries the
 merge out with the organization's separate merge account (§10, decision D4).
-Since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default") it is on by default: the hub merges every finished pull request into `develop` without a setting or a mode.
+Since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default") it is on by default: the hub merges every finished pull request into `develop` without a setting or a mode, since ADR-1276 only one whose head is in a class (section "Only changes that alter nothing in production").
 Only the merge account (steps 1 to 3) is needed; until it is named, nothing merges and every pull request shows `no_merge_account`.
 Every step below fails closed: the pull request shows why it waits ("Auto-merge: waiting - <reason>").
 
@@ -73,7 +73,7 @@ Every pull request is a candidate by default; these settings matter only for the
 ## Markdown-only and tests-only pull requests (per repository)
 
 ADR-695, addendum of 2026-12-14: the classes of the trusted `.github/auto-merge.json` named a pull request whose every changed file is Markdown, or whose every changed file is a test file.
-Since the owner decision of the same day ("merge by default") every pull request is a candidate, and the class is only recorded in the audit (`change_class`) and named in the merge comment.
+Since the owner decision of the same day ("merge by default") every pull request is a candidate, and since ADR-1276 only a head in a class merges; the class is recorded in the audit (`change_class`) and named in the merge comment.
 The conditions of ADR-695 §3 stay the same.
 
 ```json
@@ -110,7 +110,7 @@ The conditions of ADR-695 §3 stay the same.
 [ADR-1276](../adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (owner's rule of 2026-12-15): every automatic merge needs a head in a class of the trusted `.github/auto-merge.json` (`tests`, with the Markdown records of `markdown`), also for a pull request set `on` or a task with the mode.
 A head in no class waits `not_eligible`, and the pull request shows why ("Auto-merge: waiting - not_eligible: <reason>"); the task's session is not told of it.
 A bug fix and a feature behind a switch that is off for `prd` are in no class the hub decides today (ADR-1276 section 3): a person merges them.
-- The hub asks every candidate's device for the class (`by_class`); the device reads it as for any link left `inherit`.
+- The device reads the class only for a link left `inherit` with its task's mode off (`by_class`); a link set `on` or of a task with the mode waits `not_eligible: not_asked`: set it back to `inherit`, or a person merges it.
 - A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
 
 ## What the task is told
