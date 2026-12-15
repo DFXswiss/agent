@@ -13,7 +13,8 @@
 --
 -- - `hub.event_contents_2026_12(kind, size, received_at)` is the owner's rule in the database: one of the four kinds,
 --   stored (`received_at`) before 2026-12-14 00:00 UTC, and a sealed content (`size`, the bytes of `ct`) above 8192
---   bytes, the cap of today (`agent_hub.storage.contents.CAP_BYTES`, ADR-111 addendum 2026-12-15). Whoever calls the
+--   bytes, the class's reading of today's cap for all four kinds (`agent_hub.storage.contents.CAP_BYTES`, ADR-111
+--   addendum 2026-12-15; a reading, not a cap the runner applies in bytes). Whoever calls the
 --   function, nothing else leaves `hub.event`.
 -- - `hub.prune_event_contents(scope, seqs, at)` (owner's rights, fixed search path) removes the named events of one
 --   scope that the rule names and, for the kinds the audit job summarises (`session.tool`, `session.file`,

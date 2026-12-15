@@ -10,10 +10,14 @@ Events geht.“
 
 **Which events.** An event of `KINDS`, stored (`received_at`) before `CUTOFF`, whose sealed content (`size`, the bytes
 of `ct`) is larger than `CAP_BYTES` - in every task, running or not. The hub never opens an event, so it judges by the
-stored size: since the owner's decisions of 2026-12-12 these kinds hold facts only (`agent_guest.contentfree`,
-`agent_runner.operations.contentfree`; ADR-111 section 3 and its addenda of 2026-12-12), and the one cap the runner
-applies to them is 8192 characters (`agent_runner.sessions.clip.FIELD_CAP`; before 2026-12-12 also the 8192 characters
-of a run's output). An event above 8192 bytes of sealed content therefore carries content of the time before. The
+stored size, and reads „die heutige Kürzungsgrenze ihrer Art“ as one bound of 8192 bytes of sealed content (body JSON
+plus the 16-byte seal tag) for all four kinds - a reading, not a cap the code applies in bytes (ADR-111 addendum
+2026-12-15, open with the owner). The runner caps three fields of a `session.tool` at 8192 characters each
+(`agent_runner.sessions.clip.FIELD_CAP`), which is up to about 148 KB sealed (6 bytes per escaped character), and kept
+8192 characters of a run's output until 2026-12-12; events of these kinds within those character caps but above
+8192 sealed bytes are removed too. `operation.result` and `session.file` have no cap today. Today's content-free records
+are normally a few hundred bytes, so an event of before 2026-12-14 above the bound is almost always one that carried
+content; a smaller one that did is kept. The
 database holds the same rule (`hub.event_contents_2026_12`, migration `20261215135002_event_contents_cleanup`); a test
 keeps the two equal.
 
@@ -57,7 +61,8 @@ KINDS = ("session.tool", "operation.result", "workvm.run", "session.file")
 CUTOFF = datetime(2026, 12, 14, tzinfo=UTC)
 """Events stored before this moment (`received_at`), the owner's „vor dem 14.12.2026 00:00 UTC“."""
 CAP_BYTES = 8192
-"""Today's cap of the four kinds as stored bytes of sealed content (module docstring): an event above it is removed."""
+"""The bound of sealed content, the class's reading of today's cap for all four kinds (module docstring): an event above
+it is removed."""
 AUDITED = ("session.tool", "session.file")
 """The kinds the audit job summarises (`agent_hub.audit.eventbatch.BATCHED_KINDS`): removed only at or below its
 cover."""

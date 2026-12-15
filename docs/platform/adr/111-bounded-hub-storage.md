@@ -977,8 +977,14 @@ Expected gain on production by the owner's measurement: about 8.5 GB (an extrapo
 Section 3 says why they were stored: until the owner's decisions of 2026-12-12 a tool call kept its input and result, an operation its whole result, a run the head and tail of its output and a file change its patch; the hub cannot shorten a sealed event, only remove it.
 The cleanup class `event-contents-2026-12` of `agent-hub storage-cleanup` (`agent_hub.storage.contents`) names an event of the kinds `session.tool`, `operation.result`, `workvm.run` and `session.file` that the hub stored (`received_at`) before 2026-12-14 00:00 UTC and whose sealed content (`size`, the bytes of `ct`) is larger than 8192 bytes - in every task, running or not.
 The hub never opens an event, so „today's cap of its kind“ has to be a stored size.
-Today these kinds hold facts only (`agent_guest.contentfree`, `agent_runner.operations.contentfree`), and the one cap the runner applies to them is 8192 characters (`agent_runner.sessions.clip.FIELD_CAP` for a tool's fields; until 2026-12-12 also the 8192 characters of a run's output): a stored event above 8192 bytes of sealed content therefore carries content of the time before.
-Today's writer has no byte cap for `operation.result` and `session.file`; for them 8192 bytes is this reading, not a constant of the code (open question to the owner, below).
+The class reads it as one bound for all four kinds: 8192 bytes of sealed content (the plaintext body JSON plus the 16-byte seal tag), the number of `agent_runner.sessions.clip.FIELD_CAP`.
+That is a reading, not a cap the code applies in bytes: today's writer caps no event of these kinds in sealed bytes, only the characters of some fields.
+For `session.tool` the runner caps each of `input`, `result_summary` and `input_summary` at 8192 characters; the body JSON keeps non-ASCII characters (up to 4 bytes in UTF-8) and escapes control characters (6 bytes each), so an event within today's character cap reaches up to about 148 KB sealed (3 × 8192 × 6 bytes plus the other fields and the tag), or about 25 KB with ASCII text only.
+For `workvm.run` the runner kept until 2026-12-12 the head and tail of a job's output, 8192 characters in all (up to about 49 KB sealed), and keeps none of it since.
+Events of these two kinds that stayed within those character caps but are larger than 8192 sealed bytes are removed as well.
+For `operation.result` and `session.file` today's writer has no cap at all; the reduction of 2026-12-12 drops content instead of cutting it.
+What the bound says is narrower: today's content-free records of the four kinds are normally a few hundred bytes (a `workvm.run` about 550 bytes sealed), so an event of before 2026-12-14 above 8192 sealed bytes is almost always one that still carried content; a small one that did is kept.
+The dry run counts the events per kind before anything is removed.
 The rule lives in the database (`hub.event_contents_2026_12`, migration `20261215135002_event_contents_cleanup`) and in Python; a test keeps the two equal.
 
 **How.**
@@ -1005,4 +1011,7 @@ The other views that read these events (the operations of a task) show nothing f
 A device's duplicate check that does not find the original operation's result answers `pending` until its wait ends, as for an original it cannot read; a duplicate of an operation of before 2026-12-14 is not expected.
 
 **Open for the owner.**
-The reading of „heutige Kürzungsgrenze“ as 8192 bytes of sealed content for all four kinds (above); a per-kind value replaces the constant in `hub.event_contents_2026_12` and `contents.CAP_BYTES` with a new migration.
+The reading of „heutige Kürzungsgrenze“ as one bound of 8192 bytes of sealed content for all four kinds (option A of the owner question, kept until the owner decides).
+It removes `session.tool` and `workvm.run` events that were within today's (or, for runs, the former) character cap but above 8192 sealed bytes, and it keeps smaller events that still carried content.
+Alternatives: a bound per kind (for example the sealed upper bound of the character cap for `session.tool`, about 148 KB, and a small one for `workvm.run`), or every event of the four kinds of before 2026-12-14 whatever its size.
+A per-kind value replaces the constant in `hub.event_contents_2026_12` and `contents.CAP_BYTES` with a new migration.

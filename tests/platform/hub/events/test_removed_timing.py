@@ -1,0 +1,105 @@
+"""U-HUB-events (removed events, timing; KONZEPT E-87, ADR-1191 section 6): `GET /v1/scopes/{scope_id}/removed-events`
+answers within 100 ms at a volume above production's. `hub.event_removed` holds 2,000,000 placeholders - production
+expects about 300,000 from the class `event-contents-2026-12` (8.5 GB of events of mostly 10 to 250 KB) -, spread over
+20,000 tasks of two scopes, and the read task holds 50,000 of them. The p95 of 200 calls of each read (the newest page
+of 1,000, a page from the middle, the last page and a task without placeholders) stays below 100 ms in the hub's
+process, on a real PostgreSQL; the slowest single call is printed beside it. Each call is a member's signed request
+through the hub app: signature and rights check, worker thread, read audit, the statement on `event_removed_task` and
+the JSON encoding are inside the measured time (the client's contract validation is not)."""
+
+from __future__ import annotations
+
+import statistics
+import time
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.http import limits
+from tests.platform.hub.contexts.support import NOT_CONTRACT
+from tests.platform.hub.events.support import Scene
+from tests.platform.hub.orgs.support import new_id
+
+TOTAL, TASKS, MINE, CALLS = 2_000_000, 20_000, 50_000, 200
+P95_SECONDS = 0.100
+V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
+SEED = f"""
+INSERT INTO hub.event_removed (scope_id, scope_seq, id, org_id, wg_id, task_id, session_id, author_id, kind, ts, size,
+  received_at, reason, removed_at)
+SELECT CASE WHEN n %% 2 = 0 THEN %(wg)s::uuid ELSE %(other)s::uuid END, 1000000 + n, {V7}, %(org)s, %(wg)s,
+  ('01930037-0000-7000-8000-' || lpad(to_hex(n %% {TASKS}), 12, '0'))::uuid, {V7}, %(author)s,
+  (ARRAY['session.tool', 'operation.result', 'workvm.run', 'session.file'])[1 + n %% 4],
+  %(now)s - n * interval '1 second', 9000 + n %% 100000, %(now)s - n * interval '1 second', 'cleanup-2026-12', %(now)s
+FROM generate_series(1, {TOTAL - MINE}) n;
+INSERT INTO hub.event_removed (scope_id, scope_seq, id, org_id, wg_id, task_id, session_id, author_id, kind, ts, size,
+  received_at, reason, removed_at)
+SELECT %(wg)s, n, {V7}, %(org)s, %(wg)s, %(task)s, %(session)s, %(author)s, 'workvm.run',
+  %(now)s - (1000000 - n) * interval '1 second', 9000 + n, %(now)s - (1000000 - n) * interval '1 second',
+  'cleanup-2026-12', %(now)s
+FROM generate_series(1, {MINE}) n;
+ANALYZE hub.event_removed
+"""
+
+
+def call(scene: Scene, task: str, **query: str) -> dict[str, Any]:
+    response = scene.reader.browser.get(
+        f"/v1/scopes/{scene.wg}/removed-events", params={"task": task, **query}, extensions=NOT_CONTRACT
+    )
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def measure(scene: Scene, task: str, query: dict[str, str]) -> tuple[float, float]:
+    durations = []
+    for _ in range(CALLS):
+        started = time.perf_counter()
+        call(scene, task, **query)
+        durations.append(time.perf_counter() - started)
+    return statistics.quantiles(durations, n=100)[94], max(durations)
+
+
+@pytest.mark.timing
+def test_the_removed_events_read_stays_below_100_ms_at_the_95th_percentile(
+    scene: Scene, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the test measures the read, not the rate limit of one browser session (`agent_hub.http.limits`)
+    monkeypatch.setitem(limits.PER_MINUTE, "session", 5 * CALLS * 2)
+    task, session = scene.start_session()
+    params = {
+        "wg": scene.wg,
+        "other": scene.draft.default_wg,
+        "org": scene.org,
+        "task": task,
+        "session": session,
+        "author": scene.device.id,
+        "now": scene.world.hub.clock(),
+    }
+    for statement in SEED.split(";"):
+        owner.execute(statement, params if "%(" in statement else None)
+    newest = call(scene, task)
+    assert [item["scope_seq"] for item in newest["removed"]][:2] == [MINE, MINE - 1]
+    assert (len(newest["removed"]), newest["next_before"]) == (1000, MINE - 999)
+    reads = {
+        "newest page": {},
+        "a page from the middle": {"before": str(MINE // 2)},
+        "the last page": {"before": "500"},
+        "a task without placeholders": {},
+    }
+    found: dict[str, tuple[float, float]] = {}
+    for name, query in reads.items():
+        found[name] = measure(scene, new_id() if name == "a task without placeholders" else task, query)
+    print({name: (round(p95 * 1000, 1), round(slowest * 1000, 1)) for name, (p95, slowest) in found.items()})
+    # the statement alone, as the route runs it (`agent_hub.events.removed.removed_of_task`), on the newest page
+    plan = owner.execute(
+        "EXPLAIN (ANALYZE, FORMAT JSON) SELECT scope_seq, kind, ts, task_id, session_id, author_id, received_at,"
+        " removed_at, reason FROM hub.event_removed WHERE task_id = %s AND scope_id = %s AND scope_seq < %s"
+        " ORDER BY scope_seq DESC LIMIT %s",
+        (task, scene.wg, 10**16, 1001),
+    ).fetchone()
+    assert plan is not None
+    statement_ms = plan[0][0]["Execution Time"]
+    print({"statement_ms": statement_ms, "plan": plan[0][0]["Plan"]["Plans"][0]["Node Type"]})
+    assert statement_ms < P95_SECONDS * 1000
+    for name, (p95, _slowest) in found.items():
+        assert p95 < P95_SECONDS, (name, p95)

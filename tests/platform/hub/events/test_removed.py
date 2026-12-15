@@ -108,3 +108,18 @@ def test_rights_and_parameters(scene: Scene) -> None:
             f"/v1/scopes/{scene.wg}/removed-events", params=query, extensions={"contract": False}
         )
         assert response.json() == {"error": "request_invalid"}, query
+
+
+def test_an_org_scope_and_a_malformed_scope(scene: Scene) -> None:
+    """The org scope is read with the org member's right (no event of a task lies there, so its answer is empty); a
+    scope ID that is no canonical UUID is `404 not_found` like an unknown one."""
+    task, _session = scene.start_session()
+    org = scene.reader.browser.get(f"/v1/scopes/{scene.org}/removed-events", params={"task": task})
+    assert (org.status_code, org.json()) == (200, {"removed": [], "next_before": None})
+    stranger = scene.stranger.browser.get(f"/v1/scopes/{scene.org}/removed-events", params={"task": task})
+    assert stranger.json() == {"error": "not_found"}
+    for scope in ("not-a-uuid", scene.wg.upper()):
+        response = scene.reader.browser.get(
+            f"/v1/scopes/{scope}/removed-events", params={"task": task}, extensions={"contract": False}
+        )
+        assert (response.status_code, response.json()) == (404, {"error": "not_found"}), scope

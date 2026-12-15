@@ -15,12 +15,14 @@ from datetime import UTC, datetime, timedelta
 from functools import reduce
 from operator import xor
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import open_pool
 from agent_hub.events import removed
 from agent_hub.storage import classes, cleanup, contents
@@ -233,3 +235,21 @@ def test_the_history_reader_shows_the_placeholders(store: Store, owner_pool: Poo
         assert [item.scope_seq for item in removed.removed_of_task(connection, WG, other)[0]] == [foreign]
         assert found[0].to_json()["reason"] == "cleanup-2026-12"
         assert found[0].to_json()["session"] == str(session)
+
+
+def test_a_placeholder_without_task_or_session() -> None:
+    """An event of the org or of no session keeps `null` there (the contract's `anyOf` with `null`)."""
+    at = CUTOFF - timedelta(days=1)
+    author = UUID("01930037-0000-7000-8000-0000000000aa")
+    item = removed.Placeholder(7, "operation.result", at, None, None, author, at, CUTOFF, contents.REASON)
+    assert item.to_json() == {
+        "scope_seq": 7,
+        "kind": "operation.result",
+        "ts": format_time(at),
+        "task": None,
+        "session": None,
+        "author": str(author),
+        "received_at": format_time(at),
+        "removed_at": format_time(CUTOFF),
+        "reason": "cleanup-2026-12",
+    }

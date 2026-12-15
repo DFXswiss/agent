@@ -63,9 +63,10 @@ The classes, in the order a run takes them:
   removes the text-only entries after that day too.
 - `terminal`: every stored `session.terminal` event, through `hub.prune_terminal` (rule E-46).
 - `event-contents-2026-12`: the stored `session.tool`, `operation.result`, `workvm.run` and `session.file` events of
-  before 2026-12-14 above today's cap of 8192 bytes, of every task, through `hub.prune_event_contents`, each with its
-  placeholder in `hub.event_removed` (the owner's decision of 2026-12-15, `agent_hub.storage.contents`). Its dry run
-  adds the rows and the sealed bytes per kind (`kinds`), the bytes its apply reports.
+  before 2026-12-14 above 8192 sealed bytes (the reading of today's cap), of every task, through
+  `hub.prune_event_contents`, each with its placeholder in `hub.event_removed` (the owner's decision of 2026-12-15,
+  `agent_hub.storage.contents`). Its dry run adds the rows and the sealed bytes per kind (`kinds`), the bytes its apply
+  reports.
 
 **Which version of a history run stays.** A history row holds the old values of the columns an update changed; the
 value of a column at some moment is the old value of the next newer row that holds the column, else the live row's. A
@@ -543,8 +544,9 @@ CONTENT_CLASSES: tuple[Class, ...] = (
         contents.NAME,
         "event",
         "the stored tool, operation result, run and file events (session.tool, operation.result, workvm.run,"
-        " session.file) of before 2026-12-14 whose sealed content is above today's cap of 8192 bytes, of every task;"
-        " each leaves a placeholder in event_removed, accounted in event_pruned (owner's decision of 2026-12-15)",
+        " session.file) of before 2026-12-14 whose sealed content is above 8192 bytes (the reading of today's cap), of"
+        " every task; each leaves a placeholder in event_removed, accounted in event_pruned (owner's decision of"
+        " 2026-12-15)",
     ),
 )
 

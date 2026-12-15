@@ -3,7 +3,7 @@
 // (a failure leaves the chat as before), and each placeholder stands in the timeline where its event stood – also in
 // its session's chat, never in another's – as the neutral row „Eintrag entfernt (Aufräumen 2026-12)“.
 import { describe, expect, it, vi } from 'vitest';
-import { loadRemoved, parseRemoved, type RemovedEntry } from '../../../src/core/chat/removed';
+import { loadRemoved, nextBefore, parseRemoved, type RemovedEntry } from '../../../src/core/chat/removed';
 import { buildTimeline, REMOVED_KIND, selectTimeline } from '../../../src/core/chat/timeline';
 import { createI18n } from '../../../src/core/i18n';
 import { createStore } from '../../../src/core/store';
@@ -126,6 +126,57 @@ describe('removed events', () => {
     setRemoved(store, 'task-2', []);
     await loadRemoved(failing as unknown as TasksContext, WG, 'task-3');
     expect(store.getState().removed.byTask['task-3']).toBeUndefined();
+  });
+
+  it('follows next_before over every page, newest first', async () => {
+    const store = createStore();
+    const pages: Record<string, unknown> = {
+      '': { removed: [wire(9), wire(8)], next_before: 8 },
+      '8': { removed: [wire(5), wire(4)], next_before: 4 },
+      '4': { removed: [wire(2)], next_before: null },
+    };
+    const request = vi.fn((_method: string, path: string) => {
+      const before = new URL(path, 'https://hub').searchParams.get('before') ?? '';
+      return Promise.resolve(pages[before]);
+    });
+    await loadRemoved({ store, client: { request } } as unknown as TasksContext, WG, TASK);
+    expect(request.mock.calls.map((call) => call[1])).toEqual([
+      `/v1/scopes/${WG}/removed-events?task=${TASK}&limit=1000`,
+      `/v1/scopes/${WG}/removed-events?task=${TASK}&limit=1000&before=8`,
+      `/v1/scopes/${WG}/removed-events?task=${TASK}&limit=1000&before=4`,
+    ]);
+    expect(store.getState().removed.byTask[TASK]!.map((entry) => entry.scopeSeq)).toEqual([9, 8, 5, 4, 2]);
+  });
+
+  it('stops at a next_before that does not go back, and keeps nothing when a later page fails', async () => {
+    expect(nextBefore({ next_before: 7 }, null)).toBe(7);
+    expect(nextBefore({ next_before: 7 }, 7)).toBeNull();
+    expect(nextBefore({ next_before: 9 }, 7)).toBeNull();
+    expect(nextBefore({ next_before: 0 }, null)).toBeNull();
+    expect(nextBefore({ next_before: 'x' }, null)).toBeNull();
+    expect(nextBefore(null, null)).toBeNull();
+    const store = createStore();
+    const stuck = vi.fn().mockResolvedValue({ removed: [wire(3)], next_before: 3 });
+    await loadRemoved({ store, client: { request: stuck } } as unknown as TasksContext, WG, TASK);
+    expect(stuck).toHaveBeenCalledTimes(2);
+    expect(store.getState().removed.byTask[TASK]!.map((entry) => entry.scopeSeq)).toEqual([3, 3]);
+    const failing = vi
+      .fn()
+      .mockResolvedValueOnce({ removed: [wire(9)], next_before: 9 })
+      .mockRejectedValueOnce(new Error('unavailable'));
+    await loadRemoved({ store, client: { request: failing } } as unknown as TasksContext, WG, 'task-2');
+    expect(store.getState().removed.byTask['task-2']).toBeUndefined();
+  });
+
+  it('keeps nothing when the store was reset (sign-out) while a page was read', async () => {
+    const store = createStore();
+    const request = vi.fn(() => {
+      store.reset();
+      return Promise.resolve({ removed: [wire(2)], next_before: null });
+    });
+    await loadRemoved({ store, client: { request } } as unknown as TasksContext, WG, TASK);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(store.getState().removed.byTask[TASK]).toBeUndefined();
   });
 
   it('names the placeholder in both languages', () => {

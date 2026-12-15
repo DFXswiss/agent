@@ -2617,8 +2617,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Umsetzung als Aufräum-Klasse des Hubs (storage-cleanup, mit Probelauf/dry run), keine Ad-hoc-SQL; die Lücke im Task-Verlauf soll im Web als 'Eintrag entfernt (Aufräumen 2026-12)' erkennbar sein statt still zu fehlen, soweit das ohne Signaturbruch der verbleibenden Events geht.“
   - **Was:** eine Löschung gespeicherter Ereignisse, vom Auftraggeber entschieden, einmal und von Hand: die Aufräum-Klasse `event-contents-2026-12` von `agent-hub storage-cleanup` (Probelauf ohne `--apply`) entfernt jedes Ereignis der vier Arten,
     das der Hub vor dem 2026-12-14 00:00 UTC gespeichert hat und dessen versiegelter Inhalt grösser als 8192 Byte ist, über die Datenbankfunktion `hub.prune_event_contents` (Migration `20261215135002_event_contents_cleanup`).
-    Der Hub öffnet kein Ereignis; die heutige Grenze ist deshalb eine gespeicherte Grösse: die 8192 Zeichen, auf die der Runner heute kürzt (`FIELD_CAP`).
-    Für `operation.result` und `session.file` kennt der heutige Schreiber keine Bytegrenze; dort ist 8192 Byte diese Lesart (offen beim Auftraggeber).
+    Der Hub öffnet kein Ereignis; die Klasse liest „die heutige Kürzungsgrenze ihrer Art“ deshalb als eine gespeicherte Grösse: 8192 Byte versiegelter Inhalt für alle vier Arten (Variante A, offen beim Auftraggeber).
+    Das ist eine Lesart, keine Grenze des Codes: Der Runner kürzt heute bei `session.tool` drei Felder auf je 8192 Zeichen (bis etwa 148 KB versiegelt) und kürzte bei `workvm.run` bis 2026-12-12 die Ausgabe auf 8192 Zeichen; Ereignisse dieser Arten innerhalb dieser Zeichengrenzen, aber über 8192 Byte, werden ebenfalls entfernt.
+    Für `operation.result` und `session.file` kennt der heutige Schreiber keine Grenze.
     Erwarteter Gewinn in der Produktion laut Messung des Auftraggebers etwa 8,5 GB (Hochrechnung); der Probelauf nennt die genaue Zahl je Art.
   - **Bleibt:** jedes andere Ereignis als signiertes Original; die Signaturen der verbleibenden Ereignisse bleiben gültig, denn ein Ereignis signiert nur seinen eigenen Kopf und Inhalt.
     Die Wiederherstellung prüft weiter jede Signatur und jede Lücke (`event_pruned`), die Audit-Kette ist nicht berührt.

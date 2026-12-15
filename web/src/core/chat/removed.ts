@@ -4,9 +4,10 @@
 // 03-api.md section 4.4) – no content, no signature. The chat shows each as „Eintrag entfernt (Aufräumen 2026-12)“
 // where the event stood instead of a silent gap (`timeline.ts`, `removedItem`).
 //
-// `loadRemoved` reads the newest page (at most `REMOVED_MAX` placeholders, the hub's largest page) once per opened chat
-// and keeps it in the slice `removed`; a hub without the route, or any failure, leaves the task without placeholders –
-// the chat then shows what it showed before.
+// `loadRemoved` reads every placeholder of the task once per opened chat - pages of at most `REMOVED_MAX` (the hub's
+// largest page), newest first, following `next_before` until the hub names none - and keeps them in the slice
+// `removed`; a hub without the route, or any failure, leaves the task without placeholders – the chat then shows what
+// it showed before.
 import { isRecord } from '../registry';
 import { setRemoved } from '../store/slices/removed';
 import type { TasksContext } from '../tasks/pull';
@@ -40,18 +41,36 @@ export function parseRemoved(answer: unknown): RemovedEntry[] {
   return answer.removed.map(parseRemovedEntry).filter((entry): entry is RemovedEntry => entry !== null);
 }
 
-/** Reads the newest placeholders of `task` in the workgroup scope `wg` into the slice `removed` (module comment). */
+/** The `next_before` of an answer: a seq below `before` (null when nothing older is left or the answer names none). */
+export function nextBefore(answer: unknown, before: number | null): number | null {
+  if (!isRecord(answer)) return null;
+  const next = answer.next_before;
+  if (!Number.isSafeInteger(next) || (next as number) < 1) return null;
+  // a hub that names no seq below the last `before` would page for ever: stop there
+  return before === null || (next as number) < before ? (next as number) : null;
+}
+
+/** Reads every placeholder of `task` in the workgroup scope `wg`, newest page first and then each older page while the
+ *  hub names `next_before`, into the slice `removed` (module comment). Nothing is kept when a page fails or the store
+ *  was reset (sign-out) meanwhile. */
 export async function loadRemoved(context: TasksContext, wg: string, task: string): Promise<void> {
   const generation = context.store.generation;
-  const query = new URLSearchParams({ task, limit: String(REMOVED_MAX) });
-  let entries: RemovedEntry[];
+  const entries: RemovedEntry[] = [];
+  let before: number | null = null;
   try {
-    entries = parseRemoved(
-      await context.client.request('GET', `/v1/scopes/${encodeURIComponent(wg)}/removed-events?${query.toString()}`),
-    );
+    do {
+      const query = new URLSearchParams({ task, limit: String(REMOVED_MAX) });
+      if (before !== null) query.set('before', String(before));
+      const answer = await context.client.request(
+        'GET',
+        `/v1/scopes/${encodeURIComponent(wg)}/removed-events?${query.toString()}`,
+      );
+      if (context.store.generation !== generation) return;
+      entries.push(...parseRemoved(answer));
+      before = nextBefore(answer, before);
+    } while (before !== null);
   } catch {
     return;
   }
-  if (context.store.generation !== generation) return;
   setRemoved(context.store, task, entries);
 }
