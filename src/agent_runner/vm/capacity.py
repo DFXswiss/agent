@@ -7,13 +7,19 @@ ADR-364: the real host is the only limit).
     real room    = physical RAM - memory the host really uses now (`vm_stat`: anonymous - purgeable + wired +
                    compressor, what macOS counts as used; the file cache is free - ADR-953)
                    - host base need - VMs in flight      (the hard floor: what is really free beyond the reserve)
-    promise room = MEMORY_OVERCOMMIT x budget_mib - promised_mib   (the bounded overcommit)
-    room_mib     = min(real room, promise room)       the RAM a new VM of any size may take now
+    promise room = MEMORY_OVERCOMMIT x budget_mib - promised_mib   (the bounded overcommit, only without a measurement)
+    room_mib     = real room                          the RAM a new VM of any size may take now (measured)
+                 = min(real room, promise room)       (not measured)
 
-A new VM is admitted when its memory plus its host share fits into `room_mib` - there is no count of slots. When the
-host's memory cannot be measured (`measured_used_mib` None: not macOS, the probe failed for longer than
-`VM_STAT_HOLD_S`) or the reading cannot be true (below 0 or above the RAM, `plausible_used_mib`) the real use is taken
-to be the promise: the room is never larger than without measurement, and a broken probe never refuses every VM.
+A new VM is admitted when its memory plus its host share fits into `room_mib` - there is no count of slots. While the
+host's memory is measured, the measured room alone decides (ADR-364 addendum of 2026-12-15): the sizes the VMs were
+given are no limit, because guest memory is allocated lazily and a guest that touches its memory shows in the reading.
+On dfx26001 (32 GiB) on 2026-12-15 work VMs waited over an hour for `free_mib=5286` of the promise while macOS reported
+85 % of its memory free. When the host's memory cannot be measured (`measured_used_mib` None: not macOS, the probe
+failed for longer than `VM_STAT_HOLD_S`) or the reading cannot be true (below 0 or above the RAM,
+`plausible_used_mib`) the real use is taken to be the promise, which keeps the room under the bounded promise as well:
+the room is never larger than without measurement, and a broken probe never refuses every VM. `promised_mib` and its
+bound `promise_max_mib` stay in the heartbeat as figures.
 Stopped VMs hold nothing (the host gets their RAM
 back on stop). VMs of other runner areas (e.g. work VMs) are reported by their `<area>/capacity.py:USAGE` providers as
 a `Usage`; the part they report as yielding (the work VM pool and the idle work VMs, ADR-059 addendum 4) is given back
@@ -24,7 +30,8 @@ The counters `vm_slots_total` and `vm_slots_free` of the heartbeat stay for the 
 `common.json#/$defs/capacity`, no schema change): they now say how many VMs of the pool's size (`VM_POOL_CPUS`) the
 RAM above the reserve holds and how many fit into `room_mib` now - derived from the bytes, no number of their own.
 `vm_memory_used_mib` is the measured use. `capacity_low` is the runner's warning (its metric and alert): less than
-10 % of the RAM above the reserve is free for a new VM - by the real room or by the promise room, whichever is smaller.
+10 % of the RAM above the reserve is free for a new VM - by the real room (without a measurement also by the promise
+room, whichever is smaller).
 The heartbeat names every input of that warning as optional counters
 (contracts/changes/CAPACITY-STATE.md, `vm.lifecycle.VmManager.report`): `memory_free_mib`
 (`Capacity.memory_free_mib`, the room - the figure `vm_slots_free` is derived from),
@@ -59,9 +66,10 @@ SLOT_STATES = frozenset({"pool", "assigning", "running", "stopping"})
 LOW_FRACTION = 0.1
 MIB = 1024 * 1024
 MEMORY_OVERCOMMIT = 2
-"""How far the memory promised to VMs may exceed the RAM above the reserve (ADR-364): guests use far less than they
-are given (2026-12-01: 134 GiB of 512 GiB in use with 54 VMs admitted); the hard floor of really free memory and the
-pressure pass (`WorkVms.pressure_pass`) protect the host."""
+"""How far the memory promised to VMs may exceed the RAM above the reserve (ADR-364) while the host's memory cannot be
+measured; with a measurement the real room alone decides (`compute`). Guests use far less than they are given
+(2026-12-01: 134 GiB of 512 GiB in use with 54 VMs admitted); the hard floor of really free memory and the pressure
+pass (`WorkVms.pressure_pass`) protect the host."""
 VM_STAT = "/usr/bin/vm_stat"
 VM_STAT_TIMEOUT_S = 2.0
 VM_STAT_HOLD_S = 120.0
@@ -178,7 +186,8 @@ def compute(
     yielding = other.yielding_mib + other.yielding_vms * VM_HOST_MIB
     used = promised if measured_used_mib is None else measured_used_mib
     real = physical_mib - used - reserve - (0 if measured_used_mib is None else flight)
-    promise_room = budget * MEMORY_OVERCOMMIT - promised
+    # measured: the real room alone (module docstring); the promise bounds only a host whose memory is not measured
+    promise_room = budget * MEMORY_OVERCOMMIT - promised if measured_used_mib is None else real
     balance = min(real, promise_room)
     room_now = max(balance, 0)
     room = max(min(real + yielding, promise_room + yielding), 0)

@@ -530,7 +530,10 @@ class Admission:
         short = self.short(demand, device)
         memory = {"free_mib": device.free_mib, "need_mib": demand.memory_mib}
         if short is not None:
-            return Verdict(False, short, memory | {"disk_free_gib": device.disk_free_gib or 0})
+            # the disk only when the caller measured it: a work VM's admission passes none (its disk quota is checked
+            # apart), and a `disk_free_gib=0` in the wait log read as a full disk (dfx26001, 2026-12-15)
+            disk = {} if device.disk_free_gib is None else {"disk_free_gib": device.disk_free_gib}
+            return Verdict(False, short, memory | disk)
         ahead = await self.ahead_mib(demand, own)
         if device.free_mib - ahead < demand.memory_mib:
             return Verdict(False, TURN, memory | {"ahead_mib": ahead})

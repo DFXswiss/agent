@@ -98,16 +98,20 @@ def test_slots_all_taken_at_26_percent_real_use_still_admit_a_vm() -> None:
     assert unmeasured.room_mib == found.budget_mib - found.promised_mib
 
 
-def test_the_promise_is_bounded_and_the_real_floor_holds() -> None:
-    """ADR-364: the promised memory may exceed the RAM above the reserve up to `MEMORY_OVERCOMMIT` times; and what is
-    really free beyond the reserve must cover the new VM. Either one refuses; the balance says by how much."""
+def test_the_measured_room_decides_and_the_real_floor_holds() -> None:
+    """ADR-364 addendum of 2026-12-15: while the host's memory is measured, what is really free beyond the reserve
+    decides alone - the sizes the VMs were given are no limit, however far they pass `MEMORY_OVERCOMMIT` times the
+    RAM above the reserve; the balance says by how much the real room is short."""
     host = 4096 + 10 * VM
     promised = [("running", 8192)] * (10 * capacity.MEMORY_OVERCOMMIT)
     over = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=promised, measured_used_mib=0)
-    assert (over.room_mib, over.balance_mib, over.fits(VM)) == (0, 0, False)
+    assert (over.room_mib, over.balance_mib, over.fits(VM)) == (10 * VM, 10 * VM, True)
+    # without a measurement the promise is the use: twice the RAM promised leaves nothing
+    unmeasured = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=promised)
+    assert (unmeasured.room_mib, unmeasured.fits(VM)) == (0, False)
     one_less = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=promised[1:], measured_used_mib=0)
     assert one_less.fits(VM)
-    assert one_less.room_mib == VM
+    assert one_less.room_mib == 10 * VM
     full = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], measured_used_mib=10 * VM + 1)
     assert (full.room_mib, full.balance_mib, full.fits(1), full.capacity_low) == (0, -1, False, True)
     # VMs being cloned are not measured yet: their promise is taken off the real room
@@ -121,14 +125,14 @@ def test_the_promise_is_bounded_and_the_real_floor_holds() -> None:
     assert (tight.room_now_mib, tight.room_mib, tight.slots_free, tight.slots_free_now) == (0, 2 * VM, 2, 0)
     # the free slots say only what the RAM holds: `compute` takes no CPU verdict any more (ADR-819 section 8)
     assert "cpu_short" not in inspect.signature(compute).parameters
-    assert (tight.memory_free_mib, full.memory_free_mib, one_less.memory_free_mib) == (2 * VM, 0, VM)
+    assert (tight.memory_free_mib, full.memory_free_mib, one_less.memory_free_mib) == (2 * VM, 0, 10 * VM)
     # idle work VMs that really use nothing yet still give back what they were promised: the room may pass the RAM
     # above the reserve, the free memory the heartbeat reports does not
     empty = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=idle, measured_used_mib=0)
     assert (empty.room_mib, empty.memory_free_mib, empty.budget_mib) == (12 * VM, 10 * VM, 10 * VM)
-    # CAPACITY-STATE: the real room on its own, whatever the promise and the CPU, and the bound of the promise - so the
-    # hub tells "every place promised" (`over`: RAM free, promise full) from "RAM really short" (`full`)
-    assert (over.measured_free_mib, over.memory_free_mib, over.promise_max_mib) == (10 * VM, 0, 20 * VM)
+    # CAPACITY-STATE: the real room on its own and the bound of the promise stay figures of the heartbeat; measured,
+    # the free memory is the real room, so the hub names no `promised` shortage while the RAM is really free (`over`)
+    assert (over.measured_free_mib, over.memory_free_mib, over.promise_max_mib) == (10 * VM, 10 * VM, 20 * VM)
     assert over.promised_mib == 20 * VM
     assert (full.measured_free_mib, full.memory_free_mib) == (0, 0)
     assert (tight.measured_free_mib, empty.measured_free_mib) == (2 * VM, 10 * VM)
@@ -181,6 +185,24 @@ def test_a_standard_work_vm_fits_a_32_gib_device_whose_file_cache_is_large() -> 
     assert used == 7440 + 2048 + 512 == 10000
     after = device(used)
     assert (after.room_mib, after.fits(need)) == (18672, True)
+
+
+def test_a_32_gib_device_with_its_room_promised_still_admits_on_what_is_really_free() -> None:
+    """dfx26001 (32 GiB), 2026-12-15: work VMs waited over an hour with `free_mib=5286 need_mib=8400` while macOS
+    reported 85 % free (13 GiB free pages, `memory_pressure`). The promise of the configured sizes (three workgroup VMs
+    and further VMs of 8 GiB) had used up twice the RAM above the reserve; the host itself used about 5 GiB. Measured,
+    the real room decides and the work VM starts; unmeasured, the promise still holds it back."""
+    vms = [("running", 8192)] * 3
+    work = capacity.Usage(vms=3, memory_mib=3 * 8192)
+    need = capacity.vm_footprint_mib(8192)
+    measured = compute(
+        physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=vms, other=work, measured_used_mib=5 * 1024
+    )
+    assert measured.promised_mib == 6 * need > measured.promise_max_mib - need
+    assert (measured.room_now_mib, measured.fits(need, now=True)) == (32768 - 5 * 1024 - 4096, True)
+    assert measured.capacity_low is False
+    unmeasured = compute(physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=vms, other=work)
+    assert unmeasured.fits(need, now=True) is False
 
 
 def test_the_host_memory_is_read_from_vm_stat() -> None:
