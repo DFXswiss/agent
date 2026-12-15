@@ -440,13 +440,32 @@ def test_a_limit_made_for_a_version_the_record_does_not_hold(keys: Keys) -> None
     gap = _history(keys, record)["limits"][0]
     assert (gap["model"], gap["end"]) == ("model-z", {"cause": "other_version", "at": None})
     # an identity that is no plain version number
-    for identity in ("v5", "05", "²"):  # "²" is a digit to Python, but no number int() reads
+    # "²" is a digit to Python, but no number int() reads; "None" is the text of no number
+    for identity in ("v5", "05", "²", "None"):
         keys.execute(
             "UPDATE hub.access_limit SET identity = %s WHERE access_key = %s AND model = 'model-x'", identity, record
         )
         found = [found for found in _history(keys, record)["limits"] if found["model"] == "model-x"]
         assert [(found[0]["identity"], found[0]["end"])] == [(identity, {"cause": "other_version", "at": None})]
         assert _holds(keys, record) == []
+
+
+def test_a_limit_made_two_versions_ahead_holds_only_at_its_version(keys: Keys) -> None:
+    """A limit made for version 3 while the record holds version 1: the record's next version 2, written after the
+    limit, is still not the limit's version - `other_version`, it does not hold; version 3 makes it hold."""
+    writer = keys.bill.scene.writer.id
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    session = _session(keys)
+    _wait(keys, 300)
+    assert _observe(keys, session, record, "model_not_in_plan", model="model-x", record_version=3) == ["refused_model"]
+    _wait(keys, 1)
+    _version(keys, record, 2)
+    assert _history(keys, record)["limits"][0]["end"] == {"cause": "other_version", "at": None}
+    assert _holds(keys, record) == []
+    _wait(keys, 1)
+    _version(keys, record, 3)
+    assert _history(keys, record)["limits"][0]["end"] is None
+    assert _holds(keys, record) == ["refused_model"]
 
 
 def test_a_new_version_ends_a_limit_at_its_write(keys: Keys) -> None:
@@ -650,6 +669,24 @@ def test_a_malformed_cursor_is_refused_before_any_read() -> None:
         refusals.checked(loose)
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"not json",  # ValueError
+        b'{"at": "soon", "id": "0190f000-0000-7000-8000-000000000701"}',  # TypeError
+        b'{"at": 100000000000000000000000000000, "id": "0190f000-0000-7000-8000-000000000701"}',  # OverflowError
+        b'{"at": 1, "id": "not-a-uuid"}',  # ValueError of the ID
+        b'{"at": 1, "id": 701}',  # AttributeError
+        b'{"id": "0190f000-0000-7000-8000-000000000701"}',  # KeyError
+    ],
+)
+def test_every_malformed_cursor_is_refused_as_invalid(data: bytes) -> None:
+    """Each way a cursor can fail to read is `400 request_invalid` at `/cursor`, never a failure of the hub."""
+    with pytest.raises(HubError) as refused:
+        refusals.checked(b64u_encode(data))
+    assert refused.value.detail == {"pointers": ["/cursor"]}
+
+
 def test_a_cursor_longer_than_the_contract_or_nested_too_deep_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     """A cursor longer than the contract's 256 characters is refused before it is decoded; JSON nested deeper than
     the parser reads (a `RecursionError`, reached here only without the length bound) is refused as well, never a
@@ -669,6 +706,9 @@ def test_a_cursor_longer_than_the_contract_or_nested_too_deep_is_refused(monkeyp
         patched.setattr(refusals, "b64u_decode", undecodable)
         with pytest.raises(HubError):
             refusals.checked("A" * (refusals.CURSOR_MAX + 1))
+        # a cursor of exactly the bound is decoded
+        with pytest.raises(AssertionError, match="decoded"):
+            refusals.checked("A" * refusals.CURSOR_MAX)
     monkeypatch.setattr(refusals, "CURSOR_MAX", len(deep))
     with pytest.raises(HubError):
         refusals.checked(deep)
