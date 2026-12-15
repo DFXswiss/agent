@@ -285,6 +285,13 @@ class Estate:
                 (device.id, now, now),
             ),
             (
+                # the enrollment of the org's own device (the platform's enrollment is in every org's file), so a rule
+                # of `device_enrollment` that selected too much shows in the other org's file
+                "INSERT INTO hub.device_enrollment (invite_id, device_id, request, created_at, certified_at)"
+                " VALUES ('estate-org-device', %s, %s, %s, %s)",
+                (device.id, Jsonb({"kind": "org"}), now, now),
+            ),
+            (
                 "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id)"
                 " VALUES (%s, 1, 'working', NULL, %s, %s)",
                 (self.task, now, writer.id),

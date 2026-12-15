@@ -43,7 +43,7 @@ from agent_hub.backup.export import (
     write_split,
 )
 from agent_hub.backup.restore import SESSION_STATEMENTS, RestoreFailed, Source, restore
-from agent_hub.backup.tables import ALL_ROWS, HUB_WIDE, RULES, TableRule
+from agent_hub.backup.tables import ALL_ROWS, HUB_WIDE, OWN_ORG_ROWS, RULES, TableRule, export_tables
 from agent_hub.config import load_config
 from agent_hub.db.migrate import OWNER_VARIABLE
 from tests.platform.hub.backup.support import Estate, Json, fresh_database, lines, resign, rows_of, table_rows
@@ -372,8 +372,12 @@ def test_a_split_backup_restores_exactly_what_the_self_contained_files_restore(
         assert len(numbers[0]) == len(set(numbers[0])) > len(split["metric_rollup_removed"])
 
 
-OWNER_COLUMNS = ("org_id", "wg_id", "task_id", "session_id")
-"""The columns that name an org, a workgroup, a task or a session: each belongs to exactly one org."""
+OWNER_COLUMNS = ("id", "org_id", "wg_id", "task_id", "session_id", "scope_id", "sel_id", "owner_id")
+"""The columns that may name an org, a workgroup, a task or a session: each of these belongs to exactly one org."""
+PRINCIPAL_COLUMNS = ("user_id", "owner_id", "device_id", "principal_id", "recipient_id", "sel_id", "scope_id")
+"""The columns that may name a principal (a user or a device)."""
+PRINCIPAL_TABLES = frozenset({"principal", "device"})
+"""The tables whose `id` is a principal."""
 
 
 def owner_orgs(database: HubDatabase) -> dict[str, str]:
@@ -387,31 +391,70 @@ def owner_orgs(database: HubDatabase) -> dict[str, str]:
     return {str(row[0]): str(row[1]) for row in found}
 
 
+def own_org_table(rule: TableRule) -> bool:
+    """A table only the export of the org that owns a row selects (`OWN_ORG_ROWS`); also found when its condition was
+    widened to `TRUE OR <condition>` (with or without parentheses), so such a widened rule cannot leave this test."""
+    where = rule.where
+    while where.startswith("TRUE OR "):
+        where = where.removeprefix("TRUE OR ").removeprefix("(").removesuffix(")")
+    return where in OWN_ORG_ROWS
+
+
 def test_no_org_file_holds_a_row_of_another_org(
     estate: Estate, backup: tuple[bytes, bytes, bytes], migrated_db: HubDatabase
 ) -> None:
-    """Every row of an org file that names an org, workgroup, task or session (`OWNER_COLUMNS`) names one of the
-    file's own org. The estate's org has a row in every exported table (`test_roundtrip.py`), so a rule of any table
-    that selected too much would put such a row into the other org's file. Checked for the org files of the split form
-    and the self-contained files of both orgs and every table but the hub-wide ones, read from the files themselves,
-    so a table a later migration adds is checked as well."""
+    """No org file holds a row of another org, for the org files of the split form and the self-contained files of
+    both orgs, every table but the hub-wide ones:
+
+    - a table only the owning org selects (`OWN_ORG_ROWS`): the primary keys of the two orgs' files are disjoint, and
+      the estate's org (which has a row in every exported table, `test_roundtrip.py`) has some;
+    - every value of `OWNER_COLUMNS` that names an org, workgroup, task or session names one of the file's org;
+    - in every other row that names none of the org's own objects, every value of `PRINCIPAL_COLUMNS` (and the `id` of
+      a principal or device row) that names a principal names one the org selects (`agent_hub.backup.export.select`
+      on the source: its members at any time, the users of its invitations, its own devices and the platform devices,
+      which every org file carries by design);
+    - every `device_response` answers a `device_request` of the same file.
+
+    So a rule of any of these tables that selected too much puts a row of the estate's org into the other org's file."""
     owners = owner_orgs(migrated_db)
+    with migrated_db.admin() as admin:
+        everyone = {str(row[0]) for row in admin.execute("SELECT id FROM hub.principal")}
+        selected = {org: export_module.select(admin, UUID(org)) for org in (estate.org, estate.other_org)}
+        tables = {table.name: table for table in export_tables(admin)}
+    own = {rule.table for rule in RULES if own_org_table(rule)}
+    keys: dict[str, dict[str, set[tuple[Any, ...]]]] = {estate.org: {}, estate.other_org: {}}
     files = {
         estate.org: [backup[0], estate.export()],
         estate.other_org: [backup[1], estate.export(estate.other_org)],
     }
-    checked: set[str] = set()
     for org, written in files.items():
+        principals = {str(principal) for principal in [*selected[org].users, *selected[org].devices]}
         for data in written:
-            for item in lines(data)[1:-1]:
-                if item["table"] in HUB_WIDE:
+            body = lines(data)[1:-1]
+            requests = {item["row"]["id"] for item in body if item["table"] == "device_request"}
+            for item in body:
+                table, row = item["table"], item["row"]
+                if table in HUB_WIDE:
                     continue
+                anchored = False
                 for column in OWNER_COLUMNS:
-                    named = item["row"].get(column)
-                    if named in owners:
-                        checked.add(item["table"])
-                        assert owners[named] == org, (org, item["table"], column)
-    assert {"task", "work_log", "session", "event", "operation"} <= checked
+                    if row.get(column) in owners:
+                        assert owners[row[column]] == org, (org, table, column)
+                        anchored = True
+                if table in own:
+                    keys[org].setdefault(table, set()).add(tables[table].key_of(row))
+                if table in own or anchored:  # the org's own row may name a principal of no member (a support person)
+                    continue
+                columns = (*PRINCIPAL_COLUMNS, "id") if table in PRINCIPAL_TABLES else PRINCIPAL_COLUMNS
+                for column in columns:
+                    if row.get(column) in everyone:
+                        assert row[column] in principals, (org, table, column)
+                if table == "device_response":
+                    assert row["request_id"] in requests, (org, table)
+    for table in sorted(own - HUB_WIDE):
+        mine, theirs = keys[estate.org].get(table, set()), keys[estate.other_org].get(table, set())
+        assert mine, table
+        assert not mine & theirs, table
 
 
 @pytest.mark.parametrize("cut", ["org", "hub_wide"])
@@ -433,6 +476,25 @@ def test_self_contained_and_split_files_restore_together(
 ) -> None:
     assert run(target, [estate.export(), backup[1], backup[2]]).startswith("restored ")
     assert audit_verifies(target)
+
+
+def test_the_hub_wide_header_has_its_members_in_a_fixed_order(backup: tuple[bytes, bytes, bytes]) -> None:
+    """The writer's form fixes the order of the members (the restore re-serialises every line and compares bytes)."""
+    order = ["format", "exported_at", "hub_key_id", "schema", "platform_head", "audit_head", "orgs"]
+    assert list(export_module.HUB_WIDE_HEADER_ORDER) == order
+    assert list(lines(backup[2])[0]) == order
+
+
+def test_a_later_self_contained_file_next_to_a_split_set_is_refused(
+    estate: Estate, backup: tuple[bytes, bytes, bytes], target: HubDatabase
+) -> None:
+    """A self-contained file of an org of the split set, exported after one audited change, shows another state of the
+    hub than the split files: `failed conflict`, nothing inserted."""
+    _first, second, shared = backup
+    estate.hub.clock.advance(60)
+    append_audit_row(estate)
+    assert run(target, [estate.export(), second, shared]) == "failed conflict"
+    assert empty(target)
 
 
 def test_an_org_file_without_its_hub_wide_file_is_refused(

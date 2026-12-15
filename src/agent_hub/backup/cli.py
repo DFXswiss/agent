@@ -467,7 +467,10 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     export_parser.add_argument(
         "--clean-leftovers",
         action="store_true",
-        help="with --split: remove the partial directories an earlier, killed run left for the same --out-dir",
+        help=(
+            "with --split: remove the directories that killed runs left in the parent directory of --out-dir, of any"
+            " name (.<name>.<16 hex>.partial, and .creating older than an hour)"
+        ),
     )
     export_parser.add_argument("--out", help="the file to write (new; default: stdout)")
     export_parser.set_defaults(handler=export_command)

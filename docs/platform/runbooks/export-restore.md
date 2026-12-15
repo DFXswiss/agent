@@ -120,7 +120,6 @@ A backup of only some organizations is one made with `--org`, whose list holds e
 The restore refuses, before it inserts anything:
 
 - an org file of the split form that the hub-wide file does not list, or a set of files without an organization it lists (`failed file:org_missing`); a self-contained file of a listed organization counts as given;
-
 - an org file of the split form without exactly the hub-wide file it names, also one of another digest, row count, schema or heads (`failed file:hub_wide`);
 - a hub-wide file no org file names (`failed file:hub_wide`) and a second hub-wide file (`failed file:duplicate_hub_wide`);
 - a hub-wide row in an org file of the split form, or any other row in the hub-wide file (`failed file:part`).
@@ -158,6 +157,7 @@ migrated by the older release as well (section 3 of this runbook); events after 
 restore.
 Restore matches the members of a row by column name, so an export restores into a database whose columns have
 another order.
+A scheduled backup passes `--clean-leftovers`, since otherwise one killed call makes every later call end with `failed leftover`.
 
 **Where it runs.**
 Run `agent-hub export` and `agent-hub audit verify` in a **container of their own** (a one-off
