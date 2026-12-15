@@ -37,7 +37,7 @@
 -- - `metric_rollup` -> `metric_rollup_removed`: every rollup, as before, now with `received_through` (the archive gets
 --   the column, so it stays the twin of its live table).
 -- - `outbox_receipt`, `request_nonce`: nothing; the trigger and its function are dropped, the archive table stays and
---   this migration deletes none of its rows (`20261215011719_empty_six_archives` empties it once, #1256; later rows
+--   this migration deletes none of its rows (`20261215011719_empty_six_archives` emptied it once, #1256; later rows
 --   the classes `receipt-archive` and `nonce-archive` of #1127 remove).
 -- - `attachment_object`, `attachment_chunk`, `context_object`: unchanged.
 --
@@ -47,16 +47,18 @@
 -- migration would bring the six full-copy triggers back. With this check this migration is never applied before the
 -- restore, so the restore is never applied after it.
 --
--- Database states (the chain: the drop `20261214104832`, the restore `20261214151831`, this migration, then
--- `20261215011719_empty_six_archives` of #1256):
+-- Database states (the chain by ID: the drop `20261214104832`, the restore `20261214151831`, this migration, then
+-- `20261215011719_empty_six_archives` of #1256, merged and released before this migration):
 --
--- - production (drop recorded without running by `agent_hub.db.migrate.RECORDED_ONLY`, #1224; restore applied; the
---   archives full): the same release empties the six archives (`20261215011719_empty_six_archives`, the owner's
---   decision of 2026-12-15) and this migration narrows their copy triggers, so they do not refill at the old rate;
--- - DEV and STG (the drop ran before the restore existed): the restore created the archives empty, this migration
---   narrows them; where `20261215011719_empty_six_archives` was applied first, `agent-hub migrate` applies this older
---   ID after it, with the same result: the emptying touches only archive rows and no trigger function, this migration
---   deletes no row.
+-- - production (drop recorded without running by `agent_hub.db.migrate.RECORDED_ONLY`, #1224; restore applied;
+--   `20261215011719_empty_six_archives` emptied the six archives at 03:40 UTC on 2026-12-15, the owner's decision of
+--   2026-12-15, and the full-copy triggers refill them since): this migration arrives late, `agent-hub migrate`
+--   applies this older ID after the newer applied one (ADR-504 section 3); it narrows the copy triggers and deletes
+--   none of the rows taken since the emptying;
+-- - DEV and STG (the drop ran before the restore existed): the restore created the archives empty, and
+--   `20261215011719_empty_six_archives` is applied there too; this migration arrives late in the same way;
+-- - a fresh database: this migration before `20261215011719_empty_six_archives`, with the same result: the emptying
+--   touches only archive rows and no trigger function, this migration deletes no row.
 --
 -- Idempotent: each step looks at the catalog first; a second run changes no trigger and takes no lock on a live table.
 --

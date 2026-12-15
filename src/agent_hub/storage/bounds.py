@@ -88,8 +88,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "outbox_receipt": (
             "retention",
             "1 h below the device's position (outbox.prune_receipts); deleted without a copy since decision B of"
-            " 2026-12-14 (history.NOT_ARCHIVED), outbox_receipt_removed keeps the rows archived before until"
-            " 20261215011719_empty_six_archives empties it",
+            " 2026-12-14 (history.NOT_ARCHIVED), outbox_receipt_removed keeps the rows archived before"
+            " (20261215011719_empty_six_archives emptied it on 2026-12-15) until the class receipt-archive removes"
+            " them",
         ),
         "metric_sample": (
             "retention",
@@ -130,7 +131,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); deleted without"
             " a copy since decision B of 2026-12-14 (history.NOT_ARCHIVED), request_nonce_removed keeps the rows"
-            " archived before until 20261215011719_empty_six_archives empties it",
+            " archived before (20261215011719_empty_six_archives emptied it on 2026-12-15) until the class"
+            " nonce-archive removes them",
         ),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
         "request_picture": (

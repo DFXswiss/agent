@@ -38,11 +38,11 @@ The database therefore grows; section 6 says how to size the disk.
 - Data: Outbox receipts
   - Bound of the live table: an hour, below the device's position
   - Where: job `outbox.prune_receipts` (10 min)
-  - What is kept: nothing since decision B (no copy trigger); `outbox_receipt_removed` holds the receipts archived before, until `20261215011719_empty_six_archives` empties it (#1256, section 8) or the class `receipt-archive` removes them
+  - What is kept: nothing since decision B (no copy trigger); `outbox_receipt_removed` holds the receipts archived before (on production those since `20261215011719_empty_six_archives` emptied it on 2026-12-15, #1256, section 8) until the class `receipt-archive` removes them
 - Data: Request nonces
   - Bound of the live table: 600 s (the replay window)
   - Where: job `request_nonce.purge` and every insert
-  - What is kept: nothing since decision B (no copy trigger); `request_nonce_removed` holds the nonces archived before, until `20261215011719_empty_six_archives` empties it (#1256, section 8) or the class `nonce-archive` removes them
+  - What is kept: nothing since decision B (no copy trigger); `request_nonce_removed` holds the nonces archived before (on production those since `20261215011719_empty_six_archives` emptied it on 2026-12-15, #1256, section 8) until the class `nonce-archive` removes them
 - Data: Raw metric samples
   - Bound of the live table: 7 hours (rollups 90 days)
   - Where: the rollup pass (5 min)
@@ -310,8 +310,9 @@ all day (`usage_counter`, one item per 10 s), up to 2.9 MB per device (capacity,
 quota readings and from day 90 about 0.09 MB per subscription for the samples.
 Since decision B (`20261214164822_narrow_archives`) receipts and nonces add nothing: their copy triggers are gone, and
 `outbox_receipt_removed` and `request_nonce_removed` keep only the rows archived before (about 0.2 KB per signed
-request until then, exported with the owner of its key) until `20261215011719_empty_six_archives` empties them (#1256,
-the owner's decision of 2026-12-15, section 8) or the classes `receipt-archive` and `nonce-archive` remove them; the raw samples add only those no rollup took in, and the checkpoint archive only the chunks of the last
+request until then, exported with the owner of its key; on production only those taken since
+`20261215011719_empty_six_archives` emptied them at 03:40 UTC on 2026-12-15, #1256, section 8) until the classes
+`receipt-archive` and `nonce-archive` remove them; the raw samples add only those no rollup took in, and the checkpoint archive only the chunks of the last
 checkpoint of each session, of logs and uploads.
 The repository names no
 count of signed requests, sessions, devices or subscriptions: measure them (the signed requests of the last 600 s:
@@ -409,6 +410,7 @@ It locks only an archive with rows (ACCESS EXCLUSIVE) and reads one row of each 
 Check before the release (read-only, with the new image): `agent-hub migrate --plan --list` lists `20261215011719` as pending; note `SELECT pg_size_pretty(pg_total_relation_size('hub.context_chunk_removed'));`, the same for the other five archives, and `SELECT pg_database_size(current_database());`.
 
 Check after the release: `agent-hub migrate --plan` shows nothing pending; each of the six archives holds no row right after it (then only what its copy trigger takes) and a few kB; `pg_database_size(current_database())` is about 54.7 GB smaller; `agent-hub audit verify` is green.
-Without #1215 in the same release the emptied archives refill at about 8.8 GB a day (measured 2026-12-12 to 2026-12-14).
-With it (`20261214164822_narrow_archives`, also listed as pending before the release, applied before or after `20261215011719` with the same result) about 0.1 to 1.1 GB a day remain (estimate, [ADR-111](../adr/111-bounded-hub-storage.md) addendum B); the `growth` line of `storage-cleanup --measure` (section 6) gives the measured figure a few days after the release.
+Production applied `20261215011719_empty_six_archives` at 03:40 UTC on 2026-12-15, without `20261214164822_narrow_archives`: the emptied archives refill with the full-copy triggers (before about 8.8 GB a day, measured 2026-12-12 to 2026-12-14; measured on production in the night of 2026-12-15, 20 minutes after the emptying: 54 MB in `context_chunk_removed`, about 3.9 GB a day at night).
+The release that carries `20261214164822_narrow_archives` (its ID is older, so `agent-hub migrate --plan --list` lists it as pending and applies it late, ADR-504 section 3) narrows the copy triggers and deletes none of the rows taken since the emptying; then about 0.1 to 1.1 GB a day remain (estimate, [ADR-111](../adr/111-bounded-hub-storage.md) addendum B, **Expected**).
+The measurement that replaces the estimate, read-only, a few days after that release: the JSON line `{"measure": "growth", ...}` of `agent-hub storage-cleanup --measure` (section 6; per archive and UTC day `[day, rows, bytes]`), and `SELECT pg_size_pretty(pg_total_relation_size('hub.context_chunk_removed'));` taken twice some hours apart.
 `tests/platform/hub/storage/test_restored_archives.py` and `test_emptied_archives.py` run these paths.

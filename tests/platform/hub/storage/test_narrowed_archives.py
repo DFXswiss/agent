@@ -6,8 +6,10 @@
   production's shape (archives, full-copy triggers, rows): the triggers end narrowed, this migration deletes no row,
   and the six archives are empty by `EMPTIED_BY`; no live table is rewritten or scanned, and a second run changes
   nothing and locks no live table. Both orders - this migration in the same run before `EMPTIED_BY`, or late after it
-  - end in the same state. A drop recorded by hand ends the same way (without `EMPTIED_BY` it keeps every row); a
-  database that ran the drop before (DEV, STG) gets empty archives, narrowed the same way;
+  - end in the same state. Late after `EMPTIED_BY` (production since 2026-12-15) it deletes none of the rows the
+  full-copy triggers put into the emptied archives, and the append-only guard stays enabled always. A drop recorded
+  by hand ends the same way (without `EMPTIED_BY` it keeps every row); a database that ran the drop before (DEV,
+  STG) gets empty archives, narrowed the same way;
 - the order: the files rule refuses this migration without the restore's file, `agent-hub migrate` itself does not
   check a `requires` line (it applies an older restore after this migration), so the migration refuses to run before
   the restore;
@@ -248,7 +250,8 @@ def after_the_release(migrations: list[Any]) -> dict[str, int]:
 def test_a_production_release_narrows_the_archives_it_leaves(hub_db: HubDatabase, tmp_path: Path) -> None:
     """This migration arriving late: everything else first - the drop, which `agent-hub migrate` records only (#1224),
     the restore and `EMPTIED_BY`, which empties the six archives - then this older ID alone, which narrows the
-    triggers and deletes no row (DEV, where `EMPTIED_BY` may be applied before this migration arrives)."""
+    triggers and deletes no row (production, DEV and STG, where `EMPTIED_BY` is applied before this migration
+    arrives)."""
     production(hub_db, tmp_path)
     # every migration but this one first, to observe this migration alone on production's catalog
     restored = directory(tmp_path / "restored", leave_out={NARROWED_BY})
@@ -276,6 +279,48 @@ def test_a_production_release_narrows_the_archives_it_leaves(hub_db: HubDatabase
         assert catalog(owner) == NARROWED
         assert sources(owner) == after
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
+
+
+def test_a_late_narrowing_keeps_what_the_archives_took_since_the_emptying(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """Production since 2026-12-15 (and DEV, STG): the chain up to `EMPTIED_BY` is applied without this migration, and
+    the full-copy triggers have refilled the six archives with a few rows. This older ID arrives late: it narrows the
+    triggers, deletes none of those rows, leaves the append-only guard of every archive enabled always, and a second
+    run is `unchanged`."""
+    production(hub_db, tmp_path)
+    first = directory(tmp_path / "first", leave_out={NARROWED_BY})
+    assert EMPTIED_BY in {path.stem for path in first.glob("*.sql")}
+    assert run_migrate(hub_db.migrate_env(), directory=first)[1] == 0
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert counts(owner) == after_the_release(load_migrations(first))
+        assert set(catalog(owner)["triggers"]) == {f"{table}.{table}_removed" for table in BULK}
+    emptied.fill(hub_db, emptied.ARCHIVES)  # a row in each archive and a live nonce
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        writer.execute("DELETE FROM hub.request_nonce")  # the full-copy trigger copies it
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        refilled = counts(owner)
+        guard = emptied.tables(owner, hub_db)["triggers"]
+    assert refilled["request_nonce_removed"] >= 2, refilled  # the row of `fill` and the copy of the trigger
+    assert all(refilled[f"{table}_removed"] >= 1 for table in BULK), refilled
+    assert guard
+    assert {row[2] for row in guard} == {"A"}, guard  # enabled always
+    count = len(load_migrations())
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)  # this migration alone, late
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        version = migration(NARROWED_BY).version
+        applied = owner.execute("SELECT count(*) FROM hub.schema_version WHERE version = %s", (version,)).fetchone()
+        assert applied == (1,)
+        assert catalog(owner) == NARROWED
+        assert counts(owner) == refilled  # no stored row is deleted
+        assert emptied.tables(owner, hub_db)["triggers"] == guard
+        emptied.assert_guarded(owner)
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        writer.execute(
+            "INSERT INTO hub.request_nonce (key_id, nonce, seen_at) VALUES ('platform-root', 'after-narrowing', now())"
+        )
+        writer.execute("DELETE FROM hub.request_nonce")  # no copy any more
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert counts(owner) == refilled
+    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
 
 
 def test_one_run_of_the_whole_chain_narrows_the_archives_it_leaves(hub_db: HubDatabase, tmp_path: Path) -> None:
@@ -323,7 +368,8 @@ def state(connection: Connection) -> dict[str, Any]:
 
 def test_both_orders_with_the_emptying_end_in_the_same_state(hub_db: HubDatabase, tmp_path: Path) -> None:
     """This migration's ID is older than `EMPTIED_BY`'s: one run applies this migration first; a database that applied
-    `EMPTIED_BY` before this migration arrived (DEV) applies it after. Both end in the same state."""
+    `EMPTIED_BY` before this migration arrived (production, DEV and STG) applies it after. Both end in the same
+    state."""
     assert migration(NARROWED_BY).version < migration(EMPTIED_BY).version
     production(hub_db, tmp_path / "one_run")
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
