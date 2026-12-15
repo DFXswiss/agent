@@ -206,7 +206,7 @@ def test_a_refusal_that_holds_is_reported_again_after_the_hub_s_time(
 
     async def body() -> None:
         await delivery.run_once(ctx)  # handed and delivered; the hub refuses the report for now
-        assert delivery.memory(ctx).not_before == {KEY: 100.0 + refusal.retry_after}  # type: ignore[operator]
+        assert delivery.memory(ctx).not_before == {(KEY, SESSION): 100.0 + refusal.retry_after}  # type: ignore[operator]
         clock[0] += refusal.retry_after - 0.5  # type: ignore[operator]
         await delivery.run_once(ctx)  # before the hub's time: nothing is sent
         clock[0] += 1
@@ -289,9 +289,31 @@ def test_a_held_back_report_is_forgotten_with_its_notice(hub: Hub, handed: list[
 
     async def body() -> None:
         await delivery.run_once(ctx)
-        assert set(delivery.memory(ctx).not_before) == {KEY}
+        assert set(delivery.memory(ctx).not_before) == {(KEY, SESSION)}
         await delivery.run_once(ctx)
 
     asyncio.run(body())
     kept = delivery.memory(ctx)
     assert (kept.delivered, kept.not_before) == (set(), {})
+
+
+def test_a_notice_listed_for_another_session_is_handed_and_reported_anew(hub: Hub, handed: list[Any]) -> None:
+    """The hub lists a notice for session ...a1, then - after a `404` on that report - for session ...a2: the device
+    hands it to ...a2 and reports exactly one outcome for ...a2, which the hub takes (what it kept is per session)."""
+    ctx = context()
+    other = "0193000c-0000-7000-8000-0000000000a2"
+    hub.listed += [{"notices": [NOTICE]}, {"notices": [{**NOTICE, "session_id": other}]}, {"notices": []}]
+    hub.posted += [HubRefusal(404, "not_found"), {"state": "delivered"}]
+    RESULTS[:] = [True, True]
+
+    async def body() -> None:
+        await delivery.run_once(ctx)  # handed to ...a1; the hub answers 404: told for ...a1
+        await delivery.run_once(ctx)  # listed for ...a2: handed and reported anew
+        assert delivery.memory(ctx).reported == {(KEY, other): "delivered"}
+        await delivery.run_once(ctx)
+
+    asyncio.run(body())
+    assert [call[0] for call in handed] == [SESSION, other]
+    posts = [call[2] for call in hub.calls if call[0] == "POST"]
+    assert [post["session_id"] for post in posts] == [SESSION, other]
+    assert delivery.memory(ctx).reported == {}

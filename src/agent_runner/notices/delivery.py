@@ -36,19 +36,28 @@ class Notice:
     line: str
     covers: tuple[str, ...]
 
+    @property
+    def key(self) -> tuple[str, str]:
+        """The notice with the session it is listed for: what the daemon keeps of it is kept per session."""
+        return self.id, self.session_id
+
+
+Key = tuple[str, str]
+"""A notice and the session the hub listed it for (`Notice.key`)."""
+
 
 @dataclass
 class Memory:
     """What the fetches of this daemon keep between rounds, only for the notices the hub lists."""
 
-    reported: dict[str, str] = field(default_factory=dict)
-    """Notice -> the outcome the hub took: the same outcome is not reported twice."""
-    delivered: set[str] = field(default_factory=set)
-    """Notices handed to their session whose `delivered` the hub has not taken yet: reported again, not handed
-    again."""
-    not_before: dict[str, float] = field(default_factory=dict)
-    """Notice -> the time of the daemon's loop before which its outcome is not reported again: the hub's own
-    `Retry-After` of a refusal that holds (`429`, `5xx`)."""
+    reported: dict[Key, str] = field(default_factory=dict)
+    """Notice and session -> the outcome the hub took: the same outcome is not reported twice for the same session; a
+    notice the hub lists for another session is handed and reported anew."""
+    delivered: set[Key] = field(default_factory=set)
+    """Notices and sessions handed whose `delivered` the hub has not taken yet: reported again, not handed again."""
+    not_before: dict[Key, float] = field(default_factory=dict)
+    """Notice and session -> the time of the daemon's loop before which its outcome is not reported again: the hub's
+    own `Retry-After` of a refusal that holds (`429`, `5xx`)."""
     unavailable: bool = False
     """The hub answered without the route once (logged once per daemon)."""
 
@@ -141,7 +150,8 @@ async def report(context: Any, notice: Notice, outcome: str) -> None:
     `5xx`) not before the hub's time has passed."""
     sync = runtime(context)
     kept = memory(context)
-    if sync is None or kept.reported.get(notice.id) == outcome or _now() < kept.not_before.get(notice.id, 0.0):
+    key = notice.key
+    if sync is None or kept.reported.get(key) == outcome or _now() < kept.not_before.get(key, 0.0):
         return
     body = {"kind": notice.kind, "outcome": outcome, "session_id": notice.session_id, "covers": list(notice.covers)}
     try:
@@ -150,14 +160,14 @@ async def report(context: Any, notice: Notice, outcome: str) -> None:
         _line(context, f"report_refused id={notice.id} code={refused.code}")
         if refused.status != 404:
             if refused.retry_after is not None:
-                kept.not_before[notice.id] = _now() + refused.retry_after
+                kept.not_before[key] = _now() + refused.retry_after
             return
     except HubTransportError as failed:
         _line(context, f"report_failed id={notice.id} error={type(failed).__name__}")
         return
-    kept.reported[notice.id] = outcome
-    kept.delivered.discard(notice.id)
-    kept.not_before.pop(notice.id, None)
+    kept.reported[key] = outcome
+    kept.delivered.discard(key)
+    kept.not_before.pop(key, None)
 
 
 async def run_once(context: Any) -> int:
@@ -168,20 +178,20 @@ async def run_once(context: Any) -> int:
     if notices is None:
         return 0
     kept = memory(context)
-    listed = {notice.id for notice in notices}
-    for gone in [ident for ident in kept.reported if ident not in listed]:
+    listed = {notice.key for notice in notices}
+    for gone in [key for key in kept.reported if key not in listed]:
         del kept.reported[gone]
     kept.delivered &= listed
-    for gone in [ident for ident in kept.not_before if ident not in listed]:
+    for gone in [key for key in kept.not_before if key not in listed]:
         del kept.not_before[gone]
     for notice in notices:
         try:
-            if notice.id in kept.delivered:
+            if notice.key in kept.delivered:
                 outcome = DELIVERED
             else:
                 outcome = await hand(context, notice)
                 if outcome == DELIVERED:
-                    kept.delivered.add(notice.id)
+                    kept.delivered.add(notice.key)
             await report(context, notice, outcome)
         except Exception as exc:  # this notice only: the next fetch carries it again
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
