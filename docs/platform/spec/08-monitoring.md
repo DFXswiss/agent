@@ -216,7 +216,7 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_device_capacity_low`
-  - Type: gauge (1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it - really free or still to be promised, whichever is less; the CPU is no part of it any more, ADR-819 §8; ADR-364; which of them the hub names, CAPACITY-STATE)
+  - Type: gauge (1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it - really free (without a reading of the host's memory: still to be promised, whichever is less; ADR-364 addendum of 2026-12-15); the CPU is no part of it any more, ADR-819 §8; ADR-364; which of them the hub names, CAPACITY-STATE)
   - Labels: –
 - Metric: `agent_runner_store_connections` (the daemon's store connections: `in_use`, `idle`; HOT-40, 05-runner.md §1.3 `STORE_CONNECTIONS`) / `agent_runner_store_connections_max` / `agent_runner_store_connection_requests_waiting` (requests waiting for a connection; above 0 for long is the bottleneck, `runner doctor` check `store_connections`)
   - Type: gauge

@@ -1149,12 +1149,19 @@ The real host is the only limit; there is no count of VM slots (ADR-364, `agent_
 memory plus its host share of 208 MiB; the host's real use is read with `vm_stat` as macOS counts it (anonymous less
 purgeable + wired + compressor pages; the file cache is free memory the OS gives back, ADR-953):
 
-    real room    = physical RAM − real use − base need − VMs admitted but not yet measured   (hard floor)
+    real room    = physical RAM − real use − base need − clones in flight − VMs still settling   (hard floor)
     promise room = MEMORY_OVERCOMMIT (2) × budget_mib − memory promised to every VM not stopped
+    room         = real room, up to the count ceiling max_vms     (with a reading, ADR-364 addendum of 2026-12-15)
     room         = min(real room, promise room)          (without a reading the promise is the real use)
 
+A VM settles for `SETTLE_S` (600 s) from its start - a clone or restart, a warm pool VM added or handed to a session,
+a work, browser, test or CI VM started or resumed (`Admission.settling_mib`) - and a work VM pool entry while it boots:
+its guest has not touched its memory yet, so it counts with its whole memory and host share beside the reading.
+With a reading, no more VMs run than `max_vms` (MEMORY_OVERCOMMIT × RAM in VMs of 2 GiB with their host share, the
+count the daemon's open files are sized for, `files.need`).
 A new VM fits when its memory plus host share fits into the room; what idle work VMs yield (§3.7) counts for a
-workgroup VM, not for the warm pool's refill.
+workgroup VM, not for the warm pool's refill - with a reading by their configured size, at most the real use, and once
+they gave way the workgroup VM's start reads the room again and is refused with `memory` when it is still short.
 Stopped VMs hold nothing (RAM is returned on stop; Spike A
 high-water-mark finding).
 Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
@@ -1648,8 +1655,9 @@ use it up to 100 %.
   any more (Release 44, 2026-12-02: macOS counts briefly waiting threads of the virtualisation in it - load 38.1 on 36
   cores with 18 % idle - and it lags a minute, so the admission stayed shut for 13 minutes, then let four starts
   through in three seconds); the VM's RAM plus its host share fits into the room
-  of §3.4 - the memory the host really has free beyond its base need, and the bounded promise of the VMs of every kind
-  (ADR-364); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
+  of §3.4 - the memory the host really has free beyond its base need less the VMs still settling, up to the count
+  ceiling; without a reading also the bounded promise of the VMs of every kind (ADR-364 and its addendum of
+  2026-12-15); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
   licence, 16 §8.4) - the only fixed number; then the turn (above).
 - **Running work is never ended** to make room.
   What gives way: warm pool entries (they stay while the volume of the

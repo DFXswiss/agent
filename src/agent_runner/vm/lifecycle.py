@@ -1382,12 +1382,23 @@ class VmManager:
         """Give the room a workgroup VM needs back, outside the device's lock (`_slot`, its slot already reserved):
         `yielding` - the idle work VMs hold it and give way; `short` - a pool VM, else the idle work VMs, else (with
         `evict`) the least recently used idle VM of another workgroup is stopped. Raises `capacity_exhausted`
-        (`memory`) when nothing gave way."""
+        (`memory`) when nothing gave way, or when the room measured again afterwards is still short (`_room_given`)."""
         try:
             await self._make_room(short, wg_id, size[1], evict=evict)
+            await self._room_given(wg_id, size[1])
         except RunnerError as exc:
             await self._refused(exc, size)
             raise
+
+    async def _room_given(self, wg_id: str | None, memory_mib: int) -> None:
+        """After VMs gave way, the room is read again with this VM's own reservation set aside: a stopped VM frees what
+        it really used, not its configured size, so the room it was counted with may be short still (ADR-364 addendum
+        of 2026-12-15, review of DFXswiss/agent#1313). Short: refused with `memory`, the session keeps its place."""
+        need = vm_footprint_mib(memory_mib)
+        capacity = await self.env.capacity(max(self.pool.filling + self.reserved - 1, 0))
+        # without a measurement the promise of the VMs that gave way is gone with them: nothing to read again
+        if capacity.measured and not capacity.fits(need, now=True):
+            self._refuse(wg_id, "memory", **self._numbers(capacity, need))
 
     async def active(self) -> int:
         """Workgroup VMs that hold a slot (a pool entry is not active: it is speculative)."""

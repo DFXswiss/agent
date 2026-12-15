@@ -9,8 +9,9 @@ ADR-364: the real host is the only limit).
                    - host base need - VMs in flight - VMs still settling (`Usage.settling_mib`, `SETTLE_S`)
                                                         (the hard floor: what is really free beyond the reserve)
     promise room = MEMORY_OVERCOMMIT x budget_mib - promised_mib   (the bounded overcommit, only without a measurement)
-    room_mib     = real room                          the RAM a new VM of any size may take now (measured; 0 once
-                                                      `max_vms` VMs run, the count ceiling)
+    room_mib     = real room                          the RAM a new VM of any size may take now (measured; once
+                                                      `max_vms` VMs run, the count ceiling, only what idle VMs give
+                                                      back)
                  = min(real room, promise room)       (not measured)
 
 A new VM is admitted when its memory plus its host share fits into `room_mib` - there is no count of slots. While the
@@ -26,8 +27,9 @@ Stopped VMs hold nothing (the host gets their RAM
 back on stop). VMs of other runner areas (e.g. work VMs) are reported by their `<area>/capacity.py:USAGE` providers as
 a `Usage`; the part they report as yielding (the work VM pool and the idle work VMs, ADR-059 addendum 4) is given back
 at once through the areas' `RECLAIM` when a VM needs the room, so it counts as room for a workgroup VM (`room_mib`)
-but not for a speculative start (`room_now_mib`: the pool refill) - on a measured host for at most what the host really
-uses, since stopping a VM frees its real use and not its configured size.
+but not for a speculative start (`room_now_mib`: the pool refill). On a measured host that is an estimate - their
+configured size, at most what the host really uses -, because stopping a VM frees its real use: after idle VMs gave way,
+a workgroup VM's start reads the room again and is refused when it is still short (`VmManager._room_given`).
 
 The counters `vm_slots_total` and `vm_slots_free` of the heartbeat stay for the hub's placement (contract
 `common.json#/$defs/capacity`, no schema change): they now say how many VMs of the pool's size (`VM_POOL_CPUS`) the
@@ -154,6 +156,8 @@ class Capacity:
     measured_free_mib: int = 0
     """The real room alone (counting what idle VMs give back), whatever the promise, at most `budget_mib`:
     the RAM above the reserve the host really has free for a new VM (the heartbeat's `memory_measured_free_mib`)."""
+    measured: bool = False
+    """The host's memory was measured (a plausible `vm_stat` reading): the real room decides (module docstring)."""
     promise_max_mib: int = 0
     """`MEMORY_OVERCOMMIT` x `budget_mib`: the bound of the promise, which limits the room only while the host is not
     measured; reported as a figure (the heartbeat's `memory_promise_max_mib`)."""
@@ -243,6 +247,7 @@ def compute(
         promised_mib=promised,
         memory_free_mib=memory_free,
         measured_free_mib=measured_free,
+        measured=measured_used_mib is not None,
         promise_max_mib=budget * MEMORY_OVERCOMMIT,
     )
 

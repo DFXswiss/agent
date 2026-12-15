@@ -484,7 +484,7 @@ The bound of §3.3 counted the configured sizes of the VMs; guest memory is allo
    The bound of the configured sizes (§3.3) holds back nothing then; `promised_mib` and `promise_max_mib` stay in the heartbeat as figures, and the hub names the reason `promised` no more while the RAM is really free.
 2. A measured host keeps a count ceiling: never more VMs than `vm.capacity.max_vms`, the bound of §3.3 counted in VMs of 2 GiB with their host share, for which the daemon's open files are sized (`files.need`, HOT-61).
    The work VM slot accounts (`workvm.accounts.slot_count`) stay as they are; they allow twice as many work VMs of 4 cores as the RAM holds at their full size.
-3. What idle VMs give back (`RECLAIM`) counts on a measured host for at most what the host really uses: stopping a VM frees its real use, not its configured size.
+3. What idle VMs give back (`RECLAIM`) counts on a measured host by their configured size, at most what the host really uses; stopping a VM frees only its real use, so after they gave way a workgroup VM's start reads the room again and is refused with `memory` when it is still short (`VmManager._room_given`).
 4. Without a measurement the promise is the use, as before: the room never passes the bound of §3.3.
 5. The protection while VMs run stays §4: the pressure pass lets idle work VMs give way while the really free memory is under the reserve, and nothing running is ended.
    The worst case of §4 (VMs with running work that all grow at once) is capped by the count ceiling and the VMs' sizes, no longer by the bound of §3.3; macOS then compresses and swaps.

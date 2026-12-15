@@ -550,6 +550,26 @@ def test_work_vms_give_way_to_a_workgroup_vm(harness: Harness) -> None:
     assert ("vm.slot_from_work_vms", {"released_mib": 8192}) in harness.logs
 
 
+def test_a_measured_host_reads_the_room_again_after_work_vms_gave_way(harness: Harness) -> None:
+    """Review of DFXswiss/agent#1313: on a measured host an idle work VM counts as room by its configured size, but
+    stopping it frees only what it really used. The workgroup VM's start reads the room again afterwards and is refused
+    with `memory` when it is still short - here the reading does not fall, as if the work VM had used nothing."""
+    harness.add_golden()
+    harness.physical_mib = 32768 + 8400
+    harness.settings = settings(pool_size=0)
+    harness.other = Usage(vms=1, memory_mib=8192, yielding_vms=1, yielding_mib=8192)
+    harness.measured = 8400  # all of the room above the reserve is really used
+
+    async def body(manager: VmManager) -> Any:
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A)
+        return caught.value.code, caught.value.name
+
+    assert harness.run(body) == ("capacity_exhausted", "memory")
+    assert harness.reclaimed[0] == 8192  # the idle work VM gave way first
+    assert harness.live() == []
+
+
 def test_idle_work_vms_give_way_before_another_workgroup_is_stopped(harness: Harness) -> None:
     """Sessions rank before work VMs (05 section 3.8): the only slot is held by work VMs that give way; no LRU stop."""
     harness.add_golden()
