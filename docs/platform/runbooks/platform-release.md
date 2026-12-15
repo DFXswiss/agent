@@ -467,4 +467,5 @@ The daily backup and the organization exports
   - Action: the runner keeps the ready golden; the `output` lines, `image.log` (written only for a failed Lima step), [golden-image-release.md](golden-image-release.md)
 - Line: `reason=workvm_quota_missing` (exit 4)
   - Meaning: the volume of the slot homes is mounted at `/var/agent-workvm`, but the daemon's settings lack `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`, so `workvm install` did not run; the work image was built
-  - Action: set the quota as [work-vms.md §3](work-vms.md#3-installation-root-runner-device) step 4 says (the quota of the existing volume), then release again
+  - Action: set the quota as [work-vms.md §3](work-vms.md#3-installation-root-runner-device) step 4 says (the quota of the existing volume), then release again.
+    In `all` the red skips `cleanup`, so the old release directories stay until the quota is set and a release runs again

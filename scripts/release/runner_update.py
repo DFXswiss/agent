@@ -54,10 +54,10 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   ended; a switch left unfinished is refused) or when the release keeps the runner (`not_switched`). The daemon serves
   with the ready golden meanwhile; a failed build keeps it and records nothing, so the next release builds it again
   (exit 4), and prints the last lines of the build's own output, one `release.images.<name>.output <line>` each
-  (`output_tail`). Then the host parts (`host`; in `all` only on a device the plan changes, and the release command calls
-  `images` only on those): `workvm install` as root with the
-  daemon's settings when the device has work VMs (`WORKVM_QUOTA` set, or the volume of the slot homes mounted at
-  `WORKVM_HOME`) and the installation's own code (`workvm_host`) changed since the release it last ran with - red
+  (`output_tail`). Then the host parts (`host`; in `all` only on a device the plan changes, and the release command
+  calls `images` only on those): `workvm install` as root with the daemon's settings when the device has work VMs
+  (`WORKVM_QUOTA` set, or the volume of the slot homes mounted at `WORKVM_HOME`) and the installation's own code
+  (`workvm_host`) changed since the release it last ran with - red
   `workvm_quota_missing` (exit 4, after the other host parts) when the settings lack the quota -, and Claude Code
   on the host (`npm install -g` as the administrator `sudo` names) when its version is not the release's pin or, on a
   device of the legacy path (its login browser exists), when it is missing; a stripped host without it gets none (rule
@@ -1193,13 +1193,14 @@ def images(device: Device, sha: str) -> None:
 def images_and_host(device: Device, sha: str, *, planned: bool) -> None:
     """`images`, then `host` - also after a failed image build (exit 4): the host parts do not depend on the images,
     so a failed golden never leaves the work VM installation or Claude Code behind the switched runner. The build's
-    failure is reported after them."""
+    failure is reported after them (also when a host part is red as well: the build's failure is the line)."""
     try:
         images(device, sha)
     except Red as failed:
         if failed.code != EXIT_IMAGES:
             raise
-        host(device, sha, planned=planned)
+        with contextlib.suppress(Red):
+            host(device, sha, planned=planned)
         raise
     host(device, sha, planned=planned)
 
@@ -1208,8 +1209,9 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     """The host parts that follow the runner and the golden (no step by hand, KONZEPT E-50), each only when it differs:
     the work VM installation (`workvm install`, work-vms.md §3) on a device with work VMs (`Device.workvms`) when its
     own code changed since the release it last ran with (`Plan.workvm_host`, `WORKVM_INSTALLED`), with the command of
-    `current` and the quota of `WORKVM_QUOTA` - without it red `workvm_quota_missing` after the other parts -, and Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the
-    release or, on a device of the legacy path (`Device.login_path`), when it is missing; a stripped host without it
+    `current` and the quota of `WORKVM_QUOTA` - without it red `workvm_quota_missing` after the other parts -, and
+    Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the release or,
+    on a device of the legacy path (`Device.login_path`), when it is missing; a stripped host without it
     gets none (`claude_code`); and the second agent program's login program by the same rule when it is not the
     release's pin of the device's build (`program_login`). A failure is exit 4: the runner runs."""
     started = device.system.clock()

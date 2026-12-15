@@ -145,9 +145,9 @@ class FakeDevice:
         """The clock time of every `launchctl bootout`."""
         self.image_rc = {"image": 0, "workvm": 0}
         self.image_output: dict[str, tuple[str, str]] = {}
+        """An image command (`image`, `workvm`) -> the stdout and stderr it prints."""
         self.mounts: set[Path] = set()
         """The paths where a file system is mounted (`System.mounted`)."""
-        """An image command (`image`, `workvm`) -> the stdout and stderr it prints."""
         self.diff_rc = 1
         self.fail: dict[str, int] = {}
         """A command word (`fetch`, `cp`, `mv`, `bootstrap`, …) -> the return code it gives once."""
@@ -903,6 +903,20 @@ def test_a_device_installed_without_the_quota_setting_still_has_work_vms(device:
     assert main(device, "all", "--commit", OTHER) == 0
     assert device.installs == [["workvm", "install", "--runner-account", "runner", "--quota-gib", "400"]]
     assert "release.host workvm=installed claude=current program=current" in stripped(device)
+
+
+def test_a_failed_image_build_stays_the_red_line_when_the_quota_is_missing_too(device: FakeDevice) -> None:
+    """The host parts still run after the failed build and name the missing quota, but the build's failure is the red
+    line (`images_and_host`)."""
+    with_workvms(device, "")
+    device.mounts.add(ru.WORKVM_HOME)
+    (device.base / ru.WORKVM_INSTALLED).unlink()
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.image_rc["image"] = 1
+    assert main(device, "images", "--commit", NEW) == 4
+    assert "release.host workvm=quota_missing claude=current program=current" in stripped(device)
+    assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
 
 
 def test_mounted_reads_the_device_of_a_path_and_its_parent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
