@@ -1,6 +1,7 @@
-"""U-HUB-audit (verification and checkpoints): `GET /v1/orgs/{org}/audit/verify` with `verify_chain` and the newest
-checkpoint, tampering in the database and in a copy, and the hourly checkpoint job (03-api.md section 4.11,
-02-data-model.md section 2.9; R-6.7)."""
+"""U-HUB-audit (verification and checkpoints): `GET /v1/orgs/{org}/audit/verify` with the chain from `seq` 1 to the
+head (`verify_anchored`: every hash and link, or from the signed anchor on and the sealed rows before it, ADR-063 §6)
+and the newest checkpoint, in one snapshot; tampering in the database and in a copy, and the hourly checkpoint job
+(03-api.md section 4.11, 02-data-model.md section 2.9; R-6.7)."""
 
 from __future__ import annotations
 

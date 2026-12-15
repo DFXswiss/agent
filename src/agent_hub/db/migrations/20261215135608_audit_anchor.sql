@@ -11,14 +11,19 @@
 --
 -- - `hub.audit_anchor` [AO]: the signed anchor, at most one row (`audit_anchor_one`). The writer may read it (the
 --   verification of the hub and of `agent-hub audit verify`), only the owner writes it, nobody changes or removes it.
--- - `hub.prune_audit_reads(seqs)`: the only way a row leaves `hub.audit`. It runs with the owner's rights, refuses to
---   run once the anchor exists, and `hub.refuse_change()` lets exactly these deletes through while the
---   transaction-local setting `hub.prune` is `audit.legacy_reads`, which only this function sets (and resets): a row
---   of `read.session.get_operation` or `read.session.get_subagent_result` written before 2026-12-14T07:04:42Z (release
---   #1047, the first `main` with #1019) and a row of `read.device.pull` written before 2026-12-14T23:32:57Z (release
---   #1152, the first `main` with #1128) - the times of `agent_hub.audit.anchor.REMOVABLE`. The database itself checks
---   action and time, whoever calls the function; any other row named aborts the whole statement. Every other change of
---   an append-only row is refused as before, also for `hub.event`.
+-- - `hub.prune_audit_reads(seqs)`: the function the removal uses. It runs with the owner's rights, refuses to run
+--   once the anchor exists, and sets the transaction-local setting `hub.prune` to `audit.legacy_reads` for its own
+--   DELETE only (and resets it).
+-- - `hub.refuse_change()` lets a DELETE of a row of `hub.audit` through only when all three hold: the setting
+--   `hub.prune` is `audit.legacy_reads`; the row is one of `read.session.get_operation` or
+--   `read.session.get_subagent_result` written before 2026-12-14T07:04:42Z (release #1047, the first `main` with #1019)
+--   or of `read.device.pull` written before 2026-12-14T23:32:57Z (release #1152, the first `main` with #1128) - the
+--   times of `agent_hub.audit.anchor.REMOVABLE`; and `hub.audit_anchor` holds no row. Any other row named aborts the
+--   whole statement. The setting can be set by any session, so these conditions, not the function, are what the
+--   database enforces: whoever deletes (the writer has no DELETE right on `hub.audit`; the owner and a superuser do),
+--   no row of another action or a later time goes, and no row at all once the anchor exists. Every other change of
+--   an append-only row is refused as before, also for `hub.event`. The owner role owns the tables and could still
+--   switch a trigger off, as before this migration.
 --
 -- Locks: none on a live table; `CREATE OR REPLACE FUNCTION` replaces the trigger function in the catalog.
 
@@ -30,9 +35,10 @@ BEGIN
     END IF;
   END IF;
   IF TG_OP = 'DELETE' AND TG_TABLE_NAME = 'audit' AND current_setting('hub.prune', true) = 'audit.legacy_reads' THEN
-    IF (OLD.action = 'read.device.pull' AND OLD.at < timestamptz '2026-12-14 23:32:57+00')
-      OR (OLD.action IN ('read.session.get_operation', 'read.session.get_subagent_result')
-        AND OLD.at < timestamptz '2026-12-14 07:04:42+00') THEN
+    IF ((OLD.action = 'read.device.pull' AND OLD.at < timestamptz '2026-12-14 23:32:57+00')
+        OR (OLD.action IN ('read.session.get_operation', 'read.session.get_subagent_result')
+          AND OLD.at < timestamptz '2026-12-14 07:04:42+00'))
+      AND NOT EXISTS (SELECT 1 FROM hub.audit_anchor) THEN
       RETURN OLD;
     END IF;
   END IF;

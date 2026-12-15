@@ -20,18 +20,19 @@ user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, pass
 written by a request of one of the user's agents (`agent_id`), in an org or not; the time window applies as for the
 org audit.
 
-**Verify.** `GET /v1/orgs/{org}/audit/verify` (admin) recomputes the whole chain (`verify_chain`: every hash and link
-from `seq` 1 to the head) and checks the newest checkpoint of the hub key (`audit_checkpoint`, written hourly by
-`agent_hub.audit.jobs`): its signature verifies under the hub key and its hash equals the stored hash at its `seq`.
-`ok` is true when both hold (or no checkpoint exists yet). `head` is the stored head read before the
-verification, which covers exactly the rows up to it (rows appended meanwhile are not part of the answer); the chain
-is global, so the head is the same for every org. An empty audit (only possible before the first org exists) has the
-head `{seq: 0, hash: "0" * 64}`.
-Since the owner's decision of 2026-12-15 (ADR-063 addendum) the audit may have a signed anchor
-(`agent_hub.audit.anchor`): then the chain is verified from the anchor on without a gap and before it as the anchor
-sealed it (`verify_anchored`), the anchor's signature must verify under the hub key, and a checkpoint whose row the
-anchor removed verifies by its signature alone. `proof` says which: `full` (every row from `seq` 1) or `from_anchor`
-(provable only up to the anchor before it); `anchor` is the anchor, null without one.
+**Verify.** `GET /v1/orgs/{org}/audit/verify` (admin) recomputes the whole chain from `seq` 1 to the head
+(`agent_hub.audit.anchor.verify_anchored`) and checks the newest checkpoint of the hub key (`audit_checkpoint`,
+written hourly by `agent_hub.audit.jobs`): its signature verifies under the hub key and its hash equals the stored
+hash at its `seq`. Without an anchor every hash and link from `seq` 1 is checked; since the owner's decision of
+2026-12-15 (ADR-063 §6) the audit may have a signed anchor (`agent_hub.audit.anchor`): then the chain is verified from
+the anchor on without a gap and before it as the anchor sealed it, the anchor's signature must verify under the hub
+key, and a checkpoint whose row the anchor's removal took verifies by its signature alone. `ok` is true when all of
+it holds (or no checkpoint exists yet). `proof` says which proof it is: `full` (every row from `seq` 1) or
+`from_anchor` (provable only up to the anchor before it); `anchor` is the anchor, null without one. Head, anchor, chain
+and checkpoint are read in one `REPEATABLE READ, READ ONLY` snapshot, so a removal that commits meanwhile is seen
+completely or not at all. `head` is the stored head of that snapshot, which covers exactly the rows up to it (rows
+appended meanwhile are not part of the answer); the chain is global, so the head is the same for every org. An empty
+audit (only possible before the first org exists) has the head `{seq: 0, hash: "0" * 64}`.
 """
 
 from __future__ import annotations
@@ -269,17 +270,23 @@ def checkpoint_json(checkpoint: AuditCheckpoint) -> dict[str, Any]:
 
 
 def verify(connection: Connection, hub_key_id: str, hub_public_key: bytes) -> dict[str, Any]:
-    """The verification of the chain and the newest checkpoint (module docstring)."""
-    head = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
-    head_seq = 0 if head is None else int(head[0])
-    anchor = read_anchor(connection)
-    check = verify_anchored(read_audit(connection, 1, head_seq), anchor)
-    checkpoint = newest_checkpoint(connection, hub_key_id)
+    """The verification of the chain and the newest checkpoint (module docstring), in one snapshot: head, anchor,
+    chain and checkpoint are read in one `REPEATABLE READ, READ ONLY` transaction, so a removal of
+    `agent-hub audit prune-reads --apply` that commits meanwhile is seen completely or not at all (never the gaps
+    without their anchor). `connection` must not be inside a transaction."""
+    with connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        head = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
+        head_seq = 0 if head is None else int(head[0])
+        anchor = read_anchor(connection)
+        check = verify_anchored(read_audit(connection, 1, head_seq), anchor)
+        checkpoint = newest_checkpoint(connection, hub_key_id)
+        checkpoint_ok = checkpoint is None or checkpoint_valid(connection, checkpoint, hub_public_key, anchor)
     ok = (
         check.ok
         and check.head_seq == head_seq
         and (anchor is None or anchor_valid(anchor, hub_key_id, hub_public_key))
-        and (checkpoint is None or checkpoint_valid(connection, checkpoint, hub_public_key, anchor))
+        and checkpoint_ok
     )
     return {
         "ok": ok,

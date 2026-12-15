@@ -420,7 +420,9 @@ The measurement that replaces the estimate, read-only, a few days after that rel
 
 ## 9. The legacy read rows of the audit and the signed anchor
 
-The owner decided on 2026-12-15 that the audit rows `read.device.pull`, `read.session.get_operation` and `read.session.get_subagent_result` from before the fixes #1128 and #1019 are removed, and that the hub then sets a signed anchor from which `agent-hub audit verify` proves the chain without a gap again; before the anchor the chain is provable only up to the anchor ([ADR-063](../adr/063-audit-completeness-and-volume.md) §6, „Löschen mit neuem Ankerpunkt“).
+The owner decided on 2026-12-15 that the audit rows `read.device.pull`, `read.session.get_operation` and `read.session.get_subagent_result` from before the fixes #1128 and #1019 are removed ([ADR-063](../adr/063-audit-completeness-and-volume.md) §6, „Löschen mit neuem Ankerpunkt“).
+The hub then sets a signed anchor from which `agent-hub audit verify` proves the chain without a gap again.
+Before the anchor the chain is provable only up to the anchor.
 Expected gain about 3 GB of `hub.audit`.
 The rows are fixed by action and time in the code and in the database (`read.session.*` before 2026-12-14T07:04:42Z, `read.device.pull` before 2026-12-14T23:32:57Z, the releases that brought the fixes to `main`): the operator gives no date.
 It runs once per hub, by hand, with a release that carries migration `20261215135608_audit_anchor`.
@@ -441,7 +443,9 @@ It runs once per hub, by hand, with a release that carries migration `2026121513
    ```
 
    One transaction: it reads and verifies the whole chain, removes the rows (batches of `--batch`, default 5000, through `hub.prune_audit_reads`) and writes the signed anchor; it runs about as long as `audit verify`.
-   It locks only the removed rows: the hub keeps appending, its reads and `audit verify` see the chain before or after, never in between.
+   It locks only the removed rows, and the hub keeps appending meanwhile.
+   The removal and the anchor commit together, so a single read of the hub sees the chain before or after them.
+   `audit verify` (command, API and restore check) reads the anchor and the whole chain in one snapshot (`REPEATABLE READ`, read only), so it too checks either the chain before the removal or the chain after it with its anchor, never a mix.
    A run that stops (killed, connection lost) changes nothing; run it again.
    Exit 1: the chain does not verify - nothing was removed; treat it as the incident of runbook [hub-operation](hub-operation.md) §5.
    A second run prints the existing anchor with `"created": false` and changes nothing.

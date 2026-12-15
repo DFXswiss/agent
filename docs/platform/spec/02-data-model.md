@@ -1324,7 +1324,9 @@ may only read and insert; 08-monitoring.md section 4.1).
 - Table: `audit_anchor` [AO] (ADR-063 §6, owner decision of 2026-12-15; migration `20261215135608_audit_anchor`)
   - Columns: `seq` bigint PK (the head when the legacy read rows went; that row stays), `hash`, `kept`, `kept_digest`, `removed`, `removed_first`, `removed_last`, `session_reads_before`, `device_reads_before`, `hub_key_id`, `published_at`, `signature`; at most one row (`audit_anchor_one`); the writer may only read it, the owner writes it (`agent-hub audit prune-reads --apply`)
   - Notes: text `agent-audit-anchor-v1\n<key>\n<seq>\n<hash>\n<kept>\n<kept_digest>\n<removed>\n<removed_first>\n<removed_last>\n<session_reads_before>\n<device_reads_before>\n<published_at>` signed with the hub key; `kept_digest = sha256_hex("agent-audit-kept-v1\n" ‖ "<seq> <hash>\n" of every kept row up to `seq`)`.
-    `hub.prune_audit_reads(seqs)` is the only way a row leaves `audit`: rows of `read.session.get_operation` and `read.session.get_subagent_result` before 2026-12-14T07:04:42Z and of `read.device.pull` before 2026-12-14T23:32:57Z, only while no anchor exists.
+    `hub.refuse_change()` lets a DELETE of an `audit` row through only while the transaction-local setting `hub.prune` is `audit.legacy_reads`,
+    only for a row of `read.session.get_operation` or `read.session.get_subagent_result` before 2026-12-14T07:04:42Z or of `read.device.pull` before 2026-12-14T23:32:57Z, and only while `audit_anchor` holds no row; every other change of `audit` or `audit_anchor` is refused.
+    `hub.prune_audit_reads(seqs)` (owner rights, granted to nobody) sets the setting for its own DELETE and refuses to run once the anchor exists; the writer has no DELETE right on `audit`.
     From the anchor on the chain is gapless as above; before it the kept rows are those the anchor sealed (`agent_hub.audit.anchor`).
 
 `action` values (closed list, `contracts/enums/audit-actions.json`; the subset runners may send via the outbox is `contracts/enums/outbox-audit-actions.json`, `03-api.md` §6.1): authentication (`auth.register`, `auth.login`,

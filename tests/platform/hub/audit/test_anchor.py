@@ -14,7 +14,7 @@ import psycopg
 import pytest
 
 from agent_core.signing import HubSigner
-from agent_hub.audit import anchor, prune
+from agent_hub.audit import anchor, prune, query
 from agent_hub.audit.anchor import (
     DEVICE_READS_BEFORE,
     REMOVABLE,
@@ -316,6 +316,63 @@ def test_after_the_anchor_no_row_leaves_the_audit(migrated_db: HubDatabase, writ
         with pytest.raises(psycopg.errors.UniqueViolation):
             owner.execute("INSERT INTO hub.audit_anchor SELECT * FROM hub.audit_anchor")
     assert _seqs(writer) == [*KEPT, 9]
+
+
+def test_a_direct_delete_with_the_setting_passes_only_before_the_anchor(
+    migrated_db: HubDatabase, writer: psycopg.Connection[Any]
+) -> None:
+    """The trigger, not the function, decides: a session that sets `hub.prune` itself may delete a named row before
+    the anchor exists (the removal's own path) and no row at all once it exists."""
+    _fill(writer)
+    with _owner(migrated_db) as owner:
+        with owner.transaction(force_rollback=True):
+            owner.execute("SELECT set_config('hub.prune', 'audit.legacy_reads', true)")
+            assert owner.execute("DELETE FROM hub.audit WHERE seq = 2").rowcount == 1
+            with pytest.raises(psycopg.errors.RaiseException, match="never changed or removed"):
+                owner.execute("DELETE FROM hub.audit WHERE seq = 1")  # another action, also with the setting
+        assert _seqs(writer) == list(range(1, 9))
+        assert _apply(migrated_db).anchor is not None
+        append_audit(writer, row("read.device.pull", OLD))  # seq 9: action and time of the decision
+        # after the anchor: no row goes, also one of the decision's action and time, also with the setting
+        with owner.transaction(force_rollback=True):
+            owner.execute("SELECT set_config('hub.prune', 'audit.legacy_reads', true)")
+            with pytest.raises(psycopg.errors.RaiseException, match="never changed or removed"):
+                owner.execute("DELETE FROM hub.audit WHERE seq = 9")
+    assert _seqs(writer) == [*KEPT, 9]
+    assert _check(migrated_db, writer)["ok"] is True
+
+
+def test_verify_sees_a_removal_that_commits_meanwhile_completely_or_not_at_all(
+    migrated_db: HubDatabase, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The removal commits between the verification's read of the anchor (none yet) and its read of the chain: in one
+    `REPEATABLE READ` snapshot the verification still checks the chain before the removal, not its gaps without an
+    anchor (which would be a false break)."""
+    _fill(writer)
+    real = query.read_anchor
+    applied: list[prune.Applied] = []
+
+    def read_then_remove(connection: psycopg.Connection[Any]) -> AuditAnchor | None:
+        found = real(connection)
+        applied.append(_apply(migrated_db))  # another session commits the removal and the anchor now
+        return found
+
+    monkeypatch.setattr(query, "read_anchor", read_then_remove)
+    during = _check(migrated_db, writer)
+    assert applied[0].created is True
+    assert (during["ok"], during["proof"], during["head"]["seq"]) == (True, "full", 8)
+    monkeypatch.setattr(query, "read_anchor", real)
+    after = _check(migrated_db, writer)
+    assert (after["ok"], after["proof"]) == (True, "from_anchor")
+
+
+def test_verify_needs_a_connection_outside_a_transaction(
+    migrated_db: HubDatabase, writer: psycopg.Connection[Any]
+) -> None:
+    with writer.transaction(force_rollback=True):
+        writer.execute("SELECT 1")
+        with pytest.raises(psycopg.errors.ActiveSqlTransaction):
+            _check(migrated_db, writer)
 
 
 def test_a_checkpoint_of_a_removed_row_verifies_by_its_signature(

@@ -17,9 +17,12 @@
   gets no anchor.
 
 The transaction locks only the removed rows; the hub keeps appending above the head meanwhile (its rows link to the
-head, which stays), its readers read as before, and `agent-hub audit verify` sees the chain before or after the
-removal, never in between. The space goes back to the file system only with `agent-hub storage-reclaim --table audit`
-(runbook hub-storage section 9).
+head, which stays). The removal and the anchor commit together, so every single statement of a reader sees the chain
+before or after them; the verification (`agent_hub.audit.query.verify`, behind `agent-hub audit verify` and
+`GET /v1/orgs/{org}/audit/verify`) reads head, anchor and chain in one `REPEATABLE READ` snapshot, so it checks either
+the chain before the removal or the chain after it with its anchor, never the gaps without the anchor. The export
+reads in one such snapshot as well, and the restore checks the rows of its files. The space goes back to the file
+system only with `agent-hub storage-reclaim --table audit` (runbook hub-storage section 9).
 """
 
 from __future__ import annotations

@@ -184,10 +184,20 @@ Recorded as a residual risk.
   (`hub.refuse_change()`, migration `20261215135608_audit_anchor`): the operator chooses no date.
 - **How**: `agent-hub audit prune-reads` (`agent_hub.audit.prune`), a dry run by default; `--apply` as the owner role,
   in one transaction: it verifies the whole chain while it reads it (a chain that does not verify is refused, nothing is
-  removed), removes the rows through `hub.prune_audit_reads` - the only way a row leaves `hub.audit`; it runs with the
-  owner's rights and the database itself refuses any other row and any removal once the anchor exists - and writes the
-  anchor.
+  removed), removes the rows through `hub.prune_audit_reads` and writes the anchor.
   The removal and the anchor commit together or not at all; the hub keeps running and appending meanwhile.
+- **What the database enforces** (`hub.refuse_change()`, migration `20261215135608_audit_anchor`): a DELETE of a row of
+  `hub.audit` passes only while the transaction-local setting `hub.prune` is `audit.legacy_reads`, only for a row of the
+  three actions written before its cut-off, and only while `hub.audit_anchor` holds no row; every other change of a row
+  of `hub.audit` or `hub.audit_anchor` is refused, by every role, also with the setting set.
+  `hub.prune_audit_reads` sets that setting for its own DELETE only and refuses to run once the anchor exists.
+  The writer has no DELETE right on `hub.audit` and may only read `hub.audit_anchor`; the setting itself can be set by
+  any session, so the remaining trust is in the owner role, which owns the tables and could switch their triggers off
+  as before this addendum.
+- **Reading during the run**: every single statement of a reader sees the chain before or after the removal.
+  The verification reads head, anchor, chain and checkpoint in one `REPEATABLE READ, READ ONLY` snapshot
+  (`agent_hub.audit.query.verify`), so it checks either the chain before the removal or the chain after it with its
+  anchor, never the gaps without the anchor; the export reads in one such snapshot as well.
 - **The anchor** (`hub.audit_anchor`, at most one row): the head of the chain when the rows went (its `seq` and hash;
   that row stays), the number of kept rows up to it and the SHA-256 digest of their `seq` and hash in order, the number
   and the first and last `seq` of the removed rows and the two cut-offs, signed with the hub key (text
