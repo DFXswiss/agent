@@ -8,6 +8,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import dataclasses
+import re
 import threading
 import types
 from collections.abc import Awaitable, Callable
@@ -172,6 +173,11 @@ CALL_SITES = (
     "vm/lifecycle.py",
 )
 """The modules that call `limactl` from the daemon's event loop."""
+LIMACTL_TO_THREAD = re.compile(r"to_thread\(\s*(?:[A-Za-z_][\w.]*\.)?lima\.")
+"""A call site that hands a method of a `Lima` (`lima.get`, `self.lima.start`, `env.lima.stop`: a `limactl` call) to
+`asyncio.to_thread`. A callable that only takes the name of a Lima instance is none: `allocated_gib(home, lima_name)`
+walks one instance directory, which #1306 keeps out of the pool of `limactl` calls on purpose (a clone there may hold
+it for minutes, and the disk room is read under the slot lock)."""
 
 
 def test_no_limactl_call_goes_to_the_default_pool() -> None:
@@ -182,9 +188,28 @@ def test_no_limactl_call_goes_to_the_default_pool() -> None:
         f"{name}:{number}"
         for name in CALL_SITES
         for number, line in enumerate((root / name).read_text(encoding="utf-8").splitlines(), 1)
-        if "to_thread(" in line and "lima" in line
+        if LIMACTL_TO_THREAD.search(line)
     ]
     assert found == []
+
+
+@pytest.mark.parametrize(
+    ("line", "limactl"),
+    [
+        ("await asyncio.to_thread(lima.get, name)", True),
+        ("await asyncio.to_thread(self.lima.start, row.lima_name)", True),
+        ("found = await asyncio.to_thread(env.lima.stop, row.lima_name)", True),
+        ("await asyncio.to_thread( self.env.lima.delete, name)", True),
+        ("return await asyncio.to_thread(allocated_gib, home(), lima_name)", False),
+        ("return await asyncio.to_thread(self.env.allocated_gib, lima_name)", False),
+        ("await blocking(lima.get, name)", False),
+    ],
+)
+def test_the_check_names_every_limactl_call_and_only_those(line: str, limactl: bool) -> None:
+    """The check of `test_no_limactl_call_goes_to_the_default_pool` finds a Lima method handed to `to_thread` in every
+    form the call sites use, and nothing that only names an instance (#1306 measured the disk of a stopped VM that
+    way, by design out of the pool of `limactl` calls)."""
+    assert bool(LIMACTL_TO_THREAD.search(line)) is limactl
 
 
 def test_drain_also_waits_for_a_call_submitted_one_step_later() -> None:
