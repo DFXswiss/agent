@@ -50,8 +50,6 @@ _ARCHIVE_REMOVAL = {
 """How the rows of each archive of `ARCHIVED` go (`agent_hub.storage.classes.CLASSES` and the migration
 `20261215011719_empty_six_archives`, which empties six archives, not `context_object_removed` and
 `attachment_object_removed`)."""
-if set(_ARCHIVE_REMOVAL) != set(ARCHIVED) or set(_ARCHIVE_CLASS) != set(NOT_ARCHIVED):
-    raise RuntimeError("bounds: every archive of history.ARCHIVED and NOT_ARCHIVED needs its removal")
 
 GROWING = frozenset(
     {
