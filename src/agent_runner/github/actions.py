@@ -60,7 +60,7 @@ from urllib.parse import quote
 
 from agent_runner import bulkio
 from agent_runner.github import access, joblogs, ops, reach
-from agent_runner.github.client import GitHubClient, GitHubError, log_allowed
+from agent_runner.github.client import GitHubClient, GitHubError, log_allowed, refused_here
 from agent_runner.github.merge import GOOD_CONCLUSIONS, NAME_LENGTH, WORD_RE
 from agent_runner.operations import results
 from agent_runner.operations.extensions import (
@@ -333,7 +333,7 @@ async def rerun(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     except GitHubError as error:
         # an access refusal (its next step) or a permission a company account's App lacks (its own sentence) is
         # the executor's (`ops._refused`, `reach.refusal`)
-        passed_on = reach.refusal(github, repo, error) is not None
+        passed_on = refused_here(error) or reach.refusal(github, repo, error) is not None
         if error.kind not in ("forbidden", "unprocessable", "conflict") or passed_on:
             raise
         raise OperationFailed("rights_denied", message=REFUSED) from None

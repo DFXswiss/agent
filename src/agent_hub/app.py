@@ -22,8 +22,8 @@ from __future__ import annotations
 import asyncio
 import gc
 import re
-from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
 import psycopg
@@ -37,7 +37,7 @@ from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import open_pool
 from agent_hub.events import store as event_store
-from agent_hub.http import handlers
+from agent_hub.http import handlers, timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.headers import SecurityHeaders
 from agent_hub.http.limits import RateLimiter
@@ -121,6 +121,21 @@ def freeze_start_heap() -> None:
     gc.freeze()
 
 
+def attributed_lifespan(
+    serving: Callable[[FastAPI], AbstractAsyncContextManager[None]],
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """The lifespan of the app around `serving`: the statements of the start and the shutdown count under `task
+    lifespan` (`agent_hub.http.timing`); the tasks started there name their own owner."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        with timing.attributed("lifespan", "task"):
+            async with serving(app):
+                yield
+
+    return lifespan
+
+
 def create_app(
     config: HubConfig,
     *,
@@ -145,7 +160,7 @@ def create_app(
     signer = config.signer()
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def serving(app: FastAPI) -> AsyncIterator[None]:
         own_pool = pool is None
         if pool is None:
             active = await asyncio.to_thread(open_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS)
@@ -194,7 +209,7 @@ def create_app(
         openapi_url=None,
         docs_url=None,
         redoc_url=None,
-        lifespan=lifespan,
+        lifespan=attributed_lifespan(serving),
     )
     app.router.routes.extend(routes)
     handlers.install(app)

@@ -14,11 +14,12 @@ of the work VMs waiting in its queue (DEVICE-CPU, since DFXswiss/agent#523); the
 that is short of memory, and `vm_slots_free = 1` (derived from the room before the queue) contradicted it.
 
 - `common.json#/$defs/capacity`: `memory_free_mib` is again the room before the queue (the figure `vm_slots_free` is
-  derived from: the smaller of the really free RAM and the room the promise leaves), and five optional counters name
-  its inputs (`vm.lifecycle.VmManager.report`):
+  derived from: on a measured host the really free RAM less the VMs still settling, within the device's count of VMs;
+  without a measurement the smaller of that and the room the promise leaves - ADR-364 addendum of 2026-12-15), and
+  five optional counters name its inputs (`vm.lifecycle.VmManager.report`):
   - `memory_measured_free_mib`: the RAM above the reserve the host really has free (measured), whatever the promise;
   - `memory_promised_mib` and `memory_promise_max_mib`: the memory promised to the VMs and how much may be promised
-    (the bounded overcommit of ADR-364);
+    (the bounded overcommit of ADR-364, which bounds the room only of a host whose memory is not measured);
   - `memory_queued_mib` and `vms_queued`: the work and CI VMs waiting in the device's queue and their RAM.
 - `common.json#/$defs/capacity_reasons`, and `capacity_reasons` next to `capacity_low` in every device list of the
   API (`org-devices`, `workgroup-get` (`objects.json` workgroup device), `workgroup-device-candidates`,

@@ -12,6 +12,10 @@ rights profile, approving is no operation at all.
 4. `draft` given and different from the current state: GraphQL `convertPullRequestToDraft` (`true`) or
    `markPullRequestReadyForReview` (`false`) with the node id (`client.graphql`; the REST API cannot change it). The
    same state sends nothing. A GraphQL refusal is `upstream_error`, one of type `NOT_FOUND` `not_found`.
+   `false` takes a draft out of draft only through the Ready rule (`ready_rule`, ADR-1298), checked in the pre-check
+   (`text_gate.ready_checked`) and once more here right before the mutation (`ready`): Review 1 and a clean Review 2
+   of exactly the current head, never on a repository whose A38 guard owns Ready; else `rights_denied` with
+   `ready_rule=<code>`. The mutation is sent under the rule's permit; the client refuses it without one.
 5. `GET /repos/{r}/pulls/{n}` again -> `{number, url, title, state, draft, labels}` after the change (a title beyond
    1024 characters is cut, labels outside the contract are left out; the result has no `truncated`).
 6. The labels added `ci` (any case, trimmed: `label_names.has_ci`) to a pull request that is an open draft after the
@@ -29,16 +33,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from agent_runner.github import ops
+from agent_runner.github import ops, ready_rule
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.issues import label_names
 from agent_runner.github.label_names import has_ci
 from agent_runner.github.pulls import MAX_TITLE, cut
-from agent_runner.operations.extensions import OperationContext
+from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 GATE = "ci-after-review-1.yml"
 """The gate that starts the light checks of a pull request once a Review 1 comment names its head (ADR-902)."""
-NODE_ID_RE = re.compile(r"^[A-Za-z0-9_=+/-]{1,128}$")
+NODE_ID_RE = ready_rule.NODE_ID_RE
 TEXT_FIELDS = ("title", "body")
 TO_DRAFT = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
 TO_READY = (
@@ -75,11 +79,29 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
         await client.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": list(params["labels"])})
     if "draft" in params and bool(params["draft"]) != ops.flag(current.get("draft")):
         node = ops.text(current.get("node_id"), NODE_ID_RE)
-        await client.graphql(TO_DRAFT if params["draft"] else TO_READY, {"id": node})
+        if params["draft"]:
+            await client.graphql(TO_DRAFT, {"id": node})
+        else:
+            await ready(ctx, client, repo, number, current)
     after = ops.obj((await client.request("GET", path)).data)
     if "labels" in params and has_ci(params["labels"]) and not has_ci(current.get("labels")):
         await start_gate(ctx, client, repo, number, after)
     return result_of(after)
+
+
+async def ready(ctx: OperationContext, client: GitHubClient, repo: str, number: int, pull: dict[str, Any]) -> None:
+    """Step 4 for `draft: false` (module docstring): the Ready rule once more, right before the mutation - the head may
+    have moved since the pre-check (`ready_rule`, ADR-1298; the rule reads the pull request again and refuses when its
+    head is no longer the one of step 1); a refusal is `rights_denied` with `ready_rule=<code>` and the log line
+    `ready_refused`. The mutation goes out under the rule's permit for exactly this pull request (`ready_rule.permit`);
+    without it the client refuses it."""
+    try:
+        found = await ready_rule.check(client, repo, number, pull)
+    except ready_rule.Denied as denied:
+        ops.ready_refused(ctx, denied.code)
+        raise OperationFailed("rights_denied", message=ready_rule.refusal_text(denied.code, denied.model)) from None
+    with ready_rule.permit(found):
+        await client.graphql(TO_READY, {"id": found.node_id})
 
 
 async def start_gate(ctx: OperationContext, client: GitHubClient, repo: str, number: int, pull: dict[str, Any]) -> None:
