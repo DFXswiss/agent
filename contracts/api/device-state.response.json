@@ -1566,6 +1566,27 @@
           "minItems": 0,
           "maxItems": 10000
         },
+        "refused_children": {
+          "type": "array",
+          "description": "SUBAGENT-RETRY: the children of this device's sessions that a device refused with capacity_exhausted before they worked and that ended within the last hour, each with the hub's next attempt (attempt_id, also listed in remote_children with retry_of) or without one: then no attempt follows. Sent only to a device that announced subagent.retry. Absent: an older hub, or a device without the feature",
+          "items": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "attempt_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              }
+            },
+            "required": [
+              "session_id"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
         "ci_retry": {
           "type": "object",
           "description": "contracts/changes/CI-RETRY.md: the hub's retry schedule of the CI controller's checks (KONZEPT E-76, ADR-820 section 4). A check that ended error with one of reasons is queued again after backoff_s[n-1] seconds (the last value for every later retry) while it ran fewer than attempts times; the controller only carries it out. Absent (an older hub): no check is repeated",

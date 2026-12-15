@@ -9,6 +9,9 @@ The owner's order of 2026-12-15: „abgelehnte Kinder auf ein anderes Gerät leg
   The runner sets them for a failed child whose reason it knows, and for a child that waits because a device refused it for capacity, with the sentence that the platform tries it again on another device.
 - `api/device-state.response.json`, `remote_children[]`: the optional `retry_of` (the first child of the chain, the session ID the parent holds), `operation_id` (its `subagent.request`) and `reason` (`error_code`: why the child failed or waits).
   The hub lists them only to a device that announced `subagent.retry`.
+- `api/device-state.response.json`, `refused_children`: the children of the device's sessions a device refused for capacity before they worked (ended within the last hour), each with `attempt_id` of the hub's next attempt or without one (no attempt follows).
+  The hub decides in the refusal's transaction; the parent's device waits on no clock of its own, a refused child not listed yet is one the hub has not received.
+  Sent only to a device that announced `subagent.retry`.
 - `api/device-state.response.json`, `sessions[]`: the optional `retry_of` of a child placed for a parent on another device, so that device takes the parent's `subagent.instruct` that names the first child of the chain.
 - Fixtures: `fixtures/mcp/tools/get_subagent_result.output/valid/failed-reason.json`, `fixtures/mcp/tools/get_subagent_result.output/valid/waiting-retry.json`, `fixtures/api/device-state.response/valid/remote-child-retry.json`.
 - Guest: the guest validates the answers of `platform.query` against its bundled contracts.

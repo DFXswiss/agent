@@ -99,6 +99,7 @@ def test_a_refused_child_gets_an_attempt_on_another_device(ops: Ops, published: 
     listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
     assert (listed[attempt]["retry_of"], listed[attempt]["operation_id"]) == (child, operation)
     assert listed[attempt]["parent_session_id"] == parent
+    assert _state(ops, ops.device)["refused_children"] == [{"session_id": child, "attempt_id": attempt}]
     # the attempt's device starts it as a child of a parent elsewhere, naming the first child of the chain
     placed = {item["session_id"]: item for item in _state(ops, other)["sessions"]}
     assert placed[attempt]["parent_elsewhere"] is True
@@ -121,16 +122,40 @@ def test_an_older_runner_keeps_the_refusal_as_the_childs_end(ops: Ops) -> None:
     _task, _parent, _operation, child = _child(ops)
     _refuse(ops, child)
     assert _attempts(ops, child) == []
-    assert "retry_of" not in str(_state(ops, ops.device)["remote_children"])
+    found = _state(ops, ops.device)
+    assert "retry_of" not in str(found["remote_children"])
+    assert "refused_children" not in found  # only to a device that announced `subagent.retry`
 
 
-def test_an_attempt_goes_only_to_a_device_that_follows_the_chain(ops: Ops) -> None:
+def test_without_another_device_that_follows_the_chain_no_attempt_is_made(ops: Ops) -> None:
+    """An attempt could never run when no other device of the workgroup announced `subagent.retry` (here the only other
+    one runs an older runner): the child ends `failed` with its reason, and its parent's device learns that no attempt
+    follows (`refused_children` without `attempt_id`)."""
     other = ops.scene.other_device
-    _announce(ops, ops.device)  # the other device runs an older runner
+    _announce(ops, ops.device)
     _room(ops, other, 3)
     _task, _parent, _operation, child = _child(ops)
     _refuse(ops, child)
-    assert [(state, device) for _id, state, device, _reason, _hold in _attempts(ops, child)] == [("requested", None)]
+    assert _attempts(ops, child) == []
+    assert ops.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", child) == [
+        ("failed", "capacity_exhausted")
+    ]
+    assert _state(ops, ops.device)["refused_children"] == [{"session_id": child}]
+
+
+def test_no_attempt_for_a_closed_task_or_an_ending_parent(ops: Ops) -> None:
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _room(ops, other, 3)
+    task, parent, _operation, child = _child(ops)
+    ops.desk.walk(parent, "stopping")  # the parent begins to end
+    _refuse(ops, child)
+    assert _attempts(ops, child) == []
+    task2, _parent2, _operation2, child2 = _child(ops)
+    ops.desk.execute("UPDATE hub.task SET state = 'closed' WHERE id = %s", task2)
+    _refuse(ops, child2)
+    assert _attempts(ops, child2) == []
+    assert task != task2
 
 
 def test_without_another_device_the_attempt_waits_and_never_goes_to_the_parents_device(ops: Ops) -> None:

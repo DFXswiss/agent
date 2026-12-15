@@ -10,7 +10,9 @@ like the attempt of a main session:
 - `planned` decides whether there is one: the refused child never worked (`first_working_at` NULL: a child refused on
   a resume after it worked keeps its end, its context lives on its VM), the task is open, its parent has not begun to
   end, and the parent's device announced `subagent.retry` (`agent_hub.device.features`): such a runner follows the
-  chain of attempts (`agent_runner.subagents.retries`); for an older runner nothing changes;
+  chain of attempts (`agent_runner.subagents.retries`); for an older runner nothing changes; and another active device
+  assigned to the workgroup announced it too (`other_device`): with none an attempt could never run, so the child ends
+  `failed` with its reason and its parent's device learns that no attempt follows (`refused`);
 - the attempt is a new child session of the same parent, operation, depth, owner, profile, identity and models, whose
   `retry_of` names the **first** child of the chain - the session ID the parent holds - and whose first transition
   `requested` carries the reason `capacity_exhausted` (audit `session.requested` by the hub with that reason);
@@ -85,19 +87,22 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
     it (module docstring). Runs before the refusal is stored."""
     if task.state == "closed":
         return None
+    # a main session has no parent: no row (the parent of a child requested it, so it runs on a device)
     row = connection.execute(
-        "SELECT c.depth, c.first_working_at IS NULL, COALESCE(c.retry_of, c.id), p.device_id, p.state,"
+        "SELECT c.first_working_at IS NULL, COALESCE(c.retry_of, c.id), p.device_id, p.state,"
         " c.subagent_setting_model IS NOT NULL"
         " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id WHERE c.id = %s",
         (session_id,),
     ).fetchone()
     if row is None:
         return None
-    depth, fresh, first, parent_device, parent_state, setting = row
-    if depth == 0 or not fresh or parent_device is None or parent_state in ENDING:
+    fresh, first, parent_device, parent_state, setting = row
+    if not fresh or parent_state in ENDING:
         return None
     if not announced(connection, parent_device, SUBAGENT_RETRY):
         return None  # an older runner does not follow the chain: the refusal ends the child as before
+    if not other_device(connection, task.wg_id, parent_device):
+        return None  # no other device could ever take it: the child ends with its reason (Review 2 of #1310)
     attempts = cast(
         tuple[int],
         connection.execute(
@@ -111,6 +116,22 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
         setting=bool(setting),
         held=attempts >= settings.capacity_refusals(),
     )
+
+
+OTHER_DEVICE = (
+    "SELECT EXISTS (SELECT 1 FROM hub.wg_device a JOIN hub.device d ON d.id = a.device_id"
+    " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL AND a.device_id <> %s AND d.state = 'active'"
+    " AND %s = ANY(d.features))"
+)
+"""Another active device assigned to the workgroup that announced `subagent.retry` (`other_device`)."""
+
+
+def other_device(connection: Connection, wg_id: UUID, parent_device: UUID) -> bool:
+    """Whether an attempt could ever be placed (module docstring): another active device assigned to the workgroup
+    that announced `subagent.retry` - online or not, with room or not: the sweep places the attempt once it can. With
+    none the attempt would wait for good while its parent is told a retry follows, so no attempt is made."""
+    row = connection.execute(OTHER_DEVICE, (wg_id, parent_device, SUBAGENT_RETRY)).fetchone()
+    return bool(cast(tuple[bool], row)[0])
 
 
 def device_for(
@@ -183,19 +204,15 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
         device_id=plan.parent_device,
         target=("session", child),
     )
-    operation = cast(
-        tuple[Any],
-        connection.execute("SELECT origin_operation_id FROM hub.session WHERE id = %s", (child,)).fetchone(),
-    )[0]
-    if operation is not None:
-        # the request is the attempt's first instruction (ADR-631 section 7); a refused child never accepted it, so its
-        # row moves to the attempt (no row is deleted, E-66)
-        connection.execute(
-            "INSERT INTO hub.child_prompt (operation_id, session_id, routed_at) VALUES (%s, %s, %s)"
-            " ON CONFLICT (operation_id) DO UPDATE SET session_id = EXCLUDED.session_id, routed_at = EXCLUDED.routed_at"
-            " WHERE hub.child_prompt.accepted_at IS NULL AND hub.child_prompt.refusal IS NULL",
-            (operation, child, now),
-        )
+    # the request is the attempt's first instruction (ADR-631 section 7; every child has the `subagent.request` it was
+    # created for); a refused child never accepted it, so its row moves to the attempt (no row is deleted, E-66)
+    connection.execute(
+        "INSERT INTO hub.child_prompt (operation_id, session_id, routed_at)"
+        " SELECT origin_operation_id, id, %s FROM hub.session WHERE id = %s"
+        " ON CONFLICT (operation_id) DO UPDATE SET session_id = EXCLUDED.session_id, routed_at = EXCLUDED.routed_at"
+        " WHERE hub.child_prompt.accepted_at IS NULL AND hub.child_prompt.refusal IS NULL",
+        (now, child),
+    )
     if plan.held:
         LOG.warning("child_capacity_refusal_limit task_id=%s session_id=%s first=%s", task.id, child, plan.first)
     if device is not None:
@@ -210,14 +227,14 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
 
 
 def parent_device(connection: Connection, session_id: UUID | str) -> str | None:
-    """The device a waiting child attempt is never placed on (`agent_hub.scheduler.reschedule`): its parent's device;
-    None for a session that is no child attempt."""
+    """The device a waiting child attempt is never placed on (`agent_hub.scheduler.reschedule`): its parent's device
+    (the parent requested it, so it has one); None for a session that is no child attempt."""
     row = connection.execute(
         "SELECT p.device_id FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         " WHERE c.id = %s AND c.retry_of IS NOT NULL",
         (session_id,),
     ).fetchone()
-    return None if row is None or row[0] is None else str(row[0])
+    return None if row is None else str(row[0])
 
 
 def candidates(
@@ -246,9 +263,7 @@ def place(
     connection.execute("UPDATE hub.session SET device_id = %s, placed_at = %s WHERE id = %s", (device, now, session_id))
     access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
     effects.hint(device, START_HINT, {"session_id": str(session_id)})
-    parent = parent_device(connection, session_id)
-    if parent is not None:
-        effects.hint(UUID(parent), RECONCILE_HINT, {})
+    effects.hint(UUID(cast(str, parent_device(connection, session_id))), RECONCILE_HINT, {})  # an attempt: it has one
     LOG.info("child_retry.placed session=%s device=%s", session_id, device)
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, session_id))
     refresh_task(connection, task, now, HUB, effects)

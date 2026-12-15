@@ -178,6 +178,28 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
     return found
 
 
+REFUSED_SQL = (
+    "SELECT c.id::text, (SELECT a.id::text FROM hub.session a WHERE a.retry_of = COALESCE(c.retry_of, c.id)"
+    " AND (a.created_at, a.id) > (c.created_at, c.id) ORDER BY a.created_at, a.id LIMIT 1)"
+    " FROM hub.session p JOIN hub.session c ON c.parent_session_id = p.id"
+    " WHERE p.device_id = %s AND c.state = 'failed' AND c.state_reason = %s AND c.first_working_at IS NULL"
+    " AND c.ended_at > %s ORDER BY c.ended_at, c.id"
+)
+"""The refused children of a device's sessions (`refused`): the parents by `session_device`, their children by
+`session_parent`, the attempt by `session_retry_of` - each step index-backed (ADR-1191 section 6)."""
+
+
+def refused(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, Any]]:
+    """`refused_children` of the device state, for a device that announced `subagent.retry`: every child of its
+    sessions that a device refused with `capacity_exhausted` before it ever worked and that ended within `RECENT`, with
+    the hub's next attempt (`attempt_id`) or without one - then no attempt follows (`agent_hub.sessions.child_retry`
+    decided so in the refusal's transaction). The parent's device waits for nothing of its own: a refused child it
+    does not find here yet is one the hub has not received."""
+    rows = connection.execute(REFUSED_SQL, (device_id, RETRY_REASON, now - RECENT)).fetchall()
+    return [{"session_id": child} if attempt is None else {"session_id": child, "attempt_id": attempt}
+            for child, attempt in rows]  # fmt: skip
+
+
 def _retry_fields(first: Any, operation: Any, state: str, reason: str | None, *, waiting: bool) -> dict[str, Any]:
     """The fields of SUBAGENT-RETRY for a device that announced `subagent.retry` (`listing`): the chain and the request
     of the hub's next attempt of a refused child (`agent_hub.sessions.child_retry`), and why a child failed or waits

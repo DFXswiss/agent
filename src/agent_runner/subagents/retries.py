@@ -13,11 +13,13 @@ its `operation_id` and the `reason` it waits. This area follows the chain:
 - `current` (from `controller.Subagents.view`, `turns.Turns.instruct`, `turns.Turns.stop`): the newest attempt of the
   chain of a child ID, so `get_subagent_result`, `subagent.instruct` and `subagent.stop` with the first child's ID act
   on the attempt (the answer of `get_subagent_result` keeps the ID asked for);
-- `waits` (from the view and the end ping): a local child that a device refused for capacity before it ever started
-  (`runner.session.failure_reason`, `ready_at` NULL) waits up to `WAIT_S` after its end for the hub's attempt: its end
-  is not pinged meanwhile, and `get_subagent_result` answers it `requested`; once an attempt is listed the refused
-  child's end is never pinged (the attempt's turns and end are), and without one after `WAIT_S` its end counts as
-  before;
+- `waits` (from the view and the end ping): the hub decides in the refusal's transaction whether an attempt follows
+  and says so in `refused_children` of the device state (the refused child with `attempt_id`, or without one); this
+  device keeps no clock of its own (E-76, ADR-820). A local child that a device refused for capacity before it ever
+  started (`runner.session.failure_reason`, `ready_at` NULL) that the hub does not list there yet - the hub has not
+  received its end - is answered `requested` and its end is not pinged; once listed with an attempt its own end is
+  never pinged (the attempt's turns and end are), listed without one its end counts as before (`alone`: no other
+  device can take it). A hub without the field (an older one) decides nothing: the end counts at once;
 - `explained`: the answer of a failed child, and of a child that waits for capacity, carries `reason` (`{code,
   detail?}`) and `cause` for a guest with the contract change `SUBAGENT-RETRY` (`guest_features.SUBAGENT_RETRY`); an
   older guest gets its answer as before (it would refuse the fields).
@@ -37,16 +39,15 @@ from agent_runner.subagents import guest_features
 FEATURE = "subagent.retry"
 """The device feature this runner announces (`sync.ws.FEATURES`): it follows the hub's attempts of a refused child."""
 REASON = "capacity_exhausted"
-WAIT_S = 60.0
-"""How long a refused local child waits for the hub's attempt to be listed before its end counts (module docstring):
-the hub creates the attempt in the transaction that stores the refusal, so the next device state lists it within
-seconds; a hub that does not retry it (its parent began to end, an older hub) never lists one."""
+FIELD = "refused_children"
+"""The hub's decisions about refused children in the device state (contracts/changes/SUBAGENT-RETRY.md)."""
 CAUSE_WAITING = (
     "The device had no {what} for this subagent ({code}); the platform tries it again on another device and starts it"
     " as soon as one has room."
 )
 CAUSE_FAILED = "The subagent failed ({code}{detail})."
 CAUSE_FAILED_CAPACITY = "The subagent could not start: the device had no {what} for it ({code}{detail})."
+CAUSE_ALONE = " No other device of the workgroup can take it, so the platform does not try it again."
 WHAT = {"disk": "disk space", "memory": "memory", "turn": "room while requests of another kind went first"}
 
 
@@ -55,9 +56,29 @@ def refused(child: LocalSession) -> bool:
     return child.depth > 0 and child.failure_reason == REASON and child.ready_at is None
 
 
-def waits(child: LocalSession, wall: float) -> bool:
-    """A refused local child still waits for the hub's attempt (`WAIT_S` after its end)."""
-    return refused(child) and child.ended_at is not None and wall - child.ended_at.timestamp() < WAIT_S
+def decisions(desired: Mapping[str, Any] | None) -> dict[str, str | None] | None:
+    """The hub's decisions by refused child (`refused_children`): the attempt's ID, or None when no attempt follows;
+    None for a hub that sends no such field (it decides nothing this device could wait for)."""
+    found = (desired or {}).get(FIELD)
+    if not isinstance(found, list):
+        return None
+    return {
+        str(item["session_id"]): item.get("attempt_id")
+        for item in found
+        if isinstance(item, Mapping) and isinstance(item.get("session_id"), str)
+    }
+
+
+def waits(child: LocalSession, desired: Mapping[str, Any] | None) -> bool:
+    """A refused local child whose decision the hub has not listed yet (module docstring)."""
+    found = decisions(desired)
+    return refused(child) and found is not None and child.id not in found
+
+
+def alone(child: LocalSession, desired: Mapping[str, Any] | None) -> bool:
+    """A refused local child the hub listed without an attempt: no other device can take it (module docstring)."""
+    found = decisions(desired) or {}
+    return refused(child) and child.id in found and found[child.id] is None
 
 
 def reason_of(code: str, detail: str | None) -> dict[str, str]:
@@ -65,14 +86,14 @@ def reason_of(code: str, detail: str | None) -> dict[str, str]:
     return {"code": code} if not detail else {"code": code, "detail": detail}
 
 
-def cause_of(code: str, detail: str | None, *, waiting: bool) -> str:
-    """`cause` of an answer: one English sentence (module docstring)."""
+def cause_of(code: str, detail: str | None, *, waiting: bool, single: bool = False) -> str:
+    """`cause` of an answer: one English sentence, two for a refused child no other device can take (`single`)."""
     what = WHAT.get(detail or "", "room")
     if waiting:
         return CAUSE_WAITING.format(what=what, code=code if not detail else f"{code}, {detail}")
     suffix = f", {detail}" if detail else ""
     template = CAUSE_FAILED_CAPACITY if code == REASON else CAUSE_FAILED
-    return template.format(what=what, code=code, detail=suffix)
+    return template.format(what=what, code=code, detail=suffix) + (CAUSE_ALONE if single else "")
 
 
 async def explained(
@@ -83,6 +104,7 @@ async def explained(
     detail: str | None = None,
     *,
     waiting: bool = False,
+    single: bool = False,
 ) -> dict[str, Any]:
     """`answer` with `reason` and `cause` for a guest that knows them (module docstring), else as it is; nothing
     without a `code`."""
@@ -90,7 +112,7 @@ async def explained(
     if code is None or not await guest_features.current_guest(conn, caller.vm_id, guest_features.SUBAGENT_RETRY):
         return out
     out["reason"] = reason_of(code, detail)
-    out["cause"] = cause_of(code, detail, waiting=waiting)
+    out["cause"] = cause_of(code, detail, waiting=waiting, single=single)
     return out
 
 
