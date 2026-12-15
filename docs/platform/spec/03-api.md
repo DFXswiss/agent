@@ -108,6 +108,7 @@ in the hub process), `SIGNING_KEY` (Ed25519 seed hex), `HUB_KEY_ID`, `PLATFORM_R
 `TEXTFILE_DIR` (absolute path of the node_exporter textfile directory for `agent_hub.prom`; unset: no file; ADR-111 §4),
 `DATA_VOLUME_DIR` (absolute path of an existing directory on the database's file system; unset: its size and free space are not measured; ADR-111 addendum 2026-12-07),
 `CONTEXT_ORG_BYTES` (200 GiB of checkpoints per organisation; all three ADR-072 §6, 1 to 2^53−1 bytes).
+`BACKUP_STATUS_DIR` is the absolute path of an existing directory, mounted read-only, in which the backup script of the hub host writes `agent_hub_backup.prom`; unset, `GET /v1/health/backup` answers `404 not_found` (§4.1).
 `HUB_KEY_ID` MUST match `[a-z0-9-]{1,64}` (required by the reused `HubSigner`).
 Tests: `AGENT_HUB_TEST_POSTGRES`.
 `TRUSTED_PROXIES` (comma-separated addresses or networks; empty = none) and `FORWARDED_HEADER` (`x-forwarded-for`
@@ -187,6 +188,29 @@ The hub is operated as exactly one process
     `commit` is the full SHA (40 lower-case hex) of the commit the running hub image was built from (`AGENT_HUB_COMMIT`, §2), or `"unknown"` when the image names none or a malformed one - never another value and never a reason for `503`.
     `version` is the package version and the same on every environment; which commit an environment runs after its release is read here (`runbooks/platform-release.md` §0).
     The commit is that of a public repository and also in the public `build-manifest.json` of the web build, so the anonymous answer reveals nothing secret (contracts/changes/HEALTH-COMMIT.md)
+- Endpoint: `GET /v1/health/backup`
+  - Right: anon
+  - Request → Response: → `{"status":"ok"|"degraded","reasons":[…],"last_success_at":<time>|null,"last_dump_at":<time>|null,"generations_fit":<number>|null}`, the state of the daily backup of the hub database for an outside monitor (contracts/changes/HEALTH-BACKUP.md).
+    The job `health.backup_state` of each hub process reads only the status file `agent_hub_backup.prom` that the backup script writes into `AGENT_HUB_BACKUP_STATUS_DIR` (§2), only a regular file, at most 64 KiB, every 15 seconds in a worker thread of the job runner, one run at a time, and stores its state in the process; no database access, and the hub sends nothing itself.
+    The request only reads that stored state and never waits for the file, so it answers within the bound of ADR-1191 also while a read hangs.
+    A hung read holds one worker thread of the event loop's shared default executor, which requests' `asyncio.to_thread` calls also use; the job's loop awaits it, so never more than one.
+    `O_NONBLOCK` protects only the open against FIFOs and devices; a read on a dead mount can still block that one thread.
+    A stored state is served for 60 seconds after its read ended, four job intervals, so a run that waits for a worker thread of that busy executor does not make the answer `unknown`.
+    With no read ended in the last 60 seconds (a hung read, or the job not running) the answer is `unknown` with `status_unreadable`, never the older state, until the next read ends.
+    That is the age of the last read, not the age of the backup (`last_success_too_old` below).
+    The job's first run starts when the hub starts, before its first request is served; until that read has ended, a few milliseconds in the normal case, the answer is `unknown` with `status_unreadable`.
+    `Cache-Control: public, max-age=<s>` gives the rest of the 60 seconds of the stored state (0 for `unknown` without one), so a shared cache serves no state later either.
+    `failed`, `stale` and `unknown` are `503 backup_unhealthy` (§11), whose `detail` carries the same five fields with that `status`.
+    `unknown`: no readable file (`status_unreadable`, also a value that is no whole number from 0 to 2^53 in decimal digits), no gauges of a full run (`no_run_recorded`), or a time of the file more than 1 hour after the hub's time, also one after the year 9999 (`clock_skew`).
+    `failed`: the last full run failed (`last_run_failed`), or free plus prunable space less the reserve is below the estimate of the next dump (`no_space_for_dump`).
+    `stale`: no complete backup, its time absent or 0 (`no_success_recorded`; a time after the year 9999 is `clock_skew` only), or the last one is older than 26 hours (`last_success_too_old`).
+    `degraded`: fewer than 2 further full backups fit, or free plus prunable space less the reserve is below 0, also when the estimates are absent or 0 (`space_low`); `generations_fit` is that number, one decimal rounded down.
+    `space_unknown`: free space, reserve, the estimate of the next full run (absent or 0) or of the next dump (absent; 0 is a figure) is missing, so the verdict that needs it is not given and the state stays `ok`.
+    An absent prunable space never counts as 0, and the answer is then never `failed` for the space: free space less the reserve below 0 is `degraded` with `space_unknown` and `space_low` (`generations_fit` `null`).
+    Otherwise it is judged against each estimate that is present: below the next dump or below 2 further full backups is `degraded` with `space_unknown` (`generations_fit` `null`); holding both is `ok` without a space reason, holding the one present `ok` with `space_unknown`.
+    The worst reason wins, and the answers name no path, byte figure or host name.
+    A monitor alerts on a status other than `200` and warns on a `200` whose body does not hold `"status":"ok"`: that is `degraded`, the backup still works but the backup disk must grow or old backups must go before the space runs out.
+    Unset `AGENT_HUB_BACKUP_STATUS_DIR`: `404 not_found`
 - Endpoint: `GET /v1/config`
   - Right: anon
   - Request → Response: → `{"rp_id","origin","platform_root_key","hub_key":{"id","public_key"},"version","limits":{…},"models":{"platform":[ids],"api_key":[ids],"subscription":[ids]},"defaults":{"platform":"deepseek/deepseek-v4.1-flash-1017"},"features":{"work_management":bool,"device_retirement":bool,"cost_monitoring":bool,"multi_agent":bool}}` (model allow-lists per access kind,
@@ -5731,6 +5755,7 @@ of `agent_core.passkey.errors` (`client_data_invalid`, `challenge_mismatch`, `or
 `device_not_assigned`. 404: `not_found`, `invite_unknown`. 409: `id_conflict`, `event_conflict`, `seq_conflict`,
 `version_conflict`, `origin_seq_gap`, `origin_seq_conflict`, `no_device` (no longer answered, ADR-075), `already_assigned`, `rotation_required`, `placement_invalid` (a chosen VM that is no live VM, or a chosen device closed for new sessions). 403 also: `placement_forbidden`.
 410: `invite_expired`. 413: `size_exceeded`, `quota_exceeded` (a context checkpoint over its quota, `detail.quota`, ADR-072 §6; the links of a task; a statement of a read with a query stopped at its time, scope `query`, ADR-906 §6). 429: `rate_limited`. 503: `unavailable` (with `detail.reason` `device_short` and `Retry-After` for an operation registration while its task moves, ADR-631, §8.3).
+Backup state (§4.1, contracts/changes/HEALTH-BACKUP.md): `backup_unhealthy` (503, `detail.status`, `detail.reasons`, `detail.last_success_at`, `detail.last_dump_at` and `detail.generations_fit`).
 Additional: `platform_invite_required` (403), `platform_access_denied` (403), `no_device_available` (409), `invite_registered` (409, invitation already bound to another user), and every code of `04-crypto.md` §8 (e.g. `author_not_writer`, `invite_not_in_log`) with status 400 unless listed above.
 Delegated agent access (`11-agent-access.md` §4): `pairing_unknown` (404), `pairing_gesture_required` (403), `claim_invalid` (401); pairing from another computer (§5.4 there, ADR-072): `handover_required` (400), `handover_unexpected` (400).
 Own identity of the agent (ADR-082): `client_outdated` (409, the old confirmation form from a browser), `agent_batches_incomplete` (409, `detail.orgs` or the `CK` epoch in `detail.expected`), `agent_gen_mismatch` (409, the generation to sign in `detail.expected`);
