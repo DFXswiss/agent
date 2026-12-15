@@ -7657,7 +7657,7 @@
     },
     "auto_merge_outcome": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the outcome of an attempt the device carried out or dropped: merged, refused (with the operation error code of the refusal) or outdated (the head or the facts changed before the merge call); code is null unless refused",
+      "description": "contracts/changes/ADR-695.md: the outcome of an attempt the device carried out or dropped: merged, refused (with the operation error code of the refusal) or outdated (the head or the facts changed before the merge call, or a merge call without a clear answer after which GitHub reports no merge of the head); code is null unless refused, except upstream_error on an outdated attempt whose merge call had no clear answer, which the hub counts against the head like a refusal",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"

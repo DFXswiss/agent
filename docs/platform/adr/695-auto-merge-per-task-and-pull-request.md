@@ -348,12 +348,10 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    The reasons are fixed words (`release_base`,
    `protected_path`, `fork`, `draft`, `guard`, `review2`, `checks`, …) that the clients translate.
 
-8. **Not built yet (open, each its own pull request):** the content-free notice "pull request #n merged automatically"
-   to the task's session and the notice to the task owner after three refusals (§6, §7: until then the task's pull
-   request shows `merged` or `stopped`, and the task is booked as before); the list of auto-merged pull requests in the
-   body of the release pull request (§6, §8 point 5: a change of `.github/workflows/auto-release-pr.yaml`, a protected
-   path that a person reviews and merges; until then the release pull request lists its commits as today).
+8. **Built and not built.**
    The notice to the task's session after a merge and after a refusal or a stop is built since the owner decision of 2026-12-14 (below, `tell`).
+   Not built yet (open, each its own pull request) is the notice to the task owner, as a person, after three refusals (§6, §7): until then the task's pull request shows `stopped`.
+   Not built yet either is the list of auto-merged pull requests in the body of the release pull request (§6, §8 point 5), a change of `.github/workflows/auto-release-pr.yaml`, a protected path that a person reviews and merges; until then the release pull request lists its commits as today.
    The
    sentence "A human merges; claim completion only after that merge is verified." of `AGENTS.md` was removed by the
    owner's decision of 2026-12-11; `CONTRIBUTING.md` carries the merge rule.
@@ -525,7 +523,7 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
    `review2` is `clean` only for a counted second-run comment whose block names exactly the head and reports the integer defects 0 (`agent_runner.github.automerge.judged`); a second run of an older head that the guard lets cover the head is `missing`, and so is a `defects` that is no integer.
    `review1` is judged the same way.
    `waived` never passes: `one_review_authors` waives no Review 2 for a merge (addendum "no merge without Review 2" above, ADR-1153).
-   The device takes Review 2 from the review rule of every merge (`review_rule.review2_of`, with the model the base names) and calls it `clean` only when `judged` finds the exact head as well.
+   The exact head and the integer defects 0 are one rule for every merge: the review rule of `github.merge` (`review_rule._counted`, with the model the base names) applies them to Review 2, and auto-merge takes its `review2` from that rule (`automerge.review2_of`), so `github.merge` refuses a Review 2 of an older head (`review_head_mismatch`) or with `defects: false` (`review2_missing`) as well.
 2. **Checks that ran and passed.**
    `checks` is `success` only when every check run and status of the head and of GitHub's merge commit concluded `success` and what the trusted lifecycle requires ran on them and passed (`ran_state`).
    Skipped, neutral, cancelled and every other conclusion fail; the one skip the guard documents is the placeholder of a matrix job that never expanded.
@@ -536,7 +534,10 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
    The hub knows that attempt from the link's own state row (`ordered`, the attempt it last ordered, migration `20261214182732_auto_merge_finished`), never from a read of the audit, so the report stays within 100 ms (ADR-1191 §6).
    The device reports a merge call whose answer was lost or out of form (a timeout, a `5xx`, an answer without `merged`) as `merged` once GitHub reports the pull request merged at exactly the ordered head, and never as `refused`.
    The read right after such a call decides only a merge: when it finds none, the attempt's row keeps no outcome (`UNSETTLED`), because GitHub may complete the merge moments later.
-   A later round settles it (`outcome_of`): `merged` when GitHub then reports the merge at the ordered head, else `outdated`, and the hub decides the head again.
+   A later round settles it (`outcome_of`): `merged` when GitHub then reports the merge at the ordered head, else `outdated` with the code `upstream_error`, and the hub decides the head again.
+   The hub counts such an `outdated` against the head like a refusal, so a GitHub that keeps failing the merge call stops the link after three attempts (`stopped`, the task told) instead of an order every round.
+   A merge settled `merged` on a later round writes its `merged` row, but the device posts no class comment of the addendum on Markdown-only and tests-only pull requests for it, because the facts the merge call was made on are gone by then.
+   Its row carries `change_class` only when that round's report still carries facts with the class.
    The later round is the device's next report on the hub's next order, so the hub and the pull request decide, never a timer of the device (ADR-820).
    A merge of another head is no outcome of the attempt.
 4. **Tests.**

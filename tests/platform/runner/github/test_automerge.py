@@ -2150,13 +2150,15 @@ def test_a_merge_whose_answer_was_lost_is_reported_merged(
         assert await automerge.outcome_of(env, TARGET, order, unsettled=None if settled else ATTEMPT_ID) == (
             {"id": ATTEMPT_ID, "outcome": "merged", "code": None} if settled else None
         )
+        # not merged: `outdated` with `upstream_error`, which the hub counts against the head like a refusal
+        code = None if settled else "upstream_error"
         if not settled:
             assert await automerge.outcome_of(env, TARGET, order) == {
                 "id": ATTEMPT_ID,
                 "outcome": expected,
-                "code": None,
+                "code": code,
             }
-        assert [row[2:4] for row in await rows(env)] == [(expected, None)]
+        assert [row[2:4] for row in await rows(env)] == [(expected, code)]
         assert len(merger.puts()) == 1
 
     with_env(store_dsn, body)
@@ -2221,7 +2223,7 @@ def test_the_round_of_a_lost_answer_reports_no_outcome_of_it(
     order = automerge.order_of(raw)
     assert order is not None
     assert order.attempt is not None
-    assert asyncio.run(automerge.item(object(), TARGET, raw)) == {"facts": None, "attempt": None}
+    assert asyncio.run(automerge.item(SENTINEL, TARGET, raw)) == {"facts": None, "attempt": None}
     assert asked == [unsettled]
 
 
@@ -2248,8 +2250,9 @@ def test_a_lost_merge_answer_github_cannot_tell_is_settled_once_it_reads(
         assert await automerge.outcome_of(env, TARGET, order) is None  # GitHub still cannot tell: nothing reported
         assert [row[2:4] for row in await rows(env)] == [(None, None)]
         lost.unreadable = False
-        assert await automerge.outcome_of(env, TARGET, order) == {"id": ATTEMPT_ID, "outcome": expected, "code": None}
-        assert [row[2:4] for row in await rows(env)] == [(expected, None)]
+        code = None if merged else "upstream_error"  # counted against the head by the hub
+        assert await automerge.outcome_of(env, TARGET, order) == {"id": ATTEMPT_ID, "outcome": expected, "code": code}
+        assert [row[2:4] for row in await rows(env)] == [(expected, code)]
         assert await carried(env, read_as()) is None  # never carried out twice
         assert len(merger.puts()) == 1
 
@@ -2363,8 +2366,9 @@ def test_a_merge_call_without_a_clear_answer_is_never_refused(
     async def body(env: Any) -> None:
         assert await carried(env, read_as()) == automerge.UNSETTLED
         assert await rows(env) == [(ATTEMPT_ID, TASK, None, None, False, False)]
-        assert await automerge.outcome_of(env, TARGET, ORDER) == {"id": ATTEMPT_ID, "outcome": "outdated", "code": None}
-        assert await rows(env) == [(ATTEMPT_ID, TASK, "outdated", None, True, False)]
+        unclear = {"id": ATTEMPT_ID, "outcome": "outdated", "code": "upstream_error"}
+        assert await automerge.outcome_of(env, TARGET, ORDER) == unclear
+        assert await rows(env) == [(ATTEMPT_ID, TASK, "outdated", "upstream_error", True, False)]
 
     with_env(store_dsn, body)
 
@@ -2595,7 +2599,8 @@ def test_an_attempt_the_daemon_stopped_in_is_settled_by_the_pull_request(
         assert await automerge.begin(env, TARGET, ATTEMPT)
         assert await automerge.outcome_of(env, TARGET, None) is None  # no order: unread
         found = await automerge.outcome_of(env, TARGET, ORDER)
-        assert found == {"id": ATTEMPT_ID, "outcome": expected, "code": None}
+        code = None if merged else "upstream_error"  # a merge call without a clear answer, counted by the hub
+        assert found == {"id": ATTEMPT_ID, "outcome": expected, "code": code}
         assert merger.opened == [(ops.READ_CONTENTS, automerge.READS)]
         assert merger.puts() == []
 
@@ -2621,7 +2626,8 @@ def test_an_attempt_the_order_still_names_is_settled_merged_only_at_its_head(
 
     async def body(env: Any) -> None:
         assert await automerge.begin(env, TARGET, ATTEMPT)
-        assert await automerge.outcome_of(env, TARGET, order) == {"id": ATTEMPT_ID, "outcome": expected, "code": None}
+        code = None if expected == "merged" else "upstream_error"
+        assert await automerge.outcome_of(env, TARGET, order) == {"id": ATTEMPT_ID, "outcome": expected, "code": code}
         assert merger.puts() == []
 
     with_env(store_dsn, body)

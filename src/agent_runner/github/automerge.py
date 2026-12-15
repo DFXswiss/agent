@@ -195,7 +195,8 @@ have lost GitHub's answer (a timeout, a `5xx`, an answer out of form) is never `
 then reports the pull request merged at the ordered head it is `merged`, else the row keeps no outcome (`UNSETTLED`) and
 is settled like a row the daemon stopped in, on a later round and never in the round of the call - GitHub may complete
 the merge moments later; whether it did is decided by the hub's next order and the pull request, never by a timer of
-the device (ADR-820). Any failure before
+the device (ADR-820). Settled without a merge of the ordered head it is `outdated` with the code `upstream_error`, which
+the hub counts against the head like a refusal (three stop the link). Any failure before
 the call - the lock's bounded wait ran out, the base or a check did not read - is `outdated` and nothing is called (no
 refusal of the head). The outcome is kept until the hub took the
 report that carried it (`outcome_of`, `acknowledge`); a row the daemon stopped in during the merge call is settled by
@@ -999,14 +1000,12 @@ def judged(comment: Mapping[str, Any] | None, head: str) -> str:
 
 
 def review2_of(status: str, comment: Mapping[str, Any] | None, head: str, model: str | None = None) -> str:
-    """`review2` of the guard's selection of the newest second run (module docstring): the review rule of every merge
-    (`review_rule.review2_of`, no waiver) in the words of the contract - a stale run or one of another model than
-    `model` is `missing` -, and a run that rule finds clean only with its judgement on exactly `head` (`judged`), so a
-    second run of an older head, or one whose defects are no integer, is `missing`."""
-    found = review_rule.review2_of(status, comment, model)
-    if found == "clean":
-        return judged(comment, head)
-    return found if found == "defects" else "missing"
+    """`review2` of the guard's selection of the newest second run (module docstring): the one review rule of every
+    merge (`review_rule.review2_of`, no waiver, exactly `head` with the integer defects 0, as `github.merge` applies
+    it) in the words of the contract - a stale run, one of an older head, one whose defects are no integer or one of
+    another model than `model` is `missing`."""
+    found = review_rule.review2_of(status, comment, model, head=head)
+    return found if found in ("clean", "defects") else "missing"
 
 
 def review1_of(first: Mapping[str, Any] | None, head: str) -> str:
@@ -1784,8 +1783,8 @@ async def carry_out(
         # merged at the ordered head - or cannot be read - right now: GitHub may still complete the merge moments
         # later, so this first read decides nothing. The row keeps no outcome, like a row the daemon stopped in, and
         # `outcome_of` settles it from the pull request on a later round, when the hub's next order or the pull request
-        # itself decides: `merged` at the ordered head, else `outdated` - never `refused`, since a merge needs its
-        # `merged` row and GitHub refused nothing the device saw
+        # itself decides: `merged` at the ordered head, else `outdated` with `upstream_error` - never `refused`, since a
+        # merge needs its `merged` row and GitHub refused nothing the device saw (the hub counts it like a refusal)
         env.log(f"runner.github auto_merge session_id={target.session_id} outcome=unsettled code=-")
         return UNSETTLED
     if merged:
@@ -1870,7 +1869,9 @@ async def outcome_of(
         merged = None if order is None else await merged_now(env, target, order, head_key)
         if merged is None:
             return None
-        outcome, code = (MERGED, None) if merged else (OUTDATED, None)
+        # not merged after a merge call without a clear answer: `outdated` with `upstream_error`, which the hub counts
+        # against the head like a refusal, so a GitHub that keeps failing stops the link (`agent_hub.automerge.store`)
+        outcome, code = (MERGED, None) if merged else (OUTDATED, "upstream_error")
         await finish(env, ident, outcome, code)
     return {"id": ident, "outcome": str(outcome), "code": code}
 

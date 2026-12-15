@@ -1945,6 +1945,33 @@ def test_refusals_are_told_and_a_stop_is_told(checkpoints: Checkpoints) -> None:
     assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("stopped", "stopped")
 
 
+def test_merge_calls_without_a_clear_answer_stop_after_three(checkpoints: Checkpoints) -> None:
+    """Review 1 of #1228 at 4c26d80: GitHub keeps answering the merge call with 5xx and then reports no merge, so the
+    device settles each attempt `outdated` with `upstream_error`. The hub orders the same facts again (nothing was
+    refused), but counts each against the head like a refusal: the third stops the link and the task is told, instead
+    of an order every round without end. A plain `outdated` counts nothing."""
+    by_default(checkpoints)
+    attempt = ordered(checkpoints)
+    # a plain `outdated`: the same report's facts are ordered again at once, and nothing counts against the head
+    [found] = full(checkpoints, merge_item(facts(), outcome(attempt, "outdated", None)))
+    assert (found["state"], shown(checkpoints)["refusals"]) == ("merging", 0)
+    attempt = found["attempt"]
+    for count in (1, 2):
+        [found] = full(checkpoints, merge_item(facts(), outcome(attempt, "outdated", "upstream_error")))
+        # the same facts are ordered again (GitHub refused nothing), but the attempt counts against the head
+        assert (found["state"], shown(checkpoints)["refusals"]) == ("merging", count)
+        attempt = found["attempt"]
+    [found] = full(checkpoints, merge_item(facts(), outcome(attempt, "outdated", "upstream_error")))
+    assert found["tell"] == {"event": "stopped", "reason": "stopped", "code": "upstream_error", "head_key": HEAD}
+    assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("stopped", "stopped")
+    assert shown(checkpoints)["refusals"] == 3
+    assert assignment(checkpoints) is None  # nothing is ordered any more
+    assert events(checkpoints)[-2:] == [
+        ("outdated", "outdated", "upstream_error"),
+        ("stopped", "stopped", "upstream_error"),
+    ]
+
+
 def test_a_refusal_names_the_refused_head_when_the_report_reads_a_newer_one(checkpoints: Checkpoints) -> None:
     """The report that carries the refusal of an attempt may already read a newer head: the notice names the head of
     the refused attempt, never the newer one (which the hub decides on afresh)."""

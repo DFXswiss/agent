@@ -2051,18 +2051,6 @@
       "action": "Keine Aktion nötig."
     }
   },
-  "vm_size_invalid": {
-    "en": {
-      "title": "VM size not on offer",
-      "body": "A VM size is a number of CPU cores from the list of sizes on offer; RAM and disk follow from the cores.",
-      "action": "Choose one of the sizes the form offers and save again."
-    },
-    "de": {
-      "title": "Diese VM-Größe gibt es nicht",
-      "body": "Eine VM-Größe ist eine Anzahl CPU-Kerne aus der Liste der angebotenen Größen; RAM und Speicher ergeben sich aus den Kernen.",
-      "action": "Wähle eine der angebotenen Größen und speichere noch einmal."
-    }
-  },
   "merge_release_base": {
     "en": {
       "title": "Releases are merged by a person",

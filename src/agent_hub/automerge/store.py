@@ -557,6 +557,8 @@ DISPATCHED = "dispatched"
 """The event of an order to start the light checks of a head that has none (module docstring, "Finished")."""
 READIED = "readied"
 """The event of an order to mark a finished draft ready for review (module docstring, "Ready")."""
+UNCLEAR = "upstream_error"
+"""The code of an `outdated` outcome after a merge call without a clear answer (`_outcome`): counted like a refusal."""
 TELL_ORDER = (MERGED, STOPPED, "refused", READIED, WAITING_EVENT)
 """The events the task is told of, the first of a decision in this order (`_tell`)."""
 
@@ -636,6 +638,25 @@ def _merged(decision: Decision, outcome: Outcome, *, ordered: bool) -> bool:
     return True
 
 
+def _against_head(decision: Decision, state: State, outcome: Outcome) -> bool:
+    """A refusal, or an `outdated` after a merge call without a clear answer (`UNCLEAR`: GitHub answered 5xx or nothing
+    and then reported no merge of the head), counted against the head (`_outcome`): after `MAX_REFUSALS` of one head the
+    link is `stopped` and the task told, so a GitHub that keeps failing gets no order every round; True when it stops.
+    The facts of a refused attempt stay - the hub orders again only on new facts (ADR-695 section 7) -, while the same
+    facts may be ordered again after an unclear answer: GitHub refused nothing about the head."""
+    refused = outcome.outcome == "refused"
+    name = "refused" if refused else "outdated"
+    refusals = state.refusals + 1
+    decision.events.append((name, outcome.id, name, outcome.code))
+    if refusals >= MAX_REFUSALS:
+        decision.state = replace(state, state=STOPPED, reason=STOPPED, attempt=None, refusals=MAX_REFUSALS, method=None)
+        decision.events.append((STOPPED, outcome.id, STOPPED, outcome.code))
+        return True
+    after = replace(state, state=WAITING, reason=name, attempt=None, refusals=refusals, method=None)
+    decision.state = after if refused else replace(after, facts_key=None)
+    return False
+
+
 def _outcome(decision: Decision, outcome: Outcome, *, ordered: bool = False) -> bool:
     """Take the outcome of the open attempt; True when the decision ends here (`merged`, `stopped`). A refusal or an
     outdated attempt of another attempt changes nothing, but the merge of an attempt the hub ordered for the link
@@ -663,18 +684,8 @@ def _outcome(decision: Decision, outcome: Outcome, *, ordered: bool = False) -> 
             ordered=state.ordered,
         )
         return False
-    if outcome.outcome == "refused":
-        refusals = state.refusals + 1
-        decision.events.append(("refused", outcome.id, "refused", outcome.code))
-        if refusals >= MAX_REFUSALS:
-            decision.state = replace(
-                state, state=STOPPED, reason=STOPPED, attempt=None, refusals=MAX_REFUSALS, method=None
-            )
-            decision.events.append((STOPPED, outcome.id, STOPPED, outcome.code))
-            return True
-        # the facts of the refused attempt stay: the hub orders again only on new facts (ADR-695 section 7)
-        decision.state = replace(state, state=WAITING, reason="refused", attempt=None, refusals=refusals, method=None)
-        return False
+    if outcome.outcome == "refused" or outcome.code == UNCLEAR:
+        return _against_head(decision, state, outcome)
     # outdated: the same facts may be ordered again
     decision.state = replace(state, state=WAITING, reason="outdated", attempt=None, facts_key=None, method=None)
     decision.events.append(("outdated", outcome.id, "outdated", None))
