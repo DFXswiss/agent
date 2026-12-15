@@ -517,22 +517,21 @@ ARCHIVED: tuple[str, ...] = (
 """Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring)."""
 
 ARCHIVES_RESTORED_BY = "20261214151831_restore_archives"
-"""The migration that creates the six archives again, empty, wherever `20261214104832_drop_unneeded_archives` (#1133)
-dropped them: DEV and STG, where the drop ran before, and production and a fresh database, where the same
-`agent-hub migrate` runs the drop first (the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15: the rows of
-the six archives on production are deleted). On a database that still has the archives it changes nothing."""
+"""The migration that creates the six archives again wherever `20261214104832_drop_unneeded_archives` (#1133) dropped
+them (DEV and STG); on a database that kept them it changes nothing. Where both are pending (production, a fresh
+database) `agent-hub migrate` records the drop without running it (`agent_hub.db.migrate.RECORDED_ONLY`)."""
 
 NARROWED_BY = "20261214164822_narrow_archives"
 """The migration of the owner's decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B 2026-12-14),
 after `ARCHIVES_RESTORED_BY`, which it requires and checks is applied: the archives of `ARCHIVED_WHEN` receive only
-the rows named there, and the copy triggers of `NOT_ARCHIVED` are dropped. It deletes no stored row itself; the rows
-of the six archives go with `20261214104832_drop_unneeded_archives`, which the same release runs before (the owner's
-decision of 2026-12-15), so the archives it narrows start empty and do not refill as before."""
+the rows named there, and the copy triggers of `NOT_ARCHIVED` are dropped. It deletes no stored row itself; whether
+the production archives keep the rows of before depends on what the same release does with
+`20261214104832_drop_unneeded_archives` (recorded only, #1224: they stay; run, #1256: they go and start empty)."""
 
 NOT_ARCHIVED: tuple[str, ...] = ("outbox_receipt", "request_nonce")
 """Tables whose deleted rows no archive receives since `NARROWED_BY` (class `not-archived`); their archives stay as
-tables, empty after the drop on production, DEV and STG; rows archived before on another database go with the classes
-`receipt-archive` and `nonce-archive` of `agent-hub storage-cleanup`."""
+tables; rows archived before go with a release that runs the drop (#1256) or with the classes `receipt-archive` and
+`nonce-archive` of `agent-hub storage-cleanup`."""
 
 ARCHIVED_WHEN: Mapping[str, str] = MappingProxyType(
     {
@@ -574,16 +573,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " item of a device's outbox arrived (kind, SHA-256, status); what the item changed is in the rows its"
             " handler wrote, and an item that changed nothing - a repeated dfx_key_state announcement only moves"
             " dfx_issuer.announced_at, a bump column without a history row - leaves no other trace. Decision B names"
-            f" these receipts, dfx_key_state included; {NARROWED_BY} dropped the copy trigger, and the drop the owner"
-            " decided on 2026-12-15 deleted the rows of outbox_receipt_removed on production",
+            f" these receipts, dfx_key_state included; {NARROWED_BY} dropped the copy trigger; outbox_receipt_removed"
+            " keeps the rows archived before until a release runs the drop (#1256)",
         ),
         "request_nonce": (
             "not-archived",
             f"{_DECISION_B}: a request nonce outside the replay window of 600 s (request_nonce.purge and every insert);"
             " the replay check reads only the live table. A nonce is a random value of the signer that guards against"
             " a replay; with its key and time it records only that a key signed a request, which for a read is no"
-            f" other trace. Decision B names the nonces; {NARROWED_BY} dropped the copy trigger, and the drop the owner"
-            " decided on 2026-12-15 deleted the rows of request_nonce_removed on production",
+            f" other trace. Decision B names the nonces; {NARROWED_BY} dropped the copy trigger; request_nonce_removed"
+            " keeps the rows archived before until a release runs the drop (#1256)",
         ),
         "push_key": ("3a", "the hub's private push key (ADR-456)"),
         "community_message": (

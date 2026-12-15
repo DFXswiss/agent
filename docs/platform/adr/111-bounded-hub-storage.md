@@ -787,8 +787,8 @@ The owner's words, verbatim: „der hub speichert alles was der hub bekommt, nic
 The drop is not retired: migration `20261214104832_drop_unneeded_archives` is on develop and stays as merged, since a merged migration never changes.
 It drops the six archives with their rows wherever it runs; DEV and STG ran it and lost the archive rows of before.
 Migration `20261214151831_restore_archives` creates the six archives again with their AFTER DELETE triggers wherever they are missing, and changes nothing where they exist; from then on the retention of the six live tables moves its rows into them as before (section 7, E-66).
-The owner decided first that production never runs the full drop (R2), and #1224 made `agent-hub migrate` record the drop without running it wherever the restore was loaded as well.
-Amended 2026-12-15: the owner decided that the six archives are deleted on production („löschen“, addendum 2026-12-15 below); the production release runs the drop, and #1224's mechanism is removed.
+The owner decided that production never runs the full drop (R2): `agent-hub migrate` records the drop without running it wherever the restore migration is loaded as well (`agent_hub.db.migrate.RECORDED_ONLY`, #1224), so the release needs no step by hand ([runbooks/hub-storage.md](../runbooks/hub-storage.md) §8).
+A release from a commit with #1133 but without #1224 would run the full drop, and about 49 GB of archive rows would be lost.
 An export file written while the drop stood has no archive rows and restores as it is.
 The narrower cleanup follows in its own pull request.
 The rest of this addendum describes the change as #1133 made it and the measurement it was based on; its code beyond the migration is reverted.
@@ -896,7 +896,7 @@ The last checkpoint of each session, logs, uploads, the metadata of every remove
 No audit row is changed or removed, and `audit verify` is not affected.
 
 **Stored rows.**
-This migration deletes no stored row; the rows of the four classes already in the archives are removed only by hand, by `agent-hub storage-cleanup` of #1127 after the owner's approval.
+This migration deletes no stored row; the rows of the four classes already in the archives are removed by hand, by `agent-hub storage-cleanup` of #1127 after the owner's approval, or all at once on production by a release that runs the drop (DFXswiss/agent#1256, the owner's decision of 2026-12-15).
 The class `sample-archive` judges an archived sample against the rollup that was live when the sample was pruned, as the trigger judges it at its delete: the sample counts as taken in only when it counts for a rollup and its `received_at` is at most `received_through` of that rollup.
 That rollup is the first rollup of the sample's bucket archived at or after the sample (`removed_at`), else the live rollup of the bucket; a later rollup of the same bucket - the pass builds a new one after it pruned the old one at 90 days, for a sample whose time the device chose - is not asked (Review 1 of 19c61ecb).
 Before decision B the class counted every sample received within 6 h of its bucket's start, also one that arrived after a stalled pass had made the rollup final.
@@ -904,9 +904,10 @@ A rollup written before the column has no `received_through`, so its archived sa
 
 **Database states.**
 `develop` runs the drop `20261214104832_drop_unneeded_archives`, the restore `20261214151831_restore_archives` and this migration, in that order.
-On production the drop, the restore and this migration are pending: since the owner's decision of 2026-12-15 (addendum below) `agent-hub migrate` runs the drop, which deletes the six archives with their rows, the restore creates them again empty, and this migration narrows their triggers, all in one transaction.
+On production both the drop and the restore are pending, and this migration narrows the triggers of whatever archives the release leaves.
+While `agent-hub migrate` records the drop without running it (`agent_hub.db.migrate.RECORDED_ONLY`, DFXswiss/agent#1224), the restore changes nothing and every archive row stays; with DFXswiss/agent#1256 in the same release (the owner's decision of 2026-12-15) the drop runs, the restore creates the six archives again empty, and they start empty.
 On DEV and STG, where the drop ran before the restore existed, the restore created the archives again, empty, and this migration narrows them.
-A test applies the whole chain to a database of production's shape (archives, full-copy triggers, rows) and to one that ran the drop before, and shows exactly this.
+A test applies the whole chain to a database of production's shape (archives, full-copy triggers, rows) and to one that ran the drop before; for production it asserts the archive rows by what `agent-hub migrate` does with the drop, so it holds with and without DFXswiss/agent#1256.
 
 **Order.**
 `agent-hub migrate` checks a `requires` line only against the files and applies an older pending ID after a newer applied one (ADR-504 section 3), so a restore applied after this migration would bring the full-copy triggers back.
@@ -916,65 +917,16 @@ The migration is idempotent: each step reads the catalog first, and a second run
 **Locks.**
 No live table is rewritten or scanned; replacing a trigger function takes no table lock; adding the column without a default and replacing the triggers of `context_chunk`, `outbox_receipt` and `request_nonce` hold the ACCESS EXCLUSIVE lock of their table for the catalog change within the runner's `lock_timeout`.
 Two indexes on `context_object_removed` (`id`, and `session_id, id` of complete context checkpoints) let the trigger find an object and its successors without reading the whole archive; building them scans only that archive.
+They are built last, after the lock on `context_chunk`, in the order a pruning delete of `context_object` takes the two (its cascade before its archive trigger), so the migration cannot deadlock with such a delete.
 
 **Expected.**
-The growth of the archives falls from about 8.8 GB a day to what still moves: the chunks of the last checkpoint of each session, of logs and uploads, and of chunks deleted on their own; every attachment chunk and rollup; and the samples no rollup took in.
+Before, the archives grew by about 8.8 GB a day (measured 2026-12-12 to 2026-12-14; `context_chunk_removed` took 50 GB from 2026-12-10 to 2026-12-14).
+After this migration only these still move: (a) the chunks of the last checkpoint of a session, when that checkpoint is deleted (logs and uploads alike), and (b) the samples no rollup took in; every rollup and attachment chunk as before (the rollup archive was empty on 2026-12-15, so is the attachment chunk archive).
 Receipts and nonces add nothing.
-How much that is is not measured yet; `agent-hub storage-cleanup --measure` (#1127) does not report the share of archived checkpoints that are the last of their session.
-Two figures give it.
-Before the release, the dry run of the class `checkpoint-superseded` (`agent-hub storage-cleanup --class checkpoint-superseded`, without `--apply`) counts the rows and bytes of `context_chunk_removed` that decision B no longer archives; the rest of that archive is what it still would.
-After the release, the `growth` line of `--measure` reports the rows and bytes `context_chunk_removed` takes per day.
+(a): the live `context_chunk` file was 28 GB on 2026-12-14, of which 8.5 to 25 GB slack (measurement report section 2.1), so 3 to 19.5 GB of live chunks in about 39,000 complete checkpoints (2026-12-12).
+If all of them turn over within the 30-day retention of closed tasks, that is about 0.1 to 0.65 GB a day (estimate); a task that goes on in a new session deletes its previous session's last checkpoint earlier, which this bound does not hold.
+(b): the sample archive grew by about 0.47 GB a day for all samples (measured); the share without a rollup is not measured, so 0 to 0.47 GB a day (estimate); before the release the dry runs of `sample-archive` against `sample-unrolled-expired` measure it.
+GB a day remain: about 0.1 to 1.1, estimate.
+After the release one read-only measurement replaces it: `agent-hub storage-cleanup --measure`, line `growth` (the rows and bytes each archive took per day).
 One session of 14 commits in 5 hours archived 421 MB before and archives one checkpoint now.
-This migration removes no row itself; the rows of the six production archives go with the drop the same release runs (addendum 2026-12-15).
-
-## Addendum 2026-12-15: the six archives are deleted on production
-
-The owner's decision of 2026-12-15, verbatim: „löschen“.
-It was taken after the owner was shown, measured on production, that no page and no API of the hub reads these rows; the only reader is the org export.
-
-**What is deleted.**
-The production release runs migration `20261214104832_drop_unneeded_archives` (#1133, unchanged, checksum `0a120e49…4969e`), which drops these six archives with all their rows (sizes measured on production, the figures of the decision):
-
-- `hub.context_chunk_removed`: 50 GB
-- `hub.metric_sample_removed`: 2.1 GB
-- `hub.request_nonce_removed`: 1.5 GB
-- `hub.outbox_receipt_removed`: 1.1 GB
-- `hub.attachment_chunk_removed`: empty
-- `hub.metric_rollup_removed`: empty
-
-Then `20261214151831_restore_archives` creates them again empty, and `20261214164822_narrow_archives` (addendum B above) decides what they take from then on; the three run in the one transaction of `agent-hub migrate`, so a failed release keeps every row.
-`agent_hub.db.migrate` no longer records any migration without running it: #1224's `RECORDED_ONLY` existed for this drop alone and is removed with its tests.
-The operator step of the runbook hub-storage section 8 that marked the drop applied is not to be taken.
-
-**Relation to decision B of 2026-12-14.**
-Decision B decided what the archives no longer receive: from its release on, nothing new of the kinds it names is written.
-This decision deletes what was already written on production, all of it: also the chunks of the last checkpoint of a session, the samples no rollup took in and every other row that decision B would still have archived, because they were archived before.
-After the release the archives hold only what decision B lets them take from then on.
-
-**What stays.**
-`hub.context_object_removed` and `hub.attachment_object_removed` (the metadata of removed objects), every live table, `hub.audit`, the platform log, `hub.event` and `hub.row_history` keep every row.
-The audit chain is not touched and stays verifiable (`agent-hub audit verify`).
-The rows cannot be brought back except from a backup taken before the release; the release backup (`pg_dump` before `agent-hub migrate`) still holds them.
-
-**Figures** (each marked measured or estimate):
-
-- Freed in the database: about 54.7 GB of table data (50 + 2.1 + 1.5 + 1.1 GB, measured).
-  `DROP TABLE` gives the files back at the commit - the table, its TOAST table, the TOAST index and every index -, and no `VACUUM FULL` is needed.
-  Verified on PostgreSQL 16: `test_restored_archives.py::test_the_release_drops_the_archive_rows_and_restores_the_archives_empty` reads the old files' sizes with `pg_stat_file` and finds 0 bytes after the commit; the emptied first segment of each file is removed at the next checkpoint.
-- `pg_dump`: 77.4 GB on 2026-12-14 12:14 CET with a database of 113 GB (measured).
-  After the drop about 23 to 40 GB (estimate): 77.4 − 54.7 = 22.7 GB if the archives' bytes reach the dump one to one (sealed chunks do not compress), 77.4 × (1 − 54.7 / 113) = 39.9 GB if they shrink like the dump as a whole.
-  The first release backup after the release gives the figure.
-- A full backup (dump and org exports): the org exports lose the archive rows as well; their share of the exports is not measured (the exports were about 48 GiB on 2026-12-11, #1211), so the saving is the dump's above plus an unmeasured part of the exports (estimate); the first nightly backup after the release gives the figure.
-- What refills afterwards: before, the archives grew by about 8.8 GB a day (measured 2026-12-12 to 2026-12-14).
-  After the narrowing only (a) the chunks of the last checkpoint of a session when that checkpoint is deleted and (b) the samples no rollup took in.
-  (a): the live `context_chunk` file was 28 GB on 2026-12-14, of which 8.5 to 25 GB slack (measurement report section 2.1), so 3 to 19.5 GB of live chunks in about 39,000 complete checkpoints (2026-12-12).
-  If all of them turn over within the 30-day retention of closed tasks, that is about 0.1 to 0.65 GB a day (estimate); a task that goes on in a new session deletes its previous session's last checkpoint earlier, which this bound does not hold.
-  (b): the sample archive grew by 0.47 GB a day for all samples (measured); the share without a rollup is not measured, so 0 to 0.47 GB a day (estimate); the dry runs of `sample-archive` against `sample-unrolled-expired` before the release would measure it.
-  GB a day remain: about 0.1 to 1.1, estimate.
-  The read-only measurement that replaces it after the release: `agent-hub storage-cleanup --measure`, line `growth`.
-- The cleanup classes `checkpoint-superseded`, `receipt-archive`, `nonce-archive` and `sample-archive` of #1127 have nothing left to remove on production after the release; they stay for DEV, STG and rows archived later.
-
-**Database states.**
-Production (drop, restore and narrowing pending): the six archives end empty and narrowed.
-DEV and STG (the drop ran before): nothing new is deleted.
-A fresh database: the drop drops archives that are still empty, the restore and the narrowing follow; the same end state.
+This migration removes no row itself (**Database states** for what the release does with the rows already archived).

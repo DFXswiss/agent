@@ -1288,9 +1288,8 @@ Since decision B (migration `20261214164822_narrow_archives`, `agent_hub.storage
 newer complete checkpoint of its session supersedes, the trigger of `metric_sample` skips a sample the rollup of its
 bucket took in (it counts and its `received_at` is at most the rollup's `received_through`), `metric_rollup_removed`
 has the column `received_through` too, and `outbox_receipt` and `request_nonce` have no copy trigger any more.
-On production the release that carries the narrowing runs `20261214104832_drop_unneeded_archives` first (the owner's
-decision of 2026-12-15, ADR-111 addendum 2026-12-15): the six archives of the drop lose every row they held, are created
-again empty by `20261214151831_restore_archives`, and from then on take only what decision B names.
+The rows archived before stay until a release runs `20261214104832_drop_unneeded_archives` (on production with
+DFXswiss/agent#1256, the owner's decision of 2026-12-15) or a cleanup class removes them.
 The index
 `<table>_removed_export` is the export key (`org_id` of the objects, `object_id` of the chunks, `device_id` of
 receipts, samples and rollups).

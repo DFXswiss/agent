@@ -44,9 +44,8 @@ the registry refuses a key defined by two areas, so it cannot express "a second 
    them.
    The check of a resend reads only the live table, so its answer does not change.
    Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_archives`, ADR-111 addendum B): the job
-   deletes the receipts without a copy again.
-   Amended 2026-12-15 (the owner's decision, ADR-111 addendum 2026-12-15): the production release deletes the rows
-   archived before; `hub.outbox_receipt_removed` stays as an empty table.
+   deletes the receipts without a copy again; this decision deletes no row of `hub.outbox_receipt_removed`
+   (a release that runs the drop `20261214104832_drop_unneeded_archives` does, DFXswiss/agent#1256).
 3. **`quota_snapshot.resets_at` becomes nullable** in the same migration: the outbox contract allows `resets_at: null`
    for windows without a known reset time (contract `outbox/objects.json` `body_quota`), the column was `NOT NULL`.
 4. **Handler chains.**

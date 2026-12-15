@@ -36,9 +36,9 @@
 --   `sample-unrolled-expired` keeps them 90 days.
 -- - `metric_rollup` -> `metric_rollup_removed`: every rollup, as before, now with `received_through` (the archive gets
 --   the column, so it stays the twin of its live table).
--- - `outbox_receipt`, `request_nonce`: nothing; the trigger and its function are dropped, the archive table stays
---   (empty where the drop ran; rows archived on another database go with the classes `receipt-archive` and
---   `nonce-archive` of #1127).
+-- - `outbox_receipt`, `request_nonce`: nothing; the trigger and its function are dropped, the archive table stays and
+--   this migration deletes none of its rows (a release that runs the drop or the classes `receipt-archive` and
+--   `nonce-archive` of #1127 remove them).
 -- - `attachment_object`, `attachment_chunk`, `context_object`: unchanged.
 --
 -- No stored row is deleted by this migration, no audit row is touched. It refuses to run unless
@@ -49,9 +49,9 @@
 --
 -- Database states (`develop`'s chain: the drop `20261214104832`, the restore `20261214151831`, then this migration):
 --
--- - production (drop and restore pending): `agent-hub migrate` runs the drop, which deletes the six archives with
---   their rows (the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15), the restore creates them again
---   empty, and this migration narrows their triggers, all in the one transaction of the release;
+-- - production (drop and restore pending): this migration narrows the triggers of the archives the release leaves -
+--   with their rows while `agent-hub migrate` records the drop without running it (`agent_hub.db.migrate.RECORDED_ONLY`,
+--   #1224), empty when the same release runs the drop (#1256, the owner's decision of 2026-12-15);
 -- - DEV and STG (the drop ran before the restore existed): the restore created the archives empty, this migration
 --   narrows them.
 --
