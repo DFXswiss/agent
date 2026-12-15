@@ -2799,6 +2799,7 @@
    "/$defs/auto_merge_conditions/properties/quiet_minutes/maximum": "setting",
    "/$defs/auto_merge_facts/properties/approvals/maximum": "external",
    "/$defs/auto_merge_facts/properties/merge_methods/maxItems": "external",
+   "/$defs/auto_merge_read_detail/properties/status/maximum": "external",
    "/$defs/board/properties/columns/maxItems": "answer",
    "/$defs/board/properties/position/maximum": "integer",
    "/$defs/board/properties/unmapped/maxItems": "answer",
@@ -4080,7 +4081,8 @@
    "/properties/conditions/properties/github_approvals/maximum": "setting"
   },
   "contracts/audit/pr.auto_merge.json": {
-   "/properties/approvals/maximum": "external"
+   "/properties/approvals/maximum": "external",
+   "/properties/read_status/maximum": "external"
   },
   "contracts/audit/pr.auto_merge_setting.json": {
    "/properties/quiet_minutes/maximum": "setting",
