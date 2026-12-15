@@ -4742,8 +4742,8 @@ all others → `{}`.
 ### 8.3 Operation registration (runner → hub)
 
 `POST /v1/device/operations`:
-`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,posted,pull},dispatch_pull?:{epoch,tags}}`
-→ `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}}` (the ADR-631 fields and `executor_id` below).
+`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,posted,pull},dispatch_pull?:{epoch,tags,workflow?}}`
+→ `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused}}` (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
 `github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `params_invalid` when its registration names no
