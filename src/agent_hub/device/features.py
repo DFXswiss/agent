@@ -203,14 +203,15 @@ and to such devices (`agent_hub.capacity.room.for_moves`); a device without it k
 children stay with it and no ADR-631 move asks it to release a session. The queue moves of ADR-953 after 600 s are
 unchanged (`queue_move`, which such a runner answers)."""
 MAX_FEATURES = 48
-"""Room for every token a runner announces (at most 40 since `login.program`, `vm.cpus`, ADR-1085, `mac.booking`,
-ADR-1106, `profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538
-steps P2 and P3: the 29 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, `orchestrator.lookups`, ADR-912,
-`profile.tools`, `mac.booking` and `vm.cpus`, the three GitHub ways and `ci.checks` after a CI area, ADR-631, the two
-`agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings, the two
-`agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces, the two runtime features of an
-attested golden and `login.program` of a device that runs the second program's login) and some more; a token cut off
-here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full announcement whole."""
+"""Room for every token a runner announces (at most 41 since `capacity.move`, ADR-1284, `login.program`, `vm.cpus`,
+ADR-1085, `mac.booking`, ADR-1106, `profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`,
+ADR-1027, and ADR-538 steps P2 and P3: the 30 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706,
+`orchestrator.lookups`, ADR-912, `profile.tools`, `mac.booking`, `vm.cpus` and `capacity.move`, the three GitHub ways
+and `ci.checks` after a CI area, ADR-631, the two `agent_runner.sync.ws.RELAY_FEATURES` of an installation with the
+relay's settings, the two `agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces, the two runtime
+features of an attested golden and `login.program` of a device that runs the second program's login) and some more; a
+token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full
+announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

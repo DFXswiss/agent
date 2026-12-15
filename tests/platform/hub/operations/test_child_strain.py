@@ -8,6 +8,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.device.features import CAPACITY_MOVE
 from agent_hub.operations import placement
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate
@@ -25,11 +26,11 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
         return load.Inputs(list(found))
 
     def announced(_connection: Any, device: Any, feature: str) -> bool:
-        assert feature == placement.CAPACITY_MOVE
+        assert feature == CAPACITY_MOVE
         return str(device) not in older
 
     def outdated(_connection: Any, devices: Any, feature: str) -> list[str]:
-        assert feature == placement.CAPACITY_MOVE
+        assert feature == CAPACITY_MOVE
         return sorted(str(item) for item in devices if str(item) in older)
 
     monkeypatch.setattr(placement, "announced", announced)
