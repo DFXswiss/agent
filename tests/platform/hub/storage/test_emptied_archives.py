@@ -410,9 +410,7 @@ def identities(connection: Connection) -> dict[str, int | None]:
 
 
 def highest(connection: Connection, table: str) -> int:
-    row = connection.execute(
-        sql.SQL("SELECT max(removed_seq) FROM {}").format(sql.Identifier("hub", table))
-    ).fetchone()
+    row = connection.execute(sql.SQL("SELECT max(removed_seq) FROM {}").format(sql.Identifier("hub", table))).fetchone()
     assert row is not None and row[0] is not None
     return int(row[0])
 
