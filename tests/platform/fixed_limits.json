@@ -588,6 +588,7 @@
    "MAX_POINTER_LENGTH": "size"
   },
   "src/agent_runner/operations/failures.py": {
+   "MESSAGE_MAX": "size",
    "POINTERS_MAX": "answer",
    "POINTER_MAX": "size"
   },

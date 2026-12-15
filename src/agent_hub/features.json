@@ -132,8 +132,8 @@
     "pulls_stale_by_person": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },

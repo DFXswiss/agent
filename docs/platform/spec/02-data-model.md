@@ -471,8 +471,8 @@ stays) and `interruption_ended_at` (its device was back before a move; interrupt
 `failover_of` (the lost session a successor continues), `redeliver_event_id` (the prompt a lost session hands to its
 successor again), `restore_object` (the checkpoint pinned for a successor).
 
-A task that moves off a device short of room (ADR-631, hub migration `0103_task_move_marks`; a mark is set only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1` - or, whatever the gate says, for a task whose work VM start is stuck (ADR-953 decision 4, its audit row `task.queue_wait` `moving` names the request) - off until implementation step 5 is merged;
-with the gate off an open mark is still cleared - by the job's `marks.expire` and at the end of the session, whose carry-over completes the move of a session released before - and kept in `session_release`, so switching the gate off strands no mark): on the main session the hub asks to release, the mark `release_requested` - `session.release_requested_at` (hub time of the request;
+A task that moves off a device short of room (ADR-631, hub migration `0103_task_move_marks`; a mark is set by the job of ADR-631 and for a task whose work VM start is stuck (ADR-953 decision 4, its audit row `task.queue_wait` `moving` names the request), always since ADR-1284;
+an open mark is cleared by the job's `marks.expire` and at the end of the session, whose carry-over completes the move, and kept in `session_release`): on the main session the hub asks to release, the mark `release_requested` - `session.release_requested_at` (hub time of the request;
 not a state, the session keeps its state) and `release_closed_at` (cleared again on `busy`, without an answer within `RELEASE_TIMEOUT`, or at the end of the session;
 the mark is open while the first is set and the second is not), `release_target` (the device with room the hub chose, `ON DELETE RESTRICT`), `release_cut` (the request cuts a turn that waits for a work VM, ADR-631 §6) with `release_event_id` (the queue prompt of that turn, set exactly with a cut;
 CHECK `session_release_mark`), `release_outcome` (`releasing`, `cutting` or `busy`, the device's outbox item `session_release`) and `release_need_mib` (integer ≥ 0: the task's need at the request - its work VMs and its starts waiting in a VM start queue -, booked on the target while the mark is open and for the next session until it has a VM,
@@ -1347,7 +1347,8 @@ may only read and insert; 08-monitoring.md section 4.1).
   - Notes: `hash = sha256_hex("agent-audit-v1\n" ‖ seq ‖ "\n" ‖ canonical(row without hash fields) ‖ "\n" ‖ (prev_hash or "-"))`
     The partial index `audit_session_action` (`session_id`, `action`, `at`) holds the rows of the actions `session.prompt_refused`, `session.control`, `task.moved` and `task.queue_wait`.
     The prompt routing and the checks around it read these rows by session through it (`agent_hub.sessions.prompts`, `.failover`, `.retry`, `agent_hub.capacity.marks`), never a session's other audit rows.
-    The partial index `audit_pr_outcome` (`task_id`, `target_id`) holds the rows `pr.outcome` (`agent_hub.tasks.completion`).
+    The partial index `audit_link_outcome` (`task_id`, `target_id`) holds the rows `pr.outcome` (`agent_hub.tasks.completion`).
+    Migration `20261214164819_routing_indexes` built it as `audit_pr_outcome`, and migration `20261215201500_audit_link_outcome` builds it again as `audit_link_outcome` and drops the old one, because no name of the hub names a pull request (KOR-33).
     The partial index `audit_task_action` (`task_id`, `action`, `seq`) holds the rows `task.placement`, of which the newest names who stored a task's device (`agent_hub.scheduler.load.task_pin`), and `task.queue_wait`, read once per task and outcome (`agent_hub.capacity.stuck.record`).
     All three are built concurrently (migration `20261214164819_routing_indexes`).
 - Table: `audit_checkpoint` [AO]

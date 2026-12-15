@@ -92,6 +92,8 @@
   "resets": "Reset {at} ({in})",
   "next-release": "nächste Freigabe {at} ({in})",
   "own": "eigene Sessions",
+  "email.unknown": "E-Mail unbekannt",
+  "name.email": "{name} ({email})",
   "fullest": "höchstes Fenster",
   "status.logged_in": "angemeldet",
   "status.not_logged_in": "nicht angemeldet",

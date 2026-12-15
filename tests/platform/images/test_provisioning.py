@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from agent_guest import config as guest_config
+from agent_runner.vm import golden as golden_build
 from tests.platform.test_import_boundaries import SRC, STDLIB, imports_of
 
 IMAGES = Path(__file__).resolve().parents[3] / "images"
@@ -641,6 +642,70 @@ def test_the_agent_tool_wheels_cover_its_third_party_imports() -> None:
         assert url.endswith(".whl")
         assert re.fullmatch(r"[0-9a-f]{64}", digest)
         assert "none-any" in url or "aarch64" in url
+
+
+# The import names of a tool wheel that are not the wheel's name (cffi ships its C backend as a module of its own).
+WHEEL_MODULES = {"cffi": ("cffi", "_cffi_backend")}
+# Put before the golden's own import check: the interpreter finds only what `/opt/agent-orch/lib` holds in the image -
+# the standard library, the copied tree (argv[1]) and the modules of the tool's wheels (argv[2]) - and nothing of the
+# test environment's other distributions (psycopg, fastapi, ...) or of the source tree.
+GOLDEN_ONLY = """
+import importlib.abc, importlib.machinery, sys
+LIB, WHEELS = sys.argv[1], frozenset(sys.argv[2].split(","))
+TREE = frozenset({"agent_platform", "agent_runner", "agent_guest", "agent_cli"})
+
+
+class GoldenOnly(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        top = name.partition(".")[0]
+        if top in TREE:
+            found = importlib.machinery.PathFinder.find_spec(name, [LIB] if path is None else path)
+            if found is None:
+                raise ModuleNotFoundError(f"No module named {name!r} in the golden's tree", name=name)
+            return found
+        # `_sysconfigdata_<abiflags>_<platform>_<multiarch>` is the standard library's own build configuration
+        # (`sysconfig` imports it, e.g. for `zoneinfo`'s TZPATH); its name depends on the platform, so it is missing
+        # from `sys.stdlib_module_names`, yet every CPython ships it in its standard library
+        if top in sys.stdlib_module_names or top.startswith("_sysconfigdata") or top in WHEELS:
+            return None
+        raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+
+
+sys.meta_path.insert(0, GoldenOnly())
+"""
+
+
+def test_the_agent_tool_loads_from_the_golden_tree_with_its_wheels_only(tmp_path: Path) -> None:
+    """The golden's own import check of the agent tool (install.sh step `agent tool`, which ends the build with `the
+    agent tool does not load as agent-orch`), run on the tree the build copies to `/opt/agent-orch/lib` - the bundle's
+    members (`golden._bundle_members`) of the parts install.sh copies - with nothing importable beyond the standard
+    library and the tool's wheels. The static closure above cannot see a module the tree lacks or a distribution the
+    test environment has; this runs the imports themselves (the release of 2026-12-14 failed on `psycopg`)."""
+    text = INSTALL.read_text(encoding="utf-8")
+    found = re.search(r"^for part in ([a-z_ ]+); do$", text, re.MULTILINE)
+    assert found is not None
+    parts = found.group(1).split()
+    assert parts == ["agent_platform", "agent_runner", "agent_guest"]
+    copied = " ".join(f'"$BUNDLE/{name}"' for name in golden_build.TOOL_FILES)
+    assert f'install -m 0644 {copied} "$tool_dir.part/lib/agent_cli/"' in text
+    lib = tmp_path / "lib"
+    for name, path in golden_build._bundle_members(golden_build.load_source(root=IMAGES.parent)):
+        top = name.split("/")
+        if top[0] == "src" and (top[1] in parts or name in golden_build.TOOL_FILES):
+            (lib / name[4:]).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, lib / name[4:])
+    start = text.index("runuser -u agent-orch -- /usr/bin/python3 -I -c \"$(cat <<'PY'\n")
+    check = text[text.index("\n", start) + 1 : text.index("\nPY\n", start)]
+    assert 'sys.path.insert(0, "/opt/agent-orch/lib")' in check
+    check = check.replace('"/opt/agent-orch/lib"', "LIB")
+    wheels = [module for wheel in tool_wheels(text) for module in WHEEL_MODULES.get(wheel, (wheel,))]
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", GOLDEN_ONLY + check, str(lib), ",".join(wheels)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
 
 
 def test_the_guest_agents_cryptography_is_the_pinned_wheel_for_the_control_process_alone() -> None:
