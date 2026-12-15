@@ -1,0 +1,7 @@
+{
+  "summary": "A log reference may name the full length of an output and where it stays (bytes, kept) instead of a stored log object, and the session files export names no handed-over run, merged in #1046 without a change file.",
+  "parts": [],
+  "covers": [
+    "c3d31e64ac08e3cc111acfab5f6ced520746bd28"
+  ]
+}
