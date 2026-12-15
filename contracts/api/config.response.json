@@ -226,6 +226,10 @@
         "pulls_stale_by_person": {
           "type": "boolean",
           "description": "contracts/changes/PR-STALE-BY-PERSON.md: the rows of a workgroup's pull-request links carry the hub's responsible person (person_id) and the first page of its open list stale_people, the open pull requests older than 24 hours per responsible person; absent from a hub older than the feature, which a client reads as off"
+        },
+        "start_device_capacity": {
+          "type": "boolean",
+          "description": "ADR-1291 (contracts/changes/START-DEVICE-CAPACITY.md): the route GET /v1/monitoring/runner-hours exists, the start page shows the chart Net free over time of the devices below the one of the subscriptions and the hourly charts of the used device capacity, which the monitoring page shows too; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

@@ -1636,12 +1636,14 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     All data the hub receives that is informative or useful in any way is under a complete deletion ban.
     A break of the rule is a review defect (`CONTRIBUTING.md`, `REVIEW.md`).
   - Status: teils
-  - Where: the last contact time of a device is kept (`device_presence.disconnected_at`, hub migration `0095_device_presence_kept`); the other places where the hub deletes are open deviations in [KONZEPT part D](../KONZEPT.md#d-offen), each for the owner's decision
+  - Where: the last contact time of a device is kept (`device_presence.disconnected_at`, hub migration `0095_device_presence_kept`); the other places where the hub deletes are open deviations in [KONZEPT part D](../KONZEPT.md#d-offen), each for the owner's decision.
+    The owner's decisions of 2026-12-14 and 2026-12-15 allow named deletions by hand with `agent-hub storage-cleanup` ([ADR-111](../adr/111-bounded-hub-storage.md), addenda 2026-12-14 and 2026-12-15), among them live checkpoints above 32 MiB sealed before 2026-12-11 and logs taken before 2026-12-13, both of tasks no session works on.
 - ID: E-67
   - Ref: [E-67](../KONZEPT.md#e-67)
   - Rule (short): The hub stores what it needs for its work and nothing it does not: nothing GitHub holds, nothing twice, no copies of code (owner decision of 2026-12-12: a checkpoint holds no workspace, the code comes back from git; before, no copies of files of the file history).
     A checkpoint is at most 32 MiB, a larger one stays on its runner device; logs keep their own limit.
     The hub deletes nothing: E-66 holds, nothing of E-66 is decided here.
+    The deletions by hand of the owner's decision of 2026-12-15 under E-66 may take stored checkpoints above 32 MiB sealed before 2026-12-11 and stored logs, both of tasks no session works on.
   - Status: gebaut
   - Where: [ADR-072](../adr/072-session-context-resume.md), addendum 2026-12-12: the guest exports no workspace, the runner strips every `work/` member and names the repositories by reference (`git.json` v2), the restore checks them out from git and names what git did not hold;
     [ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08: the guest no longer exports `file-history` and the runner leaves it out of an older guest's archive; `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` 32 MiB per checkpoint, a larger one is refused (`413 quota_exceeded`) and the refusal deletes nothing; `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bounds nothing (no log stored, ADR-080 addendum)

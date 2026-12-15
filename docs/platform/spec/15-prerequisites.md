@@ -148,6 +148,12 @@ packages that add them.
   - Why it is needed: the author may not write the scope; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
   - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
   - Started by: client
+- Code: `backup_unhealthy`
+  - Where: request (`GET /v1/health/backup`)
+  - Class: `technical`
+  - Why it is needed: the hub answers, but the backup of its database failed, is stale or its state cannot be read; an outside monitor must see that as an answer of its own and not as `unavailable`
+  - Handling: the step the platform starts (E-05): the monitor that asks alerts the operator, who reads the reasons of the answer and repairs the backup; the next read of the status file clears it
+  - Started by: client
 - Code: `branch_exists`
   - Where: operation
   - Class: `input`

@@ -61,6 +61,8 @@ no workspace copy is completed. What the hub stored before stays (rule E-66): me
 complete log of the task stored before (`task_log`, `task_log_chunk`; the hub holds no key), a workspace copy stays
 unread, and neither `expire` nor the retention of closed tasks (`agent_hub.storage.contexts.closed`) takes a workspace
 copy.
+Since the owner's decision of 2026-12-15 the operator may remove such logs by hand (class `log-stored` of
+`agent_hub.storage.classes`); a removed log is no longer readable.
 
 **Pull-request links** (`POST /v1/device/pr-links` `{session_id, epoch, tag, sealed?}`, `device:session` as above,
 but also from a subagent session - the runner registers every pull request with the session that opened it, and before

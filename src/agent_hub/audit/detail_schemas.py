@@ -222,6 +222,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_fixed",
                         "combination_unavailable",
                         "vm_size_invalid",
+                        "backup_unhealthy",
                     ],
                 }
             ],
@@ -2365,6 +2366,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_fixed",
                         "combination_unavailable",
                         "vm_size_invalid",
+                        "backup_unhealthy",
                     ],
                 }
             ],
@@ -2770,6 +2772,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.monitoring.capacity": {"properties": {}, "required": []},
     "read.monitoring.job": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
+    "read.monitoring.runner_hours": {"properties": {}, "required": []},
     "read.monitoring.runner_usage": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.monitors": {"properties": {}, "required": []},

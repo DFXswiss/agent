@@ -99,14 +99,7 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
     newest = _newest(connection, task.id, settings.capacity_refusals())
     if str(newest[0][0]) != str(session_id):
         return None
-    held = cast(
-        tuple[bool],
-        connection.execute(
-            "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE session_id = %s AND action = 'session.control'"
-            " AND detail->>'action' = 'stop')",
-            (session_id,),
-        ).fetchone(),
-    )[0]
+    held = cast(tuple[bool], connection.execute(prompts.STOPPED_BY_PERSON_SQL, (session_id,)).fetchone())[0]
     if held:
         return None
     refused = prompts.routing(connection, [task.id])[str(session_id)]
