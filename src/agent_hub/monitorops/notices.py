@@ -248,11 +248,14 @@ def close_ended(connection: Connection, task: TaskRow, now: datetime) -> list[UU
     return [notice for notice in ordered if notice is not None]
 
 
+_LIVE_LIST = ", ".join(f"'{state}'" for state in LIVE)
 _ON_DEVICE = (
     f"SELECT DISTINCT h.user_id FROM {ROWS} h JOIN hub.session s ON s.task_id = h.task_id"
-    " WHERE s.depth = 0 AND s.device_id = %s AND s.state = ANY(%s) ORDER BY h.user_id"
+    f" WHERE s.depth = 0 AND s.device_id = %s AND s.state IN ({_LIVE_LIST}) ORDER BY h.user_id"
 )
-"""The owners with a hosted orchestrator's main session live on the device (`listed` then checks it is the newest)."""
+"""The owners with a hosted orchestrator's main session live on the device (`listed` then checks it is the newest);
+the states as a literal list, so the read probes the partial index `session_device_live` (hub migration
+`20261215221915_session_device_live`) instead of every session the device ever ran."""
 _NEWEST_PER_TASK = (
     "SELECT n.id, n.task_id, t.number, n.event FROM (SELECT DISTINCT ON (task_id) id, task_id, event, ordered_at"
     " FROM hub.monitor_notice WHERE owner_id = %s AND delivered_at IS NULL"
@@ -265,7 +268,7 @@ _NEWEST_PER_TASK = (
 def listed(connection: Connection, device: UUID) -> list[dict[str, Any]]:
     """The notices this device is to hand to an owner's hosted orchestrator, one prompt per session (module
     docstring)."""
-    owners = connection.execute(_ON_DEVICE, (device, list(LIVE))).fetchall()
+    owners = connection.execute(_ON_DEVICE, (device,)).fetchall()
     found: list[dict[str, Any]] = []
     for (owner,) in owners:
         session = _serving(connection, owner)

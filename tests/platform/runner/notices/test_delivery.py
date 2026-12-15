@@ -177,10 +177,65 @@ def test_an_outcome_the_hub_did_not_take_is_reported_again(hub: Hub, handed: lis
 
     asyncio.run(body())
     assert len([call for call in hub.calls if call[0] == "POST"]) == 2
+    assert len(handed) == 2  # the report failed: reported again, not handed again; told once the hub took it
     assert ctx.log.lines == [
         f"runner.notices report_failed id={KEY} error=HubTransportError",
         f"runner.notices report_refused id={KEY} code=not_found",
     ]
+
+
+@pytest.mark.parametrize(
+    ("refusal", "code"),
+    [
+        (HubRefusal(503, "unavailable", retry_after=1), "unavailable"),
+        (HubRefusal(429, "rate_limited", retry_after=30), "rate_limited"),
+    ],
+)
+def test_a_refusal_that_holds_is_reported_again_after_the_hub_s_time(
+    hub: Hub, handed: list[Any], monkeypatch: pytest.MonkeyPatch, refusal: HubRefusal, code: str
+) -> None:
+    """A `503` or `429` took nothing: the delivered notice is not handed again and its outcome is reported again once
+    the hub's `Retry-After` has passed, never earlier; only the hub's answer makes it told (the regression of a
+    temporary refusal recorded as told, after which the notice stayed listed forever)."""
+    ctx = context()
+    clock = [100.0]
+    monkeypatch.setattr(delivery, "_now", lambda: clock[0])
+    hub.listed += [{"notices": [NOTICE]}] * 4 + [{"notices": []}]
+    hub.posted += [refusal, {"state": "delivered"}]
+    RESULTS[:] = [True, True]
+
+    async def body() -> None:
+        await delivery.run_once(ctx)  # handed and delivered; the hub refuses the report for now
+        assert delivery.memory(ctx).not_before == {KEY: 100.0 + refusal.retry_after}  # type: ignore[operator]
+        clock[0] += refusal.retry_after - 0.5  # type: ignore[operator]
+        await delivery.run_once(ctx)  # before the hub's time: nothing is sent
+        clock[0] += 1
+        await delivery.run_once(ctx)  # the hub takes it now
+        await delivery.run_once(ctx)  # told: nothing more
+        await delivery.run_once(ctx)
+        kept = delivery.memory(ctx)
+        assert (kept.reported, kept.delivered, kept.not_before) == ({}, set(), {})
+
+    asyncio.run(body())
+    assert len(handed) == 2  # once, and once more after it was told (the hub still listed it)
+    posts = [call for call in hub.calls if call[0] == "POST"]
+    assert len(posts) == 2
+    assert ctx.log.lines == [f"runner.notices report_refused id={KEY} code={code}"]
+
+
+def test_a_refusal_without_a_time_is_reported_with_the_next_fetch(hub: Hub, handed: list[Any]) -> None:
+    ctx = context()
+    hub.listed += [{"notices": [NOTICE]}] * 2
+    hub.posted += [HubRefusal(500, "internal"), {"state": "delivered"}]
+    RESULTS[:] = [True]
+
+    async def body() -> None:
+        await delivery.run_once(ctx)
+        await delivery.run_once(ctx)
+
+    asyncio.run(body())
+    assert len(handed) == 1
+    assert [call[2]["outcome"] for call in hub.calls if call[0] == "POST"] == ["delivered", "delivered"]
 
 
 def test_a_failing_hand_over_ends_only_its_notice(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -223,3 +278,20 @@ def test_the_task_fetches_on_each_hint_and_tick(monkeypatch: pytest.MonkeyPatch)
     assert rounds == [0, 1, 2]
     assert ctx.log.lines == ["runner.notices tick_failed error=RuntimeError"]
     assert delivery.memory(ctx) is delivery.memory(ctx)
+
+
+def test_a_held_back_report_is_forgotten_with_its_notice(hub: Hub, handed: list[Any]) -> None:
+    """The hub no longer lists a notice whose report waits for the hub's time: nothing of it is kept."""
+    ctx = context()
+    hub.listed += [{"notices": [NOTICE]}, {"notices": []}]
+    hub.posted.append(HubRefusal(503, "unavailable", retry_after=60))
+    RESULTS[:] = [True]
+
+    async def body() -> None:
+        await delivery.run_once(ctx)
+        assert set(delivery.memory(ctx).not_before) == {KEY}
+        await delivery.run_once(ctx)
+
+    asyncio.run(body())
+    kept = delivery.memory(ctx)
+    assert (kept.delivered, kept.not_before) == (set(), {})

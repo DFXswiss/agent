@@ -1,7 +1,9 @@
 """U-HUB-notices (timing, ADR-1191, ADR-1316 P4): `GET /v1/device/notices` and every path of
 `POST /v1/device/notices/{id}` answer each call within 100 ms in the hub's process, on a real PostgreSQL, over a
 `hub.monitor_notice` of 200,000 delivered notices of other owners and 20,000 delivered ones of the measured owner, with
-the newest undelivered notice of each of 100 monitor tasks of the measured owner listed (the list's maximum).
+the newest undelivered notice of each of 100 monitor tasks of the measured owner listed (the list's maximum). The
+measured device also carries production's volume of sessions: 200,000 ended main sessions of other tasks and 2,000
+ended ones of the owner's hosted orchestrator, beside 2,000 hosted orchestrators of other users.
 
 Each call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole ASGI stack of the auto-fix
 timing test (`Timer`): from the hand-over of the request to the app to the hand-over of the answer's last byte. Every
@@ -16,6 +18,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.http import limits
@@ -25,6 +28,25 @@ from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator
 from tests.platform.hub.operations.support import Ops
 
 TASKS = 100
+ENDED_SESSIONS, ORCHESTRATOR_SESSIONS, HOSTED = 200_000, 2_000, 2_000
+SESSIONS_SQL = (
+    "INSERT INTO hub.session SELECT r.* FROM hub.session s, generate_series(1, %s) g,"
+    " LATERAL jsonb_populate_record(NULL::hub.session, to_jsonb(s) || jsonb_build_object('id', gen_random_uuid(),"
+    " 'task_id', CASE WHEN %s THEN s.task_id ELSE gen_random_uuid() END, 'state', 'stopped',"
+    " 'created_at', s.created_at - make_interval(secs => g))) r WHERE s.id = %s"
+)
+"""Copies of a session row (one `jsonb_populate_record` per row: `(f(...)).*` would call it once per column)."""
+HOSTED_SQL = (
+    "INSERT INTO hub.task SELECT r.* FROM hub.task t, generate_series(1, %s) g,"
+    " LATERAL jsonb_populate_record(NULL::hub.task, to_jsonb(t) || jsonb_build_object("
+    "'id', gen_random_uuid(), 'number', t.number + 100000 + g, 'rank', t.rank || g::text || 'z')) r"
+    " WHERE t.id = (SELECT task_id FROM hub.session WHERE id = %s)"
+)
+OTHER_HOSTED_SQL = (
+    "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number)"
+    " SELECT t.id, gen_random_uuid(), now(), 1 FROM hub.task t WHERE t.number > 100000 AND t.org_id ="
+    " (SELECT org_id FROM hub.session WHERE id = %s)"
+)
 OTHERS, OWN = 200_000, 20_000
 OTHERS_SQL = (
     "INSERT INTO hub.monitor_notice (id, task_id, owner_id, event, ordered_at, delivered_at, delivered_by)"
@@ -37,7 +59,9 @@ OWN_SQL = (
 
 
 @pytest.mark.timing
-def test_the_notice_routes_stay_below_100_ms(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_notice_routes_stay_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     now = _now(ops)
@@ -48,7 +72,15 @@ def test_the_notice_routes_stay_below_100_ms(ops: Ops, monkeypatch: pytest.Monke
     ]
     ops.desk.execute(OTHERS_SQL, tasks[0], now, now, ops.device.id, OTHERS)
     ops.desk.execute(OWN_SQL, tasks[0], ops.scene.writer.id, now, now, ops.device.id, OWN)
-    ops.desk.execute("ANALYZE hub.monitor_notice")
+    # the seed's sessions are copies of a main session of the hub's own (a main session has no agent path)
+    owner.execute("ALTER TABLE hub.session DISABLE TRIGGER session_agent_path")
+    owner.execute(SESSIONS_SQL, (ENDED_SESSIONS, False, session))
+    owner.execute(SESSIONS_SQL, (ORCHESTRATOR_SESSIONS, True, session))
+    owner.execute("ALTER TABLE hub.session ENABLE TRIGGER session_agent_path")
+    owner.execute(HOSTED_SQL, (HOSTED, session))
+    owner.execute(OTHER_HOSTED_SQL, (session,))
+    for table in ("monitor_notice", "session", "task", "hosted_orchestrator_task"):
+        owner.execute(f"ANALYZE hub.{table}")
     device = ops.fleet.client(ops.device)
     [notice] = ok(device.get("/v1/device/notices"))["notices"]
     assert (notice["id"], len(notice["covers"])) == (listed[-1], TASKS)

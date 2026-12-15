@@ -13,6 +13,8 @@ from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.crypto.ids import uuid7
 from agent_hub.monitorops import notices
 from agent_hub.notices import monitor
+from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.monitor.test_monitor import _alerts, _checked, _now, _on, _report, _run, _section, _sweep
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -37,6 +39,11 @@ def _notices(ops: Ops, task: str) -> list[tuple[str, Any]]:
         "SELECT event, delivered_at FROM hub.monitor_notice WHERE task_id = %s ORDER BY ordered_at, id", task
     )
     return [(row[0], row[1]) for row in rows]
+
+
+def _hinted(published: MemoryPublisher) -> list[str]:
+    """The devices the hint `notice_now` went to."""
+    return [str(item.audience.id) for item in published.items() if item.frame == NOTICE_HINT]
 
 
 def _listed(ops: Ops, device: Any = None) -> list[dict[str, Any]]:
@@ -112,6 +119,8 @@ def test_a_brake_without_an_orchestrator_orders_no_notice(ops: Ops) -> None:
         answer = _put(ops, key, outcome=outcome)
         assert (answer.status_code, answer.json()) == (200, {"state": "open"})
     assert [item["id"] for item in _listed(ops)] == [key]  # held and refused: listed again
+    older = ops.fleet.client(ops.device).put(f"/v1/device/monitor/notices/{key}", json={"notices": [key]})
+    assert older.status_code == 404  # an older runner's report of before ADR-1316 P4: the route is gone
     delivered = _put(ops, key)
     assert (delivered.status_code, delivered.json()) == (200, {"state": "delivered"}), delivered.text
     assert _put(ops, key).status_code == 200  # a repeat changes nothing
@@ -199,7 +208,7 @@ def _events(ops: Ops, task: str) -> list[str]:
     return [event for event, _at in _notices(ops, task)]
 
 
-def test_a_wake_s_turn_is_told_at_its_own_end_once(ops: Ops) -> None:
+def test_a_wake_s_turn_is_told_at_its_own_end_once(ops: Ops, published: MemoryPublisher) -> None:
     """A wake's prompt waits behind a person's prompt: the end of the person's turn tells nothing (no report of the
     wake's turn), the device's report of the wake's own turn orders exactly one notice."""
     now = _now(ops)
@@ -215,8 +224,10 @@ def test_a_wake_s_turn_is_told_at_its_own_end_once(ops: Ops) -> None:
     assert _turn(ops, task, wake, ops.scene.other_device) == 404
     assert _turn(ops, task, new_id()) == 404  # neither a wake of the task nor its asked prompt
     assert _events(ops, task) == []  # the person's turn the wake waited behind ended: nothing is told
+    published.clear()
     assert _turn(ops, task, wake) == 200  # the wake's own turn ended
     assert _events(ops, task) == ["turn_end"]
+    assert _hinted(published) == [ops.device.id]  # the orchestrator's device fetches the notice at once
     [listed] = _listed(ops)
     assert listed["text"].startswith("Monitor task #")
     assert "ended a turn" in listed["text"]
@@ -382,7 +393,7 @@ def _ends(ops: Ops) -> list[tuple[str, str, Any]]:
     return [(row[0], row[3]["reason"], row[3]["notice_id"]) for row in audit_rows(ops.desk, "monitor.turn")]
 
 
-def test_a_session_that_ends_mid_turn_closes_its_watch_once(ops: Ops) -> None:
+def test_a_session_that_ends_mid_turn_closes_its_watch_once(ops: Ops, published: MemoryPublisher) -> None:
     """The session a wake went to ends before the turn the wake started ended: no device can report that turn any
     more, so it is not listed; the sweep closes the watch once (`session_ended`) and still orders the notice, and a
     newer session that takes the task over never gets the old watch."""
@@ -398,8 +409,10 @@ def test_a_session_that_ends_mid_turn_closes_its_watch_once(ops: Ops) -> None:
     _stopped(ops, session)
     _successor(ops, session)
     assert _turns(ops) == []  # neither the ended session's device nor the new session gets the old watch
+    published.clear()
     _sweep(ops, now + timedelta(seconds=1))
     assert _events(ops, task) == ["turn_end"]
+    assert _hinted(published) == [ops.device.id]  # the sweep tells the orchestrator's device of the notice
     [ended] = ops.desk.rows("SELECT turn_ended_at, turn_end_reason FROM hub.monitor_wake WHERE id = %s", wake)
     assert ended[0] is not None
     assert ended[1] == "session_ended"

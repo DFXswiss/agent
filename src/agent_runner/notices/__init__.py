@@ -13,7 +13,9 @@ notices for the sessions it runs, hands each one's text unchanged to its session
   is the platform's, never a person's instruction - under the hub's prompt ID, so a notice handed twice is one).
 - **Outcome** (`report`, `POST /v1/device/notices/{id}` `{kind, outcome, session_id, covers, code}`): `delivered`, or
   `held` while the session cannot take it now; the hub lists a held notice again. Each outcome is reported once while
-  the hub lists the notice; one the hub could not be told is reported with the next fetch.
+  the hub lists the notice. It counts as told only when the hub took it or answered that the notice is no longer open
+  (`404`); after any other refusal or a hub that cannot be reached it is reported with a later fetch, after a refusal
+  with `Retry-After` (`429`, `5xx`) not before the hub's time, and a delivered notice is never handed twice.
 
 Nothing is logged with a text.
 """

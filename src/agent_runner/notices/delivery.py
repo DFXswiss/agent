@@ -43,6 +43,12 @@ class Memory:
 
     reported: dict[str, str] = field(default_factory=dict)
     """Notice -> the outcome the hub took: the same outcome is not reported twice."""
+    delivered: set[str] = field(default_factory=set)
+    """Notices handed to their session whose `delivered` the hub has not taken yet: reported again, not handed
+    again."""
+    not_before: dict[str, float] = field(default_factory=dict)
+    """Notice -> the time of the daemon's loop before which its outcome is not reported again: the hub's own
+    `Retry-After` of a refusal that holds (`429`, `5xx`)."""
     unavailable: bool = False
     """The hub answered without the route once (logged once per daemon)."""
 
@@ -124,27 +130,40 @@ async def hand(context: Any, notice: Notice) -> str:
     return DELIVERED if handed else HELD
 
 
+def _now() -> float:
+    return asyncio.get_running_loop().time()
+
+
 async def report(context: Any, notice: Notice, outcome: str) -> None:
-    """`POST /v1/device/notices/{id}` once per outcome (package docstring, "Outcome"); a refusal of the hub (the notice
-    is no longer open) counts as told, a hub that cannot be reached is told with the next fetch."""
+    """`POST /v1/device/notices/{id}` once per outcome (package docstring, "Outcome"). The outcome counts as told only
+    when the hub took it (`2xx`) or answered that the notice is no longer open (`404 not_found`); any other refusal, and
+    a hub that cannot be reached, is told again with a later fetch - after a refusal that names `Retry-After` (`429`,
+    `5xx`) not before the hub's time has passed."""
     sync = runtime(context)
     kept = memory(context)
-    if sync is None or kept.reported.get(notice.id) == outcome:
+    if sync is None or kept.reported.get(notice.id) == outcome or _now() < kept.not_before.get(notice.id, 0.0):
         return
     body = {"kind": notice.kind, "outcome": outcome, "session_id": notice.session_id, "covers": list(notice.covers)}
     try:
         await sync.client.request("POST", f"{TARGET}/{notice.id}", body)
     except HubRefusal as refused:
         _line(context, f"report_refused id={notice.id} code={refused.code}")
+        if refused.status != 404:
+            if refused.retry_after is not None:
+                kept.not_before[notice.id] = _now() + refused.retry_after
+            return
     except HubTransportError as failed:
         _line(context, f"report_failed id={notice.id} error={type(failed).__name__}")
         return
     kept.reported[notice.id] = outcome
+    kept.delivered.discard(notice.id)
+    kept.not_before.pop(notice.id, None)
 
 
 async def run_once(context: Any) -> int:
-    """One fetch: every notice handed and its outcome reported; the number of notices the hub listed. A failure of one
-    notice is logged and ends only that notice's round."""
+    """One fetch: every notice handed and its outcome reported; the number of notices the hub listed. A notice handed
+    whose `delivered` the hub has not taken yet is only reported again, never handed again. A failure of one notice is
+    logged and ends only that notice's round."""
     notices = await fetch(context)
     if notices is None:
         return 0
@@ -152,9 +171,18 @@ async def run_once(context: Any) -> int:
     listed = {notice.id for notice in notices}
     for gone in [ident for ident in kept.reported if ident not in listed]:
         del kept.reported[gone]
+    kept.delivered &= listed
+    for gone in [ident for ident in kept.not_before if ident not in listed]:
+        del kept.not_before[gone]
     for notice in notices:
         try:
-            await report(context, notice, await hand(context, notice))
+            if notice.id in kept.delivered:
+                outcome = DELIVERED
+            else:
+                outcome = await hand(context, notice)
+                if outcome == DELIVERED:
+                    kept.delivered.add(notice.id)
+            await report(context, notice, outcome)
         except Exception as exc:  # this notice only: the next fetch carries it again
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
     return len(notices)
