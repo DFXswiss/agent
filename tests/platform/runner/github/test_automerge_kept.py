@@ -12,6 +12,8 @@ reads' floor, never at the background floor. Red on the old state: every round r
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -19,8 +21,9 @@ from typing import Any
 
 import pytest
 
-from agent_runner.github import automerge, quota, watch
+from agent_runner.github import automerge, checks_rule, merge, migration_numbers, quota, review_rule, watch
 from tests.platform.runner.github.test_automerge import (
+    ATTEMPT,
     HEAD,
     MERGE,
     ORDER,
@@ -30,6 +33,7 @@ from tests.platform.runner.github.test_automerge import (
     Merger,
     pull_data,
     read_as,
+    with_env,
 )
 
 OWNER = REPO.split("/")[0].lower()
@@ -226,8 +230,8 @@ def test_kept_facts_carry_the_time_of_the_round_when_their_head_at_was_a_read_ti
     asyncio.run(body())
 
 
-def test_an_attempt_never_merges_on_kept_facts(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`carry_out` forgets the kept facts under the lock, so the read it compares with the hub's keys asks GitHub."""
+def test_forget_drops_the_kept_facts_of_a_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`forget` drops the kept facts of a link, so its next read reads the facts in full, not the kept ones."""
     merger, _clock, reads = live_merger(monkeypatch)
     env = env_of()
 
@@ -242,6 +246,58 @@ def test_an_attempt_never_merges_on_kept_facts(monkeypatch: pytest.MonkeyPatch) 
         automerge.forget(None, TARGET)
 
     asyncio.run(body())
+
+
+def test_an_attempt_reads_the_facts_in_full_under_the_lock(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An attempt never merges on kept facts: `_carried` forgets them under `github.merge`'s lock, so the default
+    reader of `carry_out` (`facts_of`) reads the facts in full there, although the round kept them a moment before
+    and nothing they rest on changed. Red without the `forget` in `_carried`: the read under the lock reports the
+    kept facts and counts one more `auto_merge_kept`."""
+    merger, _clock, _reads = live_merger(monkeypatch)
+    locked = [False]
+    reads: list[bool] = []
+
+    async def read_facts(client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any) -> Any:
+        reads.append(locked[0])
+        return read_as()
+
+    monkeypatch.setattr(automerge, "read_facts", read_facts)
+    serialised = merge.serialised
+
+    @asynccontextmanager
+    async def watched(pool: Any, key: str, base_ref: str) -> AsyncIterator[None]:
+        async with serialised(pool, key, base_ref):
+            locked[0] = True
+            try:
+                yield
+            finally:
+                locked[0] = False
+
+    monkeypatch.setattr(merge, "serialised", watched)
+
+    async def passes(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    # the review rule and the light-check rule of every merge are proved in their own tests
+    monkeypatch.setattr(review_rule, "refusal", passes)
+    monkeypatch.setattr(checks_rule, "refusal", passes)
+
+    async def declared(client: Any, repo: str, ref: str) -> tuple[Any, ...]:
+        return ("runner",)
+
+    monkeypatch.setattr(migration_numbers, "read_series", declared)
+
+    async def body(env: Any) -> None:
+        assert await automerge.facts_of(env, TARGET, ORDER) == read_as()
+        assert await automerge.facts_of(env, TARGET, ORDER) is not None  # the round's kept facts
+        assert reads == [False]
+        assert daemon(merger).meter.webhooks == {automerge.KEPT_WHAT: 1}
+        assert await automerge.carry_out(env, TARGET, ORDER, ATTEMPT) == automerge.MERGED  # the default reader
+        assert reads == [False, True]  # read in full, under the lock
+        assert daemon(merger).meter.webhooks == {automerge.KEPT_WHAT: 1}  # no kept facts for the attempt
+        assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
+
+    with_env(store_dsn, body)
 
 
 def test_kept_facts_are_pruned_to_the_links_of_the_round() -> None:

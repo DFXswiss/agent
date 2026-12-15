@@ -167,7 +167,7 @@ this daemon's writes to the repository, the order and the workgroup's settings. 
 (`agent_runner_github_webhook_total{what="auto_merge_kept"}`); a read time as `head_at` is replaced by the time of the
 round, so a quiet time never passes on kept facts. Without live webhooks the stamp is none and every round reads as
 before. An attempt never merges on kept facts: `carry_out` forgets them first (`forget`), so its read under the lock
-asks GitHub. A read that fails reports no facts, as before.
+reads the facts in full, not the kept ones. A read that fails reports no facts, as before.
 
 Nothing is logged with a repository, branch or path.
 """
@@ -1499,7 +1499,8 @@ def _kept(context: Any) -> dict[tuple[str, int, str], Kept]:
 
 
 def forget(context: Any, target: Target) -> None:
-    """Drop the kept facts of the link: its next read asks GitHub (an attempt, `carry_out`)."""
+    """Drop the kept facts of the link: its next read reads the facts in full, not the kept ones (an attempt,
+    `carry_out`)."""
     found = getattr(context, KEPT, None)
     if isinstance(found, dict):
         found.pop(target.key, None)
@@ -1656,7 +1657,7 @@ async def _carried(
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
             base_ref = str((await merge._pull(client, target.repo, target.number))["base_ref"])
             async with merge.serialised(env.context.pool, merge.lock_key(target.repo, base_ref), base_ref):
-                forget(env.context, target)  # never merged on kept facts: the read under the lock asks GitHub
+                forget(env.context, target)  # never merged on kept facts: the read under the lock reads them in full
                 found = await reader()
                 if found is None or not same(found, attempt, base_ref):
                     return OUTDATED, None
