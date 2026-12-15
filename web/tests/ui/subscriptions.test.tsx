@@ -1254,6 +1254,12 @@ describe('the page', () => {
       'href',
       '/subscriptions/manage',
     );
+    // the refusals and limits of an own record, the further and the own one alike, have their own page (SUB-LIMITS)
+    expect(within(account(id(1))).getByTestId('subscriptions.account.limits')).toHaveAttribute(
+      'href',
+      `/subscriptions/limits/${id(1)}`,
+    );
+    expect(own.getByTestId('subscriptions.account.limits')).toHaveTextContent('Refusals and limits');
     // the old reading is marked on its line, and in its details with its age
     expect(within(account(id(1))).getByTestId('subscriptions.account.age')).toHaveAttribute('data-old', 'yes');
     expect(within(account(id(1))).getByTestId('subscriptions.account.age')).toHaveTextContent('measured 2 h ago');
