@@ -24,7 +24,7 @@ from agent_hub.pulls import handoff, store
 from agent_hub.pulls.graphql import Pull
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, Seed
-from tests.platform.hub.pulls.routes.test_claim_races import link_row
+from tests.platform.hub.pulls.routes.test_claim_races import link_row, settle
 
 NAME = "invented-org/titles"
 Write = Callable[[Desk, int, str, int], None]
@@ -199,31 +199,46 @@ def waits_before_the_row(desk: Desk, seed: Seed, repo: str, write: Callable[[], 
     task = seed.task(desk.scene.wg, desk.scene.writer.id)
     pool = desk.hub.pool
     free = False
-    with pool.connection() as one, pool.connection() as probe, ThreadPoolExecutor(max_workers=1) as workers:
-        with one.transaction():
-            link_row(seed, repo, 9, task, "created")(one)
-            worker = workers.submit(write)
-            deadline = time.monotonic() + 10
-            waiting = False
-            while not worker.done() and time.monotonic() < deadline and not waiting:
-                rows = probe.execute(
-                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
-                    " AND datname = current_database() AND pid <> pg_backend_pid()"
-                ).fetchone()
+    # not a context manager: leaving one waits for a stuck write, and `settle` must be able to give up on it
+    workers = ThreadPoolExecutor(max_workers=1)
+    try:
+        with pool.connection() as one, pool.connection() as probe:
+            with one.transaction():
+                link_row(seed, repo, 9, task, "created")(one)
+                worker = workers.submit(write)
+                deadline = time.monotonic() + 10
+                waiting = False
+                while not worker.done() and time.monotonic() < deadline and not waiting:
+                    rows = probe.execute(
+                        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                        " AND datname = current_database() AND pid <> pg_backend_pid()"
+                    ).fetchone()
+                    probe.commit()
+                    waiting = rows is not None and rows[0] > 0
+                    time.sleep(0.01)
+                assert waiting
+                try:
+                    with probe.transaction():
+                        probe.execute(
+                            "SELECT 1 FROM hub.core_pull WHERE repo_id = %s AND number = 1 FOR UPDATE NOWAIT",
+                            (repo,),
+                        )
+                    free = True
+                except psycopg.errors.LockNotAvailable:
+                    free = False
+
+            def cancel() -> None:
+                """End the write's statement: the write runs on a connection of its own, the only active one of this
+                test's database besides the probe."""
+                probe.execute(
+                    "SELECT pg_catalog.pg_cancel_backend(pid) FROM pg_stat_activity WHERE datname = current_database()"
+                    " AND pid <> pg_backend_pid() AND state = 'active'"
+                )
                 probe.commit()
-                waiting = rows is not None and rows[0] > 0
-                time.sleep(0.01)
-            assert waiting
-            try:
-                with probe.transaction():
-                    probe.execute(
-                        "SELECT 1 FROM hub.core_pull WHERE repo_id = %s AND number = 1 FOR UPDATE NOWAIT", (repo,)
-                    )
-                free = True
-            except psycopg.errors.LockNotAvailable:
-                free = False
-        # the write's own error, if any, is raised here; a write still running after 10 s times out
-        worker.result(10)
+
+            settle(worker, workers, cancel)
+    finally:
+        workers.shutdown(wait=False, cancel_futures=True)
     return free
 
 

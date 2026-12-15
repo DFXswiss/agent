@@ -195,13 +195,19 @@ def test_monitoring(tool: Tool, hub: HubFake, account: User) -> None:
         ["t", "v"],
         # a time that is no ISO time: `parsePoints` of `monitoring/series.ts` leaves it out (`Date.parse` gives NaN)
         ["yesterday", 1],
+        # elements after the value are ignored there: the point is kept as `[time, value]`
+        ["2026-11-24T08:00:30.000Z", 0.25, "extra"],
     ]
     assert inbox.now_ms() > 1_700_000_000_000
     session = uuid7()
     series = tool.run(
         "monitoring", "--org", org, "--entity-kind", "session", "--entity-id", session, "--metric", "cpu_ratio"
     )[1]
-    assert series["points"] == [["2026-11-24T08:00:00.000Z", 0.5], ["2026-11-24T08:00:15.000Z", None]]
+    assert series["points"] == [
+        ["2026-11-24T08:00:00.000Z", 0.5],
+        ["2026-11-24T08:00:15.000Z", None],
+        ["2026-11-24T08:00:30.000Z", 0.25],
+    ]
     # the tool asks for the range and prints the window the hub answered
     assert views(hub).series_queries[-1] == {
         "entity_kind": "session",
@@ -241,6 +247,26 @@ def test_monitoring(tool: Tool, hub: HubFake, account: User) -> None:
     for broken in ({**window, "rollup": "no"}, {**window, "rollup": False, "step": "15"}, {**window, "from": "x"}):
         hub.hooks[("GET", "/v1/monitoring/series")] = answering(broken)
         assert tool.run("monitoring", "--org", org, *ninety)[1]["reason"] == "response_invalid", broken
+
+
+def test_points_are_kept_as_the_web_client_keeps_them() -> None:
+    """`rows_of_points` keeps exactly what `parsePoints` of `web/src/core/monitoring/series.ts` keeps: an ISO time and
+    null or a finite number (`Number.isFinite`), the value of a longer list as its second element."""
+    at = "2026-11-24T08:00:00.000Z"
+    points = [
+        [at, 1],
+        [at, None],
+        [at, 2.5, "extra"],
+        [at, float("nan")],
+        [at, float("inf")],
+        [at, -float("inf")],
+        [at, True],
+        [at],
+        [5, 1],
+        ["yesterday", 1],
+        "x",
+    ]
+    assert inbox.rows_of_points({"points": points}) == [[at, 1], [at, None], [at, 2.5]]
 
 
 def answering(answer: dict[str, Any]) -> Any:
@@ -300,6 +326,15 @@ def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, 
     devices = [{"name_hint": None, **device} for device in capacity["devices"]]
     assert shown == {"ok": True, "org_id": org, **capacity, "devices": devices}
     assert [r.query for r in hub.requests if r.path == "/v1/monitoring/capacity"][-1] == {"org": org, "range": "24h"}
+    assert shown["device_points"] is True
+    # more devices than the chart draws lines for: the hub leaves every device's points out and says so
+    many = json.loads((FIXTURES / "monitoring-capacity.response/valid/without-device-points.json").read_text())
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(many)
+    shown = tool.run("monitoring", "--org", org, "--capacity")[1]
+    assert shown == {"ok": True, "org_id": org, **many, "devices": [{"name_hint": None, **d} for d in many["devices"]]}
+    assert shown["device_points"] is False
+    assert all(d["points"] == [] for d in shown["devices"])
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(capacity)
     shown = tool.run("monitoring", "--org", org, "--runner-usage", "--range", "7d")[1]
     assert shown == {"ok": True, "org_id": org, **usage}
     assert [r.query for r in hub.requests if r.path == "/v1/monitoring/runner-usage"][-1] == {"org": org, "range": "7d"}
@@ -321,6 +356,9 @@ def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, 
         {**capacity, "devices": ["x"]},
         {**capacity, "devices": None},
         {**capacity, "devices_truncated": "no"},
+        # `device_points`, a required boolean of the contract (contracts/changes/DEVICE-CAPACITY.md)
+        {**capacity, "device_points": "yes"},
+        {key: value for key, value in capacity.items() if key != "device_points"},
         {**capacity, "available": None},
         {**capacity, "step": True},
     ):

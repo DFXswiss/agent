@@ -273,7 +273,10 @@ def _capacity_device(item: object) -> dict[str, Any]:
 def capacity(account: Account, org: str, range_id: str) -> dict[str, Any]:
     """The free device capacity of `org` over `range_id` (`GET /v1/monitoring/capacity`, 08-monitoring.md section 6.3):
     the total free percent per step, the devices counted per step and per device its own free percent, every figure
-    the hub's; malformed points are left out, a malformed device or answer is `response_invalid`."""
+    the hub's; malformed points are left out, a malformed device or answer is `response_invalid`. `device_points` (the
+    required boolean of contracts/changes/DEVICE-CAPACITY.md: false when more devices are listed than the chart draws
+    lines for, each device's `points` then empty) is printed as the hub sent it; the web client draws from the points
+    alone and does not read the field, the tool checks it as the contract requires it."""
     uuid_argument(org)
     answer = account.call("GET", f"/v1/monitoring/capacity?{urlencode({'org': org, 'range': range_id})}")
     window = _hub_window(answer)
@@ -282,6 +285,7 @@ def capacity(account: Account, org: str, range_id: str) -> dict[str, Any]:
         isinstance(answer.get("available"), list)
         and isinstance(devices, list)
         and isinstance(answer.get("devices_truncated"), bool)
+        and isinstance(answer.get("device_points"), bool)
     ):
         raise unverified("response_invalid")
     return {
@@ -291,6 +295,7 @@ def capacity(account: Account, org: str, range_id: str) -> dict[str, Any]:
         "available": rows_of_points({"points": answer["available"]}),
         "devices": [_capacity_device(item) for item in devices],
         "devices_truncated": answer["devices_truncated"],
+        "device_points": answer["device_points"],
     }
 
 
@@ -337,19 +342,26 @@ def runner_usage(account: Account, org: str, range_id: str) -> dict[str, Any]:
 
 
 def rows_of_points(answer: dict[str, Any]) -> list[list[Any]]:
-    """The `[time, value]` points of an answer as `web/src/core/monitoring/series.ts` `parsePoints` keeps them: a point
-    whose time is no ISO time (`Date.parse` gives NaN there) or whose value is neither null nor a number is left out."""
+    """The `[time, value]` points of an answer as `web/src/core/monitoring/series.ts` `parsePoints` keeps them: a list
+    whose first element is an ISO time (`Date.parse` gives no NaN there) and whose second is null or a finite number;
+    elements after the second are ignored there, so the tool prints only `[time, value]`. Every other point is left
+    out; an answer without a list of points is `response_invalid`."""
     points = answer.get("points")
     if not isinstance(points, list):
         raise unverified("response_invalid")
     return [
-        point
+        [point[0], point[1]]
         for point in points
         if isinstance(point, list)
-        and len(point) == 2
+        and len(point) >= 2
         and parsed_time(point[0]) is not None
-        and (point[1] is None or (isinstance(point[1], int | float) and not isinstance(point[1], bool)))
+        and (point[1] is None or _is_finite(point[1]))
     ]
+
+
+def _is_finite(value: object) -> bool:
+    """A number as `Number.isFinite` takes it: no boolean, no NaN, no infinity."""
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
 # --- audit ---
