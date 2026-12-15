@@ -14,7 +14,7 @@ E-62, ADR-538 section 4, step P1; `agent_hub.central.store`) may also report for
 device - never on a device of an organization (D-538-1) - in a workgroup it serves (the workgroup checked as for the
 own sessions), since the outcome reads move to the central executor. The same outcome again changes nothing; a change is
 audited `pr.outcome {epoch, outcome}` (actor the device, target the link). A task whose outcome changed and that this
-request does not complete gets its `task` frame (`contexts.store.mark_frame`): the row carries the number of the
+request does not complete gets its `task` frame (`contexts.store.mark_frames`): the row carries the number of the
 task's links without an outcome (`pr_open`, contracts/changes/PR-LINKS.md), and a pull request closed without a
 merge can bring the "no PR" mark back (contracts/changes/DRAFT-PR.md).
 
@@ -26,8 +26,8 @@ hub's time of the read, `open` again for a later `clean` or `conflict` read of a
 `pr.outcome {epoch, outcome}` with the hub as actor, and applies the rule below to its task. An outcome recorded at or
 after the watch's read wins over that read.
 
-**The rule** (`complete_if_done`, for every task of the request after its items, under the task lock): the system books
-a task as completed when
+**The rule** (`complete_if_done`, and `complete_all` for every task of the request after its items, under the task
+locks, with the work every task needs done once for all of them - ADR-1191): the system books a task as completed when
 
 1. it is not closed (`closed` otherwise);
 2. it opened at least one pull request (a link with a session) and every one of them is `merged` or `closed`
@@ -102,7 +102,7 @@ from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
-from agent_hub.contexts.store import SessionRow, mark_frame
+from agent_hub.contexts.store import SessionRow, mark_frame, mark_frames
 from agent_hub.contexts.watch import HUB_OUTCOME
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
@@ -111,7 +111,7 @@ from agent_hub.operations.types import HUMAN_TYPES, PERSON_REQUEST
 from agent_hub.sessions import prompts, rows
 from agent_hub.sessions.derive import CLOSED
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, close_task, lock_task
+from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, close_task, lock_task, lock_tasks
 from agent_hub.tasks import obligations
 
 Connection = psycopg.Connection[Any]
@@ -328,12 +328,22 @@ def _busy(connection: Connection, task: TaskRow) -> bool:
 
 
 def _pulls(connection: Connection, task_id: UUID) -> list[tuple[Any, ...]]:
-    """The pull requests the task opened: `(epoch, tag, outcome, outcome_at, outcome_seen_at)` oldest first."""
-    return connection.execute(
-        "SELECT epoch, tag, outcome, outcome_at, outcome_seen_at FROM hub.pr_link"
-        ' WHERE task_id = %s AND session_id IS NOT NULL ORDER BY created_at, epoch, tag COLLATE "C"',
-        (task_id,),
-    ).fetchall()
+    """The pull requests the task opened: `(epoch, tag, outcome, outcome_at, outcome_seen_at)` oldest first
+    (`_pulls_all` of the one task)."""
+    return _pulls_all(connection, [task_id])[task_id]
+
+
+def _pulls_all(connection: Connection, task_ids: Sequence[UUID]) -> dict[UUID, list[tuple[Any, ...]]]:
+    """The pull requests each task opened (`_pulls`), read in one query for all of them (ADR-1191)."""
+    found: dict[UUID, list[tuple[Any, ...]]] = {task_id: [] for task_id in task_ids}
+    for row in connection.execute(
+        "SELECT task_id, epoch, tag, outcome, outcome_at, outcome_seen_at FROM hub.pr_link"
+        " WHERE task_id = ANY(%s::uuid[]) AND session_id IS NOT NULL"
+        ' ORDER BY task_id, created_at, epoch, tag COLLATE "C"',
+        (list(task_ids),),
+    ).fetchall():
+        found[row[0]].append(tuple(row[1:]))
+    return found
 
 
 def complete_if_done(
@@ -344,14 +354,50 @@ def complete_if_done(
     *,
     held: Mapping[UUID, str | None] | None = None,
 ) -> Verdict:
-    """Apply the rule to one task and book it as completed when it holds (module docstring); `held` is what of a merge
-    keeps each task of a report open (`obligations.holds_all`), read once for all of them."""
-    task = cast(TaskRow, lock_task(connection, task_id))
-    if task.state == CLOSED:
-        return Verdict(ALREADY_CLOSED)
+    """Apply the rule to one task and book it as completed when it holds (module docstring; `complete_all` of the one
+    task)."""
+    return complete_all(connection, [task_id], now, effects, held=held)[task_id]
+
+
+def complete_all(
+    connection: Connection,
+    task_ids: Sequence[UUID],
+    now: datetime,
+    effects: Effects,
+    *,
+    held: Mapping[UUID, str | None] | None = None,
+) -> dict[UUID, Verdict]:
+    """Apply the rule to each task and book those for which it holds as completed (module docstring), by task; `held`
+    is what of a merge keeps each task of a report open (`obligations.holds_all`), read once for all of them. The work
+    every task needs is done once for all of them (ADR-1191: a page of `MAX_ITEMS` items of many tasks): their rows
+    locked in the order of their IDs (`lock_tasks`), the attention records of the open ones refreshed together
+    (`attention_store.refresh_all`) and their pull requests read in one query (`_pulls_all`); the rest of the rule, and
+    the close, per task in the order of their IDs."""
+    ids = sorted(set(task_ids))
+    tasks = lock_tasks(connection, ids)  # every task of a link exists (foreign key)
+    unclosed = [task_id for task_id in ids if tasks[task_id].state != CLOSED]
     # the record reads the outcomes too: a pull request still open is "waiting for the merge" (attention rule 6)
-    attention_store.refresh(connection, task.id, now, effects)
-    pulls = _pulls(connection, task.id)
+    attention_store.refresh_all(connection, unclosed, now, effects)
+    pulls = _pulls_all(connection, unclosed)
+    return {
+        task_id: _judge(connection, tasks[task_id], pulls[task_id], now, effects, held=held)
+        if task_id in pulls
+        else Verdict(ALREADY_CLOSED)
+        for task_id in ids
+    }
+
+
+def _judge(
+    connection: Connection,
+    task: TaskRow,
+    pulls: list[tuple[Any, ...]],
+    now: datetime,
+    effects: Effects,
+    *,
+    held: Mapping[UUID, str | None] | None,
+) -> Verdict:
+    """The rule's steps 2 to 4 for one open, locked task whose record was refreshed, and its close when they hold
+    (`complete_all`)."""
     if not pulls or any(row[2] not in FINAL_OUTCOMES for row in pulls):
         return Verdict(OPEN, PULLS_OPEN)
     # ADR-1153: a merge never waives Review 2 or its fixes
@@ -508,8 +554,7 @@ def _report(
     scopes = _links(connection, view, device, items, executor=executor)
     tasks = sorted({scope[2] for scope in scopes if scope is not None})
     repos: dict[tuple[UUID, str], UUID | None] = {}
-    for task_id in tasks:  # one lock order for every request: by task ID
-        lock_task(connection, task_id)
+    lock_tasks(connection, tasks)  # one lock order for every request: by task ID
     found = [(item, scope) for item, scope in zip(items, scopes, strict=True) if scope is not None]
     # what is known of the links of every found item, read once for all of them under their tasks' locks (ADR-1191:
     # set queries, not one per item) and kept current by the writes below
@@ -526,10 +571,9 @@ def _report(
     current = {obligation.id: obligation for each in settled.values() for obligation in each}
     kept.obligations.update({key: current.get(owed.id, owed) for key, owed in kept.obligations.items()})
     held = obligations.holds_all(connection, settled)
-    verdicts = {task_id: complete_if_done(connection, task_id, now, effects, held=held) for task_id in tasks}
-    for task_id in sorted(moved):  # new link counts and maybe the "no PR" mark (PR-LINKS); a completed task framed
-        if verdicts[task_id].state != COMPLETED:
-            mark_frame(connection, effects, task_id)
+    verdicts = complete_all(connection, tasks, now, effects, held=held)
+    # new link counts and maybe the "no PR" mark (PR-LINKS), the rows read once; a completed task was framed
+    mark_frames(connection, effects, [task_id for task_id in sorted(moved) if verdicts[task_id].state != COMPLETED])
     if not any(verdict.state == COMPLETED for verdict in verdicts.values()):
         unchanged()
     sessions = obligations.main_sessions(connection, tasks, device)

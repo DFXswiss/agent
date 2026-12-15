@@ -79,8 +79,9 @@ TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of 
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -378,9 +379,18 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
 
 
 def task_json(connection: Connection, task_id: UUID | str) -> dict[str, Any] | None:
-    """The task row in the API form, None for an unknown task."""
-    row = connection.execute(f"SELECT {TASK_COLUMNS} FROM hub.task t WHERE t.id = %s", (task_id,)).fetchone()
-    return None if row is None else _task(row)
+    """The task row in the API form, None for an unknown task (`tasks_json` of the one task)."""
+    return tasks_json(connection, [task_id]).get(UUID(str(task_id)))
+
+
+def tasks_json(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[UUID, dict[str, Any]]:
+    """The task rows in the API form by task ID, in one query for all of them (ADR-1191); an unknown task is left
+    out. Each row is the one `task_json` answers."""
+    found = connection.execute(
+        f"SELECT t.id, {TASK_COLUMNS} FROM hub.task t WHERE t.id = ANY(%s::uuid[])",
+        ([UUID(str(task_id)) for task_id in task_ids],),
+    ).fetchall()
+    return {cast(UUID, row[0]): _task(tuple(row[1:])) for row in found}
 
 
 def task_rows(connection: Connection, where: str, params: list[Any], column: str) -> list[tuple[Any, ...]]:

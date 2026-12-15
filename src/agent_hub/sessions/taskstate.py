@@ -19,6 +19,7 @@ system's (`complete_if_done`): the global audit lock serialises these writers, s
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -86,9 +87,18 @@ def _task(row: tuple[Any, ...]) -> TaskRow:
 
 
 def lock_task(connection: Connection, task_id: UUID | str) -> TaskRow | None:
-    """The task held `FOR UPDATE`, None for an unknown task."""
-    row = connection.execute(f"SELECT {_COLUMNS} FROM hub.task WHERE id = %s FOR UPDATE", (task_id,)).fetchone()
-    return None if row is None else _task(row)
+    """The task held `FOR UPDATE`, None for an unknown task (`lock_tasks` of the one task)."""
+    task = UUID(str(task_id))
+    return lock_tasks(connection, [task]).get(task)
+
+
+def lock_tasks(connection: Connection, task_ids: Sequence[UUID]) -> dict[UUID, TaskRow]:
+    """The tasks held `FOR UPDATE` in one statement, locked in the order of their IDs (the lock order of a request
+    that changes several tasks, `agent_hub.tasks.completion.report`), by ID; an unknown task is left out."""
+    found = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (list(task_ids),)
+    ).fetchall()
+    return {row[0]: _task(row) for row in found}
 
 
 def audit(

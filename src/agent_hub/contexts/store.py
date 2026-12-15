@@ -120,6 +120,7 @@ view show the new counts and drop or show the badge at once.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -635,11 +636,19 @@ def complete_checkpoint(connection: Connection, task_id: str, object_id: str) ->
 
 def mark_frame(connection: Connection, effects: Effects | None, task_id: UUID) -> None:
     """The `task` frame of a task after its links changed (module docstring); nothing without `effects` (a caller
-    outside a request, e.g. the volume script)."""
-    if effects is None:
+    outside a request, e.g. the volume script); `mark_frames` of the one task."""
+    mark_frames(connection, effects, [task_id])
+
+
+def mark_frames(connection: Connection, effects: Effects | None, task_ids: Sequence[UUID]) -> None:
+    """The `task` frames of tasks after their links changed (`mark_frame`), in the order given, with their rows read in
+    one query (ADR-1191: a request that changes the links of many tasks, `agent_hub.tasks.completion.report`)."""
+    if effects is None or not task_ids:
         return
-    row = cast(dict[str, Any], rows.task_json(connection, task_id))  # a link's task exists (foreign key)
-    effects.org_frame(row["org_id"], "task", row)
+    found = rows.tasks_json(connection, task_ids)
+    for task_id in task_ids:
+        row = found[UUID(str(task_id))]  # a link's task exists (foreign key)
+        effects.org_frame(row["org_id"], "task", row)
 
 
 def new_link(
