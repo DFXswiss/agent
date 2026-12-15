@@ -1,29 +1,28 @@
-"""E-87 / ADR-1191 section 6 for check H4c of `POST /v1/device/operations` (ADR-1259 section 3): the lookup of the
-task's links in `hub.pr_link` holds the bound of 100 ms at a volume like production's, and the registration of a
-`github.workflow_dispatch` costs no more than the registration of another type.
+"""E-87 / ADR-1191 for check H4c of `POST /v1/device/operations` (ADR-1259 section 3): the lookup of the task's
+links in `hub.pr_link` and every single registration hold the bound of 100 ms at a volume like production's.
 
-`hub.pr_link` is seeded with `ROWS` links (default one million) over workgroups of `PER_WG` = 1 000 links each (the
-size of the volume data set's workgroup, `scripts/hub_test_volume.py` `COUNTS["pr_links"]`); the registering session's
-workgroup holds `PER_WG` of them, `OWN_LINKS` of its own task and the others of another task. Measured, each `RUNS`
-times:
+`hub.pr_link` is seeded with `ROWS` links (default one million): the registering session's workgroup holds `WG_LINKS`
+of them (100 000), only `OWN_LINKS` (10) of its own task, so a lookup that read the workgroup's links instead of
+probing per tag would show; the other links lie in workgroups of `PER_WG` = 1 000 (the size of the volume data set's
+workgroup, `scripts/hub_test_volume.py` `COUNTS["pr_links"]`). Measured, `RUNS` times each:
 
-- the statement of `agent_hub.operations.dispatch.matched` with 20 tags (the contract's most) and its plan: an index
-  scan of the primary key `pr_link_pkey` (with the task's own index where the planner prefers it: a task has few
-  links), never a scan of the table;
-- a new registration through the route, accepted with the matched tag, and one refused because no tag is a link of the
-  task (`decide`: one statement each);
-- the repetition of an accepted registration (one statement again);
-- for comparison, a new registration of `github.comment`, which has no check H4c.
+- the statement of `agent_hub.operations.dispatch.matched` (`dispatch.PROBE`) with 20 tags (the contract's most):
+  its plan probes `pr_link_pkey` with the tag in the index condition, for a matching set of tags, a set of unknown
+  tags and a set of the workgroup's links of another task alike; a filter drops at most the one row a probe found;
+- the route as ADR-1191 section 2 measures it, at the hub: from the request handed to the application (the outermost
+  ASGI layer, `HubTime`) to the last byte of the answer handed to the transport - a new registration of a
+  `github.comment` (no check H4c, the comparison), a dispatch accepted with the matched tag, one refused because no
+  tag is a link of the task, and the repetition of an accepted one.
 
-The route is timed around the request of the in-process client, so it counts more than ADR-1191 section 2 measures
-(the client's own signing as well). The statement must stay below `BOUND_S` in every single run, and the 99th
-percentile of every route as well; the figures (p50, p99, max) are printed (`pytest -s`) for the pull request.
-`AGENT_HUB_DISPATCH_VOLUME_ROWS` sets `ROWS`.
+The bound is every single request, never a percentile: the maximum of every case must stay below `BOUND_S`. The
+figures (p50, p99, max) and the plan are printed (`pytest -s`) for the pull request. `AGENT_HUB_DISPATCH_VOLUME_ROWS`
+sets `ROWS`.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import statistics
 import time
 from collections.abc import Callable
@@ -31,6 +30,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.operations import dispatch
 from tests.platform.hub.operations.support import Ops, tag
@@ -39,21 +39,46 @@ from tests.platform.hub.operations.test_dispatch import body, link
 pytestmark = pytest.mark.timing
 
 ROWS = int(os.environ.get("AGENT_HUB_DISPATCH_VOLUME_ROWS", "1000000"))
+WG_LINKS = 100_000
 PER_WG = 1_000
 OWN_LINKS = 10
 RUNS = 200
 BOUND_S = 0.100
 OWN = tag("own-pull")
-STATEMENT = (
-    "SELECT link.tag FROM unnest(%s::text[]) WITH ORDINALITY AS given (tag, position)"
-    " JOIN hub.pr_link AS link ON link.wg_id = %s AND link.epoch = %s AND link.tag = given.tag"
-    " WHERE link.task_id = %s ORDER BY given.position LIMIT 1"
-)
+ROUTE = "/v1/device/operations"
+REMOVED_RE = re.compile(r"Rows Removed by Filter: (\d+)")
+
+
+class HubTime:
+    """ADR-1191 section 2 at the hub: an ASGI layer outside the whole application that takes the time of each request
+    of `ROUTE` from the moment the request is handed to the application until the last body message of the answer
+    (`more_body` false) is handed to the transport."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.seconds: list[float] = []
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"] != ROUTE:
+            await self.app(scope, receive, send)
+            return
+        begun = time.perf_counter()
+
+        async def timed_send(message: Message) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                self.seconds.append(time.perf_counter() - begun)
+
+        await self.app(scope, receive, timed_send)
+
+    def take(self) -> list[float]:
+        found, self.seconds = self.seconds, []
+        return found
 
 
 def seed(ops: Ops, task: str, session: str, other: str, other_session: str) -> None:
-    """`ROWS` links in workgroups of `PER_WG` (the session's workgroup first: `OWN` and `OWN_LINKS - 1` more of its
-    task, the rest of `other`); every other workgroup's links belong to `other` (the task does not change the plan)."""
+    """`ROWS` links: `WG_LINKS` in the session's workgroup (`OWN` and `OWN_LINKS - 1` more of its task, the rest of
+    `other`), the others in workgroups of `PER_WG`, all of `other`."""
     wg = ops.scene.sessions[session][1]
     ops.desk.execute(
         "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
@@ -61,7 +86,7 @@ def seed(ops: Ops, task: str, session: str, other: str, other_session: str) -> N
         " rpad(md5('tag-' || n), 42, 'x') || 'A', CASE WHEN n < %s THEN %s::uuid ELSE %s::uuid END,"
         " CASE WHEN n < %s THEN %s::uuid ELSE %s::uuid END, now() - make_interval(secs => n)"
         " FROM generate_series(1, %s) AS n",
-        PER_WG,
+        WG_LINKS,
         wg,
         PER_WG,
         OWN_LINKS,
@@ -96,27 +121,45 @@ def timed(run: Callable[[], Any]) -> list[float]:
     return found
 
 
-def test_check_h4c_holds_the_bound_at_production_volume(ops: Ops) -> None:
+def probe_plan(connection: Any, tags: list[str], wg: UUID, task: str) -> str:
+    plan = connection.execute("EXPLAIN (ANALYZE, BUFFERS) " + dispatch.PROBE, (tags, wg, 1, UUID(task))).fetchall()
+    text = "\n".join(str(line[0]) for line in plan)
+    print(f"plan:\n{text}")
+    return text
+
+
+def test_check_h4c_holds_the_bound_at_production_volume(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     task, session = ops.session()
     other, other_session = ops.session()
     seed(ops, task, session, other, other_session)
     wg = UUID(ops.scene.sessions[session][1])
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_link") == [(ROWS,)]
-    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE wg_id = %s", wg) == [(PER_WG,)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE wg_id = %s", wg) == [(WG_LINKS,)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE task_id = %s", task) == [(OWN_LINKS,)]
     others = [tag(f"other-{n}") for n in range(dispatch.MAX_TAGS - 1)]
+    workgroup = [str(row[0]) for row in ops.desk.rows("SELECT tag FROM hub.pr_link WHERE task_id = %s", other)[:19]]
     facts = dispatch.DispatchFacts(epoch=1, tags=[*others, OWN], workflow="same")
 
     with ops.hub.pool.connection() as connection:
-        plan = connection.execute("EXPLAIN (ANALYZE, BUFFERS) " + STATEMENT, (facts.tags, wg, 1, UUID(task))).fetchall()
-        text = "\n".join(str(line[0]) for line in plan)
-        print(f"plan:\n{text}")
-        assert "pr_link_pkey" in text
-        assert "Seq Scan on pr_link" not in text
+        # the tag is part of every probe, for a matching set, a set of unknown tags and one of the workgroup's links of
+        # another task alike: no row of the workgroup is read and dropped
+        for tags in (facts.tags, others, [*workgroup, OWN]):
+            text = probe_plan(connection, tags, wg, task)
+            conditions = [line for line in text.splitlines() if "Index Cond" in line]
+            assert conditions, text
+            assert all("tag = given.tag" in line for line in conditions), text
+            assert "pr_link_pkey" in text
+            # at most the one row a probe found, when it is another task's link (a filter value is per loop)
+            assert all(int(n) <= 1 for n in REMOVED_RE.findall(text)), text
+            assert "Seq Scan on pr_link" not in text
+            assert "Hash" not in text
         statement = figures(
             "statement", timed(lambda: dispatch.matched(connection, facts, wg_id=wg, task_id=UUID(task)))
         )
         assert dispatch.matched(connection, facts, wg_id=wg, task_id=UUID(task)) == OWN
 
+    hub_time = HubTime(ops.hub.app.middleware_stack)
+    monkeypatch.setattr(ops.hub.app, "middleware_stack", hub_time)
     named = {"epoch": 1, "tags": facts.tags, "workflow": "same"}
     accepted: list[dict[str, Any]] = []
 
@@ -132,11 +175,18 @@ def test_check_h4c_holds_the_bound_at_production_volume(ops: Ops) -> None:
     def register_comment() -> None:
         assert ops.register(ops.request(session, "github.comment")).json() == {"state": "accepted"}
 
-    comment = figures("route github.comment (no H4c)", timed(register_comment))
-    route = figures("route accepted", timed(register_new))
-    refusal = figures("route refused", timed(register_refused))
+    cases: dict[str, Callable[[], Any]] = {
+        "route github.comment (no H4c)": register_comment,
+        "route dispatch accepted": register_new,
+        "route dispatch refused": register_refused,
+    }
+    found = {}
+    for name, run in cases.items():
+        timed(run)
+        found[name] = figures(f"{name} at the hub", hub_time.take())
     repeated = iter(accepted)
-    replay = figures("route repetition", timed(lambda: ops.register(next(repeated))))
+    timed(lambda: ops.register(next(repeated)))
+    found["route dispatch repetition"] = figures("route dispatch repetition at the hub", hub_time.take())
     assert statement["max_ms"] < BOUND_S * 1000, statement
-    for found in (comment, route, refusal, replay):
-        assert found["p99_ms"] < BOUND_S * 1000, found
+    over = {name: value for name, value in found.items() if value["max_ms"] >= BOUND_S * 1000}
+    assert not over, over
