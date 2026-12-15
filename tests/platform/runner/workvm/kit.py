@@ -167,6 +167,8 @@ class FakeLima:
         return existed
 
     def get(self, name: str) -> Instance | None:
+        if name in self.world.get_fails:
+            raise LimaError("lima_failed", "list", returncode=1, detail=self.world.lima_stderr)
         if name in self.world.bases:  # a clone base: stopped, with its disk (never in a listing of the work VMs)
             disk = self.world.bases[name] * 1024**3
             return Instance(name=name, status="Stopped", dir="/x", cpus=4, memory_bytes=0, disk_bytes=disk, raw={})
@@ -513,7 +515,11 @@ class World:
     instances: dict[str, str] = field(default_factory=dict)
     sets: dict[str, list[str]] = field(default_factory=dict)
     bases: dict[str, int] = field(default_factory=dict)
-    """Clone bases Lima knows by name, with their disk in GiB (`FakeLima.get`); a clone of less disk fails as in Lima."""
+    """Clone bases Lima knows by name, with their disk in GiB (`FakeLima.get`); a smaller clone fails as in Lima."""
+    known_bases: dict[str, int] = field(default_factory=dict)
+    """The disk of the base of each image as the runner books it before the clone (`Deps.base_disk_gib`; else 0)."""
+    get_fails: set[str] = field(default_factory=set)
+    """Instance names whose lookup by name raises `LimaError` (`FakeLima.get`)."""
     slot_of: dict[str, int] = field(default_factory=dict)
     """The slot whose Lima home holds a cloned instance."""
     calls: list[tuple[str, int]] = field(default_factory=list)
@@ -783,4 +789,5 @@ class World:
             exhausted=lambda org_id: org_id in world.exhausted,
             report_memory=world.report_memory,
             image_tag=world.image_tag,
+            base_disk_gib=lambda image: world.known_bases.get(image, 0),
         )

@@ -75,9 +75,12 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   or a job is in progress in it (`limit_exceeded`, retryable, with the sentence of §2.1); a larger one is returned
   as it is.
   A VM never shrinks.
-  Its disk never shrinks either: a clone has the larger of the disk its cores give and the disk of the clone base it is made from, which the runner reads from Lima before every clone (`WorkVms._clone_disk`).
-  Lima can grow the disk of a clone but cannot shrink it, so a 1- or 2-core work VM cloned from the 50 GiB base of the work image keeps 50 GiB (2026-12-15, every start on class M5 had failed with "shrinking the disk (50GiB --> 25GiB) is not supported").
-  The row records the disk the VM really holds (`disk_gib`), and the disk checks of the device count that disk.
+  Its disk never shrinks either, because Lima can grow the disk of a clone but cannot shrink it (2026-12-15, every start on class M5 had failed with "shrinking the disk (50GiB --> 25GiB) is not supported").
+  So the clone base of each slot has the smallest disk of the device class's table (15 GiB on M6, 25 GiB on M5; `service.Bases.disk_gib`, from `contracts/vm/packages.json`), and every clone grows it to exactly the disk of its cores.
+  A base is never smaller than the exported disk of its image, because Lima creates no disk smaller than its source image; an image built with the 50 GiB of `images/workvm.yaml` therefore keeps its bases at 50 GiB until it is built with a smaller disk.
+  The runner writes the base template `<image>.yaml` again whenever its `disk:` differs, and it deletes and creates again a base whose disk is larger than that (`runner.workvm.base.replaced`): the start that asks holds the slot, so no other clone from that base is in flight.
+  A clone gets the larger of the disk of its cores and its base's disk (`WorkVms._clone_gib`): the disk checks reserve that disk before the clone, and the row records it (`disk_gib`).
+  If a base is larger still (its deletion failed, or the image instance in self mode), the clone keeps that base's disk, which the runner reads from Lima before every clone and records (`WorkVms._clone_disk`, `runner.workvm clone_disk`).
 - Scope `task` (default for the main session): the VM of the task.
   Scope `session`: a VM of the requesting session
   only; a subagent always gets scope `session` (its request's `scope` is ignored), because a VM's `/workspace`

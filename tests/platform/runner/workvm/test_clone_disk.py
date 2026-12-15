@@ -12,13 +12,14 @@ import pytest
 from psycopg.rows import dict_row
 
 from agent_runner import vm_size
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records
 from agent_runner.workvm.manager import WorkVms
 
-from .kit import World, session
+from .kit import CHILD, TASK_B, World, session
 
 BASE_GIB = 50
 """The disk of the work image (`images/workvm.yaml`), so of every clone base made from it."""
@@ -65,7 +66,7 @@ def test_a_clone_of_fewer_cores_keeps_the_disk_of_its_base(
     assert result["disk_gib"] == BASE_GIB
     assert disks(world) == [BASE_GIB]  # the row books the disk the VM really holds
     [logged] = [line for line in world.logs if line.startswith("runner.workvm clone_disk")]
-    assert f"cores_gib={cores_gib} base_gib={BASE_GIB}" in logged
+    assert f"booked_gib={cores_gib} base_gib={BASE_GIB}" in logged  # the safety net: the base was not known before
 
 
 @pytest.mark.parametrize(("vm_class", "cpus", "cores_gib"), [(vm_size.M5, 8, 100), (vm_size.M6, 4, 60)])
@@ -104,6 +105,61 @@ def test_a_pool_entry_keeps_the_disk_of_a_larger_base(world: World) -> None:
     assert world.run(lambda vms: vms.pool_pass()) == 1
     assert disk_set(world) == '.disk="70GiB"'
     assert disks(world) == []  # a pool entry has no row before it is assigned
+
+
+def test_the_disk_of_a_known_base_is_booked_before_the_clone(world: World) -> None:
+    """Review 1 of #1304: the row and the disk checks hold the base's disk from the start, so `_clone_disk` finds
+    nothing to correct."""
+    on_class(world, vm_size.M6)
+    assert world.image is not None
+    world.known_bases[world.image] = BASE_GIB
+    result = world.run(lambda vms: vms.request(session(), {"cpus": 1}))
+    assert (result["disk_gib"], disks(world), disk_set(world)) == (BASE_GIB, [BASE_GIB], f'.disk="{BASE_GIB}GiB"')
+    assert not any(line.startswith("runner.workvm clone_disk") for line in world.logs)
+
+
+def test_the_disk_check_reserves_the_disk_of_the_base(world: World) -> None:
+    """Review 1 of #1304: two 1-core VMs of 15 GiB fit a quota of 60 GiB, two clones of a 50 GiB base do not."""
+    on_class(world, vm_size.M6, slots=3, disk_quota_gib=60, queue_seconds=2)
+    assert world.image is not None
+    world.known_bases[world.image] = BASE_GIB
+    assert world.run(lambda vms: vms.request(session(), {"cpus": 1}))["created"] is True
+    with pytest.raises(OperationFailed) as caught:  # 50 + 50 > 60: it waits for the disk and times out
+        world.run(lambda vms: vms.request(session(CHILD, task_id=TASK_B), {"cpus": 1}))
+    assert caught.value.code == "timeout"
+    assert disks(world) == [BASE_GIB]
+
+
+def test_can_start_counts_the_disk_of_the_base(world: World) -> None:
+    on_class(world, vm_size.M6, disk_quota_gib=40)
+    assert world.run(lambda vms: vms.can_start(1)) is True  # 15 GiB of one core
+    assert world.image is not None
+    world.known_bases[world.image] = BASE_GIB
+    assert world.run(lambda vms: vms.can_start(1)) is False  # the clone would hold 50 GiB
+
+
+def test_a_pool_entry_assigned_books_the_disk_of_the_base(world: World) -> None:
+    on_class(world, vm_size.M6, pool_size=1)
+    assert world.image is not None
+    world.bases[world.image] = world.known_bases[world.image] = 70  # more than the 60 GiB of the pool's 4 cores
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        assert await vms.pool_pass() == 1
+        return await vms.request(session(), {"cpus": 4})
+
+    result = world.run(body)
+    assert (result["disk_gib"], disks(world), disk_set(world)) == (70, [70], '.disk="70GiB"')
+
+
+def test_a_base_lima_cannot_look_up_leaves_the_booked_disk(world: World) -> None:
+    """`_clone_disk`: a failed lookup of the base (`LimaError`) leaves the disk booked for the clone."""
+    on_class(world, vm_size.M6)
+    world.bases.clear()
+    assert world.image is not None
+    world.get_fails.add(world.image)
+    result = world.run(lambda vms: vms.request(session(), {"cpus": 1}))
+    assert (result["disk_gib"], disks(world), disk_set(world)) == (15, [15], '.disk="15GiB"')
+    assert not any(line.startswith("runner.workvm clone_disk") for line in world.logs)
 
 
 def test_the_fake_lima_refuses_to_shrink_as_lima_does(world: World) -> None:

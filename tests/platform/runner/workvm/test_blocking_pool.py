@@ -9,6 +9,7 @@ import concurrent.futures
 import contextlib
 import dataclasses
 import threading
+import types
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -56,7 +57,7 @@ class _BaseLima:
 
     def get(self, name: str) -> object:
         self.calls.append(f"get {name} {threading.current_thread().name}")
-        return object()
+        return types.SimpleNamespace(disk_bytes=0)  # a base of no larger disk than the class's smallest: kept
 
 
 @dataclasses.dataclass

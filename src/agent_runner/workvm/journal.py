@@ -80,7 +80,7 @@ MAX_SSH_KEYS = 4
 """The SSH keys of one `workvm_exec` job (`common.json#/$defs/vault_ssh_keys`, an answer bound of the job spec)."""
 ANSWER_ATTEMPTS = 3
 DEFAULT_WAIT_S = 30.0
-"""The `wait_seconds` a guest assumes when the call names none (`agent_guest.mcp_tools._forward.WORKVM_WAIT_SECONDS`)."""
+"""The `wait_seconds` a guest assumes when the call names none (`_forward.WORKVM_WAIT_SECONDS` of the guest)."""
 DELIVERY_S = 1.0
 """The part of the guest's wait kept for the answer's way over the control socket (module docstring)."""
 SLOW = (
@@ -371,7 +371,8 @@ class Calls:
         self.macs = macs
         self.answered: dict[str, None] = {}
         self.running: dict[str, int] = {}
-        self.tasks: set[asyncio.Task[None]] = set()
+        self.tasks: set[asyncio.Task[Any]] = set()
+        """The answers in flight and the work of calls answered `timeout` that still runs (`_slow_end`)."""
 
     def spawn(
         self,

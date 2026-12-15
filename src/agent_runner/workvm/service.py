@@ -62,7 +62,7 @@ from agent_runner.vm.capacity import (
     measured_used_mib,
     physical_memory_mib,
 )
-from agent_runner.vm.lima import blocking
+from agent_runner.vm.lima import LimaError, blocking
 from agent_runner.workvm import accounts, firewall, image, records, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
@@ -79,6 +79,7 @@ ABSENT_ATTRIBUTE = "_workvms_absent"
 RUNS_ATTRIBUTE = "_testruns"
 BROWSERS_ATTRIBUTE = "_browsers"
 MIB = 1024 * 1024
+GIB = 1024**3
 BOUNDARY_TTL = 60.0
 WATCHER_RECHECK = 10.0
 """While only the watcher is missing (`watcher_down`) the check is repeated this soon, so a device whose watcher is
@@ -394,8 +395,9 @@ def image_disk(image: str, images: Path | None = None) -> Path:
     return (IMAGES_DIR if images is None else images) / f"{image}.img"
 
 
-def base_template(template: str, disk: Path) -> str:
-    """The work template with the image location replaced by the exported disk of the image (no digest)."""
+def base_template(template: str, disk: Path, disk_gib: int | None = None) -> str:
+    """The work template with the image location replaced by the exported disk of the image (no digest), and its
+    `disk:` by `disk_gib` when given (`Bases.disk_gib`)."""
     lines, skip = [], False
     for line in template.splitlines():
         if line.startswith("images:"):
@@ -405,8 +407,13 @@ def base_template(template: str, disk: Path) -> str:
         if skip and (line.startswith("-") or line.startswith("  ")):
             continue
         skip = False
-        lines.append(line)
+        lines.append(f"disk: {disk_gib}GiB" if disk_gib is not None and line.startswith("disk:") else line)
     return "\n".join(lines) + "\n"
+
+
+def smallest_disk_gib(vm_class: str) -> int:
+    """The smallest disk of the table of the device's class (`contracts/vm/packages.json`, `vm_size`)."""
+    return min(vm_size.disk_gib(cores, vm_class) for cores in vm_size.offered(vm_class))
 
 
 class Bases:
@@ -415,6 +422,16 @@ class Bases:
     `images` is the directory of the exported disks (`IMAGES_DIR`); None (self mode) clones the image instance itself.
     A missing exported disk ends the start with `workvm_image_missing` and the line
     `runner.workvm.base.failed slot=<n> path=<disk>` in `log`, before Lima is asked.
+
+    A base has the disk `disk_gib`: the smallest disk of the device class's table, so every clone grows it
+    to exactly the disk of its cores (rule E-84, ADR-1085 D3), but never less than the exported disk of the
+    image - Lima creates no disk smaller than its source image ("specified size ... is smaller than the
+    original image size"), and the image has the disk of its build VM (`images/workvm.yaml`). Its template
+    `<image>.yaml` is written again whenever its `disk:` differs (a template from before has the image's
+    50 GiB). A base of a larger disk than that (made before) is deleted and created again: the start that
+    asks holds the slot, so no other clone from this slot's base is in flight, and a clone made from it
+    before is a copy of its own (`runner.workvm.base.replaced`). When the deletion fails the base stays and
+    the clone keeps its larger disk (`WorkVms._clone_disk`, `runner.workvm.base.replace_failed`).
     """
 
     def __init__(
@@ -424,27 +441,56 @@ class Bases:
         template: Path,
         images: Path | None = IMAGES_DIR,
         log: Callable[[str], None] = lambda _text: None,
+        vm_class: str = vm_size.DEFAULT_CLASS,
     ) -> None:
         self.command = command
         self.prefix = prefix
         self.template = template
         self.images = images
         self.log = log
+        self.vm_class = vm_class
+
+    def disk_gib(self, image: str) -> int:
+        """The disk of a slot's base of `image` (class docstring); 0 in self mode (the image instance, read from Lima
+        before every clone). The exported disk is a raw file: its size is the disk's size."""
+        if self.images is None:
+            return 0
+        try:
+            size = image_disk(image, self.images).stat().st_size
+        except OSError:
+            size = 0
+        return max(smallest_disk_gib(self.vm_class), math.ceil(size / GIB))
 
     async def __call__(self, slot: int, image: str) -> str:
         if self.images is None:
             return image
         lima = self.command.lima(slot, self.prefix)
         name = lima.name(base_suffix(image))
-        if await blocking(lima.get, name) is None:  # before every clone: never in the default pool (`lima.blocking`)
+        wanted = self.disk_gib(image)
+        found = await blocking(lima.get, name)  # before every clone: never in the default pool (`lima.blocking`)
+        if found is not None and found.disk_bytes > wanted * GIB:
+            try:
+                await blocking(lima.delete, name)
+            except LimaError as error:
+                self.log(f"runner.workvm.base.replace_failed slot={slot} code={error.code}")
+            else:
+                self.log(
+                    f"runner.workvm.base.replaced slot={slot} from_gib={math.ceil(found.disk_bytes / GIB)}"
+                    f" to_gib={wanted}"
+                )
+                found = None
+        if found is None:
             disk = image_disk(image, self.images)
             if not disk.is_file():
                 self.log(f"runner.workvm.base.failed slot={slot} path={disk}")
                 raise WorkVmError("workvm_image_missing", image)
             path = self.images / f"{image}.yaml"
-            if not path.exists():
-                path.write_text(base_template(self.template.read_text(encoding="utf-8"), disk))
-                path.chmod(0o644)
+            text = base_template(self.template.read_text(encoding="utf-8"), disk, wanted)
+            if not path.exists() or path.read_text(encoding="utf-8") != text:
+                part = path.with_name(f".{path.name}.{slot}.part")  # slots may write it at once: never half a file
+                part.write_text(text, encoding="utf-8")
+                part.chmod(0o644)
+                part.replace(path)
             await blocking(lima.create, name, str(path))
         return name
 
@@ -746,19 +792,22 @@ def workvms_for(context: Any) -> WorkVms | None:
 
     boundary = Boundary(config, slots, log=_logger(context), alert=BoundaryAlarm(context))
     volume_check = VolumeCheck(config.workvm_slots_self, log=_logger(context), alert=VolumeAlarm(context))
+    bases = Bases(
+        command,
+        config.vm_prefix,
+        config.workvm_template or default_template(),
+        None if config.workvm_slots_self else IMAGES_DIR,
+        _logger(context),
+        vm_class=config.vm_class,
+    )
     deps = Deps(
         db=db,
         settings=settings,
         now=lambda: datetime.fromtimestamp(wall(), UTC),
         lima_for=lambda slot: command.lima(slot, config.vm_prefix),
         shell_for=shell_for,
-        base_for=Bases(
-            command,
-            config.vm_prefix,
-            config.workvm_template or default_template(),
-            None if config.workvm_slots_self else IMAGES_DIR,
-            _logger(context),
-        ),
+        base_for=bases,
+        base_disk_gib=bases.disk_gib,
         boundary_ok=boundary,
         boundary_holds=boundary.holds,
         free_memory_mib=free_memory_mib,
