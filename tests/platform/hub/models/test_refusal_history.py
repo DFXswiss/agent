@@ -131,9 +131,7 @@ def _refused(keys: Keys, record: str) -> datetime:
     """The runner of the session's device refuses an order that names the record (ADR-818 section 5); its time."""
     placed, order = _placed(keys)
     assert order == Order("subscription", SHARED, record)
-    refusal = Refused(
-        UUID(placed), _current(keys, placed)[0], UUID(keys.org), UUID(keys.device.id), "record_unreadable"
-    )
+    refusal = Refused(UUID(placed), _current(keys, placed)[0], UUID(keys.org), UUID(keys.device.id), "unreadable")
     refused_at = _wait(keys, 120)
     with keys.hub.pool.connection() as connection, connection.transaction():
         assert limits.refuse(connection, refusal, refused_at) is True
@@ -236,7 +234,7 @@ def test_every_kind_with_its_status_newest_first(keys: Keys) -> None:
     assert (model["session_id"], model["task_id"], model["readable"]) == (stranger, None, False)
     assert (model["wg_id"], model["org_id"], model["device_id"]) == (None, None, None)
     assert items[("exhausted", wait_at)]["reason"] == limits.RETRY_AFTER
-    assert items[("runner_refused", refused_at)]["reason"] == "record_unreadable"
+    assert items[("runner_refused", refused_at)]["reason"] == "unreadable"
     blocked = items[("blocked", blocked_at)]
     [(task, wg, org)] = keys.rows("SELECT task_id, wg_id, org_id FROM hub.session WHERE id = %s", blocking)
     assert (blocked["session_id"], blocked["task_id"], blocked["readable"]) == (blocking, str(task), True)
@@ -367,9 +365,7 @@ def test_a_success_of_the_same_push_is_no_status(keys: Keys) -> None:
     _wait(keys, 120)
     assert _observe(keys, placed, record, "429") == ["deferred"]  # an open streak the answered request ends
     now = _wait(keys, 1)
-    refusal = Refused(
-        UUID(placed), _current(keys, placed)[0], UUID(keys.org), UUID(keys.device.id), "record_unreadable"
-    )
+    refusal = Refused(UUID(placed), _current(keys, placed)[0], UUID(keys.org), UUID(keys.device.id), "unreadable")
     with keys.hub.pool.connection() as connection, connection.transaction():
         assert limits.success(connection, UUID(placed), now) is True
         assert limits.refuse(connection, refusal, now) is True
@@ -415,9 +411,9 @@ def _holds(keys: Keys, record: str) -> list[str]:
 def test_a_limit_made_for_a_version_the_record_does_not_hold(keys: Keys) -> None:
     """A `model_not_in_plan` makes its limit before any version check and stamps the version the observation names
     (`limits._LIMITED`), which may be newer or older than the record's. A limit made for a version the record has not
-    reached does not hold - `other_version`, no time - until the record reaches that version; one made for the version
-    before the record's, replaced before the limit was made, never held; a gap of versions is a new version without a
-    time; an identity that is no version number does not hold and does not break the answer."""
+    reached does not hold - `other_version`, no time - until the record reaches that version; one made for an older
+    version when the record's current version was written before the limit was made never held, whatever the gap; an
+    identity that is no version number does not hold and does not break the answer."""
     writer = keys.bill.scene.writer.id
     record = _further(keys, writer, 20, fetched=_now(keys))
     session = _session(keys)
@@ -438,11 +434,11 @@ def test_a_limit_made_for_a_version_the_record_does_not_hold(keys: Keys) -> None
     older = _history(keys, record)["limits"][0]
     assert (older["model"], older["end"]) == ("model-y", {"cause": "other_version", "at": None})
     assert _holds(keys, record) == ["refused_model"]
-    # naming version 3: two versions behind, a new version whose time is not kept
+    # naming version 3, two versions behind the record's version 5, which was written before it: never held either
     _wait(keys, 1)
     assert _observe(keys, _session(keys), record, ahead[1], model="model-z", record_version=3) == [ahead[0]]
     gap = _history(keys, record)["limits"][0]
-    assert (gap["model"], gap["end"]) == ("model-z", {"cause": "version", "at": None})
+    assert (gap["model"], gap["end"]) == ("model-z", {"cause": "other_version", "at": None})
     # an identity that is no plain version number
     for identity in ("v5", "05", "²"):  # "²" is a digit to Python, but no number int() reads
         keys.execute(
@@ -454,17 +450,23 @@ def test_a_limit_made_for_a_version_the_record_does_not_hold(keys: Keys) -> None
 
 
 def test_a_new_version_ends_a_limit_at_its_write(keys: Keys) -> None:
-    """A limit of version 1 ends at the write of version 2, never before the limit; the record written at the very
-    time the limit was made ends it at that time."""
+    """A limit of version 1 ends at the write of version 2, never before the limit. A current version written at the
+    very time the limit was made counts as written after it (the hub keeps no order within one instant): the next
+    version ends the limit at that time, a later one ends it without a time - never `other_version`. Written a moment
+    before the limit, the limit never held."""
     writer = keys.bill.scene.writer.id
     record = _further(keys, writer, 20, fetched=_now(keys))
     session = _session(keys)
     _wait(keys, 300)
     assert _observe(keys, session, record, "model_not_in_plan", model="model-x") == ["refused_model"]
     made = _now(keys)
-    keys.execute("UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", made, record)
-    [item] = _history(keys, record)["limits"]
-    assert item["end"] == {"cause": "version", "at": format_time(made)}
+    write = "UPDATE hub.credential SET version = %s, updated_at = %s WHERE id = %s"
+    keys.execute(write, 2, made, record)
+    assert _history(keys, record)["limits"][0]["end"] == {"cause": "version", "at": format_time(made)}
+    keys.execute(write, 3, made, record)
+    assert _history(keys, record)["limits"][0]["end"] == {"cause": "version", "at": None}
+    keys.execute(write, 2, made - timedelta(microseconds=1), record)
+    assert _history(keys, record)["limits"][0]["end"] == {"cause": "other_version", "at": None}
 
 
 def _stored(keys: Keys, record: str) -> list[str | None]:

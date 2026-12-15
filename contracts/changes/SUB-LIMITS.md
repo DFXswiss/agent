@@ -15,7 +15,7 @@ The hub keeps every limit it made of a subscription and every observation of a s
 - The provider's error text is stored nowhere and is not part of the answer.
 - `end` names what ended the limit (`until`, `reading`, `success`, `version`) and when; it is null while the limit holds.
 - An end by a new version of the record has a time only while the record's version is the next one after the limit's; an older step of the version has none.
-- `other_version` (no time): the limit was made for a version the record does not hold - a greater one, one that is no plain version number, or the one before the record's that was replaced before the limit was made - so it does not hold, as the hub decides with it.
+- `other_version` (no time): the limit was made for a version the record does not hold - a greater one, one that is no plain version number, or an older one when the record's current version was written before the limit was made - so it does not hold, as the hub decides with it.
 - `readable` tells whether the caller reads the session's workgroup, as `by_session` of `GET /v1/me/subscriptions/usage`; the workgroup, the organization and the device are named only then.
 
 ## Fixtures (`fixtures/api/`)

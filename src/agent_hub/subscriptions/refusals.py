@@ -111,17 +111,19 @@ def _made_for(identity: Identity, made_for: str | None, at: datetime) -> tuple[s
     (`agent_hub.credentials.records`), so while it holds the next version the end is that write, which is never before
     the limit; the time of an older step is kept nowhere a reader reads, so it is None; or `other`: a version the
     record does not hold - a greater one (the observation named a version the record has not reached), one that is no
-    plain version number, or the version just before the record's that was replaced before the limit was made (the
-    observation named an older version) -, so the limit does not hold (`limits.active`) and never held as it stands."""
+    plain version number, or an older one when the record's current version was written before the limit was made (the
+    observation named an older version, whatever the gap) -, so the limit does not hold (`limits.active`) and never
+    held as it stands. A current version written at the very time the limit was made counts as written after it: the
+    limit ends at that write (the hub keeps no order within one instant), it is never `other`."""
     if made_for is None or made_for == str(identity.version):
         return "current", None
     number = int(made_for) if made_for.isascii() and made_for.isdigit() else None
     if number is None or str(number) != made_for or number > identity.version:
         return "other", None
-    if identity.version != number + 1:
-        return "newer", None
     if identity.updated_at < at:
         return "other", None
+    if identity.version != number + 1:
+        return "newer", None
     return "newer", identity.updated_at
 
 
