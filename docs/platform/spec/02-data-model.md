@@ -151,7 +151,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     Stored entries that do not verify already stop `agent-hub rebuild-projections` and a restore, which verify every log; a damaged head in the `org` row alone is rewritten by the rebuild, after which the next pass fills the org
 - Table: `org_member_span_fill`
   - Columns: `id` smallint PK (= 1), `after_org` uuid NULL, `done` boolean default false, `pending` uuid[] default empty
-  - Notes: the cursor of the one-time fill of `org_member_span`: the last org done, `done` once every org is, `pending` the orgs whose log did not verify when the fill reached them (dropped once filled); seeded by migration `20261215074814_org_member_span`, restore replaces the seeded row
+  - Notes: the cursor of the one-time fill of `org_member_span`: the last org done, `done` once every org is, `pending` the orgs whose log did not verify when the fill reached them (dropped once filled); written by the job's first pass (no row: the fill has not started); hub-wide state that names other orgs, so not exported (a restored hub fills again at its start)
 - Table: `wg` [P]
   - Columns: `id` PK, `org_id`, `is_default` bool, `created_seq`, `archived_seq` NULL, `session_vm_cpus` integer (1-16, default 4: the cores of the workgroup's session VM, a size of a class table; migration `20261214082227_session_vm_cpus`, ADR-1085 D5)
 - Table: `wg_access` [P]
@@ -1370,10 +1370,11 @@ turns a delete of the previous hub code into nothing.
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)
 - Class: `seeded`
   - Meaning: a migration seeds it; the restore replaces the seeded row
-  - Tables: `metric_rollup_cursor`, `prompt_steps_by_time`, `org_member_span_fill`, `market_price`
+  - Tables: `metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`
 - Class: `cursor`
   - Meaning: a position
-  - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration)
+  - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration),
+    `org_member_span_fill` (the cursor of the one-time fill of the membership spans, `20261215074814_org_member_span`)
 - Class: `additive`
   - Meaning: an update only adds
   - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `cost_hour` (ADR-1010), `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`),

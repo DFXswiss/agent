@@ -19,6 +19,8 @@ from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 
 SPANS = "SELECT org_id, principal_id, kind, joined_seq, removed_seq FROM hub.org_member_span ORDER BY 1, 2, 4"
 CURSOR = "SELECT after_org::text, done FROM hub.org_member_span_fill"
+START = "INSERT INTO hub.org_member_span_fill (id, after_org) VALUES (1, %s)"
+"""A cursor row that stands after the given org (the fill went that far)."""
 
 
 def leave_and_rejoin(world: World, draft: OrgDraft, member: Actor) -> None:
@@ -46,7 +48,8 @@ def as_migrated(world: World) -> None:
             "INSERT INTO hub.org_member_span (org_id, principal_id, kind, joined_seq, removed_seq)"
             " SELECT org_id, principal_id, kind, joined_seq, removed_seq FROM hub.org_member"
         )
-        connection.execute("UPDATE hub.org_member_span_fill SET after_org = NULL, done = false")
+        # no cursor row yet: the job's first pass writes it
+        connection.execute("DELETE FROM hub.org_member_span_fill")
 
 
 def rebuilt(world: World) -> list[tuple[Any, ...]]:
@@ -122,6 +125,7 @@ def test_a_stopped_fill_restarts_after_the_last_org_done(world: World) -> None:
     first, second = sorted(draft.id for draft in orgs)
     # one org done, then the process stopped: its transaction committed the cursor with its rows
     with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(START, (None,))
         assert jobs.fill_next(connection, world.hub.config.platform_root_key)
     assert world.rows(CURSOR) == [(first, False)]
     # a step that did not commit leaves the cursor and the rows as they were
@@ -146,7 +150,7 @@ def test_a_join_during_the_fill_of_its_org_waits_for_it_and_is_kept(world: World
     found = world.rows("SELECT id::text FROM hub.org WHERE id < %s ORDER BY id DESC LIMIT 1", draft.id)
     earlier = found[0][0] if found else None
     with world.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("UPDATE hub.org_member_span_fill SET after_org = %s", (earlier,))
+        connection.execute(START, (earlier,))
         assert jobs.fill_next(connection, world.hub.config.platform_root_key)
         newcomer = world.user()
         joining = threading.Thread(target=world.join, args=(draft, newcomer))
@@ -160,16 +164,19 @@ def test_a_join_during_the_fill_of_its_org_waits_for_it_and_is_kept(world: World
     assert world.rows(SPANS) == rebuilt(world)
 
 
-def test_the_fill_ends_without_a_cursor_row_and_skips_an_unknown_org(world: World) -> None:
+def test_without_a_cursor_row_the_first_pass_writes_it_and_an_unknown_org_is_skipped(world: World) -> None:
     draft = world.public_org()
     rows = world.rows(SPANS)
     key = world.hub.config.platform_root_key
     with world.hub.pool.connection() as connection, connection.transaction():
         fill_spans(connection, new_id(), key)
         connection.execute("DELETE FROM hub.org_member_span_fill")
+        # a step without the row does nothing
         assert jobs.fill_next(connection, key) is None
         assert jobs.retry_next(connection, key, set()) is None
-    assert jobs.fill_member_spans(context(world)) == 0
+    # the pass writes the row and sweeps every org (here the one org, which stays as it is)
+    assert jobs.fill_member_spans(context(world)) == 1
+    assert world.rows(CURSOR) == [(draft.id, True)]
     assert world.rows(SPANS) == rows
     assert world.rows("SELECT count(*) FROM hub.org_member_span WHERE org_id = %s", draft.id) == [(1,)]
 
@@ -232,7 +239,7 @@ def test_a_stop_after_a_recorded_org_restarts_after_it(world: World) -> None:
         connection.execute("UPDATE hub.org SET log_head_hash = %s WHERE id = %s", ("0" * 64, damaged.id))
     found = world.rows("SELECT id::text FROM hub.org WHERE id < %s ORDER BY id DESC LIMIT 1", damaged.id)
     with world.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("UPDATE hub.org_member_span_fill SET after_org = %s", (found[0][0] if found else None,))
+        connection.execute(START, (found[0][0] if found else None,))
         # the damaged org is recorded and passed; the process stops right after
         assert jobs.fill_next(connection, world.hub.config.platform_root_key) == (UUID(damaged.id), False)
     assert world.rows(CURSOR) == [(damaged.id, False)]

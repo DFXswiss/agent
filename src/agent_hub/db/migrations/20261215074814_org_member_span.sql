@@ -33,8 +33,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON hub.org_member_span TO {writer};
 INSERT INTO hub.org_member_span (org_id, principal_id, kind, joined_seq, removed_seq)
 SELECT org_id, principal_id, kind, joined_seq, removed_seq FROM hub.org_member;
 
--- the cursor of the one-time fill: one row; `pending` the orgs whose stored log did not verify when the fill reached
--- them (they keep their newest membership until a later pass fills them)
+-- the cursor of the one-time fill: one row, written by the job's first pass (no row: the fill has not started; it is
+-- hub-wide state, not exported, so a restore's empty target starts the fill again); `pending` the orgs whose stored
+-- log did not verify when the fill reached them (they keep their newest membership until a later pass fills them)
 CREATE TABLE hub.org_member_span_fill (
   id        smallint PRIMARY KEY CHECK (id = 1),
   after_org uuid     NULL,
@@ -44,5 +45,3 @@ CREATE TABLE hub.org_member_span_fill (
 
 REVOKE ALL ON hub.org_member_span_fill FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON hub.org_member_span_fill TO {writer};
-
-INSERT INTO hub.org_member_span_fill (id, after_org, done) VALUES (1, NULL, false);

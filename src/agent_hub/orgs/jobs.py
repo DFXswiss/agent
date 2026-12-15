@@ -19,6 +19,10 @@ in `pending`, moves the cursor past it and goes on, so the start succeeds. Such 
 member (its capacity chart counts those) until a pass fills it: every pass - at start and hourly - retries the
 recorded orgs once each and drops an org from `pending` once it is filled. A database error is not caught: it fails
 the pass as before. Once `done` and nothing is pending, a pass reads the one row and ends.
+
+The cursor row is written by the first pass (no row: the fill has not started). It is hub-wide state that names other
+orgs, so no org's export carries it (`agent_hub.backup.tables.EXCLUDED`): a restore starts on an empty target, and the
+hub's first start fills again, which writes the span rows the restore already holds.
 """
 
 from __future__ import annotations
@@ -97,7 +101,10 @@ def fill_member_spans(context: Any) -> int:
     root_key = context.config.platform_root_key
     with transaction(context.pool) as connection:
         state = connection.execute("SELECT done, cardinality(pending) FROM hub.org_member_span_fill").fetchone()
-    if state is None or (state[0] and state[1] == 0):
+        if state is None:
+            # the first pass after the migration (or after a restore into an empty hub): the fill starts
+            connection.execute("INSERT INTO hub.org_member_span_fill (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
+    if state is not None and state[0] and state[1] == 0:
         return 0
     # the orgs this pass reached already: swept (a recorded one is retried by the next pass), or retried once
     tried: set[UUID] = set()
