@@ -199,7 +199,7 @@ describe('the page of the offers and prices', () => {
       task: 'Ein Mac mini gehört einem Task oder einer Session, ohne Mindestdauer',
     },
   ])('shows the Mac of a task or session without a minimum while mac_booking is off ($languages)', async (row) => {
-    // the switch of E-86 is off in stg and prd: no workgroup booking and no 24-hour minimum, the hour stays
+    // with the switch of E-86 off: no workgroup booking and no 24-hour minimum, the hour stays
     await openOffers(row.languages, { mac_booking: false });
     const macOffer = await screen.findByTestId('offers.mac');
     expect(within(macOffer).getByTestId('offers.mac.task')).toHaveTextContent(row.task);

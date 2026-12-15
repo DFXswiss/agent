@@ -1,4 +1,4 @@
-"""U-HUB-core (public offers): `GET /v1/public/vm-offers` without sign-in - the twelve offers of class M6 only, the
+"""U-HUB-core (public offers): `GET /v1/public/vm-offers` without sign-in - the five offers of class M6 only, the
 Mac with its minimum, the estimate of the calculator and its refusals; the prices are those of the price list of
 2026-12-14 while no list of packages is in force, else those of the list in force (rule E-84 point 8, rule E-58,
 ADR-1085 D11 and D14, owner decision of 2026-12-14 on the device classes)."""
@@ -106,8 +106,8 @@ def test_the_offers_are_the_five_offered_sizes_of_class_m6_only(hub: HubHarness)
 
 @switched_off
 def test_mac_booking_follows_the_hub_switch(hub: HubHarness) -> None:
-    """Rule E-86 lives behind the hub switch `mac_booking` (off in stg and prd): while it is off the route says so, and
-    the page shows no 24-hour minimum; the figures of the Mac stay those of the price list."""
+    """Rule E-86 lives behind the hub switch `mac_booking` (`src/agent_hub/features.json`): while it is off the route
+    says so, and the page shows no 24-hour minimum; the figures of the Mac stay those of the price list."""
     body = _get(hub, agent_ram_gib="8", agents="1").json()
     assert body["mac_booking"] is False
     assert (body["mac_per_hour_usd"], body["mac_minimum_hours"]) == (0.864, 24)
