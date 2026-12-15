@@ -19,7 +19,7 @@ from .conftest import Tool
 from .fakes.subscriptions import state_of
 from .hubfake import HubFake, User
 from .seeding import default_wg, new_task
-from .test_subsummary import ANSWER, seed
+from .summary_stubs import ANSWER, seed
 
 SESSION = "0193002d-0000-7000-8000-0000000000c1"
 SINCE = "2026-12-14T09:00:00.000Z"
