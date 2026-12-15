@@ -308,7 +308,7 @@ The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented
 - **No disk is freed.**
   `agent-hub storage-cleanup` keeps only the phases `terminal` and `browser`; `storage-reclaim`
   gives back only what those and `VACUUM` free.
-  Later decisions of the owner added classes that delete by hand: those of 2026-12-14 for rows of the archives, and those of 2026-12-15 also for live checkpoints above 32 MiB and stored logs (addenda 2026-12-14 and 2026-12-15 below).
+  Later decisions of the owner added classes that delete by hand: those of 2026-12-14 for rows of the archives, and those of 2026-12-15 also for live checkpoints above 32 MiB sealed before 2026-12-11 and logs taken before 2026-12-13, both of tasks no session works on (addenda 2026-12-14 and 2026-12-15 below).
 
 **Growth.**
 Without deletion the database grows.
