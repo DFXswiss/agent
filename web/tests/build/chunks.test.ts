@@ -55,6 +55,8 @@ describe('chunk groups', () => {
     expect(screens.test(`${web}/src/core/i18n/lazy/landing.ts`)).toBe(false);
     expect(screens.test(`${web}/src/core/i18n/lazy/landing.de.json`)).toBe(false);
     expect(screens.test(`${web}/src/core/i18n/lazy/pulls.ts`)).toBe(true);
+    // the texts of the area `github` are added by the lazily loaded parts that show them, not by the first load
+    expect(screens.test(`${web}/src/core/i18n/lazy/github.ts`)).toBe(true);
   });
 
   it('only the start group is limited to the first load', () => {
