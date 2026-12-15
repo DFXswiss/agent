@@ -91,6 +91,51 @@ def test_a_running_turn_on_an_old_device_is_never_ended(two: Desk, fleet: Fleet)
     assert mains(two, task)[1][3] == other.id
 
 
+def test_two_prompts_before_one_turn_leave_the_second_pending_and_it_moves(two: Desk) -> None:
+    """Review 1 at 74fee18: each delivery step takes one older prompt (`prompts.delivered_count`), so two prompts sent
+    before one turn leave the second pending although no prompt came after that turn; the sweep finds it."""
+    device, other = two.scene.device, two.scene.other_device
+    task, lost = working(two)
+    two.transition(lost, "idle")
+    _prompted(two, task)
+    second = _prompted(two, task)
+    two.hub.clock.advance(1)
+    two.transition(lost, "working")  # one turn: it delivers the first of the two
+    two.transition(lost, "idle")
+    assert [prompt.event_id for prompt in routed(two, task)[lost].pending] == [second]
+    _old(two, device)
+    with two.hub.pool.connection() as connection:
+        assert outdated.due(connection, {device.id}) == [UUID(task)]
+    assert sweep(two) == 1
+    found = mains(two, task)
+    assert found[1][3:] == (other.id, lost)
+    assert [prompt.event_id for prompt in routed(two, task)[found[1][0]].pending] == [second]
+
+
+def test_prompts_carried_into_a_resting_session_move_with_it(two: Desk) -> None:
+    """A prompt the previous main session did not deliver is carried into the next one (`prompts.carry_over`): the
+    next one rests on the old device without having delivered it, and the sweep finds it."""
+    device, other = two.scene.device, two.scene.other_device
+    task, lost = working(two)
+    carried = _prompted(two, task)
+    # the device ends the session after its turn with the prompt still pending: the next main session takes it
+    two.offline(other)
+    two.hub.clock.advance(1)
+    two.transition(lost, "stopped")
+    nxt = mains(two, task)[1]
+    assert nxt[3] == device.id
+    two.online(other)
+    two.walk(nxt[0], "vm_assigning", "prompt_delivering", "idle")
+    assert [prompt.event_id for prompt in routed(two, task)[nxt[0]].pending] == [carried]
+    _old(two, device)
+    with two.hub.pool.connection() as connection:
+        assert outdated.due(connection, {device.id}) == [UUID(task)]
+    assert sweep(two) == 1
+    successor = mains(two, task)[2]
+    assert successor[3:] == (other.id, nxt[0])
+    assert [prompt.event_id for prompt in routed(two, task)[successor[0]].pending] == [carried]
+
+
 def test_a_resting_session_without_a_new_prompt_stays(two: Desk) -> None:
     task, lost = working(two)
     two.transition(lost, "idle")

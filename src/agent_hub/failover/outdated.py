@@ -11,7 +11,8 @@ does not speak:
   (`agent_hub.tasks.service.add_prompt`). A start the hub handed before (still in a start-up state) keeps its first
   instruction: work that was handed is not withdrawn.
 - **Moved like a failed device** (`sweep`, after the device-failure sweep of the same job, every 15 s; the due tasks
-  are found in one statement without a lock, `DUE`, and only they take the audit lock): each task with a
+  are found without a lock, `due`, with the hub's own prompt routing for all of them at once, and only they take the
+  audit lock): each task with a
   session on such a device that rests (`idle`, `suspended`) and holds a pending prompt or an open instruction, while
   none of the task's sessions there is doing something (`QUIET`; running work is never ended, the task is taken once
   it rests). Its main session there: every session of the task on that device ends `stopped` with `device_failed`,
@@ -139,32 +140,39 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
     return bool(ended)
 
 
-DUE = (
-    "SELECT DISTINCT s.task_id FROM hub.session s WHERE s.device_id = ANY(%(old)s::uuid[])"
-    " AND s.state IN ('idle', 'suspended') AND ((s.depth = 0 AND EXISTS (SELECT 1 FROM hub.event e"
-    " WHERE e.task_id = s.task_id AND e.kind = 'prompt' AND e.received_at > COALESCE((SELECT max(t.received_at)"
-    " FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'), '-infinity'::timestamptz)))"
-    " OR (s.depth > 0 AND EXISTS (SELECT 1 FROM hub.child_prompt r JOIN hub.operation o ON o.id = r.operation_id"
-    f" WHERE r.session_id = s.id AND {remote.OPEN_SQL} AND o.type <> %(stop)s AND o.state IN {remote.LIVE_SQL})))"
-    " ORDER BY s.task_id"
+RESTING = (
+    "SELECT s.id, s.task_id, s.depth FROM hub.session s WHERE s.device_id = ANY(%s::uuid[])"
+    " AND s.state IN ('idle', 'suspended') ORDER BY s.task_id, s.id"
 )
-"""The tasks that may be due, in one statement without a lock (`sweep`): a resting session on such a device whose
-task has a prompt received after the session's last `working` (a main session), or that holds an open instruction
-(a child placed apart from its parent). A superset of the due tasks - a withdrawn prompt still counts here -, so
-`handle` decides each under the audit lock with the exact routing (`_pending`); every other task takes no lock."""
+"""The resting sessions on the devices below the minimum (`due`)."""
+
+
+def due(connection: Connection, old: set[str] | list[str]) -> list[UUID]:
+    """The tasks due on the devices `old` (module docstring), read without a lock (`sweep`): a resting main session
+    there with a pending prompt - the hub's own routing (`prompts.routing` with its count of delivery steps,
+    `delivered_count`, and the prompts carried over from earlier main sessions), run once for all such tasks -, or a
+    resting child there with an open instruction (`remote.placed`, once for all). The same rules `handle` checks again
+    under the audit lock (`_pending`); only these tasks take it."""
+    rows = connection.execute(RESTING, (sorted(old),)).fetchall()
+    mains = [(str(row[0]), UUID(str(row[1]))) for row in rows if row[2] == 0]
+    children = [(str(row[0]), UUID(str(row[1]))) for row in rows if row[2] > 0]
+    routed = prompts.routing(connection, sorted({str(task) for _session, task in mains}))
+    found = {task for session, task in mains if session in routed and routed[session].pending}
+    placed = remote.placed(connection, [session for session, _task in children])
+    found |= {task for session, task in children if placed.get(session)}
+    return sorted(found)
 
 
 def sweep(context: Any) -> int:
     """One pass (module docstring); the number of tasks whose sessions on such a device ended. The due tasks are read
-    in one statement (`DUE`); only those take the audit lock."""
+    without a lock (`due`); only those take the audit lock."""
     online = context.config.device_online_seconds
     with transaction(context.pool) as connection:
         now = context.clock()
         old = devices(connection, now, online)
         if not old:
             return 0
-        found = connection.execute(DUE, {"old": sorted(old), "stop": remote.STOP}).fetchall()
-        affected = [UUID(str(row[0])) for row in found]
+        affected = due(connection, set(old))
     moved = 0
     for task_id in affected:
         effects = Effects()
