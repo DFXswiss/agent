@@ -227,9 +227,8 @@ def counted(figures: timing.Timings, owner: str) -> dict[str, int]:
 
 
 def without_the_pool_check(counts: dict[str, int]) -> dict[str, int]:
-    """`counts` without the one check psycopg_pool runs on the connection it lends: its shape is that of the text its
-    `check_connection` sends, `(empty statement)` from psycopg_pool 3.2.2 on (`execute("")`), `SELECT ?` in
-    3.2.0 and 3.2.1 (`SELECT 1`). A KeyError when the check was not counted."""
+    """`counts` without the one check psycopg_pool runs on the connection it lends: its shape is that of the text the
+    installed `check_connection` sends. A KeyError when the check was not counted."""
     sent: list[str] = []
     probe = cast(psycopg.Connection[Any], SimpleNamespace(autocommit=True, execute=sent.append))
     ConnectionPool.check_connection(probe)
@@ -368,6 +367,69 @@ def test_a_websocket_is_timed_until_it_is_accepted_or_closed(
     assert route_of(figures, "/v1/test/timing/ws").count == 1
 
 
+async def _nothing_received() -> Message:
+    return {"type": "websocket.disconnect"}
+
+
+async def _dropped(message: Message) -> None:
+    del message
+
+
+def test_a_websocket_without_an_answer_and_a_cancelled_one_are_499(
+    figures: timing.Timings, lines: pytest.LogCaptureFixture
+) -> None:
+    """A WebSocket whose app returns without accepting or closing it, and one cancelled before either, end without an
+    accept, close or failure: `CLIENT_GONE`. A cancellation passes through unchanged."""
+
+    async def silent(scope: Scope, receive: Receive, send: Send) -> None:
+        del scope, receive, send
+
+    async def cancelled(scope: Scope, receive: Receive, send: Send) -> None:
+        raise asyncio.CancelledError
+
+    async def run() -> None:
+        scope: Scope = {"type": "websocket", "path": "/v1/x", "headers": []}
+        await headers.SecurityHeaders(silent)(scope, _nothing_received, _dropped)
+        with pytest.raises(asyncio.CancelledError):
+            await headers.SecurityHeaders(cancelled)(dict(scope), _nothing_received, _dropped)
+
+    asyncio.run(run())
+    found = [fields(line) for line in request_lines(lines)]
+    assert [(line["kind"], line["status"]) for line in found] == [("websocket", "499"), ("websocket", "499")]
+
+
+def test_a_cancelled_request_keeps_the_status_sent_so_far(
+    figures: timing.Timings, lines: pytest.LogCaptureFixture
+) -> None:
+    """An HTTP request cancelled before its response start is `CLIENT_GONE`; one cancelled after it keeps that status.
+    A cancellation passes through unchanged."""
+
+    async def before(scope: Scope, receive: Receive, send: Send) -> None:
+        raise asyncio.CancelledError
+
+    async def after(scope: Scope, receive: Receive, send: Send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        raise asyncio.CancelledError
+
+    async def run() -> None:
+        for app in (before, after):
+            scope: Scope = {"type": "http", "method": "GET", "path": "/page", "headers": []}
+            with pytest.raises(asyncio.CancelledError):
+                await headers.SecurityHeaders(app)(scope, _nothing_received, _dropped)
+
+    asyncio.run(run())
+    assert [fields(line)["status"] for line in request_lines(lines)] == ["499", "200"]
+
+
+def test_only_the_methods_of_hub_routes_are_named() -> None:
+    """The hub's routes have GET, HEAD, POST, PUT and DELETE (`HubRouter`); every other method is `OTHER`."""
+    for method in ("GET", "HEAD", "POST", "PUT", "DELETE"):
+        assert timing.method_of({"method": method}) == method
+    for method in ("PATCH", "OPTIONS", "BREW", "get"):
+        assert timing.method_of({"method": method}) == timing.OTHER
+    assert {"patch", "options"}.isdisjoint(vars(HubRouter))  # the hub router declares no such route
+
+
 def test_the_long_polls_of_the_laptop_bridge_are_declared() -> None:
     held: dict[str, bool] = {}
     for route in hostbridge_routes.router.routes:
@@ -410,8 +472,8 @@ def test_a_request_without_an_answer_and_a_measurement_that_fails(
 def test_a_client_that_leaves_after_its_body_is_recorded_with_the_answer(
     figures: timing.Timings, lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The server neither cancels the application nor fails `send` when a client leaves: a client gone after its body
-    was read is recorded once, with the status and the full duration of the answer the hub still produced (not 499)."""
+    """A client gone after its body was read, while `send` still returns: recorded once, with the status and the full
+    duration of the answer the hub still produced (not 499)."""
     now = [10.0]
     clock = SimpleNamespace(perf_counter=lambda: now[0])
     monkeypatch.setattr(headers, "time", clock)
@@ -504,6 +566,13 @@ def test_the_pool_times_every_statement(hub_pool: ConnectionPool[Any], figures: 
     assert found["SELECT %s::int"].count == 1
     assert found["SELECT * FROM hub.no_such_table WHERE id = %s"].count == 1
     assert "BEGIN" not in counted(figures, timing.UNATTRIBUTED)
+
+
+def test_a_connection_outside_the_pool_is_not_timed(migrated_db: Any, figures: timing.Timings) -> None:
+    with psycopg.connect(migrated_db.writer_url) as connection:
+        connection.execute("SELECT 1")
+        connection.commit()
+    assert figures.snapshot().statements == ()
 
 
 def test_a_new_connection_gets_the_timed_cursor(migrated_db: Any) -> None:
@@ -1143,3 +1212,4 @@ def test_no_value_path_id_or_secret_reaches_a_line_or_a_figure(
 def test_the_log_configuration_enables_the_timing_lines() -> None:
     settings = cli.log_config()
     assert settings["loggers"][timing.LOGGER] == {"handlers": ["default"], "level": "INFO", "propagate": False}
+    assert settings["handlers"]["default"]["stream"] == "ext://sys.stderr"

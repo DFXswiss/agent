@@ -46,7 +46,7 @@ ADR-074 §7), `COMMIT` (the full SHA of the commit the hub image was built from;
 argument, never in the host's environment file; unset or malformed is reported as `unknown` by `GET /v1/health` and
 never stops the start; a hub from before this setting refuses it, so an environment's image build sets it only once
 the environment's branch contains it, [platform-release.md §0.1](platform-release.md#01-which-commit-runs)).
-`OWNER_DATABASE` is for `migrate` and `restore` only and refused in the hub process.
+`OWNER_DATABASE` is read only by `migrate`, `restore`, `storage-cleanup --apply` and `storage-reclaim`, and refused in the hub process.
 Any other `AGENT_HUB_*` name is refused; the
 error names the variable and the rule, never the value.
 
@@ -223,59 +223,25 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 ## 7. Durations of requests and statements (the 100 ms rule)
 
 Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, server-side, from the request received to the response sent, per route, for every request.
-The hub measures every request and every database statement itself (`agent_hub.http.timing`, [08 §3.1](../spec/08-monitoring.md#31-durations-of-hub-requests-and-statements)).
-The figures are those of the one hub process (§1) since its start.
+The hub writes its lines on the logger `agent_hub.timing`, on its standard error.
 
-**Where the durations are.**
-
-- One log line per request on the logger `agent_hub.timing` (INFO, on the hub's standard error like the placement lines):
+- One line per request (INFO):
   `hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 budget=ok statements=4 db_ms=3.1`.
-- `status=499` means that no response start was sent for an HTTP request: the client left while the hub read the request body, or the request ended without an answer.
-  A client that leaves later is recorded with the status and the full duration of the answer the hub still produced, which the server drops, so `499` does not count every client that left.
-- A WebSocket has `status=101` when it was accepted, `403` when it was closed before, and `500` when its app failed before it was accepted or closed.
-- One log line per statement over 100 ms on the same logger (WARNING):
+- One line per statement over 100 ms (WARNING):
   `hub.statement owner="GET /v1/tasks/{task}" ms=131.0 statement=5f0c2a9e1b7d sql="SELECT ... WHERE id = %s"`.
-- The textfile `agent_hub.prom` (job `storage.textfile`, every minute, only with `AGENT_HUB_TEXTFILE_DIR`): per route the histogram `agent_hub_request_duration_seconds`, the counter `agent_hub_requests_over_budget_total` and the longest request of the last interval; per statement shape and owner the count, the time, the count over 100 ms and the longest of the last interval.
-- `route` is the route's template, never the concrete path; `(unmatched)` is a request no route serves, and `OTHER` a method no route has.
-- `kind` is `plain` (timed until the response is fully sent), `stream`, `long_poll` or `websocket` (timed until the response starts, a WebSocket until it is accepted or closed, or until it ends without either).
-- `owner` is what ran the statement:
-  - a request, by its route (`GET /v1/tasks/{task}`), until its line is written;
-  - after that, `GET /v1/x (open)` for what an open stream, long poll or WebSocket and the tasks it started still run, and `GET /v1/x (late)` for what a task of a plain route runs after the answer;
-  - a periodic job (`job monitoring.rollup`);
-  - the worker thread of a signal area (`signal scheduler`, `signal notifications`, `signal device`, `signal modes`, `signal invites`, `signal push`);
-  - a thread of the live bus (`thread live_bus.listen`, `thread live_bus.send`);
-  - the pool itself (`thread pool`): the settings of a new connection, and the `ROLLBACK` of a connection returned inside a transaction and the reset after every borrower, which the pool runs in its own threads once the connection is back;
-  - a task of the process (`task lifespan` for the start and the shutdown, `task read_log` for the read-log writer, `task live.leases` for the watch leases of the live service);
-  - `(unattributed)`: a statement none of these claims; the running hub has none (a test pins it), so a statement there in the hub names a new way work left its owner.
-- In a command of the command line that opens a pool, every statement is `(unattributed)` except the pool's settings, rollback and reset (`thread pool`), which is expected.
-- Timed on every pooled connection (`agent_hub.db.pool.open_pool`): every `execute` and `executemany` of a client-side cursor, and every command psycopg sends on the connection itself.
-- Those commands are `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT`, `ROLLBACK` and `ROLLBACK TO SAVEPOINT` (a `transaction()` block, `commit()`, `rollback()`, the end of a `with connection` block), `FETCH`, `MOVE`, `CLOSE` and `SELECT PG_CURSORS` (a server-side cursor), `PREPARE TRANSACTION`, `COMMIT PREPARED`, `ROLLBACK PREPARED` and `DEALLOCATE`.
-- Their `statement` is that fixed name (`agent_hub.http.timing.COMMANDS`), never a savepoint, cursor or transaction name; any other command psycopg might send counts as `OTHER COMMAND`.
-- A `COMMIT` runs the deferred constraint triggers, so a slow commit shows as a statement `COMMIT` of its owner and in its `db_ms`.
-- A command psycopg sends while a statement runs is part of that statement: the `BEGIN` before a statement outside a transaction, also in the pipeline psycopg opens for `executemany` where libpq supports one.
-- Not timed: the `DECLARE` of a server-side cursor (`agent-hub export`, the digests of `agent-hub rebuild-projections`, `agent-hub storage-cleanup`; its `FETCH`es are timed), and the listening connection of the live bus.
-- Not timed either: `agent-hub migrate`, `agent-hub restore` and `agent-hub storage-reclaim`, which connect as the owner outside the pool, with everything they send.
-- A command of the command line that opens a pool (`agent-hub export`, `rebuild-projections`, `storage-cleanup`, `audit verify`, `billing`, `consumption` and `ui-health`) times its statements in its own process and writes no textfile: its figures end with it, and a statement over 100 ms writes its WARNING line there (the command sets up no logging, so Python prints the line on standard error).
-- `statement` is a short hash of the statement's text with every value replaced by `?`; `agent_hub_statement_info` names the start of that text.
-- A comment inside a statement (`--`, `/* */`) stays in its shape.
-- A statement whose text holds a constant the hub does not recognise shows only `(statement <hash>)`, and the empty statement psycopg_pool 3.2.2 and later sends to check a lent connection (`execute("")`) is `(empty statement)`.
-- psycopg_pool 3.2.0 and 3.2.1 check a lent connection with `SELECT 1`, which counts as `SELECT ?`.
-- No line and no figure carries a parameter value, a body, a header, a token, a query string or a client address.
+- `budget` is `over` when `ms` is above 100 and `ok` otherwise.
+- A statement's `sql` carries no values: its quoted and numeric constants are `?`, its parameters are not part of it.
 
 **List the routes over 100 ms.**
 
 - From the log: `grep 'hub.request ' | grep 'budget=over'`, then count by `route` and `kind`.
 - From Prometheus, the routes with answers over 100 ms in the last hour: `sum by (method, route, kind) (increase(agent_hub_requests_over_budget_total[1h])) > 0`.
-- Their 95th and 99th percentile: `histogram_quantile(0.99, sum by (route, le) (rate(agent_hub_request_duration_seconds_bucket[1h])))`; the median with `0.5`.
+- Their 99th percentile: `histogram_quantile(0.99, sum by (route, le) (rate(agent_hub_request_duration_seconds_bucket[1h])))`; the median with `0.5`.
 - Their maximum: `max_over_time(agent_hub_request_duration_seconds_max[1h])`.
-- A `stream`, `long_poll` or `websocket` route is listed with its kind, so it is told apart from a route that answers at once.
 
 **List the statements over 100 ms.**
 
-- From the log: `grep 'hub.statement '`; each line names its owner, its duration, its hash and the start of its text.
+- From the log: `grep 'hub.statement '`.
 - From Prometheus: `sum by (owner, statement) (increase(agent_hub_statements_over_budget_total[1h])) > 0`, joined with `agent_hub_statement_info` on `statement` for the text.
-- The statements that cost a route most: `topk(10, sum by (statement) (rate(agent_hub_statement_seconds_total{owner="GET /v1/tasks/{task}"}[1h])))`.
-- `db_ms` of a request line is the summed time of its statements and commands (`BEGIN`, `COMMIT`, `ROLLBACK` and the others), each from the call until it returns; compared with `ms` it shows how much of the answer they took.
 
-**Restart.**
-The counters live in the process: a restart starts them again at 0.
+The fields, statuses, owners and what is and is not timed are defined in `agent_hub.http.timing` (module docstring) and pinned by `tests/platform/hub/core/test_timing.py`.

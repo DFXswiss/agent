@@ -74,9 +74,8 @@ PLACEMENT_LOGGER = "agent_hub.scheduler"
 
 def log_config() -> dict[str, Any]:
     """uvicorn's logging configuration plus the placement log (ADR-626 §2) and the durations of requests and
-    statements (`TIMING_LOGGER`, `agent_hub.http.timing`): uvicorn sets up only its own loggers, so both are added at
-    INFO on uvicorn's `default` handler (stderr). The timing lines are not passed on to the root logger (`propagate`
-    false); the placement lines are. Every other logger of the hub keeps Python's default (warnings and errors only)."""
+    statements (`TIMING_LOGGER`, `agent_hub.http.timing`), both at INFO on uvicorn's `default` handler (stderr). The
+    timing lines are not passed on to the root logger (`propagate` false); the placement lines are."""
     settings: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
     settings["loggers"][PLACEMENT_LOGGER] = {"handlers": ["default"], "level": "INFO"}
     settings["loggers"][TIMING_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}

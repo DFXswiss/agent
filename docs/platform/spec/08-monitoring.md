@@ -417,67 +417,34 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
 Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, server-side, from the request received to the response sent, per route, for every request.
 The hub measures it itself (`agent_hub.http.timing`); how an operator reads it is in [hub-operation.md §7](../runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-100-ms-rule).
 
-- **Request.**
-  The clock starts when the request reaches the outermost hub middleware (`SecurityHeaders`) and stops when the last body message of the response is handed to the server, or when the request ends without one.
-  A `stream`, a `long_poll` (a route declared with `long_poll`) and a `websocket` stop at the response start (a WebSocket when it is accepted or closed, or when it ends without either); `kind` tells them from a `plain` route.
-  The route is the template the router matched, never the concrete path or a query string; a request no route serves is `(unmatched)`, a method no route has `OTHER`.
-- **Statement.**
-  Timed is every `execute` and `executemany` of a client-side cursor of a pooled connection (`agent_hub.db.pool.open_pool` installs the cursor class `TimedCursor`), from the call until it returns.
-  Timed as well is every command psycopg sends on a pooled connection itself (its class `TimedConnection`), each under a fixed name (`agent_hub.http.timing.COMMANDS`, any other `OTHER COMMAND`):
-  `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT`, `ROLLBACK` and `ROLLBACK TO SAVEPOINT`, the `FETCH`, `MOVE`, `CLOSE` and `SELECT PG_CURSORS` of a server-side cursor, `PREPARE TRANSACTION`, `COMMIT PREPARED`, `ROLLBACK PREPARED` and `DEALLOCATE`.
-  A command psycopg sends while a cursor's statement runs is part of that statement's time: the `BEGIN` before a statement outside a transaction, also in the pipeline psycopg opens for `executemany` where libpq supports one (the hub opens no pipeline itself).
-  Not timed are the `DECLARE` of a server-side cursor (its `FETCH`es are timed) and every connection outside such a pool with all it sends: that of `agent-hub migrate`, `agent-hub restore` and `agent-hub storage-reclaim`, which connect as the owner, and the listening connection of the live bus.
-  A statement belongs to the request whose clock runs in its context; once the request's line is written, it is named `(open)` or `(late)`.
-  Other statements belong to their owner where the work leaves a request's context:
-  - the periodic job (`job <name>`);
-  - the worker thread of a signal area (`signal <area>`);
-  - a thread of the live bus (`thread live_bus.listen`, `thread live_bus.send`);
-  - the pool's own settings, and the rollback and reset of a returned connection (`thread pool`);
-  - a task of the process (`task lifespan`, `task read_log`, `task live.leases`).
+- **Request duration.**
+  A `plain` request is timed to the last body message of its response, a `stream` and a `long_poll` to the response start, a `websocket` to its accept or close; a request that sends none of these is timed to its end.
+  The histogram `agent_hub_pulls_read_seconds` (ADR-1137 §7) is a different measure: it times only the read of a core pull request route, while `agent_hub_request_duration_seconds` times the whole request as above, so a call of such a route counts in both.
+- **Log** on the logger `agent_hub.timing`: one INFO line per request and one WARNING line per statement over 100 ms.
+  - `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=`
+  - `hub.statement owner="<owner>" ms= statement=<hash> sql="<start of the statement's shape>"`
 
-  `(unattributed)` is a statement none of these claims.
-  In the running hub there is none, and one that appears there names a new way work left its owner.
-  In a command of the command line that opens a pool (`agent-hub export`, `rebuild-projections`, `storage-cleanup`, `audit verify`, `billing`, `consumption`, `ui-health`) every statement is `(unattributed)` except the pool's settings, rollback and reset (`thread pool`), which is expected; such a command writes no textfile, so its statements over 100 ms show only as its WARNING lines.
-  Its shape is the SQL text of the query, without its parameters, with every quoted and numeric constant replaced by `?` and the whitespace folded, named by a hash of 12 hexadecimal digits; a composed query keeps its SQL and identifiers, its literals become `?`.
-  A comment inside a statement (`--`, `/* */`) stays in its shape.
-  A statement holding a constant the pattern does not know shows its hash alone (`(statement <hash>)`), and an empty one (the check of a lent connection by psycopg_pool 3.2.2 and later, `execute("")`) is `(empty statement)`.
-  psycopg_pool 3.2.0 and 3.2.1 check a lent connection with `SELECT 1`, which counts as `SELECT ?`.
-- **Log.**
-  One INFO line per request and one WARNING line per statement over 100 ms on the logger `agent_hub.timing`, which the hub's log configuration enables (`agent_hub.cli.log_config`):
-  `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=` and `hub.statement owner="<owner>" ms= statement=<hash> sql="<first 80 characters of the shape, or the command's fixed name>"`.
-  `status` is `101` for an accepted WebSocket, `403` for one closed before, and `500` for a WebSocket whose app failed before it was accepted or closed.
-  An HTTP request has `499` when no response start was sent: the client left while the hub read the request body, or the request ended without an answer.
-  A client that leaves later is recorded with the status and the full duration of the answer the hub still produced, which the server drops, so `499` does not count every client that left.
-- **Metrics** in the hub textfile `agent_hub.prom`, the figures of the process since its start.
-  `_max` is the longest since the copy behind the file written before, so no request or statement falls between two files, also not one that ends while a file is written; a failed write keeps it for the next file.
-  The histogram's bounds are 5, 10, 25, 50, 75, 100, 250 and 500 ms and 1, 2.5, 5 and 10 s.
-  The histogram `agent_hub_pulls_read_seconds` (ADR-1137 §7, `agent_hub.pulls.metrics`) is a different measure next to it: it times only the read of a core pull request route, the right's check and the statement in their transaction, while `agent_hub_request_duration_seconds` times every request to its last byte, so a call of such a route counts in both.
-- **Not on the request path.**
-  The measurement writes nothing to the database, holds none of its locks during I/O and never fails a request or a statement: a failure of its own is counted in `agent_hub_timing_failures_total` and logged once per process.
-  No line and no metric carries a value, a body, a header, a token, a path ID, a query string or a client address.
-- **Stored form.**
-  The figures are measurement, not an answer of the API: no route reads them, and nothing stores them in the database.
-  `Timings.snapshot` is an immutable copy of them.
+The fields, statuses, owners and what is and is not timed are defined in `agent_hub.http.timing` (module docstring) and pinned by `tests/platform/hub/core/test_timing.py`.
 
-- Metric: `agent_hub_request_duration_seconds` (`_bucket`, `_sum`, `_count`)
+- Metric: `agent_hub_request_duration_seconds` (`_bucket`, `_sum`, `_count`; server-side duration of hub requests by route)
   - Type: histogram
   - Labels: `method`, `route`, `kind`
-- Metric: `agent_hub_requests_over_budget_total` (requests over 100 ms)
+- Metric: `agent_hub_requests_over_budget_total` (hub requests by route that took longer than 100 ms)
   - Type: counter
   - Labels: `method`, `route`, `kind`
-- Metric: `agent_hub_request_duration_seconds_max`
+- Metric: `agent_hub_request_duration_seconds_max` (longest hub request by route since the copy of the file before)
   - Type: gauge
   - Labels: `method`, `route`, `kind`
-- Metric: `agent_hub_statements_total` / `agent_hub_statement_seconds_total` / `agent_hub_statements_over_budget_total`
+- Metric: `agent_hub_statements_total` (database statements and transaction commands of the hub by owner and shape) / `agent_hub_statement_seconds_total` (time of those statements) / `agent_hub_statements_over_budget_total` (those statements that took longer than 100 ms)
   - Type: counter
   - Labels: `owner`, `statement`
-- Metric: `agent_hub_statement_duration_seconds_max`
+- Metric: `agent_hub_statement_duration_seconds_max` (longest such statement since the copy of the file before)
   - Type: gauge
   - Labels: `owner`, `statement`
-- Metric: `agent_hub_statement_info` (1 per shape, its text)
+- Metric: `agent_hub_statement_info` (the start of a statement shape's text)
   - Type: gauge
   - Labels: `statement`, `sql`
-- Metric: `agent_hub_timing_failures_total`
+- Metric: `agent_hub_timing_failures_total` (failures of the hub's duration measurement; the work went on)
   - Type: counter
   - Labels: –
 

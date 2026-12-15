@@ -25,16 +25,13 @@ load within 100 ms)."""
 
 POOL_OWNER = "pool"
 """The owner of the pool's own statements (`thread pool`, `agent_hub.http.timing`): the settings of a new connection,
-and the `ROLLBACK` of a connection returned inside a transaction and the `reset` after every borrower, which the pool
-runs in its own threads once the borrower has returned the connection (a pool with `reset` returns a connection
-through its worker) - work of no request and no job."""
+and the `ROLLBACK` and `reset` of a returned one."""
 
 
 class HubPool(ConnectionPool[psycopg.Connection[Any]]):
-    """The hub's pool: psycopg_pool's own, with the return of a connection - its `ROLLBACK` when it comes back inside
-    a transaction, then `reset` - counted under `thread pool`. The return has no public hook: `_return_connection`
-    is psycopg_pool's private step (in psycopg_pool 3.2.0 and 3.3.4), and
-    `test_timing.test_the_pool_owns_the_return_of_a_connection` fails when it stops being called."""
+    """The hub's pool: psycopg_pool's own, with the return of a connection counted under `thread pool`. The return has
+    no public hook: `_return_connection` is psycopg_pool's private one; the tests run with psycopg_pool 3.2.0 and 3.3.4,
+    and `test_timing.test_the_pool_owns_the_return_of_a_connection` fails when it is no longer called."""
 
     def _return_connection(self, conn: psycopg.Connection[Any], *args: Any, **kwargs: Any) -> None:
         with attributed(POOL_OWNER, "thread"):
@@ -43,8 +40,8 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
 
 def _session(connection: psycopg.Connection[Any], query: LiteralString) -> None:
     """Run the settings `query` (statements without parameters) as one simple query, outside a transaction; leaves the
-    connection idle and as it was (no autocommit). Never prepared: a prepared statement holds one command only. Its
-    time counts under `thread pool`."""
+    connection idle and as it was (no autocommit). Never prepared: a prepared statement holds one command only. It
+    counts under `thread pool`."""
     connection.autocommit = True
     try:
         with attributed(POOL_OWNER, "thread"):

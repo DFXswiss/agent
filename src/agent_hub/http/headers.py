@@ -4,8 +4,7 @@ The outermost hub middleware: it sets the headers on every response (API, errors
 replacing any value a route set, adds `Cache-Control: no-store` to API responses that set no caching and the hub's own
 time to every API response to a signed-in caller of a route that needs one (`Server-Timing`, 06-web.md section
 12.2a), and answers `503 unavailable` (never exception text) when anything below fails before a response started.
-It also runs the clock of every request and WebSocket (`agent_hub.http.timing`): from its arrival here until its
-response is fully sent, until a stream, long poll or WebSocket starts, or until it ends without either.
+It also runs the clock of every request and WebSocket (`agent_hub.http.timing`).
 """
 
 from __future__ import annotations
@@ -136,8 +135,8 @@ class SecurityHeaders:
             clock.finish()
 
     async def _websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """A WebSocket passes unchanged; its clock runs until the hub accepts or closes it, else until it ends:
-        accepted is status 101, closed before that 403, failed before either 500."""
+        """A WebSocket passes unchanged; its clock records 101 at the accept, 403 at a close before it, 500 when its app
+        failed before either, else `CLIENT_GONE` (`agent_hub.http.timing`)."""
         clock = timing.begin(scope, time.perf_counter())
 
         async def send_timed(message: Message) -> None:

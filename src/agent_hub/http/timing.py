@@ -1,50 +1,36 @@
 """The duration of every hub request and of every database statement (owner rule of 2026-12-14: every API call of the
-hub answers within 100 ms, server-side, per route, for every request; 08-monitoring.md section 3.1).
+hub answers within 100 ms; 08-monitoring.md section 3.1). `tests/platform/hub/core/test_timing.py` pins what follows.
 
 **Requests.** The outermost hub middleware (`agent_hub.http.headers.SecurityHeaders`) opens the clock of a request
-when it arrives (`begin`). It closes the clock when the last body message of the response is handed to the server; for
-a stream, a long poll and a WebSocket when the response starts (`KINDS`); otherwise when the request ends
-(`RequestClock.finish`). The request pipeline names the route as the router matched it (`route_found`): its template
-(`/v1/tasks/{task}`), never the concrete path or a query string; a request no route serves is `UNMATCHED`, and a
-method outside `METHODS` is `OTHER`. Every request writes one line `hub.request` on the logger `LOGGER` (INFO) and
-adds to the figures of its route in `TIMINGS`. An HTTP request for which no response start was sent is written with
-the status `CLIENT_GONE` (499); a WebSocket with 101 when it is accepted, 403 when it is closed before, and 500 when
-its app failed before either.
+(`begin`). A `plain` request is timed to the last body message of its response, a `stream` and a `long_poll` to the
+response start, a `websocket` to its accept or close; a request that sends none of these is timed to its end
+(`KINDS`). The route is the template the router matched (`route_found`); a request no route serves is `UNMATCHED`,
+and a method outside `METHODS` is `OTHER`. Every request writes one line `hub.request` on the logger `LOGGER` (INFO)
+and adds to the figures of its route. Its status is that of its response start; a WebSocket has 101 when it is
+accepted, 403 when it is closed before, and 500 when its app failed before either; a request or WebSocket that ends,
+also by a cancellation, without any of these has `CLIENT_GONE` (499).
 
-**Statements.** Timed on every connection of a pool that `agent_hub.db.pool.open_pool` opens: `execute` and
-`executemany` of a client-side cursor (`TimedCursor`), from the call until they return, and every command psycopg
-sends on the connection itself (`TimedConnection`; the complete list is `COMMANDS`). A command psycopg sends while a
-statement of a `TimedCursor` runs - the `BEGIN` before a statement outside a transaction, also in the pipeline psycopg
-opens for `executemany` where libpq supports one - is part of that statement's time. Each statement adds to the
-figures of its shape and its owner (`CURRENT`). The owner is the request whose clock runs in the context - the worker
-threads of `asyncio.to_thread` and the tasks a request starts copy the context; once the request's line is written,
-it is named `(open)` or `(late)` (`Owner.name`) - or other work of the process, named where it leaves the context
-(`attributed`, `owned`, `owned_context`): `job <name>` (`agent_hub.jobs.runner.JobRunner.run_once`), `signal <area>`
-(the worker thread of each signal area), `thread live_bus.listen` and `thread live_bus.send` (`agent_hub.stream.bus`),
-`thread pool` (the settings of a new connection, and the `ROLLBACK` and reset of a returned one, `agent_hub.db.pool`),
-`task lifespan` (`agent_hub.app`), `task read_log` (`agent_hub.http.readlog`) and `task live.leases`
-(`agent_hub.stream.service`). A statement of no owner counts under `UNATTRIBUTED`: the running hub has none, and one
-there names a new way work left its owner; in a command of the command line that opens a pool, every statement but
-those under `thread pool` is `UNATTRIBUTED`, as expected. Not timed: the `DECLARE` of a server-side cursor (its
-`FETCH`es are timed), and every connection opened outside such a pool with all it sends - that of `agent-hub
-migrate`, `agent-hub restore` and `agent-hub storage-reclaim`, and the listening connection of the live bus. A
-statement over `BUDGET_SECONDS` writes one line `hub.statement` (WARNING). The shape is the SQL text of the query,
-without its parameters, with every quoted and numeric constant replaced by `?` and the whitespace folded; a statement
-holding a constant the pattern does not know is named by its hash alone (`shape_of`).
+**Statements.** Timed on the connections of a pool of `agent_hub.db.pool.open_pool`, and only there: `execute` and
+`executemany` of a client-side cursor (`TimedCursor`) and every command psycopg sends on the connection itself
+(`TimedConnection`), named by `COMMANDS`. A command sent while a statement of a `TimedCursor` runs - the `BEGIN`
+before a statement outside a transaction - is part of that statement; the `DECLARE` of a server-side cursor is not
+timed. Each statement adds to the figures of its shape and its owner (`CURRENT`): the request whose clock runs in the
+context, named `(open)` or `(late)` once its line is written, or the work named where it leaves the context
+(`attributed`, `owned`, `owned_context`) - `job <name>`, `signal <area>`, `thread live_bus.listen`, `thread
+live_bus.send`, `thread pool`, `task lifespan`, `task read_log`, `task live.leases`. A statement of no owner counts
+under `UNATTRIBUTED`; the running hub has none. A statement over `BUDGET_SECONDS` writes one line `hub.statement`
+(WARNING). Its shape (`shape_of`) is the text of the query without its parameters, its quoted and numeric constants
+replaced by `?`.
 
 **Figures.** `Timings` keeps per route (method, template, kind) the count, the count over the budget, the sum, the
-largest duration of the interval and a histogram with the bounds `BUCKETS`; per statement shape and owner the count,
-the count over the budget, the sum and the largest of the interval. The interval of a written maximum begins at the
-copy behind the file written before (`Timings.snapshot` with `interval`, then `Timings.written`), so no duration falls
-between two files, and a failed write keeps the maximum for the next file. They are figures of this process since its
-start. In the hub the job `storage.textfile` writes them into `agent_hub.prom` (`prom_lines`); a command of the
-command line writes no textfile, so its slow statements show only in their log lines. No route reads the figures, and
-nothing of them is written to the database.
+largest of the interval and a histogram with the bounds `BUCKETS`, and per statement shape and owner the same without
+the histogram. The interval of a written maximum begins at the copy behind the file written before (`Timings.snapshot`
+with `interval`, then `Timings.written`); a failed write keeps the maximum for the next file. The job
+`storage.textfile` writes the figures into `agent_hub.prom` (`prom_lines`).
 
-**Rules of the measurement.** No body, header, parameter value, path ID, query string, token or client address
-reaches a line or a figure. The locks of the measurement guard only its counters and its cache of shapes and are never
-held during I/O. An exception inside the measurement never reaches the request or the statement: it is counted
-(`Timings.failures`) and logged once per process.
+**Rules.** No parameter value, path ID, query string, token or client address reaches a line or a figure. An
+exception inside the measurement never reaches the request or the statement: it is counted (`Timings.failures`) and
+logged once per process.
 """
 
 from __future__ import annotations
@@ -77,16 +63,15 @@ BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
 UNMATCHED = "(unmatched)"
 UNATTRIBUTED = "(unattributed)"
 OTHER = "OTHER"
-METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE"})
+"""The methods a route of the hub can have (`agent_hub.http.routing.HubRouter`); every other is `OTHER`."""
 KINDS = ("plain", "stream", "long_poll", "websocket")
-"""`plain`: timed until the response is fully sent; the others until the response starts (a WebSocket: accepted or
-closed); each until the request ends when that never happens."""
+"""`plain`: timed to the last body message of the response; `stream` and `long_poll`: to the response start;
+`websocket`: to its accept or close; each to the end of the request when that never comes."""
 CLIENT_GONE = 499
-"""The status of an HTTP request for which no response start was sent: its client left while the hub read the request
-body (`agent_hub.http.pipeline.ClientGone`), or the request ended without an answer. A client that leaves later is
-recorded with the status and the full duration of the answer the hub still produced, which the server drops (it neither
-cancels the application nor fails `send`), so 499 does not count every client that left. A WebSocket whose app failed
-before it was accepted or closed is recorded with 500 (`agent_hub.http.headers.SecurityHeaders`)."""
+"""The status of a request or WebSocket that ended without a response start, accept, close or failure being recorded:
+it ended without an answer or was cancelled before one. A client that leaves after its request body was read is
+recorded with the answer the hub still produced, so 499 does not count every client that left."""
 MAX_STATEMENT_KEYS = 20_000
 """Statement figures kept at most (shape and owner); beyond, a new pair counts under the shape `OVERFLOW`."""
 MAX_SHAPES = 4096
@@ -101,13 +86,12 @@ _LITERALS = re.compile(
     r"|(?<![A-Za-z0-9_.$])(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\b",  # 12, 1_000, 1.5, .5, 1e5, 2.5E-3
     re.DOTALL,
 )
-"""The quoted and numeric constants of a statement's text; `$1` placeholders stay as written."""
+"""The quoted and numeric constants of a statement's text."""
 _LEFTOVER = re.compile(r"'|\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
 """A quote or dollar quote left after `_LITERALS` (an unterminated or unusual constant): the shape shows no text."""
 _SPACE = re.compile(r"\s+")
 EMPTY_STATEMENT = "(empty statement)"
-"""The shape of an empty statement: the check psycopg_pool runs on every connection it lends (`execute("")` from
-psycopg_pool 3.2.2 on; 3.2.0 and 3.2.1 send `SELECT 1`, shape `SELECT ?`)."""
+"""The shape of an empty statement."""
 
 
 @dataclass(frozen=True)
@@ -448,7 +432,7 @@ def attributed(name: str, kind: str = "job") -> Iterator[Owner]:
     try:
         token = CURRENT.set(owner)
     except Exception:
-        TIMINGS.failed()  # the work goes on under the current owner
+        TIMINGS.failed()
     try:
         yield owner
     finally:
@@ -476,15 +460,14 @@ def owned[**P, R](kind: str, name: str, function: Callable[P, R]) -> Callable[P,
 def owned_context(kind: str, name: str) -> contextvars.Context:
     """A copy of the current context whose owner is `<kind> <name>`: the `context` of `asyncio.create_task` for a task
     of the process that would otherwise count under whatever context created it (the lifespan, or a request that has
-    answered long ago). The task's coroutine runs unchanged; when the owner cannot be set, the copy keeps the current
-    owner and the failure is counted."""
+    answered long ago). When the owner cannot be set, the failure is counted and the task still runs."""
     if kind not in OWNER_KINDS:
         raise ValueError(f"an owner kind is one of {OWNER_KINDS}")
     context = contextvars.copy_context()
     try:
         context.run(CURRENT.set, Owner("", name, kind))
     except Exception:
-        TIMINGS.failed()  # the task keeps the current owner
+        TIMINGS.failed()
     return context
 
 
@@ -553,17 +536,9 @@ COMMANDS = (
     ("CLOSE", "CLOSE"),
     ("SELECT 1 FROM PG_CATALOG.PG_CURSORS", "SELECT PG_CURSORS"),
 )
-"""Every command psycopg sends through `Connection._exec_command` (`TimedConnection`), read in the sources of psycopg
-3.2.0 and 3.3.10: text prefix -> the fixed name it is counted under, the first match wins.
-
-- `BEGIN` (the start of a transaction, also of a two-phase one), `COMMIT`, `ROLLBACK` (`psycopg/_connection_base.py`),
-  `SAVEPOINT`, `RELEASE` and `ROLLBACK TO` (a nested `transaction()` block, `psycopg/transaction.py`);
-- `PREPARE TRANSACTION`, `COMMIT PREPARED` and `ROLLBACK PREPARED` (two-phase commit);
-- `DEALLOCATE` (the prepared-statement cache);
-- `FETCH`, `MOVE`, `CLOSE` and `SELECT 1 FROM pg_catalog.pg_cursors` of a server-side cursor (`psycopg/server_cursor.py`
-  in 3.2.0, `psycopg/_server_cursor_base.py` in 3.3.10); its `DECLARE` passes no hook.
-
-A name, a number or an xid after the prefix never reaches a label; any other text counts as `OTHER_COMMAND`."""
+"""The commands psycopg sends through its private hook `Connection._exec_command` (`TimedConnection`): text prefix ->
+the fixed name it is counted under, the first match wins. A name, a number or an xid after the prefix never reaches a
+label; any other text counts as `OTHER_COMMAND`."""
 OTHER_COMMAND = "OTHER COMMAND"
 _COMMAND_SHAPES = {
     name: Shape(hashlib.blake2b(name.encode("ascii"), digest_size=6).hexdigest(), name)
@@ -646,21 +621,14 @@ def _inside(connection: psycopg.Connection[Any]) -> Iterator[None]:
 
 
 class TimedConnection(psycopg.Connection[Any]):
-    """The connection class of the pools of `agent_hub.db.pool.open_pool`: times every command psycopg sends on the
-    connection itself outside a statement of a `TimedCursor` (the complete list is `COMMANDS`) - `COMMIT` and
-    `ROLLBACK` (`commit`, `rollback`, the end of a `with connection` block, which `pool.connection()` uses), `BEGIN`,
-    `SAVEPOINT`, `RELEASE` and `ROLLBACK TO` of a `transaction()` block, the `FETCH`, `MOVE` and `CLOSE` of a
-    server-side cursor, two-phase commit and `DEALLOCATE`. A `COMMIT` runs the deferred constraint triggers, so it can
-    take long.
-
-    All of them go through the one generator `_exec_command` (psycopg 3.2.0 and 3.3.10), a private hook: no public
-    method covers the commands of a transaction block. `test_timing.test_every_transaction_command_passes_the_hook`
-    fails when it stops being called. The hub opens no pipeline itself; psycopg's `executemany` runs in one where libpq
-    supports it, and the commands sent there are part of that statement's time (`inside_statement`)."""
+    """The connection class of the pools of `agent_hub.db.pool.open_pool`: times every command psycopg sends through
+    its private hook `_exec_command` outside a statement of a `TimedCursor` (`COMMANDS`). The tests run with psycopg
+    3.2.0 and 3.3.10; `test_timing.test_every_transaction_command_passes_the_hook` fails when the hook is no longer
+    called."""
 
     inside_statement = 0
-    """How many statements of a `TimedCursor` run on the connection now: a command sent inside one - the `BEGIN` before
-    a statement outside a transaction - is timed as part of it."""
+    """How many statements of a `TimedCursor` run on the connection now: a command sent inside one is timed as part of
+    it."""
 
     def _exec_command(self, command: Any, *args: Any, **kwargs: Any) -> Generator[Any, Any, Any]:
         if self.inside_statement:
@@ -728,7 +696,7 @@ def prom_lines(found: Snapshot) -> list[str]:
         "# HELP agent_hub_statement_duration_seconds_max Longest such statement since the copy of the file before.",
         "# TYPE agent_hub_statement_duration_seconds_max gauge",
         *(f"agent_hub_statement_duration_seconds_max{{{named}}} {_seconds(i.largest)}" for named, i in statements),
-        "# HELP agent_hub_statement_info The start of a statement shape's text (values replaced by ?).",
+        "# HELP agent_hub_statement_info The start of a statement shape's text.",
         "# TYPE agent_hub_statement_info gauge",
         *(
             f'agent_hub_statement_info{{statement="{shape.digest}",sql="{label(shape.text)}"}} 1'
