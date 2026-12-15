@@ -16,6 +16,8 @@
   "people.sort.count": "Die meisten zuerst",
   "people.sort.name": "Nach Name",
   "people.empty": "Keine Person hat einen offenen Pull Request, der älter als 24 h ist.",
+  "people.unavailable": "Die Aufteilung nach verantwortlicher Person ist hier nicht verfügbar.",
+  "people.unavailable.back": "Zu den Pull Requests",
   "show-all.more": "Alle Pull Requests anzeigen",
   "list.label": "Pull Requests, was dich braucht, zuerst",
   "all.title": "Alle Pull Requests von {wg}",

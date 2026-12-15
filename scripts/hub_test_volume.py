@@ -94,6 +94,8 @@ from agent_hub.wraps.rules import cred_epoch
 Json = dict[str, Any]
 Pool = ConnectionPool[psycopg.Connection[Any]]
 Connection = psycopg.Connection[Any]
+STALE_PERSONS = 14
+"""The members the old pull-request links are set to by hand (`pr_links`): more than the ten of a landing page."""
 
 COUNTS: dict[str, int] = {
     "chat_per_kind": 10_000,
@@ -470,7 +472,7 @@ class Seeder:
         self.live = [
             (tasks[2 + index], self.session(org, tasks[2 + index])) for index in range(counts["live_sessions"])
         ]
-        self.pr_links(founder, org, tasks[:2], counts["pr_links"])
+        self.pr_links(founder, org, tasks[:2], counts["pr_links"], members)
         lap("pr links")
         self.task_links(founder, org, tasks, counts["task_links"])
         lap("task links")
@@ -1068,10 +1070,14 @@ class Seeder:
             lines[line] = f"line {line:05d} changed in version {version}"
         return "\n".join(lines)[:BIG]
 
-    def pr_links(self, founder: Actor, org: Org, tasks: Sequence[str], count: int) -> None:
+    def pr_links(
+        self, founder: Actor, org: Org, tasks: Sequence[str], count: int, members: Sequence[Actor] = ()
+    ) -> None:
         """`count` pull requests linked by the founder (`link_by_user`, sealed bodies), 3 of 4 to the big task; the
         first half older than 24 hours, so the pages of the old ones per responsible person (PR-STALE-BY-PERSON) have
-        rows, the other half not."""
+        rows, the other half not. Every second old link has a person of its own set by hand, in turn one of the first
+        `STALE_PERSONS` members (the task's person the others), so the breakdown names more than ten persons and its
+        "Show all {n}" leads to the sub-page; the tasks, their persons and the links' order and age stay as they were."""
         key = org.keys[("wg", org.wg, 1)]
         link_key, body_key = context_format.pr_link_key(key), context_format.pr_link_body_key(key)
         start = now() - timedelta(days=1, seconds=count // 2)
@@ -1088,6 +1094,12 @@ class Seeder:
                     connection, UUID(founder.id), UUID(org.wg), epoch=1, tag=tag, sealed=sealed, task_id=task,
                     now=start + timedelta(seconds=index),
                 )  # fmt: skip
+                if members and index < count // 2 and index % 2:
+                    person = members[(index // 2) % min(STALE_PERSONS, len(members))]
+                    connection.execute(
+                        "UPDATE hub.pr_link SET assignee_id = %s WHERE wg_id = %s AND epoch = 1 AND tag = %s",
+                        (person.id, org.wg, tag),
+                    )
 
     def task_links(self, founder: Actor, org: Org, tasks: Sequence[str], count: int) -> None:
         """`count` links of the big task (ADR-455 section 4; the hub's bound is 1 000 per task), "relates to" the next

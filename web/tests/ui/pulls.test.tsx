@@ -1969,17 +1969,31 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     await waitFor(() => expect(people().map((row) => row.dataset.person)).toEqual([t.me.id]));
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'nobody by this name' } });
     expect(await screen.findByTestId('pulls.people.none')).toBeInTheDocument();
-    // a hub with the feature off sends none: no person has one
-    answer = { items, next_cursor: null, counts };
+    // no pull request older than 24 hours (an empty breakdown): no person has one
+    answer = { items, next_cursor: null, counts: { ...counts, stale: 0 }, stale_people: [] };
     await act(() => router.navigate(`/o/${t.org}/pulls`));
     await act(() => router.navigate(`/o/${t.org}/pulls/people`));
     expect(await screen.findByTestId('pulls.people.empty')).toHaveTextContent('No person has an open pull request');
+    expect(screen.queryByTestId('pulls.people.unavailable')).toBeNull();
+    // a hub with the feature off (or an older one) sends no breakdown although 4 are old: the page says it has none
+    // and leads back - it never claims that no person has one
+    answer = { items, next_cursor: null, counts };
+    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/pulls/people`));
+    const unavailable = await screen.findByTestId('pulls.people.unavailable');
+    expect(unavailable).toHaveTextContent('The breakdown by responsible person is not available here.');
+    expect(screen.queryByTestId('pulls.people.empty')).toBeNull();
+    expect(within(unavailable).getByTestId('pulls.people.unavailable.back')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/w/${t.wg}/pulls`,
+    );
     // a failed read is said with "Try again", never as "no person"
     answer = new HubError('unavailable', 503);
     await act(() => router.navigate(`/o/${t.org}/pulls`));
     await act(() => router.navigate(`/o/${t.org}/pulls/people`));
     expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.queryByTestId('pulls.people.empty')).toBeNull();
+    expect(screen.queryByTestId('pulls.people.unavailable')).toBeNull();
     // none older than 24 hours, or a hub with the feature off: no table, the page as before
     const reopen = async (next: Record<string, unknown>) => {
       answer = next;

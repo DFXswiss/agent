@@ -16,6 +16,8 @@
   "people.sort.count": "Most first",
   "people.sort.name": "By name",
   "people.empty": "No person has an open pull request older than 24 h.",
+  "people.unavailable": "The breakdown by responsible person is not available here.",
+  "people.unavailable.back": "To the pull requests",
   "show-all.more": "Show all pull requests",
   "list.label": "Pull requests, what needs you first",
   "all.title": "All pull requests of {wg}",

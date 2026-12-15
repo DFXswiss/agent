@@ -595,7 +595,13 @@ def test_the_old_open_pull_requests_per_person_as_the_hub_counts_them(
     org, wg, _device, task = setup(tool, hub, account)
     shared = json.loads(STALE_PEOPLE.read_text())
     named, unnamed = (item["person_id"] for item in shared["stale_people"])
-    monkeypatch.setattr(tickets, "person_names", lambda _account, _org: {named: "Ada"})
+    directory_reads: list[str] = []
+
+    def person_names(_account: Any, place: str) -> dict[str, str]:
+        directory_reads.append(place)
+        return {named: "Ada"}
+
+    monkeypatch.setattr(tickets, "person_names", person_names)
     path = f"/v1/workgroups/{wg}/pr-links"
     answer: dict[str, Any] = {"value": shared}
     queries: list[dict[str, str]] = []
@@ -617,8 +623,16 @@ def test_the_old_open_pull_requests_per_person_as_the_hub_counts_them(
     }
     assert tool.run("pr", "list", "--wg", wg, "--by-person")[1]["workgroups"] == [expected]
     assert queries == [{"state": "open", "limit": "1"}]
-    # the same for every workgroup of the org the user reads
-    assert tool.run("pr", "list", "--org", org, "--by-person")[1]["workgroups"] == [expected]
+    # the same for every workgroup of the org the user reads, the org's member directory read once for all of them
+    other = uuid7()
+    hub.hooks[("GET", f"/v1/workgroups/{other}/pr-links")] = hook
+    monkeypatch.setattr(pulls, "_readable", lambda _account, _org: [wg, other])
+    directory_reads.clear()
+    assert tool.run("pr", "list", "--org", org, "--by-person")[1]["workgroups"] == [
+        expected,
+        {**expected, "wg_id": other},
+    ]
+    assert directory_reads == [org]
     # no `stale_people`: the switch is off (the figure stays) or the hub is older (it refuses `state`)
     answer["value"] = {key: value for key, value in shared.items() if key != "stale_people"}
     assert tool.run("pr", "list", "--wg", wg, "--by-person")[1]["workgroups"] == [{**expected, "people": None}]
@@ -634,6 +648,8 @@ def test_the_old_open_pull_requests_per_person_as_the_hub_counts_them(
         {**shared, "stale_people": [{"person_id": named, "count": True}]},
         {**shared, "stale_people": [{"person_id": named}]},
         {**shared, "stale_people": ["x"]},
+        # a person twice, as the web client refuses it
+        {**shared, "stale_people": [{"person_id": named, "count": 2}, {"person_id": named, "count": 1}]},
         {key: value for key, value in shared.items() if key != "counts"},
         {**shared, "counts": {**shared["counts"], "stale": -1}},
     ):

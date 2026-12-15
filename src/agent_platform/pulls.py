@@ -68,6 +68,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import hashlib
 import json
 import re
@@ -673,7 +674,8 @@ def _stale_people(value: object) -> list[dict[str, Any]] | None:
         ):
             return None
         found.append({"person_id": item["person_id"], "count": item["count"]})
-    return found
+    # each person once, as the web client's parser asks (`web/src/core/pulls/links.ts` `parseStalePeople`)
+    return found if len({item["person_id"] for item in found}) == len(found) else None
 
 
 def pr_by_person(account: Account, where: tuple[str | None, str | None, str | None]) -> dict[str, Any]:
@@ -687,6 +689,8 @@ def pr_by_person(account: Account, where: tuple[str | None, str | None, str | No
     if task is not None:
         raise PlatformError("invalid_argument", reason="by_person")
     found: list[dict[str, Any]] = []
+    # the member directory of an organization is read once, however many of its workgroups name persons
+    named = functools.cache(lambda place: tickets.person_names(account, place))
     for place_org, place_wg in _groups(account, wg, org):
         try:
             answer = _page(account, place_wg, {"state": "open", "limit": 1})
@@ -700,7 +704,7 @@ def pr_by_person(account: Account, where: tuple[str | None, str | None, str | No
         if sent is not None and (people is None or not _count(stale, 2**53 - 1)):
             raise unverified("response_invalid")
         if people is not None:
-            names = tickets.person_names(account, place_org)
+            names = named(place_org)
             people = [{**item, "name": names.get(item["person_id"])} for item in people]
         found.append({"org_id": place_org, "wg_id": place_wg, "stale": stale, "people": people})
     return {"workgroups": found}

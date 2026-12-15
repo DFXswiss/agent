@@ -44,4 +44,4 @@ There is therefore no entry without a person and no reason code.
 
 ## Rollout
 
-An older hub, or one with the switch off, sends none of the fields: the page shows no table, the sub-page names no person and the rows keep the client's rule.
+An older hub, or one with the switch off, sends none of the fields: the page shows no table, the sub-page says that the breakdown is not available (never that no person has an old pull request) and the rows keep the client's rule.
