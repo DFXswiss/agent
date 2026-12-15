@@ -140,6 +140,8 @@ def test_the_old_open_pull_requests_per_responsible_person(checkpoints: Checkpoi
         # the rows the figure leads to: the stale ones of each person, exactly
         assert Counter(row["person_id"] for row in rows if row["stale"]) == persons
         assert {row["tag"]: row["person_id"] for row in rows}[set_by_hand] == hand
+        # every row the answers show carries its body, also the first page's, read with every open link
+        assert {row["sealed"] for row in rows} == {BODY}
     # the list of every link and a task's list carry the person on every row, and no breakdown
     for query in ({}, {"task": plain}):
         found = error(scene.reader.browser.get(path(checkpoints), params=query))[1]
@@ -212,7 +214,7 @@ def test_one_answer_is_the_state_of_one_moment(checkpoints: Checkpoints) -> None
             open_only=True,
             by_person=True,
         )
-    assert [(row["tag"], row["person_id"]) for row in answer["items"]] == [(newest, opener)]
+    assert [(row["tag"], row["person_id"], row["sealed"]) for row in answer["items"]] == [(newest, opener, BODY)]
     assert (answer["counts"]["stale"], answer["stale_people"]) == (2, [{"person_id": opener, "count": 2}])
     # the change is there for the next answer
     assert every_page(checkpoints, 1)[0]["stale_people"] == sorted(

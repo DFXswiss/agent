@@ -176,6 +176,13 @@ LIST_DEFAULT = 100
 LIST_MAX = 200
 _LINK_COLUMNS = "epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at"
 _LINK_ORDER = ' ORDER BY created_at DESC, epoch DESC, tag COLLATE "C" DESC'
+_PAGE_SEALED = (
+    'CASE WHEN row_number() OVER (ORDER BY created_at DESC, epoch DESC, tag COLLATE "C" DESC) <= %s THEN sealed END'
+)
+"""The sealed body of a row of the first open page only (the first `%s` rows in the list's order, the rows the answer
+shows), NULL for the rows beyond it that only the figures read (`list_links`)."""
+_COUNTED_COLUMNS = _LINK_COLUMNS.replace("sealed", _PAGE_SEALED)
+"""`_LINK_COLUMNS` with `_PAGE_SEALED` in place of the body."""
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 REFUSED = "session.context_refused"
 _OBJECT = (
@@ -838,17 +845,23 @@ def list_links(
     if cursor is not None:
         at, epoch, tag = decode_cursor(cursor)
         where, params = where + ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)', [*params, at, epoch, tag]
-    query = f"SELECT {_LINK_COLUMNS}, assignee_id, {person} FROM hub.pr_link WHERE {where}{_LINK_ORDER}"
     # the first page of a workgroup's open list also counts every open link (`counts`, PR-AGE-RESPONSIBLE, and
     # `stale_people`, PR-STALE-BY-PERSON): one statement reads every open link, so the page's rows, the figures and the
-    # persons come from one snapshot and agree in one answer even while links change; the page is its first rows. The
-    # reads below then cover every open link once and serve both the rows and the figures.
+    # persons come from one snapshot and agree in one answer even while links change; the page is its first rows, and
+    # only they carry the wide sealed body (`_PAGE_SEALED`), the other rows only what the figures read. The reads below
+    # then cover every open link once and serve both the rows and the figures.
     counting = open_only and task_id is None and cursor is None
     if counting:
-        every = connection.execute(query, params).fetchall()
+        every = connection.execute(
+            f"SELECT {_COUNTED_COLUMNS}, assignee_id, {person} FROM hub.pr_link WHERE {where}{_LINK_ORDER}",
+            (limit, *params),
+        ).fetchall()
         rows = every[: limit + 1]
     else:
-        rows = every = connection.execute(f"{query} LIMIT %s", (*params, limit + 1)).fetchall()
+        rows = every = connection.execute(
+            f"SELECT {_LINK_COLUMNS}, assignee_id, {person} FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s",
+            (*params, limit + 1),
+        ).fetchall()
     last = rows[limit - 1] if len(rows) > limit else None
     keys = [(row[0], row[1]) for row in rows[:limit]]
     read = keys if not counting else [(row[0], row[1]) for row in every]
