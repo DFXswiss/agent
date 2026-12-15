@@ -35,6 +35,7 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   Exception: since the hub answers an org invitation lookup only with the proof of the code (`lookup_sig`, 03-api.md
   §4.1, `contracts/changes/LOOKUP-PROOF.md`), runners and `agent-platform` tools from before that change must be
   updated before they enroll in or join an org; their platform invitations are answered as before.
+  Exception: a release that raises the runner version releases its runners first, then its hub ([KONZEPT E-88](../KONZEPT.md#e-88), [platform-release.md §1.2](platform-release.md#12-a-release-that-raises-the-runner-version)).
 
 ## 2. Configuration (`AGENT_HUB_*`, fail-closed)
 

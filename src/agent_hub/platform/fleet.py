@@ -16,9 +16,9 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   since when, which platform operator and why the device is closed for new sessions: `agent_hub.platform.pause`;
   `online` stays the presence, the scheduler counts a closed device as offline), `vm_class` (the stored class, M6
   sold or M5 the operator's own workspace device: derived once from the chip, set by an operator,
-  `agent_hub.platform.vm_class`, `agent_hub.vm_size.class_sql`; null for a device without a class), `runner_version` (KONZEPT E-88: the running and
-  the expected runner version, `below_minimum_version` for a device that gets no work,
-  `agent_hub.device.runner_version.state_json`), the capacity
+  `agent_hub.platform.vm_class`, `agent_hub.vm_size.class_sql`; null for a device without a class),
+  `runner_version` (KONZEPT E-88: the running and the expected runner version, `below_minimum_version` for a device
+  that gets no work, `agent_hub.device.runner_version.state_json`), the capacity
   fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
   score `load` of ADR-819; the `cpus` of

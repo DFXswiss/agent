@@ -24,7 +24,7 @@ from agent_hub.stream import presence
 from agent_runner.sync import ws as runner_ws
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.orgs.support import World
-from tests.platform.hub.scheduler.test_core import A, B, C, NOW, dev
+from tests.platform.hub.scheduler.test_core import NOW, A, B, C, dev
 from tests.platform.hub.tasks.support import Desk
 
 # --- the version and its comparison ---

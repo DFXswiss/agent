@@ -125,10 +125,7 @@ def below_minimum(connection: Connection, device: UUID) -> bool:
     """The device's running runner is below the minimum runner version or named none (KONZEPT E-88,
     `agent_hub.device.runner_version`): no child starts there; `device_for` places it on another device or answers
     None."""
-    row = connection.execute(
-        f"SELECT {runner_version.meets_sql('d')} FROM hub.device d WHERE d.id = %s", (device,)
-    ).fetchone()
-    return row is None or not row[0]
+    return runner_version.device_below(connection, device)
 
 
 def _for_setting(connection: Connection, found: list[Candidate]) -> list[Candidate]:

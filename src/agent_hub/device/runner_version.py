@@ -21,9 +21,14 @@ below every minimum (`below`). The runner only reports; the hub decides (rule E-
 (`agent_hub.scheduler.load.candidates`, `Candidate.below_minimum`, point 1a of `agent_hub.scheduler.core`): new
 sessions, follow-ups, moves, the successor after a device failure, the rescheduling of waiting sessions and the
 children of a `subagent.request`; a central executor below it is handed no operation (`meets_sql` in
-`agent_hub.central.store.route_operation`). Work that runs there is not stopped. When no other device can take the work
-it waits with the reason `device_outdated` and is never placed on the old device; it is placed as soon as a device
-meets the minimum. The device lists show the comparison (`state_json`).
+`agent_hub.central.store.route_operation`), and a new device request to it is refused (`device_below` in
+`agent_hub.requests.store.create_request`; `GET /v1/me/devices` names no purpose for it). Work that runs there is
+not stopped. When no other device can take the work it waits with the reason `device_outdated` and is never placed
+on the old device; it is placed as soon as a device meets the minimum. The device lists show the comparison
+(`state_json`).
+
+**Release order.** A release that raises the version releases its runners first and then its hub: an older hub
+ignores the header (`docs/platform/runbooks/platform-release.md` section 1.2).
 """
 
 from __future__ import annotations
@@ -75,6 +80,12 @@ def below(version: int | None) -> bool:
 def meets_sql(alias: str) -> str:
     """SQL over a device `alias` of `hub.device`: its running runner meets `MINIMUM` (NULL, unknown, does not)."""
     return f"COALESCE({alias}.runner_version >= {MINIMUM:d}, false)"
+
+
+def device_below(connection: Connection, device_id: object) -> bool:
+    """The stored runner of the device is below `MINIMUM` or unknown; an unknown device counts as below."""
+    row = connection.execute(f"SELECT {meets_sql('d')} FROM hub.device d WHERE d.id = %s", (device_id,)).fetchone()
+    return row is None or not row[0]
 
 
 def record(connection: Connection, device_id: object, reported: Reported) -> None:

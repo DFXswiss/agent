@@ -37,6 +37,7 @@ from agent_hub.agents.notify import account_change
 from agent_hub.central import store as central
 from agent_hub.credentials.eligibility import eligible_devices
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device import runner_version
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -96,6 +97,14 @@ def my_devices(connection: Any, user: UUID, now: Any, online_seconds: int) -> li
     announced = dict(
         connection.execute("SELECT id, features FROM hub.device WHERE id = ANY(%s::uuid[])", (ids,)).fetchall()
     )
+    # KONZEPT E-88: a device whose runner is below the minimum runner version serves no purpose (no new request)
+    current = {
+        row[0]
+        for row in connection.execute(
+            f"SELECT d.id FROM hub.device d WHERE d.id = ANY(%s::uuid[]) AND {runner_version.meets_sql('d')}",
+            (ids,),
+        ).fetchall()
+    }
     online_after = now - timedelta(seconds=online_seconds)
     return [
         {
@@ -108,7 +117,7 @@ def my_devices(connection: Any, user: UUID, now: Any, online_seconds: int) -> li
             and presence[item.device_id][0] > online_after,
             "last_seen_at": format_time(presence[item.device_id][0]) if item.device_id in presence else None,
             "features": sorted(announced.get(item.device_id, [])),
-            "can": purposes.can(announced.get(item.device_id, [])),
+            "can": purposes.can(announced.get(item.device_id, [])) if item.device_id in current else [],
         }
         for item in items
     ]

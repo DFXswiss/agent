@@ -89,6 +89,7 @@ from agent_hub.credentials.records import device_key, identity_key
 from agent_hub.crypto import request as request_format
 from agent_hub.crypto.encoding import canonical, format_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.device import runner_version
 from agent_hub.device.features import TELEGRAM, outdated_devices
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
@@ -466,6 +467,16 @@ def _central_only(connection: Connection, header: dict[str, object], root_key: b
     require_central(connection, UUID(cast(str, header["device"])), root_key)
 
 
+def _require_device(connection: Connection, user_id: UUID, device_id: UUID, *, follows: bool) -> None:
+    """The device may take the request: one the user may reach (`403 device_not_assigned` otherwise) and, for a new
+    request (not a step that `follows` a chain running there already, which is running work), one whose runner meets
+    the minimum runner version (KONZEPT E-88, `409 peer_outdated` with the device)."""
+    if device_id not in eligible_device_ids(connection, user_id):
+        raise HubError("device_not_assigned")
+    if not follows and runner_version.device_below(connection, device_id):
+        raise HubError("peer_outdated", detail={"devices": [str(device_id)]})
+
+
 def create_request(
     connection: Connection,
     user_id: UUID,
@@ -495,8 +506,7 @@ def create_request(
             return Created(row=existing, replayed=True)
         raise HubError("id_conflict")
     device_id = UUID(cast(str, header["device"]))
-    if device_id not in eligible_device_ids(connection, user_id):
-        raise HubError("device_not_assigned")
+    _require_device(connection, user_id, device_id, follows=bool(header["follows"]))
     if header["kind"] == TELEGRAM_LINK:
         slot = _telegram_slot(connection, user_id, device_id)
     expire_due(connection, now, user_id=user_id)

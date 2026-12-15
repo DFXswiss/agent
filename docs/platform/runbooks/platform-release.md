@@ -236,6 +236,21 @@ first changed path: `component <name> <change|keep> base=<sha12> paths=<n> first
 per device (`host=do`: a host part of §2 differs - also after an exit 4 of a host part, so the same release again
 finishes it on that device alone).
 
+### 1.2 A release that raises the runner version
+
+The hub gives no work to a device whose runner is below the runner version it expects ([KONZEPT E-88](../KONZEPT.md#e-88), [ADR-1299](../adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)).
+A release whose commit raises `RUNNER_VERSION` (`src/agent_runner/sync/ws.py`, the first one is #1299) therefore releases its runners before its hub, an exception to "update the hub before the runners" ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+An older hub ignores the header `Agent-Runner-Version`, so the new runners run under it as before, and when the new hub starts only the devices that did not get the runner are held back.
+The release command lives with the hub stack in the operator's infrastructure repository, not here, and its phases put the hub before the runners (§1): it does not choose this order by itself.
+The order an operator follows:
+
+1. On each runner device, one at a time for the first and then the others, `runner_update.py all --commit <release commit>` (§2) while the hub still runs its previous commit.
+2. Check that every device runs the release (`release.plan runner=keep` on a second `plan`, or the device list's `runner_version` is `ok` once the hub runs the release).
+3. The hub's steps of §0 for the same commit.
+
+In DEV and STG the host's timer switches the hub at the merge by itself (§0): there step 3 happens at the merge, so the runner release of step 1 follows it at once, and until then the devices take no new work and the work waits visibly (`device_outdated`).
+Together with #1284, which needs its hub with or before its runners: #1284 first (its hub, then its runners), then the runners of #1299, then the hub of #1299.
+
 ## 2. A runner device's side
 
 `runner_update.py <phase> --commit <sha>` as root, phases `adopt` (§2.1), `plan`, `preflight`, `prepare`, `switch`,

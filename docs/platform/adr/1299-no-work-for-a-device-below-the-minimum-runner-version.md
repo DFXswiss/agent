@@ -42,6 +42,7 @@ The runner decides nothing with the number (rule E-76); the hub judges it.
 - A chosen device below the minimum is left like any device that is not eligible (rule E-78 point 6).
 - A subagent of a parent whose device is below the minimum starts on another device that has room, never on the parent's device (`agent_hub.operations.placement.below_minimum`); without one the `subagent.request` is denied with the existing code `workvm_unavailable`, which an older runner reads.
 - A central executor below the minimum is handed no operation (`agent_hub.central.store.route_operation`); the session's own device executes it as before.
+- A device below the minimum serves no purpose of a device request (`can` of `GET /v1/me/devices` is empty, so no client prefers it for a login), and the hub refuses a new request to it with `409 peer_outdated` and the device (`agent_hub.requests.store.create_request`); a step of a chain that runs there already (`follows`) goes on.
 
 ### 4. What stays
 
@@ -54,11 +55,19 @@ A waiting session is placed by the next rescheduling once a device meets the min
 `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` serve `runner_version` per device (`contracts/common.json#/$defs/device_runner_version`): the state `ok` or `below_minimum_version`, the running version (null: none named) and the expected one.
 `agent-platform device list` prints it with the hub's row.
 
+### 6. Release order: the runners before the hub
+
+A release that raises the runner version releases its runners first and its hub after them, an exception to "update the hub before the runners" ([hub-operation.md §1](../runbooks/hub-operation.md#1-operating-rules)).
+An older hub ignores the header `Agent-Runner-Version`, so the new runners run under it as before; when the hub of the release starts, every device whose runner switched meets the minimum at once, and only a device that really did not get the runner is held back.
+The release command lives with the hub stack in the operator's infrastructure repository, not in this repository, and its phases put the hub before the runners ([platform-release.md §1](../runbooks/platform-release.md#1-what-one-release-does)); the order an operator follows is in [platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version).
+
 ## Consequences
 
-- A hub release that raises the version gives the devices of the older runner no work until the release switched their runner; the platform release releases the hub first and then the runners (`docs/platform/runbooks/platform-release.md`), so that window lasts as long as the runner phase.
 - With this change the number starts at 1: every runner before it names none and gets no new work until it runs this release.
+- Released in the order of section 6, no device is held back except one whose runner did not switch (on 2026-12-15 the Mac mini M6 that still ran an older release, as intended).
+- Released in the usual order (hub first), every device takes no new work from the hub's switch until its runner switched, and work waits visibly meanwhile; in DEV and STG the hub's timer switches the hub at the merge by itself, so there the runner phase must follow at once.
 - Work already handed to an older device before it fell below the minimum (a start in its queue) is not withdrawn by this rule; the moves of ADR-631 still take a task off a short device.
+  Moving such queued work away is a follow-up after the rebuild of those moves (#1284).
 
 ## Alternatives
 
