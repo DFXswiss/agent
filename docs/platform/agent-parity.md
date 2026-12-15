@@ -858,7 +858,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `pr fix-conflicts --task --wg --anyway --wait`
   - State: done
 - Action: pr-auto-merge
-  - Screen: screens/pulls, screens/task (the auto-merge of a linked pull request: on, off or as the task, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10)
+  - Screen: screens/pulls, screens/task (the auto-merge of a linked pull request: on, off (the opt-out) or by default, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10)
   - Command: `pr auto-merge --task --pr --approvals --check --quiet-minutes`, `pr show` (its links' field auto_merge)
   - State: done
 - Action: wg-auto-merge
