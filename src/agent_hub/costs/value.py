@@ -166,6 +166,11 @@ _POOL = "c.id = ANY(%(pooled)s::uuid[])"
 (`Release.pooled`, `_released`), as `use.pool` of the shared list says it; a pool flag of a use mirror the rule does not
 honour (the owner holds no platform role `operator`, or the platform log grants the organization nothing) is not
 shown."""
+NO_GENERIC_PLAN = False
+"""`prepare` of the statements that find the newest row of a tier or a subscription by its primary key: never a
+prepared statement, so PostgreSQL plans each execution with the table's current size. A generic plan cached while the
+append-only settings tables were nearly empty keeps a sequential scan per probe after a large write has grown them,
+until the next `ANALYZE` (measured: 20 to 230 ms for 100 assignments once 20 000 rows had been appended)."""
 _SUBSCRIPTIONS = (
     "WITH found AS (SELECT r.id, true AS by_use, false AS served FROM unnest(%(released)s::uuid[]) r(id)"
     " UNION ALL SELECT DISTINCT s.credential_id, false, true FROM hub.subscription_usage s"
@@ -238,7 +243,7 @@ class Subscription:
 def _subscriptions(connection: Connection, params: Mapping[str, Any]) -> list[Subscription]:
     found = []
     for sub, tier, created, by_use, served, owner, pool, active_us, numerator, priced, before in connection.execute(
-        _SUBSCRIPTIONS, params
+        _SUBSCRIPTIONS, params, prepare=NO_GENERIC_PLAN
     ).fetchall():
         found.append(
             Subscription(
@@ -537,8 +542,10 @@ def settings(connection: Connection, org: UUID) -> tuple[list[dict[str, Any]], l
     """The newest price of every tier with one and the newest tier of every subscription with an assignment, each
     subscription with its owner as `subscriptions` of the overview names it (`_SHOWN_OWNER`; null also for a record
     that no longer exists)."""
-    prices = connection.execute(_NEWEST_PRICES, {"org": org, "tiers": list(TIERS)}).fetchall()
-    assignments = connection.execute(_NEWEST_ASSIGNMENTS, {"org": org, "org_text": str(org)}).fetchall()
+    prices = connection.execute(_NEWEST_PRICES, {"org": org, "tiers": list(TIERS)}, prepare=NO_GENERIC_PLAN).fetchall()
+    assignments = connection.execute(
+        _NEWEST_ASSIGNMENTS, {"org": org, "org_text": str(org)}, prepare=NO_GENERIC_PLAN
+    ).fetchall()
     return (
         sorted(
             (
@@ -637,7 +644,7 @@ def put_settings(
     if assignments:
         released = _released(connection, org, root_key)["released"]
         params = {"org": org, "ids": ids, "released": released}
-        known = {row[0] for row in connection.execute(_COUNTED_EVER, params).fetchall()}
+        known = {row[0] for row in connection.execute(_COUNTED_EVER, params, prepare=NO_GENERIC_PLAN).fetchall()}
         for index, sub in enumerate(ids):
             if sub not in known:
                 raise HubError("request_invalid", detail={"pointers": [f"/assignments/{index}/subscription_id"]})
@@ -647,13 +654,17 @@ def put_settings(
     if prices:
         tiers = [tier for tier, _price in prices]
         found = connection.execute(
-            _WRITE_PRICES, stamp | {"tiers": tiers, "prices": [price for _tier, price in prices]}
+            _WRITE_PRICES,
+            stamp | {"tiers": tiers, "prices": [price for _tier, price in prices]},
+            prepare=NO_GENERIC_PLAN,
         )
         changed_tiers = [row[0] for row in found.fetchall()]
     written_assignments = 0
     if assignments:
         found = connection.execute(
-            _WRITE_ASSIGNMENTS, stamp | {"ids": ids, "tiers": [tier for _sub, tier in assignments]}
+            _WRITE_ASSIGNMENTS,
+            stamp | {"ids": ids, "tiers": [tier for _sub, tier in assignments]},
+            prepare=NO_GENERIC_PLAN,
         )
         written_assignments = len(found.fetchall())
     if changed_tiers or written_assignments:

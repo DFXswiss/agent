@@ -3137,6 +3137,7 @@ Its three routes exist only while the hub has the feature `ai_value` on; off, th
   A use mirror that names the organization while its owner is no active member of it adds nothing.
 - `GET /v1/orgs/{org}/costs/value/settings` (`org:admin`, read log `read.org.costs.value.settings`): the stored settings, `{org_id, at, prices, assignments}` - the newest price of every tier with a price row and the newest tier of every subscription with an assignment row, each assignment with `owner_id` as above (`contracts/api/org-costs-value-settings.response.json`).
 - `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`, audit `org.ai_value_settings`): the monthly price per subscription tier and the tier of each subscription the organization counts, appended with their history; the answer is the settings after the write and `written`, the rows it added.
+  One write takes at most every tier once and 500 assignments (`400 request_invalid` above), so the largest body stays within the 100 ms of ADR-1191.
   An assignment of a subscription the rule does not release for the organization now and that never served one of its sessions is `400 request_invalid` with the entry's pointer.
 - Errors as above.
   The settings read follows the read rule of §1: anyone but an active member of the organization, an unknown or a malformed organization `404 not_found` alike, an active member who is no admin `403 forbidden`.

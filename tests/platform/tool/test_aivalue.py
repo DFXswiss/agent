@@ -339,7 +339,7 @@ def test_settings_send_exact_micro_usd_and_print_the_hub_answer(
     ]
 
 
-@pytest.mark.parametrize("name", ["prices", "assignments", "both"])
+@pytest.mark.parametrize("name", ["prices", "assignments", "both", "at-the-cap"])
 def test_settings_of_the_shared_fixtures(tool: Tool, on: HubFake, account: User, name: str) -> None:
     """The bodies of `contracts/fixtures/api/org-costs-value-settings-put.request/valid` come from the options, and
     the hub's answers pass unchanged (also one with nothing stored)."""
