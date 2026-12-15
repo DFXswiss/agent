@@ -105,7 +105,7 @@ and the pull request through the API, check out no code of it and build or test 
    Nothing around the first step may neutralise it either: the light workflows have no `defaults` at the workflow or job level (a default shell such as `true {0}` would replace bash, a default `working-directory` would move or fail it before its `run`), and their workflow- and job-level `env` is exactly a pinned map, today empty (`BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`,
    `BASH_FUNC_*` or `PATH` would change what its bash runs).
    No action may run before it either: an action's `pre` hook (`runs.pre` of a JavaScript action, `pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it uses today, pinned by exact name and commit (`actions/checkout` in both,
-   `actions/setup-python` in `platform-static`; neither has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` image or a called workflow - is refused.
+   `actions/setup-python` in `platform-static`, `actions/setup-node` in `platform-pr-check` for the release build checks of the web client; none has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` image or a called workflow - is refused.
    The first step is compared whole, its `run` text included, so no line may be added, removed or changed (an early `exit 0` on GitHub or a replaced `exit 1` would make it green), and each light job runs on exactly `runs-on: ubuntu-latest` (no self-hosted runner, label list, group or expression).
 
    GitHub compares expressions and concurrency group names without case.
@@ -145,10 +145,12 @@ and the pull request through the API, check out no code of it and build or test 
    There is no dispatch without inputs and no second try: any dispatch or read error fails the gate.
    **Order on a draft (binding):** a draft without `ci` gets nothing, and the label alone starts nothing later - no `labeled` trigger (it would take a runner when the label comes before Review 1) and no schedule sweep (it would run all day).
    On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
-   If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again.
+   If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
+   The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
    The CI controller polls, so for the checks of `.agent/ci.json` either order works.
    Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
-   So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by hand or the Review 1 comment is posted again.
+   The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label (ADR-1145).
+   So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
    The gate dispatches only for a pull request whose base is `develop`; a pull request into any other base gets the notice that it targets another base and nothing is dispatched, since the close of such a pull request would not cancel a dispatched run.
    The gate dispatches nothing for a pull request whose head is a long-lived branch (`develop`, `staging` or `main`, compared without case); such a back-merge pull request gets a notice and nothing, since its dispatch would run on that branch's ref, join the group of its push runs and outlive the pull request's close.
    The gate's step is pinned exactly: its name, shell and env by equality and its whole script by the SHA-256 of its exact text in `tests/platform/test_ci_start_rule.py`, so no line of it - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - changes without the owner's review and a new pin;
@@ -305,7 +307,7 @@ Remedy: take `develop` in once - merge it into the branch - so its next head and
 **Comments that start a job.**
 The gate's job runs only for a Review 1 comment of an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is no bot (`user.type` is not `Bot`), whose write access the gate then checks, or of an allowlisted platform App, and the guard's job for A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`) of the same posters,
 whose reviews the guard counts by user ID; both are part of the review process - they read the comment and the pull request through the API, check out no code of it and build or test nothing - and are no CI of the change.
-The JSON of a Review 1 comment must be compact, as the review tools write it (`"defects":0`, no space): a spaced form (`"defects": 0`) does not start the gate, whose job condition looks for the compact text, while the CI controller, which uses the guard's parser, accepts it; post the comment again in the compact form.
+The JSON of a Review 1 comment must be compact, as the review tools write it (`"defects":0`, no space): a spaced form (`"defects": 0`) does not start the gate, whose job condition looks for the compact text, while the CI controller, which uses the guard's parser, accepts it; the CI controller then starts the gate for that head, whose dispatch reads the comment with the guard's parser (ADR-1145).
 Organization members with a private membership appear as `CONTRIBUTOR`, so the gate's and the guard's comment condition accept the author associations `OWNER`, `MEMBER`, `COLLABORATOR` and `CONTRIBUTOR` only for a comment whose `user.type` is not `Bot`;
 before it dispatches, the gate checks the poster's permission (`GET /repos/{repo}/collaborators/{login}/permission`: its field `permission` is `write`, `maintain` or `admin`, so a custom role with write access counts), else it logs a notice and stops; the guard counts reviews by user ID itself.
 A bot or App account has an author association too: GitHub gives it `CONTRIBUTOR` once one of its commits is on the default branch, so `github-actions[bot]`, `renovate[bot]` or `dependabot[bot]` can comment as `CONTRIBUTOR`, and the association of a comment whose `user.type` is `Bot` therefore never counts.
@@ -372,10 +374,12 @@ open pull request by head repository, branch and SHA) and change only their two 
   Second, the stale merge commit of an older branch: the `pull_request` runs of a pull request use the workflow files of the merge commit GitHub computed for it, which can still hold the old workflow files for a while after this rule reached `develop`,
   so an event of a pull request from a branch created before this rule can start the old workflows on a runner before any review until GitHub recomputes the merge commit (a new push to the branch, or `develop` taken in); remedy: take `develop` into such a branch once.
 - On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
-  If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again.
+  If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
+  The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
   The CI controller polls, so for the checks of `.agent/ci.json` either order works.
   Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
-  So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by hand or the Review 1 comment is posted again.
+  The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label (ADR-1145).
+  So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
   Posting the comment starts the light checks.
   A head pushed after Review 1 needs a new Review 1 comment before anything runs again.
 - The guard learns of an ordinary pull request's pushes, edits and Ready only from review comments, its completed light
@@ -407,3 +411,23 @@ about the guard's job, its groups and the signal stay the rule for the repositor
 `examples/`, in the example's form: ADR-957's amendment of the guard's `workflow_run` (a light push run of `develop` or
 `staging` as a release head's run, no run of `main`, the `a38-guard.yml` row of the table above) applied only to this
 repository's removed guard, and the example keeps taking the signal's `pull_request` run alone.
+
+## Addendum: the release build checks of the web client before a merge (#1268)
+
+The release build checks of the web client (`make platform-web-check`, `web/scripts/build-check.mjs`: reproducible
+build, CSP/SRI, the guide's bytes and the first-load budget of `web/build/budget.ts`) ran only in the heavy suites
+`platform-web` and `platform-web-e2e`, so pull requests that crossed the budget stayed green and the release build of
+every environment refused at `build-image`.
+They take about a minute on a clean machine (`npm ci` and two builds, no service, database, browser or Docker), so they
+are light and run in the required job `check` of `platform-pr-check`, after the pinned `actions/setup-node`, which has
+no `pre` hook.
+A dispatch of the gate skips them only when `web/`, `src/agent_platform/guide.md`, the `Makefile` and the workflow
+itself are byte-identical to the tip of develop, where the gate's pull requests merge; a fetch or a comparison that
+does not succeed runs them (fail closed).
+A dispatch on develop, staging or main always runs them: on develop the comparison would compare the tip with itself
+(the ref is compared with case, as in the job's first step, so a branch `Develop` is compared like any feature branch).
+Every push run of develop, staging and main runs them, because two pull requests that each fit the budget can exceed it
+together.
+The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.json` stay as they are; the job's
+limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
+branch and its push run.

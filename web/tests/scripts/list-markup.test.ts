@@ -80,8 +80,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   // the public landing page (06-web.md section 2.4a): fixed texts of the catalog, nothing of a user
   'src/ui/screens/landing/LandingScreen.tsx': {
     count: 5,
-    reason: 'the static anchors, steps, feature cards and points of the landing page',
+    reason: 'static anchors, steps, feature cards and points of the landing page',
   },
+  // the public page of the offers and prices (06-web.md section 2.4b): fixed texts and the fixed presets, nothing of a
+  // user; the sizes of the route stand in the calm `ResponsiveTable`, the figures in the calm `Overview`
+  'src/ui/screens/offers/OffersScreen.tsx': { count: 1, reason: 'the three environments an agent gets' },
+  'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven RAM presets of the calculator' },
   'src/ui/screens/landing/LandingFooter.tsx': { count: 1, reason: 'the fixed entries of the DFX footer' },
   'src/ui/screens/landing/art.tsx': { count: 1, reason: 'the three subagents of the hero picture' },
   'src/ui/screens/errors/Unsupported.tsx': { count: 1, reason: 'the list of supported browsers (static)' },

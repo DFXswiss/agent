@@ -177,8 +177,8 @@ def test_a_review_block_nested_too_deep_does_not_count_and_the_others_are_read()
         async def items(self, path: str, max_pages: int) -> list[dict[str, Any]]:
             return [deep_review(), long_int, review(kind="Bot", login="dfx-agent[bot]")]
 
-    found = asyncio.run(label_ci._review1(Client(), REPO, 5, HEAD))  # type: ignore[arg-type]
-    assert found is True
+    found = asyncio.run(label_ci._reviews(Client(), REPO, 5, HEAD))  # type: ignore[arg-type]
+    assert found == (True, (HEAD,), False)
     gate = gate_module()
     assert gate["review1_head"](long_int) is None  # the gate skips it as well
 

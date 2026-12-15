@@ -1,5 +1,5 @@
 // The own drawings of the landing page (06-web.md section 2.4a): the hero picture – a main agent, its subagents and
-// the platform between them and the world – and the small icons of the feature cards. Decorative only
+// the platform between them and the world – and the small icons of the six feature cards. Decorative only
 // (`aria-hidden`): every statement is in the text next to them. No mark other than DFX's.
 
 /** The hero picture: one main agent, three subagents, every action passing through the platform's checked line. */
