@@ -181,9 +181,9 @@ def _guard(replace: bool, only_changed: bool) -> Guard:
             return {"stored": False, "reason": "setup_token_kept", "email": email}
         # the same token again: written once more only to give a stored record without an address the one the local
         # login knows now (module docstring)
-        if only_changed and current is not None and current.get("token") == body["token"]:
-            if email is not None or body["email"] is None:
-                return {"stored": False, "reason": "unchanged", "email": email}
+        same = only_changed and current is not None and current.get("token") == body["token"]
+        if same and (email is not None or body["email"] is None):
+            return {"stored": False, "reason": "unchanged", "email": email}
         return None
 
     return decide
