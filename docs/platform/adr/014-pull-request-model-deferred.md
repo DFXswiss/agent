@@ -67,8 +67,9 @@ The owner's words, as ADR-1137 quotes them:
 
 For those repositories the hub keeps the current pull request state in the clear in the tables of ADR-1137 section 4
 (`hub.core_repo`, `hub.core_branch`, `hub.core_pull`, `hub.core_check`, `hub.core_review`, `hub.core_pull_change`,
-`hub.core_pull_task`) and of its follow-up TASK-GLANCE (`hub.core_pull_stage`, `hub.core_pull_revert`); each row
-names its organization and a listed core repository.
+`hub.core_pull_task`), of its follow-up TASK-GLANCE (`hub.core_pull_stage`, `hub.core_pull_revert`) and of ADR-1035
+amendment 1 (`hub.core_pull_ignore`, a person's ignored core pull requests, #1117); each row names its organization
+and a listed core repository, `hub.core_pull_ignore` through its row of `hub.core_pull`.
 Everything else of this ADR stays: no other pull request table at the hub or in the runner store, and for every other
 repository the hub holds no plaintext pull request data (the link tables above keep only opaque tags, sealed bodies
 and states).
