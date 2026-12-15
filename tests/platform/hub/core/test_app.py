@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import gc
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -121,6 +123,34 @@ def test_a_failing_at_start_job_stops_the_start_and_closes_the_own_pool(
         pass
     assert opened[1] is hub_pool
     assert not hub_pool.closed
+
+
+class Later:
+    """An object made while the hub serves (the collector tracks instances of a class with a `__dict__`)."""
+
+
+def test_the_served_hub_freezes_what_its_start_built(
+    hub_config: HubConfig, hub_pool: ConnectionPool[psycopg.Connection[Any]], clock: FixedClock
+) -> None:
+    """ADR-1300: with `freeze_heap` (the served hub) the objects of the start are in the permanent generation once the
+    hub serves, so a full collection no longer walks them; without it (every other app of this suite) nothing is
+    frozen. The hub serves the same either way."""
+    gc.unfreeze()
+    try:
+        with contextlib.contextmanager(start_hub)(hub_config, hub_pool, clock) as plain:
+            route = plain.app.router.routes[0]
+            before = gc.get_freeze_count()  # a library may freeze a few objects of its own
+            assert any(item is route for item in gc.get_objects())
+            assert plain.anon.get("/v1/health").status_code == 200
+        with contextlib.contextmanager(start_hub)(hub_config, hub_pool, clock, freeze_heap=True) as frozen:
+            route = frozen.app.router.routes[0]
+            assert gc.get_freeze_count() > before + 10_000
+            assert not any(item is route for item in gc.get_objects())  # no generation a collection walks holds it
+            assert frozen.anon.get("/v1/health").status_code == 200
+            created = Later()  # what the hub allocates while it serves is walked and collected as before
+            assert any(item is created for item in gc.get_objects())
+    finally:
+        gc.unfreeze()
 
 
 def test_websocket_gate(sockets: HubHarness) -> None:

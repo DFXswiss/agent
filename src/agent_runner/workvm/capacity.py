@@ -22,7 +22,7 @@ from typing import Any
 from agent_runner import vm_size
 from agent_runner.vm.capacity import Usage
 from agent_runner.workvm import records
-from agent_runner.workvm.manager import POOL_CPUS
+from agent_runner.workvm.manager import POOL_CPUS, WorkVms
 from agent_runner.workvm.service import existing
 
 
@@ -45,9 +45,15 @@ async def usage(context: Any) -> Usage:
         memory_mib=await records.memory_in_use(db),
         yielding_vms=len(pooled) + len(idle),
         yielding_mib=sum(entry.memory_mib for entry in pooled) + sum(vm.memory_mib for vm in idle),
-        disk_gib=await records.disk_in_use(db, vm_size.disk_gib(POOL_CPUS, _vm_class(context))),
+        disk_gib=await records.disk_in_use(db, _pool_gib(context, workvms)),
         settling_mib=records.settling_mib(pooled),
     )
+
+
+def _pool_gib(context: Any, workvms: WorkVms | None) -> int:
+    """The disk of a pool entry: a pool clone of the current image's base (`WorkVms.pool_gib`), else (no work VMs in
+    this process yet) the disk of the pool's cores."""
+    return vm_size.disk_gib(POOL_CPUS, _vm_class(context)) if workvms is None else workvms.pool_gib
 
 
 async def reclaim(context: Any, need_mib: int) -> int:

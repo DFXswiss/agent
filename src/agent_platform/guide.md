@@ -1192,6 +1192,7 @@ first.
 
 ```sh
 agent-platform pr list --wg <wg_id>                    # the open ones with the kept state, at once; or --task, --org; --all, --fresh (slow: asks a device)
+agent-platform pr list --wg <wg_id> --by-person        # the open ones older than 24 h per responsible person, as the platform counts them; or --org
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who made it: person, task, session; others; else its GitHub author
 agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
@@ -1232,9 +1233,11 @@ agent-platform repo ignore list --org <org_id>                       # your igno
 once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
 approval gate's `agent/approval`, a second review without defects, the checks, no
 conflict, the merge criteria).
-It is never on by default and only a person switches it on: for a task with the working
-mode `auto_merge` (`task create --auto-merge`, short for `--mode auto_merge`), or for one pull request with `pr
-auto-merge ... on` (`off` stops it, `inherit` follows the task; the pull request wins).
+Since the owner decision of 2026-12-14 it is on by default: the hub merges every finished pull request into `develop`
+by itself (Review 1 and Review 2 without defects on the head, the checks green, no conflict, a valid pull request
+text), with the method the base allows, and tells the task's session when it merged and why a finished one cannot be
+merged; a person keeps one pull request out with `pr auto-merge ... off` (`inherit` and `on` take it back; the
+working mode `auto_merge`, `task create --auto-merge`, adds nothing more).
 Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).
@@ -1285,6 +1288,15 @@ ADR-386): use `--fresh` to see them for a pull request whose kept state is curre
 `no_device`, `timeout`).
 `pr link` never moves a pull request that is linked already: it reports the task it belongs
 to (`created: false`).
+`pr list --by-person` answers, per workgroup, `stale` (the open pull requests older than 24 hours) and `people`: each
+responsible person (`person_id`, `name` as the member directory shows it, null without one) with `count`, the most
+first, as the platform counts them in one read; the counts add up to `stale`.
+The responsible person of a pull request is the person set for its link, else the task's person, else the task's owner
+(an agent account counts for its person).
+`people` is null while the platform has the feature `pulls_stale_by_person` off (see `features` of the hub's
+configuration) and from an older hub, which sends no breakdown.
+`--by-person` reads no link and no state, so `--task`, `--all`, `--obligations`, `--fresh`, `--no-status` and `--wait`
+are refused with it (`invalid_argument`, `reason: by_person`).
 
 `pr who` answers "who made this pull request" in one read across every workgroup your user reads, without `--wg`:
 `creator` is the task whose session created it (or `adopted` it) with its number, title, state, the creating session
@@ -2258,6 +2270,7 @@ agent-platform monitoring --org <org_id>                         # devices, VMs,
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform monitoring --org <org_id> --capacity --range 24h      # free device capacity over time, per device
 agent-platform monitoring --org <org_id> --runner-usage --range 7d   # runner capacity per person (core-seconds)
+agent-platform monitoring --org <org_id> --runner-hours --range 24h  # used device capacity per hour, by person and kind
 agent-platform audit                                             # your user's security activity
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
 agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T23:59:59.999Z   # a time window
@@ -2291,6 +2304,11 @@ the devices counted per step (`available`) and per device its own free percent (
 hub cut its device list, `device_points` false when more devices are listed than the chart draws lines for, each
 device's `points` then empty); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
 work VMs with the mean cores and the share (`people`, most first) and the `total`, null where nothing was measured.
+`monitoring --runner-hours` (while the hub has `start_device_capacity` on) gives per UTC hour of the range everybody's
+core-seconds (`hours`), one line per kind (`kinds`: `session`, `workvm`, `ci`) and the people of the start page's bars
+(`people`: all while at most four used capacity, else the three who used most and `people_rest`, with `people_count`);
+an hour before `complete_from` and an hour not begun by the hub clock (the end of a `30d` or `90d`
+window) have null figures.
 `platform fleet` gives each VM its
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
 since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole

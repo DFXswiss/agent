@@ -10,6 +10,7 @@ What leaves a live table moves into its archive
 `hub.<table>_removed` (migration `20261210092541_removed_archives`), and every other delete or overwrite is kept in
 `hub.row_history` (migration `20261210092540_row_history`).
 Since decision B of 2026-12-14 (`20261214164822_narrow_archives`, `agent_hub.storage.history.ARCHIVED_WHEN` and `NOT_ARCHIVED`) the chunks of a checkpoint a newer complete checkpoint of its session supersedes, outbox receipts, request nonces and raw samples the rollup of their bucket took in are deleted without a copy.
+Since the owner's decision of 2026-12-15 (ADR-111, second addendum 2026-12-15) the operator may also delete by hand, by class, the live checkpoints above 32 MiB sealed before 2026-12-11 and the logs taken before 2026-12-13 of tasks no session works on, with their archived chunks (section 3).
 The database therefore grows; section 6 says how to size the disk.
 
 ## 1. What bounds what
@@ -17,13 +18,15 @@ The database therefore grows; section 6 says how to size the disk.
 - Data: Context checkpoints
   - Bound of the live table: the transcript (without Claude Code's `file-history`) and a git reference, no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; checkpoints sealed before still hold what git did not hold and stay until a newer one of their task replaces them, E-66); at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) each;
     `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days; the space of what went is reused once vacuum cleans the index, at about 2 % dead pages of the TOAST (vacuum after fixed dead-row thresholds, migration `0107_context_chunk_autovacuum`)
-  - Where: the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum
+  - Where: the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum.
+    By hand: `checkpoint-oversized`, `checkpoint-oversized-idle` and `checkpoint-oversized-archive` (section 3) delete the checkpoints above 32 MiB sealed before 2026-12-11, also those of an idle task, which no newer checkpoint replaces.
   - What is kept: `context_object_removed`, `context_chunk_removed`
     Since decision B `context_object_removed` keeps every removed object and `context_chunk_removed` only the chunks of the last checkpoint of each session, not those of a checkpoint a newer complete checkpoint of its session supersedes.
 - Data: Logs of test runs and work VM jobs
   - Bound of the live table: no new log is stored since 2026-12-12 (ADR-080 addendum of 2026-12-12: the hub takes no object of kind `log`), so `AGENT_HUB_LOG_KEEP`, `AGENT_HUB_LOG_ORG_BYTES` and `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bound nothing;
     the logs stored before go a closed task's `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days after it closed
-  - Where: job `storage.context_retention` (hourly); the commit no longer prunes logs (no log is stored since 2026-12-12)
+  - Where: job `storage.context_retention` (hourly); the commit no longer prunes logs (no log is stored since 2026-12-12).
+    By hand: `log-stored` and `log-archive` (section 3) delete the logs taken before 2026-12-13 of every task no session works on, also of an idle one.
   - What is kept: `context_object_removed`, `context_chunk_removed`
 - Data: Terminal recording (`session.terminal`)
   - Bound of the live table: none (rule E-46): the hub refuses the kind; every stored event goes
@@ -65,7 +68,8 @@ On 2026-12-12, before the release, `hub.context_chunk` held 28 GB live
 (39,161 complete checkpoints of 1,076 tasks, the largest 454 MB) and `hub.context_chunk_removed` 33 GB.
 The checkpoints
 sealed before stay (rule E-66) until a newer one of their task moves them into the archive under section 1.
-No class of `storage-cleanup` (section 3) touches a live checkpoint; `checkpoint-superseded` takes archived chunks of a
+The classes `checkpoint-oversized` and `checkpoint-oversized-idle` remove, by hand, live checkpoints above 32 MiB sealed before 2026-12-11 of tasks no session works on (owner decision of 2026-12-15, section 3).
+No other class of `storage-cleanup` (section 3) touches a live checkpoint; `checkpoint-superseded` takes archived chunks of a
 checkpoint superseded within its session only, and the newest checkpoint of each session always stays.
 
 ## 2. Rollout
@@ -119,7 +123,8 @@ The classes here clean the rows that already sit in the archives, by hand, after
 An archive class works on whichever schema the hub has: where a table it reads does not exist (a hub on which the
 drop ran before `20261214151831_restore_archives`), it reports 0 rows and its line names the missing table
 (`"blocked"`).
-No class deletes attachments, rollups, live checkpoints or `context_object_removed`.
+No class deletes attachments, rollups or `context_object_removed`.
+Only the classes of the stored legacy (below) delete live objects: checkpoints above 32 MiB sealed before 2026-12-11 and logs taken before 2026-12-13, of tasks no session works on.
 
 The classes (`agent_hub.storage.classes`, in the order an apply takes them):
 
@@ -165,6 +170,21 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
   of `hub.device_response`, not cleaned, E-66) and the pictures inside the context checkpoints stored before that day
   (ADR-072 addendum).
 - `terminal` (`event`): every stored `session.terminal` event through `hub.prune_terminal` (rule E-46, ADR-111 §2).
+
+The classes of the stored legacy follow the owner's decision of 2026-12-15 (ADR-111, second addendum 2026-12-15).
+A live class moves what it removes into the archives through the copy triggers, so name its archive class with it; an apply takes the live classes first:
+
+- `checkpoint-oversized` (`context_object`): a live complete context checkpoint above 32 MiB of a closed or failed task, with its chunks; a reopened task starts from its messages (`context_missing`).
+- `checkpoint-oversized-idle` (`context_object`): the same for an idle task; its next prompt starts from the task's messages.
+- `log-stored` (`context_object`): a stored complete log of a closed, failed or idle task; the run's event stays.
+- `checkpoint-oversized-archive` (`context_chunk_removed`): the archived chunks of a context checkpoint above 32 MiB; the object's row stays.
+- `log-archive` (`context_chunk_removed`): the archived chunks of a log; the object's row stays.
+
+The checkpoint classes take only checkpoints sealed (`completed_at`) before 2026-12-11T00:00Z, the log classes only logs taken (`created_at`) before 2026-12-13T00:00Z; a later one stays, whatever bound the hub runs with.
+
+A live class removes one object per transaction, like the job `storage.context_retention`, and repeats its condition in the delete under a share lock on the task's row: a task reopened meanwhile keeps its object, and a task row another transaction holds longer than `--lock-timeout-ms` skips the class (`"skipped": "lock_timeout"`, exit 1, run it again).
+Its line counts objects; `bytes` is the stored size of each object's row and its chunks.
+Then give the space back with `storage-reclaim --table context_chunk --table context_chunk_removed` (section 4).
 
 The former `--phase terminal` and `--phase browser` name the classes `terminal` and `browser-pictures`; without
 `--apply` they are a dry run too.
@@ -379,6 +399,9 @@ Measure the real daily growth after a cleanup with the `growth` line of
   autovacuum keeps up:
   `SELECT relname, n_dead_tup, last_autovacuum FROM pg_stat_all_tables WHERE relid IN ('hub.context_chunk'::regclass,
   (SELECT reltoastrelid FROM pg_class WHERE oid = 'hub.context_chunk'::regclass));`
+- `hub.audit` and `hub.session_transition` are vacuumed after 10,000 inserted rows instead of a fifth of the table (migration `20261214231626_insert_vacuum_routing_tables`, ADR-111 addendum of 2026-12-14 on the visibility map), so the routing's index-only reads find their pages all-visible except a tail of about 10,000 rows.
+  Whether the insert vacuum keeps up:
+  `SELECT relname, n_ins_since_vacuum, last_autovacuum, relpages, relallvisible FROM pg_stat_all_tables JOIN pg_class ON pg_class.oid = relid WHERE relid IN ('hub.audit'::regclass, 'hub.session_transition'::regclass);`
 - `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) bounds one checkpoint.
   A runner keeps the limit a refusal named for that
   session and does not send its larger checkpoints again (log line `upload_skipped`) until it restarts: after raising
