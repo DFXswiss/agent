@@ -27,6 +27,11 @@ from `seq` 1 to the head) and checks the newest checkpoint of the hub key (`audi
 verification, which covers exactly the rows up to it (rows appended meanwhile are not part of the answer); the chain
 is global, so the head is the same for every org. An empty audit (only possible before the first org exists) has the
 head `{seq: 0, hash: "0" * 64}`.
+Since the owner's decision of 2026-12-15 (ADR-063 addendum) the audit may have a signed anchor
+(`agent_hub.audit.anchor`): then the chain is verified from the anchor on without a gap and before it as the anchor
+sealed it (`verify_anchored`), the anchor's signature must verify under the hub key, and a checkpoint whose row the
+anchor removed verifies by its signature alone. `proof` says which: `full` (every row from `seq` 1) or `from_anchor`
+(provable only up to the anchor before it); `anchor` is the anchor, null without one.
 """
 
 from __future__ import annotations
@@ -42,7 +47,8 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit import agents, period
-from agent_hub.audit.chain import AuditRow, row_json, verify_chain
+from agent_hub.audit.anchor import anchor_json, anchor_valid, read_anchor, verify_anchored
+from agent_hub.audit.chain import AuditRow, read_audit, row_json
 from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_valid, newest_checkpoint
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
@@ -265,11 +271,20 @@ def checkpoint_json(checkpoint: AuditCheckpoint) -> dict[str, Any]:
 def verify(connection: Connection, hub_key_id: str, hub_public_key: bytes) -> dict[str, Any]:
     """The verification of the chain and the newest checkpoint (module docstring)."""
     head = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
-    check = verify_chain(connection, 1, 0 if head is None else int(head[0]))
+    head_seq = 0 if head is None else int(head[0])
+    anchor = read_anchor(connection)
+    check = verify_anchored(read_audit(connection, 1, head_seq), anchor)
     checkpoint = newest_checkpoint(connection, hub_key_id)
-    ok = check.ok and (checkpoint is None or checkpoint_valid(connection, checkpoint, hub_public_key))
+    ok = (
+        check.ok
+        and check.head_seq == head_seq
+        and (anchor is None or anchor_valid(anchor, hub_key_id, hub_public_key))
+        and (checkpoint is None or checkpoint_valid(connection, checkpoint, hub_public_key, anchor))
+    )
     return {
         "ok": ok,
-        "head": {"seq": 0, "hash": EMPTY_HASH} if head is None else {"seq": int(head[0]), "hash": str(head[1])},
+        "head": {"seq": 0, "hash": EMPTY_HASH} if head is None else {"seq": head_seq, "hash": str(head[1])},
         "checkpoint": None if checkpoint is None else checkpoint_json(checkpoint),
+        "proof": "full" if anchor is None else "from_anchor",
+        "anchor": None if anchor is None else anchor_json(anchor),
     }

@@ -309,6 +309,12 @@ def test_audit_verify_of_a_large_chain_stays_within_a_fixed_memory_limit(migrate
     process = child(migrated_db, "audit", "verify")
     stdout, stderr = process.communicate(timeout=TIMEOUT_SECONDS)
     assert process.returncode == 0, stderr
-    assert json.loads(stdout) == {"ok": True, "head": {"seq": AUDIT_ROWS, "hash": head}, "checkpoint": None}
+    assert json.loads(stdout) == {
+        "ok": True,
+        "head": {"seq": AUDIT_ROWS, "hash": head},
+        "checkpoint": None,
+        "proof": "full",
+        "anchor": None,
+    }
     peak = peak_bytes(stderr)
     assert peak < PEAK_LIMIT, f"peak {peak // MIB} MiB"

@@ -408,9 +408,21 @@ SIGNED_DAMAGE: list[tuple[str, Change, str]] = [
     ("checkpoint signature", _set("audit_checkpoint", "signature", b64u_encode(b"\x01" * 64)), "verify:checkpoint"),
     ("checkpoint key", _set("audit_checkpoint", "hub_key_id", "other-key"), "verify:checkpoint"),
     ("checkpoint hash", _set("audit_checkpoint", "hash", "0" * 64), "verify:checkpoint"),
+    # the signed anchor of the audit (ADR-063 addendum of 2026-12-15): the estate removed its legacy read rows
+    ("anchor signature", _set("audit_anchor", "signature", b64u_encode(b"\x01" * 64)), "verify:audit_anchor"),
+    ("anchor key", _set("audit_anchor", "hub_key_id", "other-key"), "verify:audit_anchor"),
+    ("anchor seal", _set("audit_anchor", "kept_digest", "0" * 64), "verify:audit_anchor"),
+    ("anchor missing", _drop("audit_anchor"), "verify:audit_chain"),
+    ("kept row before the anchor", _drop("audit", lambda row: row["seq"] == 1), "verify:audit_chain"),
     ("projection", _set("org_member", "role", "member", lambda row: row["role"] == "admin"), "projections"),
     ("insert", _set("wg", "is_default", None), "insert"),
 ]
+
+
+def test_more_than_one_anchor_is_refused() -> None:
+    """The hub holds at most one anchor (`audit_anchor_one`); a file with two is refused before the chain is read."""
+    with pytest.raises(RestoreFailed, match="verify:audit_anchor"):
+        restore_module.verify_audit([], [], "hub-test", bytes(32), [{}, {}])
 
 
 @pytest.mark.parametrize(

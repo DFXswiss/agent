@@ -196,6 +196,10 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 - `agent-hub audit verify` checks the global audit chain and the newest checkpoint of the hub key (exit 0 ok, 1 broken,
   2 configuration error, 3 database unavailable).
   Run it daily and after every incident or restore.
+  After `agent-hub audit prune-reads --apply` ([hub-storage.md](hub-storage.md) §9, ADR-063 §6) it verifies the chain
+  from the signed anchor on without a gap and the rows before it as the anchor sealed them, answers `"proof":
+  "from_anchor"` with the anchor and says on stderr that the chain before the anchor is provable only up to the anchor;
+  an anchor whose signature does not verify fails it.
 - **Operator commands run in a container of their own, never in the hub.**
   `agent-hub audit verify` and
   `agent-hub export` read the whole audit chain or a whole organization.

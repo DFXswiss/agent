@@ -114,6 +114,9 @@ agent: agents | id:uuid user_id:uuid kem_pub:bytes sig_pub:bytes state:code bund
   remote:flag nonce:bytes handover_ct:bytes@ciphertext own_identity:flag held_identity:flag gen:number cert:bytes
   user_ct:bytes@ciphertext session_id:uuid revoked_reason:code device_id:uuid device_sig:bytes handover_sig:bytes
 audit_checkpoint: audit | hub_key_id:code seq:number hash:code published_at:time signature:bytes
+audit_anchor: audit | seq:number hash:code kept:number kept_digest:code removed:number removed_first:number
+  removed_last:number session_reads_before:time device_reads_before:time hub_key_id:code published_at:time
+  signature:bytes
 browser_session: auth | key_id:code user_id:uuid@ids credential_id:bytes public_key:bytes statement:lines
   created_at:time expires_at:time ended_at:time pairing_id:uuid@agents
 central_certificate: logs | device_id:uuid seq:number sig:bytes created_at:time

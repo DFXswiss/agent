@@ -262,5 +262,11 @@ def _create_and_move_last(scene: Any, target_hub: HubHarness, *, ahead: bool) ->
 def test_the_export_holds_the_checkpoint_and_the_whole_audit_chain(estate: Estate) -> None:
     data = estate.export()
     audit = rows_of(data, "audit")
-    assert [row["seq"] for row in audit] == list(range(1, len(audit) + 1))
-    assert rows_of(data, "audit_checkpoint")[0]["seq"] <= len(audit)
+    (anchor,) = rows_of(data, "audit_anchor")  # the estate removed its legacy read rows (ADR-063 addendum 2026-12-15)
+    seqs = [row["seq"] for row in audit]
+    removed = sorted(set(range(1, anchor["seq"] + 1)) - set(seqs))
+    named = (anchor["removed"], anchor["removed_first"], anchor["removed_last"])
+    assert (len(removed), removed[0], removed[-1]) == named
+    assert seqs == sorted(seqs)
+    assert seqs[-1] - len(seqs) == anchor["removed"]  # no other row is missing, also after the anchor
+    assert rows_of(data, "audit_checkpoint")[0]["seq"] <= seqs[-1]

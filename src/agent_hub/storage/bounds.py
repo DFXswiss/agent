@@ -506,8 +506,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---
-        "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),
+        "audit": (
+            "record",
+            "the audit chain (ADR-063: repeats within 300 s are one row; shortened only once, by the legacy read rows"
+            " of the owner's decision of 2026-12-15 behind a signed anchor)",
+        ),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),
+        "audit_anchor": ("record", "the signed anchor of the audit chain (ADR-063 addendum 2026-12-15; one row)"),
         "telegram_bot_use": (
             # not `record`: the row not removed is updated by every status report, so the table is not append-only;
             # an entity of the user's bot whose former rows are kept, marked removed (E-66) - it grows with each bot

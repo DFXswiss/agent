@@ -17,7 +17,7 @@ from psycopg import sql
 
 from agent_hub.storage.history import ARCHIVED, HISTORY
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.test_schema import APPEND_ONLY, KEEP_TABLES
+from tests.platform.hub.test_schema import APPEND_ONLY, KEEP_TABLES, OWNER_WRITTEN
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 HASH = "a" * 64
@@ -120,6 +120,21 @@ def _row(table: str) -> dict[str, Any]:
             "hub_key_id": "hub-test",
             "seq": 1,
             "hash": HASH,
+            "published_at": NOW,
+            "signature": bytes(64),
+        },
+        # the signed anchor of the audit (ADR-063 addendum of 2026-12-15)
+        "audit_anchor": {
+            "seq": 3,
+            "hash": HASH,
+            "kept": 2,
+            "kept_digest": HASH,
+            "removed": 1,
+            "removed_first": 1,
+            "removed_last": 1,
+            "session_reads_before": NOW,
+            "device_reads_before": NOW,
+            "hub_key_id": "hub-test",
             "published_at": NOW,
             "signature": bytes(64),
         },
@@ -467,8 +482,16 @@ def test_owner_cannot_change_append_only_rows(owner: psycopg.Connection[Any], ta
 
 
 @pytest.mark.parametrize("table", APPEND_ONLY)
-def test_writer_inserts_but_cannot_change_append_only_rows(writer: psycopg.Connection[Any], table: str) -> None:
-    _insert(writer, table)
+def test_writer_inserts_but_cannot_change_append_only_rows(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], table: str
+) -> None:
+    if table in OWNER_WRITTEN:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            _insert(writer, table)
+        writer.rollback()
+        _insert(owner, table)
+    else:
+        _insert(writer, table)
     for statement in _changes(table):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             writer.execute(statement)

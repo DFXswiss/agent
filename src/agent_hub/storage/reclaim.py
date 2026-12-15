@@ -40,10 +40,13 @@ CLEANED = (
     "metric_sample_removed",
     "row_history",
     "context_chunk_removed",
+    "audit",
 )
-"""The keep tables the cleanup classes remove from (`agent_hub.storage.classes`): only with `--table`, never in a
-default run - `context_chunk_removed` can hold tens of GB and `row_history` every kept update, and the copy holds the
-hub's writes into them for the time. A table that does not exist on this hub (an archive dropped by
+"""The keep tables the cleanup classes remove from (`agent_hub.storage.classes`) and `audit`, from which
+`agent-hub audit prune-reads` removes the legacy read rows once (ADR-063 addendum of 2026-12-15): only with `--table`,
+never in a default run - `context_chunk_removed` can hold tens of GB, `row_history` every kept update and `audit` every
+action of the hub, and the copy holds the hub's writes into them for the time (for `audit` every request that writes a
+row). A table that does not exist on this hub (an archive dropped by
 `20261214104832_drop_unneeded_archives`) is reported as `{"table", "skipped": "missing"}`."""
 CHOICES = TABLES + CLEANED
 DEFAULT_LOCK_TIMEOUT_MS = 5000

@@ -2488,6 +2488,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("published_at", TS),
         ("signature", B),
     ],
+    # the signed anchor after the removal of the legacy read rows (ADR-063 addendum of 2026-12-15, migration
+    # 20261215135608_audit_anchor)
+    "audit_anchor": [
+        ("seq", BI),
+        ("hash", T),
+        ("kept", BI),
+        ("kept_digest", T),
+        ("removed", BI),
+        ("removed_first", BI),
+        ("removed_last", BI),
+        ("session_reads_before", TS),
+        ("device_reads_before", TS),
+        ("hub_key_id", T),
+        ("published_at", TS),
+        ("signature", B),
+    ],
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
@@ -2526,6 +2542,9 @@ NOT_COPIED = ("outbox_receipt", "request_nonce")
 20261214164822_narrow_archives); their archives stay with the rows copied before."""
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
+OWNER_WRITTEN = ("audit_anchor",)
+"""[AO] tables only the owner role writes (`agent-hub audit prune-reads --apply`, ADR-063 addendum of 2026-12-15): the
+writer may read them, nothing else."""
 
 UNLOGGED = ("browser_watch", "browser_live", "request_picture")
 """Live state only: the browser's watch leases and live frame (KOR-44) and the relayed picture of a check for humans
@@ -2541,6 +2560,7 @@ APPEND_ONLY = (
     "operation_transition",
     "audit",
     "audit_checkpoint",
+    "audit_anchor",  # ADR-063 addendum of 2026-12-15, migration 20261215135608_audit_anchor
     "price_list",
     "fx_rate",
     "credit_entry",
@@ -2665,6 +2685,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
     "audit_checkpoint": ("hub_key_id", "seq"),
+    "audit_anchor": ("seq",),
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
@@ -2816,6 +2837,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("keep_row",),
             ("nonce_owner",),
             ("request_nonce_owner",),
+            ("prune_audit_reads",),
             ("prune_browser",),
             ("prune_terminal",),
             ("refuse_change",),
@@ -3405,7 +3427,7 @@ def _privileges(connection: psycopg.Connection[Any], role: str, table: str) -> s
 def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> None:
     for table in EXPECTED:
         granted = _privileges(owner, migrated_db.writer_role, table)
-        if table == "schema_version" or table in KEEP_TABLES:
+        if table == "schema_version" or table in KEEP_TABLES or table in OWNER_WRITTEN:
             # the keep tables are written by their triggers only (rule E-66): the hub code cannot forge a row
             assert granted == {"SELECT"}, table
         elif table in (
@@ -3610,6 +3632,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "task_workflow_status",
         "prune_terminal",
         "prune_browser",
+        "prune_audit_reads",  # ADR-063 addendum of 2026-12-15: only the owner calls it, nobody else is granted it
         "device_presence_kept",
         "keep_row",
         "keep_in_place",

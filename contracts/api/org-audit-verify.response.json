@@ -58,6 +58,77 @@
           "type": "null"
         }
       ]
+    },
+    "proof": {
+      "description": "full: every row from seq 1 is proven; from_anchor: the rows from the anchor on are proven without a gap, the rows before it only as the anchor sealed them (provable only up to the anchor; ADR-063 addendum of 2026-12-15). Sent by every hub since that addendum.",
+      "enum": [
+        "full",
+        "from_anchor"
+      ]
+    },
+    "anchor": {
+      "description": "the signed anchor of the chain after the removal of the legacy read rows (ADR-063 addendum of 2026-12-15); null without one. Sent by every hub since that addendum.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "hub_key_id": {
+              "$ref": "../common.json#/$defs/hub_key_id"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/seq"
+            },
+            "hash": {
+              "$ref": "../common.json#/$defs/sha256_hex"
+            },
+            "kept": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "kept_digest": {
+              "$ref": "../common.json#/$defs/sha256_hex"
+            },
+            "removed": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "removed_first": {
+              "$ref": "../common.json#/$defs/seq"
+            },
+            "removed_last": {
+              "$ref": "../common.json#/$defs/seq"
+            },
+            "session_reads_before": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "device_reads_before": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "published_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "signature": {
+              "$ref": "../common.json#/$defs/b64u_64"
+            }
+          },
+          "required": [
+            "hub_key_id",
+            "seq",
+            "hash",
+            "kept",
+            "kept_digest",
+            "removed",
+            "removed_first",
+            "removed_last",
+            "session_reads_before",
+            "device_reads_before",
+            "published_at",
+            "signature"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

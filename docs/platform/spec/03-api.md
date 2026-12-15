@@ -2898,7 +2898,7 @@ other organizations, of workgroups the reader cannot read (a `task.create` there
 row a reader does not see.
 - Endpoint: `GET /v1/orgs/{org}/audit/verify`
   - Right: org:admin
-  - Request → Response: → `{ok,head:{seq,hash},checkpoint}`
+  - Request → Response: → `{ok,head:{seq,hash},checkpoint,proof,anchor}` (`proof` `full`, or `from_anchor` with the signed `anchor` of ADR-063 §6: the chain is proven without a gap from the anchor on and only up to the anchor before it; `anchor` null without one)
 - Endpoint: `POST /v1/telemetry/ui`
   - Right: anon
   - Request → Response: `{version,views:{<view type>:{count,blocked_ms,max_bucket}}}` (≤ 64 views, body ≤ 8 KiB; view types `contracts/enums/ui-views.json`, an unknown one counts as `other`; values clamped) → `{}`; anonymous UI health report, stored only as daily counters per version and view type (`08-monitoring.md` §6.1, ADR-086 §5)

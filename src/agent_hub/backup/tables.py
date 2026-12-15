@@ -551,6 +551,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("row_history", HISTORY_ROWS, append_only=True, columns=HISTORY_EXPORT),
     TableRule("audit", ALL_ROWS, append_only=True),
     TableRule("audit_checkpoint", ALL_ROWS, append_only=True),
+    # the signed anchor after the removal of the legacy read rows (ADR-063 addendum of 2026-12-15), at most one
+    TableRule("audit_anchor", ALL_ROWS, append_only=True),
 )
 
 EXCLUDED: Mapping[str, str] = {

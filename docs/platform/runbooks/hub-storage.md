@@ -1,7 +1,8 @@
 # Runbook: hub storage
 
 Scope: the storage bounds of the hub ([ADR-111](../adr/111-bounded-hub-storage.md), HOT-37 parts 1 and 2), the
-one-time cleanup of what was stored before them, giving the space back to the file system and the growth alert.
+one-time cleanup of what was stored before them, giving the space back to the file system and the growth alert; the
+one-time removal of the legacy read rows of the audit behind a signed anchor (section 9).
 Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like `agent-hub migrate`.
 
 Since rule [E-66](../KONZEPT.md#e-66) (2026-12-08, ADR-111 §7) the hub does not delete what it received: the bounds
@@ -416,3 +417,41 @@ Production applied `20261215011719_empty_six_archives` at 03:40 UTC on 2026-12-1
 The release that carries `20261214164822_narrow_archives` (its ID is older, so `agent-hub migrate --plan --list` lists it as pending and applies it late, ADR-504 section 3) narrows the copy triggers and deletes none of the rows taken since the emptying; then about 0.1 to 1.1 GB a day remain (estimate, [ADR-111](../adr/111-bounded-hub-storage.md) addendum B, **Expected**).
 The measurement that replaces the estimate, read-only, a few days after that release: the JSON line `{"measure": "growth", ...}` of `agent-hub storage-cleanup --measure` (section 6; per archive and UTC day `[day, rows, bytes]`), and `SELECT pg_size_pretty(pg_total_relation_size('hub.context_chunk_removed'));` taken twice some hours apart.
 `tests/platform/hub/storage/test_restored_archives.py` and `test_emptied_archives.py` run these paths.
+
+## 9. The legacy read rows of the audit and the signed anchor
+
+The owner decided on 2026-12-15 that the audit rows `read.device.pull`, `read.session.get_operation` and `read.session.get_subagent_result` from before the fixes #1128 and #1019 are removed, and that the hub then sets a signed anchor from which `agent-hub audit verify` proves the chain without a gap again; before the anchor the chain is provable only up to the anchor ([ADR-063](../adr/063-audit-completeness-and-volume.md) §6, „Löschen mit neuem Ankerpunkt“).
+Expected gain about 3 GB of `hub.audit`.
+The rows are fixed by action and time in the code and in the database (`read.session.*` before 2026-12-14T07:04:42Z, `read.device.pull` before 2026-12-14T23:32:57Z, the releases that brought the fixes to `main`): the operator gives no date.
+It runs once per hub, by hand, with a release that carries migration `20261215135608_audit_anchor`.
+
+1. Before, read-only, in a container of its own as `audit verify` (runbook [hub-operation](hub-operation.md) §5):
+
+   ```sh
+   agent-hub audit verify                 # must be green: a chain that does not verify is refused by step 2
+   agent-hub audit prune-reads            # the dry run: per action rows, first and last seq, bytes; the anchor (null)
+   ```
+
+   Note `SELECT pg_size_pretty(pg_total_relation_size('hub.audit'));` and `pg_database_size(current_database())`.
+   The disk needs room for the write-ahead log of the removal (about the size of the removed rows) and, for step 4, for the copy of the kept rows of `hub.audit`.
+2. The removal, as the owner, beside the running hub:
+
+   ```sh
+   AGENT_HUB_OWNER_DATABASE=… agent-hub audit prune-reads --apply      # one JSON line {"anchor": {...}, "created": true}
+   ```
+
+   One transaction: it reads and verifies the whole chain, removes the rows (batches of `--batch`, default 5000, through `hub.prune_audit_reads`) and writes the signed anchor; it runs about as long as `audit verify`.
+   It locks only the removed rows: the hub keeps appending, its reads and `audit verify` see the chain before or after, never in between.
+   A run that stops (killed, connection lost) changes nothing; run it again.
+   Exit 1: the chain does not verify - nothing was removed; treat it as the incident of runbook [hub-operation](hub-operation.md) §5.
+   A second run prints the existing anchor with `"created": false` and changes nothing.
+3. Check: `agent-hub audit verify` exits 0 with `"proof":"from_anchor"` and the anchor, and says on stderr that the chain is proven without a gap from the anchor on and only up to the anchor before it.
+   `agent-hub audit prune-reads` (dry run) shows 0 rows per action and the anchor.
+   Keep the JSON line of the anchor with the release notes.
+4. Giving the space back (section 4): `AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --table audit`.
+   `VACUUM FULL` of `hub.audit` holds its `ACCESS EXCLUSIVE` lock for the copy of the kept rows - about a minute per GB that remains (the audit was 9.3 GB on 2026-12-14) - and every request that writes an audit row waits: run it only in a maintenance window with the hub stopped.
+   Without that window use `--table audit --plain`: the space is reused by new audit rows instead of given back.
+   Then `pg_total_relation_size('hub.audit')` is about 3 GB smaller.
+
+The export of every organization carries the anchor (`audit_anchor`), and the restore verifies the chain from it ([export-restore.md](export-restore.md)); an export taken before step 2 restores the chain without gaps as it was.
+`tests/platform/hub/audit/test_anchor.py` and `test_cli.py` run these paths.
