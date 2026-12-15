@@ -376,6 +376,31 @@ describe('refusals and limits of a subscription', () => {
     expect(kinds()).toEqual(['blocked', 'blocked']);
   });
 
+  it('drops a further page of a read two reloads back', async () => {
+    const t = await world();
+    let first: () => unknown = () => page([limit(1), limit(2)], 'older');
+    let further: () => unknown = unavailable;
+    t.client.on(LIMITS, (_body, target) => (target.endsWith('cursor=older') ? further() : first()));
+    open(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    await waitFor(() => expect(screen.getByTestId('sublimits.load-failed')).toBeInTheDocument());
+    let answer: (value: unknown) => void = () => {};
+    further = () => new Promise((resolve) => (answer = resolve));
+    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(3));
+    first = () => {
+      throw new HubError('forbidden', 403);
+    };
+    fireEvent.click(screen.getByTestId('sublimits.reload'));
+    await waitFor(() => expect(screen.getByTestId('sublimits.load-failed')).toHaveAttribute('data-code', 'forbidden'));
+    first = () => page([limit(1), limit(2)], 'older');
+    fireEvent.click(screen.getByTestId('sublimits.reload'));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await act(async () => answer(page([limit(3, { kind: 'exhausted', status: '429' })])));
+    expect(kinds()).toEqual(['blocked', 'blocked']);
+  });
+
   it('drops a further page that answers after the page was left', async () => {
     const further = { answer: unavailable as () => unknown };
     const t = await failedFurtherPage(further);
