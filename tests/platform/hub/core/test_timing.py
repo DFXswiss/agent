@@ -688,6 +688,35 @@ def test_every_transaction_command_passes_the_hook(hub_pool: ConnectionPool[Any]
     assert counts == {"BEGIN": 1, "SAVEPOINT": 2, "RELEASE": 2, "ROLLBACK TO SAVEPOINT": 1, "ROLLBACK": 1, "COMMIT": 2}
 
 
+def test_a_command_inside_a_statement_runs_psycopgs_own_generator(hub_pool: ConnectionPool[Any]) -> None:
+    """Inside a statement of a `TimedCursor` a command is psycopg's own generator, without a wrapper; outside it is
+    `_timed_command` (the figures of both cases: `test_every_transaction_command_passes_the_hook`)."""
+    with hub_pool.connection() as connection:
+        assert isinstance(connection, timing.TimedConnection)
+        connection.inside_statement = 1
+        try:
+            inside: Any = connection._exec_command(b"SELECT 1")
+        finally:
+            connection.inside_statement = 0
+        outside: Any = connection._exec_command(b"SELECT 1")
+        assert inside.gi_code is psycopg.Connection._exec_command.__code__
+        assert outside.gi_code is timing.TimedConnection._timed_command.__code__
+        inside.close()
+        outside.close()
+
+
+def test_a_timed_cursor_on_a_plain_connection_times_its_statement(migrated_db: Any, figures: timing.Timings) -> None:
+    """A `TimedCursor` on a connection of another class times its statement and counts nothing as inside it."""
+    with psycopg.connect(migrated_db.writer_url, cursor_factory=timing.TimedCursor) as connection:
+        connection.execute("SELECT 1")
+        connection.cursor().executemany("SELECT %s", [(1,), (2,)])
+        assert not hasattr(connection, "inside_statement")
+    assert {item.shape.text: item.count for item in figures.snapshot().statements} == {
+        "SELECT ?": 1,
+        "SELECT %s": 1,
+    }
+
+
 def test_a_server_side_cursor_is_timed_by_fixed_names(hub_pool: ConnectionPool[Any], figures: timing.Timings) -> None:
     """A real server-side cursor (as `agent-hub export` and `storage-cleanup` use on a pooled connection): its
     `FETCH`, `MOVE`, `CLOSE` and the check `SELECT PG_CURSORS` pass the hook and count under fixed names, never with

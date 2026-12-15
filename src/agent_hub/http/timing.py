@@ -661,35 +661,29 @@ class TimedCursor(psycopg.Cursor[Any]):
         prepare: bool | None = None,
         binary: bool | None = None,
     ) -> Self:
+        timed = self._conn if isinstance(self._conn, TimedConnection) else None
         begun = time.perf_counter()
+        if timed is not None:  # the `BEGIN` psycopg sends before the statement is part of it (`inside_statement`)
+            timed.inside_statement += 1
         try:
-            with _inside(self.connection):
-                super().execute(query, params, prepare=prepare, binary=binary)
+            super().execute(query, params, prepare=prepare, binary=binary)
         finally:
+            if timed is not None:
+                timed.inside_statement -= 1
             statement_done(query, time.perf_counter() - begun)
         return self
 
     def executemany(self, query: Any, params_seq: Iterable[Params], *, returning: bool = False) -> None:
+        timed = self._conn if isinstance(self._conn, TimedConnection) else None
         begun = time.perf_counter()
+        if timed is not None:
+            timed.inside_statement += 1
         try:
-            with _inside(self.connection):
-                super().executemany(query, params_seq, returning=returning)
+            super().executemany(query, params_seq, returning=returning)
         finally:
+            if timed is not None:
+                timed.inside_statement -= 1
             statement_done(query, time.perf_counter() - begun)
-
-
-@contextlib.contextmanager
-def _inside(connection: psycopg.Connection[Any]) -> Iterator[None]:
-    """A statement of a `TimedCursor` runs on `connection`: the `BEGIN` psycopg sends before it (outside a transaction)
-    is part of the statement's time, not a command of its own (`TimedConnection` does not count it twice)."""
-    if not isinstance(connection, TimedConnection):
-        yield
-        return
-    connection.inside_statement += 1
-    try:
-        yield
-    finally:
-        connection.inside_statement -= 1
 
 
 class TimedConnection(psycopg.Connection[Any]):
@@ -699,11 +693,15 @@ class TimedConnection(psycopg.Connection[Any]):
 
     inside_statement = 0
     """How many statements of a `TimedCursor` run on the connection now: a command sent inside one is timed as part of
-    it."""
+    it (the `BEGIN` psycopg sends before a statement outside a transaction), not as a command of its own."""
 
     def _exec_command(self, command: Any, *args: Any, **kwargs: Any) -> Generator[Any, Any, Any]:
+        """psycopg's own generator for a command inside a statement (no wrapper), else `_timed_command`."""
         if self.inside_statement:
-            return (yield from super()._exec_command(command, *args, **kwargs))
+            return super()._exec_command(command, *args, **kwargs)
+        return self._timed_command(command, *args, **kwargs)
+
+    def _timed_command(self, command: Any, *args: Any, **kwargs: Any) -> Generator[Any, Any, Any]:
         begun = time.perf_counter()
         try:
             return (yield from super()._exec_command(command, *args, **kwargs))
