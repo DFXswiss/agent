@@ -142,6 +142,16 @@ def test_switched_off_nothing_is_decided(keys: Keys, calls: Calls) -> None:
     task, _main = started(keys)
     _put(keys, task, urgency="urgent")
     assert calls == []
+    # the step records no signal at all
+    effects = Effects()
+    with keys.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        held = lock_task(connection, task)
+        assert held is not None
+        actor: Any = None
+        task_fields.after_update(
+            connection, held, {"urgency": "high"}, keys.hub.clock(), actor, effects, previous={"urgency": "low"}
+        )
+    assert effects.signals == []
 
 
 def test_the_request_only_records_the_signal(keys: Keys, calls: Calls) -> None:
@@ -234,6 +244,8 @@ def test_a_move_by_a_changed_urgency_notifies_the_owner_after_the_commit(
         task,
         writer,
     )
+    # the decision's hint reaches the device after its commit, from the worker
+    assert keys.device.id in [str(item.audience.id) for item in published.items() if item.frame == "reconcile"]
     frames = [item for item in published.items() if item.frame == "notification"]
     assert [(item.audience.id, item.data["kind"], item.data["notification_id"]) for item in frames] == [
         (UUID(writer), "model.switched", row_id)

@@ -536,3 +536,63 @@ def test_without_a_platform_reader_the_figure_has_no_token_files(keys: Keys) -> 
         order, verdict = access._over(connection, bare, subject, walked)
     assert verdict.hold
     assert order == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
+
+
+def test_a_batch_computes_each_organizations_figure_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1148 section 1 point 6 (ADR-1191 section 4): a decision made again for several sessions of one organization
+    reads its rows and computes its figures once, and so does a pass a caller brings (`platform_once`)."""
+    _low(keys)
+    sessions = [_obeying(keys) for _ in range(3)]
+    for session in sessions:
+        _placed(keys, session)
+    computed: list[Any] = []
+    org_figures = rule.org_figures
+
+    def counted(*args: Any) -> Any:
+        computed.append(args[1])
+        return org_figures(*args)
+
+    monkeypatch.setattr(rule, "org_figures", counted)
+    _later(keys, 16)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        access.decide_again(connection, sessions, _now(keys), trigger=access.TIMER, effects=Effects())  # type: ignore[arg-type]
+    assert len(computed) == 1
+    once = access.platform_once(keys.hub.config.platform_root_key)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        for session in sessions:
+            access.decide_again(connection, [session], _now(keys), trigger=access.TIMER, effects=None, verified=once)  # type: ignore[list-item]
+    assert len(computed) == 2
+
+
+def test_a_pass_is_kept_and_a_reader_is_wrapped_once(keys: Keys) -> None:
+    """`_pass`: the caller's pass itself; a bare way to read the state becomes a pass that reads it once."""
+    once = access.platform_once(keys.hub.config.platform_root_key)
+    assert access._pass(once, b"") is once
+    read: list[int] = []
+
+    def reader(_connection: Any) -> None:
+        read.append(1)
+
+    wrapped = access._pass(reader, b"")
+    assert isinstance(wrapped, access.Pass)
+    with keys.hub.pool.connection() as connection:
+        assert wrapped(connection) is None
+        assert wrapped(connection) is None
+    assert read == [1]
+
+
+def test_a_hold_begun_by_a_decision_stores_both_figures_of_its_pass(keys: Keys) -> None:
+    """ADR-1148 section 6 point 5: a placement that holds stores the organization's figures of both variants, as the
+    pass of the decision computed them, at the time of the hold; a decision that ends a hold stores none."""
+    _low(keys)
+    session = _obeying(keys)
+    _placed(keys, session)
+    rows = keys.rows("SELECT variant, free_percent, computed_at FROM hub.urgency_figure ORDER BY variant")
+    assert [(variant, computed) for variant, _free, computed in rows] == [
+        ("fable", _now(keys)),
+        ("general", _now(keys)),
+    ]
+    assert [free for _variant, free, _computed in rows] == [pytest.approx(5.0), pytest.approx(5.0)]
+    _later(keys, 1)
+    _urgency(keys, session, "urgent")
+    assert keys.rows("SELECT variant, free_percent, computed_at FROM hub.urgency_figure ORDER BY variant") == rows

@@ -510,11 +510,32 @@ def test_a_figure_of_an_earlier_period_of_holds_is_never_shown(keys: Keys, monke
     keys.execute("UPDATE hub.urgency_figure SET computed_at = %s WHERE variant = 'general'", between)
     with keys.hub.pool.connection() as connection:
         assert store.summary_holds(connection, writer)["orgs"][0]["general"] == pytest.approx(5.0)
+        # the task answer of the later hold counts the same period (its organization's oldest open hold)
+        assert store.task_hold(connection, _later_task)["figure"]["free_percent"] == pytest.approx(5.0)  # type: ignore[index]
+    # the second variant follows the same rule
+    keys.execute("UPDATE hub.urgency_figure SET computed_at = %s WHERE variant = 'fable'", first)
+    with keys.hub.pool.connection() as connection:
+        assert store.summary_holds(connection, writer)["orgs"][0]["fable"] is None
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", held)
     with keys.hub.pool.connection() as connection:
         assert store.summary_holds(connection, writer)["orgs"][0]["general"] is None
         assert store.task_hold(connection, _later_task)["figure"] is None  # type: ignore[index]
     assert later != held
+
+
+def test_a_hold_that_begins_stores_each_variant_of_its_pass(keys: Keys) -> None:
+    """`record` stores the figures of the decision's pass, each in its variant; a hold that ends stores none."""
+    task, session = started(keys)
+    found = subject(keys, session, task)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        locked = lock_task(connection, task)
+        assert locked is not None
+        verdict = rule.judge(connection, found, on=True, platform=no_platform, figure=Figures(4.0, found.now))
+        store.record(connection, locked, found, verdict, (figure_at(4.0, found.now), figure_at(7.0, found.now)))
+    assert keys.rows("SELECT variant, free_percent FROM hub.urgency_figure ORDER BY variant") == [
+        ("fable", 7.0),
+        ("general", 4.0),
+    ]
 
 
 def _sweep(keys: Keys, at: Any) -> int:

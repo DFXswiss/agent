@@ -19,6 +19,7 @@ from agent_hub.scheduler import settings
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.summary import OrgFigure
 from agent_hub.urgency import rule
+from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further
 from tests.platform.hub.urgency.support import (
@@ -304,6 +305,30 @@ def test_the_switch_is_read_from_the_bound_configuration(keys: Keys) -> None:
     assert not rule.enabled()
     settings.unbind()
     assert not rule.enabled()
+
+
+def test_a_pass_computes_each_organizations_figures_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Figures` (ADR-1148 section 1 point 6): both variants of an organization from one computation per pass, each
+    variant asked for by its own flag; another organization is computed on its own; a new pass computes again."""
+    asked: list[UUID] = []
+    now = FIXED_NOW
+
+    def org_figures(_connection: Any, org: UUID, _now: Any, _platform: Any) -> tuple[OrgFigure, OrgFigure]:
+        asked.append(org)
+        return figure_at(4.0, now), figure_at(8.0, now)
+
+    monkeypatch.setattr(rule, "org_figures", org_figures)
+    first, second = UUID(int=1), UUID(int=2)
+    figures = rule.Figures()
+    connection: Any = None
+    assert figures(connection, first, now, None, False) == figure_at(4.0, now)
+    assert figures(connection, first, now, None, True) == figure_at(8.0, now)
+    assert figures.both(connection, first, now, None) == (figure_at(4.0, now), figure_at(8.0, now))
+    assert asked == [first]
+    assert figures(connection, second, now, None, True) == figure_at(8.0, now)
+    assert asked == [first, second]
+    assert rule.Figures()(connection, first, now, None, False) == figure_at(4.0, now)
+    assert asked == [first, second, first]
 
 
 def test_the_figure_is_the_one_of_the_summary(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
