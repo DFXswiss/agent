@@ -1096,7 +1096,8 @@ lifetimes from `created_at`.
 of the task with `at`, `session_id` and its detail, null without one), `GET /v1/sessions/{session}` adds
 `device_online` (the hub's presence of the session's device, null without one).
 While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`), `GET /v1/tasks/{task}` also adds `urgency_hold`, the newest open hold of a live session of the task by the urgency rule (ADR-1148 §7), null without one.
-It is `{session_id, urgency, threshold, variant, held_since, figure}`: the task's current urgency and its threshold, and `figure` `{free_percent, measured_at}` of the organization's figure now in the variant of the hold, null while the organization has none (`agent_hub.urgency.store.task_hold`).
+It is `{session_id, urgency, threshold, variant, held_since, figure}`: the task's current urgency and its threshold, and `figure` `{free_percent, measured_at}` of the organization's figure in the variant of the hold as the hub stored it, null while the organization has none (`agent_hub.urgency.store.task_hold`).
+The hub computes that figure when the hold begins and then every 60 s (the job `urgency.sweep`, `hub.urgency_figure`), never at the request, so it is at most about a minute old; `measured_at` is the time of its oldest reading.
 The threshold is the one that decides the release, also after the urgency changed during the hold; the urgency and the threshold the session was held at stay in the row and the audit, and a task that is `urgent` now names no hold.
 While the switch is off the field is absent.
 
@@ -2474,7 +2475,8 @@ The figure "Action needed" of the page is the number of the page's rows whose ke
 While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`) the answer also holds `urgency_holds` `{thresholds:{low,normal,high},orgs:[{org_id,held,general,fable}]}` (ADR-1148 §7).
 Per organization the caller is an active member of that holds at least one task now, by ID, `held` counts the tasks whose main session the urgency rule holds now, and `general` and `fable` are the organization's figure in each variant as a plain number from 0 to 100, null without a figure (then nothing is held for it).
 The workgroups are those of every task count of the start page (`wg:read`, `agent_hub.attention.read.readable_workgroups`), so `held` matches the tile "Paused" it links to and names nothing of a workgroup the caller cannot read.
-An organization without such a held task is left out and its figure is not read, so the list stays as short as the page's line; the most held come first, then by organization ID.
+An organization without such a held task is left out, so the list stays as short as the page's line; the most held come first, then by organization ID.
+The figures are those the hub stored (`hub.urgency_figure`: computed when a hold begins, for its variant, and for both variants every 60 s by the job `urgency.sweep`), never computed at the request, so each is at most about a minute old; the variant other than the one a new hold began at is null until the next pass stored it.
 The organization's figure is the headline of `workspace` over the subscriptions the sessions of that organization may use - the further subscriptions the one rule releases for it and, while it is granted, the operator's token files, never an own subscription of a member (`summary.org_rows`, `summary.org_figure`); every member sees it, also one without the platform role `operator`.
 While the switch is off the field is absent.
 The answer holds figures only, never the samples, so it stays below the 8 MiB the signed clients accept for 200 own subscriptions, 1000 token files and up to 5000 subscriptions of other owners (about 1.1 KB an item; ADR-788: those are never cut, a caller above 5000 is logged, `shared.SHARED_ANSWER`) (the paging `cursor` of the removed raw history is not needed).
