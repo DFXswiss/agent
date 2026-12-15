@@ -46,7 +46,7 @@ ADR-074 §7), `COMMIT` (the full SHA of the commit the hub image was built from;
 argument, never in the host's environment file; unset or malformed is reported as `unknown` by `GET /v1/health` and
 never stops the start; a hub from before this setting refuses it, so an environment's image build sets it only once
 the environment's branch contains it, [platform-release.md §0.1](platform-release.md#01-which-commit-runs)).
-`OWNER_DATABASE` is read only by `migrate`, `restore`, `storage-cleanup --apply` and `storage-reclaim`, and refused in the hub process.
+`OWNER_DATABASE` is for `migrate` and `restore` only and refused in the hub process.
 Any other `AGENT_HUB_*` name is refused; the
 error names the variable and the rule, never the value.
 
