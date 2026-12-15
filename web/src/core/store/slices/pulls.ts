@@ -307,8 +307,22 @@ export interface AutoMerge {
   readonly state: 'waiting' | 'merging' | 'merged' | 'stopped' | null;
   /** One of the closed list `enums/auto-merge-reasons.json`, or null. */
   readonly reason: string | null;
+  /** What the hub knows about a reason without facts of the head (ADR-1316 P5), null with every other reason. */
+  readonly detail: AutoMergeDetail | null;
   readonly refusals: number;
   readonly updatedAt: string | null;
+}
+
+/** `auto_merge_read_detail` of contracts/api/objects.json: each value only when the hub names it. */
+export interface AutoMergeDetail {
+  readonly source?: 'hub' | 'device';
+  readonly code?: string;
+  readonly status?: number;
+  readonly message?: string;
+  readonly at?: string;
+  readonly remaining?: number;
+  readonly resetAt?: string;
+  readonly reconcileSeconds?: number;
 }
 
 /** `pr_link_outcome` of contracts/api/objects.json. */

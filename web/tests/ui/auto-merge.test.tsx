@@ -27,6 +27,7 @@ const MERGE = {
   effective: true,
   state: 'waiting',
   reason: 'checks',
+  detail: null,
   refusals: 0,
   updated_at: '2026-12-11T10:00:00.000Z',
 };
@@ -163,6 +164,34 @@ describe('the auto-merge of a linked pull request', () => {
     details();
     expect(screen.getByTestId('pulls.details.panel')).not.toBeEmptyDOMElement();
     expect(screen.queryByTestId('pulls.auto-merge.settings')).toBeNull();
+  });
+
+  it('names why the hub has no facts of the head, with what it knows (ADR-1316 P5)', async () => {
+    const t = await taskWorld();
+    const throttled = await sealedRow(t, { task: TASK, ref: REF });
+    const unread = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
+    const core = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Ops', number: 9 } });
+    const detail = {
+      source: 'hub',
+      code: 'rate_limited',
+      status: 403,
+      message: 'API rate limit exceeded for installation ID 1.',
+      remaining: 0,
+      reset_at: '2026-12-15T19:13:01.000Z',
+    };
+    await tab(t, [
+      { ...throttled, auto_merge: { ...MERGE, reason: 'read_throttled', detail } },
+      { ...unread, auto_merge: { ...MERGE, reason: 'not_read_yet', detail: { reconcile_seconds: 60 } } },
+      { ...core, auto_merge: { ...MERGE, reason: 'not_core', detail: {} } },
+    ]);
+    const [first, second, third] = screen.getAllByTestId('pulls.item');
+    expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent("held by GitHub's rate limit");
+    const text = within(first!).getByTestId('pulls.auto-merge.detail');
+    expect(text).toHaveTextContent(/^until .+ · the hub's read · GitHub: rate_limited, HTTP 403, "API rate limit/);
+    expect(within(second!).getByTestId('pulls.auto-merge.detail')).toHaveTextContent('read within 60 seconds');
+    // a detail that names nothing shows nothing beside the reason
+    expect(within(third!).getByTestId('pulls.auto-merge')).toHaveTextContent('does not read this repository itself');
+    expect(within(third!).queryByTestId('pulls.auto-merge.detail')).toBeNull();
   });
 
   it('has a text for every reason, state and setting in both languages', () => {

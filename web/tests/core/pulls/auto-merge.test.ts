@@ -28,11 +28,51 @@ const MERGE = {
   effective: true,
   state: 'waiting',
   reason: 'checks',
+  detail: null,
   refusals: 0,
   updated_at: '2026-12-11T10:00:00.000Z',
 };
+const THROTTLED = {
+  code: 'rate_limited',
+  status: 403,
+  message: 'API rate limit exceeded for installation ID 1.',
+  at: '2026-12-15T18:30:30.000Z',
+  remaining: 0,
+  reset_at: '2026-12-15T19:13:01.000Z',
+};
 
 describe('the link’s auto_merge', () => {
+  it('reads why the hub has no facts of the head (ADR-1316 P5)', () => {
+    expect(parseAutoMerge({ ...MERGE, reason: 'read_throttled', detail: THROTTLED })!.detail).toEqual({
+      code: 'rate_limited',
+      status: 403,
+      message: 'API rate limit exceeded for installation ID 1.',
+      at: '2026-12-15T18:30:30.000Z',
+      remaining: 0,
+      resetAt: '2026-12-15T19:13:01.000Z',
+    });
+    expect(
+      parseAutoMerge({ ...MERGE, reason: 'not_read_yet', detail: { reconcile_seconds: 60, source: 'hub' } })!.detail,
+    ).toEqual({ reconcileSeconds: 60, source: 'hub' });
+    expect(parseAutoMerge({ ...MERGE, reason: 'not_core', detail: {} })!.detail).toEqual({});
+    const { detail: _gone, ...withoutDetail } = MERGE;
+    for (const wrong of [
+      withoutDetail,
+      { ...MERGE, detail: 'x' },
+      { ...MERGE, detail: { body: 'x' } },
+      { ...MERGE, detail: { source: 'person' } },
+      { ...MERGE, detail: { code: 'Bad Code' } },
+      { ...MERGE, detail: { status: 99 } },
+      { ...MERGE, detail: { message: '\u0000' } },
+      { ...MERGE, detail: { at: 'soon' } },
+      { ...MERGE, detail: { remaining: -1 } },
+      { ...MERGE, detail: { reset_at: 5 } },
+      { ...MERGE, detail: { reconcile_seconds: 61 } },
+    ]) {
+      expect(parseAutoMerge(wrong), JSON.stringify(wrong)).toBeNull();
+    }
+  });
+
   it('reads the hub’s answer and nothing else', () => {
     expect(parseAutoMerge(MERGE)).toEqual({
       setting: 'on',
@@ -40,6 +80,7 @@ describe('the link’s auto_merge', () => {
       effective: true,
       state: 'waiting',
       reason: 'checks',
+      detail: null,
       refusals: 0,
       updatedAt: '2026-12-11T10:00:00.000Z',
     });

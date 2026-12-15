@@ -4125,6 +4125,63 @@ def test_a_tell_out_of_form_has_no_notice(tell: Any) -> None:
     assert automerge.tell_text(tell, REPO, 5, HEAD) is None
 
 
+@pytest.mark.parametrize(
+    ("reason", "detail", "words"),
+    [
+        (
+            "read_throttled",
+            {
+                "code": "rate_limited",
+                "status": 403,
+                "message": "API rate limit exceeded for installation ID 1.",
+                "at": "2026-12-15T18:30:30.000Z",
+                "remaining": 0,
+                "reset_at": "2026-12-15T19:13:01.000Z",
+            },
+            "the hub's reader of the core repositories is held by GitHub's rate limit until 2026-12-15 19:13 UTC"
+            ' (GitHub: rate_limited, HTTP 403, "API rate limit exceeded for installation ID 1.", 0 points left)',
+        ),
+        (
+            "read_failed",
+            {"source": "hub", "code": "unavailable", "status": 502, "at": "2026-12-15T18:30:30.000Z"},
+            "the hub's read of the repository failed (GitHub: unavailable, HTTP 502, at 2026-12-15 18:30 UTC)",
+        ),
+        (
+            "read_failed",
+            {"source": "hub", "code": "not_configured"},
+            "the hub's read of the repository failed (GitHub: not_configured)",
+        ),
+        ("read_failed", {"source": "device"}, "this device could not read the facts of the head"),
+        ("not_core", {}, "the repository is not one of the core repositories the hub reads itself"),
+        (
+            "not_read_yet",
+            {"reconcile_seconds": 300},
+            "the hub has not read the pull request yet; its reader reads it within 300 seconds",
+        ),
+        ("not_read_yet", None, "the hub has not read the pull request yet. It decides"),
+        # values out of their form are left out, never written into the notice
+        (
+            "read_throttled",
+            {"reset_at": "soon", "code": "Bad Code", "status": True, "message": "\x00", "remaining": False, "at": 5},
+            "held by GitHub's rate limit. It decides",
+        ),
+    ],
+    ids=["throttled", "hub-failed", "no-app", "device", "not-core", "not-read-yet", "no-detail", "out-of-form"],
+)
+def test_a_reason_without_facts_is_told_with_the_hubs_detail(reason: str, detail: Any, words: str) -> None:
+    """ADR-1316 P5: the hub tells why it has no facts of the head, with what it knows; the device writes the notice
+    whatever head it read (`read_text`)."""
+    tell = {"event": "waiting", "reason": reason, "code": None, "head_key": None, "detail": detail}
+    text = automerge.tell_text(tell, REPO, 5, None)
+    assert text is not None
+    assert text.startswith(f"The hub cannot decide the auto-merge of pull request {REPO}#5 now: ")
+    assert words in text
+
+
+def test_a_reason_that_is_none_without_facts_has_no_read_text() -> None:
+    assert automerge.read_text("guard", {}, REPO, 5) is None
+
+
 def test_every_reason_the_hub_tells_has_a_text() -> None:
     """The texts cover the reasons of the hub's `agent_hub.automerge.store.TOLD`, pinned here (the device does not
     import the hub)."""

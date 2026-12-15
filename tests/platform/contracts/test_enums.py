@@ -795,7 +795,8 @@ def test_enum_files_are_described() -> None:
 
 
 SPEC_AUTO_MERGE_REASONS = (
-    "workgroup_off no_merge_account unread closed draft fork release_base base_not_allowed draft_hold guard review1"
+    "workgroup_off no_merge_account read_throttled read_failed not_core not_read_yet unread"
+    " closed draft fork release_base base_not_allowed draft_hold guard review1"
     " review2 checks migrations not_mergeable changes_requested pr_text merge_criteria protected_path merge_method"
     " approvals named_checks quiet_time refused outdated stopped"
 )

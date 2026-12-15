@@ -337,8 +337,8 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    Each order and outcome is audited `pr.auto_merge` with the facts the hub decided on, and
    counted in `agent_auto_merge_total{result}`.
    So is every new head or new first missing condition of a waiting
-   candidate, and a candidate whose facts could not be read once it starts to wait `unread` (event `waiting`, the
-   condition or `unread` as `reason`, attempt null): the task records why its candidate waits, and its sessions read it
+   candidate, and a candidate without facts with the reason the hub names for it and its detail whenever either changes (event `waiting`, the
+   condition or the reason without facts as `reason`, attempt null; addendum of 2026-12-15 below): the task records why its candidate waits, and its sessions read it
    from the task's audit (#1028 waited an hour on `guard` `missing`, while no approval gate judged its repository,
    without such a record).
    A link the workgroup holds (`workgroup_off`, `no_merge_account`) is no candidate: its
@@ -361,6 +361,23 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to set it up - since 2026-12-14 the merge account, as the switch is on by default - is in
 `docs/platform/runbooks/auto-merge.md`.
+
+## Addendum of 2026-12-15: the hub names why it has no facts (ADR-1316 P5)
+
+On 2026-12-15 from about 18:30 to 19:10 UTC ten finished pull requests waited with the reason `unread`, and nothing said why.
+The watching device read the facts with the shared company installation, whose budget was spent; `facts_of` turned the error into no facts and only logged it, and the hub turned missing facts into `unread`.
+Since this addendum the hub never decides `unread` any more.
+A report of a candidate without facts waits with the reason the hub's own records of the link's pull request name (`agent_hub.automerge.reads`), the first that applies:
+- `not_core`: the link names no pull request of a core repository the hub reads itself (ADR-1137), or the repository is no longer listed; the owner's decision D-2 of ADR-1316 on other repositories is open, and there is no fallback.
+- `read_failed` with `source` `hub`: the hub runs without its reader's App (`not_configured`), GitHub does not let the App read the repository, or the reader's newest read failed (GitHub's code, status, message, the time and the budget then).
+- `read_throttled`: the reader's guard holds every read; the detail names the time it reads again, the points remaining and GitHub's words of the refusal.
+- `not_read_yet`: the reader has not read the pull request yet; the detail names the period of its reconciliation.
+- `read_failed` with `source` `device`: the hub reads the pull request, but the watching device read no facts of the head.
+
+The reader records every read GitHub refused or that did not reach it on the repository (`hub.core_repo.read_failure*`) until a reconciliation succeeds.
+The reason and its detail are kept with the link's state (`hub.auto_merge_state.reason_detail`), audited `pr.auto_merge` (event `waiting`, the detail as `read_*` without GitHub's message) whenever either changes, shown with the link (`detail`, `pr show`, the task's pull request page) and told to the task's session once per new reason.
+`unread` stays only on a row a previous hub wrote.
+The facts themselves are still read by the watching device in this step; that the hub builds them from its own reader and the device stops reading them is the next step of work package P5 of ADR-1316.
 
 ## Addendum of 2026-12-14: Markdown-only and tests-only pull requests
 

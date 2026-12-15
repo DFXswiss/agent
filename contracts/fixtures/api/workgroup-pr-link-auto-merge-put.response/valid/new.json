@@ -8,6 +8,7 @@
   "effective": false,
   "state": null,
   "reason": null,
+  "detail": null,
   "refusals": 0,
   "updated_at": null
 }
