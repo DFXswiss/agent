@@ -983,6 +983,9 @@ def test_diagnose_a_session_that_does_not_get_its_prompt(
 _IDLE = "01a1ee56-5e00-7242-9e24-f87629ad2979"
 _WORKING = "01a1ee56-5e00-7242-9e24-f87629ad297a"
 _PAUSED = "01a1ee56-5e00-7242-9e24-f87629ad297b"
+_HELD = "01a1ee56-5e00-7242-9e24-f87629ad297d"
+_CREDIT = "01a1ee56-5e00-7242-9e24-f87629ad297e"
+_BUDGET = "01a1ee56-5e00-7242-9e24-f87629ad297f"
 
 
 def _queued(state: str, received: _Ago, session: str = _IDLE, **extra: Any) -> dict[str, Any]:
@@ -1006,7 +1009,14 @@ def _late(reason: str, session: str = _IDLE, state: str = "waiting") -> dict[str
         ({"prompts": [_queued("waiting", _at(240))]}, "prompt_undelivered"),
         ({"prompts": [_queued("waiting", _at(30)), _late("not_taken")]}, "prompt_undelivered"),
         ({"prompts": [_late("session_paused", _PAUSED)]}, "prompt_undelivered"),
+        # a session paused without a holding reason (here `user_paused`) does not hold its prompts on purpose
         ({"prompts": [_queued("waiting", _at(240), _PAUSED)]}, "prompt_undelivered"),
+        # a session in a quota wait or a credit or budget stop holds its prompts on purpose: no finding before five
+        # minutes (no mark yet) or after them (the hub's `session_held`, or no mark at all)
+        ({"prompts": [_queued("waiting", _at(240), _HELD)]}, "task_running"),
+        ({"prompts": [_queued("waiting", _at(240), _CREDIT), _queued("waiting", _at(240), _BUDGET)]}, "task_running"),
+        ({"prompts": [_late("session_held", _HELD)]}, "task_running"),
+        ({"prompts": [_queued("waiting", _at(400), _HELD)]}, "task_running"),
         # a follow-up behind a running turn waits on purpose, also past five minutes (`session_working`)
         ({"prompts": [_queued("waiting", _at(240), _WORKING)]}, "task_running"),
         ({"prompts": [_late("session_working", _WORKING)]}, "task_running"),
@@ -1027,8 +1037,18 @@ def test_diagnose_a_prompt_that_does_not_reach_the_agent(
     tool: Tool, hub: HubFake, account: User, queue: dict[str, Any], reason: str
 ) -> None:
     task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
-    states = {_IDLE: "idle", _WORKING: "working", _PAUSED: "suspended"}
-    sessions = [{"session": {"session_id": key, "state": state}} for key, state in states.items()]
+    states = {
+        _IDLE: ("idle", None),
+        _WORKING: ("working", None),
+        _PAUSED: ("suspended", "user_paused"),
+        _HELD: ("suspended", "model_quota_exhausted"),
+        _CREDIT: ("suspended", "credit_exhausted"),
+        _BUDGET: ("suspended", "budget_exceeded"),
+    }
+    sessions = [
+        {"session": {"session_id": key, "state": state, "state_reason": reason}}
+        for key, (state, reason) in states.items()
+    ]
     hub.tasks[task_id] = {"task": {"state": "idle"}, "sessions": [*sessions, "x", {"session": "x"}], "transitions": []}
     answer = {"task_id": task_id, "withdrawals": [], **_resolved(queue)}
     hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)

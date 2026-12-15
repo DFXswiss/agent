@@ -14,11 +14,14 @@ A task is `stalled` when all of these hold:
 3. nothing waits for a person: no `human.question`, `human.approval` or `person.request` of the task that is not final,
    no question or approval the hub keeps open (`tasks.asks_person`), and no task a `person.request` of the task
    captured (its verified `operation.result` names it, ADR-351) that is not closed yet;
-4. and an own operation of the task is not final (`OPEN_STATES`) - reason `operation` -, a subagent of the task still
-   works (the record's `subagents_active`) - reason `subagent` -, or the newest text of the main session announces
-   further work of its own in its closing lines (`announced`: the English and German phrases of `ANNOUNCES`, and those
-   of `ANNOUNCES_OWN_SUBJECT` such as "once ... passes" only in a sentence with a first-person subject) - reason
-   `announced`, with the line it `said`.
+4. and an own operation of the task is not final (`OPEN_STATES`) - reason `operation` -, or the newest text of the
+   main session announces further work of its own in its closing lines (`announced`: the English and German phrases of
+   `ANNOUNCES`, and those of `ANNOUNCES_OWN_SUBJECT` such as "once ... passes" only in a sentence with a first-person
+   subject; a wait on the reader - "when you are ready", "sobald du ..." - is none) - reason `announced`, with the
+   line it `said`.
+
+A subagent is no reason: an idle task never has a working subagent (`agent_hub.sessions.derive`: a working subagent
+makes the task `working`), and an idle subagent left over is no further work of the agent.
 
 The next step of a stalled task is a prompt (`NEXT`). The checks run only for `--overview stalled` (a plain list or
 overview reads nothing more and carries no `stalled` fields). A check reads the task's row (`GET /v1/tasks/{task}`), its
@@ -58,27 +61,45 @@ CLOSING_LINES = 3
 """The closing lines of the newest text the phrases are looked for in."""
 NEXT = "agent-platform task prompt --task {task} --text 'continue'"
 
+_YOU = r"(?:you|your|yours)\b"
+"""The reader in English ("you", "your", also "you're" and "you've")."""
+_DU = (
+    r"(?:du|dich|dir|dein|deine|deinen|deinem|deiner|deines|ihr|euch|euer|eure|euren|eurem|eurer"
+    r"|(?-i:Sie|Ihnen|Ihr|Ihre|Ihren|Ihrem|Ihrer|Ihres))\b"
+)
+"""The reader in German; the polite forms only capitalised, so "sobald sie grün sind" (the checks) stays own work."""
+_TRIGGERS = r"(?:once|when|after|as soon as|then)"
+_TRIGGERS_DE = r"(?:sobald|wenn|nachdem|dann)"
+_NOT_READER = rf"(?!\s+{_YOU})"
+"""No match when the trigger word is followed by the reader ("when you are ready"): a wait on the reader is no
+further own work."""
+_NOT_READER_DE = rf"(?!\s+{_DU})"
+_NO_READER_WAIT = rf"(?![^.!?\n]{{0,40}}?\b{_TRIGGERS}\s+{_YOU})"
+"""No match when the rest of the sentence waits on the reader ("I'll continue when you are ready")."""
+_NO_READER_WAIT_DE = rf"(?![^.!?\n]{{0,40}}?\b{_TRIGGERS_DE}\s+{_DU})"
 _ANNOUNCES = (
     # English: "I'll continue once ...", "I will post the comment, then ...", "I'm waiting for", "waiting for"
-    r"\b(?:i'?ll|i will|i'm going to|i am going to)\s+(?:\S+\s+){0,8}?(?:once|when|after|as soon as)\b",
-    r"\b(?:i'?ll|i will)\s+(?:\S+\s+){0,8}?then\b",
+    r"\b(?:i'?ll|i will|i'm going to|i am going to)\s+(?:\S+\s+){0,8}?(?:once|when|after|as soon as)\b" + _NOT_READER,
+    r"\b(?:i'?ll|i will)\s+(?:\S+\s+){0,8}?then\b" + _NOT_READER,
     r"\bthen\s+i(?:'ll| will)\b",
-    r"\b(?:i'?ll|i will)\s+(?:continue|resume|proceed|follow up|report back|check back|come back|get back)\b",
-    r"\b(?:i'?m|i am)\s+waiting\s+for\b(?!\s+(?:you|your)\b)",
-    r"^\s*waiting\s+for\b(?!\s+(?:you|your)\b)",  # the agent's own elliptic status line
+    r"\b(?:i'?ll|i will)\s+(?:continue|resume|proceed|follow up|report back|check back|come back|get back)\b"
+    + _NO_READER_WAIT,
+    r"\b(?:i'?m|i am)\s+waiting\s+for\b" + _NOT_READER,
+    r"^\s*waiting\s+for\b" + _NOT_READER,  # the agent's own elliptic status line
     # German: "danach ... ich", "ich warte auf", "ich mache ... weiter"
     r"\bdanach\s+(?:\S+\s+){0,3}?(?:ich|werde)\b",
     r"\bich\s+warte\s+(?:noch\s+)?auf\b(?!\s+(?:dich|deine|deinen|ihre|ihren|sie|eure)\b)",
-    r"\bich\s+(?:mache|fahre|arbeite)\s+(?:\S+\s+){0,4}?weiter\b",
-    r"\bich\s+werde\s+(?:\S+\s+){0,8}?(?:dann|sobald|wenn|nachdem)\b",
-    r"\bich\s+melde\s+mich\b",
+    r"\bich\s+(?:mache|fahre|arbeite)\s+(?:\S+\s+){0,4}?weiter\b" + _NO_READER_WAIT_DE,
+    r"\bich\s+werde\s+(?:\S+\s+){0,8}?(?:dann|sobald|wenn|nachdem)\b" + _NOT_READER_DE,
+    r"\bich\s+melde\s+mich\b" + _NO_READER_WAIT_DE,
 )
 _ANNOUNCES_OWN_SUBJECT = (
     # "once the checks finish, I ...", "still waiting for", "sobald ... fertig": only with a first-person subject
-    r"\b(?:once|as soon as)\b[^.!?\n]{0,80}?\b(?:finish(?:es|ed)?|completes?|completed|is done|are done|is ready|are"
-    r" ready|pass(?:es)?|is green|are green|arrives?|lands?|is merged|returns?|ends?)\b",
-    r"\b(?:still|now)\s+waiting\s+for\b(?!\s+(?:you|your)\b)",
-    r"\bsobald\b[^.!?\n]{0,80}?\b(?:fertig|durch|abgeschlossen|grün|bereit|da|gemergt|vorliegt|vorliegen|beendet)\b",
+    r"\b(?:once|as soon as)\b" + _NOT_READER + r"[^.!?\n]{0,80}?\b(?:finish(?:es|ed)?|completes?|completed|is done|are"
+    r" done|is ready|are ready|pass(?:es)?|is green|are green|arrives?|lands?|is merged|returns?|ends?)\b",
+    r"\b(?:still|now)\s+waiting\s+for\b" + _NOT_READER,
+    r"\bsobald\b" + _NOT_READER_DE + r"[^.!?\n]{0,80}?\b(?:fertig|durch|abgeschlossen|grün|bereit|da|gemergt|vorliegt"
+    r"|vorliegen|beendet)\b",
 )
 ANNOUNCES = tuple(re.compile(pattern, re.IGNORECASE) for pattern in _ANNOUNCES)
 """The phrases of further own work (English and German), matched case-insensitively per closing line."""
@@ -184,10 +205,6 @@ def check(account: Account, org: str, wg: str, row: dict[str, Any]) -> dict[str,
     step = NEXT.format(task=task)
     if any(item.get("state") in OPEN_STATES for item in operations):
         return {"reason": "operation", "next": step}
-    record = row.get("attention")
-    active = record.get("subagents_active") if isinstance(record, dict) else None
-    if isinstance(active, int) and active > 0:
-        return {"reason": "subagent", "next": step}
     said = announced(main_answer(account, (org, wg, task), answer))
     return None if said is None else {"reason": "announced", "said": said, "next": step}
 

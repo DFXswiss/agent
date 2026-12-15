@@ -28,6 +28,9 @@ ANNOUNCING = (
     "We merge it as soon as the checks are green.",
     "I'm still waiting for the checks of head 4c1f0e6.",
     "Sobald die Checks grün sind, poste ich den Review.",
+    # a "you" later in the sentence does not hide the agent's own wait
+    "I'll continue once the checks finish, then you can review it.",
+    "Ich werde mergen, sobald sie grün sind.",
 )
 FINISHED = (
     # "once ... passes" about work that is not the agent's own (no first-person subject in its sentence)
@@ -40,6 +43,19 @@ FINISHED = (
     "Erledigt: alles gemergt, die Aufgabe ist abgeschlossen.",
     "Waiting for your answer.",
     "Ich warte auf deine Entscheidung.",
+    # a wait on the reader: the trigger word is followed by "you" (German "du", "Sie", "ihr", ...)
+    "Done. Let me know and I'll pick it up when you are ready.",
+    "I'll start the release once you approve it.",
+    "I'll merge it after your approval.",
+    "I will look at it again, then you decide.",
+    "I'll continue when you're back.",
+    "Ich werde weitermachen, sobald du bereit bist.",
+    "Ich werde es mergen, wenn Sie zustimmen.",
+    "Ich werde den Release starten, nachdem ihr ihn freigegeben habt.",
+    "Ich werde es anpassen, wenn dir der Vorschlag passt.",
+    "Ich mache weiter, sobald du dich meldest.",
+    "Ich melde mich, wenn du mir die Daten schickst.",
+    "Sobald du bereit bist, mache ich weiter.",
     # an announcement early in a long answer, not in its closing lines
     "I'll continue once the checks finish.\nThey finished.\nAll green.\nMerged.",
     "",
@@ -186,15 +202,77 @@ def test_a_wait_for_a_person_is_not_stalled(tool: Tool, hub: HubFake, account: U
     assert set(_stalled(board.stalled())) == {requested}
 
 
-def test_an_open_operation_or_a_working_subagent_is_stalled(tool: Tool, hub: HubFake, account: User) -> None:
+def test_an_open_operation_is_stalled_a_live_idle_subagent_is_not(tool: Tool, hub: HubFake, account: User) -> None:
+    """An idle task never has a working subagent (a working one makes the task `working`): a subagent left over and
+    counted in `subagents_active` is no further work of the agent and makes no task stalled."""
     board = Board(tool, hub, account)
     pending = board.task("Here is what I did.")
     board.operation(pending, "github.get_checks", "executing")
-    helper = board.task("Here is what I did.", subagents_active=1)
+    board.task("Here is what I did.", subagents_active=1)
     done = board.task("Here is what I did.")
     board.operation(done, "github.get_checks", "succeeded")
     marked = _stalled(board.stalled())
-    assert {task: found["reason"] for task, found in marked.items()} == {pending: "operation", helper: "subagent"}
+    assert {task: found["reason"] for task, found in marked.items()} == {pending: "operation"}
+
+
+class _Account:
+    """An account whose every hub call answers `answer`."""
+
+    def __init__(self, answer: dict[str, Any]) -> None:
+        self.answer = answer
+
+    def call(self, method: str, path: str, body: Any = None) -> dict[str, Any]:
+        return self.answer
+
+
+_TASK = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+_OPERATION = "01a1ee56-5e00-7242-9e24-f87629ad2978"
+
+
+def test_a_task_that_is_no_candidate_is_not_checked() -> None:
+    account: Any = _Account({})
+    assert stalled.candidate({"state": "working", "attention": None}) is False
+    assert stalled.candidate({"state": "idle", "attention": {"situation": "answer"}}) is False
+    assert stalled.candidate({"state": "idle"}) is True
+    # a row that is no candidate, or whose task ID is missing or malformed, reads nothing
+    for row in ({"state": "working", "task_id": _TASK}, {"state": "idle"}, {"state": "idle", "task_id": "x"}):
+        assert stalled.check(account, "org", "wg", row) is None
+
+
+def test_an_answer_without_a_list_has_no_operations() -> None:
+    account: Any = _Account({"operations": "x"})
+    assert stalled._operations(account, _TASK) == []
+
+
+def test_a_person_request_without_a_readable_captured_task_holds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A succeeded `person.request` whose result names no task, or names one the reader cannot read, keeps nothing
+    open (rule 3)."""
+    from agent_platform import tasks  # noqa: PLC0415 - patched for this test only
+    from agent_platform.errors import PlatformError  # noqa: PLC0415
+
+    account: Any = _Account({})
+    events: list[dict[str, Any]] = []
+    monkeypatch.setattr(stalled, "pull", lambda *args: ([], None))
+    monkeypatch.setattr(stalled, "open_all", lambda *args: (events, 0))
+    request = {"type": "person.request", "state": "succeeded", "operation_id": _OPERATION}
+    # an event without a task ID, one of another operation and one whose body is no object: no captured task
+    events[:] = [
+        {"ref": _OPERATION, "body": {"result": {"status": "succeeded"}}},
+        {"ref": _TASK, "body": {"result": {"task_id": _TASK}}},
+        {"ref": _OPERATION, "body": "x"},
+        {"ref": _OPERATION, "body": {"result": {"task_id": "x"}}},
+    ]
+    assert stalled._requested_task(account, "org", "wg", _OPERATION) is None
+    assert stalled._person_open(account, "org", "wg", [request]) is False
+    # a captured task the reader cannot read holds nothing
+    events[:] = [{"ref": _OPERATION, "body": {"result": {"task_id": _TASK}}}]
+    assert stalled._requested_task(account, "org", "wg", _OPERATION) == _TASK
+
+    def refused(account: Any, task: str) -> dict[str, Any]:
+        raise PlatformError("not_found")
+
+    monkeypatch.setattr(tasks, "task_answer", refused)
+    assert stalled._person_open(account, "org", "wg", [request]) is False
 
 
 def test_a_list_checks_a_bounded_number_of_tasks(

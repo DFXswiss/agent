@@ -18,12 +18,14 @@ while it still catches up on the workgroup's events (05-runner.md section 2.3).
 
 A running task whose queue (`GET /v1/tasks/{task}/queue`) holds a prompt for a session that could take it now
 (`TAKING`: `idle`, `suspended` or `resuming`, read from the task's `sessions` by the row's `session_id`) and that has
-waited more than `PROMPT_WAIT_SECONDS` while its device is online (`waiting`), or one the hub marks `undelivered` for
-the reason `not_taken` or `session_paused` (`STUCK_REASONS`), is `prompt_undelivered` instead of `task_running`: the
+waited more than `PROMPT_WAIT_SECONDS` while its device is online (`waiting`) and the session does not hold its
+prompts on purpose (its `state_reason` is not one of `HOLDING_REASONS`), or one the hub marks `undelivered` for the
+reason `not_taken` or `session_paused` (`STUCK_REASONS`), is `prompt_undelivered` instead of `task_running`: the
 prompt was recorded but has not reached the agent (2026-12-15: two prompts to idle sessions waited almost five minutes
 on a device whose delivery was held up, and diagnose said `task_running`). A follow-up that waits behind a running
 turn (`session_working`), a device that is offline (`device_offline`, the devices check names it), a session that
-holds its prompts on purpose (`session_held`) or still starts or ends is ordinary and no finding.
+holds its prompts on purpose (a model-quota wait, a credit or budget stop: before five minutes by its `state_reason`,
+after them by the hub's mark `session_held`) or still starts or ends is ordinary and no finding.
 """
 
 from __future__ import annotations
@@ -133,6 +135,10 @@ STUCK_REASONS = frozenset({"not_taken", "session_paused"})
 """The hub's reasons of an `undelivered` mark (`agent_hub.tasks.queue.REASON_OF_STATE`) that name a prompt an idle or
 paused session did not take; `session_working`, `device_offline`, `session_held`, `session_starting` and
 `session_ending` are ordinary waits."""
+HOLDING_REASONS = frozenset({"model_quota_exhausted", "credit_exhausted", "budget_exceeded"})
+"""The `state_reason`s of a session that holds its prompts on purpose (a model-quota wait, a credit or budget stop:
+`agent_hub.failover.watchdog.HOLDING_REASONS`, which this package may not import): its waiting prompt is no finding,
+and the hub marks it `session_held` after five minutes instead of handing it to a next attempt."""
 PROMPT_WAIT_SECONDS = 120
 """How long a prompt may wait in the queue of a running task while its device is online before diagnose names it: a
 delivery takes seconds (hint, pull, hand-over, typing), and the hub's watchdog acts after five minutes
@@ -229,10 +235,10 @@ def start_stuck(answer: dict[str, Any], now: datetime) -> bool:
     return (now - since).total_seconds() > STUCK_SECONDS
 
 
-def session_states(answer: dict[str, Any]) -> dict[str, str]:
-    """The state of each session of the task's answer (`GET /v1/tasks/{task}`), by its ID; malformed entries are left
-    out."""
-    found: dict[str, str] = {}
+def session_states(answer: dict[str, Any]) -> dict[str, tuple[str, bool]]:
+    """`(state, holds)` of each session of the task's answer (`GET /v1/tasks/{task}`), by its ID; `holds`: its
+    `state_reason` is one of `HOLDING_REASONS` (it holds its prompts on purpose). Malformed entries are left out."""
+    found: dict[str, tuple[str, bool]] = {}
     listed = answer.get("sessions")
     for item in listed if isinstance(listed, list) else []:
         session = item.get("session") if isinstance(item, dict) else None
@@ -240,23 +246,29 @@ def session_states(answer: dict[str, Any]) -> dict[str, str]:
             continue
         session_id, state = session.get("session_id"), session.get("state")
         if isinstance(session_id, str) and isinstance(state, str):
-            found[session_id] = state
+            found[session_id] = (state, session.get("state_reason") in HOLDING_REASONS)
     return found
 
 
-def prompt_undelivered(queue: dict[str, Any], states: dict[str, str], now: datetime) -> bool:
+def prompt_undelivered(queue: dict[str, Any], states: dict[str, tuple[str, bool]], now: datetime) -> bool:
     """The task's queue answer holds a prompt of a session in `TAKING` (`states`, by the row's `session_id`) that the
     hub marks `undelivered` for a reason of `STUCK_REASONS`, or that waits (`waiting`, its device online) for more than
-    `PROMPT_WAIT_SECONDS` without a mark (module docstring); rows that do not have the contract's form are left out."""
+    `PROMPT_WAIT_SECONDS` without a mark while its session does not hold its prompts on purpose (`HOLDING_REASONS`)
+    (module docstring); rows that do not have the contract's form are left out."""
     listed = queue.get("prompts")
     for item in listed if isinstance(listed, list) else []:
-        if not isinstance(item, dict) or states.get(str(item.get("session_id"))) not in TAKING:
+        if not isinstance(item, dict):
+            continue
+        state, holds = states.get(str(item.get("session_id")), ("", False))
+        if state not in TAKING:
             continue  # a follow-up behind a running turn, or a session that starts or ends, waits on purpose
         mark = item.get("undelivered")
         if isinstance(mark, dict):
             if mark.get("reason") in STUCK_REASONS:
                 return True
             continue  # the hub names an ordinary wait (`device_offline`, `session_held`, ...)
+        if holds:
+            continue  # a quota wait or a credit or budget stop holds the prompt on purpose (`session_held` later)
         received = _time(item.get("received_at"))
         waiting = item.get("state") == "waiting" and received is not None
         if waiting and (now - cast(datetime, received)).total_seconds() > PROMPT_WAIT_SECONDS:
