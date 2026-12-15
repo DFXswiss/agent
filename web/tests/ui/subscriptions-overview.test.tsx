@@ -485,6 +485,7 @@ describe('My subscriptions: the landing page', () => {
     t.client.on(SUMMARY, () =>
       unchecked(NOW, variant(NOW, [sub(id(1), { category: 'view' })], { sections: [], preview: preview(NOW) })),
     );
+    await assertServedOrder(t.client);
     mount(t, PAGES, '/subscriptions?list=1');
     await screen.findByTestId('subscriptions.list');
     await opened();
@@ -525,6 +526,7 @@ describe('My subscriptions: the landing page', () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
     t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
+    await assertServedPair(t.client);
     mount(t, PAGES, '/subscriptions');
     expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
     expect(screen.queryByTestId('subscriptions.overview')).toBeNull();

@@ -233,11 +233,19 @@ export const variant = (at: number, subscriptions: readonly Json[], overrides: J
 
 /** An answer as it stands, not checked: only for a stub that deliberately is no answer the hub sends (malformed input
  *  of a parser test, an older hub, robustness, or a world kept as it was), with a comment at the call that says why. */
-export const unchecked = (at: number, general: Json, fable: Json = general): Json => ({ at: iso(at), general, fable });
+export const unchecked = (at: number, general: Json, fable: Json = general): Json =>
+  Object.defineProperty({ at: iso(at), general, fable }, UNCHECKED, { value: true, enumerable: false });
+
+/** The mark of an answer built `unchecked` (not enumerable: the answer's JSON and its comparisons stay as they are). */
+const UNCHECKED = Symbol('unchecked');
+
+/** Whether `found` was built `unchecked`: a stub that says it is no answer the hub sends. */
+export const isUnchecked = (found: unknown): boolean =>
+  typeof found === 'object' && found !== null && (found as Record<symbol, unknown>)[UNCHECKED] === true;
 
 /** The answer: `general`, and `fable` (the same unless given), checked as the hub sends it (`assertHubAnswer`). */
 export const answer = (at: number, general: Json, fable: Json = general): Json => {
-  const found = unchecked(at, general, fable);
+  const found = { at: iso(at), general, fable };
   assertHubAnswer(found);
   return found;
 };
@@ -466,11 +474,31 @@ export function assertRecordOrder(list: Json, found: Json): void {
 }
 
 /**
+ * What the hub's `need_of` allows for the items of a list of `GET /v1/me/subscriptions` on its own (for a test that
+ * serves no summary beside it; `assertListPair` runs it too): a need `provider_refused` is the hub's own and has the
+ * blocker `manual`; a need `unreadable` too, with an unreadable reading and `since` its `fetched_at`; and an item whose
+ * reading is unreadable always has a need - the device's stored one, `provider_refused`, or else `unreadable`.
+ */
+export function assertListItems(list: Json): void {
+  for (const item of list.subscriptions as Json[]) {
+    const need = item.need as Json | null | undefined;
+    const reading = (item.reading as Json | null | undefined) ?? null;
+    if (reading?.unreadable === true)
+      expect(need ?? null, `the need of ${String(item.id)} with an unreadable reading`).not.toBeNull();
+    if (need?.cause === 'unreadable')
+      expect(
+        { blocker: need.blocker, unreadable: reading?.unreadable, since: need.since },
+        `the need of ${String(item.id)} from its unreadable reading`,
+      ).toEqual({ blocker: 'manual', unreadable: true, since: reading?.fetched_at });
+    if (need?.cause === 'provider_refused') expect(need.blocker, `blocker of ${String(item.id)}`).toBe('manual');
+  }
+}
+
+/**
  * What the hub's rules allow for a list of `GET /v1/me/subscriptions` beside the summary `found` (a stub of a test
  * that this cannot pass is no pair the hub sends):
+ * - what the list allows on its own (`assertListItems`);
  * - the order of the own records in both (`assertRecordOrder`);
- * - a need `provider_refused` is the hub's own and has the blocker `manual`, a need `unreadable` too, with an
- *   unreadable reading and `since` its `fetched_at` (`need_of`);
  * - a verified record with a reading and the need `provider_refused` is refused by its provider, so the summary shows
  *   it `exhausted` at 0 % (`usage_of` with the block), its release and the figure's `at` the latest later reset of a
  *   used-up counted window of its listed reading, none without one (`blockedRelease`: `subscription_state` of
@@ -487,6 +515,7 @@ export function assertRecordOrder(list: Json, found: Json): void {
  * its windows against the row's factors, `duplicate` and `owner_id`.
  */
 export function assertListPair(list: Json, found: Json, options: PairOptions = {}): void {
+  assertListItems(list);
   assertRecordOrder(list, found);
   const items = list.subscriptions as Json[];
   const at = Date.parse(String(found.at));
@@ -511,14 +540,7 @@ export function assertListPair(list: Json, found: Json, options: PairOptions = {
           `the state of ${String(item.id)} in the variant ${name}`,
         ).toEqual({ state: state.usable === true ? 'usable' : 'exhausted', release: time(state.release) });
     }
-    if (need?.cause === 'unreadable')
-      expect(
-        { blocker: need.blocker, unreadable: reading?.unreadable, since: need.since },
-        `the need of ${String(item.id)} from its unreadable reading`,
-      ).toEqual({ blocker: 'manual', unreadable: true, since: reading?.fetched_at });
-    if (need?.cause !== 'provider_refused') continue;
-    expect(need.blocker, `blocker of ${String(item.id)}`).toBe('manual');
-    if (reading === null) continue;
+    if (need?.cause !== 'provider_refused' || reading === null) continue;
     for (const { name, variant } of variants) {
       const row = rowOf(variant, item.id);
       if (row === undefined || row.verdict !== 'verified') continue;
@@ -547,6 +569,38 @@ export function assertListPair(list: Json, found: Json, options: PairOptions = {
       }
       expect(named, `${String(row.key)} named exactly when its need names a blocker`).toBe(asks);
     }
+}
+
+/**
+ * The reading of `key` in `GET /v1/me/subscriptions` beside the summary `found` (`listed_reading` of the tool's
+ * stubs): the one reading both variants of its row come from (`rows_for`, `reading_of`). None for a row without a
+ * measurement or with a token file's reading (`by_file`); else `fetched_at` its `measured_at`, `unreadable` its
+ * `unreadable`, and every window either variant names - counted (`factors`) or not (`uncounted`) - as the list names a
+ * window, ordered by name.
+ */
+export function listedReading(found: Json, key: string): Json | null {
+  const rows = [found.general, found.fable].flatMap((variant) =>
+    variant === null || variant === undefined
+      ? []
+      : ((variant as Json).subscriptions as Json[]).filter((row) => row.key === key),
+  );
+  const first = rows[0];
+  if (first === undefined || first.measured_at === null || first.by_file === true) return null;
+  const windows = new Map<string, Json>();
+  for (const row of rows)
+    for (const window of [...((row.factors as Json[]) ?? []), ...((row.uncounted as Json[]) ?? [])])
+      windows.set(String(window.window), {
+        window: window.window,
+        used_percent: window.used_percent,
+        resets_at: window.resets_at,
+        severity: null,
+      });
+  return {
+    fetched_at: first.measured_at,
+    device_id: null,
+    unreadable: first.unreadable,
+    windows: [...windows.keys()].sort().map((name) => windows.get(name)!),
+  };
 }
 
 /** A week per model whose model names Fable (`is_fable` of `agent_hub.models.quotas`: the first family its name

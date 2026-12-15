@@ -51,6 +51,7 @@ import { idOf, T0 } from '../core/log/world';
 import { Secret } from '../../src/core/crypto/secret';
 import {
   asked,
+  assertListItems,
   assertListPair,
   account as hubRow,
   answer as hubAnswer,
@@ -441,21 +442,28 @@ describe('situation view', () => {
     const SUB = '0190f000-0000-7000-8000-0000000006a1';
     const at = '2026-11-21T00:00:00.000Z';
     const need = { cause: 'token_expired', blocker: 'human_check', since: at };
-    const listed = (needs: boolean) => ({
-      subscriptions: [
-        {
-          id: SUB,
-          owner_id: 'x',
-          primary: false,
-          version: 1,
-          epoch: 1,
-          created_at: at,
-          updated_at: at,
-          reading: { fetched_at: at, device_id: null, unreadable: true, windows: [] },
-          need: needs ? need : null,
-        },
-      ],
-    });
+    // a readable reading without windows: with an unreadable one and no stored need the hub would name the need
+    // `unreadable` itself (`need_of`), so the record would ask in both cases
+    const listed = (needs: boolean) => {
+      const list = {
+        subscriptions: [
+          {
+            id: SUB,
+            owner_id: 'x',
+            primary: false,
+            version: 1,
+            epoch: 1,
+            created_at: at,
+            updated_at: at,
+            reading: { fetched_at: at, device_id: null, unreadable: false, windows: [] },
+            need: needs ? need : null,
+          },
+        ],
+      };
+      // this test serves no summary of the subscriptions: what the hub allows of the list alone
+      assertListItems(list);
+      return list;
+    };
     /** The record of the subscription, sealed by the user (it verifies: one that does not is "not verifiable" and asks
      *  nobody, ADR-082 section 9.14). */
     const serveRecord = async (w: TaskWorld) => {

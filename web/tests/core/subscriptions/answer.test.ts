@@ -5,6 +5,7 @@ import {
   account,
   answer,
   assertHubAnswer,
+  assertListItems,
   assertListPair,
   blockedRelease,
   figure,
@@ -133,6 +134,28 @@ describe('assertListPair', () => {
     expect(() => assertListPair(asking, summary([account(ONE)], []))).toThrow(/named exactly when/);
     // one the hub does not verify is never named, whatever its need
     assertListPair(asking, summary([account(ONE, { verdict: 'unverifiable' })], []));
+  });
+
+  it('refuses an unreadable reading without a need: the hub names one itself (`need_of`)', () => {
+    const unreadable = { ...reading, unreadable: true };
+    expect(() => assertListItems({ subscriptions: [listed(ONE, { reading: unreadable })] })).toThrow(
+      /with an unreadable reading/,
+    );
+    expect(() =>
+      assertListPair(
+        { subscriptions: [listed(ONE, { reading: unreadable })] },
+        summary([account(ONE, { measured_at: reading.fetched_at, unreadable: true })], []),
+      ),
+    ).toThrow(/with an unreadable reading/);
+    // its own need, the stored one or the hub's
+    for (const found of [
+      need('token_expired', 'human_check'),
+      need('provider_refused', 'manual'),
+      { cause: 'unreadable', blocker: 'manual', since: unreadable.fetched_at },
+    ])
+      assertListItems({ subscriptions: [listed(ONE, { reading: unreadable, need: found })] });
+    // a readable one without a need asks nobody
+    assertListItems({ subscriptions: [listed(ONE, { reading })] });
   });
 
   it('refuses a need `unreadable` that is not the one of an unreadable reading', () => {

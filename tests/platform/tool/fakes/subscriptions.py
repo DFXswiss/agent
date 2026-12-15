@@ -65,7 +65,10 @@ class Subscriptions:
     needs: dict[str, Json] = field(default_factory=dict)
     """Record ID -> the `need` the list names (SUB-NEED)."""
     summary: Json | None = None
-    """The answer of `GET /v1/me/subscriptions/summary` (SUB-SUMMARY), sent as it is; None answers no subscription."""
+    """The answer of `GET /v1/me/subscriptions/summary` (SUB-SUMMARY), sent as it is; None answers no subscription.
+    That default is no pair the hub sends beside a list with records: a test that lists records without setting it
+    reads no figure of the summary; a test that sets one pairs it with the list (`summary_stubs.beside`,
+    `assert_hub_order`)."""
     summary_queries: list[dict[str, str]] = field(default_factory=list)
     shared: list[Json] | None = None
     """`shared` of `GET /v1/me/subscriptions` (ADR-703), sent as it is; None leaves it out (an older hub)."""

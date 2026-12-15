@@ -328,6 +328,11 @@ def assert_list_pair(answer: Json, hub: HubFake, account: User) -> None:
         for row in sorted(listed, key=lambda row: (parse_time(row["updated_at"]), str(row["id"])), reverse=True)
     ]
     assert [str(row["id"]) for row in listed] == hub_order
+    # `need_of`: an unreadable reading always comes with a need (the device's stored one, `provider_refused`, or else
+    # `unreadable` with the blocker `manual` since the reading)
+    for row in listed:
+        if row["reading"] is not None and row["reading"]["unreadable"]:
+            assert row["need"] is not None, row["id"]
     for name in ("general", "fable"):
         records = [row["key"] for row in answer[name]["subscriptions"] if row["source"] == "record"]
         assert records == [key for key in hub_order if key in records], name
