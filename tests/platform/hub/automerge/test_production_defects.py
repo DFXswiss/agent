@@ -29,6 +29,8 @@ from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.runner.github import test_automerge as device
 
+pytestmark = pytest.mark.usefixtures("hub_keys")  # the hub's own facts with the tests' keys (`support`)
+
 PARSE = a38_review.parse_review_block
 """The guard's own parser of a review block (`device.guard_world` replaces it; these tests put it back)."""
 OPENER = "app-author"

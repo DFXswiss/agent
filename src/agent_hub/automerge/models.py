@@ -93,18 +93,16 @@ class OutcomeModel(BaseModel):
 
 
 class ReportModel(BaseModel):
-    """`auto_merge_report`."""
+    """`auto_merge_report`: the outcome of an attempt. The facts an older runner still sends are taken in their form
+    and ignored (ADR-1316 P5: the hub builds the facts itself, `agent_hub.automerge.hubfacts`)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    facts: FactsModel | None
+    facts: FactsModel | None = None
     attempt: OutcomeModel | None
 
     def report(self) -> Report:
         attempt = self.attempt
-        return Report(
-            facts=None if self.facts is None else self.facts.facts(),
-            attempt=None if attempt is None else Outcome(UUID(attempt.id), attempt.outcome, attempt.code),
-        )
+        return Report(attempt=None if attempt is None else Outcome(UUID(attempt.id), attempt.outcome, attempt.code))
 
 
 class ReleaseRequest(BaseModel):

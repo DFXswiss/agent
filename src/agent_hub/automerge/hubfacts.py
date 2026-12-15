@@ -667,11 +667,16 @@ def facts_of(found: Kept, conditions: Conditions) -> Facts:
         named = checks.named_state(conditions.checks, list(lists.get("runs", [])), list(lists.get("statuses", [])))
     methods_found = facts.pop("merge_methods", None)
     head = head_key(found.repo_id, found.number, found.head_sha)
-    decided = {**facts, "named_checks": named, "criteria": True}
+    # `criteria` is no fact the hub builds: true unless a kept row names it (no build of the hub writes one)
+    decided = {**facts, "named_checks": named, "criteria": facts.get("criteria", True)}
+    # the key covers everything kept, the decision takes the fields of `Facts` (a kept value it does not know changes
+    # the key, never the decision)
+    known = {name for name in Facts.__dataclass_fields__ if name not in ("head_key", "facts_key", "head_sha")}
     return Facts(
         **{
-            **decided,
+            **{name: value for name, value in decided.items() if name in known},
             "head_key": head,
+            "head_sha": found.head_sha,
             "facts_key": facts_key(found.head_sha, {**decided, "merge_methods": methods_found}),
             "head_at": parse_time(str(facts["head_at"])),
             "merge_methods": None if methods_found is None else tuple(methods_found),

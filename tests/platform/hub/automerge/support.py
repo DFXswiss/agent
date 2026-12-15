@@ -1,0 +1,185 @@
+"""The hub's own facts in the decision tests of auto-merge (ADR-1316 P5).
+
+The hub decides on the facts it built itself (`agent_hub.automerge.hubfacts`, kept in `hub.core_pull_facts`), never on
+facts a device reports. The decision tests state the facts of a head in the words of the facts contract, with the
+head's and the facts' keys as they used to come from the device (`HEAD`, `FACTS`, ...); `kept_facts` writes them as
+the hub's build of the link's core pull request (`core` maps the link to it as `contexts.involvement.register` does),
+computes the keys the hub gives them (`hubfacts.facts_of`) and `translate` puts the test's keys in their place in the
+hub's answers (the fixture `hub_keys` starts each test with no translation)."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Iterator
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import pytest
+from psycopg.types.json import Jsonb
+
+from agent_hub.automerge import hubfacts, store
+from agent_hub.crypto.ids import uuid7
+from agent_hub.pulls import store as pulls
+from tests.platform.hub.contexts.support import Checkpoints
+
+SEALED = "A" * 379
+NUMBER = 7
+KEYS: dict[str, str] = {}
+"""The test's head key and facts key of each key the hub computes for the kept facts (`kept_facts`, `translate`)."""
+LINK_ONLY = ("head_key", "facts_key", "named_checks", "criteria")
+"""The facts of the contract the hub's build keeps none of: its keys, a link's named checks and `criteria`, which the
+device's attempt checks under the merge lock (decision A)."""
+NAMED = "e2e"
+"""The named check of the tests' conditions (`{"checks": ["e2e"]}`)."""
+NAMED_RUNS: dict[str, list[dict[str, Any]]] = {
+    "success": [{"name": NAMED, "status": "completed", "conclusion": "success", "suite": None}],
+    "failure": [{"name": NAMED, "status": "completed", "conclusion": "failure", "suite": None}],
+    "pending": [{"name": NAMED, "status": "in_progress", "conclusion": None, "suite": None}],
+}
+
+
+def sha_of(head_key: str) -> str:
+    """The head SHA the tests give a head key."""
+    return hashlib.sha256(head_key.encode()).hexdigest()[:40]
+
+
+@pytest.fixture
+def hub_keys() -> Iterator[None]:
+    """A fresh translation of the hub's keys into the test's keys for each test (`KEYS`)."""
+    KEYS.clear()
+    yield
+    KEYS.clear()
+
+
+def hub_key(test_key: str) -> str:
+    """The key the hub keeps for a test's head or facts key (`KEYS`), for the tests that read the stored state."""
+    return next(found for found, named in KEYS.items() if named == test_key)
+
+
+def translate(found: dict[str, Any]) -> dict[str, Any]:
+    """An order or notice with the test's keys in place of the hub's (`KEYS`); a key the tests never named stays."""
+    return {
+        name: KEYS.get(value, value) if name in ("head_key", "facts_key") and isinstance(value, str) else value
+        for name, value in found.items()
+    }
+
+
+def core(
+    checkpoints: Checkpoints,
+    task: str,
+    session: str,
+    *,
+    tag: str,
+    read: bool = True,
+    reader: tuple[str, int | None, datetime | None] = ("ok", 60, None),
+) -> pulls.Repo:
+    """The link's pull request in a listed core repository: an involvement row of the link with its task link of
+    `hub.core_pull_task` under the same ID (as `contexts.involvement.register` writes them), the repository with the
+    reader's state, and - `read` - the pull request as the reader stored it."""
+    desk = checkpoints.outbox.desk
+    repo = uuid7()
+    desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, reader_reset_at)"
+        " VALUES (%s, %s, 'invented-org/invented-core', now(), %s, %s, %s)",
+        repo,
+        desk.org,
+        *reader,
+    )
+    involvement = uuid7()
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 1, %s, %s, %s, 'pushed', %s, now(), now())",
+        involvement,
+        desk.wg,
+        tag,
+        task,
+        session,
+        SEALED,
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', now())",
+        involvement,
+        desk.org,
+        repo,
+        NUMBER,
+        task,
+        session,
+        involvement,
+    )
+    if read:
+        desk.execute(
+            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+            " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s,"
+            " %s, 'Invented change', 'dev-one', false, 'open', 'develop', 'feature', %s, now(), now(), 'waiting', true,"
+            " false, false, now(), 'reconcile')",
+            uuid7(),
+            desk.org,
+            repo,
+            NUMBER,
+            "a" * 40,
+        )
+    with desk.hub.pool.connection() as connection:
+        [row] = [found for found in pulls.listed(connection) if str(found.id) == repo]
+    return row
+
+
+def _mapped(checkpoints: Checkpoints, tag: str) -> str:
+    """The core repository the link `tag` names, mapped (`core`) on its first use."""
+    desk = checkpoints.outbox.desk
+    rows = desk.rows(
+        "SELECT ct.repo_id::text FROM hub.pr_involvement i JOIN hub.core_pull_task ct ON ct.id = i.id"
+        " WHERE i.wg_id = %s AND i.tag = %s",
+        desk.wg,
+        tag,
+    )
+    if rows:
+        return str(rows[0][0])
+    [(task, session)] = desk.rows(
+        "SELECT task_id::text, COALESCE(session_id::text, '') FROM hub.pr_link WHERE wg_id = %s AND tag = %s",
+        desk.wg,
+        tag,
+    )
+    return str(core(checkpoints, task, session or None, tag=tag).id)  # type: ignore[arg-type]
+
+
+def kept_facts(checkpoints: Checkpoints, tag: str, found: dict[str, Any] | None) -> None:
+    """The hub's build of the link's core pull request (module docstring): with `found`, the facts of its head as the
+    hub keeps them; None, a head the hub has not built facts of yet."""
+    desk = checkpoints.outbox.desk
+    repo = _mapped(checkpoints, tag)
+    if found is None:
+        desk.execute(
+            "UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s AND number = %s", "0" * 40, repo, NUMBER
+        )
+        return
+    head = sha_of(str(found["head_key"]))
+    # the tests' facts key stands for facts that differ: kept with them, it changes the hub's facts key too
+    # (`hubfacts.facts_of` keys everything kept and decides on the fields of `Facts` only)
+    facts = {name: value for name, value in found.items() if name not in LINK_ONLY} | {"probe": found["facts_key"]}
+    if found.get("criteria") is False:
+        facts["criteria"] = False  # a test of the decision's mechanics on a merge criterion (`facts_of`)
+    lists = {"read": True, "runs": NAMED_RUNS.get(str(found.get("named_checks")), []), "statuses": []}
+    # the keys the hub computes for these facts under the link's conditions, as the test's keys (`translate`)
+    stored = desk.rows(
+        "SELECT s.conditions FROM hub.pr_link_auto_merge s WHERE s.wg_id = %s AND s.epoch = 1 AND s.tag = %s",
+        desk.wg,
+        tag,
+    )
+    conditions = store.conditions_of(stored[0][0] if stored else None)
+    decided = hubfacts.facts_of(hubfacts.Kept(UUID(repo), NUMBER, head, facts, lists), conditions)
+    KEYS[decided.head_key] = str(found["head_key"])
+    KEYS[decided.facts_key] = str(found["facts_key"])
+    desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s AND number = %s", head, repo, NUMBER)
+    desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, lists, built_at,"
+        " pull_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, %s, now(), now()) ON CONFLICT (repo_id, number) DO"
+        " UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts, lists = EXCLUDED.lists",
+        repo,
+        NUMBER,
+        desk.org,
+        head,
+        Jsonb(facts),
+        Jsonb(lists),
+    )

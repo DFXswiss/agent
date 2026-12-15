@@ -153,6 +153,9 @@ class Facts:
     red_checks: bool | None = None
     """A check failed other than the verdicts on A38 (the gate's `agent/approval`, the guard's status), which stay red
     while the light checks are missing; None from a device that does not report it, which counts as a red check."""
+    head_sha: str | None = None
+    """The head in the clear, of the hub's own facts of a core repository (ADR-1316 P5, `hubfacts.facts_of`): the
+    orders name it, so the device checks the head without a key of its own."""
 
 
 def method_of(facts: Facts) -> str | None:

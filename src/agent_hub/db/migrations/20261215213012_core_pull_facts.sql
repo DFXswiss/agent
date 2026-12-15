@@ -33,5 +33,11 @@ CREATE INDEX core_pull_facts_built ON hub.core_pull_facts (built_at);
 CREATE TRIGGER core_pull_facts_history AFTER UPDATE OR DELETE ON hub.core_pull_facts
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'repo_id,number', '', '', '', 'built_at,pull_read_at');
 
+-- The hub's decision keeps the head of its facts in the clear beside the head key (`hub.auto_merge_state.head_sha`):
+-- the orders and the notices name it, so the device checks the head under the merge lock and writes it without a
+-- key of its own. Null for a row a previous hub decided on a device's facts. Additive: the previous hub code ignores
+-- the column.
+ALTER TABLE hub.auto_merge_state ADD COLUMN head_sha text CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$');
+
 REVOKE ALL ON hub.core_pull_facts FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.core_pull_facts TO {writer};

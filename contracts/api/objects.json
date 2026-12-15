@@ -7184,8 +7184,7 @@
         "source": {
           "type": "string",
           "enum": [
-            "hub",
-            "device"
+            "hub"
           ]
         },
         "code": {
@@ -7410,7 +7409,7 @@
     },
     "auto_merge_order": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: a merge the hub ordered: the attempt's ID and the opaque keys of the head and of the facts it decided on; the device merges only when it reads the same head and facts right before the merge call",
+      "description": "contracts/changes/ADR-695.md: a merge the hub ordered: the attempt's ID, the opaque keys of the head and of the facts it decided on and, since ADR-1316 P5, the head in the clear; the device merges only when it reads exactly that head on the same base with GitHub's mergeable state right before the merge call, under the merge lock",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -7428,13 +7427,26 @@
             "merge",
             "squash"
           ]
+        },
+        "head_sha": {
+          "description": "ADR-1316 P5: the head in the clear (the hub's own facts of a core repository); null for an order a hub decided on a device's facts before",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "id",
         "head_key",
         "facts_key",
-        "merge_method"
+        "merge_method",
+        "head_sha"
       ],
       "additionalProperties": false
     },
@@ -7759,7 +7771,7 @@
     },
     "auto_merge_report": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an item of POST /v1/device/pr-watch, only for an item whose assignment carried one: the facts of the head (null when they could not be read) and the outcome of an attempt (null when none is reported)",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an item of POST /v1/device/pr-watch, only for an item whose assignment carried one: the outcome of an attempt (null when none is reported). Since ADR-1316 P5 the hub builds the facts itself: a device sends none; the facts an older runner still sends are taken in their form and ignored",
       "properties": {
         "facts": {
           "anyOf": [
@@ -7783,7 +7795,6 @@
         }
       },
       "required": [
-        "facts",
         "attempt"
       ],
       "additionalProperties": false
@@ -7833,11 +7844,24 @@
                 "workflow": {
                   "type": "string",
                   "pattern": "^[A-Za-z0-9._-]{1,100}\\.ya?ml$"
+                },
+                "head_sha": {
+                  "description": "ADR-1316 P5: the head in the clear (the hub's own facts of a core repository); null for an order a hub decided on a device's facts before",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "head_key",
-                "workflow"
+                "workflow",
+                "head_sha"
               ],
               "additionalProperties": false
             },
@@ -7854,10 +7878,23 @@
               "properties": {
                 "head_key": {
                   "$ref": "../common.json#/$defs/b64u_32"
+                },
+                "head_sha": {
+                  "description": "ADR-1316 P5: the head in the clear (the hub's own facts of a core repository); null for an order a hub decided on a device's facts before",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
-                "head_key"
+                "head_key",
+                "head_sha"
               ],
               "additionalProperties": false
             },
@@ -7923,13 +7960,26 @@
                 "detail": {
                   "description": "ADR-1316 P5: only with waiting and a reason without facts, told once per new reason: what the hub knows about it (auto_merge_read_detail)",
                   "$ref": "#/$defs/auto_merge_read_detail"
+                },
+                "head_sha": {
+                  "description": "ADR-1316 P5: the head in the clear (the hub's own facts of a core repository); null for an order a hub decided on a device's facts before",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "event",
                 "reason",
                 "code",
-                "head_key"
+                "head_key",
+                "head_sha"
               ],
               "additionalProperties": false
             },

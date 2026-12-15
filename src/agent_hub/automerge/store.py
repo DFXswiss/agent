@@ -131,7 +131,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import reads
+from agent_hub.automerge import hubfacts, reads
 from agent_hub.automerge.conditions import (
     Conditions,
     Facts,
@@ -287,6 +287,9 @@ class State:
     detail: dict[str, Any] | None = None
     """What the hub knows about a reason of `reads.READ_REASONS` (module docstring, "Without facts"); None with every
     other reason."""
+    head_sha: str | None = None
+    """The head of `head_key` in the clear (ADR-1316 P5: the hub's own facts of a core repository); the orders and the
+    notices name it, so the device checks the head and writes it without a key of its own."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -303,6 +306,7 @@ class State:
             self.readied,
             self.told_key,
             self.ordered,
+            self.head_sha,
             self.detail,
         )
 
@@ -384,7 +388,7 @@ _LINKS = (
     " EXISTS (SELECT 1 FROM hub.credential c JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = l.wg_id"
     " WHERE c.id = r.identity_id AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = t.org_id),"
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
-    " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.reason_detail"
+    " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail"
     " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
@@ -421,7 +425,7 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method, readied, told_key, ordered, detail) = row  # fmt: skip
+     method, readied, told_key, ordered, head_sha, detail) = row  # fmt: skip
     return Link(
         wg_id=cast(UUID, wg_id),
         epoch=cast(int, epoch),
@@ -454,6 +458,7 @@ def _link(row: tuple[Any, ...]) -> Link:
             told_key,
             ordered,
             detail,
+            head_sha,
         ),
     )
 
@@ -484,6 +489,7 @@ def _order(state: State) -> dict[str, Any]:
         "head_key": state.head_key,
         "facts_key": state.facts_key,
         "merge_method": state.method or "merge",
+        "head_sha": state.head_sha,
     }
 
 
@@ -597,9 +603,8 @@ class Outcome:
 
 @dataclass(frozen=True)
 class Report:
-    """The `auto_merge` of a report item."""
+    """The `auto_merge` of a report item: the outcome of an attempt (the facts are the hub's own, `hubfacts`)."""
 
-    facts: Facts | None
     attempt: Outcome | None
 
 
@@ -631,7 +636,7 @@ class Decision:
 def _locked(connection: Connection, key: Key) -> State | None:
     row = connection.execute(
         "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,"
-        " method, readied, told_key, ordered, reason_detail FROM hub.auto_merge_state"
+        " method, readied, told_key, ordered, reason_detail, head_sha FROM hub.auto_merge_state"
         " WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
         key,
     ).fetchone()
@@ -738,6 +743,7 @@ def _facts(
     waited = (state.head_key, state.reason)
     if facts.head_key != state.head_key:
         state = replace(state, head_key=facts.head_key, refusals=0)
+    state = replace(state, head_sha=facts.head_sha)  # the head in the clear for the orders and notices
     missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
     if missing is not None:
         if dispatch_wanted(facts, missing) and state.dispatched != facts.head_key:
@@ -799,7 +805,7 @@ def _told(reason: str | None, facts: Facts | None) -> bool:
     return reason not in states or states[reason] == "failure"
 
 
-def _tell(decision: Decision, attempted: str | None) -> dict[str, Any] | None:
+def _tell(decision: Decision, attempted: tuple[str | None, str | None]) -> dict[str, Any] | None:
     """What the device tells the task after this decision (module docstring, "Told"): the first event of `TELL_ORDER`
     the decision has - a waiting event only for the reason `_facts` found to tell (`Decision.waiting`), not for every
     audited one -, with the head key it concerns: an outcome (`merged`, `refused`, `stopped`) the head of its attempt
@@ -819,8 +825,9 @@ def _tell(decision: Decision, attempted: str | None) -> dict[str, Any] | None:
     # an outcome is taken only from a state row that holds or ordered its attempt, and the schema keeps both keys with
     # every attempt (`auto_merge_state_attempt`), so the head of an outcome is always known (`_merged`)
     state = cast(State, decision.state)
-    head = state.head_key if name in (WAITING_EVENT, READIED) else attempted
-    told: dict[str, Any] = {"event": name, "reason": reason, "code": code, "head_key": head}
+    head, sha = (state.head_key, state.head_sha) if name in (WAITING_EVENT, READIED) else attempted
+    # the head in the clear, which the device writes into the notice (ADR-1316 P5: it reads no head of its own)
+    told: dict[str, Any] = {"event": name, "reason": reason, "code": code, "head_key": head, "head_sha": sha}
     if name == WAITING_EVENT and reason in READ_REASONS:
         told["detail"] = state.detail  # why the hub has no facts (module docstring, "Without facts")
     return told
@@ -832,13 +839,14 @@ def _write(connection: Connection, key: Key, before: State | None, after: State 
     *values, detail = after.values()
     connection.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
-        " restarted, classed, dispatched, method, readied, told_key, ordered, reason_detail, updated_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " restarted, classed, dispatched, method, readied, told_key, ordered, head_sha, reason_detail, updated_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason,"
         " head_key = EXCLUDED.head_key, facts_key = EXCLUDED.facts_key, attempt = EXCLUDED.attempt,"
         " refusals = EXCLUDED.refusals, restarted = EXCLUDED.restarted, classed = EXCLUDED.classed,"
         " dispatched = EXCLUDED.dispatched, method = EXCLUDED.method, readied = EXCLUDED.readied,"
-        " told_key = EXCLUDED.told_key, ordered = EXCLUDED.ordered, reason_detail = EXCLUDED.reason_detail,"
+        " told_key = EXCLUDED.told_key, ordered = EXCLUDED.ordered, head_sha = EXCLUDED.head_sha,"
+        " reason_detail = EXCLUDED.reason_detail,"
         " updated_at = EXCLUDED.updated_at",
         (*key, *values, None if detail is None else Jsonb(detail), now),
     )
@@ -907,13 +915,21 @@ def decide(
     reported = report.attempt
     known = reported is not None and reported.outcome == MERGED and ordered_here(before, reported.id)
     ended = reported is not None and _outcome(decision, reported, ordered=known)
-    attempted = None if decision.state is None else decision.state.head_key  # the head of a reported outcome
+    # the head of a reported outcome, by its key and in the clear
+    attempted = (None, None) if decision.state is None else (decision.state.head_key, decision.state.head_sha)
     link = replace(link, state=decision.state)
+    facts: Facts | None = None
     if not ended and link.candidate:
         current = decision.state
         if current is None or current.state != MERGING:
-            unread = reads.why(connection, key) if report.facts is None else None
-            _facts(decision, link, report.facts, now, unread)
+            # the hub's own facts of the link's core pull request (ADR-1316 P5, `hubfacts`); a device's facts are
+            # never taken any more, whatever an older runner reports
+            found = hubfacts.kept(connection, key)
+            facts = None if found is None else hubfacts.facts_of(found, link.conditions)
+            if facts is not None and not link.by_class:
+                facts = replace(facts, change_class=None)  # the class goes into the audit of a classed link only
+            unread = reads.why(connection, key) if facts is None else None
+            _facts(decision, link, facts, now, unread)
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:
         # a detail goes only with a reason without facts (module docstring, "Without facts")
@@ -928,16 +944,17 @@ def decide(
     _write(connection, key, before, decision.state, now)
     detail = None if decision.state is None else decision.state.detail
     for event in decision.events:
-        _audit(connection, link, scope, event, facts=report.facts, now=now, read=detail)
+        _audit(connection, link, scope, event, facts=facts, now=now, read=detail)
     shown = view(link)
+    head_sha = None if decision.state is None else decision.state.head_sha
     answer = {
         "state": shown["state"] or WAITING,
         "reason": shown["reason"] if link.wanted or link.by_class else None,
         "attempt": None if decision.ordered is None else _order(decision.ordered),
         "dispatch": None
         if decision.dispatch is None
-        else {"head_key": decision.dispatch, "workflow": DISPATCH_WORKFLOW},
-        "ready": None if decision.ready is None else {"head_key": decision.ready},
+        else {"head_key": decision.dispatch, "head_sha": head_sha, "workflow": DISPATCH_WORKFLOW},
+        "ready": None if decision.ready is None else {"head_key": decision.ready, "head_sha": head_sha},
         "tell": tell,
     }
     return answer, [event[0] for event in decision.events]

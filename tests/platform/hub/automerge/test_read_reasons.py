@@ -34,6 +34,8 @@ from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.tasks.support import audit_rows
 
+pytestmark = pytest.mark.usefixtures("hub_keys")  # the hub's own facts with the tests' keys (`support`)
+
 RESET = datetime(2026, 12, 15, 19, 13, 1, tzinfo=UTC)
 FAILED_AT = datetime(2026, 12, 15, 18, 30, 30, tzinfo=UTC)
 MESSAGE = "API rate limit exceeded for installation ID 1."
