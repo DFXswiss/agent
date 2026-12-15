@@ -745,7 +745,7 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `dedupe_slot`
   - Columns: (`wg_id`,`epoch`,`tag`) PK, `operation_id`, `expires_at`
   - Notes: slot taken on `accepted`, released on `failed`/`rejected`/`expired` of that operation
-- Table: `review_claim` (migration `20261214235130_review_claims`, [ADR-1145](../adr/1145-one-review-comment-per-head.md))
+- Table: `review_claim` (migration `20261214181503_review_claims`, [ADR-1145](../adr/1145-one-review-comment-per-head.md))
   - Columns: `operation_id` uuid PK, `wg_id` uuid, `epoch` integer, `tag` text, `head` text (a commit ID of 40 or 64 hex characters), `run` text CHECK in (`first`,`second`), `defects` integer, `created_at` timestamptz, `released_at` timestamptz NULL
   - Notes: the review comment an operation the hub accepted is to post (`agent_hub.operations.reviews.claim`, check H3b of the registration); `epoch` and `tag` name the pull request as an opaque tag, as `dedupe_slot` and `milestone_pr` do (`crypto.pr_link_tag` of repository and number under the workgroup key of that epoch; the hub reads neither).
     The unique index `review_claim_live` (`wg_id`,`tag`,`head`,`run`,`defects`) WHERE `released_at` IS NULL holds at most one live row, so of two registrations close together the second is refused (`review_duplicate`).

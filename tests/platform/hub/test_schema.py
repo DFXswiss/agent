@@ -890,7 +890,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("by_id", U),
     ],
     "dedupe_slot": [("wg_id", U), ("epoch", INT), ("tag", T), ("operation_id", U), ("expires_at", TS)],
-    # ADR-1145, migration 20261214235130_review_claims: one live review comment of a kind per pull request and head
+    # ADR-1145, migration 20261214181503_review_claims: one live review comment of a kind per pull request and head
     "review_claim": [
         ("operation_id", U),
         ("wg_id", U),
@@ -2660,7 +2660,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         # one open hit per digest of a monitor (ADR-940, migration 20261211141501_monitor)
         ("monitor_hit", "task_id, digest) WHERE (state = 'open'::text"),
         # one live review comment of a kind per pull request, head and number of defects (ADR-1145, migration
-        # 20261214235130_review_claims)
+        # 20261214181503_review_claims)
         ("review_claim", "wg_id, tag, head, run, defects) WHERE (released_at IS NULL"),
     ],
 )
