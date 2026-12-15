@@ -182,13 +182,21 @@ describe('rows and pages', () => {
 
   it("takes the hub's state as it comes", () => {
     const head = { seq: 9, hash: 'a'.repeat(64) };
-    for (const state of ['intact', 'pending', 'broken', 'broken_row']) {
+    for (const state of ['intact', 'pending', 'broken']) {
       expect(parseVerify({ ok: true, state, head, checkpoint: null }).state).toBe(state);
     }
+    const stored = { verified: { seq: 3, hash: 'c'.repeat(64), at: iso(T0) }, unverified: 6, swept: null };
+    const row = parseVerify({ ok: false, state: 'broken_row', head, checkpoint: null, ...stored, broken_seq: 4 });
+    expect([row.state, row.stored?.brokenSeq]).toEqual(['broken_row', 4]);
     expect(parseVerify({ ok: true, head, checkpoint: null }).state).toBeNull(); // a hub before ADR-1191
     for (const state of ['ok', 'broken-row', null, 1]) {
       expect(() => parseVerify({ ok: true, state, head, checkpoint: null })).toThrow(HubError);
     }
+    // a broken row without its row is refused: without the stored fields, and with broken_seq null
+    expect(() => parseVerify({ ok: false, state: 'broken_row', head, checkpoint: null })).toThrow(HubError);
+    expect(() =>
+      parseVerify({ ok: false, state: 'broken_row', head, checkpoint: null, ...stored, broken_seq: null }),
+    ).toThrow(HubError);
   });
 
   it('links the referenced event to its session or task', () => {

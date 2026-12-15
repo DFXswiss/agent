@@ -740,7 +740,10 @@ function parseStored(body: Record<string, unknown>): StoredVerification | null {
   };
 }
 
-/** The body of `GET /v1/orgs/{org}/audit/verify`; a malformed one is `unavailable`. */
+/**
+ * The body of `GET /v1/orgs/{org}/audit/verify`; a malformed one is `unavailable`, and so is a `broken_row` without
+ * the row (`broken_seq`), so a page never shows a broken row without its number.
+ */
 export function parseVerify(body: unknown): VerifyResult {
   if (!isRecord(body) || typeof body.ok !== 'boolean' || !isPosition(body.head)) {
     throw new HubError('unavailable', 200);
@@ -753,15 +756,16 @@ export function parseVerify(body: unknown): VerifyResult {
       : { hub_key_id: point.hub_key_id, seq: point.seq, hash: point.hash, published_at: point.published_at };
   const state = body.state;
   if (state !== undefined && !VERIFY_STATES.includes(state as VerifyState)) throw new HubError('unavailable', 200);
+  const stored = parseStored(body);
+  if (state === 'broken_row' && (stored === null || stored.brokenSeq === null)) throw new HubError('unavailable', 200);
   return {
     ok: body.ok,
     state: state === undefined ? null : (state as VerifyState),
     head: { seq: body.head.seq, hash: body.head.hash },
     checkpoint,
-    stored: parseStored(body),
+    stored,
   };
 }
-
 
 /** Where the referenced event of a row is shown: the session detail, else the task page; null without one. */
 export function eventLink(org: string, row: AuditRow): string | null {

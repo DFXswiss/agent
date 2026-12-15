@@ -281,12 +281,8 @@ const shownState = (result: VerifyResult): VerifyState => result.state ?? (resul
 
 function Verify({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const verify = useStore((state) => verifyState(state.audit, org), app.store);
-  const result = verify.result;
-  const number = (value: number) => formatNumber(value, locale);
-  const time = (text: string) =>
-    formatEventTime(Date.parse(text), { locale, timeZone: localTimeZone(), now: verify.at! });
   return (
     <div className="flex flex-col gap-2 rounded border border-gray-200 p-3" data-testid="audit.verify">
       <div className="flex flex-wrap items-center gap-2">
@@ -299,70 +295,75 @@ function Verify({ org }: { readonly org: string }) {
         >
           {t(verify.status === 'loading' ? 'audit.verify.running' : 'audit.verify.run')}
         </button>
-        {verify.status === 'error' && (
+        {verify.status === 'error' && verify.code !== null && (
           <span className="text-sm text-red-800" role="alert" data-testid="audit.verify.error">
-            {t('audit.verify.failed', { code: verify.code! })}
+            {t('audit.verify.failed', { code: verify.code })}
           </span>
         )}
       </div>
-      {result !== null && (
-        <div
-          role="status"
-          className="flex flex-col gap-1 text-sm"
-          data-testid="audit.verify.result"
-          data-ok={String(result.ok)}
-          data-state={shownState(result)}
-        >
-          <span className={STATE_CLASS[shownState(result)]} data-testid="audit.verify.verdict">
-            {shownState(result) === 'broken_row'
-              ? t(STATE_KEY.broken_row, { seq: number(result.stored!.brokenSeq!) })
-              : t(STATE_KEY[shownState(result)])}
-          </span>
-          {result.stored !== null && (
-            <>
-              <span data-testid="audit.verify.verified">
-                {result.stored.verified.at === null
-                  ? t('audit.verify.verified.none')
-                  : t('audit.verify.verified', {
-                      seq: number(result.stored.verified.seq),
-                      time: time(result.stored.verified.at),
-                    })}
-              </span>
-              <span data-testid="audit.verify.unverified">
-                {result.stored.unverified === 0
-                  ? t('audit.verify.unverified.none')
-                  : result.stored.unverified === 1
-                    ? t('audit.verify.unverified.one')
-                    : t('audit.verify.unverified', { count: number(result.stored.unverified) })}
-              </span>
-              <span data-testid="audit.verify.swept">
-                {result.stored.swept === null
-                  ? t('audit.verify.swept.none')
-                  : t('audit.verify.swept', {
-                      seq: number(result.stored.swept.seq),
-                      time: time(result.stored.swept.startedAt),
-                    })}
-              </span>
-            </>
-          )}
-          <span data-testid="audit.verify.head">
-            {t('audit.verify.head', { seq: result.head.seq, hash: result.head.hash.slice(0, 16) })}
-          </span>
-          <span data-testid="audit.verify.checkpoint">
-            {result.checkpoint === null
-              ? t('audit.verify.no-checkpoint')
-              : t('audit.verify.checkpoint', {
-                  seq: result.checkpoint.seq,
-                  time: formatEventTime(Date.parse(result.checkpoint.published_at), {
-                    locale,
-                    timeZone: localTimeZone(),
-                    now: verify.at!,
-                  }),
-                  key: result.checkpoint.hub_key_id,
+      {verify.result !== null && verify.at !== null && <VerifyAnswer result={verify.result} at={verify.at} />}
+    </div>
+  );
+}
+
+/** The hub's answer as it came, `at` the time it arrived (client clock, for the relative times). */
+function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly at: number }) {
+  const { t, locale } = useI18n();
+  const number = (value: number) => formatNumber(value, locale);
+  const time = (text: string) => formatEventTime(Date.parse(text), { locale, timeZone: localTimeZone(), now: at });
+  const state = shownState(result);
+  // `parseVerify` refuses a `broken_row` without `broken_seq`, so the row is there whenever the state names one
+  const row = result.stored === null ? null : result.stored.brokenSeq;
+  return (
+    <div
+      role="status"
+      className="flex flex-col gap-1 text-sm"
+      data-testid="audit.verify.result"
+      data-ok={String(result.ok)}
+      data-state={state}
+    >
+      <span className={STATE_CLASS[state]} data-testid="audit.verify.verdict">
+        {state === 'broken_row' && row !== null ? t(STATE_KEY.broken_row, { seq: number(row) }) : t(STATE_KEY[state])}
+      </span>
+      {result.stored !== null && (
+        <>
+          <span data-testid="audit.verify.verified">
+            {result.stored.verified.at === null
+              ? t('audit.verify.verified.none')
+              : t('audit.verify.verified', {
+                  seq: number(result.stored.verified.seq),
+                  time: time(result.stored.verified.at),
                 })}
           </span>
-        </div>
+          <span data-testid="audit.verify.unverified">
+            {result.stored.unverified === 0
+              ? t('audit.verify.unverified.none')
+              : result.stored.unverified === 1
+                ? t('audit.verify.unverified.one')
+                : t('audit.verify.unverified', { count: number(result.stored.unverified) })}
+          </span>
+          <span data-testid="audit.verify.swept">
+            {result.stored.swept === null
+              ? t('audit.verify.swept.none')
+              : t('audit.verify.swept', {
+                  seq: number(result.stored.swept.seq),
+                  time: time(result.stored.swept.startedAt),
+                })}
+          </span>
+        </>
       )}
+      <span data-testid="audit.verify.head">
+        {t('audit.verify.head', { seq: result.head.seq, hash: result.head.hash.slice(0, 16) })}
+      </span>
+      <span data-testid="audit.verify.checkpoint">
+        {result.checkpoint === null
+          ? t('audit.verify.no-checkpoint')
+          : t('audit.verify.checkpoint', {
+              seq: result.checkpoint.seq,
+              time: time(result.checkpoint.published_at),
+              key: result.checkpoint.hub_key_id,
+            })}
+      </span>
     </div>
   );
 }

@@ -373,7 +373,14 @@ describe('audit view', () => {
     w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: [], next_before: null }));
     const head = { seq: 12, hash: 'ab'.repeat(32) };
     const none = { verified: { seq: 0, hash: '0'.repeat(64), at: null }, broken_seq: null, swept: null };
-    let answer: () => unknown = () => ({ ok: true, state: 'pending', head, checkpoint: null, ...none, unverified: 1200 });
+    let answer: () => unknown = () => ({
+      ok: true,
+      state: 'pending',
+      head,
+      checkpoint: null,
+      ...none,
+      unverified: 1200,
+    });
     w.client.on(`GET /v1/orgs/${w.org}/audit/verify`, () => answer());
     mountScreen(w);
     const run = async (state: string) => {
@@ -432,6 +439,21 @@ describe('audit view', () => {
     answer = () => ({ ok: true, state: 'pending', head, checkpoint: null, ...none, verified, unverified: 0, swept });
     await run('pending');
     expect(screen.getByTestId('audit.verify.verdict')).toHaveClass('text-gray-800');
+    // a broken row without its row: the answer is unavailable, never an empty row number
+    answer = () => ({
+      ok: false,
+      state: 'broken_row',
+      head,
+      checkpoint: null,
+      ...none,
+      verified,
+      unverified: 0,
+      swept,
+    });
+    act(() => w.store.update('audit', (s) => ({ ...s, verify: {} })));
+    fireEvent.click(screen.getByTestId('audit.verify.run'));
+    expect(await screen.findByTestId('audit.verify.error')).toHaveTextContent('(unavailable)');
+    expect(screen.queryByTestId('audit.verify.result')).toBeNull();
   });
 
   it('shows no verification to members and works before the log is verified', async () => {
