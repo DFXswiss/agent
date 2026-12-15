@@ -212,9 +212,9 @@ and to such devices (`agent_hub.capacity.room.for_moves`); a device without it k
 children stay with it and no ADR-631 move asks it to release a session. The queue moves of ADR-953 after 600 s are
 unchanged (`queue_move`, which such a runner answers)."""
 MAX_FEATURES = 48
-"""Room for every token a runner announces (at most 42 since `review.once`, ADR-1145, `capacity.move`, ADR-1284,
+"""Room for every token a runner announces (at most 41 since `review.once`, ADR-1145, `capacity.move`, ADR-1284,
 `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106, `profile.tools`, ADR-1012, `agent.codex-app-server` and
-`agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 and P3: the 31 of `agent_runner.sync.ws.FEATURES` with
+`agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 and P3: the 30 of `agent_runner.sync.ws.FEATURES` with
 `telegram`, ADR-706, `orchestrator.lookups`, ADR-912, `profile.tools`, `mac.booking`, `vm.cpus`, `capacity.move` and
 `review.once`, the three GitHub ways and `ci.checks` after a CI area, ADR-631, the two
 `agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings, the two
