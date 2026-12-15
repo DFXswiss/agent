@@ -144,7 +144,7 @@ from agent_runner.github import dispatch_facts, identity, label_ci, ops, quota, 
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import orders, policy
-from agent_runner.operations import checks, contentfree, drain, records, register, results, rules
+from agent_runner.operations import checks, contentfree, drain, failures, records, register, results, rules
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
     NEEDS_PRECHECK,
@@ -373,7 +373,7 @@ def clean_error(error: Mapping[str, Any]) -> dict[str, Any]:
     if message is not None:
         out["message"] = message
     if isinstance(pointers, list) and pointers and all(isinstance(p, str) for p in pointers):
-        out["pointers"] = pointers[:32]
+        out.update(failures.contract_pointers(pointers))
     if isinstance(retryable, bool):
         out["retryable"] = retryable
     return out
@@ -1168,7 +1168,8 @@ class Pipeline:
         if decision.state == "duplicate":
             return await self._final(op, "rejected", answer, error_code=error["code"], retryable=None)
         transition = {"operation_id": op.id, "state": "failed", "error_code": error["code"], "retryable": False}
-        failed = {"code": error["code"], "retryable": False}
+        # the result event keeps the refusal's message and pointers: `task operations` shows the reason from it
+        failed = {**error, "retryable": False}
         result = {**answer, "status": "failed", "error": failed}
         op = await self._final(op, "failed", result, error_code=error["code"], retryable=False, transition=transition)
         key = await records.task_key(op.task_id)
