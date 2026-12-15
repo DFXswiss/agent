@@ -730,8 +730,9 @@ async def room_mib(db: Any, config: Any, device_admission: admission.Admission, 
     beyond its base need, less the VMs of every kind still booting (`Admission.settling_mib`) and the pool entries that
     boot (`records.settling_mib`; `vm.capacity.compute`, ADR-364 addendum of 2026-12-15; without a measurement the
     bounded promise of the VMs of every kind counts), less a workgroup VM admitted and in flight
-    (`Deps.free_memory_mib`). `settled`: without the VMs still booting - the figure of the pressure pass (`Deps.real_free_memory_mib`,
-    `WorkVms.pressure_pass`), which stops idle VMs only while the memory really free is under the reserve."""
+    (`Deps.free_memory_mib`). `settled`: without the VMs still booting - the figure of the pressure pass
+    (`Deps.real_free_memory_mib`, `WorkVms.pressure_pass`), which stops idle VMs only while the memory really free is
+    under the reserve."""
     live = await records.live(db, *records.MEMORY_STATES)
     pooled = await records.pool(db)
     settling = 0
