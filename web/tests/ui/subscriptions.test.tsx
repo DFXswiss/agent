@@ -2014,7 +2014,9 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     const found = screen.getAllByTestId('attention.subscription');
     // the longest waiting first; the platform at work asks nobody
     expect(found.map((entry_) => entry_.dataset.key)).toEqual([id(3), 'operator:night-file', id(1), id(2)]);
-    expect(found[2]).toHaveTextContent('Subscription “Night”Check needed – pass the check now · for 13 h');
+    expect(found[2]).toHaveTextContent(
+      'Subscription “Night (claude@example.com)”Check needed – pass the check now · for 13 h',
+    );
     cleanup();
     render(<SubscriptionRequests rows={null} asking={null} now={NOW} />);
     expect(screen.queryByTestId('attention.subscriptions')).toBeNull();
