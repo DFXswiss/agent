@@ -510,23 +510,35 @@ _COUNTED_EVER = (
 )
 """The subscriptions of `ids` the organization counts in some span (ADR-1164 section 4): released for it now by the
 one rule (`released`, `_released`) or having served one of its sessions."""
+_NEWEST_PRICES = (
+    "SELECT t.tier, n.monthly_price_micro_usd, n.valid_from, n.set_by FROM unnest(%(tiers)s::text[]) AS t(tier)"
+    " JOIN LATERAL (SELECT p.monthly_price_micro_usd, p.valid_from, p.set_by FROM hub.subscription_tier_price p"
+    " WHERE p.org_id = %(org)s AND p.tier = t.tier ORDER BY p.valid_from DESC LIMIT 1) n ON true"
+)
+"""The newest price row of every tier that has one: one probe of the primary key per tier, whatever the history."""
+_NEWEST_ASSIGNMENTS = (
+    "WITH RECURSIVE sub(id) AS ("
+    "(SELECT a.credential_id FROM hub.subscription_tier_assignment a WHERE a.org_id = %(org)s"
+    " ORDER BY a.credential_id LIMIT 1)"
+    " UNION ALL SELECT (SELECT a.credential_id FROM hub.subscription_tier_assignment a"
+    " WHERE a.org_id = %(org)s AND a.credential_id > sub.id ORDER BY a.credential_id LIMIT 1)"
+    " FROM sub WHERE sub.id IS NOT NULL)"
+    f" SELECT sub.id, n.tier, n.set_at, n.set_by, {_SHOWN_OWNER} FROM sub"
+    " JOIN LATERAL (SELECT a.tier, a.set_at, a.set_by FROM hub.subscription_tier_assignment a"
+    " WHERE a.org_id = %(org)s AND a.credential_id = sub.id ORDER BY a.set_at DESC LIMIT 1) n ON true"
+    " LEFT JOIN hub.credential c ON c.id = sub.id WHERE sub.id IS NOT NULL ORDER BY sub.id"
+)
+"""The newest assignment row of every subscription that has one, in the order of the IDs: the subscriptions are
+found by skipping from one ID to the next on the primary key and each newest row by one probe of it, so the time
+grows with the number of subscriptions, not with the history of their rows."""
 
 
 def settings(connection: Connection, org: UUID) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The newest price of every tier with one and the newest tier of every subscription with an assignment, each
     subscription with its owner as `subscriptions` of the overview names it (`_SHOWN_OWNER`; null also for a record
     that no longer exists)."""
-    prices = connection.execute(
-        "SELECT DISTINCT ON (tier) tier, monthly_price_micro_usd, valid_from, set_by FROM hub.subscription_tier_price"
-        " WHERE org_id = %(org)s ORDER BY tier, valid_from DESC",
-        {"org": org},
-    ).fetchall()
-    assignments = connection.execute(
-        f"SELECT DISTINCT ON (a.credential_id) a.credential_id, a.tier, a.set_at, a.set_by, {_SHOWN_OWNER}"
-        " FROM hub.subscription_tier_assignment a LEFT JOIN hub.credential c ON c.id = a.credential_id"
-        " WHERE a.org_id = %(org)s ORDER BY a.credential_id, a.set_at DESC",
-        {"org": org, "org_text": str(org)},
-    ).fetchall()
+    prices = connection.execute(_NEWEST_PRICES, {"org": org, "tiers": list(TIERS)}).fetchall()
+    assignments = connection.execute(_NEWEST_ASSIGNMENTS, {"org": org, "org_text": str(org)}).fetchall()
     return (
         sorted(
             (
