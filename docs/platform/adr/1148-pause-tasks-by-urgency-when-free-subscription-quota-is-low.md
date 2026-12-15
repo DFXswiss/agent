@@ -154,7 +154,8 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 ### 8. Audit, log and monitoring
 
 1. Audit (actor `hub`, with the task, the session as its target): `session.urgency_held` `{urgency, threshold, variant, free_percent}` and `session.urgency_released` `{cause, free_percent, held_seconds}`, the way the hub audits a move with `session.model_switched` (ADR-818 §6).
-   The audit chain holds no fractions, so `threshold` is an integer and `free_percent` is text with two decimals, cut off (`"5.99"` for 5.999), so a figure below its threshold never reads as the threshold; `free_percent` of a release is null where the hub read no figure.
+   The audit chain holds no fractions, so `threshold` is an integer and `free_percent` is text with two decimals, cut off (`"5.99"` for 5.999), so a figure below its threshold never reads as the threshold.
+   `free_percent` of a release is null where the hub read no figure: the causes `no_figure`, `switch_off`, `access`, `quota_wait` and `ended`, and `urgency` for a task that is `urgent` now (a raise to `low`, `normal` or `high` carries the figure, as `figure` does).
    The continued turn keeps the audit `session.continued` of the runner (cause `model`, HOT-28).
 2. Log lines `urgency.held`, `urgency.released` and `urgency.sweep` (logger `agent_hub.scheduler`, beside `access.chosen`).
 3. The hub's textfile (08-monitoring.md section 3): `agent_hub_urgency_holds{urgency}` (gauge, the open holds of live sessions) and `agent_hub_urgency_holds_total{urgency}` (counter, every hold so far), each with a line for `low`, `normal` and `high`, written only while the switch is on.

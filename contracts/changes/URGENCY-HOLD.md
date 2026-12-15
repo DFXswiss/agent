@@ -32,6 +32,7 @@ Producer: the hub; consumers: the web client and the agent tool.
 ## Audit
 
 - `session.urgency_held` `{urgency, threshold, variant, free_percent}` and `session.urgency_released` `{cause, free_percent, held_seconds}` (ADR-1148 section 8), with their contracts under `audit/` and in `enums/audit-actions.json`.
+  `free_percent` of a release is null for the causes `no_figure`, `switch_off`, `access`, `quota_wait` and `ended`, and for `urgency` of a task that is `urgent` now (a raise to `low`, `normal` or `high` carries the figure, as `figure` does).
   The `cause` `urgency` is a raise whose threshold the figure reaches, in the decision made for that change, or a task that is `urgent`; a figure that reaches the threshold at any later look ends the hold after the minimum hold with `figure` (ADR-1148 section 3).
 
 ## Fixtures
