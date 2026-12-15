@@ -217,8 +217,12 @@ def world(**changes: Any) -> World:
             f"/repos/{REPO}/pulls/{NUMBER}/reviews": [
                 {"id": 1, "user": {"login": "person"}, "state": "APPROVED", "commit_id": HEAD}
             ],
-            f"/repos/{REPO}/commits/{HEAD}/check-runs": [{"name": "lint", "status": "completed", "conclusion": "success"}],
-            f"/repos/{REPO}/commits/{MERGE}/check-runs": [{"name": "test", "status": "completed", "conclusion": "success"}],
+            f"/repos/{REPO}/commits/{HEAD}/check-runs": [
+                {"name": "lint", "status": "completed", "conclusion": "success"}
+            ],
+            f"/repos/{REPO}/commits/{MERGE}/check-runs": [
+                {"name": "test", "status": "completed", "conclusion": "success"}
+            ],
             f"/repos/{REPO}/commits/{HEAD}/statuses": [
                 {"context": "A38 / report (develop)", "state": "success", "creator": {"login": GUARD}},
                 {"context": "agent/migrations", "state": "success", "creator": {"login": GUARD}},
@@ -236,9 +240,7 @@ def world(**changes: Any) -> World:
 
 SETTINGS = WorkgroupSettings(frozenset(), (), False)
 TARGET = automerge.Target("wg", 1, "t" * 43, "task", "session", REPO, NUMBER, automerge.keys_of(bytes(32)))
-ORDER = automerge.Order(
-    "identity", PROTECTED_PATHS, frozenset(RELEASE_BASES), (), None, by_class=True, finished=True
-)
+ORDER = automerge.Order("identity", PROTECTED_PATHS, frozenset(RELEASE_BASES), (), None, by_class=True, finished=True)
 NAMES = (frozenset(RELEASE_BASES), frozenset(RELEASE_HEADS))
 
 

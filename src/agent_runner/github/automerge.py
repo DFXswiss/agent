@@ -2161,7 +2161,7 @@ UNKNOWN_REFUSER = "GitHub or the device's own check right before the merge call"
 """Who refused a merge whose code `REFUSERS` does not know."""
 UNKNOWN_HEAD = "the head the hub decided on (its answer did not name it)"
 """The head of a notice whose `tell` names no head in the clear (`tell_text`): the notice is handed all the same."""
-READ_REASONS = ("read_throttled", "read_failed", "not_core", "not_read_yet")
+READ_REASONS = ("read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet")
 """The hub's reasons when it has no facts of the head (ADR-1316 P5, `agent_hub.automerge.reads`): told once per new
 reason with what the hub knows (`read_text`), whatever head this device read."""
 READ_TEXT = (
@@ -2172,9 +2172,13 @@ READ_TEXT = (
 READ_WORDS: Mapping[str, str] = {
     "read_throttled": "the hub's reader of the core repositories is held by GitHub's rate limit{until}{github}",
     "read_failed": "the hub's read of the repository failed{github}",
+    "not_tied": (
+        "the hub cannot tie the link to a pull request it reads: no task link of the link names a pull request of a"
+        " core repository (a repository outside the core list, whose reading the owner's decision D-2 of ADR-1316"
+        " leaves open, or a link a person or an older device made)"
+    ),
     "not_core": (
-        "the repository is not one of the core repositories the hub reads itself, so it has no facts of the head (the"
-        " owner's decision D-2 of ADR-1316 on other repositories is open)"
+        "the repository is no longer one of the core repositories the hub reads itself, so it has no facts of the head"
     ),
     "not_read_yet": "the hub has not read the pull request yet{within}",
 }

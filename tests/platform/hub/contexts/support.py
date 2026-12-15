@@ -27,12 +27,11 @@ NO_AUTO_MERGE = {
     "effective": False,
     "state": None,
     "reason": None,
-    "detail": None,
     "refusals": 0,
     "updated_at": None,
 }
 """The auto-merge of a link nothing wants or whose pull request or task ended (ADR-695 section 10 point 7); `detail`
-only with a reason without facts (ADR-1316 P5)."""
+is present only with a reason without facts (ADR-1316 P5)."""
 DEFAULT_AUTO_MERGE = {**NO_AUTO_MERGE, "state": "waiting", "reason": "no_merge_account"}
 """The auto-merge of a link nobody set of an open task in a workgroup that names no merge account: every link is a
 candidate by default (owner decision of 2026-12-14), and the merge account of ADR-695 D4 holds it."""

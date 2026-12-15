@@ -28,7 +28,6 @@ const MERGE = {
   effective: true,
   state: 'waiting',
   reason: 'checks',
-  detail: null,
   refusals: 0,
   updated_at: '2026-12-11T10:00:00.000Z',
 };
@@ -54,10 +53,11 @@ describe('the link’s auto_merge', () => {
     expect(
       parseAutoMerge({ ...MERGE, reason: 'not_read_yet', detail: { reconcile_seconds: 60, source: 'hub' } })!.detail,
     ).toEqual({ reconcileSeconds: 60, source: 'hub' });
-    expect(parseAutoMerge({ ...MERGE, reason: 'not_core', detail: {} })!.detail).toEqual({});
-    const { detail: _gone, ...withoutDetail } = MERGE;
+    expect(parseAutoMerge({ ...MERGE, reason: 'not_tied', detail: {} })!.detail).toEqual({});
+    // absent with every other reason (contracts/changes/ADR-695.md, rollout): read as no detail
+    expect(parseAutoMerge(MERGE)!.detail).toBeNull();
     for (const wrong of [
-      withoutDetail,
+      { ...MERGE, detail: null },
       { ...MERGE, detail: 'x' },
       { ...MERGE, detail: { body: 'x' } },
       { ...MERGE, detail: { source: 'person' } },

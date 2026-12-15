@@ -619,7 +619,7 @@ def test_the_1028_case_tells_the_task_and_merges_once_the_verdict_is_there(check
 
 def test_the_task_is_told_again_for_a_new_head_or_another_condition(checkpoints: Checkpoints) -> None:
     """A `waiting` event for each new head or new first missing condition; reports that could not be read are told
-    once (here `not_core`, without facts), and the condition after them is told again."""
+    once (here `not_tied`, without facts), and the condition after them is told again."""
     ready(checkpoints)
     reports = [
         (facts(guard="missing"), "guard"),
@@ -641,8 +641,8 @@ def test_the_task_is_told_again_for_a_new_head_or_another_condition(checkpoints:
 
 
 def test_unread_facts_are_told_exactly_once(checkpoints: Checkpoints) -> None:
-    """A candidate whose facts the device cannot read waits with the reason why (here `not_core`: the link names no
-    pull request of a core repository): one `waiting` event without facts, not one per report without facts; told
+    """A candidate whose facts the device cannot read waits with the reason why (here `not_tied`: the hub cannot
+    tie the link to a pull request): one `waiting` event without facts, not one per report without facts; told
     again only after the link waited for something else."""
     desk = checkpoints.outbox.desk
     ready(checkpoints)

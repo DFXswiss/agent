@@ -1,10 +1,11 @@
 {
-  "description": "Closed list of the reasons of auto-merge (ADR-695 section 10, contracts/changes/ADR-695.md): the conditions in the order the hub checks them (agent_hub.automerge.conditions; the first one missing is the link's reason while it waits), then the outcomes of an attempt (refused, outdated) and stopped after three refusals of one head. Without facts of the head the hub names why (ADR-1316 P5, agent_hub.automerge.reads): read_throttled, read_failed, not_core or not_read_yet, each with its detail; unread, the silent reason before them, is never decided any more and stays only on a row a previous hub wrote. The clients translate them; they compute none.",
+  "description": "Closed list of the reasons of auto-merge (ADR-695 section 10, contracts/changes/ADR-695.md): the conditions in the order the hub checks them (agent_hub.automerge.conditions; the first one missing is the link's reason while it waits), then the outcomes of an attempt (refused, outdated) and stopped after three refusals of one head. Without facts of the head the hub names why (ADR-1316 P5, agent_hub.automerge.reads): read_throttled, read_failed, not_tied, not_core or not_read_yet, each with its detail; unread, the silent reason before them, is never decided any more and stays only on a row a previous hub wrote. The clients translate them; they compute none.",
   "reasons": [
     "workgroup_off",
     "no_merge_account",
     "read_throttled",
     "read_failed",
+    "not_tied",
     "not_core",
     "not_read_yet",
     "unread",
