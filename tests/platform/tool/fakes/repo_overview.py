@@ -9,10 +9,15 @@
   with the figures and pull requests the test stored for them (`repos(hub).state[watch]`), the totals summed as the hub
   sums them, or with `since` the stored changes (`repos(hub).changes`) after that time (and after the change `after` of
   that time), at most `repos(hub).page` with `more`; any other parameter `400 request_invalid`.
+- `GET /v1/orgs/{org}/pulls/ignores` (members): the caller's rows (`repos(hub).ignores`).
+- `POST /v1/orgs/{org}/pulls/ignores` (members; a pull request the fake does not keep in `repos(hub).core` `404`): a new
+  row, or the caller's row of that pull request with `added` false.
+- `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` (members): ends the caller's own row (`404` otherwise).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -31,6 +36,10 @@ class Repos:
     changes: list[Json] = field(default_factory=list)
     page: int = 1000
     """Changes in one answer of `since` (the hub's `CHANGES_MAX`)."""
+    core: list[Json] = field(default_factory=list)
+    """The core pull requests the hub keeps (ADR-1137): {id, repo, alias, number, title, state}."""
+    ignores: list[Json] = field(default_factory=list)
+    """The active rows of the ignore list: {id, org, user, pull_id, repo, alias, number, title, state, created_at}."""
 
 
 def repos(hub: HubFake) -> Repos:
@@ -137,3 +146,57 @@ def install(hub: HubFake) -> None:
     hub.add_route("POST", r"/v1/orgs/(?P<org>[0-9a-f-]+)/repo-watches", add)
     hub.add_route("POST", r"/v1/orgs/(?P<org>[0-9a-f-]+)/repo-watches/(?P<watch>[0-9a-f-]+)/remove", remove)
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/repo-overview", overview)
+    _install_ignores(hub, role)
+
+
+def _install_ignores(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:
+    """The routes of the ignore list (module docstring)."""
+
+    def ignores(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if role(request, org) is None:
+            return 404, {"error": "not_found"}
+        rows = [
+            {name: value for name, value in item.items() if name not in ("org", "user")}
+            for item in repos(hub).ignores
+            if item["org"] == org and item["user"] == request.user
+        ]
+        return 200, {"ignores": rows, "max": 500}
+
+    def ignore(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if role(request, org) is None:
+            return 404, {"error": "not_found"}
+        name = body["repo"].lower()
+        pull = next(
+            (
+                item
+                for item in repos(hub).core
+                if name in (item["repo"], item["alias"]) and item["number"] == body["number"]
+            ),
+            None,
+        )
+        if pull is None:
+            return 404, {"error": "not_found"}
+        for item in repos(hub).ignores:
+            if (item["user"], item["pull_id"]) == (request.user, pull["id"]):
+                return 200, {"id": item["id"], "pull_id": pull["id"], "added": False}
+        row = {
+            "id": f"01a273ee-0000-7000-8000-{len(repos(hub).ignores) + 1:012d}",
+            "org": org,
+            "user": request.user,
+            "pull_id": pull["id"],
+            **{key: pull[key] for key in ("repo", "alias", "number", "title", "state")},
+            "created_at": "2026-12-14T12:00:00.000Z",
+        }
+        repos(hub).ignores.append(row)
+        return 200, {"id": row["id"], "pull_id": pull["id"], "added": True}
+
+    def unignore(request: Request, body: Any, org: str, row: str) -> tuple[int, Any]:
+        found = [item for item in repos(hub).ignores if item["id"] == row and item["user"] == request.user]
+        if role(request, org) is None or not found:
+            return 404, {"error": "not_found"}
+        repos(hub).ignores.remove(found[0])
+        return 200, {"id": row, "pull_id": found[0]["pull_id"], "removed": True}
+
+    hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/pulls/ignores", ignores)
+    hub.add_route("POST", r"/v1/orgs/(?P<org>[0-9a-f-]+)/pulls/ignores", ignore)
+    hub.add_route("POST", r"/v1/orgs/(?P<org>[0-9a-f-]+)/pulls/ignores/(?P<row>[0-9a-f-]+)/remove", unignore)

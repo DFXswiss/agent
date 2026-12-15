@@ -34,7 +34,8 @@
         "superseded": 0,
         "release": 0,
         "open_issues": 2
-      }
+      },
+      "ignored": 0
     }
   ],
   "totals": {
@@ -47,5 +48,6 @@
     "release": 0,
     "open_issues": 2
   },
-  "blocked": 0
+  "blocked": 0,
+  "ignored": 0
 }

@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/monitoring-runner-usage.response.json",
+  "title": "GET /v1/monitoring/runner-usage response",
+  "description": "who used how much runner capacity of an organization in the window [from, to) (08-monitoring.md section 6.3, agent_hub.monitoring.capacity.people_of): per person the measured CPU core-seconds of its sessions and work VMs (test runs included) of the workgroups the caller reads, by the rule of a task's consumption (ADR-477 section 2); people by core_seconds (descending), then user_id; only persons with a measured CPU value. Numbers and IDs only; every figure is the hub's. Only while the feature device_capacity_charts is on.",
+  "type": "object",
+  "properties": {
+    "from": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "to": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "step": {
+      "description": "the step of the range (the same window as GET /v1/monitoring/capacity)",
+      "type": "integer",
+      "enum": [
+        300,
+        1800,
+        7200,
+        21600
+      ]
+    },
+    "rollup": {
+      "type": "boolean"
+    },
+    "people": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "core_seconds": {
+            "description": "measured CPU in core-seconds of the person's sessions and work VMs",
+            "type": "number",
+            "minimum": 0
+          },
+          "measured_seconds": {
+            "description": "the seconds their CPU samples cover",
+            "type": "integer",
+            "minimum": 0
+          },
+          "session_core_seconds": {
+            "description": "the core-seconds of the person's sessions, null where they measured nothing",
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workvm_core_seconds": {
+            "description": "the core-seconds of the person's work VMs, null where they measured nothing",
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessions": {
+            "description": "the sessions that measured CPU in the window",
+            "type": "integer",
+            "minimum": 0
+          },
+          "workvms": {
+            "description": "the work VMs that measured CPU in the window",
+            "type": "integer",
+            "minimum": 0
+          },
+          "mean_cores": {
+            "description": "core_seconds over the window's length in seconds",
+            "type": "number",
+            "minimum": 0
+          },
+          "share": {
+            "description": "core_seconds over the total's (0 when the total is 0)",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "user_id",
+          "core_seconds",
+          "measured_seconds",
+          "session_core_seconds",
+          "workvm_core_seconds",
+          "sessions",
+          "workvms",
+          "mean_cores",
+          "share"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "total": {
+      "type": "object",
+      "properties": {
+        "people": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "core_seconds": {
+          "description": "null when nothing was measured",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "measured_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sessions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "workvms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mean_cores": {
+          "description": "null when nothing was measured",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "people",
+        "core_seconds",
+        "measured_seconds",
+        "sessions",
+        "workvms",
+        "mean_cores"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "from",
+    "to",
+    "step",
+    "rollup",
+    "people",
+    "total"
+  ],
+  "additionalProperties": false
+}

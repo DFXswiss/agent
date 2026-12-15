@@ -1,0 +1,15 @@
+{
+  "ignores": [
+    {
+      "id": "01a2742e-0000-7000-8000-0000000000a1",
+      "pull_id": "01a2742e-0000-7000-8000-0000000000b1",
+      "repo": "dfxswiss/agent",
+      "alias": null,
+      "number": 5,
+      "title": "Pull 5",
+      "state": "open",
+      "created_at": "2026-12-14T12:00:00.000Z"
+    }
+  ],
+  "max": 500
+}
