@@ -255,7 +255,10 @@ describe('credentials list', () => {
     expect(document.body.innerHTML).not.toContain(TELEGRAM_TOKEN.split(':')[1]);
     expect(screen.getByTestId('credentials.item.anthropic_api_key.version')).toHaveTextContent(/^Version 3, changed /);
     expect(screen.queryByTestId('credentials.item.anthropic_api_key.detail')).toBeNull();
-    expect(screen.queryByTestId('credentials.item.claude_subscription.detail')).toBeNull();
+    // a subscription is never shown without its account: one whose origin names no address says so
+    expect(screen.getByTestId('credentials.item.claude_subscription.detail')).toHaveTextContent(
+      'Account: e-mail unknown',
+    );
     expect(screen.getByTestId('credentials.item.mailbox.detail')).toHaveTextContent(
       'claude@example.com on imap.example.com',
     );

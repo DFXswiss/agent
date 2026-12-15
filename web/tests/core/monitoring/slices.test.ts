@@ -389,7 +389,18 @@ describe('monitoring slice', () => {
       vi.advanceTimersByTime(every);
       await vi.waitFor(() => expect(reads()).toBe(3));
       plain();
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      // in a page its visibility decides: a hidden one reads nothing, a visible one reads again
+      vi.stubGlobal('document', { visibilityState: 'hidden' });
+      const paged = pollCharts(t.context, [[request]], every);
+      vi.advanceTimersByTime(every);
+      expect(reads()).toBe(3);
+      vi.stubGlobal('document', { visibilityState: 'visible' });
+      vi.advanceTimersByTime(every);
+      await vi.waitFor(() => expect(reads()).toBe(4));
+      paged();
     } finally {
+      vi.unstubAllGlobals();
       vi.useRealTimers();
     }
   });
