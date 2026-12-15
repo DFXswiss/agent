@@ -228,7 +228,8 @@ The review does not change files.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   the owner's words: "du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!"
   Where this file says "a human merges", the hub merges instead, by default and without any setting, every finished pull request into an allowed base (`develop`) - never a session or a model, only with the organization's separate merge account.
-  Finished means, on exactly the current head: a Review 1 and a Review 2 comment of exactly that head without any defect (the same Review 2 as **Merge** above), every check green with the light checks included, no conflict, no draft and no draft hold, no current change request, a pull request text that keeps "Pull request text" below, and every other condition of ADR-695 §3.
+  Finished means, on exactly the current head: a Review 1 and a Review 2 comment of exactly that head without any defect (the same Review 2 as **Merge** above), every check ran and passed with the light checks included, no conflict, no draft and no draft hold, no current change request, a pull request text that keeps "Pull request text" below, and every other condition of ADR-695 §3.
+  Every check of the head and of GitHub's merge commit must have concluded success: a skipped, neutral or cancelled check fails, and a head on which nothing ran does not pass.
   The hub merges with the method the base's rulesets and settings allow (a merge commit, else a squash; here a squash), and when a finished head has no run of its light checks it has the CI gate of ADR-902 started once for that head.
   It tells the task's session when it merged, when GitHub refused the merge, and why a finished head cannot be merged.
   A finished pull request that a person has to merge by hand is a bug of the hub.

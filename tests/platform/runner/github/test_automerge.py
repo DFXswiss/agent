@@ -2099,12 +2099,18 @@ class LostAnswer(FakeClient):
         super().__init__(routes)
         self.merged = merged
         self.head = head
+        self.unreadable = False
+        """After the merge call, GitHub answers no read of the pull request (`502`) while this is true."""
+        self.called = False
 
     async def request(self, method: str, path: str, *, body: Any = None, params: Any = None, **_: Any) -> Answer:
         if method == "PUT":
             self.calls.append((method, path, body))
+            self.called = True
             head = {"sha": self.head, "ref": "feature-x", "repo": {"full_name": REPO}}
             self.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(state="closed", merged=self.merged, head=head)
+            raise GitHubError("server_error", status=502)
+        if self.called and self.unreadable and method == "GET" and path == f"/repos/{REPO}/pulls/5":
             raise GitHubError("server_error", status=502)
         return await super().request(method, path, body=body, params=params)
 
@@ -2133,6 +2139,37 @@ def test_a_merge_whose_answer_was_lost_is_reported_merged(
         assert await carried(env, read_as()) == expected[0]
         assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
         assert await rows(env) == [(ATTEMPT_ID, TASK, expected[0], expected[1], True, False)]
+
+    with_env(store_dsn, body)
+
+
+@pytest.mark.parametrize(("merged", "expected"), [(True, "merged"), (False, "outdated")])
+def test_a_lost_merge_answer_github_cannot_tell_is_settled_once_it_reads(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, merged: bool, expected: str
+) -> None:
+    """Review 1 of #1228 at c82bd66: the merge call's answer is lost (`502`) and GitHub then cannot be read either. The
+    attempt is not `refused` - GitHub may have merged, and the hub would write no `merged` row and tell the task a
+    refusal - but keeps no outcome, like a row the daemon stopped in; once GitHub reads again `outcome_of` settles it
+    from the pull request: `merged` at the ordered head (the hub writes its `merged` row), else `outdated`."""
+    merger = Merger()
+    lost = LostAnswer(merger.client.routes, merged)
+    lost.unreadable = True
+    merger.client = lost
+    merger.install(monkeypatch)
+    order = replace(ORDER, attempt=ATTEMPT)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) is None
+        assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
+        assert [row[2:4] for row in await rows(env)] == [(None, None)]
+        assert any("outcome=unsettled" in line for line in env.lines)
+        assert await automerge.outcome_of(env, TARGET, order) is None  # GitHub still cannot tell: nothing reported
+        assert [row[2:4] for row in await rows(env)] == [(None, None)]
+        lost.unreadable = False
+        assert await automerge.outcome_of(env, TARGET, order) == {"id": ATTEMPT_ID, "outcome": expected, "code": None}
+        assert [row[2:4] for row in await rows(env)] == [(expected, None)]
+        assert await carried(env, read_as()) is None  # never carried out twice
+        assert len(merger.puts()) == 1
 
     with_env(store_dsn, body)
 

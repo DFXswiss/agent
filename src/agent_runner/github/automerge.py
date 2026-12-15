@@ -190,7 +190,9 @@ A protected base or a rule or gate that does not hold is `refused` `rights_denie
 `merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the device
 call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and the `merge_method` the hub ordered, with the
 merge account (`MERGE_TYPE` scope); GitHub's `405` is `refused` `rights_denied`, `409` `refused` `merge_outdated`, any
-other failure `refused` `upstream_error` (`github_not_connected` when the account cannot be opened). Any failure before
+other failure `refused` `upstream_error` (`github_not_connected` when the account cannot be opened) - unless GitHub then
+reports the pull request merged at the ordered head (`merged`), or cannot be read at all (the row keeps no outcome and
+is settled like a row the daemon stopped in). Any failure before
 the call - the lock's bounded wait ran out, the base or a check did not read - is `outdated` and nothing is called (no
 refusal of the head). The outcome is kept until the hub took the
 report that carried it (`outcome_of`, `acknowledge`); a row the daemon stopped in during the merge call is settled by
@@ -1753,7 +1755,8 @@ async def carry_out(
     read: Callable[[], Awaitable[Read | None]] | None = None,
 ) -> str | None:
     """Carry out the attempt the hub ordered (module docstring, "Attempt"); its outcome, None when this device carried
-    it out before. `read`: the facts' reader (`facts_of`)."""
+    it out before or when the merge call's answer was lost and GitHub cannot tell yet whether it merged (the row then
+    keeps no outcome until `outcome_of` settles it). `read`: the facts' reader (`facts_of`)."""
     if not await begin(env, target, attempt):
         return None
     reader = read or (lambda: facts_of(env, target, order))
@@ -1767,8 +1770,15 @@ async def carry_out(
         # merge onto the base ran out (`merge.BUSY`, an `OperationFailed`), or the base or the checks did not read -
         # nothing was called and nothing about the head is refused, the hub decides again
         outcome, code = OUTDATED, None
-    merged = outcome == REFUSED and code == "upstream_error" and seen
-    if merged and await merged_now(env, target, order, attempt.head_key) is True:
+    lost = outcome == REFUSED and code == "upstream_error" and seen
+    merged = await merged_now(env, target, order, attempt.head_key) if lost else False
+    if merged is None:
+        # the merge call was made, its answer was lost and GitHub cannot be read now: whether it merged is unknown, so
+        # the row keeps no outcome, like a row the daemon stopped in, and `outcome_of` settles it from the pull request
+        # once GitHub reads again (never `refused`: GitHub may have merged, and that merge needs its `merged` row)
+        env.log(f"runner.github auto_merge session_id={target.session_id} outcome=unsettled code=-")
+        return None
+    if merged:
         # the merge call was made, but its answer was lost or out of form while GitHub merged the pull request at
         # exactly the ordered head: the outcome is the merge, so the hub writes its `merged` audit row (a merge without
         # that row is a defect); a merge of another head stays `refused`

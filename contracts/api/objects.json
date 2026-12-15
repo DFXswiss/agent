@@ -7461,6 +7461,7 @@
           ]
         },
         "review2": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-15: the newest second run the guard counts on the head - clean only when its block names exactly this head and reports the integer defects 0 (and, where the base names a Review 2 model, that model on every pass lane), defects, or missing (none, one of an older head, one of another model, or one that does not read); waived is the word of an older runner and never lets a head merge (ADR-1153)",
           "type": "string",
           "enum": [
             "clean",
@@ -7470,6 +7471,7 @@
           ]
         },
         "checks": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-15: success only when every check run and status of the head and of GitHub's merge commit ran and concluded success and what the trusted lifecycle requires ran and passed; failure for skipped, neutral, cancelled or any other conclusion and for a list that does not read whole, pending while one runs or a required one is missing, none when nothing ran but the verdicts on the pull request",
           "type": "string",
           "enum": [
             "success",
@@ -7528,7 +7530,7 @@
           ]
         },
         "review1": {
-          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: only for an item whose assignment carried finished, like every fact below: the Review 1 comment the guard counts on the head - clean (it names this head, or an older one with only Markdown changes after it, and reports defects 0), defects, or missing (none, a stale one, or one that does not read)",
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: only for an item whose assignment carried finished, like every fact below: the Review 1 comment the guard counts on the head - clean only when its block names exactly this head and reports the integer defects 0 (owner decision of 2026-12-15), defects, or missing (none, a stale one, one of an older head - also with only Markdown changes after it -, or one that does not read)",
           "type": "string",
           "enum": [
             "clean",

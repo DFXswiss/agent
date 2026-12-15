@@ -113,8 +113,9 @@ All of them are read fresh right before the merge call; the driver passes `head_
    For an opener in `one_review_authors` without a second run this
    condition is empty.
    Since ADR-1153 it is not empty for such an opener either (addendum of 2026-12-14 below).
-4. Every required check of the head and of the merge commit `success`, read as Ready reads it
-   (`docs/pull-request-lifecycle.md` point 3), and `agent/migrations` `success`.
+4. Every check of the head and of the merge commit ran and concluded `success` - stricter than Ready's reading
+   (`docs/pull-request-lifecycle.md` point 3): skipped, neutral and cancelled fail, and a head on which nothing ran but
+   the verdicts is `none`, which never passes (addendum of 2026-12-15 below) -, and `agent/migrations` `success`.
 5. GitHub `mergeable` true and `mergeable_state` `clean`; no review `CHANGES_REQUESTED` that is still current.
 6. The workgroup's merge criteria and separate duties of [ADR-094](094-rights-profiles-and-agent-roles.md) §5–§6, as
    for every `github.merge`.
@@ -299,9 +300,10 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    `.github/pr-guard.json` on the default branch (default `["develop"]`), whether it is a release branch the hub named,
    the default branch, a base of `a38.exclude`, or a base of a release rule; the state of the A38 guard's status on the
    head (for a repository in `a38.guard_removed`, the state of the gate's `agent/approval` from the App `check_app_id`
-   instead, point 2 of section 3); the newest counted second-run comment of the head (`clean` with defects 0, `defects`, `missing`, or
-   `waived` for an opener in `one_review_authors` without a second run); the state of the head's and the merge
-   commit's checks as Ready reads them and of `agent/migrations`; `mergeable` with `mergeable_state` `clean`; a still
+   instead, point 2 of section 3); the newest counted second-run comment of the head (`clean` only when its block
+   names exactly the head and reports the integer defects 0, `defects`, else `missing`, also for an opener in
+   `one_review_authors` without a second run); the state of the head's and the merge commit's checks, `success` only
+   when every one ran and concluded `success` (addendum of 2026-12-15 below), and of `agent/migrations`; `mergeable` with `mergeable_state` `clean`; a still
    current `CHANGES_REQUESTED`; whether the workgroup's merge criteria and separate duties of ADR-094 hold for the merge
    account; whether a changed path matches the hub's protected paths or the repository's `auto_merge.protected_paths`;
    the GitHub approvals of the head, the state of the named checks and the time of the head's commit.
@@ -414,9 +416,9 @@ This addendum replaces the opt-in of §1, §8 and §9 decision D2 and the class 
 
 A pull request of a watched link into an allowed base (`develop`) is finished when, at exactly its current head:
 
-- a Review 1 comment the A38 guard counts names that head (or an older one with only Markdown changes after it) and reports no defect (`review1` clean);
-- a Review 2 comment the guard counts names that head and reports no defect (`review2` clean; `one_review_authors` waives no Review 2 for a merge, addendum "no merge without Review 2" below);
-- every check of the head and of GitHub's merge commit is green as Ready reads it, the light checks of the trusted `lifecycle` included (`platform-pr-check`);
+- a Review 1 comment the A38 guard counts names exactly that head and reports the integer defects 0 (`review1` clean; a comment of an older head is `missing`, also with only Markdown changes after it, addendum of 2026-12-15 below);
+- a Review 2 comment the guard counts names exactly that head and reports the integer defects 0 (`review2` clean; `one_review_authors` waives no Review 2 for a merge, addendum "no merge without Review 2" below);
+- every check of the head and of GitHub's merge commit ran and concluded `success` - skipped, neutral and cancelled fail, and a head on which nothing ran but the verdicts never passes - with the light checks of the trusted `lifecycle` included (`platform-pr-check`, addendum of 2026-12-15 below);
 - GitHub reports it mergeable and clean, it is no draft, no person holds it as a draft, and no `CHANGES_REQUESTED` is current;
 - its title and text keep CONTRIBUTING.md "Pull request text" (`wording`, the reason `pr_text`);
 - GitHub allows a merge commit or a squash on the base (`merge_methods`, the reason `merge_method`);
