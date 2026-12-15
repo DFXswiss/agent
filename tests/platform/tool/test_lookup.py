@@ -44,7 +44,9 @@ def found(query: str) -> list[str]:
 
 def test_a_search_reads_the_usage_of_every_command_once_per_tree(monkeypatch: pytest.MonkeyPatch) -> None:
     """The usage of each command (`argparse`'s `format_usage`, the costly part of a search) is read once per tree, not
-    again for every search: the test above searches twice per command of the tree."""
+    again for every search:
+    `test_every_command_has_a_purpose_an_example_of_the_guide_and_words_that_find_it` searches twice per command of the
+    tree."""
     read: list[Parser] = []
     usage = lookup.usage
     monkeypatch.setattr(lookup, "usage", lambda parser: read.append(parser) or usage(parser))
