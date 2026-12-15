@@ -874,6 +874,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/pulls, screens/task (the auto-merge of a linked pull request: on, off or as the task, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10)
   - Command: `pr auto-merge --task --pr --approvals --check --quiet-minutes`, `pr show` (its links' field auto_merge)
   - State: done
+- Action: pr-auto-fix
+  - Screen: screens/pulls, screens/task (the automatic fix of merge conflicts of a linked pull request: the line "Conflict auto-fix: <state>" as the hub decided it and, for a person with write access, its switch on or off, ADR-1088 sections 7 and 10)
+  - Command: `pr auto-fix --wg`, `pr show` (its links' field auto_fix)
+  - State: done
 - Action: pr-assignee
   - Screen: screens/pulls (the responsible person of a linked pull request, set by hand: a member of the organization, or "As the task", contracts/changes/PR-AGE-RESPONSIBLE.md)
   - Command: `pr assign --task --pr --assignee|--as-task`
@@ -1692,6 +1696,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: pr-unlink
 - Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`
   - Actions: pr-auto-merge
+- Route: `GET /v1/orgs/{org}/pulls/auto-fix`
+  - Actions: pr-auto-fix
+- Route: `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix`
+  - Actions: pr-auto-fix
 - Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`
   - Actions: pr-assignee
 - Route: `GET /v1/workgroups/{wg}/auto-merge`
