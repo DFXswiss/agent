@@ -89,7 +89,8 @@ MOVE_MAX = 100
 SPREAD_MAX = 1600
 """The most neighbours one spread shifts (on the side it shifts)."""
 SPREAD, MOVED = "spread", "moved"
-"""`cause` of the audit row `task.rank`: a neighbour whose rank a spread changed; a task the route of many moved."""
+"""`cause` of the audit row `task.rank`: the one spread row of a move request (`audit_spread`); a task the route of many
+moved."""
 RANK_REASON = "rank"
 """`detail.reason` of `409 conflict` when a move finds no room or meets a concurrent writer of a neighbour."""
 _ROW = "id, org_id, wg_id, owner_id, state, state_reason"
