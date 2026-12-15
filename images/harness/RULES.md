@@ -513,18 +513,20 @@ Operation types and parameter examples:
 - `github.workflow_dispatch` – start a GitHub Actions workflow on the head branch of an open pull request of this task,
   for an artefact only a workflow produces (visual baselines, goldens): `workflow` is the file name below
   `.github/workflows/`, `ref` the branch, `inputs` optional (at most 10 texts).
-  Only a workflow on the platform's list for the repository is started, never one whose name holds deploy, release,
-  prd, prod, production or publish, never on develop, staging, main or master, a tag or a SHA, and only while the
-  workflow file on your branch is the same as on the repository's default branch (a changed or new workflow, also one
-  of a branch your pull request is stacked on, is dispatched by a person); everything else is refused
-  (`rights_denied`) with the reason.
+  The operation's contract holds the list of workflows per repository that may be started (today the visual baselines
+  of DFXswiss/app and the goldens of RealUnitCH/app), never one whose name holds deploy, release, prd, prod,
+  production or publish, and never a dispatch on develop, staging, main or master, a `refs/` name or a SHA: such a
+  request is refused at once (`params_invalid`, the pointer names the field).
+  It runs only while the workflow file on your branch is the same as on the repository's default branch (a changed or
+  new workflow, also one of a branch your pull request is stacked on, is dispatched by a person); that and every other
+  refusal is `rights_denied` with the reason.
   Whether the branch belongs to a pull request of this task the platform decides from the pull requests registered
   for this task (opened with `github.create_pull_request` on any device, or linked by a person), not from your session.
   The run is held to the checked head: a push to the branch after the check refuses the dispatch, and a run GitHub
   started on another head is cancelled and the operation fails; push first, then ask again.
   The result names the run (`run_id`, `html_url`) and the head commit (`head_sha`); read its status and conclusion
   with `github.get_job_logs` (`run_id`) or `github.get_checks` (`head_sha`):
-  `{"type": "github.workflow_dispatch", "params": {"repo": "example-org/example-repo", "workflow": "visual-update.yml", "ref": "fix-typo"}}`
+  `{"type": "github.workflow_dispatch", "params": {"repo": "DFXswiss/app", "workflow": "visual-update.yml", "ref": "fix-typo"}}`
 - `cloudflare.pages_deploy` – deploy a build in your work VM to a Cloudflare Pages project with the token your task
   owner released to this workgroup, only for a project on the owner's list.
   Build in the work VM, copy the output to a plain directory below `/workspace` (`dir`, as `wrangler pages deploy <dir>` reads it) and, with Pages Functions, compile them there with `npx wrangler@4 pages functions build functions
@@ -725,7 +727,7 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   comment starts its light checks, so a head without checks before it is no failure.
 - An artefact only a workflow of the repository produces (visual baselines, goldens) comes from that workflow, started
   with `github.workflow_dispatch` on your pull request's branch, never from a work VM; a workflow that is not on the
-  platform's list is refused, and a person adds it there.
+  list of the operation's contract is refused, and a person adds it there with a reviewed change.
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
 ## No vendor or model names on GitHub

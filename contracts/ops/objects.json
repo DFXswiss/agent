@@ -4139,7 +4139,8 @@
     },
     "params_github_workflow_dispatch": {
       "type": "object",
-      "description": "github.workflow_dispatch (ADR-1259): start a workflow of the platform's allowlist on the head branch of an open pull request of the session's own task",
+      "description": "github.workflow_dispatch (ADR-1259): start a workflow of the allowlist on the head branch of an open pull request of the session's own task; the allowlist, the hard deny and the ref rules are part of this contract (../workflow-dispatch.json#/$defs/params, rule E-76)",
+      "$ref": "../workflow-dispatch.json#/$defs/params",
       "properties": {
         "repo": {
           "$ref": "#/$defs/repo"
@@ -4149,7 +4150,7 @@
         },
         "ref": {
           "$ref": "#/$defs/branch",
-          "description": "the head branch of an open pull request of the task in repo; never develop, staging, main or master (any case), a tag or a SHA"
+          "description": "the head branch of an open pull request of the task in repo; never develop, staging, main or master (any case), a refs/ name or a SHA (../workflow-dispatch.json#/$defs/ref)"
         },
         "inputs": {
           "type": "object",

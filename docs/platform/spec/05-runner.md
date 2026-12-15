@@ -4861,7 +4861,7 @@ Pipeline for every `request_operation`:
   - Steps: pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's;
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
 - Type: `github.workflow_dispatch` (ADR-1259)
-  - Steps: formal checks: no release branch, tag or SHA as `ref`, the hard deny and the allowlist of workflows (`github.dispatch_policy`) ·
+  - Steps: formal checks: the form (`checks.TYPES`), then the operation's contract itself - the allowlist of workflows, the hard deny and no release branch, `refs/` name or SHA as `ref` (`contracts/workflow-dispatch.json`, validated with the runner's byte copy and the guest's validator, `operations.contract`; `params_invalid`; no rule of the runner's code, rule E-76) ·
     pre-check: `GET /repos/{r}` → `GET /pulls?head=<owner>:<ref>&state=open` (the open ones with head repository `r` and head branch `ref`; none: `GET /git/ref/heads/{ref}` for the dedupe head, `404` → `not_found`, and nothing more is read) →
     `GET /contents/.github/workflows/{workflow}?ref=<head sha>` (`404` → `not_found`; the trigger `workflow_dispatch` outside a comment, else `rights_denied`) →
     `GET /contents/.github/workflows/{workflow}?ref=<default branch of GET /repos/{r}>` (the same blob SHA, else `rights_denied`: a changed or new workflow; never the pull request's base);

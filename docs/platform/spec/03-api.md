@@ -5156,9 +5156,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Result: `{run_id,run_attempt,failed_only,html_url}`: `POST /actions/runs/{id}/rerun-failed-jobs` (`failed_only`, default `true`) or `…/rerun`; `run_attempt` is the attempt the re-run starts; an attempt that already rose (an earlier attempt of the operation started the re-run) is success without a second request; GitHub's `403` without an access step, `409` and `422` ⇒ `rights_denied`
 - Type: `github.workflow_dispatch`
   - Params: `{repo,workflow,ref,inputs?,github_identity?}` (`workflow`: a file name below `.github/workflows/`, `.yml` or `.yaml`, no path; `ref`: a branch; `inputs`: at most 10 names of `[A-Za-z_][A-Za-z0-9_-]{0,63}`, each with a text of at most 1000 characters)
-  - Formal checks (runner): allow-list (when set); `ref` never `develop`, `staging`, `main` or `master` in any case, never a full ref name (`refs/...` after `refs/heads/` is removed) or a text of 7-64 hex digits;
-    the hard deny (a file name holding `deploy`, `release`, `prd`, `prod`, `production` or `publish`, any case); the platform's allowlist of workflows per repository (`dispatch_policy.ALLOWED`);
-    each `rights_denied` with its sentence; a protected branch of the settings `branch_protected` (ADR-1259).
+  - Contract (`contracts/workflow-dispatch.json`, applied by the params schema; guest and runner validate it alike, `params_invalid` with the field's pointer): the pair of `repo` (any case) and `workflow` (exactly) is an entry of the allowlist (`$defs/allowed`);
+    the hard deny (`$defs/workflow`: a file name holding `deploy`, `release`, `prd`, `prod`, `production` or `publish`, any case; no entry lifts it); `ref` (`$defs/ref`) never `develop`, `staging`, `main` or `master` in any case, never a full ref name (`refs/...`) and never a text of 7-64 hex digits (ADR-1259, rule E-76).
+  - Formal checks (runner): allow-list (when set); a protected branch of the settings `branch_protected`.
     Pre-check: the open pull requests whose head is the branch `ref` of `repo` itself (`GET /pulls?head=<owner>:<ref>&state=open`), named to the hub as link tags (`dispatch_pull`, section 8.3); heads that differ `rights_denied`, a missing branch `not_found`;
     whether one of them is the task's is the hub's decision (H4c, rule E-76): `rights_denied` otherwise, also for a branch without a pull request;
     the workflow file exists on the pull request's head commit (`not_found`) and names the trigger `workflow_dispatch` outside a comment (`rights_denied`);

@@ -22,7 +22,7 @@ import pytest
 
 from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
 from agent_doubles.github.repos import CheckRun, CommitStatus, Review, WorkflowJob, WorkflowRun, WorkflowStep
-from agent_runner.github import app, dispatch_policy, issues, keeper, merge_base, migration_numbers, ops, pulls, push
+from agent_runner.github import app, issues, keeper, merge_base, migration_numbers, ops, pulls, push
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.queries import device_api
 
@@ -40,6 +40,7 @@ from .test_merge import REVIEW as REVIEW_PROFILE
 from .test_merge import profiles, verdict, with_reviews
 from .test_merge_base import advance, repo
 from .test_merge_base import world as keeper_base
+from .test_workflow_dispatch import allow
 
 GRANTS = {"checks": "read", "statuses": "read", "workflows": "write", "actions": "write"}
 """Granted on top of the double's default installation permissions (contents, issues, pull requests write)."""
@@ -294,12 +295,16 @@ def test_the_actions_types_need_each_permission_of_their_set(store_dsn: str, sta
 
 
 def test_a_workflow_dispatch_needs_each_permission_of_its_set(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    store_dsn: str,
+    start_github: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     """`github.workflow_dispatch` reads the open pull requests of the branch (`pull_requests`; the hub decides which is
     the task's) and the workflow file on its head and on the default branch (`contents`; `feature` takes it unchanged
     from `main`) and starts the workflow with `actions: write` (ADR-1259, ADR-681 section 2)."""
-    monkeypatch.setattr(dispatch_policy, "ALLOWED", {REPO: frozenset({"visual-update.yml"})})
+    allow(monkeypatch, tmp_path_factory.mktemp("contract"), {REPO: frozenset({"visual-update.yml"})})
     data = world_with()
     main = next(branch for branch in data["repositories"][0]["branches"] if branch["name"] == "main")
     main["commits"].append({"files": {".github/workflows/visual-update.yml": "on:\n  workflow_dispatch:\n"}})

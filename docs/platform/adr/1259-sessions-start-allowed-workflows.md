@@ -4,7 +4,7 @@ Status: Accepted (2026-12-15)
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54)
 - Deviates from DESIGN.md: no
-- Summary: The new operation `github.workflow_dispatch` (class `write`) starts a GitHub Actions workflow on the head branch of an open pull request of the session's own task, only a workflow on the platform's allowlist of its repository, never one whose name holds deploy, release, prd, prod, production or publish, and never on develop, staging, main, master, a tag or a SHA.
+- Summary: The new operation `github.workflow_dispatch` (class `write`) starts a GitHub Actions workflow on the head branch of an open pull request of the session's own task: only one of the allowlist in its contract (`contracts/workflow-dispatch.json`), never one whose name holds deploy, release, prd, prod, production or publish, never on develop, staging, main, master, a refs/ name or a SHA.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -16,7 +16,7 @@ A session had no way to start such a workflow: task 01a276e6 (`DFXswiss/app#2023
 `github.rerun` re-runs an existing run only, and a workflow with the trigger `workflow_dispatch` alone never has one.
 
 This is a bug fix: the platform promised sessions the checks and artefacts of a public repository on GitHub, and one kind of them was out of reach.
-It has no feature switch; which workflows a session may start is reviewed configuration.
+It has no feature switch; which workflows a session may start is part of the operation's reviewed contract.
 
 ## Decision
 
@@ -25,17 +25,26 @@ It has no feature switch; which workflows a session may start is reviewed config
 `github.workflow_dispatch` (class `write`, `contracts/changes/ADR-1259.md`, 03-api.md section 9) takes `repo`, `workflow` (the file name below `.github/workflows/`, no path), `ref` (a branch), optional `inputs` (at most 10 names, each with a text of at most 1000 characters) and optional `github_identity`.
 It is built like `github.rerun` of ADR-552: the GitHub identity the task's GitHub operations resolve (KOR-47), the audit row of every operation, the write lane of the GitHub budget (ADR-1051), the App permissions `actions: write`, `contents: read` and `pull_requests: read` (ADR-681 section 2).
 
-### 2. The formal rules (`agent_runner/github/dispatch_policy.py`)
+### 2. The allowlist, the hard deny and the ref rules are the operation's contract (`contracts/workflow-dispatch.json`)
 
-They need no GitHub and run with the formal checks, before the pre-check reads anything; each refusal is `rights_denied` with its sentence:
+They need no GitHub and refuse before the pre-check reads anything, each with `params_invalid` and the pointer of the field (the parameters as a whole for a pair that is no entry):
 
-1. `ref` is never `develop`, `staging`, `main` or `master` in any case (also with `refs/heads/`), never a full ref name such as `refs/tags/v1` and never a text that reads as a commit SHA (7 to 64 hex digits).
+1. `ref` (`$defs/ref`, `not`) is never `develop`, `staging`, `main` or `master` in any case, never a full ref name (`refs/...`: `refs/heads/x`, `refs/tags/v1`) and never a text that reads as a commit SHA (7 to 64 hex digits), even where a branch of that name exists.
    A protected branch of the workgroup settings is `branch_protected`, as for a push.
-2. The hard deny: a workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish`, in any case, is never started, whatever the allowlist says.
-3. The allowlist `ALLOWED`: the repository (owner/name in any case) and the workflow's file name (exactly) must be listed.
+2. The hard deny (`$defs/workflow`, `not`): a workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish`, in any case, is never started.
+   It is an assertion of its own next to the allowlist, so no entry lifts it; a test keeps every entry passing it.
+3. The allowlist (`$defs/allowed`, one `anyOf` entry per pair): the repository (a pattern of owner/name in any case) and the workflow's file name (a `const`, exactly) must be the pair of an entry.
    Its first entries are `DFXswiss/app` with `visual-update.yml` and `RealUnitCH/app` with `golden-regenerate.yaml`.
 
-The platform has no store of operation policies that an organization edits, so the allowlist is a constant of the runner, changed only by a reviewed pull request with its test (`docs/platform/runbooks/operator-github.md`, "Workflows sessions may start").
+`ops/objects.json#/$defs/params_github_workflow_dispatch` applies `workflow-dispatch.json#/$defs/params`, so the rules are part of the parameters' schema and every party validates the same reviewed text.
+The guest refuses a request locally with the contracts its golden bundles (`request_operation`).
+The runner repeats the check with a byte copy of the file that it ships as package data (`src/agent_runner/operations/contracts/workflow-dispatch.json`, a test keeps it equal) and the guest's own validator (`agent_runner/operations/contract.py`).
+The contracts' keyword subset gains `not` (one schema object) for this; the guest's validator, both harnesses and `contracts/README.md` take it.
+
+Why (decision of the coordinator, 2026-12-15, after Review 2 of pull request 1259): a list that admits or refuses is a decision, and a device decides nothing the hub can decide (rule E-76, [ADR-820](820-a-device-decides-nothing.md)); first they were a constant of the runner (`dispatch_policy.py`), which Review 2 refused.
+The hub cannot decide them either: it never sees repository, workflow or branch names (zero-knowledge hub, ADR-003).
+A contract is neither: it is reviewed data that every party validates alike, like the form of every other parameter, and no rule of the runner's code names a repository, a workflow or a branch.
+An entry is added by a reviewed change of `contracts/workflow-dispatch.json` with its byte copy and tests and a guest contract change, so the guests learn it with their next golden (`docs/platform/runbooks/operator-github.md`, "Workflows sessions may start").
 
 ### 3. The pre-check (`agent_runner/github/dispatch.py`)
 
@@ -49,7 +58,7 @@ The platform has no store of operation policies that an organization edits, so t
    The device never falls back on its own records or a default.
    The pull requests' head commit is the dispatch's `head_sha` (heads that differ mean the branch moved while it was read: `rights_denied`); without a pull request the device reads nothing more, a branch that does not exist is `not_found`.
    A link registered under an earlier epoch does not match, as for `milestone.link_pr` (ADR-1049 section 8).
-   The allowlist, the hard deny and the rule of release branches (section 2) stay formal checks of the runner until the owner decides where they live: the hub must not read the repository, workflow or branch names (zero-knowledge hub, ADR-003).
+   The allowlist, the hard deny and the ref rules (section 2) are the operation's contract, which the hub need not read: it never sees the repository, workflow or branch names (zero-knowledge hub, ADR-003).
 2. The workflow file must exist on that commit (`not_found` otherwise) and name the trigger `workflow_dispatch` outside a comment (`rights_denied` otherwise).
 3. The workflow file on that commit must be the same blob as the file of the same path on the repository's default branch (`default_branch` of `GET /repos/{r}`; GitHub's blob SHA of both), else `rights_denied`:
    a file the default branch does not have is refused with "The workflow file does not exist on <default branch>; a person dispatches a new workflow.",
@@ -94,8 +103,9 @@ An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list
 - A session produces visual baselines and goldens on its own pull request's branch without a person; the workflow commits them as the repository's workflow does.
 - Whether a branch belongs to the task is decided once, by the hub, from its links of the task: a session that moved devices gets the same answer, and no device's records admit a dispatch.
   The registration carries the link tags of the branch's open pull requests in plaintext, which tell the hub no repository, number or branch name.
-- A workflow that is not on the allowlist is refused with the sentence that a person adds it; the sessions' rules say the same.
+- A workflow that is not on the allowlist is refused (`params_invalid`) with the sentence that names the contract; a person adds an entry with a reviewed contract change, and the sessions' rules say the same.
 - No deploy, release or production workflow and no run on a release branch can be started through the platform, also not by an allowlist entry added by mistake.
+- The rules are one reviewed text that the guest and the runner validate alike; a device holds no list of its own, and a guest learns a new entry with the golden that bundles it (until then it refuses the pair locally).
 - A session runs an allowed workflow only as the repository's default branch holds its YAML: a pull request that changes an allowed workflow, or adds one - also through a branch it is stacked on - has it dispatched by a person until the change reaches the default branch.
 - A run the platform reports as started ran on exactly the checked head (`head_sha` of the result): a branch that moved after the check is refused before the dispatch, and a run of another head is cancelled and the operation fails.
   On a GitHub that answers `204` the run is not read back, so only the refusal before the dispatch holds.

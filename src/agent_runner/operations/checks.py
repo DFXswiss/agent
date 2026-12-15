@@ -19,11 +19,13 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`; `params_invalid`; the contract leaves
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
    `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves); `github.get_job_logs` names
-   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); `github.workflow_dispatch`: no release
-   branch, tag or SHA as `ref`, the hard deny and the allowlist of workflows (`dispatch_policy.check`,
-   `rights_denied`, ADR-1259); `loki.query`: the rules between the
-   fields of its time range (`loki.window.check`, `params_invalid` with pointers, ADR-775 section 4); `web.request`:
-   the address and the rules between its fields (`vaultuse.web.check`, `params_invalid` with pointers, ADR-904 S1b);
+   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); a type whose contract holds rules that
+   admit or refuse (`github.workflow_dispatch`: its allowlist, its hard deny and its ref rules, ADR-1259) is validated
+   with that contract part itself (`contract.check`, a byte copy of `contracts/workflow-dispatch.json`,
+   `params_invalid` with pointers; rule E-76: no rule of the runner admits a workflow); `loki.query`: the rules
+   between the fields of its time range (`loki.window.check`, `params_invalid` with pointers, ADR-775 section 4);
+   `web.request`: the address and the rules between its fields (`vaultuse.web.check`, `params_invalid` with
+   pointers, ADR-904 S1b);
    `mail.draft`, `mail.send`: at most 50 recipients together; `mail.label`: at least one of `add`, `remove`, `move`
    (`mail.rules`, `params_invalid` with pointers, ADR-904 S2a);
    `telegram.find`: `query` and `before_id` only with `chat`, no control character in `query`; `telegram.send`: a
@@ -63,12 +65,11 @@ from typing import Any
 
 from agent_runner import vm_size
 from agent_runner.dfxdebug import dto
-from agent_runner.github import dispatch_policy
 from agent_runner.loki import window
 from agent_runner.mail import rules as mail_rules
 from agent_runner.model.catalog import ACCESS_KINDS
 from agent_runner.model.selection import Catalog
-from agent_runner.operations import rules
+from agent_runner.operations import contract, rules
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.profiles.model import NAME_RE as PROFILE_NAME_RE
@@ -106,6 +107,13 @@ EVIDENCE_ITEMS = 50
 EVIDENCE_REF_LENGTH = 1000
 CHOICES = ("head", "base", "deleted", "edited")
 ISSUE_TITLE_MAX = 256
+WORKFLOW_FILE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,94}\.ya?ml")
+"""`contracts/ops/objects.json#/$defs/workflow_file`: a workflow's file name below `.github/workflows/` (ADR-1259)."""
+INPUT_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}")
+MAX_INPUTS = 10
+MAX_INPUT_LENGTH = 1000
+"""`inputs` of `github.workflow_dispatch`: at most `MAX_INPUTS` names, each with a text of at most `MAX_INPUT_LENGTH`
+characters (`contracts/ops/objects.json#/$defs/params_github_workflow_dispatch`)."""
 UPDATE_FIELDS = ("state", "title", "body", "labels")
 PULL_UPDATE_FIELDS = ("title", "body", "draft", "labels")
 
@@ -174,6 +182,25 @@ def _labels(value: object) -> bool:
         isinstance(value, list)
         and len(value) <= MAX_LABELS
         and all(isinstance(item, str) and LABEL_RE.fullmatch(item) is not None for item in value)
+    )
+
+
+def _workflow_file(value: object) -> bool:
+    return isinstance(value, str) and WORKFLOW_FILE_RE.fullmatch(value) is not None
+
+
+def _inputs(value: object) -> bool:
+    """`inputs` of `github.workflow_dispatch` (`MAX_INPUTS`, `INPUT_NAME_RE`, `MAX_INPUT_LENGTH`)."""
+    return (
+        isinstance(value, dict)
+        and len(value) <= MAX_INPUTS
+        and all(
+            isinstance(name, str)
+            and INPUT_NAME_RE.fullmatch(name) is not None
+            and isinstance(text, str)
+            and len(text) <= MAX_INPUT_LENGTH
+            for name, text in value.items()
+        )
     )
 
 
@@ -378,13 +405,13 @@ TYPES: Mapping[str, TypeRules] = {
     "github.rerun": TypeRules(
         {"repo": REPO, "run_id": _github_id, "failed_only": BOOL, "github_identity": UUID}, ("repo", "run_id")
     ),
-    # ADR-1259: an allowed workflow on the head branch of a pull request of the task (`dispatch_policy`)
+    # ADR-1259: the form; its allowlist, hard deny and ref rules are its contract's (`contract.check`)
     "github.workflow_dispatch": TypeRules(
         {
             "repo": REPO,
-            "workflow": dispatch_policy.workflow_valid,
+            "workflow": _workflow_file,
             "ref": BRANCH,
-            "inputs": dispatch_policy.inputs_valid,
+            "inputs": _inputs,
             "github_identity": UUID,
         },
         ("repo", "workflow", "ref"),
@@ -964,7 +991,6 @@ BETWEEN: Mapping[str, Callable[[Mapping[str, Any]], None]] = {
     "github.update_issue": _update_check,
     "github.update_pull_request": _pull_update_check,
     "github.get_job_logs": _job_logs_check,
-    "github.workflow_dispatch": dispatch_policy.check,
     "web.request": web.check,
     "mail.draft": mail_rules.recipients_check,
     "mail.send": mail_rules.recipients_check,
@@ -993,6 +1019,7 @@ def check(request: CheckRequest) -> dict[str, Any]:
     if op_type in SIZED:
         _size_check(params)
     _schema(op_type, params)
+    contract.check(op_type, params)
     if op_type == "github.commit":
         _commit_check(params)
         _paths_check(params)

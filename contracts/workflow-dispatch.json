@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/workflow-dispatch.json",
+  "title": "github.workflow_dispatch: the workflows a session may start and the branches it may name",
+  "description": "ADR-1259 (rule E-76, ADR-820; ADR-003): the allowlist, the hard deny and the ref rules of the operation type github.workflow_dispatch are part of its contract, not a rule of a device. ops/objects.json#/$defs/params_github_workflow_dispatch applies $defs/params, so every party validates the same reviewed text: the guest refuses a request locally with its bundled contracts, the runner repeats the check with a byte copy of this file (src/agent_runner/operations/contracts/workflow-dispatch.json), both params_invalid. An entry of $defs/allowed is added only by a reviewed change of this file (its byte copy, its tests and a guest contract change, docs/platform/runbooks/operator-github.md section 5); the hard deny of $defs/workflow is an assertion of its own that no entry lifts.",
+  "$defs": {
+    "params": {
+      "type": "object",
+      "description": "The rules on the parameters of github.workflow_dispatch that ops/objects.json#/$defs/params_github_workflow_dispatch adds to the form of each field: the pair of repo and workflow is an entry of $defs/allowed, workflow passes the hard deny of $defs/workflow, ref passes $defs/ref",
+      "properties": {
+        "repo": {},
+        "workflow": {
+          "$ref": "#/$defs/workflow"
+        },
+        "ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "inputs": {},
+        "github_identity": {}
+      },
+      "additionalProperties": false,
+      "$ref": "#/$defs/allowed"
+    },
+    "allowed": {
+      "description": "The allowlist: the workflows a session may start, one entry per repository and workflow; the repository in any case (GitHub's owner and name are case-insensitive), the workflow's file name below .github/workflows exactly",
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "DFXswiss/app: the visual baselines of the web app's tests (task 01a276e6, DFXswiss/app#2023)",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[Dd][Ff][Xx][Ss][Ww][Ii][Ss][Ss]/[Aa][Pp][Pp]$"
+            },
+            "workflow": {
+              "const": "visual-update.yml"
+            },
+            "ref": {},
+            "inputs": {},
+            "github_identity": {}
+          },
+          "required": [
+            "repo",
+            "workflow"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "RealUnitCH/app: the Flutter goldens of the app",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[Rr][Ee][Aa][Ll][Uu][Nn][Ii][Tt][Cc][Hh]/[Aa][Pp][Pp]$"
+            },
+            "workflow": {
+              "const": "golden-regenerate.yaml"
+            },
+            "ref": {},
+            "inputs": {},
+            "github_identity": {}
+          },
+          "required": [
+            "repo",
+            "workflow"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "workflow": {
+      "description": "The hard deny: a workflow whose file name holds deploy, release, prd, prod, production or publish, in any case, is never started; an assertion of its own next to $defs/allowed, so no entry of the allowlist lifts it",
+      "not": {
+        "type": "string",
+        "pattern": "^[^\u0000-\u001f]*([Dd][Ee][Pp][Ll][Oo][Yy]|[Rr][Ee][Ll][Ee][Aa][Ss][Ee]|[Pp][Rr][Dd]|[Pp][Rr][Oo][Dd]|[Pp][Rr][Oo][Dd][Uu][Cc][Tt][Ii][Oo][Nn]|[Pp][Uu][Bb][Ll][Ii][Ss][Hh])[^\u0000-\u001f]*$"
+      }
+    },
+    "ref": {
+      "description": "A dispatch runs only on the head branch of a pull request: never develop, staging, main or master (in any case), never a full ref name (refs/...: a tag or another ref) and never a text that reads as a commit SHA (7 to 64 hexadecimal digits), even where a branch of that name exists",
+      "not": {
+        "type": "string",
+        "pattern": "^([Dd][Ee][Vv][Ee][Ll][Oo][Pp]|[Ss][Tt][Aa][Gg][Ii][Nn][Gg]|[Mm][Aa][Ii][Nn]|[Mm][Aa][Ss][Tt][Ee][Rr]|refs/[^\u0000-\u001f]*|[0-9A-Fa-f]{7,64})$"
+      }
+    }
+  }
+}

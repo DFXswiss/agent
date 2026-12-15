@@ -366,8 +366,8 @@ MANDATORY = [
     "the logs and the re-run need a sign-in at GitHub, so never ask a person for them.",
     # ADR-1259: an artefact only a workflow produces comes from an allowed workflow on the pull request's branch
     "started with `github.workflow_dispatch` on your pull request's branch, never from a work VM",
-    "never one whose name holds deploy, release, prd, prod, production or publish, never on develop, staging, main or"
-    " master, a tag or a SHA",
+    "never one whose name holds deploy, release, prd, prod, production or publish, and never a dispatch on develop,"
+    " staging, main or master, a `refs/` name or a SHA",
     # ADR-692: the repository re-runs a run held for Review 1 itself, a limited number of times
     "Never re-run a run held for Review 1: the repository re-runs it itself once the Review 1 comment of its head"
     " exists",

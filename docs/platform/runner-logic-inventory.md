@@ -5242,8 +5242,6 @@ covers that.
   - Items: none - GitHub reads and the dispatch of `github.workflow_dispatch` (ADR-1259): the open pull requests of the branch, the workflow file and the tip are facts; whether the branch is the task's is the hub's decision from its own links (check H4c), and the executor carries out only a dispatch whose answer names the hub's tag (`decision_missing` otherwise)
 - Module: `src/agent_runner/github/dispatch_facts.py`
   - Items: none - the form of the facts of `github.workflow_dispatch` for the hub (the link tags of `crypto.pr_link_tag`) and of the hub's answer, and the check that the executor got the hub's decision (ADR-1259 section 3, rule E-76); it admits nothing by a rule of its own and has no default
-- Module: `src/agent_runner/github/dispatch_policy.py`
-  - Items: none - open: the allowlist, hard deny and release-branch rule of `github.workflow_dispatch` (ADR-1259 section 2) admit or refuse by a rule of the runner (Review 2 of #1259, E-76); where they live (contract schema, facts for the hub, or a blind allowlist at the hub; ADR-003) is the owner's pending decision, and a new `moves` item would itself be a defect
 - Module: `src/agent_runner/github/events.py`
   - Items: DW-02, DW-03
 - Module: `src/agent_runner/github/executors.py`
@@ -5656,6 +5654,8 @@ covers that.
   - Items: SE-41, SE-48
 - Module: `src/agent_runner/operations/contentfree.py`
   - Items: none - format: the stored form of an operation's parameters and result without file contents (sizes, SHA-256, a command's program name; owner decision of 2026-12-12) and its answer form; `PROGRAM_KEPT` is the contract's bound (format, bound)
+- Module: `src/agent_runner/operations/contract.py`
+  - Items: none - format: validates the parameters of a type against a part of its contract as it is (`github.workflow_dispatch`: allowlist, hard deny and ref rules of `contracts/workflow-dispatch.json`, ADR-1259), with a shipped byte copy and the guest's validator; the contract decides, and the module names no repository, workflow or branch (rule E-76)
 - Module: `src/agent_runner/operations/dedupe.py`
   - Items: SE-50
 - Module: `src/agent_runner/operations/drain.py`

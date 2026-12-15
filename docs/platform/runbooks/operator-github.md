@@ -137,26 +137,30 @@ Counters (08-monitoring.md §3): `agent_runner_operator_github_connects_total` a
 ## 5. Workflows sessions may start
 
 This section holds for every GitHub identity, not only the operator's account ([ADR-1259](../adr/1259-sessions-start-allowed-workflows.md)).
-A session starts a GitHub Actions workflow with `github.workflow_dispatch` only when the workflow is on the platform's allowlist of its repository.
-The allowlist is the mapping `ALLOWED` in `src/agent_runner/github/dispatch_policy.py`: the repository as `owner/name` in lower case, and the set of workflow file names below `.github/workflows/`, written exactly as in the repository.
-It holds `dfxswiss/app` with `visual-update.yml` and `realunitch/app` with `golden-regenerate.yaml`.
-No setting, no device file and no web page changes it.
+A session starts a GitHub Actions workflow with `github.workflow_dispatch` only when the pair of repository and workflow is an entry of the allowlist in the operation's contract.
+The allowlist is `$defs/allowed` of `contracts/workflow-dispatch.json`: one `anyOf` entry per pair, the repository as a pattern of `owner/name` in any case (`^[Dd][Ff][Xx][Ss][Ww][Ii][Ss][Ss]/[Aa][Pp][Pp]$`) and the workflow's file name below `.github/workflows/` as a `const`, written exactly as in the repository.
+It holds `DFXswiss/app` with `visual-update.yml` and `RealUnitCH/app` with `golden-regenerate.yaml`.
+No setting, no device file, no constant of the runner and no web page changes it: the guest refuses a request against the contracts its golden bundles, and the runner against its byte copy of the file (`src/agent_runner/operations/contracts/workflow-dispatch.json`).
 
 To add an entry:
 
 1. Check that the workflow produces an artefact of a pull request on its own branch (baselines, goldens) and never deploys, releases or publishes anything.
-2. Open a pull request against `develop` that adds the file name to the repository's set in `ALLOWED` (a new repository gets its own key) and names it in `test_the_allowlist_names_the_workflows_of_the_two_apps` of `tests/platform/runner/github/test_workflow_dispatch.py`.
-3. The entry takes effect on a device once the release that holds it runs there.
+2. Open a pull request against `develop` that
+   - adds an entry to `$defs/allowed` of `contracts/workflow-dispatch.json` (copy an entry: `description`, the repository's pattern, the workflow's `const`; `ref`, `inputs` and `github_identity` stay `{}`);
+   - copies the file byte for byte to `src/agent_runner/operations/contracts/workflow-dispatch.json`;
+   - names the pair in `test_the_allowlist_names_the_workflows_of_the_two_apps` and the count in `test_no_entry_of_the_allowlist_falls_under_the_hard_deny` (`tests/platform/runner/github/test_workflow_dispatch.py`);
+   - records a guest contract change (`python scripts/guest_version.py --record <NAME> --summary "<one sentence>"`, `contracts/README.md`) with a note in `contracts/changes/`.
+3. The entry takes effect once both sides hold it: on a device when the release that holds it runs there, and in a session's VM with the golden that bundles it; until then the side without it refuses the pair (`params_invalid`).
 
-A workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish` is refused whatever the allowlist says, and so is a dispatch on `develop`, `staging`, `main`, `master`, a tag or a SHA; rename such a workflow instead of adding it.
+A workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish` is refused whatever the allowlist says (`$defs/workflow` of the contract, an assertion of its own that no entry lifts), and so is a dispatch on `develop`, `staging`, `main`, `master` (any case), a `refs/` name or a SHA (`$defs/ref`); rename such a workflow instead of adding it.
 A dispatch is also refused while the workflow file on the pull request's branch differs from the file on the repository's default branch, or the default branch does not have it: a session never runs a workflow YAML that was changed outside the default branch, also not through a pull request stacked on another branch.
 The check protects the YAML (steps, permissions, exposed secrets); the dispatched workflow runs the branch's own code by design, which can use what the default branch's YAML exposes.
 Whether the branch belongs to an open pull request of the session's task is decided by the hub from its own links of the task (`hub.pr_link`; check H4c, `src/agent_hub/operations/dispatch.py`), never by a device's records: the device names the link tags of the branch's open pull requests in the registration, and the hub answers the tag it matched.
 The run is held to the checked head: a branch that moved after the check is refused before the dispatch, and a run GitHub started on another head is cancelled (on a GitHub Enterprise Server that answers `204`, only the refusal before the dispatch holds).
 The identity needs Actions read and write and Contents read on the repository (a GitHub App: the repository permissions Actions and Contents, `docs/github-app-company-identity.md`).
 
-- Sign: `github.workflow_dispatch` is refused with "The workflow is not on the platform's list of workflows a session may start for this repository"
-  - Cause and fix: no entry for the repository and file name: add one as above, or let a person start the workflow by hand
+- Sign: `github.workflow_dispatch` is refused `params_invalid` with "The parameters do not match the contract of github.workflow_dispatch (contracts/workflow-dispatch.json)"
+  - Cause and fix: the pointer names the field: `/params` alone (with `repo` or `workflow`) - no entry for the pair: add one as above, or let a person start the workflow by hand; `/params/workflow` - the hard deny: rename the workflow; `/params/ref` - a release branch, a `refs/` name or a SHA: name the pull request's head branch
 - Sign: it is refused with "The workflow does not declare the trigger workflow_dispatch on the head of the branch"
   - Cause and fix: the workflow file on the pull request's head has no `workflow_dispatch` trigger: add it to the workflow in the repository
 - Sign: it is refused with "The workflow file on the branch differs from the one on <default branch>" or "The workflow file does not exist on <default branch>"

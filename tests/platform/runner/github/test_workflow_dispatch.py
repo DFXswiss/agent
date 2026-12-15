@@ -24,6 +24,7 @@ import asyncio
 import base64
 import copy
 import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -33,12 +34,13 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_guest.schema import SchemaSet
 from agent_hub.operations import types as hub_types
 from agent_hub.profiles import model as profiles
 from agent_runner.crypto import context as crypto_context
-from agent_runner.github import dispatch, dispatch_facts, dispatch_policy
+from agent_runner.github import dispatch, dispatch_facts
 from agent_runner.github.client import GitHubError, GitHubOptions
-from agent_runner.operations import checks, register
+from agent_runner.operations import checks, contract, register
 from agent_runner.operations import dedupe as op_dedupe
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 
@@ -61,16 +63,38 @@ TAG_A = "A" * 43
 TAG_B = "B" * 42 + "A"
 
 
+def allow(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, entries: dict[str, frozenset[str]]) -> None:
+    """The runner validates with a copy of `contracts/workflow-dispatch.json` whose allowlist also names `entries`
+    (repository -> workflows, the repository in any case as in the contract); the hard deny and the ref rules stay."""
+    document = json.loads((contract.ROOT / CONTRACT).read_text(encoding="utf-8"))
+    template = document["$defs"]["allowed"]["anyOf"][0]
+    for repo, workflows in entries.items():
+        for workflow in sorted(workflows):
+            entry = copy.deepcopy(template)
+            entry["properties"]["repo"]["pattern"] = "^" + "".join(any_case(char) for char in repo) + "$"
+            entry["properties"]["workflow"]["const"] = workflow
+            document["$defs"]["allowed"]["anyOf"].append(entry)
+    (tmp_path / CONTRACT).write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.setattr(contract, "SCHEMAS", SchemaSet(tmp_path))
+
+
+def any_case(char: str) -> str:
+    return f"[{char.upper()}{char.lower()}]" if char.isalpha() else char
+
+
 @pytest.fixture
-def listed(monkeypatch: pytest.MonkeyPatch) -> None:
+def listed(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     """The allowlist names the workflows of `octo-org/hello` the tests start."""
-    monkeypatch.setattr(dispatch_policy, "ALLOWED", LISTED)
+    allow(monkeypatch, tmp_path_factory.mktemp("contract"), LISTED)
 
 
-# -- the formal rules ------------------------------------------------------------------------------------------------
+# -- the formal rules: the contract's allowlist, hard deny and ref rules ---------------------------------------------
 
 ALL = replace(SETTINGS, repositories=frozenset({"dfxswiss/app", "realunitch/app", "octo-org/hello"}))
 APP = {"repo": "DFXswiss/app", "workflow": VISUAL, "ref": "feat/x"}
+CONTRACT = "workflow-dispatch.json"
+SOURCE = Path(__file__).resolve().parents[4] / "contracts"
+SENTENCE = contract.SENTENCES["github.workflow_dispatch"]
 
 
 def checked(params: dict[str, Any], **changes: Any) -> dict[str, Any]:
@@ -83,52 +107,135 @@ def refusal(params: dict[str, Any], **changes: Any) -> CheckFailed:
     return caught.value
 
 
+def contract_refusal(params: dict[str, Any], pointer: str) -> None:
+    """`params_invalid` with the contract's sentence: exactly the field `pointer`, or for `""` (the pair is no entry
+    of the allowlist) the parameters as a whole after the fields of the closest entry."""
+    found = refusal(params)
+    assert (found.code, found.message) == ("params_invalid", SENTENCE)
+    if pointer:
+        assert found.pointers == [f"/params{pointer}"]
+    else:
+        assert found.pointers is not None
+        assert found.pointers[-1] == "/params"
+        assert set(found.pointers[:-1]) <= {"/params/repo", "/params/workflow"}, found.pointers
+
+
+def test_the_runner_ships_the_contract_byte_for_byte() -> None:
+    """Rule E-76: the runner holds no list of its own - its copy is `contracts/workflow-dispatch.json` itself, and
+    the operation's parameters apply it (`ops/objects.json#/$defs/params_github_workflow_dispatch`)."""
+    assert (contract.ROOT / CONTRACT).read_bytes() == (SOURCE / CONTRACT).read_bytes()
+    assert sorted(path.name for path in contract.ROOT.iterdir()) == [CONTRACT]
+    objects = json.loads((SOURCE / "ops" / "objects.json").read_text(encoding="utf-8"))
+    assert objects["$defs"]["params_github_workflow_dispatch"]["$ref"] == f"../{CONTRACT}#/$defs/params"
+    assert set(contract.PARTS) == set(contract.SENTENCES) == {"github.workflow_dispatch"}
+    assert contract.PARTS["github.workflow_dispatch"] == f"{CONTRACT}#/$defs/params"
+
+
 def test_the_allowlist_names_the_workflows_of_the_two_apps() -> None:
     """The initial entries (ADR-1259 section 2): the visual baselines of DFXswiss/app and the goldens of
-    RealUnitCH/app, the repository in any case, the file name exactly; no entry falls under the hard deny."""
-    found = checked({**APP, "ref": "refs/heads/feat/x", "inputs": {"update": "all", "_b-2": ""}})
+    RealUnitCH/app, the repository in any case, the file name exactly."""
+    found = checked({**APP, "inputs": {"update": "all", "_b-2": ""}})
     assert found == {**APP, "inputs": {"update": "all", "_b-2": ""}}
     assert checked({"repo": "RealUnitCH/app", "workflow": "golden-regenerate.yaml", "ref": "fix-goldens"})
-    assert dispatch_policy.listed("dfxswiss/APP", VISUAL)
+    assert checked({**APP, "repo": "dfxswiss/APP"})
+    assert checked({"repo": "REALUNITCH/App", "workflow": "golden-regenerate.yaml", "ref": "x"})
     for repo, workflow in (
         ("DFXswiss/app", "golden-regenerate.yaml"),
         ("DFXswiss/app", "Visual-Update.yml"),
+        ("DFXswiss/app", "visual-update.yaml"),
         ("DFXswiss/app", "ci.yml"),
         ("RealUnitCH/app", VISUAL),
         ("octo-org/hello", VISUAL),
+        ("DFXswiss/app2", VISUAL),
+        ("DFXswiss/ap", VISUAL),
     ):
-        miss = refusal({**APP, "repo": repo, "workflow": workflow})
-        assert (miss.code, miss.message) == ("rights_denied", dispatch_policy.NOT_LISTED), (repo, workflow)
-    assert not any(dispatch_policy.denied(name) for names in dispatch_policy.ALLOWED.values() for name in names)
+        contract_refusal({**APP, "repo": repo, "workflow": workflow}, "")
+
+
+def test_no_entry_of_the_allowlist_falls_under_the_hard_deny() -> None:
+    """Each entry passes the hard deny of the contract (`$defs/workflow`); a future entry that did not would never
+    admit anything, as the deny is an assertion of its own (next test)."""
+    document = json.loads((SOURCE / CONTRACT).read_text(encoding="utf-8"))
+    entries = document["$defs"]["allowed"]["anyOf"]
+    assert len(entries) == 2
+    schemas = SchemaSet(SOURCE)
+    for entry in entries:
+        workflow = entry["properties"]["workflow"]["const"]
+        assert schemas.is_valid(f"{CONTRACT}#/$defs/workflow", workflow), workflow
+        assert entry["required"] == ["repo", "workflow"]
 
 
 @pytest.mark.parametrize(
     "workflow",
-    ["deploy-preview.yml", "Release.yaml", "app-prd.yml", "prod-smoke.yml", "PRODUCTION.yml", "publish_docs.yaml"],
+    [
+        "deploy-preview.yml",
+        "Release.yaml",
+        "app-prd.yml",
+        "prod-smoke.yml",
+        "PRODUCTION.yml",
+        "publish_docs.yaml",
+        "visual-update-DePlOy.yml",
+        "pReLeAsE.yml",
+        "x.prod.yml",
+    ],
 )
-def test_the_hard_deny_holds_whatever_the_allowlist_says(monkeypatch: pytest.MonkeyPatch, workflow: str) -> None:
-    monkeypatch.setattr(dispatch_policy, "ALLOWED", {"dfxswiss/app": frozenset({workflow})})
-    denied = refusal({**APP, "workflow": workflow})
-    assert (denied.code, denied.message) == ("rights_denied", dispatch_policy.DENIED)
+def test_the_hard_deny_holds_whatever_the_allowlist_says(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, workflow: str
+) -> None:
+    """Even an entry that names the workflow exactly does not lift the deny: `params_invalid` on `/workflow`."""
+    allow(monkeypatch, tmp_path, {"dfxswiss/app": frozenset({workflow})})
+    contract_refusal({**APP, "workflow": workflow}, "/workflow")
 
 
 @pytest.mark.parametrize(
-    ("ref", "message"),
+    ("ref", "pointer"),
     [
-        ("develop", dispatch_policy.RELEASE_REF),
-        ("Develop", dispatch_policy.RELEASE_REF),
-        ("STAGING", dispatch_policy.RELEASE_REF),
-        ("main", dispatch_policy.RELEASE_REF),
-        ("refs/heads/Main", dispatch_policy.RELEASE_REF),
-        ("mAsTeR", dispatch_policy.RELEASE_REF),
-        ("refs/tags/v1.2.3", dispatch_policy.NOT_BRANCH),
-        ("abc1234", dispatch_policy.NOT_BRANCH),
-        ("A" * 40, dispatch_policy.NOT_BRANCH),
+        ("develop", "/ref"),
+        ("Develop", "/ref"),
+        ("STAGING", "/ref"),
+        ("main", "/ref"),
+        ("Main", "/ref"),
+        ("mAsTeR", "/ref"),
+        ("refs/heads/feat/x", "/ref"),
+        ("refs/heads/Main", "/ref"),
+        ("refs/tags/v1.2.3", "/ref"),
+        ("abc1234", "/ref"),
+        ("ABCDEF0", "/ref"),
+        ("A" * 40, "/ref"),
+        ("0" * 64, "/ref"),
     ],
 )
-def test_a_dispatch_never_names_a_release_branch_a_tag_or_a_sha(ref: str, message: str) -> None:
-    found = refusal({**APP, "ref": ref})
-    assert (found.code, found.message) == ("rights_denied", message)
+def test_a_dispatch_never_names_a_release_branch_a_ref_name_or_a_sha(ref: str, pointer: str) -> None:
+    contract_refusal({**APP, "ref": ref}, pointer)
+
+
+@pytest.mark.parametrize("ref", ["developer", "main-fix", "feat/main", "abc123", "abc1234x", "0" * 65, "Refs/x"])
+def test_a_branch_that_only_resembles_them_passes(ref: str) -> None:
+    assert checked({**APP, "ref": ref})["ref"] == ref
+
+
+def test_the_guest_and_the_runner_validate_the_same_contract() -> None:
+    """The guest refuses a request locally against `ops/github.workflow_dispatch.params.json` of its bundled contracts;
+    the same parameters are what the runner's copy refuses."""
+    guest = SchemaSet(SOURCE)
+    rel = "ops/github.workflow_dispatch.params.json"
+    for params in (
+        APP,
+        {"repo": "RealUnitCH/app", "workflow": "golden-regenerate.yaml", "ref": "fix", "inputs": {"a": "b"}},
+    ):
+        assert guest.errors(rel, params) == []
+        assert checked(params)
+    for params in (
+        {**APP, "workflow": "ci.yml"},
+        {**APP, "repo": "octo-org/hello"},
+        {**APP, "ref": "MAIN"},
+        {**APP, "ref": "refs/heads/x"},
+        {**APP, "ref": "deadbeef"},
+    ):
+        assert guest.errors(rel, params), params
+        assert refusal(params).code == "params_invalid", params
+    violations = guest.errors(rel, {**APP, "ref": "main"})
+    assert [(found.pointer, found.keyword) for found in violations] == [("/ref", "not")]
 
 
 def test_the_other_formal_rules_of_a_dispatch() -> None:
@@ -149,8 +256,8 @@ def test_the_other_formal_rules_of_a_dispatch() -> None:
         ({"workflow": "x" * 96 + ".yml"}, "/params/workflow"),
         ({"workflow": 7}, "/params/workflow"),
         ({"ref": "a..b"}, "/params/ref"),
-        ({"inputs": {f"k{n}": "v" for n in range(dispatch_policy.MAX_INPUTS + 1)}}, "/params/inputs"),
-        ({"inputs": {"k": "v" * (dispatch_policy.MAX_INPUT_LENGTH + 1)}}, "/params/inputs"),
+        ({"inputs": {f"k{n}": "v" for n in range(checks.MAX_INPUTS + 1)}}, "/params/inputs"),
+        ({"inputs": {"k": "v" * (checks.MAX_INPUT_LENGTH + 1)}}, "/params/inputs"),
         ({"inputs": {"k": 1}}, "/params/inputs"),
         ({"inputs": {"1k": "v"}}, "/params/inputs"),
         ({"inputs": {"k k": "v"}}, "/params/inputs"),
@@ -164,7 +271,7 @@ def test_the_parameters_of_a_dispatch(changes: dict[str, Any], pointer: str) -> 
 
 
 def test_the_bounds_of_the_inputs() -> None:
-    most = {f"k{n}": "v" * dispatch_policy.MAX_INPUT_LENGTH for n in range(dispatch_policy.MAX_INPUTS)}
+    most = {f"k{n}": "v" * checks.MAX_INPUT_LENGTH for n in range(checks.MAX_INPUTS)}
     assert checked({**APP, "inputs": most})["inputs"] == most
     assert checked({**APP, "inputs": {}})["inputs"] == {}
 
@@ -535,11 +642,13 @@ def test_the_workflow_file_of_a_dispatch(
         links.numbers.add(on_it["number"])
         stacked = await r.run(sid, "github.workflow_dispatch", {**OWN, "ref": "stacked", "workflow": "changed.yml"})
         assert (refused(stacked), message(stacked)) == ("rights_denied", dispatch.CHANGED.format(base="main"))
-        # refused before the pre-check: a workflow outside the allowlist, a release branch
+        # refused by the contract before the pre-check asks GitHub: a workflow outside the allowlist, a release branch
+        asked = len(github.journal())
         unlisted = await r.run(sid, "github.workflow_dispatch", {**OWN, "workflow": "other.yml"})
-        assert (refused(unlisted), message(unlisted)) == ("rights_denied", dispatch_policy.NOT_LISTED)
+        assert (refused(unlisted), message(unlisted)) == ("params_invalid", SENTENCE)
         main = await r.run(sid, "github.workflow_dispatch", {**OWN, "ref": "Main"})
-        assert (refused(main), message(main)) == ("rights_denied", dispatch_policy.RELEASE_REF)
+        assert (refused(main), message(main)) == ("params_invalid", SENTENCE)
+        assert len(github.journal()) == asked
         assert repo.workflow_runs == []
 
     run10(store_dsn, github, tmp_path, body)

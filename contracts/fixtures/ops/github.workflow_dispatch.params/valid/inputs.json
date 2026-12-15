@@ -1,5 +1,5 @@
 {
-  "repo": "example-org/example-repo",
+  "repo": "realunitch/APP",
   "workflow": "golden-regenerate.yaml",
   "ref": "fix-goldens",
   "inputs": {

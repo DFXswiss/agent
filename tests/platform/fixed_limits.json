@@ -1345,7 +1345,18 @@
    "MAX_PAGE": "time",
    "MAX_PER_PAGE": "time",
    "MAX_POINTERS": "answer",
-   "VAULT_ITEMS_MAX": "answer"
+   "VAULT_ITEMS_MAX": "answer",
+   "MAX_INPUTS": "external",
+   "MAX_INPUT_LENGTH": "size"
+  },
+  "src/agent_runner/operations/contract.py": {
+   "MAX_POINTERS": "answer"
+  },
+  "src/agent_runner/github/dispatch.py": {
+   "MAX_PULLS": "answer"
+  },
+  "src/agent_hub/operations/dispatch.py": {
+   "MAX_TAGS": "answer"
   },
   "src/agent_runner/operations/journal.py": {
    "MAX_DEPTH": "structure"
@@ -2378,7 +2389,8 @@
    "/properties/mailboxes/maxItems": "answer"
   },
   "contracts/api/device-operations.request.json": {
-   "/oneOf/0/properties/mac_booking/properties/duration_minutes/maximum": "setting"
+   "/oneOf/0/properties/mac_booking/properties/duration_minutes/maximum": "setting",
+   "/oneOf/0/properties/dispatch_pull/properties/tags/maxItems": "answer"
   },
   "contracts/api/device-operations.response.json": {
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting",
@@ -3465,6 +3477,7 @@
    "/properties/models/additionalProperties/properties/max_output/maximum": "integer"
   },
   "contracts/ops/objects.json": {
+   "/$defs/params_github_workflow_dispatch/properties/inputs/maxProperties": "external",
    "/$defs/result_milestone_list/properties/milestones/items/properties/reasons/maxItems": "answer",
    "/$defs/result_milestone_list/properties/milestones/maxItems": "page",
    "/$defs/result_milestone_show/properties/items/maxItems": "open",

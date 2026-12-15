@@ -5,8 +5,10 @@ Since ADR-552 a public repository's tests run only on GitHub's runners, and some
 (the visual baselines of `DFXswiss/app`, the Flutter goldens of `RealUnitCH/app`). This type starts such a workflow
 with the token the platform already uses for the task's GitHub operations, built like `github.rerun` (`actions`).
 
-The formal checks (`checks.TYPES`, `dispatch_policy.check`) have refused every workflow that is not on the allowlist,
-every name of the hard deny and every release branch, tag or SHA before the pre-check runs.
+The formal checks have refused every workflow that is not on the allowlist, every name of the hard deny and every
+release branch, `refs/` name or SHA before the pre-check runs (`params_invalid`): these rules are part of the
+operation's contract (`contracts/workflow-dispatch.json`), which the runner validates as it is
+(`agent_runner.operations.contract`); no rule of this package admits a workflow.
 
 Pre-check `check` (after the identity resolution); it reads facts at GitHub and names them, it decides nothing about
 the task (rule E-76, ADR-820):

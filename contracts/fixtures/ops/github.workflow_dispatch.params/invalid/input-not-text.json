@@ -1,5 +1,5 @@
 {
-  "repo": "example-org/example-repo",
+  "repo": "DFXswiss/app",
   "workflow": "visual-update.yml",
   "ref": "feature/x",
   "inputs": {
