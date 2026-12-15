@@ -906,7 +906,9 @@ The measured CPU of the sessions and work VMs (test runs included) of the organi
 The integral is the rule of a task's consumption (ADR-477 §2, `agent_hub.monitoring.rollup.FIGURES`): each raw sample covers 15 s, each rollup bucket its samples' 15 s each, at most 300 s.
 A session counts for its owner (`hub.session.owner_id`), a work VM for the owner of its session (`agent_hub.monitoring.rollup.owners`: the session of its newest raw sample, else the one its totals were folded for).
 The samples of a work VM that did not run are left out (`RAN`, §4).
-A session counts by its lifetime, as the window takes it: a part of the window read from one table that starts more than one 5-minute bucket after the session ended is not read for it (`SESSION_GRACE`, a runner clock ahead of the hub's), which spares the long ranges a lookup per ended session.
+A session counts by its lifetime, as the window takes it, with one 5-minute bucket of grace after its end (`SESSION_GRACE`, a runner clock ahead of the hub's).
+The per-session read (`measured_entities`) applies that lifetime in every part of the window: a part read from one table that starts more than the grace after the session ended is not read for it.
+The per-person read (`measured`) applies it only in the raw part, so once the back-fill reached the window, samples stamped later than a session's end plus the grace count in the rolled-up parts.
 A workgroup VM is no person's: the sessions in it are counted by their own measurement (the session's cgroup), the VM's host cost is not split.
 Only sessions of workgroups the caller reads (`wg:read`) count, as in the overview's session list; their work VMs follow their session.
 The per-person sums are one pure function (`agent_hub.monitoring.capacity.people_of`): the persons with any measured CPU in the window, each with its core-seconds, the seconds measured, the core-seconds of its sessions and of its work VMs, the number of its sessions and work VMs, its mean cores over the window and its share of everybody's core-seconds.

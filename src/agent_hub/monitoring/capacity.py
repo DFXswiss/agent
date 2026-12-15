@@ -37,12 +37,13 @@ FIGURES`); the samples of a work VM that did not run are left out (`agent_hub.mo
 hold none). Every range is read by `usage_plan`: the raw samples after the bucket the rollup pass reached, before it
 the two-hour rollups where complete and the 5-minute rollups at the edges, summed in `numeric`. A session counts
 for its owner, a work VM for the owner of its session (`agent_hub.monitoring.rollup.owners`). The sessions are those
-whose lifetime meets the window, and a part of the plan that starts more than `SESSION_GRACE` after a session ended is
-not read for it; the work VMs are found by their raw samples that name a session of those
-workgroups and, from the rollups, by the totals folded for such a session (`hub.metric_total`), and then attributed
-by `owners`. `people_of` sums per person. Once the back-fill of `runner_usage_entity`, `runner_usage_last`,
-`runner_usage_2h` and `runner_usage_day` reached the window (`usage_progress`), `measured` reads the same per person
-and bucket instead of per session.
+whose lifetime meets the window, and in the per-session read (`measured_entities`) a part of the plan that starts more
+than `SESSION_GRACE` after a session ended is not read for it; the work VMs are found by their raw samples that name a
+session of those workgroups and, from the rollups, by the totals folded for such a session (`hub.metric_total`), and
+then attributed by `owners`. `people_of` sums per person. Once the back-fill of `runner_usage_entity`,
+`runner_usage_last`, `runner_usage_2h` and `runner_usage_day` reached the window (`usage_progress`), `measured` reads
+the same per person and bucket instead of per session; it applies the lifetime and `SESSION_GRACE` only in the raw
+part, so samples stamped later than a session's end plus the grace count in its rolled-up parts.
 """
 
 from __future__ import annotations
@@ -579,9 +580,10 @@ _USAGE = {
 }
 """Per source the core-seconds and CPU seconds of a row `r`, and the filter of the samples that count."""
 SESSION_GRACE = BUCKET_SECONDS
-"""How long after its end a session's samples may still be stamped (a runner clock ahead of the hub's): a part of a
-window that starts later than this after the session ended is not read for it - the window itself takes a session by
-its lifetime the same way."""
+"""How long after its end a session's samples may still be stamped (a runner clock ahead of the hub's): in the
+per-session read (`measured_entities`) a part of a window that starts later than this after the session ended is not
+read for it - the window itself takes a session by its lifetime the same way; the per-person read (`measured`) applies
+it only in the raw part."""
 
 
 def _no_jit(connection: Connection) -> None:
