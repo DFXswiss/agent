@@ -2911,6 +2911,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.stream": {"properties": {}, "required": []},
     "read.stream.terminal": {"properties": {}, "required": []},
     "read.subscription": {"properties": {}, "required": []},
+    "read.subscription.limits": {"properties": {}, "required": []},
     "read.support.releases": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},

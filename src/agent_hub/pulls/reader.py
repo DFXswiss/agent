@@ -1,0 +1,362 @@
+"""The hub's pull reader (ADR-1137 sections 2, 3 and 5): the job `pulls.read`.
+
+The job runs one pass every second in a worker thread of the hub's job runner. The reader keeps its own event loop,
+so every call of the one App client (`github_app.GitHubApp`, its token and its rate guard) runs on that loop, one
+pass at a time. A pass:
+
+1. writes the reader's state on every listed repository (`not_configured` without the App variables; `throttled`
+   with `reader_reset_at` while the guard holds the reader; `ok` with `reconcile_seconds`, 60 or 300);
+2. while not throttled, reconciles every repository whose time has come: the repositories of a period are spread
+   evenly over it (the first one at once), and after a throttled time every repository is due at once and read
+   before any queued read (ADR-1137 section 3, "after the reset the reconciliation runs first"). A reconciliation
+   reads every page of the repository's open pull requests and, on its first page, the repository's facts, its
+   listed branches and (every 10 minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors`
+   it writes to `hub.core_repo.one_review_authors` (an empty list for a missing file or key); it puts every pull request
+   whose state fields differ from the stored ones (a stored row still waiting for the merge state counts as
+   differing once GitHub lists an answer), whose stored `counted` the repository's counting base (its listed
+   branches and the default branch just read) no longer gives, or whose stored class or `merge_ready` its stored
+   facts no longer give under the current waiver list (the one just read, else the one this process or the database
+   keeps), and every one the hub holds open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason
+   `reconcile`). The waiver comparison rests on the stored row, not on a change of the list: a changed list written
+   to the database while its re-reads were lost (a restart) or failed still finds every stale row at the next
+   reconciliation;
+3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
+   holds due: a pull request in full (all pages of its comments and checks), written by
+   `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
+   `UNKNOWN` is read again after 2, 4, 8, 16 and 30 seconds and then every 30 seconds (reason `mergeable`);
+4. sends the frame `pulls` (`{org_id}`, `frames.send`) to the readers of every organization whose stored answer
+   changed.
+
+The CI of a head and the class, `counted`, `merge_ready`, `release` and `on_head` come from `agent_hub.pulls.derive`,
+shared with the webhook routing; the reader adds what only it reads: the one-review waiver of `.github/pr-guard.json`
+and the workflow name of each check run (its check suite's workflow run).
+
+A repository GitHub does not let the App read keeps its read error (`not_installed`, `forbidden`). A refusal of the
+rate guard (`throttled`) or of GitHub (`rate_limited`) ends the pass and keeps what it was reading in the queue; any
+other failure of a read is logged with its code only and left to the next reconciliation (within 60 seconds).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+from agent_hub.db.pool import transaction
+from agent_hub.pulls import core_repos, derive, frames, rules, store
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls.graphql import (
+    GUARD_FILE,
+    PULL_QUERY,
+    AnswerInvalid,
+    Check,
+    Comment,
+    Listed,
+    Page,
+    Pull,
+    parse_page,
+    parse_pull,
+    pull_of,
+    reconcile_query,
+    repository_error,
+    variables,
+)
+from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
+
+LOG = logging.getLogger("agent_hub.pulls")
+PASS_SECONDS = 1.0
+GUARD_SECONDS = 600.0
+"""How often a reconciliation reads `.github/pr-guard.json` of the default branch (ADR-1137 section 5)."""
+MERGEABLE_DELAYS = (2.0, 4.0, 8.0, 16.0, 30.0)
+"""The waits before the merge state is read again while GitHub answers UNKNOWN; then every 30 seconds."""
+TAKE = 100
+HOLDING = frozenset({"throttled", "rate_limited"})
+ANSWERED = frozenset({"MERGEABLE", "CONFLICTING"})
+
+
+class Held(Exception):
+    """The guard or GitHub holds every query: the pass ends."""
+
+
+def _owner_name(repo: store.Repo) -> tuple[str, str]:
+    owner, _, name = str(repo.full_name).partition("/")
+    return owner, name
+
+
+@dataclass
+class Reader:
+    """The reader of one hub process (module docstring)."""
+
+    app: GitHubApp | None
+    queue: DirtyQueue = QUEUE
+    entries: Mapping[str, core_repos.CoreRepo] = field(default_factory=dict)
+    due: dict[UUID, float] = field(default_factory=dict)
+    guard_read: dict[UUID, float] = field(default_factory=dict)
+    waivers: dict[UUID, tuple[str, ...]] = field(default_factory=dict)
+    retries: dict[Key, int] = field(default_factory=dict)
+    was_held: bool = False
+    loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
+
+    def run(self, context: Any) -> set[UUID]:
+        """One pass (module docstring); the organizations it sent the frame to."""
+        self.entries = {entry.key: entry for entry in core_repos.load()}
+        changed = self.loop.run_until_complete(self._pass(context))
+        frames.send(changed)
+        return changed
+
+    async def _pass(self, context: Any) -> set[UUID]:
+        now = context.clock()
+        with transaction(context.pool) as connection:
+            repos = store.listed(connection)
+            changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
+        if self.app is None or self.app.guard.paused_until(now.timestamp()) is not None:
+            self.was_held = self.app is not None
+            return changed
+        readable = [repo for repo in repos if repo.full_name is not None]
+        try:
+            await self._reconcile_due(context, readable, now.timestamp(), changed)
+            # read the repositories again: a reconciliation of this pass may have written a repository's default
+            # branch (its first read), and a pull request read below derives `counted` from it
+            with transaction(context.pool) as connection:
+                readable = [repo for repo in store.listed(connection) if repo.full_name is not None]
+            await self._read_queue(context, {repo.id: repo for repo in readable}, changed)
+        except Held:
+            self.was_held = True
+        return changed
+
+    def _set_state(self, connection: Any, repo: store.Repo, now: datetime) -> bool:
+        if self.app is None:
+            return store.set_reader(connection, repo, "not_configured", None, None)
+        held = self.app.guard.paused_until(now.timestamp())
+        if held is not None:
+            return store.set_reader(connection, repo, "throttled", None, datetime.fromtimestamp(held, UTC))
+        return store.set_reader(connection, repo, "ok", self.app.guard.reconcile_seconds(now.timestamp()), None)
+
+    async def _reconcile_due(self, context: Any, repos: list[store.Repo], at: float, changed: set[UUID]) -> None:
+        assert self.app is not None
+        period = float(self.app.guard.reconcile_seconds(at) or 0)
+        if self.was_held:
+            # after a hold every repository is read at once, before any queued read (ADR-1137 section 3)
+            self.due = {repo.id: at for repo in repos}
+            self.was_held = False
+        for index, repo in enumerate(repos):
+            self.due.setdefault(repo.id, at + index * period / len(repos))
+        for repo in repos:
+            if self.due[repo.id] > at:
+                continue
+            self.due[repo.id] = max(self.due[repo.id] + period, at)
+            await self._guarded(self.reconcile(context, repo), repo, changed)
+
+    async def _guarded(self, work: Any, repo: store.Repo, changed: set[UUID]) -> None:
+        """Run one read; a hold ends the pass, any other failure is logged with its code."""
+        try:
+            if await work:
+                changed.add(repo.org_id)
+        except GitHubAppError as error:
+            if error.code in HOLDING:
+                raise Held from None
+            LOG.warning("pulls.read repo=%s failed: %s", repo.id, error.code)
+        except AnswerInvalid:
+            LOG.warning("pulls.read repo=%s failed: invalid_answer", repo.id)
+
+    async def reconcile(self, context: Any, repo: store.Repo) -> bool:
+        """Read every page of a repository's open pull requests (module docstring); True when an answer changed."""
+        assert self.app is not None
+        owner, name = _owner_name(repo)
+        now = context.clock()
+        guard = now.timestamp() - self.guard_read.get(repo.id, float("-inf")) >= GUARD_SECONDS
+        with transaction(context.pool) as connection:
+            stored = store.stored_pulls(connection, repo)
+        branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
+        seen: set[int] = set()
+        cursor: str | None = None
+        counting_base: str | None = None
+        changed = False
+        waiver: tuple[str, ...] = ()
+        while True:
+            first = cursor is None
+            answer = await self.app.graphql(
+                reconcile_query(len(repo.branches)),
+                variables(
+                    owner,
+                    name,
+                    cursor=cursor,
+                    first=first,
+                    guard=guard and first,
+                    guardPath=f"HEAD:{GUARD_FILE}",
+                    **branches,
+                ),
+            )
+            error = repository_error(answer)
+            if error is not None:
+                with transaction(context.pool) as connection:
+                    return store.set_read_error(connection, repo, error, now)
+            page = parse_page(answer, first=first, guard=guard and first, branches=repo.branches)
+            if first:
+                changed = self._write_first(context, repo, page, now) or changed
+                counting_base = derive.counting_base(repo.branches, page.default_branch)
+                # the waiver list a read of a pull request derives with now: a stored class or `merge_ready` that
+                # rests on another list differs, so a stale row heals at every reconciliation, whatever the database
+                # keeps and whether the read queued before was lost (a restart) or failed
+                waiver = self._waiver(repo)
+            for listed in page.pulls:
+                seen.add(listed.number)
+                if _differs(stored.get(listed.number), listed, counting_base, waiver):
+                    self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile")
+            if page.cursor is None:
+                break
+            cursor = page.cursor
+        for number, row in stored.items():
+            if row.state == "open" and number not in seen:
+                self.queue.enqueue(Key.pull(repo.id, number), "reconcile")
+        return changed
+
+    def _waiver(self, repo: store.Repo) -> tuple[str, ...]:
+        """The waiver list this process read last, else the one the database keeps (`hub.core_repo.one_review_authors`,
+        shared with the webhook hand-off); none read yet: no waiver, two reviews stay required."""
+        return self.waivers.get(repo.id, repo.one_review_authors or ())
+
+    def _write_first(self, context: Any, repo: store.Repo, page: Page, now: datetime) -> bool:
+        if page.guard is not None:
+            self.waivers[repo.id] = page.guard
+            self.guard_read[repo.id] = now.timestamp()
+        with transaction(context.pool) as connection:
+            changed = store.write_repo(
+                connection,
+                repo,
+                github_id=page.github_id,
+                private=page.private,
+                default_branch=page.default_branch,
+                open_issues=int(page.open_issues or 0),
+                one_review_authors=page.guard,
+                now=now,
+            )
+            for branch in page.branches:
+                changed = store.write_branch(connection, repo, branch, now) or changed
+        return changed
+
+    async def _read_queue(self, context: Any, repos: Mapping[UUID, store.Repo], changed: set[UUID]) -> None:
+        """Read the due keys; a key not read because the pass ended (a hold, a failure) waits again with its
+        reasons."""
+        pending = self.queue.take(TAKE)
+        try:
+            while pending:
+                item = pending[0]
+                repo = repos.get(item.key.repo_id)
+                if repo is not None:
+                    await self._guarded(self._read(context, repo, item), repo, changed)
+                self.queue.done(pending.pop(0).key)
+        finally:
+            for item in pending:
+                self.queue.done(item.key)
+                for reason in sorted(item.reasons):
+                    self.queue.enqueue(item.key, reason)
+
+    async def _read(self, context: Any, repo: store.Repo, item: Item) -> bool:
+        if item.key.kind != "pull":
+            return await self.reconcile(context, repo)
+        return await self.read_pull(context, repo, item.key.number, "reconcile" in item.reasons)
+
+    async def read_pull(self, context: Any, repo: store.Repo, number: int, by_reconcile: bool) -> bool:
+        """Read one pull request in full and write it; True when an answer changed."""
+        assert self.app is not None
+        owner, name = _owner_name(repo)
+        now = context.clock()
+        pull: Pull | None = None
+        comments: list[Comment] = []
+        checks: list[Check] = []
+        cursors: dict[str, str | None] = {"comments": None, "contexts": None}
+        wanted = {"comments": True, "contexts": True}
+        while wanted["comments"] or wanted["contexts"]:
+            answer = await self.app.graphql(
+                PULL_QUERY,
+                variables(
+                    owner,
+                    name,
+                    number=number,
+                    comments=cursors["comments"],
+                    contexts=cursors["contexts"],
+                    withComments=wanted["comments"],
+                    withContexts=wanted["contexts"],
+                ),
+            )
+            error = repository_error(answer)
+            if error is not None:
+                with transaction(context.pool) as connection:
+                    return store.set_read_error(connection, repo, error, now)
+            node = pull_of(answer)
+            if node is None:
+                return False
+            page = parse_pull(node)
+            pull = pull or page
+            comments.extend(page.comments)
+            checks.extend(page.checks)
+            cursors = {"comments": page.comments_cursor, "contexts": page.checks_cursor}
+            wanted = {"comments": page.comments_cursor is not None, "contexts": page.checks_cursor is not None}
+        assert pull is not None
+        whole = replace(pull, comments=tuple(comments), checks=tuple(checks), comments_cursor=None, checks_cursor=None)
+        entry = self.entries.get(repo.key)
+        context_of = store.Context(frozenset(() if entry is None else entry.heavy_suites), self._waiver(repo))
+        with transaction(context.pool) as connection:
+            written = store.write_pull(
+                connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
+            )
+        self._retry_mergeable(Key.pull(repo.id, number), written.pending)
+        return written.changed
+
+    def _retry_mergeable(self, key: Key, pending: bool) -> None:
+        if not pending:
+            self.retries.pop(key, None)
+            return
+        tries = self.retries.get(key, 0)
+        self.retries[key] = tries + 1
+        self.queue.enqueue(key, "mergeable", delay=MERGEABLE_DELAYS[min(tries, len(MERGEABLE_DELAYS) - 1)])
+
+
+def _differs(stored: store.Stored | None, listed: Listed, counting_base: str | None, waiver: tuple[str, ...]) -> bool:
+    """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3), its stored
+    `counted` from the one the repository's current counting base gives (a changed default branch or listing), or its
+    stored class or `merge_ready` from the ones its stored facts give under the current waiver list `waiver` (a
+    changed `one_review_authors`)."""
+    if stored is None or stored.state != "open":
+        return True
+    if stored.counted != derive.counts(stored.base, stored.head, counting_base):
+        return True
+    derived = derive.derive(stored.facts(), counting_base, one_review=rules.one_review(stored.author, waiver))
+    if (stored.pull_class, stored.merge_ready) != (derived.pull_class, derived.merge_ready):
+        return True
+    if (stored.updated_at, stored.head_sha, stored.ci, stored.comments) != (
+        listed.updated_at,
+        listed.head_sha,
+        rules.ci_of(listed.rollup),
+        listed.comments,
+    ):
+        return True
+    if listed.mergeable in ANSWERED:
+        # a stored row still waiting for the merge state (its retry lost with the process that queued it) is read
+        # once GitHub lists an answer, which ends its wait; while GitHub answers UNKNOWN it is not read here
+        answer = "clean" if listed.mergeable == "MERGEABLE" else "conflict"
+        return stored.mergeable != answer or not stored.mergeable_current or stored.pending
+    return not stored.pending
+
+
+_state: dict[str, Reader | None] = {"reader": None}
+
+
+def reader_of(context: Any) -> Reader:
+    """The reader of this hub process, made on the first pass from the App credentials of the configuration."""
+    found = _state["reader"]
+    if found is None:
+        credentials = context.config.github_app
+        found = Reader(None if credentials is None else GitHubApp(credentials))
+        _state["reader"] = found
+    return found
+
+
+def read_pulls(context: Any) -> set[UUID]:
+    """One pass of the job `pulls.read` (module docstring)."""
+    return reader_of(context).run(context)

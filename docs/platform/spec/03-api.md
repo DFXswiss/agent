@@ -2342,6 +2342,19 @@ Every active member reads it; anybody else, an unknown or a malformed organizati
 Read log `read.org.usage.hours`.
 Malformed query: `400 request_invalid` with the pointer |
 | `GET /v1/subscriptions/{id}` | user | → `{owner_id,primary,record}` for an own subscription record; otherwise `404` |
+| `GET /v1/subscriptions/{id}/limits` | user | `?cursor` → `{subscription_id,primary,version,at,limits:[{id,at,kind,status,model,reason,identity,until,session_id,task_id,readable,wg_id,org_id,device_id,end:{cause,at}}],next_cursor}` (SUB-LIMITS).
+The history of the limits the hub made of an own subscription record (`hub.access_limit`, ADR-818 §6), newest first (`at`, then the limit's ID), at most 50 a page, `next_cursor` null on the last page; read from the database at request time.
+The access key is the record's ID, for the primary record `own:<owner>`.
+`kind` is `blocked`, `exhausted`, `deferred`, `refused_model` or `runner_refused`.
+`status` is the status of a refusal of the same session and access at the same time, kept in the same push as the limit, the one whose effect is the limit's kind first (`401`, `403`, `429`, `402`, `model_not_in_plan`; a `success` row of the same push is never taken), null for a refusal of the runner's own check; the provider's error text is stored nowhere and not part of the answer.
+`identity` is the record version the limit was made for (null for the primary record's).
+`end` is null while the limit holds, else what ended it first: `until` (its time passed), `reading` or `success` (`hub.access_limit.ended_by`; an end without it: `version` for the primary record's block, else `reading`) or `version` (a new version of the record).
+The time of an end by a new version is the write of the next version while the record still holds that version; after a later version it is kept nowhere a reader reads, so `at` is null, and an end at or before the write of the current version is named instead, since it may have come first.
+A limit made for a version the record does not hold - a greater one than the record's, one that is no plain version number, or an older one when the record's current version was written before the limit was made - does not hold (as the hub decides with it): `end` is `other_version` with `at` null, a greater one until the record reaches that version.
+A current version written at the very time the limit was made counts as written after it.
+`readable` tells whether the caller reads the session's workgroup (`by_session` of `GET /v1/me/subscriptions/usage`); `wg_id`, `org_id` and `device_id` only then.
+Only the record's owner reads it: any other caller, an unknown or a malformed ID `404 not_found`; a cursor the hub did not make `400 request_invalid` at `/cursor`.
+Read log `read.subscription.limits` |
 | `PUT /v1/subscriptions/{id}` | user | `{record,expected_version,use?:{pool,orgs}}` (0 = create) → `{version}` (`use`: the plaintext mirror of the sealed use, ADR-090 §3; absent: the mirror stays): an own further subscription sealed under the caller's `CK`, author the caller or its own-identity agent; a new record is never primary;
 the primary record is `403 forbidden` (it is written through `PUT /v1/me/credentials/claude_subscription`); at most 200 records per user, the primary one included (`size_exceeded`; 40 until 2026-12-04) |
 | `DELETE /v1/subscriptions/{id}` | user | → `{}`: deletes the live rows of an own subscription record (also the primary one) and its reading; their metadata and readings stay in `row_history`, never `ct` (E-66) |
@@ -3469,6 +3482,8 @@ A refused client waits the
   - Data: `attention_row` after a change (KOR-39, §4.6.0), only to readers of the task's workgroup
 - Frame: `repo_overview`
   - Data: `{org_id, wg_id}`: the repository overview of the workgroup changed (ADR-1035, §4.19), only to readers of the workgroup; the page reads the overview again
+- Frame: `pulls`
+  - Data: `{org_id}`: the hub's pull reader wrote a change of the stored pull requests of the organization's core repositories, their checks, reviews, branches or reader state (ADR-1137 sections 3 and 7), to the browsers of the organization; content-free, the client reads the pull requests again
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
     `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup

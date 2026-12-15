@@ -1,0 +1,29 @@
+{
+  "subscription_id": "0190f000-0000-7000-8000-000000000601",
+  "primary": false,
+  "version": 1,
+  "at": "2026-12-01T13:00:00.000Z",
+  "limits": [
+    {
+      "id": "0190f000-0000-7000-8000-000000000701",
+      "at": "2026-12-01T12:30:00.000Z",
+      "kind": "refused_model",
+      "status": "model_not_in_plan",
+      "model": "model-x",
+      "reason": null,
+      "identity": "5",
+      "until": "2026-12-01T18:30:00.000Z",
+      "session_id": "0190f000-0000-7000-8000-000000000801",
+      "task_id": null,
+      "readable": false,
+      "wg_id": null,
+      "org_id": null,
+      "device_id": null,
+      "end": {
+        "cause": "other_version",
+        "at": null
+      }
+    }
+  ],
+  "next_cursor": null
+}
