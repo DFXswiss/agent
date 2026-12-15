@@ -80,7 +80,8 @@ text, so every rule here runs in time linear in the length of the text, with the
 pattern tries a run of characters again from every start inside it (`_PLACEHOLDER`, `_AUTOLINK`, `_SENTENCE_END`,
 `_EMPHASIS`, `_ALSO`, `_CLOSING_HASHES`); where a pattern would scan the rest of the text again from many starts, it is
 searched only up to the last character its matches end with (`_upto`, `_sub_tags`, `_uncommented`); and two patterns
-are replaced by a scan of their own (`_inline_code` for inline code, `_reported` for `_REPORTED` with its asides).
+are replaced by a scan of their own (`_inline_code` for inline code, `_reported` for `_REPORTED` with its asides); and
+`visible` counts the closed `<details>` around a tag instead of reading them all again at every tag.
 """
 
 from __future__ import annotations
@@ -524,28 +525,31 @@ def visible(body: str, *, hidden: str | None = None, inline: bool = True) -> str
     text = _sub_tags(_BREAK, "\n", _uncommented(without_code(body, inline=inline, escaped=not inline)))
     kept: list[str] = []
     shown: list[bool] = []  # per enclosing <details>: True when it is open
+    closed = 0  # how many of `shown` are False, so no tag scans the list again (module docstring "Linear time")
     start = 0
     label: int | None = None
     for match in _TAG.finditer(text, 0, _upto(text, ">")):
         closing, tag = bool(match.group(1)), match.group(2).lower()
-        summary = tag == "summary" and bool(shown) and all(shown[:-1])  # the summary of a shown <details>
+        # the summary of a shown <details>: every <details> around the innermost one is open
+        summary = tag == "summary" and bool(shown) and closed == (0 if shown[-1] else 1)
         # a summary ends at </summary>, or - as an HTML parser closes it - at the next <details> or </details>
         ends_label = label is not None and (tag == "details" or (summary and closing))
         if ends_label:
             kept.append(_label(text[label : match.start()]))
             label = None
-        elif all(shown):
+        elif not closed:
             kept.append(text[start : match.start()] + "\n")  # a block tag ends the line before it
         if tag == "details":
             if closing and not shown:
                 return None
             if closing:
-                shown.pop()
+                closed -= not shown.pop()
             else:
                 opened = _OPEN.search(match.group(3)) is not None
                 if hidden is not None and not opened and not shown:
                     kept.append(hidden + "\n")
                 shown.append(opened)
+                closed += not opened
         elif summary and not closing:
             label = match.end()
         start = match.end()

@@ -339,6 +339,17 @@ def test_an_adversarial_text_is_decided_fast(name: str, work: Callable[[], objec
 
 
 @pytest.mark.timing
+@pytest.mark.parametrize("hidden", [None, text_rules._HIDDEN], ids=["plain", "hidden"])
+def test_deeply_nested_details_are_shown_fast(hidden: str | None) -> None:
+    """Thousands of open `<details>`, then as many `<summary>` tags: `visible` counts the closed `<details>` around a
+    tag, where it read every enclosing one again at each tag before (0.35 s for this text, against 0.01 s now); the
+    bound is a tenth of `BOUND`, as the old reading stays below `BOUND` on 200,000 characters."""
+    half = ADVERSARIAL // 2
+    body = "<details open>" * (half // len("<details open>")) + "<summary>" * (half // len("<summary>"))
+    assert _timed(lambda: text_rules.visible(body, hidden=hidden)) < BOUND / 10
+
+
+@pytest.mark.timing
 @pytest.mark.parametrize("part", ["!", "_", "`", " ", "<!--", "<details", "<", "review 1, ", "review 1 (", "<a@b."])
 def test_a_whole_adversarial_pull_request_text_is_judged_fast(part: str) -> None:
     rule = text_rules.repo_rule((HERE.parents[3] / "CONTRIBUTING.md").read_text(encoding="utf-8"), "CONTRIBUTING.md")
