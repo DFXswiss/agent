@@ -5575,11 +5575,13 @@ It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold f
 - **Execution and result.**
   The runner executes nothing of a handed-over operation.
   When `central.transfers` names its result (the executor posts it before the result event), it reads the result (`kind` `result`) with `peek`, hands the sealed result to the guest, which opens it and answers the session, and takes it only then.
-  It writes the git metadata of the stored form (`runner.merge_prep`, `runner.workspace_state`, the base commit and the modes of a checkout) into its store as after its own execution.
+  It takes the git metadata answer (`kind` `gitstate`, sealed to its device key, never part of the stored form, since `merge_prep.markers` holds file lines) and writes `runner.merge_prep`, `runner.workspace_state`, the base commit and the modes of a checkout into its store as after its own execution.
+  It takes no value of the relay or the archive channel whose executor's signature (`central-answer-sig`, `archive-channel`, 04-crypto.md §4.15f) does not verify against the executor's device key in its verified platform log; such a value counts as lost.
   A lost result (`result_lost` from the hub, also a seal the guest's current boot key cannot open) is asked for again with `redeliver`, the session's current boot key and its `boot_sig`: the operation ran, so it is never failed as retryable.
   The runner applies no time of its own (rule E-76): it fails the operation `answer_lost` only when the hub's `peek` answers `gone`, and the message says that it ran and that its effect is checked before it is asked again.
 - **Archives.**
   The trees and bundles downwards and the commit snapshot and the workspace listing upwards take the chunked form of 04-crypto.md §4.15f; the runner carries the parts and opens none, over the archive channel to the central executor's TLS front (03-api.md §4.16a), signing each request with its device key.
+  The channel's address comes from the hub as routing metadata (`channel` in the answer of the route and in `central.transfers`); the runner checks every answer of the channel against the named executor's signature, so a wrong address gains nothing.
   A result above 256 KiB that is no archive comes the same way (kind `result`, at most 64 MiB); the relay then holds only the seal to the boot key whose body names the chunked form (`{"result": {"large": …}, "type"}`) and the key item of its data key, both ciphertext.
   The executor gives a result's parts only to the device that registered the operation or to the device that asked for its re-delivery; after a move of the session, the new device asks with `redeliver` first and then fetches the parts.
 - **Outcome reads and the branch keeper.**

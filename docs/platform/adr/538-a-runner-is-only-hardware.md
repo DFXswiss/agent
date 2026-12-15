@@ -751,6 +751,9 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - A value is taken as the laptop bridge takes it: the receiver reads it without taking it, and takes it only once it has stored or handed it on, so a failure in between leaves it for the next try.
 - The hub records that a value is due and that it came (metadata only), hints `reconcile` to the receiver when it came, and names it in the receiver's desired state; so a receiver tells "not there yet" (`pending`) from "lost" by the hub's answer, never by a time of its own (rule E-76).
 - The executor puts a result into the relay before it reports the operation's result event, so a result event the session's device sees has its result in the relay unless the hub lost it.
+- Every value the executor gives the session's device - the sealed result, each key item of a data key, the pre-check answer, the git metadata answer and every part of the archive channel - is signed with the executor's device key (label `central-answer-sig`, 04-crypto.md §4.15f).
+- The session's runner verifies that signature against the executor's key in its own verified platform log before it hands anything to the guest or its store.
+- So the hub cannot put a result of its own in place of the executor's; what remains is the residual of a compromised runner host (section 8), which carries these values anyway.
 - A restart of the hub loses what it held, and what that means depends on whether the operation ran, as for the laptop bridge (`params_lost`, `answer_lost`):
   - lost parameters or a lost pre-check answer: nothing ran, so the executor answers the pre-check `params_lost`, or the session's device fails it `check_lost`, both retryable;
   - a lost result: the operation ran, so it is never failed as retryable; the session's device asks for the result again, and the executor answers from its own sealed copy, sealed anew to the session's current boot key;
@@ -763,16 +766,19 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - The archives of the branch keeper (`keeper_export`, `keeper_import`) are defined in the same form; whether they are used depends on ADR-1316 D-4 (point 7).
 - **The transport of such an archive is decided (D-538-6, section 9, owner decision of 2026-12-15): directly between the session's runner and the central executor through the executor's TLS front, as the gateway reaches the relay (section 3a).**
 - The runner carries only ciphertext and the hub sees only metadata (the operation, the kind, the size); small results stay on the transfer relay.
-- The channel (03-api.md §4.16a, "The archive channel"): the runner authenticates with the session device's identity (a request signed with its device key, as every device request), the executor with its central certificate and the TLS name of its front; the executor takes only parts of an operation the hub routed to it from that device, or of a pre-check the hub named it for.
+- The channel (03-api.md §4.16a, "The archive channel"): the runner authenticates with the session device's identity (a request signed with its device key, as every device request), the executor with its central certificate, the TLS name of its front and its device key, with which it signs every answer of the channel.
+- The executor takes only parts of an operation the hub routed to it from that device, or of a pre-check the hub named it for.
+- Its address is routing metadata of the hub: the executor reports the URL of its channel with its device state, as it reports the relay, and the hub names it in the answer of the route and in `central.transfers`; a wrong address gains nothing, because the runner takes only answers signed by the named executor.
 - It gives the parts of a result only to the device that registered the operation, or to the device a request for re-delivery came from (the session's current device, also after a move of the session), and only while it keeps its copy of that result.
 - Its bounds: an archive at most 512 MiB (05-runner.md §12.1), a large result at most 64 MiB, parts of at most 1 MiB in order, one transfer per operation and direction at a time.
 - These are the target of step P4 and not built; until they are, no session is handed over.
 
 **4. Git metadata of a session.**
 
-- The facts the runner keeps per session and repository today are paths, blob SHAs, counts and commit IDs, no copies of code (E-67): the preparation of a merge (`runner.merge_prep`), the workspace digest, the base commit (`checkout.base_sha`) and whether the directory holds git's modes (`checkout.modes_kept`).
+- The facts the runner keeps per session and repository today are the preparation of a merge (`runner.merge_prep`), the workspace digest, the base commit (`checkout.base_sha`) and whether the directory holds git's modes (`checkout.modes_kept`).
+- Most of them are paths, blob SHAs, counts and commit IDs, but the preparation of a merge also holds the literal lines of its conflict markers (`merge_prep.markers`), which are file contents (E-67).
 - For a handed-over operation the session's runner seals them with the parameters to the executor the hub named (04-crypto.md §4.15g, kind `gitstate`).
-- The executor returns the new values in clear inside the stored form of the result, which the result event seals under the workgroup key as every event, so the session's device keeps them in its store as today.
+- The executor returns the new values sealed to the device key of the session's runner through the transfer relay (04-crypto.md §4.15f, the git metadata answer, kind `gitstate`), never in the stored form of the result event; so no marker line reaches an event or a hub table, and the session's device keeps the values in its store as today.
 
 **5. Pre-checks and the facts of the registration.**
 
@@ -1287,6 +1293,7 @@ path is removed only after every running session moved over by itself.
   only on hosts the operator hardens); its remedy is a new pairing of the orchestrator and the revocation of the old agent
   ([ADR-320](320-hosted-orchestrator.md)).
   The boot key a central executor seals the result of a handed-over operation to is signed by the session's runner (section 4b point 3, 04-crypto.md §4.15f): the hub cannot substitute it, and a substitution needs that runner - this residual of a compromised runner host, not a new one.
+  The other way round, the executor signs every value it gives the session's device (`central-answer-sig`), so the hub cannot put a result, an archive part or a pre-check answer of its own in place of the executor's; a compromised runner host, which carries these values to its guest, can still withhold or alter what reaches its own sessions - the same residual.
 - *Hub application and the boot keys of the relay grant* (step P3, not changed by step P4): the hub lists a session's boot key to the central executor from the runner's unsigned report `relay_key` (section 3a, 04-crypto.md §4.15d), so a hub that names a key of its own receives the session grant sealed to it.
   What it gains is the grant token of that session, model access metered to the session until the grant ends - no content of the session and no provider credential; a known residual.
 - *Compromised CI controller* (its account or the host of its pool device), until P4: besides the App key it holds the
