@@ -3,9 +3,9 @@ repeats a review of the same kind for the same head with the same result (defect
 or whose repetition it cannot
 rule out, before anything is forwarded to a device, on the facts the device names in plaintext (`review_once`), and
 every type that can write a review comment without them from a device that announced `review.once` (fail closed; a
-device older than ADR-1145 comments as before, ADR-1145 as amended 2026-12-15); the refusal is recorded in the operation rows
-and the audit. The incident of DFXswiss/agent#1105 (the same Review 1 of head 8379f042 posted twice, 30 seconds
-apart) is refused."""
+device older than ADR-1145 comments as before, ADR-1145 as amended 2026-12-15); the refusal is recorded in the
+operation rows and the audit. The incident of DFXswiss/agent#1105 (the same Review 1 of head 8379f042 posted twice,
+30 seconds apart) is refused."""
 
 from __future__ import annotations
 
