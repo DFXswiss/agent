@@ -332,14 +332,16 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter) -> dict[str, An
             params[name] = value
     if found.no_task:
         clauses.append(NO_TASK)
+    # the page first, the responsible task only of its rows: joined over the filter, the planner may find the task of
+    # every pull request of the organization before it filters (`ignored=1`: 50,000 for 500, ADR-1137 section 7)
     query: LiteralString = (
         "SELECT "
         + PULL_COLUMNS
-        + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
-        + TASK_JOIN
-        + " WHERE "
+        + " FROM (SELECT p.* FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE "
         + " AND ".join(clauses)
-        + " ORDER BY p.repo_id DESC, p.number DESC LIMIT %(limit)s"
+        + " ORDER BY p.repo_id DESC, p.number DESC LIMIT %(limit)s) p JOIN hub.core_repo r ON r.id = p.repo_id"
+        + TASK_JOIN
+        + " ORDER BY p.repo_id DESC, p.number DESC"
     )
     rows = connection.execute(query, params).fetchall()
     items = [{**_pull(row), "ignored": found.ignored} for row in rows[:PULLS_MAX]]
