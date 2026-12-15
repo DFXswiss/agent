@@ -699,6 +699,21 @@ def test_an_answer_the_guest_refuses_is_replaced_by_a_tool_error_once(sleeps: li
     assert (len(env.attempts), env.answers, len(env.lines)) == (2, [], 2)  # the replacement is not replaced again
 
 
+def test_a_refusal_after_the_last_retry_still_sends_its_replacement(sleeps: list[float]) -> None:
+    """Review 2 of #1304: unreachable, unreachable, then `400 request_invalid` on the last attempt - the replacement is
+    sent outside the attempts of an unreachable guest, so the session gets it instead of its time-out."""
+    unreachable = GuestError("guest_unreachable", "answer_pending")
+    refusal = GuestRefused("pending", 400, "request_invalid")
+    env = FakeEnv(answer_errors=[unreachable, unreachable, refusal])
+    assert answer_of(calls_with(FakeWorkVms()), env) == {
+        "status": "error",
+        "error": {"error": "unavailable", "message": journal.REFUSED},
+    }
+    assert len(env.attempts) == 4
+    assert [line.split()[1] for line in env.lines] == ["answer_failed", "answer_failed", "answer_refused"]
+    assert sleeps == [0.2, 0.4]
+
+
 def test_a_call_that_outlasts_the_guests_wait_is_answered_in_time(monkeypatch: pytest.MonkeyPatch) -> None:
     """The guest waits `wait_seconds` plus 5 s, at most 33 s, counted before the runner took the call: a call whose
     work goes on (a slow start, a slow store) is answered `timeout` within that time, its own result is not sent."""

@@ -462,9 +462,10 @@ class Calls:
         self, env: Any, vm: VmRow, pending_id: str, *, tool: str, answer: dict[str, Any], begun: float
     ) -> None:
         """Send the answer to the guest (module docstring): a late answer (`GONE`) and one already answered (`DONE`)
-        end it, a refused one is replaced by `REFUSED` once, only an unreachable guest is asked again."""
-        replaced = False
-        for attempt in range(ANSWER_ATTEMPTS):
+        end it, a refused one is replaced by `REFUSED` once and that is sent at once, outside the `ANSWER_ATTEMPTS` of
+        an unreachable guest (also after the last of them), and only an unreachable guest is asked again."""
+        replaced, attempt = False, 0
+        while attempt < ANSWER_ATTEMPTS:
             try:
                 async with await env.client(vm) as client:
                     await client.answer_pending(pending_id, answer)
@@ -482,10 +483,11 @@ class Calls:
                 )
                 if replaced:
                     return
-                answer, replaced = _error("unavailable", REFUSED), True
+                answer, replaced = _error("unavailable", REFUSED), True  # sent next, counting no attempt
             except (GuestError, RunnerError) as error:
-                env.log(f"runner.workvm answer_failed pending_id={pending_id} attempt={attempt + 1} error={error.code}")
-                await asyncio.sleep(0.2 * (attempt + 1))
+                attempt += 1
+                env.log(f"runner.workvm answer_failed pending_id={pending_id} attempt={attempt} error={error.code}")
+                await asyncio.sleep(0.2 * attempt)
 
     async def _work(
         self,

@@ -18,8 +18,9 @@ from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records
 from agent_runner.workvm.manager import WorkVms
+from agent_runner.workvm.records import Pooled
 
-from .kit import CHILD, TASK_B, World, session
+from .kit import CHILD, START, TASK_B, World, session
 
 BASE_GIB = 50
 """The disk of the work image (`images/workvm.yaml`), so of every clone base made from it."""
@@ -136,6 +137,27 @@ def test_can_start_counts_the_disk_of_the_base(world: World) -> None:
     assert world.image is not None
     world.known_bases[world.image] = BASE_GIB
     assert world.run(lambda vms: vms.can_start(1)) is False  # the clone would hold 50 GiB
+
+
+def test_the_disk_check_counts_a_pool_entry_with_the_disk_of_its_base(world: World) -> None:
+    """Review 2 of #1304: a pool entry cloned from a 70 GiB base holds 70 GiB, not the 60 GiB of its 4 cores. With one
+    entry and a quota of 135 GiB a 1-core clone of that base (70 GiB) does not fit: 70 + 70 > 135 (60 + 70 would)."""
+    on_class(world, vm_size.M6, disk_quota_gib=135)
+    assert world.image is not None
+    image = world.image
+    world.known_bases[image] = 70
+
+    async def body(vms: WorkVms) -> bool:
+        await records.pool_add(vms.deps.db, Pooled("wp-t-pool", 0, image, 8192, "ready", START))
+        return await vms.can_start(1)
+
+    assert world.run(body) is False
+    world.known_bases[image] = 60  # a base no larger than the pool's cores: 60 + 60 fits
+
+    async def again(vms: WorkVms) -> bool:
+        return await vms.can_start(1)
+
+    assert world.run(again) is True
 
 
 def test_a_pool_entry_assigned_books_the_disk_of_the_base(world: World) -> None:
