@@ -518,6 +518,8 @@ Operation types and parameter examples:
   workflow file on your branch is the same as on the repository's default branch (a changed or new workflow, also one
   of a branch your pull request is stacked on, is dispatched by a person); everything else is refused
   (`rights_denied`) with the reason.
+  Whether the branch belongs to a pull request of this task the platform decides from the pull requests registered
+  for this task (opened with `github.create_pull_request` on any device, or linked by a person), not from your session.
   The run is held to the checked head: a push to the branch after the check refuses the dispatch, and a run GitHub
   started on another head is cancelled and the operation fails; push first, then ask again.
   The result names the run (`run_id`, `html_url`) and the head commit (`head_sha`); read its status and conclusion

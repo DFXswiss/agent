@@ -8,16 +8,20 @@ with the token the platform already uses for the task's GitHub operations, built
 The formal checks (`checks.TYPES`, `dispatch_policy.check`) have refused every workflow that is not on the allowlist,
 every name of the hard deny and every release branch, tag or SHA before the pre-check runs.
 
-Pre-check `check` (after the identity resolution):
+Pre-check `check` (after the identity resolution); it reads facts at GitHub and names them, it decides nothing about
+the task (rule E-76, ADR-820):
 
 1. `GET /repos/{r}` (access, `access.repository`; its `default_branch`);
-2. `ref` must be the head branch of an **open** pull request of the session's own task in the same repository: one its
-   `github.create_pull_request` operations opened or found (`results.task_pulls`; this device first, the hub's
-   registration of the task's operations on other devices only when none of them matches), read at GitHub (`GET
-   /pulls/{n}`): state `open`, head repository the repository itself (in any case; a fork's branch never matches, nor a
-   deleted fork's `null`) and head branch exactly `ref`. Otherwise `rights_denied` (`NOT_OWN`): another task's pull
-   request, a fork's branch, a closed pull request and a branch without a pull request alike. The pull request's head
-   commit is the dispatch's `head_sha`;
+2. the open pull requests whose head is the branch `ref` of the repository itself (`_open_heads`: `GET
+   /repos/{r}/pulls?head=<owner>:<ref>&state=open`, one page; of each answer only state `open`, head repository the
+   repository itself in any case - a fork's branch never, nor a deleted fork's `null` - and head branch exactly `ref`).
+   Their numbers go to the registration as link tags (`dispatch_facts.registration`): whether one of them is a pull
+   request of the session's own task is the **hub's** decision from its own links of the task
+   (`agent_hub.operations.dispatch`, H4c), never this device's records - the hub refuses another task's pull request, a
+   closed one, a fork's branch and a branch without a pull request alike (`rights_denied`, the pipeline names
+   `dispatch_facts.NOT_OWN`). Their head commit is the dispatch's `head_sha` (heads that differ: the branch moved while
+   it was read, `rights_denied`, `MOVED`). Without such a pull request nothing more is read: `head_sha` is the branch's
+   tip (`not_found`, `NO_BRANCH`, for a branch that does not exist) and the registration names no tag;
 3. the workflow file must exist on that commit (`GET /contents/.github/workflows/{workflow}?ref=<head_sha>`; `404` or
    a directory -> `not_found`, `NO_WORKFLOW`) and declare the trigger `workflow_dispatch` outside a comment
    (`declares`; else `rights_denied`, `NO_TRIGGER`);
@@ -34,6 +38,9 @@ window is a duplicate, a new head or other inputs a new operation.
 
 Executor `dispatch` (the dispatch names a branch, and GitHub runs its tip, so the head the pre-check read is held to):
 
+0. the hub decided: its answer named one of the tags of the registration (`dispatch_facts.carried_out`); otherwise -
+   a hub that names none, or an older hub that takes no facts - `upstream_error` with `decision_missing` and nothing is
+   read or started;
 1. `GET /git/ref/heads/{ref}`: a tip other than the checked `head_sha` (a push after the pre-check, also during a quota
    wait), or a branch that is gone, is `rights_denied` (`MOVED`) before anything is started;
 2. `POST /repos/{r}/actions/workflows/{workflow}/dispatches` with `ref`, `inputs` (when given) and
@@ -58,13 +65,13 @@ from __future__ import annotations
 import base64
 import binascii
 import re
-from typing import Any, cast
+from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import access, actions, ops, reach
+from agent_runner.github import access, actions, dispatch_facts, ops, reach
 from agent_runner.github.actions import _same
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.operations import results, rules
+from agent_runner.operations import rules
 from agent_runner.operations.extensions import (
     CheckFailed,
     OperationContext,
@@ -72,16 +79,14 @@ from agent_runner.operations.extensions import (
     PrecheckRequest,
     PrecheckResult,
 )
-from agent_runner.sync.runtime import SyncRuntime, runtime
 
 WORKFLOWS = ".github/workflows"
 COMMENT_RE = re.compile(r"(^|\s)#.*$", re.MULTILINE)
 TRIGGER_RE = re.compile(r"(?<![A-Za-z0-9_-])workflow_dispatch(?![A-Za-z0-9_-])")
-NOT_OWN = (
-    "The branch is not the head branch of an open pull request of this task in this repository:"
-    " github.workflow_dispatch runs a workflow only on the head branch of a pull request this task opened or found"
-    " with github.create_pull_request (not a fork's branch)."
-)
+MAX_PULLS = 20
+"""The most pull requests one registration names (`dispatch_pull.tags`, `maxItems` of the contract)."""
+NOT_OWN = dispatch_facts.NOT_OWN
+NO_BRANCH = "The branch does not exist in the repository."
 NO_WORKFLOW = "The workflow file does not exist below .github/workflows on the head of the branch."
 NO_TRIGGER = "The workflow does not declare the trigger workflow_dispatch on the head of the branch."
 CHANGED = "The workflow file on the branch differs from the one on {base}; a person dispatches a changed workflow."
@@ -107,18 +112,21 @@ def declares(text: str) -> bool:
     return TRIGGER_RE.search(COMMENT_RE.sub("", text)) is not None
 
 
-async def _own_head(github: GitHubClient, repo: str, ref: str, pulls: set[tuple[str, int]]) -> tuple[int, str] | None:
-    """The number and head commit of the first open pull request of `pulls` in `repo` whose head is branch `ref` of
-    `repo` itself (module docstring, step 2), else None."""
-    for number in sorted(number for name, number in pulls if name == repo.lower()):
-        answer = await github.request("GET", f"/repos/{repo}/pulls/{number}")
-        pull = ops.obj(answer.data)
+async def _open_heads(github: GitHubClient, repo: str, ref: str) -> list[tuple[int, str]]:
+    """The number and head commit of every open pull request whose head is branch `ref` of `repo` itself (module
+    docstring, step 2), at most `MAX_PULLS`, in GitHub's order."""
+    owner = repo.split("/", 1)[0]
+    query: dict[str, str | int] = {"head": f"{owner}:{ref}", "state": "open", "per_page": MAX_PULLS}
+    answer = await github.request("GET", f"/repos/{repo}/pulls", params=query)
+    found: list[tuple[int, str]] = []
+    for item in answer.data if isinstance(answer.data, list) else []:
+        pull = ops.obj(item)
         head = ops.obj(pull.get("head"))
         named = head.get("repo")
         head_repo = named.get("full_name") if isinstance(named, dict) else None
         if pull.get("state") == "open" and _same(head_repo, repo, fold=True) and _same(head.get("ref"), ref):
-            return number, ops.text(head.get("sha"), ops.SHA_RE)
-    return None
+            found.append((ops.integer(pull.get("number")), ops.text(head.get("sha"), ops.SHA_RE)))
+    return found[:MAX_PULLS]
 
 
 def _default_branch(found: dict[str, Any]) -> str:
@@ -161,23 +169,20 @@ def _text(found: dict[str, Any]) -> str:
 async def check(request: PrecheckRequest) -> PrecheckResult:
     params = request.params
     repo, ref, workflow = str(params["repo"]), str(params["ref"]), str(params["workflow"])
-    session = request.session
-    storage_key = cast(SyncRuntime, runtime(request.context)).storage_key
-    pool = request.context.pool
     async with access.client(request) as github:
         default = _default_branch(await access.repository(github, repo))
-        local = await results.task_pulls(
-            request.context, pool, session.task_id, wg_id=session.wg_id, storage_key=storage_key
-        )
-        head = await _own_head(github, repo, ref, local)
-        if head is None:
-            every = await results.task_pulls(
-                request.context, pool, session.task_id, wg_id=session.wg_id, storage_key=storage_key, hub=True
-            )
-            head = await _own_head(github, repo, ref, every - local)
-        if head is None:
-            raise CheckFailed("rights_denied", message=NOT_OWN)
-        number, sha = head
+        heads = await _open_heads(github, repo, ref)
+        if not heads:
+            # no pull request of the branch: the hub refuses (no tag); its tip only keys the dedupe slot
+            tip = await _tip(github, repo, ref)
+            if tip is None:
+                raise CheckFailed("not_found", message=NO_BRANCH)
+            return PrecheckResult(dedupe={"head_sha": tip}, data={"head_sha": tip, dispatch_facts.DATA: []})
+        shas = {sha for _number, sha in heads}
+        if len(shas) != 1:
+            raise CheckFailed("rights_denied", message=MOVED)
+        sha = shas.pop()
+        numbers = [number for number, _sha in heads]
         found = await _workflow_file(github, repo, workflow, sha)
         if found is None:
             raise CheckFailed("not_found", message=NO_WORKFLOW)
@@ -188,7 +193,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         raise CheckFailed("rights_denied", message=NEW.format(base=default))
     if ops.text(found.get("sha"), ops.SHA_RE) != ops.text(reviewed.get("sha"), ops.SHA_RE):
         raise CheckFailed("rights_denied", message=CHANGED.format(base=default))
-    return PrecheckResult(dedupe={"head_sha": sha}, data={"head_sha": sha, "number": number})
+    return PrecheckResult(dedupe={"head_sha": sha}, data={"head_sha": sha, dispatch_facts.DATA: numbers})
 
 
 async def _tip(github: GitHubClient, repo: str, ref: str) -> str | None:
@@ -228,6 +233,8 @@ async def _guard_run(github: GitHubClient, repo: str, run_id: int, url: str, che
 
 
 async def dispatch(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
+    # the hub decided that the branch belongs to a pull request of the task (ADR-1259 section 3); nothing without it
+    dispatch_facts.carried_out(ctx.operation.checked, ctx.operation.registration)
     repo, ref, workflow = str(ctx.params["repo"]), str(ctx.params["ref"]), str(ctx.params["workflow"])
     checked = str(ctx.data["head_sha"])
     if await _tip(github, repo, ref) != checked:  # a push after the pre-check: its workflow file was never checked

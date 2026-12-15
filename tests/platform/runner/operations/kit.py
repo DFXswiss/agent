@@ -71,6 +71,9 @@ class OpsHub:
     raw: list[Json] = field(default_factory=list)
     """Answers sent before the next decision without the contract check (a hub that breaks the contract)."""
     requests: list[Json] = field(default_factory=list)
+    decider: Callable[[Json], Json | None] | None = None
+    """Decides a registration from its body when no scripted decision is left (None from it: `accepted`); a suite
+    that emulates a check of the hub on the facts of a registration installs it."""
 
     def install(self) -> None:
         hub = self.env.hub
@@ -101,7 +104,8 @@ class OpsHub:
             return self.refusals.pop(0)
         if self.raw:
             return 200, self.raw.pop(0)
-        answer = self.decisions.pop(0) if self.decisions else {"state": "accepted"}
+        decided = None if self.decisions or self.decider is None else self.decider(body)
+        answer = self.decisions.pop(0) if self.decisions else (decided or {"state": "accepted"})
         hub.check("api/device-operations.response.json", answer)
         return 200, answer
 

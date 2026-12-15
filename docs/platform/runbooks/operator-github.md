@@ -151,6 +151,7 @@ To add an entry:
 A workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish` is refused whatever the allowlist says, and so is a dispatch on `develop`, `staging`, `main`, `master`, a tag or a SHA; rename such a workflow instead of adding it.
 A dispatch is also refused while the workflow file on the pull request's branch differs from the file on the repository's default branch, or the default branch does not have it: a session never runs a workflow YAML that was changed outside the default branch, also not through a pull request stacked on another branch.
 The check protects the YAML (steps, permissions, exposed secrets); the dispatched workflow runs the branch's own code by design, which can use what the default branch's YAML exposes.
+Whether the branch belongs to an open pull request of the session's task is decided by the hub from its own links of the task (`hub.pr_link`; check H4c, `src/agent_hub/operations/dispatch.py`), never by a device's records: the device names the link tags of the branch's open pull requests in the registration, and the hub answers the tag it matched.
 The run is held to the checked head: a branch that moved after the check is refused before the dispatch, and a run GitHub started on another head is cancelled (on a GitHub Enterprise Server that answers `204`, only the refusal before the dispatch holds).
 The identity needs Actions read and write and Contents read on the repository (a GitHub App: the repository permissions Actions and Contents, `docs/github-app-company-identity.md`).
 
@@ -160,5 +161,9 @@ The identity needs Actions read and write and Contents read on the repository (a
   - Cause and fix: the workflow file on the pull request's head has no `workflow_dispatch` trigger: add it to the workflow in the repository
 - Sign: it is refused with "The workflow file on the branch differs from the one on <default branch>" or "The workflow file does not exist on <default branch>"
   - Cause and fix: the pull request (or a branch it is stacked on) changes or adds the workflow: a person starts it by hand, or the session dispatches it once the change has reached the default branch
+- Sign: it is refused with "The branch is not the head branch of an open pull request of this task in this repository"
+  - Cause and fix: the hub has no link of the task for an open pull request of that branch: the pull request belongs to another task, is closed, comes from a fork, or its link is not registered yet (`POST /v1/device/pr-links` after `github.create_pull_request`, or a person links it to the task); a link registered under an earlier workgroup epoch does not match either
+- Sign: it fails with "decision_missing: the hub's answer named no pull request of this task for the branch"
+  - Cause and fix: the hub decided nothing for the dispatch - it runs before `limits.api` 3 (update the hub), or the link was removed between the registration and a repetition; nothing was started, ask again
 - Sign: it fails with "GitHub started run <id> on <head> instead of the checked head, and cancelling it failed"
   - Cause and fix: a push reached the branch while the workflow was being started and the platform could not cancel the run: cancel it at the URL the sentence names

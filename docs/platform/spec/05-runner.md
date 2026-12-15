@@ -4845,10 +4845,13 @@ Pipeline for every `request_operation`:
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
 - Type: `github.workflow_dispatch` (ADR-1259)
   - Steps: formal checks: no release branch, tag or SHA as `ref`, the hard deny and the allowlist of workflows (`github.dispatch_policy`) ·
-    pre-check: `GET /repos/{r}` → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one is open with head repository `r` and head branch `ref` →
+    pre-check: `GET /repos/{r}` → `GET /pulls?head=<owner>:<ref>&state=open` (the open ones with head repository `r` and head branch `ref`; none: `GET /git/ref/heads/{ref}` for the dedupe head, `404` → `not_found`, and nothing more is read) →
     `GET /contents/.github/workflows/{workflow}?ref=<head sha>` (`404` → `not_found`; the trigger `workflow_dispatch` outside a comment, else `rights_denied`) →
     `GET /contents/.github/workflows/{workflow}?ref=<default branch of GET /repos/{r}>` (the same blob SHA, else `rights_denied`: a changed or new workflow; never the pull request's base);
-    the head commit is a dedupe field · executor: `GET /git/ref/heads/{ref}` (a tip other than the checked head → `rights_denied`) → `POST /actions/workflows/{workflow}/dispatches` with `ref`, `inputs` and `return_run_details: true` (`204` → `run_id` null with `note`); `403` without an access step, `409`, `422` → `rights_denied` →
+    the head commit is a dedupe field · registration: their link tags as `dispatch_pull` (towards a hub with `limits.api` 3);
+    the hub decides from its own links whether one is the task's (H4c, rule E-76; `rights_denied` otherwise) and answers the tag it matched, which the pipeline keeps with the checks ·
+    executor: the hub's tag is one of the registration's (else `upstream_error`, `decision_missing`, nothing read or started) →
+    `GET /git/ref/heads/{ref}` (a tip other than the checked head → `rights_denied`) → `POST /actions/workflows/{workflow}/dispatches` with `ref`, `inputs` and `return_run_details: true` (`204` → `run_id` null with `note`); `403` without an access step, `409`, `422` → `rights_denied` →
     with a run ID `GET /actions/runs/{id}`: a run of another head (or an unreadable one) → `POST /actions/runs/{id}/cancel` and `rights_denied` naming the run
 - Type: `subagent.request`
   - Steps: hub returns `child_session_id`; runner starts the child (§13)

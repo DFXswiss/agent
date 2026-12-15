@@ -39,10 +39,17 @@ The platform has no store of operation policies that an organization edits, so t
 
 ### 3. The pre-check (`agent_runner/github/dispatch.py`)
 
-1. `ref` must be the head branch of an **open** pull request of the session's own task in `repo`: one its `github.create_pull_request` operations opened or found, on this device or registered at the hub (`results.task_pulls`, the mechanism of `github.rerun`).
-   Each such pull request is read at GitHub: state `open`, head repository the repository itself (a fork's branch never matches, nor a deleted fork's `null`) and head branch exactly `ref`.
-   Another task's pull request, a closed one, a fork's branch and a branch without a pull request are refused alike.
-   The pull request's head commit is the dispatch's `head_sha`.
+1. `ref` must be the head branch of an **open** pull request of the session's own task in `repo`.
+   The **hub** decides this, from its own links of the task (`hub.pr_link`: the pull requests the task's `github.create_pull_request` operations registered, on any device, and those a person linked), never from a device's operation records (rule E-76, [ADR-820](820-a-device-decides-nothing.md)).
+   Review 2 of pull request 1259 found the device-side lookup, which the base keeps for `github.rerun` as item GA-02.
+   The hub never sees the parameters and does not read GitHub, so the device reads the facts: the open pull requests whose head is the branch `ref` of the repository itself (`GET /repos/{r}/pulls?head=<owner>:<ref>&state=open`; a closed one, a fork's branch and another branch name are not among them).
+   It names them in the registration as `dispatch_pull` `{epoch, tags}`: the link tag of each (`crypto.pr_link_tag` of repository and number under the workgroup's current epoch, the tag the link was registered with), at most 20, none for a branch without a pull request.
+   Check H4c of the registration (`agent_hub/operations/dispatch.py`) refuses a dispatch none of whose tags is a link of the task under that epoch with `rights_denied` - another task's pull request, a closed one, a fork's branch and a branch without a pull request alike, the session reading the sentence that names the rule -, and one without `dispatch_pull` with `params_invalid` (fail closed).
+   An accepted dispatch answers the tag the hub matched (`dispatch_pull` `{tag}`), also on a repetition; the executor carries out only a dispatch whose answer names one of the tags its registration reported, and fails it `upstream_error` with `decision_missing` otherwise - also towards a hub before `limits.api` 3, which gets no facts and names no tag.
+   The device never falls back on its own records or a default.
+   The pull requests' head commit is the dispatch's `head_sha` (heads that differ mean the branch moved while it was read: `rights_denied`); without a pull request the device reads nothing more, a branch that does not exist is `not_found`.
+   A link registered under an earlier epoch does not match, as for `milestone.link_pr` (ADR-1049 section 8).
+   The allowlist, the hard deny and the rule of release branches (section 2) stay formal checks of the runner until the owner decides where they live: the hub must not read the repository, workflow or branch names (zero-knowledge hub, ADR-003).
 2. The workflow file must exist on that commit (`not_found` otherwise) and name the trigger `workflow_dispatch` outside a comment (`rights_denied` otherwise).
 3. The workflow file on that commit must be the same blob as the file of the same path on the repository's default branch (`default_branch` of `GET /repos/{r}`; GitHub's blob SHA of both), else `rights_denied`:
    a file the default branch does not have is refused with "The workflow file does not exist on <default branch>; a person dispatches a new workflow.",
@@ -85,6 +92,8 @@ An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list
 ## Consequences
 
 - A session produces visual baselines and goldens on its own pull request's branch without a person; the workflow commits them as the repository's workflow does.
+- Whether a branch belongs to the task is decided once, by the hub, from its links of the task: a session that moved devices gets the same answer, and no device's records admit a dispatch.
+  The registration carries the link tags of the branch's open pull requests in plaintext, which tell the hub no repository, number or branch name.
 - A workflow that is not on the allowlist is refused with the sentence that a person adds it; the sessions' rules say the same.
 - No deploy, release or production workflow and no run on a release branch can be started through the platform, also not by an allowlist entry added by mistake.
 - A session runs an allowed workflow only as the repository's default branch holds its YAML: a pull request that changes an allowed workflow, or adds one - also through a branch it is stacked on - has it dispatched by a person until the change reaches the default branch.

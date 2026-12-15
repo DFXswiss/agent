@@ -70,7 +70,10 @@ registration runs in one transaction:
    combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
    (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
    further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
-   no subagent yet), before any child or device. An accepted
+   no subagent yet), before any child or device. H4c (ADR-1259 section 3, rule E-76,
+   `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` is `rejected`
+   `params_invalid`, one none of whose tags is a link of the task (`hub.pr_link`) under its epoch is `rejected`
+   `rights_denied`; an accepted one answers the tag the hub matched (`dispatch_pull`), also on a repetition. An accepted
    `subagent.request` creates the child
    session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
    its `triggered_by` the registration's while it names an active member of the org, else nobody -
@@ -152,7 +155,7 @@ from agent_hub.macbooking import store as mac_store
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
-from agent_hub.operations import children, dedupe, labels, limits, remote
+from agent_hub.operations import children, dedupe, dispatch, labels, limits, remote
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import (
@@ -228,15 +231,20 @@ class RegistrationRequest(Strict):
     """For a type that sets labels and passed the local checks: the facts of the label `ci` (ADR-983, H3a)."""
     mac_booking: mac_registration.MacFacts | None = None
     """For a `mac.request` that passed the local checks: its duration in plaintext (ADR-1106, step 5c)."""
+    dispatch_pull: dispatch.DispatchFacts | None = None
+    """For a `github.workflow_dispatch` that passed the local checks: the link tags of the open pull requests of its
+    branch (ADR-1259 section 3, H4c)."""
 
     def check_form(self) -> None:
         """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` only with
         `local_check: "passed"` (the contract's `oneOf`); `mac_booking` only with a
-        `mac.request` that passed."""
+        `mac.request` that passed; `dispatch_pull` only with a `github.workflow_dispatch` that passed."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
             raise HubError("request_invalid", detail={"pointers": ["/label_ci"]})
+        if self.dispatch_pull is not None and (self.local_check != "passed" or self.type != dispatch.TYPE):
+            raise HubError("request_invalid", detail={"pointers": ["/dispatch_pull"]})
         if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
             raise HubError("request_invalid", detail={"pointers": ["/mac_booking"]})
 
@@ -490,6 +498,12 @@ def _replay(
         kept = mac_registration.replayed(connection, request.type, operation)
         if kept is not None:
             body["mac_booking"] = kept
+    if decision[0] == "accepted":
+        body.update(
+            dispatch.answer(
+                connection, request.type, request.dispatch_pull, wg_id=session.wg_id, task_id=session.task_id
+            )
+        )
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -707,6 +721,13 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     return "rejected", "params_invalid"
 
 
+def _dispatch_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
+    """H4c (module docstring, `agent_hub.operations.dispatch.refusal`): a `github.workflow_dispatch` whose branch is
+    the head of no open pull request of the task is `rejected`."""
+    refused = dispatch.refusal(connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id)
+    return None if refused is None else ("rejected", refused)
+
+
 def _asker(task: TaskRow) -> UUID:
     """The person a session asks as: the task owner - the agent acts as the agent of its task (KONZEPT E-72, ADR-636);
     the person of the turn (`triggered_by`, for a typed turn a guess) is named in the audit only and owns nothing."""
@@ -739,6 +760,8 @@ def _decide(
         refused = _person_refusal(connection, request, task)
     if refused is None:
         refused = _combination_refusal(connection, request, task)
+    if refused is None:
+        refused = _dispatch_refusal(connection, request, task)
     if refused is not None:
         return refused[0], refused[1], None
     if request.dedupe is None:
@@ -888,6 +911,11 @@ def _answer_work(
         person=decided.person,
         now=now,
     )
+    if decided.accepted:
+        # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
+        outcome.body.update(
+            dispatch.answer(connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id)
+        )
     if decided.accepted and decided.booking is not None:
         ordered = mac_registration.order(
             connection, request.type, decided.booking, operation=decided.operation, facts=request.mac_booking, now=now
