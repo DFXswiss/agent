@@ -139,13 +139,18 @@ back to a commit from before the setting needs the image build without it.
 ### 0.2 Release order and the compatibility window
 
 The hub of a release is released before the runners of that release ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
-The hub of a release admits the runners of every release the devices of its environment still run, until every device runs the hub's release: that is the compatibility window.
-A check of the hub that needs a field or a behaviour of a newer runner requires it only from a device that announced the feature of the runner that brings it (`Agent-Features`, `agent_hub.device.features`).
-The registration of an older runner without that field passes as it did before the check existed.
+The rule for every new check of the hub: a check that needs a field or a behaviour of a newer runner requires it only from a device that announced the feature of the runner that brings it (`Agent-Features`, `agent_hub.device.features`).
+The registration of an older runner without that field then passes as it did before the check existed: that is the compatibility window.
 Where letting an older runner pass would be unsafe, the hub refuses it with the code `runner_outdated`, never with a bare `params_invalid`.
-A device whose runner does not know `runner_outdated` reads the code it read for the same refusal before (`params_invalid`, whose sentence names the missing facts, or `rights_denied` for a release merge); a runner that knows it names the missing registration field.
+Today the checks H3a (`label_ci`), H3b (`review_once`) and H3c (`merge_release`) still refuse every registration without their field, also from an older runner, now with `runner_outdated`.
+Admitting the review comments of older runners (H3b gated on the runner's feature `review.once`) is delivered by #1293.
+A device whose runner does not know `runner_outdated` reads the code it read for the same refusal before, by the operation's type: `params_invalid`, whose sentence names the missing facts, or `rights_denied` for a `github.merge`.
+A runner that knows the code names the missing registration field.
 `src/agent_hub/compat.py` lists every optional field of a registration with what the hub does without it.
-`tests/platform/hub/operations/test_compat_window.py` fails on a field that is not listed, on a listed field without which the hub rejects the registration of a device that announced no feature (unless the list says the field is refused with `runner_outdated` or comes with its operation types), on a gated field the hub does not require from a device that announced its feature, and on a refusal without such a field that is not `runner_outdated`.
+`tests/platform/hub/operations/test_compat_window.py` fails on a field that is not listed.
+It also fails on a listed optional or gated field without which the hub rejects the registration of a device that announced no feature.
+It also fails on a gated field the hub does not require from a device that announced its feature.
+It also fails on a refusal without a field the list marks as refused that is not `runner_outdated`.
 The reason: on 2026-12-15 a hub released before its runners refused every `github.comment` of the older runners for 30 minutes with a bare `params_invalid`.
 
 A hub release that drops the compatibility with an older runner (a check that refuses its operations with `runner_outdated`, or a raised runner version, §1.2 where it exists) needs every device of the environment on a runner that has the feature first.
@@ -161,7 +166,7 @@ Before such a hub release the operator checks which devices still run an older r
 2. On each device the list names, `runner_update.py plan --commit <release commit>` (§2) names `release.plan runner=switch` while its runner is older than the release.
 3. Release the runners of those devices (§1, §2) and repeat step 1 until it lists none; only then release the hub.
 
-A device that stays on an older release meanwhile keeps working within the window; one outside it gets `runner_outdated` for exactly the operations that need the newer runner.
+A device that stays on an older release meanwhile keeps working for every check gated on a feature; for a check that refuses without its field it gets `runner_outdated` (or its former code) for exactly the operations that need the newer runner.
 
 ## 1. What one release does
 
@@ -209,7 +214,7 @@ Each phase below runs only for what the plan names.
 Every phase logs its duration; the last line names all of them, and one line per component names the decision.
 Red stops the release: before the hub switch nothing changed, after it the hub or the device that turned red took its
 way back and no further device is switched.
-A device that stays on the old release keeps working within the compatibility window of the hub (§0.2); release again once the cause is fixed.
+A device that stays on the old release keeps working for every check gated on a feature, and gets `runner_outdated` or its former code for a check that refuses without its field (§0.2); release again once the cause is fixed.
 
 A green release ends with the new runner connected to the hub.
 The owner's operational check of every release

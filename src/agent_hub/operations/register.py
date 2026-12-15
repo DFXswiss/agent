@@ -161,7 +161,7 @@ from agent_hub.auth.fields import B64u32, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
-from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS, VM_CPUS, announced
+from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS, VM_CPUS, features_of
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.features import OFF, Switches
@@ -507,7 +507,8 @@ def _replay(
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
     child = children.child_of(connection, operation)
-    knows = compat.knows_code(connection, row[11])  # one lookup for the code and its field
+    announced_now = features_of(connection, row[11])  # one statement for every feature flag of the answer
+    knows = compat.KNOWS_CODE in announced_now
     body = _answer(
         connection,
         decision[0],
@@ -515,10 +516,10 @@ def _replay(
         row[8],
         child,
         with_profile=_with_profile(connection, request),
-        with_access=announced(connection, row[11], MODEL_ACCESS_ORDER),
-        lookups=announced(connection, row[11], ORCHESTRATOR_LOOKUPS),
-        tools=announced(connection, row[11], PROFILE_TOOLS),
-        with_cpus=announced(connection, row[11], VM_CPUS),
+        with_access=MODEL_ACCESS_ORDER in announced_now,
+        lookups=ORCHESTRATOR_LOOKUPS in announced_now,
+        tools=PROFILE_TOOLS in announced_now,
+        with_cpus=VM_CPUS in announced_now,
         knows_outdated=knows,
         request=request,
     )
@@ -1126,7 +1127,8 @@ def register(
         if device_of_child is not None
         else None
     )
-    knows = compat.knows_code(connection, device)  # one lookup for the code and its field
+    announced_now = features_of(connection, device)  # one statement for every feature flag of the answer
+    knows = compat.KNOWS_CODE in announced_now
     outcome.body = _answer(
         connection,
         state,
@@ -1134,10 +1136,10 @@ def register(
         duplicate_of,
         child,
         with_profile=_with_profile(connection, request),
-        with_access=announced(connection, device, MODEL_ACCESS_ORDER),
-        lookups=announced(connection, device, ORCHESTRATOR_LOOKUPS),
-        tools=announced(connection, device, PROFILE_TOOLS),
-        with_cpus=announced(connection, device, VM_CPUS),
+        with_access=MODEL_ACCESS_ORDER in announced_now,
+        lookups=ORCHESTRATOR_LOOKUPS in announced_now,
+        tools=PROFILE_TOOLS in announced_now,
+        with_cpus=VM_CPUS in announced_now,
         knows_outdated=knows,
         request=request,
     )

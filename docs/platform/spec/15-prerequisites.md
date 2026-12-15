@@ -1145,7 +1145,9 @@ packages that add them.
 - Code: `runner_outdated`
   - Where: operation (hub, a check that needs a newer runner: H3a without `label_ci`, H3b without `review_once`, H3c without `merge_release`)
   - Class: `technical`
-  - Why it is needed: the runner of the device is older than the hub's release and does not send what the hub needs to judge the operation, and letting it pass would be unsafe (`agent_hub.compat`, [platform-release.md §0.2](../runbooks/platform-release.md#02-release-order-and-the-compatibility-window)); a device whose runner does not know the code reads the code it read for the same refusal before (`params_invalid`, for H3c `rights_denied`)
+  - Why it is needed: the runner of the device is older than the hub's release and does not send what the hub needs to judge the operation, and letting it pass would be unsafe (`agent_hub.compat`).
+    The rule is in [platform-release.md §0.2](../runbooks/platform-release.md#02-release-order-and-the-compatibility-window).
+    A device whose runner does not know the code reads the code it read for the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`)
   - Handling: the step the platform starts (E-05): the message names the missing registration field; the operator updates the device's runner to the hub's release
   - Started by: operator
 - Code: `device_failed`

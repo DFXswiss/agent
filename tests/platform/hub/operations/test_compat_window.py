@@ -153,6 +153,15 @@ def test_a_registration_without_an_outdated_field_is_refused_runner_outdated(
     assert ops.operation(str(body["operation_id"]))[:2] == ("rejected", "runner_outdated")
 
 
+def test_the_registration_reads_every_feature_of_the_device_in_one_statement(ops: Ops) -> None:
+    """`features.features_of`: the flags of an answer (`code.runner_outdated` with the older ones) come from one read
+    of the device's row (ADR-1191); an unknown device has none."""
+    _announce(ops, compat.KNOWS_CODE, features.VM_CPUS)
+    with ops.hub.pool.connection() as connection:
+        assert features.features_of(connection, ops.device.id) == {compat.KNOWS_CODE, features.VM_CPUS}
+        assert features.features_of(connection, "01a27a11-0000-7000-8000-000000000000") == frozenset()
+
+
 def test_the_device_reads_the_code_in_the_form_it_knows() -> None:
     assert compat.device_code(compat.CODE, knows=True, op_type="github.merge") == "runner_outdated"
     assert compat.device_code(compat.CODE, knows=False, op_type="github.merge") == "rights_denied"

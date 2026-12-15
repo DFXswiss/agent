@@ -16,8 +16,9 @@ is `404 not_found`. Rows carry metadata only - titles, prompts and output live i
   `state`, at most `limit` rows (default 50, max 200) and the opaque cursor `next_before` (b64u of the canonical
   `{"at": <microseconds>, "id"}` of the last row); `before` continues after that row.
 - The task answer adds its sessions (the tree: by depth, then creation; each with its `agent_path`) and its operations
-  (`{id, type, state, error_code, result_event_id}`, oldest first); `runner_outdated` reads `params_invalid` for a
-  device whose runner does not know it (`agent_hub.compat.device_code`).
+  (`{id, type, state, error_code, result_event_id}`, oldest first); a device whose runner does not know
+  `runner_outdated` reads the code of the same refusal before, by the operation's type (`params_invalid`, for a
+  `github.merge` `rights_denied`; `agent_hub.compat.device_code`), from a column of the same statement.
 """
 
 from __future__ import annotations
@@ -195,20 +196,19 @@ def get_task(connection: Connection, view: DeviceView, task: UUID) -> dict[str, 
             f"SELECT {_SESSION_COLUMNS} FROM hub.session WHERE task_id = %s ORDER BY depth, created_at, id", (task,)
         )
     ]
-    # `runner_outdated` in the form the reading device knows (`agent_hub.compat`)
-    knows = compat.knows_code(connection, view.device_id)
+    # `runner_outdated` in the form the reading device knows (`agent_hub.compat`): a column of the same statement
     operations = [
         {
             "id": str(found[0]),
             "type": found[1],
             "state": found[2],
-            "error_code": compat.device_code(found[3], knows=knows, op_type=found[1]),
+            "error_code": compat.device_code(found[3], knows=bool(found[5]), op_type=found[1]),
             "result_event_id": _json(found[4]),
         }
         for found in connection.execute(
-            "SELECT id, type, state, error_code, result_event_id FROM hub.operation WHERE task_id = %s"
-            " ORDER BY created_at, id",
-            (task,),
+            f"SELECT id, type, state, error_code, result_event_id, {compat.KNOWS_COLUMN} FROM hub.operation"
+            " WHERE task_id = %s ORDER BY created_at, id",
+            (*compat.knows_params(view.device_id), task),
         )
     ]
     return {"task": task_row(row), "sessions": sessions, "operations": operations}

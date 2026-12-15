@@ -228,3 +228,11 @@ def announced(connection: Connection, device_id: object, feature: str) -> bool:
     """The device announced `feature` on its last connection."""
     row = connection.execute("SELECT %s = ANY(features) FROM hub.device WHERE id = %s", (feature, device_id)).fetchone()
     return row is not None and bool(row[0])
+
+
+def features_of(connection: Connection, device_id: object) -> frozenset[str]:
+    """Every feature the device announced on its last connection, in one statement (a probe of the primary key): a
+    route that needs several flags of the same device reads them here once instead of one `announced` per flag
+    (ADR-1191)."""
+    row = connection.execute("SELECT features FROM hub.device WHERE id = %s", (device_id,)).fetchone()
+    return frozenset() if row is None or row[0] is None else frozenset(str(token) for token in row[0])

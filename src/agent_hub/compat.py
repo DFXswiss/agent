@@ -47,12 +47,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal
 
-import psycopg
-
-from agent_hub.device.features import announced
-
-Connection = psycopg.Connection[Any]
-
 CODE = "runner_outdated"
 """The error code of a refusal of a registration that needs a newer runner (module docstring)."""
 FALLBACK = "params_invalid"
@@ -61,6 +55,16 @@ KNOWS_CODE = "code.runner_outdated"
 """The feature token of a runner that knows `CODE` and the answer field `NEEDS_FIELD` (`agent_runner.sync.ws`)."""
 NEEDS_FIELD = "runner_outdated"
 """The field of a refusal with `CODE`, `{"needs": <the missing registration field>}`, answered only with `CODE`."""
+KNOWS_COLUMN = "coalesce((SELECT %s = ANY(reader.features) FROM hub.device AS reader WHERE reader.id = %s), false)"
+"""A column whether the reading device announced `KNOWS_CODE`, for a statement a route runs anyway (parameters
+`knows_params`): an uncorrelated scalar subquery, evaluated once per statement as a probe of `hub.device`'s primary
+key, so no route gains a statement for it (ADR-1191); the registration reads it with the device's other features
+(`agent_hub.device.features.features_of`)."""
+
+
+def knows_params(device: object) -> tuple[str, object]:
+    """The parameters of `KNOWS_COLUMN` for the reading `device`."""
+    return (KNOWS_CODE, device)
 
 When = Literal["optional", "gated", "outdated", "with_type", "denied"]
 OPTIONAL: When = "optional"
@@ -105,11 +109,6 @@ FACTS: dict[str, Fact] = {
 """The register of the module docstring, by field name; `error_code` names the runner's own refusal and comes exactly
 with `local_check: "rejected"` (the contract's `oneOf`). The `types` equal the modules' own (`labels.LABEL_TYPES`,
 `reviews.REVIEW_TYPES`, `releases.MERGE_TYPE`; a test compares them)."""
-
-
-def knows_code(connection: Connection, device: object) -> bool:
-    """Whether the runner of `device` announced `KNOWS_CODE` on its last connection."""
-    return announced(connection, device, KNOWS_CODE)
 
 
 def missing(request: object) -> str | None:

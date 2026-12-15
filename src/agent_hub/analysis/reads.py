@@ -131,6 +131,17 @@ def _workgroup(connection: Connection, view: DeviceView, wg: UUID) -> UUID:
     return UUID(str(row[0]))
 
 
+def _workgroup_and_code(connection: Connection, view: DeviceView, wg: UUID) -> bool:
+    """`_workgroup`'s check in the same statement, extended by whether the reading device knows `runner_outdated`
+    (`agent_hub.compat.KNOWS_COLUMN`, a probe of `hub.device`'s primary key): no statement is added (ADR-1191)."""
+    row = connection.execute(
+        f"SELECT org_id, {compat.KNOWS_COLUMN} FROM hub.wg WHERE id = %s", (*compat.knows_params(view.device_id), wg)
+    ).fetchone()
+    if row is None or not view.reads_wg(wg):
+        raise HubError("not_found")
+    return bool(row[1])
+
+
 def _figures(values: tuple[Any, ...]) -> dict[str, int]:
     return {name: int(value) for name, value in zip(FIGURES, values, strict=True)}
 
@@ -283,15 +294,14 @@ def operations(
 ) -> dict[str, Any]:
     """The operations of every task of the workgroup (module docstring); `grouped`: the counts per type, state and
     error code instead."""
-    _workgroup(connection, view, wg)
+    # `runner_outdated` in the form the reading device knows (`agent_hub.compat`), read with the workgroup's check
+    knows = _workgroup_and_code(connection, view, wg)
     clauses = ["wg_id = %s", "created_at >= %s", "created_at < %s"]
     params = list[Any]([wg, when.since, when.until])
     for column, value in (("type", op_type), ("state", state)):
         if value is not None:
             clauses.append(f"{column} = %s")
             params.append(value)
-    # `runner_outdated` in the form the reading device knows (`agent_hub.compat`)
-    knows = compat.knows_code(connection, view.device_id)
     if grouped:
         found_groups = _groups(connection, "hub.operation", ("type", "state", "error_code"), clauses, params)
         return {**found_groups, "groups": device_groups(found_groups["groups"], knows=knows)}
