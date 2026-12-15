@@ -632,7 +632,12 @@ def test_a_work_vm_sees_the_growth_a_restart_holds(harness: Harness, monkeypatch
         short_disk(manager, 0)
         manager.env.allocated_gib = lambda _name: 12
         manager.env.disk_total_gib = lambda: total
-        work_room = service.disk_room_of("M6", manager.env.db, lambda: "/lima", manager.env.admission.pending_disk)
+        # wired as the work VM area wires it (`workvms_for`): the bound `disk_in_flight`, handed over before the VM
+        # manager sets the provider - the late binding counts the provider set afterwards
+        wired = manager.env.admission.pending_disk
+        manager.env.admission.pending_disk = lambda: 0
+        work_room = service.disk_room_of("M6", manager.env.db, lambda: "/lima", manager.env.admission.disk_in_flight)
+        manager.env.admission.pending_disk = wired
         seen: list[tuple[int, int | None]] = []
         start = manager._start_assigned
 

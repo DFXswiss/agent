@@ -270,11 +270,12 @@ async def disk_promised(db: Any, allocated: Callable[[str], Awaitable[int | None
 
 
 async def disk_of(db: Any, vm_id: str) -> int:
-    """The disk of one VM row (`disk_gib`, a row from before the packages `LEGACY_VM_DISK_GIB`); 0 for no such row."""
+    """The disk of an existing VM row (`disk_gib`, a row from before the packages `LEGACY_VM_DISK_GIB`); the caller read
+    the row under the slot lock (`VmManager._restart_disk`), and the store deletes no row."""
     rows = await _rows(
         db, "SELECT coalesce(disk_gib, %s) AS gib FROM runner.vm WHERE id = %s", (LEGACY_VM_DISK_GIB, vm_id)
     )
-    return int(rows[0]["gib"]) if rows else 0
+    return int(rows[0]["gib"])
 
 
 _USAGE = """
