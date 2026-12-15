@@ -59,6 +59,7 @@ import { AutoMergeBlock } from './AutoMerge';
 import { usePull, useTaskTitle } from './hooks';
 import { useKeyedText } from '../work/TaskName';
 import { Involved } from './Involved';
+import { LINK } from './look';
 import { MergeObligation } from './Obligation';
 import { AgeLine, PersonChange, PersonLine } from './Person';
 
@@ -79,8 +80,6 @@ const CONFLICT_TONE: Readonly<Record<string, Tone>> = { conflict: 'bad', checkin
 const GLANCE_STATES = new Set(['open', 'draft', 'merged', 'closed']);
 
 type Action = { kind: 'idle' } | { kind: 'busy' } | { kind: 'sent' } | { kind: 'error'; code: string };
-
-const LINK = 'inline-flex min-h-11 min-w-0 items-center break-words text-blue-800 underline';
 
 function TaskLink({ org, task }: { readonly org: string; readonly task: string }) {
   const { t } = useI18n();

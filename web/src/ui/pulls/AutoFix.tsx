@@ -27,9 +27,7 @@ import type { Tone } from '../calm/tone';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
-
-const BUTTON = 'min-h-11 self-start rounded border border-gray-300 px-4 disabled:opacity-50';
-const LINK = 'inline-flex min-h-11 items-center break-words text-blue-800 underline';
+import { BUTTON, LINK } from './look';
 
 const TONE: Readonly<Record<AutoFix['state'], Tone>> = {
   idle: 'neutral',
@@ -119,7 +117,7 @@ function Switch({ org, pull, autoFix }: { readonly org: string; readonly pull: P
         type="button"
         role="switch"
         aria-checked={on}
-        className={BUTTON}
+        className={`${BUTTON} disabled:opacity-50`}
         disabled={status.kind === 'saving'}
         onClick={() => void toggle()}
         data-testid="pulls.auto-fix.switch"

@@ -22,9 +22,9 @@ import { useI18n } from '../i18n';
 import { WindowedList } from '../lists/WindowedList';
 import { MAX_ROWS, PAGE, sameValue } from '../screens/members/lists';
 import { useAppEnv } from '../shell/context';
+import { BUTTON } from './look';
 import { PullRow } from './PullRow';
 
-const BUTTON = 'min-h-11 self-start rounded border border-gray-300 px-4';
 const ROW = 'min-w-0 px-3 py-2 [&:has([role=menu])]:[content-visibility:visible]';
 
 /** The links of a list in its order (the same array while neither the list nor the links changed). */
