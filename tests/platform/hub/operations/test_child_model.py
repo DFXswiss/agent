@@ -3,8 +3,8 @@ on a device that does not run the model, and a subagent of a parent on such a de
 
 The scene: the parent's main session works on `device` (OLD: it has not announced `task.model`, it started there before
 the owner chose the task's model and keeps running, ADR-791); `other_device` (NEW) announced `task.model` unless a test
-says otherwise. Each subagent is requested through the real registration (`POST /v1/device/operations`), with the hub
-switch `AGENT_HUB_CAPACITY_MOVE` off and on: while the parent runs on OLD the request is `denied` with
+says otherwise. Each subagent is requested through the real registration (`POST /v1/device/operations`): while the
+parent runs on OLD the request is `denied` with
 `model_not_allowed` and no child exists - also while NEW runs the model and has room, because OLD's runner predates the
 remote children of ADR-631 section 7 and its decision parser takes a denied answer only with `state`, `replayed` and
 `error_code`. A task without a model keeps its child on the parent's device as before, and a parent on a device that
@@ -14,8 +14,6 @@ runs the model keeps the rules of ADR-631 section 7.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
@@ -41,20 +39,6 @@ DENIED_FIELDS_641 = frozenset({"state", "replayed", "error_code"})
 a decision that is not `accepted` or `duplicate`, and every code outside its copy of the closed list."""
 
 
-def _switch(ops: Ops, on: bool) -> None:
-    state = ops.hub.app.state
-    state.hub = replace(state.hub, config=replace(state.hub.config, capacity_move=on))
-
-
-@pytest.fixture(params=[False, True], ids=["switch-off", "switch-on"])
-def switch(ops: Ops, request: pytest.FixtureRequest) -> Iterator[bool]:
-    """`AGENT_HUB_CAPACITY_MOVE` off and on: the model rule holds whatever the switch."""
-    original = ops.hub.app.state.hub
-    _switch(ops, bool(request.param))
-    yield bool(request.param)
-    ops.hub.app.state.hub = original
-
-
 def _room(ops: Ops, device: Actor, *, children: float = 3) -> None:
     """The device has the free RAM of `children` children and no capacity warning."""
     ops.desk.set_capacity(
@@ -63,7 +47,8 @@ def _room(ops: Ops, device: Actor, *, children: float = 3) -> None:
 
 
 def _announce(ops: Ops, device: Actor, on: bool = True) -> None:
-    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["task.model"] if on else [], device.id)
+    found = ["task.model", "capacity.move"] if on else ["capacity.move"]  # every runner of the scene takes moves
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", found, device.id)
 
 
 def _choose_model(ops: Ops, task: str) -> None:
@@ -104,7 +89,7 @@ def _assert_refused(ops: Ops, operation: str, answer: dict[str, Any]) -> None:
     assert _children(ops, operation) == []
 
 
-def test_a_subagent_of_a_parent_on_an_outdated_device_is_refused(ops: Ops, switch: bool) -> None:
+def test_a_subagent_of_a_parent_on_an_outdated_device_is_refused(ops: Ops) -> None:
     """The parent works on OLD; NEW runs the model, has room and is the only other device: the request is refused, no
     child is created - neither on OLD nor on NEW (OLD's runner would never learn of a child placed elsewhere)."""
     _task, parent = _parent_on_old(ops)
@@ -121,7 +106,7 @@ def test_a_subagent_of_a_parent_on_an_outdated_device_is_refused(ops: Ops, switc
     _assert_refused(ops, third, answer)
 
 
-def test_a_subagent_of_a_parent_on_an_outdated_device_is_refused_until_it_is_updated(ops: Ops, switch: bool) -> None:
+def test_a_subagent_of_a_parent_on_an_outdated_device_is_refused_until_it_is_updated(ops: Ops) -> None:
     """The refusal lasts while OLD has not announced `task.model`: once it is updated the child starts there again,
     and once the model is cleared as well."""
     task, parent = _parent_on_old(ops)
@@ -139,7 +124,7 @@ def test_a_subagent_of_a_parent_on_an_outdated_device_is_refused_until_it_is_upd
     assert _children(ops, cleared) == [(ops.device.id,)]
 
 
-def test_a_child_bound_to_its_parent_is_refused(ops: Ops, switch: bool) -> None:
+def test_a_child_bound_to_its_parent_is_refused(ops: Ops) -> None:
     """A child of a test workgroup shares its parent's VM and never leaves its device (ADR-112): with the task's model
     and the parent on OLD, the request is refused as well."""
     _task, parent = _parent_on_old(ops)
@@ -227,7 +212,8 @@ def test_choosing_the_model_keeps_a_waiting_child_on_a_device_that_runs_it(ops: 
 
 
 def test_a_child_of_a_task_without_a_model_stays_with_its_parent(ops: Ops) -> None:
-    """Without a chosen model nothing changes: with the switch off the child starts on its parent's device, OLD."""
+    """Without a chosen model nothing changes: the parent's device OLD has room and is not strained, so the child
+    starts there."""
     _task, parent = _parent_on_old(ops, model=False)
     operation, answer = ops.decide(parent, SUBAGENT)
     assert ops.state(operation) == "accepted"
@@ -236,7 +222,7 @@ def test_a_child_of_a_task_without_a_model_stays_with_its_parent(ops: Ops) -> No
 
 
 def test_a_child_of_a_parent_on_a_device_that_runs_the_model_stays_there(ops: Ops) -> None:
-    """The parent's device runs the model: with the switch off the child starts there as before."""
+    """The parent's device runs the model and no device reports room for a child: the child starts there as before."""
     task, parent = ops.session()
     _announce(ops, ops.device)
     _choose_model(ops, task)
@@ -244,30 +230,25 @@ def test_a_child_of_a_parent_on_a_device_that_runs_the_model_stays_there(ops: Op
     assert _children(ops, operation) == [(ops.device.id,)]
 
 
-def test_with_the_switch_on_a_full_parent_device_sends_the_child_to_the_device_with_the_model(ops: Ops) -> None:
+def test_a_full_parent_device_sends_the_child_to_the_device_with_the_model(ops: Ops) -> None:
     """ADR-631 section 7 with the task's model: the parent's device runs the model but is full; of the two devices with
     room the idler one does not run the model, so the child goes to the one that does (`operations.placement.device_for`
-    with `load.for_model`)."""
-    original = ops.hub.app.state.hub
-    _switch(ops, True)
-    try:
-        world = ops.desk.scene.world
-        third = world.device()
-        world.join(ops.desk.scene.draft, third, wgs={ops.desk.wg: "device"})
-        ops.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", ops.desk.org, third.id)
-        ops.desk.online(third)
-        task, parent = ops.session()
-        _announce(ops, ops.device)
-        _announce(ops, ops.scene.other_device)
-        _announce(ops, third, on=False)
-        _choose_model(ops, task)
-        _room(ops, ops.device, children=0.5)  # full: no room for a child
-        _room(ops, ops.scene.other_device)
-        _room(ops, third)
-        ops.desk.measure(third, 1, 1)  # the idlest, without the model
-        ops.desk.measure(ops.scene.other_device, 80, 20)
-        operation, answer = ops.decide(parent, SUBAGENT)
-        assert _children(ops, operation) == [(ops.scene.other_device.id,)]
-        assert answer.get("child_elsewhere") is True
-    finally:
-        ops.hub.app.state.hub = original
+    with `load.for_model`; no gate since ADR-1284)."""
+    world = ops.desk.scene.world
+    third = world.device()
+    world.join(ops.desk.scene.draft, third, wgs={ops.desk.wg: "device"})
+    ops.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", ops.desk.org, third.id)
+    ops.desk.online(third)
+    task, parent = ops.session()
+    _announce(ops, ops.device)
+    _announce(ops, ops.scene.other_device)
+    _announce(ops, third, on=False)
+    _choose_model(ops, task)
+    _room(ops, ops.device, children=0.5)  # full: no room for a child
+    _room(ops, ops.scene.other_device)
+    _room(ops, third)
+    ops.desk.measure(third, 1, 1)  # the idlest, without the model
+    ops.desk.measure(ops.scene.other_device, 80, 20)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert _children(ops, operation) == [(ops.scene.other_device.id,)]
+    assert answer.get("child_elsewhere") is True

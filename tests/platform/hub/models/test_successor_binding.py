@@ -9,12 +9,11 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import replace
 from typing import Any
 
 import pytest
 
-from agent_hub.device.features import MODEL_ACCESS_ORDER
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
 from agent_hub.models.access import SHARED
 from tests.platform.hub.capacity.test_moves import ROOM, Moves, _cut_scene
 from tests.platform.hub.device.support import Fleet
@@ -48,7 +47,9 @@ def _scene(keys: Keys) -> tuple[Desk, str]:
     desk: Desk = keys.bill.meter.desk
     pooled = _further(keys, keys.bill.scene.writer.id, 20)
     _dfx(keys)
-    keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER], keys.device.id)
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], keys.device.id
+    )
     desk.online(keys.device)
     return desk, pooled
 
@@ -91,7 +92,10 @@ def _further_device(keys: Keys, desk: Desk, capacity: dict[str, int] | None = No
     device: Actor = world.device()
     world.join(desk.scene.draft, device, wgs={desk.wg: "device"})
     keys.execute(
-        "UPDATE hub.device SET owner_org = %s, features = %s WHERE id = %s", keys.org, [MODEL_ACCESS_ORDER], device.id
+        "UPDATE hub.device SET owner_org = %s, features = %s WHERE id = %s",
+        keys.org,
+        [MODEL_ACCESS_ORDER, CAPACITY_MOVE],
+        device.id,
     )
     desk.online(device, capacity)
     keys.plan()
@@ -141,15 +145,10 @@ def test_the_attempt_after_a_refused_successor_takes_the_binding_over(keys: Keys
 
 
 @pytest.fixture
-def moves(keys: Keys, fleet: Fleet) -> Iterator[Moves]:
-    """The moves scene (`tests.platform.hub.capacity.test_moves`) on the scene of `keys`, with the hub's gate on."""
+def moves(keys: Keys, fleet: Fleet) -> Moves:
+    """The moves scene (`tests.platform.hub.capacity.test_moves`) on the scene of `keys` (no gate since ADR-1284)."""
     desk: Desk = keys.bill.meter.desk
-    found = Moves(desk, fleet)
-    state = desk.hub.app.state
-    original = state.hub
-    state.hub = replace(original, config=replace(original.config, capacity_move=True))
-    yield found
-    state.hub = original
+    return Moves(desk, fleet)
 
 
 def test_the_next_session_after_a_cut_move_takes_the_binding_over(keys: Keys, moves: Moves) -> None:

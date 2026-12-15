@@ -86,7 +86,8 @@ const EVERY = [
   limit(7, { session_id: null, end: { cause: 'version', at: iso(NOW - 6 * 60_000) } }),
 ];
 
-async function world(): Promise<CredWorld> {
+/** The page's world with one own record "Team"; `fields` are laid over its body. */
+async function world(fields: Record<string, unknown> = {}): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   t.client.on('GET /v1/me/subscriptions', () => ({
@@ -103,7 +104,7 @@ async function world(): Promise<CredWorld> {
       },
     ],
   }));
-  const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name: 'Team' }, { id: SUB });
+  const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name: 'Team', ...fields }, { id: SUB });
   t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
   return t;
 }
@@ -124,6 +125,17 @@ afterEach(() => {
 });
 
 describe('refusals and limits of a subscription', () => {
+  it('names a subscription whose record names no address with "e-mail unknown"', async () => {
+    const t = await world({ email: null });
+    t.client.on(LIMITS, () => page(EVERY));
+    open(t);
+    await waitFor(() =>
+      expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent(
+        /^Refusals and limits: Team \(e-mail unknown\)$/,
+      ),
+    );
+  });
+
   it('lists every limit as the hub names it, the newest first, with no ID on the page', async () => {
     const t = await world();
     t.client.on(LIMITS, () => page(EVERY));
@@ -139,9 +151,11 @@ describe('refusals and limits of a subscription', () => {
       'blocked',
       'blocked',
     ]);
-    // the subscription's name, once its record is opened
+    // the subscription's name with the address of its account, once its record is opened
     await waitFor(() =>
-      expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent('Refusals and limits: Team'),
+      expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent(
+        /^Refusals and limits: Team \(claude@example\.com\)$/,
+      ),
     );
     expect(screen.getByTestId('sublimits.intro')).toHaveTextContent("The provider's own error text is not stored");
     expect(screen.getByTestId('sublimits.page.back')).toHaveAttribute('href', '/subscriptions/all');

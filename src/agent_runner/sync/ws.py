@@ -99,6 +99,7 @@ FEATURES = (
     "profile.tools",
     "mac.booking",
     "vm.cpus",
+    "capacity.move",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -141,7 +142,11 @@ grant the hub lists (`sessions[].relay`, ADR-538 section 3a), so the hub lists s
 `mac.request` and `mac.release`, the section `mac_bookings` of the device state, ADR-1106), so the hub answers the
 order only to such a device, whose parser takes the field; `vm.cpus` - it reads `child_vm_cpus` of the registration
 answer of `subagent.request`, the size of a new VM of a child the device state does not list yet (ADR-1085), so the
-hub answers the field only to such a device."""
+hub answers the field only to such a device; `capacity.move` - it takes part in the moves of ADR-631 and ADR-1284: it
+takes `child_elsewhere` in the registration answer of `subagent.request` (a remote child, `agent_runner.subagents
+.remote`), answers the release requests of `capacity_move` and claims a start outside the permitted access while the
+hub sends `outside_claims` (ADR-775 section 3), so the hub places a child elsewhere, moves a task and sends those two
+fields only for such a device (protocol compatibility, no switch)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

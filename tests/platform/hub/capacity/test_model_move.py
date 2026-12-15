@@ -6,8 +6,6 @@ follow-up prompt (`POST /v1/tasks/{task}/prompts`)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import replace
 from uuid import UUID
 
 import pytest
@@ -28,17 +26,12 @@ TASK_ROW = "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.tas
 
 
 @pytest.fixture
-def scene(world: World, fleet: Fleet) -> Iterator[Moves]:
-    """`S` short, `B` with room, the hub's gate on (as `test_moves.moves`)."""
+def scene(world: World, fleet: Fleet) -> Moves:
+    """`S` short, `B` with room (as `test_moves.moves`; no gate since ADR-1284)."""
     desk = Desk(org_device_scene(world))
     desk.online(desk.scene.device, SHORT)
     desk.online(desk.scene.other_device, ROOM)
-    found = Moves(desk, fleet)
-    state = desk.hub.app.state
-    original = state.hub
-    state.hub = replace(original, config=replace(original.config, capacity_move=True))
-    yield found
-    state.hub = original
+    return Moves(desk, fleet)
 
 
 def test_a_follow_up_after_a_move_without_room_goes_to_the_device_that_runs_the_model(scene: Moves) -> None:
@@ -51,8 +44,10 @@ def test_a_follow_up_after_a_move_without_room_goes_to_the_device_that_runs_the_
     # a person's choice, not the role model the hub stored on the new task (ADR-1012 section 4)
     desk.execute("UPDATE hub.task SET model_id = %s, model_by_role = false WHERE id = %s", MODEL, task)
     third = moves.device(ROOM)
-    desk.execute("UPDATE hub.device SET features = '{}' WHERE id = ANY(%s::uuid[])", [moves.short.id, third.id])
-    desk.execute("UPDATE hub.device SET features = '{task.model}' WHERE id = %s", moves.room.id)
+    desk.execute(
+        "UPDATE hub.device SET features = '{capacity.move}' WHERE id = ANY(%s::uuid[])", [moves.short.id, third.id]
+    )
+    desk.execute("UPDATE hub.device SET features = '{task.model,capacity.move}' WHERE id = %s", moves.room.id)
     moves.make_short()
     assert moves.run() == 1
     desk.hub.clock.advance(marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW + 1)
@@ -77,9 +72,10 @@ def _stale_scene(moves: Moves, *, model: bool) -> tuple[str, str, Actor]:
     desk.offline(capable)
     task, session = moves.task()
     desk.execute(
-        "UPDATE hub.device SET features = '{task.model}' WHERE id = ANY(%s::uuid[])", [moves.short.id, capable.id]
+        "UPDATE hub.device SET features = '{task.model,capacity.move}' WHERE id = ANY(%s::uuid[])",
+        [moves.short.id, capable.id],
     )
-    desk.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", moves.room.id)
+    desk.execute("UPDATE hub.device SET features = '{capacity.move}' WHERE id = %s", moves.room.id)
     if model:
         # a person's choice, not the role model the hub stored on the new task (ADR-1012 section 4)
         desk.execute("UPDATE hub.task SET model_id = %s, model_by_role = false WHERE id = %s", MODEL, task)

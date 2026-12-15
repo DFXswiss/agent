@@ -171,7 +171,7 @@ def _offline(device: UUID) -> Work:
         with transaction(context.pool) as connection:
             now = context.clock()
             if not presence.is_online(connection, device, now, context.config.device_online_seconds):
-                pending = prompts.device_pending(connection, device, gate=context.config.capacity_move)
+                pending = prompts.device_pending(connection, device)
                 rows = rules.waiting_rule(connection, pending, now)
         rules.publish_rows(rows, context.pool)
 
