@@ -2261,6 +2261,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Hand gestartet), ein Release-Review und das Cloudflare-Security-Review bestanden.
   Keine Regel dieses Abschnitts wird
   dadurch aufgehoben oder abgeschwächt.
+- **Seit 2026-12-15** ([ADR-1065](adr/1065-a38-test-and-review-protocol.md), Abschnitt 4; Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“).
+  Gefragt war, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird.
+  Ein Kern-Repository ohne `staging` braucht für seinen Release-Pull-Request `develop` → `main` nur dessen eigene Prüfungen, kein Release-Review, kein Cloudflare-Security-Review und kein Release-Gate.
+  Für `staging` → `main` ändert sich nichts.
 
 <a id="e-60"></a>
 
