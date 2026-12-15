@@ -158,6 +158,21 @@ def ran(sample: str) -> str:
 
 RAN = ran("s")
 
+
+def raw_buckets(gauges: tuple[str, ...], where: str) -> str:
+    """The 5-minute rollup rows `ROLLUP` writes for the raw samples `s` that match `where`, before a pass wrote them:
+    `entity_kind, entity_id, ts` (the bucket), `samples` and `<gauge>_avg` of each of `gauges`, by the same expressions
+    and stored as the same types - a reader of the newest buckets gets exactly what it reads once they are rolled up."""
+    averages = "".join(
+        f", {_average(name)}{'::real' if name in _REAL_AVERAGES - _ROUNDED_AVERAGES else ''} AS {name}_avg"
+        for name in gauges
+    )
+    return (
+        "SELECT s.entity_kind, s.entity_id, to_timestamp(floor(extract(epoch FROM s.ts) / 300) * 300) AS ts,"
+        f" count(*) AS samples{averages} FROM hub.metric_sample s WHERE {where} AND {RAN} GROUP BY 1, 2, 3"
+    )
+
+
 _COLUMNS, _VALUES = _aggregates()
 _UPDATED = ("device_id", "samples", *_COLUMNS, "reachable", "state")
 ROLLUP = (

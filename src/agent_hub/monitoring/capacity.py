@@ -15,7 +15,9 @@ ones (`agent_hub.workgroups.read.org_devices`, at most its cap, `devices_truncat
 averages the device's own samples - `cpu_ratio`, `mem_used_bytes` and `mem_limit_bytes` (`device_plan`): `1h` and
 `5h` the raw samples as the series does (`agent_hub.monitoring.read.aggregate`); `24h` and `7d` the 5-minute rollups,
 `30d` and `90d` the two-hour rollups, both weighted by their sample count by summing the terms of
-`agent_hub.monitoring.rollup.COARSE_TERMS` in `numeric`, so a step gives exactly the same figure from either table.
+`agent_hub.monitoring.rollup.COARSE_TERMS` in `numeric`, so a step gives exactly the same figure from either table;
+after the bucket the rollup pass reached, the raw samples as the 5-minute rollups the next pass writes of them
+(`agent_hub.monitoring.rollup.raw_buckets`), so a step gives the same figure before and after that pass.
 A device that has a sample (a rollup) in a step is available in it. The owner's formula is `device_free` and
 `total_free`: the CPU utilisation is the averaged `cpu_ratio` over the device's `cpus`, the RAM utilisation the
 averaged used over the averaged present memory, each by the one rule `agent_hub.monitoring.read.share`; a device is
@@ -60,6 +62,7 @@ from agent_hub.monitoring.rollup import (
     coarse_start,
     owners,
     ran,
+    raw_buckets,
 )
 from agent_hub.workgroups.read import device_window, org_devices
 
@@ -77,6 +80,8 @@ _TERMS = dict(COARSE_TERMS)
 _GAUGES = GAUGE_SUMS
 """The averaged gauges of a step: the sum of the averages times their samples over the samples that measured it."""
 _DEVICE_UNITS = tuple(name for pair in _GAUGES for name in pair)
+_STEP_GAUGES = ("cpu_ratio", "mem_used_bytes", "mem_limit_bytes")
+"""The gauges of a device step: what the rows of the tail (`Plan.tail`) need for the terms of `_DEVICE_UNITS`."""
 _RAW_CORE = f"(r.cpu_ratio::float8 * {SAMPLE_SECONDS})::numeric"
 _RAW_SECONDS = f"CASE WHEN r.cpu_ratio IS NULL THEN 0 ELSE {SAMPLE_SECONDS} END"
 Span = tuple[datetime, datetime]
@@ -85,13 +90,15 @@ Span = tuple[datetime, datetime]
 @dataclass(frozen=True)
 class Plan:
     """Where a window is read from: the two-hour rollups (`coarse`), the 5-minute rollups (`fine`), the raw samples
-    (`raw`) and, for the free capacity, the device steps (`steps`, `device_capacity_step`), each a half-open span of the
-    window; together they cover it once."""
+    (`raw`) and, for the free capacity, the device steps (`steps`, `device_capacity_step`) and the raw samples after the
+    bucket the rollup pass reached, read as the 5-minute rollups the next pass writes of them (`tail`), each a half-open
+    span of the window; together they cover it once."""
 
     coarse: Span | None
     fine: tuple[Span, ...]
     raw: Span | None
     steps: Span | None = None
+    tail: Span | None = None
 
 
 def progress(connection: Connection) -> tuple[datetime | None, datetime | None]:
@@ -132,28 +139,42 @@ def _coarse(start: datetime, end: datetime, complete: datetime | None) -> Span |
     return (low, high) if low < high else None
 
 
-def device_plan(window: Window, complete: datetime | None, steps_complete: datetime | None = None) -> Plan:
-    """The free capacity reads a raw window from the raw samples; a rolled-up one from the device steps where they are
-    complete (`steps_complete`) and hold the window's step (every rolled-up range), and before that from the two-hour
-    rollups where they are complete and the window's steps are whole buckets (`30d`, `90d`), else from the 5-minute
-    rollups."""
+def _edge(window: Window, rolled: datetime | None) -> datetime:
+    """Up to where a window is rolled up: the bucket the rollup pass reached (`rolled`, the window's start before the
+    first pass), within the window."""
+    return min(max(rolled or window.start, window.start), window.end)
+
+
+def device_plan(
+    window: Window, rolled: datetime | None, complete: datetime | None, steps_complete: datetime | None = None
+) -> Plan:
+    """The free capacity reads a raw window from the raw samples; a rolled-up one from the raw samples after the bucket
+    the rollup pass reached (`rolled`) as the 5-minute rollups the next pass writes of them (`tail`), before it from
+    the device steps where they are complete (`steps_complete`), hold the window's step (every rolled-up range) and
+    the whole step is rolled up, and elsewhere from the two-hour rollups where they are complete and the window's steps
+    are whole buckets (`30d`, `90d`), else from the 5-minute rollups."""
     if not window.rollup:
         return Plan(None, (), (window.start, window.end))
+    edge = _edge(window, rolled)
+    tail = (edge, window.end) if edge < window.end else None
+    # a step row of the step holding the edge lacks the buckets after it: the device steps end at that step's start
+    whole = window.start + timedelta(seconds=(edge - window.start).total_seconds() // window.step * window.step)
     steps = None
-    end = window.end
-    if window.step in DEVICE_STEPS and steps_complete is not None and max(window.start, steps_complete) < window.end:
-        steps = (max(window.start, steps_complete), window.end)
-        end = steps[0]
+    end = edge
+    rest: tuple[Span, ...] = ()
+    if window.step in DEVICE_STEPS and steps_complete is not None and max(window.start, steps_complete) < whole:
+        steps = (max(window.start, steps_complete), whole)
+        end, rest = steps[0], ((whole, edge),)
     coarse = _coarse(window.start, end, complete) if window.step % COARSE_SECONDS == 0 else None
     if coarse is None:
-        return Plan(None, _spans((window.start, end)), None, steps)
-    return Plan(coarse, _spans((window.start, coarse[0]), (coarse[1], end)), None, steps)
+        return Plan(None, _spans((window.start, end), *rest), None, steps, tail)
+    return Plan(coarse, _spans((window.start, coarse[0]), (coarse[1], end), *rest), None, steps, tail)
 
 
 def usage_plan(window: Window, rolled: datetime | None, complete: datetime | None) -> Plan:
     """The runner usage of every range: the raw samples after the bucket the rollup pass reached (`rolled`), before it
     the two-hour rollups where they are complete and the 5-minute rollups for the rest."""
-    edge = min(max(rolled or window.start, window.start), window.end)
+    edge = _edge(window, rolled)
     raw = (edge, window.end) if edge < window.end else None
     coarse = _coarse(window.start, edge, complete)
     if coarse is None:
@@ -270,7 +291,8 @@ def device_steps(
     terms of `COARSE_TERMS` from the two-hour and the 5-minute rollups alike, so both give the same figures. Where one
     source holds the whole window in buckets of the step, every row is a step of its own and is read without a
     grouping, by the same arithmetic (a sum of one term is the term). The span of the device steps (`steps`) reads the
-    rows the rollup pass computed by that same arithmetic (`agent_hub.monitoring.rollup.STEP_FILL`)."""
+    rows the rollup pass computed by that same arithmetic (`agent_hub.monitoring.rollup.STEP_FILL`), the tail
+    (`Plan.tail`) the raw samples grouped into the 5-minute rollup rows the next pass writes of them."""
     if not ids:
         return {}
     params: dict[str, Any] = {"ids": list(ids), "start": window.start, "end": window.end, "step": window.step}
@@ -292,14 +314,21 @@ def device_steps(
             " WHERE entity_kind = 'device' AND entity_id = ANY(%(ids)s::text[]) AND ts >= %(start)s AND ts < %(end)s"
             f" GROUP BY entity_id, {bucket}"
         )
-    elif parts:
-        single = len(parts) == 1 and _SOURCE_SECONDS[parts[0][0]] == window.step
+    elif parts or plan.tail is not None:
+        single = len(parts) == 1 and plan.tail is None and _SOURCE_SECONDS[parts[0][0]] == window.step
+        sources = [(f"{_TABLES[source]} r", source, f" AND {condition}") for source, condition, _ in parts]
+        if plan.tail is not None:
+            params.update({"tail_from": plan.tail[0], "tail_to": plan.tail[1]})
+            where = (
+                "s.entity_kind = 'device' AND s.entity_id = ANY(%(ids)s::text[])"
+                " AND s.ts >= %(tail_from)s AND s.ts < %(tail_to)s"
+            )
+            sources.append((f"({raw_buckets(_STEP_GAUGES, where)}) r", "fine", ""))
         units = " UNION ALL ".join(
             "SELECT r.entity_id, r.ts, "
             + ", ".join(f"{f'r.{name}' if source == 'coarse' else _TERMS[name]} AS {name}" for name in _DEVICE_UNITS)
-            + f" FROM {_TABLES[source]} r WHERE r.entity_kind = 'device' AND r.entity_id = ANY(%(ids)s::text[])"
-            f" AND {condition}"
-            for source, condition, _ in parts
+            + f" FROM {table} WHERE r.entity_kind = 'device' AND r.entity_id = ANY(%(ids)s::text[]){condition}"
+            for table, source, condition in sources
         )
         if single:
             values = ", ".join(f"({total} / NULLIF({count}, 0))::float8" for total, count in _GAUGES)
@@ -327,7 +356,7 @@ def capacity(
         read.readable_wgs(connection, org, user)
         listed = org_devices(connection, org, now, online_seconds, user=user, window=device_window(None, None))
         devices = [device for device in listed["devices"] if device["retired"] is None]
-        plan = device_plan(window, progress(connection)[1], steps_progress(connection))
+        plan = device_plan(window, *progress(connection), steps_progress(connection))
         found = device_steps(connection, [device["device_id"] for device in devices], window, plan)
     moments = window.moments()
     shown = []

@@ -390,6 +390,11 @@ def fill_history(watch: Watch, entities: list[tuple[str, str]], days: int) -> No
             )
 
 
+def rolled_to(watch: Watch, moment: datetime) -> None:
+    """The rollup pass reached the bucket holding `moment`."""
+    watch.desk.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", moment)
+
+
 def back_fill(watch: Watch) -> int:
     """Run the back-fill until it is done; its steps."""
     steps = 0
@@ -417,6 +422,7 @@ def test_the_device_steps_give_exactly_the_figures_of_the_5_minute_rollups(watch
     the 5-minute and two-hour rollups - equal the same ranges computed from the 5-minute rollups."""
     cpus(watch, watch.own, 8)
     cpus(watch, watch.shared, 4)
+    rolled_to(watch, watch.now())
     fill_history(watch, [("device", watch.own.id), ("device", watch.shared.id)], 91)
     ranges = ("24h", "7d", "30d", "90d")
     fine = {name: answer(watch.admin, PATHS[0], watch.mine.id, name) for name in ranges}
@@ -424,19 +430,61 @@ def test_the_device_steps_give_exactly_the_figures_of_the_5_minute_rollups(watch
     assert back_fill_steps(watch, limit=3) == 3
     with watch.hub.pool.connection() as connection:
         partial = capacity.device_plan(
-            window(watch, "90d"), capacity.progress(connection)[1], capacity.steps_progress(connection)
+            window(watch, "90d"), *capacity.progress(connection), capacity.steps_progress(connection)
         )
     assert partial.steps is not None
     assert partial.coarse is not None
     assert {name: answer(watch.admin, PATHS[0], watch.mine.id, name) for name in ranges} == fine
     assert back_fill_steps(watch) >= 40
+    seven = window(watch, "7d")
     with watch.hub.pool.connection() as connection:
-        whole = capacity.device_plan(
-            window(watch, "7d"), capacity.progress(connection)[1], capacity.steps_progress(connection)
-        )
-    assert whole == capacity.Plan(None, (), None, (window(watch, "7d").start, window(watch, "7d").end))
+        whole = capacity.device_plan(seven, *capacity.progress(connection), capacity.steps_progress(connection))
+    edge = bucket_start(watch.now())
+    step_start = seven.start + timedelta(seconds=(edge - seven.start).total_seconds() // 1800 * 1800)
+    assert whole == capacity.Plan(
+        None, ((step_start, edge),) if step_start < edge else (), None, (seven.start, step_start), (edge, seven.end)
+    )
     assert {name: answer(watch.admin, PATHS[0], watch.mine.id, name) for name in ranges} == fine
     assert sum(1 for _, value in fine["7d"]["points"] if value is not None) > 150
+
+
+def test_the_steps_after_the_rollup_pass_are_read_from_the_raw_samples(watch: Watch) -> None:
+    """The newest steps of `24h` and longer, after the bucket the rollup pass reached, come from the raw samples - and
+    give exactly what the same steps give once the pass rolled them up into the 5-minute rollups, the two-hour rollups
+    and the device steps, and when the pass reached only a part of them."""
+    cpus(watch, watch.own, 8)
+    cpus(watch, watch.shared, 4)
+    now = watch.now()
+    start = bucket_start(now) - timedelta(minutes=40)
+    for index in range(int((now - start).total_seconds() // 20)):
+        at = start + timedelta(seconds=20 * index)
+        device_sample(watch, watch.own, at, (index * 0.731) % 7.9, 1000 + (index * 37) % 2900)
+        if index % 3:
+            device_sample(watch, watch.shared, at, (index * 0.173) % 3.7, 500 + (index * 53) % 3100)
+    rolled_to(watch, start)
+    ranges = ("24h", "7d", "30d", "90d")
+    raw = {name: answer(watch.admin, PATHS[0], watch.mine.id, name) for name in ranges}
+    with watch.hub.pool.connection() as connection:
+        plan = capacity.device_plan(window(watch, "24h"), *capacity.progress(connection))
+    assert plan.tail == (start, window(watch, "24h").end)
+    for name in ranges:
+        newest = [index for index, (_, count) in enumerate(raw[name]["available"]) if count]
+        assert newest, name
+        assert all(raw[name]["points"][index][1] is not None for index in newest), name
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, now)
+    back_fill(watch)
+    back_fill_steps(watch)
+    assert {name: answer(watch.admin, PATHS[0], watch.mine.id, name) for name in ranges} == raw
+    # the pass reached only a part: the device steps up to the step holding its bucket, the 5-minute rollups to it
+    rolled_to(watch, start + timedelta(minutes=25))
+    with watch.hub.pool.connection() as connection:
+        split = capacity.device_plan(
+            window(watch, "7d"), *capacity.progress(connection), capacity.steps_progress(connection)
+        )
+    assert split.steps is not None
+    assert split.tail == (start + timedelta(minutes=25), window(watch, "7d").end)
+    assert {name: answer(watch.admin, PATHS[0], watch.mine.id, name) for name in ranges} == raw
 
 
 def test_the_two_hour_rollups_give_exactly_the_figures_of_the_5_minute_rollups(watch: Watch) -> None:
@@ -470,7 +518,7 @@ def test_the_two_hour_rollups_give_exactly_the_figures_of_the_5_minute_rollups(w
     fine = {key: answer(watch.admin, f"/v1/monitoring/{key[0]}", watch.mine.id, key[1]) for key in ranges}
     assert back_fill(watch) >= 45
     with watch.hub.pool.connection() as connection:
-        assert capacity.device_plan(window(watch, "90d"), capacity.progress(connection)[1]).coarse is not None
+        assert capacity.device_plan(window(watch, "90d"), *capacity.progress(connection)).coarse is not None
     coarse = {key: answer(watch.admin, f"/v1/monitoring/{key[0]}", watch.mine.id, key[1]) for key in ranges}
     assert coarse == fine
     # the figures are there: steps with a value, and both kinds of the runner usage
