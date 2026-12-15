@@ -510,26 +510,41 @@ def query_text(query: object) -> str:
     return f"({type(query).__name__})"
 
 
-_COMPOSED: dict[tuple[object, ...], Shape] = {}
+_COMPOSED: dict[object, Shape] = {}
 """The shapes of composed statements, by `composed_key`; at most `MAX_SHAPES`, like `_SHAPES`."""
+_COMPOSED_TAG = 0
+_PLACEHOLDER_TAG = 1
 
 
-def composed_key(query: sql.Composable) -> tuple[object, ...]:
-    """The key under which the shape of a composed query is remembered: its structure with the SQL parts and
-    identifiers as written and the text of its placeholders, each part tagged by its kind, and every other part (a
-    `sql.Literal` and anything else `composed_text` writes as `?`) as the bare tag `?` - so no value reaches the key,
-    and two queries share a key only when `composed_text` gives both the same text. It reads the parts without
-    rendering them (`_obj`, psycopg's own field; `test_timing.test_the_composed_key_reads_psycopgs_parts` fails when it
-    moves)."""
+def composed_key(query: sql.Composable) -> object:
+    """The key under which the shape of a composed query is remembered, without rendering its text: an SQL part is its
+    text (a `str`), an identifier its names (a `tuple` of `str`), a composition `(_COMPOSED_TAG, <keys of its parts>)`,
+    a placeholder `(_PLACEHOLDER_TAG, <its text>)`, and every other part - a `sql.Literal` and anything else
+    `composed_text` writes as `?` - `None`. The four forms differ in type or first item, so no value reaches the key,
+    and two queries share a key only when `composed_text` gives both the same text. It reads psycopg's own field
+    `_obj` of each part (`test_timing.test_the_composed_key_reads_psycopgs_parts` fails when it moves); the exact types
+    come first, as they are what the hub builds, and `_composed_key_of` decides every other part."""
+    kind = type(query)
+    if kind is sql.SQL:
+        return query._obj
+    if kind is sql.Composed:
+        return (_COMPOSED_TAG, *[composed_key(part) for part in query._obj])
+    if kind is sql.Identifier:
+        return query._obj
+    if kind is sql.Literal:
+        return None
+    return _composed_key_of(query)
+
+
+def _composed_key_of(query: sql.Composable) -> object:
+    """`composed_key` of a part of another type than the four it checks first: by the same order as `composed_text`."""
     if isinstance(query, sql.Composed):
-        return ("C", *(composed_key(part) for part in query._obj))
-    if isinstance(query, sql.SQL):
-        return ("S", query._obj)
-    if isinstance(query, sql.Identifier):
-        return ("I", *query._obj)
+        return (_COMPOSED_TAG, *[composed_key(part) for part in query._obj])
+    if isinstance(query, sql.SQL | sql.Identifier):
+        return query._obj
     if isinstance(query, sql.Placeholder):
-        return ("P", query.as_string(None))
-    return ("?",)
+        return (_PLACEHOLDER_TAG, query.as_string(None))
+    return None
 
 
 def _shape(text: str) -> Shape:

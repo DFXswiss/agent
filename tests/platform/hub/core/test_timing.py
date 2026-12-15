@@ -1140,8 +1140,40 @@ def test_two_composed_queries_share_a_key_only_when_their_text_is_the_same() -> 
         for two, key_two in enumerate(keys):
             assert (key_one == key_two) <= (texts[one] == texts[two])
     same = (sql.SQL("a = {}").format(sql.Literal(SECRET)), sql.SQL("a = {}").format(sql.Literal(7)))
-    assert timing.composed_key(same[0]) == timing.composed_key(same[1]) == ("C", ("S", "a = "), ("?",))
+    assert timing.composed_key(same[0]) == timing.composed_key(same[1]) == (timing._COMPOSED_TAG, "a = ", None)
     assert timing.shape_of(same[0]) is timing.shape_of(same[1])
+
+
+class _OwnSQL(sql.SQL):
+    pass
+
+
+class _OwnComposed(sql.Composed):
+    pass
+
+
+class _OwnIdentifier(sql.Identifier):
+    pass
+
+
+class _OwnLiteral(sql.Literal):
+    pass
+
+
+def test_a_subclass_of_a_part_keys_and_shapes_as_its_base() -> None:
+    """A subclass of a psycopg part takes the slower path of `composed_key` and keys as its base, as `composed_text`
+    writes it; a literal of any class is `None`, its value never in the key."""
+    pairs = [
+        (_OwnSQL("x"), sql.SQL("x")),
+        (_OwnComposed([sql.SQL("a"), sql.Identifier("b")]), sql.Composed([sql.SQL("a"), sql.Identifier("b")])),
+        (_OwnIdentifier("x"), sql.Identifier("x")),
+        (_OwnLiteral(SECRET), sql.Literal(1)),
+    ]
+    for own, base in pairs:
+        assert timing.composed_key(own) == timing.composed_key(base)
+        assert timing.composed_text(own) == timing.composed_text(base)
+        assert timing.shape_of(own) == timing.shape_of(base)
+    assert timing.composed_key(_OwnLiteral(SECRET)) is None
 
 
 def test_the_composed_key_reads_psycopgs_parts() -> None:
@@ -1150,13 +1182,13 @@ def test_the_composed_key_reads_psycopgs_parts() -> None:
         sql.Literal(1), sql.Identifier("s", "t"), sql.Placeholder()
     )
     assert timing.composed_key(query) == (
-        "C",
-        ("S", "SELECT "),
-        ("?",),
-        ("S", " FROM "),
-        ("I", "s", "t"),
-        ("S", " WHERE a = "),
-        ("P", "%s"),
+        timing._COMPOSED_TAG,
+        "SELECT ",
+        None,
+        " FROM ",
+        ("s", "t"),
+        " WHERE a = ",
+        (timing._PLACEHOLDER_TAG, "%s"),
     )
 
 
@@ -1167,7 +1199,7 @@ def test_the_composed_shapes_remembered_are_bounded(monkeypatch: pytest.MonkeyPa
     assert timing.shape_of(sql.SQL("SELECT a")) is first
     second = timing.shape_of(sql.Identifier("b"))
     assert timing.shape_of(sql.Identifier("b")) == second
-    assert list(timing._COMPOSED) == [("S", "SELECT a")]
+    assert list(timing._COMPOSED) == ["SELECT a"]
 
 
 def test_a_command_seen_before_is_looked_up_and_the_commands_remembered_are_bounded(
