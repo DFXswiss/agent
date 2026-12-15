@@ -533,12 +533,18 @@ def legacy(scene: Scene) -> None:
         found = store.checkpoint(session, size=big, chunk=40)
         scene.expect(name or "checkpoint-oversized-idle", "context_object", str(found))
         store.checkpoint(store.session(store.task(state=state, closed_days=closed_days)))
+        # kept: a checkpoint exactly at the bound
+        store.checkpoint(
+            store.session(store.task(state=state, closed_days=closed_days)), size=classes.OVERSIZED, chunk=40
+        )
         log = store.checkpoint(session, kind="log")
         scene.expect("log-stored", "context_object", str(log))
         # kept: above the bound but sealed at the cutoff, and a log taken at its cutoff
         later = store.session(store.task(state=state, closed_days=closed_days))
         store.checkpoint(later, size=big, chunk=40, sealed=late)
         store.checkpoint(later, kind="log", sealed=late_log)
+    # kept: a checkpoint above the bound still uploading in a closed task
+    store.checkpoint(store.session(store.task(closed_days=1)), state="uploading", size=big, chunk=40)
     # kept: a checkpoint above the bound and a log of a task a session works on, a log still uploading
     working = store.session(store.task(state="working"))
     store.checkpoint(working, size=big, chunk=40)
