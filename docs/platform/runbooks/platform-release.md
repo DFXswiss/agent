@@ -461,5 +461,5 @@ The daily backup and the organization exports
   - Meaning: the daemon did not stop, could not be started again, or the way back failed
   - Action: look at the device: `launchctl print system/swiss.dfx.agent-runner`, the links, the store (`pg.before-release` is the store before the switch), `/var/log/agent-runner-release.log`; a drain left behind ends with `operations resume` or after 20 minutes
 - Line: `reason=image_golden_failed` / `image_workvm_failed`
-  - Meaning: a build failed
-  - Action: the runner keeps the ready golden; `image.log`, [golden-image-release.md](golden-image-release.md)
+  - Meaning: a build failed; the lines `release.images.<golden|workvm>.output <line>` before it are the last 40 lines of the build's own output (stdout, then stderr, each line cut to 400 characters), which name the error also of a build refused before its first Lima step
+  - Action: the runner keeps the ready golden; the `output` lines, `image.log` (written only for a failed Lima step), [golden-image-release.md](golden-image-release.md)

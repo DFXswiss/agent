@@ -144,6 +144,8 @@ class FakeDevice:
         self.bootouts: list[float] = []
         """The clock time of every `launchctl bootout`."""
         self.image_rc = {"image": 0, "workvm": 0}
+        self.image_output: dict[str, tuple[str, str]] = {}
+        """An image command (`image`, `workvm`) -> the stdout and stderr it prints."""
         self.diff_rc = 1
         self.fail: dict[str, int] = {}
         """A command word (`fetch`, `cp`, `mv`, `bootstrap`, …) -> the return code it gives once."""
@@ -514,7 +516,7 @@ class FakeDevice:
             if self.drain_state == "busy":
                 fact.update(executing=1, types="test.run")
             return ru.Done(1 if self.drain_state == "busy" else 0, document(True, fact))
-        return ru.Done(self.image_rc[args[0]])
+        return ru.Done(self.image_rc[args[0]], *self.image_output.get(args[0], ("", "")))
 
 
 @pytest.fixture
@@ -1826,6 +1828,27 @@ def test_a_failed_image_build_is_built_again_by_the_next_release(device: FakeDev
     assert device.plans[-1][-7:] == expected
     assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": OTHER, "workvm": OLD}
     assert "release.images.workvm state=unchanged" in stripped(device)
+
+
+def test_a_failed_image_build_prints_the_tail_of_its_own_output(device: FakeDevice) -> None:
+    """A build refused before its first Lima step writes no image.log: its own output is the only trace of why."""
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.image_rc["image"] = 1
+    stdout = "".join(f"image.step step={index}\n" for index in range(45)) + "\n"
+    device.image_output["image"] = (stdout, "error: image_busy\x1b[0m täst " + "x" * 500 + "\n")
+    assert main(device, "images", "--commit", NEW) == 4
+    start = device.lines.index(next(line for line in device.lines if line.startswith("release.images.golden state=")))
+    shown = device.lines[start + 1 : start + 1 + ru.OUTPUT_LINES]
+    # the last 40 non-empty lines, stdout before stderr, each one printable line of at most 400 characters
+    assert shown[:2] == [
+        "release.images.golden.output image.step step=6",
+        "release.images.golden.output image.step step=7",
+    ]
+    assert shown[-1] == "release.images.golden.output " + ("error: image_busy?[0m t?st " + "x" * 500)[: ru.OUTPUT_WIDTH]
+    assert len(shown) == ru.OUTPUT_LINES
+    assert all(line.startswith("release.images.golden.output ") for line in shown)
+    assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
 
 
 # -- prepare ----------------------------------------------------------------------------------------------------

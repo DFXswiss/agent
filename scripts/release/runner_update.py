@@ -53,7 +53,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   command, each only when the plan builds it, then recorded in `BUILT`; only once `current` is the release (its switch
   ended; a switch left unfinished is refused) or when the release keeps the runner (`not_switched`). The daemon serves
   with the ready golden meanwhile; a failed build keeps it and records nothing, so the next release builds it again
-  (exit 4). Then the host parts (`host`; in `all` only on a device the plan changes, and the release command calls
+  (exit 4), and prints the last lines of the build's own output, one `release.images.<name>.output <line>` each
+  (`output_tail`). Then the host parts (`host`; in `all` only on a device the plan changes, and the release command calls
   `images` only on those): `workvm install` as root with the
   daemon's settings when the device has work VMs and the installation's own code (`workvm_host`) changed since the
   release it last ran with, and Claude Code
@@ -116,6 +117,11 @@ PLIST = "/Library/LaunchDaemons/swiss.dfx.agent-runner.plist"
 LABEL = "swiss.dfx.agent-runner"
 REPO_URL = "https://github.com/DFXswiss/agent.git"
 IMAGE_COMMANDS = {"golden": ("image", "build"), "workvm": ("workvm", "image", "build")}
+OUTPUT_LINES = 40
+OUTPUT_WIDTH = 400
+"""A failed image build prints the last `OUTPUT_LINES` lines of its own output, each cut to `OUTPUT_WIDTH` characters
+(`images`, `output_tail`): a build refused before its first Lima step writes no `image.log`, so its error would be
+lost."""
 TEMPLATES = {"GOLDEN_TEMPLATE": "golden.yaml", "WORKVM_TEMPLATE": "workvm.yaml"}
 """The runner settings (`AGENT_RUNNER_<key>`) that name the templates an image is built from; `images` sets them to the
 release's own `images/`, so a build is the one `BUILT` records."""
@@ -1116,6 +1122,14 @@ def restore_clone(device: Device, clone: Path) -> None:
     device.system.run(device.as_user(["/bin/rm", "-rf", str(aside)]))
 
 
+def output_tail(done: Done) -> list[str]:
+    """The last `OUTPUT_LINES` non-empty lines of a command's output (stdout, then stderr), each as one line of
+    printable ASCII (any other character `?`) of at most `OUTPUT_WIDTH` characters."""
+    lines = [line for text in (done.stdout, done.stderr) for line in text.splitlines() if line.strip()]
+    shown = ("".join(char if " " <= char <= "~" else "?" for char in line) for line in lines[-OUTPUT_LINES:])
+    return [line[:OUTPUT_WIDTH] for line in shown]
+
+
 def images(device: Device, sha: str) -> None:
     """Build each configured image whose bundle the release changes against the commit it was last built from
     (`plan`, `BUILT`), with the release's own runner command, and record it; an image the release does not change is
@@ -1142,6 +1156,8 @@ def images(device: Device, sha: str) -> None:
         done = device.runner(device.release(sha), list(IMAGE_COMMANDS[name]), templates)
         device.say(f"images.{name}", step, state="ready" if done.returncode == 0 else "failed")
         if done.returncode != 0:
+            for line in output_tail(done):
+                device.system.out(f"release.images.{name}.output {line}")
             raise Red(f"image_{name}_failed", EXIT_IMAGES)
         record_built(device, name, sha)
     device.say("images", started, commit=sha[:12], state="built")
