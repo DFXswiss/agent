@@ -594,6 +594,11 @@ EXCLUDED: Mapping[str, str] = {
         " the fill has not started), so a restore starts without one and the hub's first start fills again, which"
         " writes the span rows the restore holds already"
     ),
+    "audit_verify": (
+        "the hub-wide stored verification of the audit chain (migration 20261215151724_audit_verify), derived from"
+        " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
+        " hub verifies its restored chain again from the start"
+    ),
 }
 
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery"})

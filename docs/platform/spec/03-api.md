@@ -2887,7 +2887,7 @@ Follow-up requests
 Neither list - nor the device's audit read of a workgroup for a process analysis (§6.1) - answers the rows `task.rank`
 with `cause` `spread`: the one spread row of each move request of the hub-internal rank (§4.6.12,
 `agent_hub.audit.query.HIDDEN`), whose `shifted` depends on tasks the reader may not read (ADR-906 §12, invariant 2).
-The row is kept like every other (invariant 5): in the chain, in `…/audit/verify`, which recomputes the whole chain at
+The row is kept like every other (invariant 5): in the chain, in `…/audit/verify`, whose job verifies the whole chain at
 the hub (a client receives no hash field and verifies no chain of its own), and in the export.
 Rows that no list answers exist already: a row without an organization whose actor is the hub or a device
 (`invite.release`, `relay_grant.put`) reaches neither list.
@@ -2898,7 +2898,12 @@ other organizations, of workgroups the reader cannot read (a `task.create` there
 row a reader does not see.
 - Endpoint: `GET /v1/orgs/{org}/audit/verify`
   - Right: org:admin
-  - Request → Response: → `{ok,head:{seq,hash},checkpoint}`
+  - Request → Response: → `{ok,head:{seq,hash},checkpoint,verified:{seq,hash,at},unverified,broken_seq,swept}`
+  - Notes: the answer reads what the hub job `audit.verify` verified and stored (`hub.audit_verify`, ADR-1191 §4, `agent_hub.audit.verification`) and recomputes no hash, so it holds 100 ms at any length of the chain.
+    The job verifies the rows after the last verified one in steps of at most 1000 rows (`verified`: the last verified row and the time of the job's newest step, `{seq: 0, hash: "0" * 64, at: null}` before its first step), and again every row from `seq` 1 at most once a day (`swept`: `{started_at,seq}` of the newest complete sweep, or null).
+    `unverified` is the number of rows of `head` after `verified`; `broken_seq` the first row the job found that does not verify, or null.
+    `ok` is true when no such row was found and the newest checkpoint holds (its signature and the stored hash at its `seq`), or none exists yet.
+    The operator's `agent-hub audit verify` recomputes the whole chain itself (`agent_hub.audit.query.verify`)
 - Endpoint: `POST /v1/telemetry/ui`
   - Right: anon
   - Request → Response: `{version,views:{<view type>:{count,blocked_ms,max_bucket}}}` (≤ 64 views, body ≤ 8 KiB; view types `contracts/enums/ui-views.json`, an unknown one counts as `other`; values clamped) → `{}`; anonymous UI health report, stored only as daily counters per version and view type (`08-monitoring.md` §6.1, ADR-086 §5)

@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "head": {
+    "seq": 120,
+    "hash": "abababababababababababababababababababababababababababababababab"
+  },
+  "checkpoint": null,
+  "verified": {
+    "seq": 118,
+    "hash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+  },
+  "unverified": 2,
+  "broken_seq": null,
+  "swept": null
+}

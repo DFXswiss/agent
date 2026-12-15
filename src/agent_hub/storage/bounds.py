@@ -218,6 +218,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row: how far the one-time fill of the membership spans reached, and the orgs it could not fill yet"
             " (at most the orgs of the hub)",
         ),
+        "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),

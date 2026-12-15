@@ -1,0 +1,218 @@
+"""U-HUB-audit (stored verification, ADR-1191 section 4): the job `audit.verify` moves the tail and the sweep of
+`hub.audit_verify` in bounded steps under its try-lock, finds a changed, a missing and a repaired row, and the answer
+of `GET /v1/orgs/{org}/audit/verify` reads what it stored (`agent_hub.audit.verification`)."""
+
+from __future__ import annotations
+
+import contextlib
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.audit import verification
+from agent_hub.audit.chain import AuditRow, append_audits, read_audit, row_verifies
+from agent_hub.audit.query import EMPTY_HASH
+from agent_hub.audit.verification import (
+    SWEEP_INTERVAL,
+    VERIFY_LOCK,
+    Verification,
+    read_verification,
+    stored_verification,
+    verify_pass,
+    verify_range,
+    verify_step,
+)
+from agent_hub.crypto.encoding import format_time
+from tests.platform.hub.conftest import HubDatabase
+
+T0 = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+KEY_ID = "hub-test"
+
+
+@pytest.fixture(autouse=True)
+def small_steps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Three rows per step, so a few rows take several steps."""
+    monkeypatch.setattr(verification, "STEP_ROWS", 3)
+
+
+def append(writer: psycopg.Connection[Any], count: int) -> None:
+    rows = [AuditRow(at=T0, actor_kind="hub", action="read.me", result="ok") for _ in range(count)]
+    append_audits(writer, rows)
+
+
+def head(writer: psycopg.Connection[Any]) -> tuple[int, str]:
+    found = writer.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
+    assert found is not None
+    return int(found[0]), str(found[1])
+
+
+def hash_of(writer: psycopg.Connection[Any], seq: int) -> str:
+    found = writer.execute("SELECT hash FROM hub.audit WHERE seq = %s", (seq,)).fetchone()
+    assert found is not None
+    return str(found[0])
+
+
+def steps(writer: psycopg.Connection[Any], now: datetime) -> list[bool]:
+    """Every step until one does not move (at most 50)."""
+    found = []
+    for _ in range(50):
+        found.append(verify_step(writer, now))
+        if not found[-1]:
+            return found
+    raise AssertionError("the job did not come to rest")
+
+
+def answer(writer: psycopg.Connection[Any]) -> dict[str, Any]:
+    return stored_verification(writer, KEY_ID, bytes(32))
+
+
+def change(migrated_db: HubDatabase, statement: str, *params: Any) -> None:
+    """Change `hub.audit` behind the hub's back (its append-only trigger off), as an attacker or a broken disk would."""
+    with migrated_db.admin() as admin:
+        admin.execute("ALTER TABLE hub.audit DISABLE TRIGGER audit_no_change")
+        admin.execute(statement, params)
+        admin.execute("ALTER TABLE hub.audit ENABLE ALWAYS TRIGGER audit_no_change")
+
+
+def test_an_empty_audit(writer: psycopg.Connection[Any]) -> None:
+    assert verify_step(writer, T0) is False
+    assert read_verification(writer) == Verification()
+    assert answer(writer) == {
+        "ok": True,
+        "head": {"seq": 0, "hash": EMPTY_HASH},
+        "checkpoint": None,
+        "verified": {"seq": 0, "hash": EMPTY_HASH, "at": None},
+        "unverified": 0,
+        "broken_seq": None,
+        "swept": None,
+    }
+
+
+def test_the_tail_and_the_sweep_verify_the_chain_in_steps(writer: psycopg.Connection[Any]) -> None:
+    append(writer, 7)
+    before = answer(writer)
+    assert (before["ok"], before["unverified"], before["verified"]["at"]) == (True, 7, None)
+    # the tail in three steps (3, 6, 7 rows), then the sweep from seq 1 in three steps; the last one completes it
+    assert steps(writer, T0) == [True, True, True, True, True, False]
+    seq, digest = head(writer)
+    assert answer(writer) == {
+        "ok": True,
+        "head": {"seq": seq, "hash": digest},
+        "checkpoint": None,
+        "verified": {"seq": 7, "hash": digest, "at": format_time(T0)},
+        "unverified": 0,
+        "broken_seq": None,
+        "swept": {"started_at": format_time(T0), "seq": 7},
+    }
+    # new rows: only the tail moves, the sweep is not due again before a day
+    append(writer, 2)
+    later = T0 + timedelta(seconds=10)
+    assert steps(writer, later) == [True, False]
+    state = read_verification(writer)
+    assert (state.seq, state.hash, state.checked_at, state.swept_seq) == (9, head(writer)[1], later, 7)
+    assert answer(writer)["unverified"] == 0
+    # a day after the start of the last sweep the next one verifies every row again, up to the tail
+    due = T0 + SWEEP_INTERVAL
+    assert steps(writer, due) == [True, True, False]
+    assert answer(writer)["swept"] == {"started_at": format_time(due), "seq": 9}
+
+
+def test_the_sweep_finds_a_row_changed_after_the_tail_verified_it(
+    writer: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    append(writer, 7)
+    steps(writer, T0)
+    change(migrated_db, "UPDATE hub.audit SET result = 'denied' WHERE seq = 5")
+    # the tail goes on from its stored hash and does not read row 5 again
+    append(writer, 1)
+    assert steps(writer, T0 + timedelta(seconds=10)) == [True, False]
+    assert answer(writer)["ok"] is True
+    due = T0 + SWEEP_INTERVAL
+    assert steps(writer, due) == [True, False]  # rows 1-3 verify, row 5 does not
+    state = read_verification(writer)
+    assert (state.sweep_seq, state.sweep_broken_seq, state.swept_started_at) == (4, 5, T0)
+    found = answer(writer)
+    assert (found["ok"], found["broken_seq"], found["swept"]) == (False, 5, {"started_at": format_time(T0), "seq": 7})
+    # a stopped sweep waits for its next day; the tail goes on meanwhile
+    append(writer, 1)
+    assert steps(writer, due + timedelta(seconds=10)) == [True, False]
+    assert read_verification(writer).sweep_broken_seq == 5
+    # the next sweep checks again from seq 1: the row is repaired, so it completes
+    change(migrated_db, "UPDATE hub.audit SET result = 'ok' WHERE seq = 5")
+    assert steps(writer, due + SWEEP_INTERVAL) == [True, True, False]
+    assert answer(writer)["ok"] is True
+    assert answer(writer)["broken_seq"] is None
+
+
+def test_the_tail_stops_before_a_row_that_does_not_verify_and_goes_on_once_it_does(
+    writer: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    append(writer, 4)
+    change(migrated_db, "UPDATE hub.audit SET hash = %s WHERE seq = 2", "f" * 64)
+    # row 2 carries a wrong hash: the tail stops before it; the sweep starts and completes at the tail (row 1)
+    assert steps(writer, T0) == [False]
+    state = read_verification(writer)
+    assert (state.seq, state.broken_seq, state.swept_seq) == (1, 2, 1)
+    found = answer(writer)
+    assert (found["ok"], found["broken_seq"], found["unverified"]) == (False, 2, 3)
+    assert found["verified"] == {"seq": 1, "hash": hash_of(writer, 1), "at": format_time(T0)}
+    # the tail checks the row again at every step: repaired, it goes on and clears the finding
+    change(migrated_db, "UPDATE hub.audit SET hash = (SELECT prev_hash FROM hub.audit WHERE seq = 3) WHERE seq = 2")
+    assert steps(writer, T0 + timedelta(seconds=10)) == [True, False]
+    found = answer(writer)
+    assert (found["ok"], found["broken_seq"], found["unverified"]) == (True, None, 0)
+
+
+def test_the_first_row_that_does_not_verify(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    append(writer, 2)
+    change(migrated_db, "UPDATE hub.audit SET result = 'failed' WHERE seq = 1")
+    assert steps(writer, T0) == [False]
+    state = read_verification(writer)
+    assert (state.seq, state.hash, state.broken_seq, state.sweep_started_at) == (0, None, 1, None)
+    assert answer(writer)["verified"] == {"seq": 0, "hash": EMPTY_HASH, "at": format_time(T0)}
+
+
+def test_a_missing_row_does_not_verify(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    append(writer, 5)
+    change(migrated_db, "DELETE FROM hub.audit WHERE seq = 3")
+    assert steps(writer, T0) == [False]
+    assert (read_verification(writer).seq, read_verification(writer).broken_seq) == (2, 3)
+    # a range whose last rows are missing
+    seq, digest = head(writer)
+    check = verify_range(writer, seq, digest, seq + 2)
+    assert (check.ok, check.head_seq, check.broken_seq) == (False, seq, seq + 1)
+
+
+def test_a_step_does_nothing_while_another_process_holds_the_lock(
+    writer: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    append(writer, 2)
+    with migrated_db.connect(migrated_db.writer_role) as other, other.transaction():
+        other.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (VERIFY_LOCK,))
+        assert verify_step(writer, T0) is False
+        assert writer.execute("SELECT count(*) FROM hub.audit_verify").fetchone() == (0,)
+    assert verify_step(writer, T0) is True
+
+
+def test_a_pass_runs_steps_with_a_pause_until_none_moves_or_its_time_is_over(writer: psycopg.Connection[Any]) -> None:
+    append(writer, 7)
+    pauses: list[float] = []
+    ticks = iter([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    moved = verify_pass(
+        lambda: contextlib.nullcontext(writer), lambda: T0, sleep=pauses.append, monotonic=lambda: next(ticks)
+    )
+    assert (moved, pauses) == (5, [verification.PAUSE_SECONDS] * 4)  # the fifth step ends the pass's five seconds
+    assert read_verification(writer).sweep_seq == 6
+    assert verify_pass(lambda: contextlib.nullcontext(writer), lambda: T0, sleep=pauses.append) == 0
+
+
+def test_every_cursor_uses_the_one_per_row_check(writer: psycopg.Connection[Any]) -> None:
+    append(writer, 2)
+    first, second = read_audit(writer, 1, 2)
+    assert row_verifies(first, 1, None)
+    assert row_verifies(second, 2, first.hash)
+    assert not row_verifies(second, 3, first.hash)
+    assert not row_verifies(second, 2, None)
+    assert verification.chain_start(writer) == (0, None)

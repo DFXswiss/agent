@@ -2488,6 +2488,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("published_at", TS),
         ("signature", B),
     ],
+    # the stored verification of the audit chain the job audit.verify moves (ADR-1191, migration
+    # 20261215151724_audit_verify)
+    "audit_verify": [
+        ("id", SI),
+        ("seq", BI),
+        ("hash", T),
+        ("broken_seq", BI),
+        ("checked_at", TS),
+        ("sweep_started_at", TS),
+        ("sweep_seq", BI),
+        ("sweep_hash", T),
+        ("sweep_broken_seq", BI),
+        ("swept_started_at", TS),
+        ("swept_seq", BI),
+    ],
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
@@ -2665,6 +2680,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
     "audit_checkpoint": ("hub_key_id", "seq"),
+    "audit_verify": ("id",),
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
@@ -3563,6 +3579,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
         elif table == "ci_handover":
             # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs)
+            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
+        elif table == "audit_verify":
+            # the stored verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191,
+            # migration 20261215151724_audit_verify)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table

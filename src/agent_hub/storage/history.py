@@ -668,6 +668,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
             " starts without a row and the hub's first start fills again",
         ),
+        "audit_verify": (
+            "cursor",
+            "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"
+            " moved by its steps; derived from hub.audit; not exported, so a restored hub verifies its chain again",
+        ),
         "market_price": ("seeded", "append-only by grant; restore replaces the seeded rows"),
         "event_audit_cover": ("cursor", "how far the audit job summarised a scope"),
         "scope_head": ("cursor", "the newest seq of a scope"),

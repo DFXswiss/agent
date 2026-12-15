@@ -58,6 +58,73 @@
           "type": "null"
         }
       ]
+    },
+    "verified": {
+      "description": "the last row the hub job audit.verify verified (every row up to it verifies and links from seq 1) and the time of the job's newest step; seq 0 with the empty hash and at null before its first step (ADR-1191). Sent by every hub since that change.",
+      "type": "object",
+      "properties": {
+        "seq": {
+          "$ref": "../common.json#/$defs/seq"
+        },
+        "hash": {
+          "$ref": "../common.json#/$defs/sha256_hex"
+        },
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "seq",
+        "hash",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "unverified": {
+      "description": "the number of rows of head after verified, which the job has not verified yet. Sent by every hub since that change.",
+      "$ref": "../common.json#/$defs/count"
+    },
+    "broken_seq": {
+      "description": "the first row the job found that does not verify (or that is missing), null when it found none. Sent by every hub since that change.",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/seq"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "swept": {
+      "description": "the newest complete verification of every row again from seq 1 up to the tail: its start and the row it reached; null before the first. Sent by every hub since that change.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "started_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/seq"
+            }
+          },
+          "required": [
+            "started_at",
+            "seq"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
