@@ -2876,6 +2876,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("subscription_usage", "(session_id)"),  # ADR-103 section 5, migration 0078_subscription_usage_session
+        # the AI value overview (ADR-1164, migration 20261215104012_subscription_usage_org_credential)
+        ("subscription_usage", "(org_id, credential_id, slot)"),
+        # the responsible person's first task.meta (ADR-1164, migration 20261214162345_event_task_meta_scope)
+        ("event", "(task_id, scope_id, scope_seq) WHERE (kind = 'task.meta'::text)"),
         # SUB-HISTORY, migration 0062_subscription_history (ADR-091 section 3c)
         ("subscription_sample", "(owner_id, bucket)"),
         ("subscription_sample", "(bucket)"),

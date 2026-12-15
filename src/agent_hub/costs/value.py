@@ -171,10 +171,27 @@ NO_GENERIC_PLAN = False
 prepared statement, so PostgreSQL plans each execution with the table's current size. A generic plan cached while the
 append-only settings tables were nearly empty keeps a sequential scan per probe after a large write has grown them,
 until the next `ANALYZE` (ADR-1164, "Consequences": up to 394 ms for 100 assignments)."""
+_EVER = (
+    "ever(id) AS ((SELECT s.credential_id FROM hub.subscription_usage s WHERE s.org_id = %(org)s"
+    " ORDER BY s.credential_id LIMIT 1)"
+    " UNION ALL SELECT (SELECT s.credential_id FROM hub.subscription_usage s WHERE s.org_id = %(org)s"
+    " AND s.credential_id > ever.id ORDER BY s.credential_id LIMIT 1) FROM ever WHERE ever.id IS NOT NULL)"
+)
+"""Every subscription that ever served one of the organization's sessions (a null closes the list): found by skipping
+from one subscription to the next on the index `subscription_usage_org_credential` (`org_id`, `credential_id`,
+`slot`), one probe per subscription, so the time grows with the subscriptions, not with their usage rows."""
+_SERVED_IN_SPAN = (
+    "JOIN LATERAL (SELECT 1 FROM hub.subscription_usage s WHERE s.org_id = %(org)s AND s.credential_id = ever.id"
+    " AND s.slot >= %(start)s AND s.slot < %(end)s LIMIT 1) hit ON true"
+)
+"""SQL joined to a subscription `ever.id` of `_EVER`: a row when it served one of the organization's sessions in the
+span, one probe of the same index (all three conditions are its columns, so no row of another organization or slot is
+read). A lateral subquery with `LIMIT` is never turned into a join over the usage rows, whatever the planner's
+estimates (an `EXISTS` may become a semi-join or a hashed subplan that reads them all)."""
 _SUBSCRIPTIONS = (
-    "WITH found AS (SELECT r.id, true AS by_use, false AS served FROM unnest(%(released)s::uuid[]) r(id)"
-    " UNION ALL SELECT DISTINCT s.credential_id, false, true FROM hub.subscription_usage s"
-    " WHERE s.org_id = %(org)s AND s.slot >= %(start)s AND s.slot < %(end)s),"
+    f"WITH RECURSIVE {_EVER},"
+    " found AS MATERIALIZED (SELECT r.id, true AS by_use, false AS served FROM unnest(%(released)s::uuid[]) r(id)"
+    f" UNION ALL SELECT ever.id, false, true FROM ever {_SERVED_IN_SPAN} WHERE ever.id IS NOT NULL),"
     " x AS (SELECT c.id, c.created_at, bool_or(f.by_use) AS by_use, bool_or(f.served) AS served,"
     " greatest(c.created_at, %(start)s) AS a_from, %(until)s::timestamptz AS a_to,"
     " (SELECT a.tier FROM hub.subscription_tier_assignment a WHERE a.org_id = %(org)s AND a.credential_id = c.id"
@@ -196,7 +213,8 @@ _SUBSCRIPTIONS = (
 """Every subscription the organization counts in the span (module docstring; `released` and `pooled`: `_released`)
 with its tier, its active time in microseconds, the sum of price x time of the prices in force in it (`numerator`,
 micro-USD x microseconds per month), whether a price was in force in it and whether its tier's first price was
-applied before it was set."""
+applied before it was set. The served ones are the subscriptions of `_EVER` with a slot in the span (`_SERVED_IN_SPAN`):
+two probes of an index per subscription that ever served the organization, whatever the number of its usage rows."""
 _TIER_PRICES = (
     f"WITH {_SEGMENTS}"
     " SELECT tier,"
@@ -509,12 +527,17 @@ def overview(
 # --- the settings ---
 
 _COUNTED_EVER = (
-    "SELECT c.id FROM hub.credential c WHERE c.kind = 'claude_subscription' AND c.id = ANY(%(ids)s)"
-    " AND (c.id = ANY(%(released)s::uuid[])"
-    " OR EXISTS (SELECT 1 FROM hub.subscription_usage s WHERE s.credential_id = c.id AND s.org_id = %(org)s))"
+    "SELECT c.id FROM hub.credential c"
+    " LEFT JOIN LATERAL (SELECT true AS served FROM hub.subscription_usage s"
+    " WHERE s.org_id = %(org)s AND s.credential_id = c.id LIMIT 1) u ON true"
+    " WHERE c.kind = 'claude_subscription' AND c.id = ANY(%(ids)s)"
+    " AND (c.id = ANY(%(released)s::uuid[]) OR u.served)"
 )
 """The subscriptions of `ids` the organization counts in some span (ADR-1164 section 4): released for it now by the
-one rule (`released`, `_released`) or having served one of its sessions."""
+one rule (`released`, `_released`) or having served one of its sessions - one probe per named subscription of the index
+`subscription_usage_org_credential` (`org_id`, `credential_id`, `slot`), whatever the number of its usage rows, in a
+lateral subquery with `LIMIT` (as `_SERVED_IN_SPAN`). A member's own primary record is never released by the rule and
+so is counted only by that probe."""
 _NEWEST_PRICES = (
     "SELECT t.tier, n.monthly_price_micro_usd, n.valid_from, n.set_by FROM unnest(%(tiers)s::text[]) AS t(tier)"
     " JOIN LATERAL (SELECT p.monthly_price_micro_usd, p.valid_from, p.set_by FROM hub.subscription_tier_price p"

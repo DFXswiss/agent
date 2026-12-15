@@ -284,6 +284,33 @@ def test_a_use_mirror_counts_only_while_its_owner_is_an_active_member(ai: Value)
     assert _counted(ai, earlier) == {member: ("use", ai.scene.writer.id, False)}
 
 
+def test_a_subscription_counted_only_because_it_served(ai: Value) -> None:
+    """A record the rule does not release - a member's own primary record, a former member's further record without a
+    use mirror - counts for a span in which it served one of the organization's sessions (`served`), not for a span it
+    did not serve in, and stays assignable; a record that served only another organization never counts."""
+    top = ai.hour()
+    _task, session = ai.costs.session()
+    ai.tokens(session, top - H, 1000, 500)
+    primary = ai.subscription(top - 100 * H)
+    ai.costs.execute("UPDATE hub.credential SET is_primary = true WHERE id = %s", primary)
+    ai.served(primary, session, top - 2 * H)
+    ai.served(primary, session, top - 80 * H)
+    former = ai.subscription(top - 100 * H, ai.scene.stranger)
+    ai.served(former, session, top - 3 * H)
+    foreign = ai.subscription(top - 100 * H, ai.scene.reader)
+    ai.served(foreign, session, top - 2 * H, org=new_id())
+    assert _counted(ai, _span(ai, 24)) == {
+        primary: ("served", ai.scene.writer.id, False),
+        former: ("served", None, False),
+    }
+    # a span only the primary record served in; a span neither served in
+    middle = {"period": "range", "from": format_time(top - 90 * H), "to": format_time(top - 70 * H)}
+    assert _counted(ai, middle) == {primary: ("served", ai.scene.writer.id, False)}
+    quiet = {"period": "range", "from": format_time(top - 60 * H), "to": format_time(top - 30 * H)}
+    assert _counted(ai, quiet) == {}
+    assert [_assignable(ai, record) for record in (primary, former, foreign)] == [True, True, False]
+
+
 def test_the_operators_pool_counts_as_the_rule_releases_it(ai: Value) -> None:
     """A record in the operator's pool counts by its use exactly when the one rule releases it for the organization:
     the verified platform log grants the organization the operator's subscriptions and the owner holds the platform
@@ -612,8 +639,8 @@ def test_switched_off_the_routes_do_not_exist(costs: Costs) -> None:
 
 def test_the_statements_read_by_index(ai: Value) -> None:
     """The answer must come within the page budget (CONTRIBUTING "Every page within 100 ms"): the token rows are read
-    by the organization and hour (`cost_hour_org_hour`), the served subscriptions by the organization and slot
-    (`subscription_usage_org`, ADR-1164's migration), never by a scan of the whole table."""
+    by the organization and hour (`cost_hour_org_hour`), never by a scan of the whole table; the served subscriptions:
+    `test_the_served_subscriptions_are_found_by_probes`."""
     top = ai.hour()
     span = periods.span(period="7d", start=None, end=None, bucket=None, tz=None, now=ai.costs.now())
     released: dict[str, list[UUID]] = {"released": [], "pooled": []}
@@ -622,12 +649,76 @@ def test_the_statements_read_by_index(ai: Value) -> None:
     ai.tokens(session, top - H, 1, 1)
     with ai.costs.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL enable_seqscan = off")
-        for statement, index in (
-            (value._BASE + value._TOTALS, "cost_hour_org_hour"),
-            (value._SUBSCRIPTIONS, "subscription_usage_org"),
+        plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + value._BASE + value._TOTALS, params))
+        assert "cost_hour_org_hour" in plan, plan
+
+
+USAGE_ROWS = (
+    "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+    " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+    " SELECT c.id, c.owner_id, c.owner_id, %s, gen_random_uuid(), %s - n * interval '5 minutes', 1, 10, 0, 0, 0"
+    " FROM hub.credential c, generate_series(0, %s - 1) n WHERE c.id = %s"
+)
+"""`count` usage rows of a record for an organization, one session each, every five minutes back from a slot."""
+
+
+def _usage_scans(plan: Any) -> list[dict[str, Any]]:
+    """Every node of an `EXPLAIN (ANALYZE, FORMAT JSON)` plan that reads `hub.subscription_usage`."""
+    found = [plan] if plan.get("Relation Name") == "subscription_usage" else []
+    for child in plan.get("Plans", []):
+        found.extend(_usage_scans(child))
+    return found
+
+
+def test_the_served_subscriptions_are_found_by_probes(ai: Value) -> None:
+    """`hub.subscription_usage` only grows (five-minute slots, one row per session): the read finds the subscriptions
+    that served the organization in the span, and the write's check whether a named one ever served it, by probes of
+    `subscription_usage_org_credential` (`org_id`, `credential_id`, `slot`), at most two rows per subscription read,
+    never the usage rows themselves (ADR-1191 section 4; ADR-1164 "Consequences")."""
+    top = ai.hour()
+    _task, session = ai.costs.session()
+    ai.tokens(session, top - H, 1, 1)
+    primary = ai.subscription(top - 200 * H)
+    ai.costs.execute("UPDATE hub.credential SET is_primary = true WHERE id = %s", primary)
+    serving = ai.subscription(top - 200 * H, ai.scene.reader)
+    before = ai.subscription(top - 200 * H, ai.scene.reader)  # served only before the span
+    foreign = ai.subscription(top - 200 * H, ai.scene.stranger)  # served another organization only
+    rare = ai.subscription(top - 200 * H, ai.scene.stranger)  # mostly another organization, once at the span's start
+    other = new_id()
+    start = ai.costs.now() - 7 * 24 * H
+    for record, org, slot, count in (
+        (primary, ai.org, top - H, 3_000),
+        (serving, ai.org, top - H, 3_000),
+        (before, ai.org, top - 200 * H, 3_000),
+        (foreign, other, top - H, 3_000),
+        (primary, other, top - H, 3_000),
+        (rare, other, top - H, 1_900),
+        (rare, ai.org, start + H, 1),
+    ):
+        ai.costs.execute(USAGE_ROWS, org, slot, count, record)
+    with ai.costs.hub.pool.connection() as connection:
+        connection.autocommit = True
+        connection.execute("VACUUM ANALYZE hub.subscription_usage")
+    span = periods.span(period="7d", start=None, end=None, bucket=None, tz=None, now=ai.costs.now())
+    params = value._params(UUID(ai.org), span, ai.costs.now(), {"released": [], "pooled": []})
+    named = (primary, serving, before, foreign, rare)
+    check = {"org": UUID(ai.org), "ids": [UUID(r) for r in named], "released": []}
+    with ai.costs.hub.pool.connection() as connection, connection.transaction():
+        for statement, args, found in (
+            (value._SUBSCRIPTIONS, params, {primary, serving, rare}),
+            (value._COUNTED_EVER, check, {primary, serving, before, rare}),
         ):
-            plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, params))
-            assert index in plan, plan
+            assert {str(row[0]) for row in connection.execute(statement, args).fetchall()} == found
+            plan = connection.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + statement, args).fetchone()
+            assert plan is not None
+            scans = _usage_scans(plan[0][0]["Plan"])
+            assert scans, plan
+            for scan in scans:
+                assert scan.get("Index Name") == "subscription_usage_org_credential", json.dumps(plan[0], indent=1)
+            # the rows the scans read: returned or removed by a filter, at most two per named or found subscription
+            read = sum((scan["Actual Rows"] + scan.get("Rows Removed by Filter", 0)) * scan["Actual Loops"]
+                       for scan in scans)  # fmt: skip
+            assert read <= 2 * len(named) + 1, json.dumps(plan[0], indent=1)
 
 
 def test_round_even() -> None:
