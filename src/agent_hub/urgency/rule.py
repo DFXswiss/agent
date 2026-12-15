@@ -99,6 +99,30 @@ def org_figures(
     return general, fable
 
 
+class Figures:
+    """The figures of the organizations for the decisions of one pass or request: each organization's rows are read
+    and both variants computed once (`org_figures`), however many of its sessions the pass decides for (ADR-1191
+    section 4). A `Figure` (`judge`'s `figure`); a new one per pass, so every decision still reads a figure computed
+    in its own request (never the stored one of `hub.urgency_figure`)."""
+
+    def __init__(self) -> None:
+        self._found: dict[UUID, tuple[OrgFigure | None, OrgFigure | None]] = {}
+
+    def both(
+        self, connection: Connection, org: UUID, now: datetime, platform: PlatformState | None
+    ) -> tuple[OrgFigure | None, OrgFigure | None]:
+        """`(general, fable)` of `org`, computed at the first ask of this pass."""
+        if org not in self._found:
+            self._found[org] = org_figures(connection, org, now, platform)
+        return self._found[org]
+
+    def __call__(
+        self, connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, fable: bool
+    ) -> OrgFigure | None:
+        general, fabled = self.both(connection, org, now, platform)
+        return fabled if fable else general
+
+
 @dataclass(frozen=True)
 class Subject:
     """A session as far as the rule depends on it: its task, the organization whose subscriptions it may use, its

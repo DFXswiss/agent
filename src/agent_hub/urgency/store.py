@@ -28,7 +28,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from uuid import UUID
 
 import psycopg
@@ -38,10 +38,8 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
+from agent_hub.subscriptions.summary import OrgFigure
 from agent_hub.urgency import rule
-
-if TYPE_CHECKING:
-    from agent_hub.subscriptions.summary import OrgFigure
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
@@ -134,9 +132,16 @@ def _end(
     return True
 
 
-def record(connection: Connection, task: TaskRow, subject: rule.Subject, verdict: rule.Verdict) -> None:
+def record(
+    connection: Connection,
+    task: TaskRow,
+    subject: rule.Subject,
+    verdict: rule.Verdict,
+    both: tuple[OrgFigure | None, OrgFigure | None],
+) -> None:
     """Write what `verdict` changes for the session of `subject` (module docstring); nothing when it changes nothing
-    (`Verdict.differs`)."""
+    (`Verdict.differs`). `both`: the organization's figures `(general, fable)` of the decision (`rule.Figures.both`,
+    computed once per pass), which a hold that begins stores for the reads."""
     if not verdict.differs:
         return
     if verdict.opened is not None:
@@ -162,8 +167,11 @@ def record(connection: Connection, task: TaskRow, subject: rule.Subject, verdict
             subject.now,
         ),
     )
-    # the figure the hold began at is the organization's newest of its variant: shown at once, before the next sweep
-    keep_figure(connection, subject.org, verdict.variant, (verdict.free_percent, verdict.measured_at), subject.now)
+    # the organization's figures of both variants, computed for this decision, shown at once (before the next sweep):
+    # a figure stored in an earlier period of holds is never shown for this one
+    general, fable = both
+    keep_figure(connection, subject.org, rule.GENERAL, _pair(general), subject.now)
+    keep_figure(connection, subject.org, rule.FABLE, _pair(fable), subject.now)
     detail = {
         "urgency": verdict.urgency,
         "threshold": round(verdict.threshold),
@@ -262,29 +270,65 @@ HELD_ORGS = (
 """The organizations with an open hold of a live session (the partial index `urgency_hold_org`)."""
 
 
-def keep_figures(connection: Connection, now: datetime, platform: PlatformState | None) -> int:
-    """Compute and store the figures of both variants of every organization with an open hold of a live session, with
-    the one computation of `agent_hub.subscriptions.summary` (`rule.org_figures`, its rows read once per
-    organization); how many organizations. The job `urgency.sweep` calls it every 60 seconds while the switch is on,
-    so a stored figure a read shows is at most one pass old."""
+Computed = list[tuple[UUID, OrgFigure | None, OrgFigure | None]]
+"""Per organization its figures `(org, general, fable)` as a pass computed them."""
+
+
+def held_figures(connection: Connection, now: datetime, platform: PlatformState | None) -> Computed:
+    """The figures of both variants of every organization with an open hold of a live session, with the one
+    computation of `agent_hub.subscriptions.summary` (`rule.org_figures`, its rows read once per organization), in the
+    order of the organizations' IDs. It reads only and locks nothing: the job computes in a transaction of its own and
+    stores the result afterwards (`keep_figures`), so no request waits for a lock of the job while it computes
+    (ADR-1191 section 3)."""
     orgs = [UUID(str(row[0])) for row in connection.execute(HELD_ORGS, (list(ENDED_STATES),)).fetchall()]
-    for org in orgs:
-        general, fable = rule.org_figures(connection, org, now, platform)
-        keep_figure(connection, org, rule.GENERAL, _pair(general), now)
-        keep_figure(connection, org, rule.FABLE, _pair(fable), now)
-    return len(orgs)
+    return [(org, *rule.org_figures(connection, org, now, platform)) for org in orgs]
 
 
+KEEP_FIGURES = (
+    "INSERT INTO hub.urgency_figure (org_id, variant, free_percent, measured_at, computed_at)"
+    " SELECT k.org_id, k.variant, k.free_percent, k.measured_at, %s FROM unnest(%s::uuid[], %s::text[], %s::real[],"
+    " %s::timestamptz[]) AS k(org_id, variant, free_percent, measured_at)"
+    " ON CONFLICT (org_id, variant) DO UPDATE SET free_percent = EXCLUDED.free_percent,"
+    " measured_at = EXCLUDED.measured_at, computed_at = EXCLUDED.computed_at"
+    " WHERE hub.urgency_figure.computed_at <= EXCLUDED.computed_at"
+)
+"""Store figures of several organizations in one statement, rows in the order given; a computation older than the
+stored one changes nothing (as `KEEP_FIGURE`)."""
+
+
+def keep_figures(connection: Connection, computed: Computed, now: datetime) -> int:
+    """Store what `held_figures` computed at `now` - both variants of each organization, in the order of the IDs and
+    `general` before `fable` (the order of `record`) - in one short statement; how many organizations."""
+    rows = [
+        (org, variant, *(_pair(found) or (None, None)))
+        for org, general, fable in computed
+        for variant, found in ((rule.GENERAL, general), (rule.FABLE, fable))
+    ]
+    if rows:
+        orgs, variants, frees, measured = (list(column) for column in zip(*rows, strict=True))
+        connection.execute(KEEP_FIGURES, (now, orgs, variants, frees, measured))
+    return len(computed)
+
+
+SINCE = (
+    "(SELECT min(o.held_at) FROM hub.urgency_hold o JOIN hub.session y ON y.id = o.session_id"
+    " WHERE o.org_id = {org} AND o.released_at IS NULL AND y.state <> ALL(%(ended)s))"
+)
+"""SQL of the start of the organization's current period of holds: when its oldest open hold of a live session began
+(the partial index `urgency_hold_org`). A stored figure computed before it belongs to an earlier period and is not
+shown."""
 TASK_OPEN = (
     f"SELECT {', '.join(f'h.{name.strip()}' for name in COLUMNS.split(','))}, t.urgency, f.free_percent,"
     " f.measured_at FROM hub.urgency_hold h JOIN hub.session s ON s.id = h.session_id"
     " JOIN hub.task t ON t.id = h.task_id"
     " LEFT JOIN hub.urgency_figure f ON f.org_id = h.org_id AND f.variant = h.variant"
-    " WHERE h.task_id = %s AND h.released_at IS NULL AND s.state <> ALL(%s)"
+    f" AND f.computed_at >= {SINCE.format(org='h.org_id')}"
+    " WHERE h.task_id = %(task)s AND h.released_at IS NULL AND s.state <> ALL(%(ended)s)"
     " ORDER BY h.held_at DESC, h.id DESC LIMIT 1"
 )
 """The newest open hold of a live session of a task (the index `urgency_hold_task`) with the stored figure of its
-organization in the hold's variant (the primary key of `hub.urgency_figure`)."""
+organization in the hold's variant (the primary key of `hub.urgency_figure`), computed in the current period of
+holds (`SINCE`)."""
 
 
 def task_hold(connection: Connection, task: UUID | str) -> dict[str, Any] | None:
@@ -298,7 +342,7 @@ def task_hold(connection: Connection, task: UUID | str) -> dict[str, Any] | None
     (`rule.judge`, section 3 points 2 and 4); the urgency and the threshold the session was held at stay in the row and
     the audit. A task whose urgency is `urgent` now is held by nothing (the next decision ends the row, cause `urgency`
     or `switch_off`), so it names no hold."""
-    row = connection.execute(TASK_OPEN, (task, list(ENDED_STATES))).fetchone()
+    row = connection.execute(TASK_OPEN, {"task": task, "ended": list(ENDED_STATES)}).fetchone()
     if row is None:
         return None
     opened, urgency, free, measured = _hold(row[:-3]), str(row[-3]), row[-2], row[-1]
@@ -318,15 +362,20 @@ def task_hold(connection: Connection, task: UUID | str) -> dict[str, Any] | None
 ORGS_OPEN = "SELECT DISTINCT org_id FROM hub.urgency_hold WHERE org_id = ANY(%s) AND released_at IS NULL"
 """Which of the given organizations have an open hold at all (the partial index `urgency_hold_org`)."""
 ORGS_HELD = (
-    "SELECT h.org_id, count(DISTINCT h.task_id), max(f.free_percent) FILTER (WHERE f.variant = 'general'),"
-    " max(f.free_percent) FILTER (WHERE f.variant = 'fable') FROM hub.urgency_hold h"
-    " JOIN hub.session s ON s.id = h.session_id JOIN hub.task t ON t.id = h.task_id"
-    " LEFT JOIN hub.urgency_figure f ON f.org_id = h.org_id"
-    " WHERE h.org_id = ANY(%s) AND h.released_at IS NULL AND s.state <> ALL(%s) AND t.wg_id = ANY(%s)"
-    " GROUP BY h.org_id"
+    "WITH held AS (SELECT h.org_id, count(DISTINCT h.task_id) FILTER (WHERE t.wg_id = ANY(%(wgs)s)) AS n,"
+    " min(h.held_at) AS since FROM hub.urgency_hold h JOIN hub.session s ON s.id = h.session_id"
+    " JOIN hub.task t ON t.id = h.task_id"
+    " WHERE h.org_id = ANY(%(orgs)s) AND h.released_at IS NULL AND s.state <> ALL(%(ended)s) GROUP BY h.org_id)"
+    " SELECT held.org_id, held.n, g.free_percent, f.free_percent FROM held"
+    " LEFT JOIN hub.urgency_figure g ON g.org_id = held.org_id AND g.variant = 'general'"
+    " AND g.computed_at >= held.since"
+    " LEFT JOIN hub.urgency_figure f ON f.org_id = held.org_id AND f.variant = 'fable'"
+    " AND f.computed_at >= held.since"
+    " WHERE held.n > 0"
 )
 """Per organization of the given ones the held tasks in the given workgroups (live sessions with an open hold) and its
-stored figure of each variant: one statement for all of them."""
+stored figure of each variant computed in its current period of holds (since its oldest open hold of a live session
+began, in every workgroup): one statement for all of them."""
 
 
 def summary_holds(connection: Connection, user: UUID | str) -> dict[str, Any]:
@@ -345,7 +394,11 @@ def summary_holds(connection: Connection, user: UUID | str) -> dict[str, Any]:
     members = [org.id for org in member_orgs(connection, user)]
     holding = [row[0] for row in connection.execute(ORGS_OPEN, (members,)).fetchall()] if members else []
     readable = [wg for org in holding for wg in readable_workgroups(connection, org, UUID(str(user)))]
-    found = connection.execute(ORGS_HELD, (holding, list(ENDED_STATES), readable)).fetchall() if readable else []
+    found = (
+        connection.execute(ORGS_HELD, {"wgs": readable, "orgs": holding, "ended": list(ENDED_STATES)}).fetchall()
+        if readable
+        else []
+    )
     orgs = [
         {
             "org_id": str(org_id),

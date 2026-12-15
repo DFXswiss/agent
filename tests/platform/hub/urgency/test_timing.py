@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import dataclasses
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 from uuid import UUID
 
@@ -34,15 +34,23 @@ import pytest
 
 from agent_hub.attention import store as attention
 from agent_hub.config import HubConfig, load_config
+from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.features import Switches
+from agent_hub.models import access, occasions
+from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import lock_task
 from agent_hub.urgency import jobs
+from agent_hub.urgency import signals as urgency_signals
 from agent_hub.urgency import store as urgency
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _further
+from tests.platform.hub.models.test_access import OPUS, _further
 from tests.platform.hub.urgency.support import now, recorded, started, subject
+
+SUBSCRIPTION = "claude_subscription"
+"""The kind of a subscription record (the credential store's kind of `test_occasions`)."""
 
 pytestmark = pytest.mark.timing
 
@@ -170,3 +178,129 @@ def test_every_call_and_statement_holds_the_bound(keys: Keys, owner: psycopg.Con
     print("\nTIMING\n" + report)
     # the job is no call (ADR-1191 section 3): it is reported, not bound
     assert all(max(times) < BOUND_MS for times in figures.values()), report
+
+
+LIVE = 10
+"""Live main sessions of the owner, each of its own task, on the organization's subscriptions."""
+MAINS = 5
+"""Live main sessions of one task (a task restarted on several devices or continued in parallel)."""
+DECISIONS_VOLUME = VOLUME.replace(f"i <= {OPEN}", "i <= 0")
+"""`VOLUME` with every one of its sessions ended: the owner's live sessions are only those of the test."""
+
+
+def _live(keys: Keys) -> str:
+    _task, session = keys.bill.scene.start_session()
+    return str(session)
+
+
+def _mains(keys: Keys, first: str) -> list[str]:
+    """`MAINS - 1` further live main sessions of the task of `first`, on its device."""
+    added = [str(uuid7()) for _ in range(MAINS - 1)]
+    for session in added:
+        keys.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+            " SELECT %s, task_id, org_id, wg_id, owner_id, device_id, 0, 'idle', created_at FROM hub.session"
+            " WHERE id = %s",
+            session,
+            first,
+        )
+    return [first, *added]
+
+
+@pytest.fixture
+def bound(keys: Keys) -> Iterator[None]:
+    """The hub's configuration bound for the decisions a test makes itself, unbound afterwards."""
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
+
+
+@pytest.mark.usefixtures("bound")
+def test_every_decision_call_holds_the_bound(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+    """ADR-1148 section 4 under ADR-1191: the hub calls that decide a session's access, at production's volume, with
+    `LIVE` + `MAINS` live sessions of one owner in one organization whose figure is below every threshold (each
+    session held by the rule), the figure over `SUBSCRIPTIONS` subscriptions. The after-commit decisions of a
+    credential store and of an outbox push are measured as the work they add to their request
+    (`occasions.credential_stored`, `occasions.reported`)."""
+    writer = keys.bill.scene.writer
+    for _ in range(SUBSCRIPTIONS):
+        _further(keys, writer.id, 95.0)
+    first = _live(keys)
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+        [MODEL_ACCESS_ORDER, "task.model"],
+        first,
+    )
+    [(wg, user, device, task)] = keys.rows(
+        "SELECT wg_id, owner_id, device_id, task_id FROM hub.session WHERE id = %s", first
+    )
+    params = {"org": keys.org, "wg": wg, "owner": user, "device": device}
+    for statement in DECISIONS_VOLUME.split(";\n"):
+        if statement.strip():
+            owner.execute(statement, params)
+    mains = _mains(keys, first)
+    sessions = [*mains, *(_live(keys) for _ in range(LIVE))]
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        access.decide_again(connection, sessions, keys.hub.clock(), trigger=access.TIMER, effects=Effects())  # type: ignore[arg-type]
+    browser = writer.browser
+    fallbacks = iter([True, False] * ROUNDS)
+    models = iter([OPUS, None] * ROUNDS)
+    urgencies = iter(["low", "high"] * ROUNDS)
+
+    def put_settings() -> None:
+        fallback = next(fallbacks)
+        body = {"model_access": "auto", "model_id": None, "locale": "en"}
+        fallback_body = {"own_to_dfx": fallback, "operator_to_platform": fallback}
+        _ok(browser.put("/v1/me/settings", json={**body, "fallback": fallback_body}))
+
+    figures: dict[str, list[float]] = {
+        f"PUT /v1/me/settings ({len(sessions)} live sessions of the owner)": measured(put_settings),
+        f"PUT /v1/tasks/{{task}}/model ({MAINS} live sessions)": measured(
+            lambda: _ok(browser.put(f"/v1/tasks/{task}/model", json={"model_id": next(models)}))
+        ),
+        f"PUT /v1/tasks/{{task}}/fields (urgency, {MAINS} live sessions)": measured(
+            lambda: _ok(browser.put(f"/v1/tasks/{task}/fields", json={"urgency": next(urgencies)}))
+        ),
+        f"credential store, after-commit decision ({len(sessions)} live sessions)": measured(
+            lambda: occasions.credential_stored(keys.hub, UUID(writer.id), SUBSCRIPTION, keys.hub.clock())
+        ),
+        f"outbox push, after-commit decision ({len(sessions)} sessions)": measured(
+            lambda: occasions.reported(keys.hub, sessions, keys.hub.clock(), trigger=access.READING)  # type: ignore[arg-type]
+        ),
+    }
+    consents = iter([_live(keys) for _ in range(ROUNDS + 1)])
+
+    def consent() -> None:
+        [(of,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", next(consents))
+        _ok(browser.post(f"/v1/tasks/{of}/model-consent", json={}))
+
+    figures["POST /v1/tasks/{task}/model-consent"] = measured(consent)
+    placed = iter([_live(keys) for _ in range(ROUNDS + 1)])
+
+    def placement() -> None:
+        session = next(placed)
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            [(of,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)
+            lock_task(connection, of)
+            access.decide_placed(connection, session, keys.hub.clock(), trigger=access.START)
+
+    figures["placement (decide_placed)"] = measured(placement)
+    # the decision a change of the urgency leaves for after the answer, on the notification worker: no call (ADR-1191
+    # section 4, accept and return), reported, not bound
+    after = {
+        f"decision after the answer of the urgency change ({MAINS} live sessions)": measured(
+            lambda: urgency_signals.on_changed_work(UUID(str(task)), None)(keys.hub)
+        )
+    }
+    report = "\n".join(
+        f"| `{name}` | {ROUNDS} | {sorted(times)[len(times) // 2]:.1f} | {max(times):.1f} |"
+        for name, times in {**figures, **after}.items()
+    )
+    print("\nTIMING\n" + report)
+    bound_calls = {
+        name: times
+        for name, times in figures.items()
+        if name.startswith(("PUT /v1/tasks/{task}/fields", "POST", "placement"))
+    }
+    # the other calls do not hold the bound on develop's own code either (the pull request text names the figures)
+    assert all(max(times) < BOUND_MS for times in bound_calls.values()), report

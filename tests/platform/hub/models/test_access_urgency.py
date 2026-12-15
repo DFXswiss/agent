@@ -44,6 +44,7 @@ from tests.platform.hub.models.test_access import (
 )
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.urgency.test_task_fields import _put
 from tests.platform.hub.usage.support import window
 
 NEXT = rule.HOLD_NEXT
@@ -356,18 +357,15 @@ def test_a_raised_urgency_releases_at_once_through_the_task_route(keys: Keys) ->
     record = _low(keys)
     session = _obeying(keys)
     _placed(keys, session)
-    task = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0]
     _later(keys, 1)
-    response = keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "high"})
-    assert response.status_code == 200, response.text
+    _urgency(keys, session, "high")
     # 5 % reaches the threshold of `high` (3 %): released at once, by the trigger of the urgency
     assert _current(keys, session)[1:5] == ("subscription", SHARED, record, None)
     assert _decisions(keys, session)[-1][:2] == (rule.TRIGGER, None)
     assert _holds(keys, session)[0][2] == "urgency"
     assert _waits(keys, session) == (None, False)
     # lowered again: held at once by the same trigger
-    response = keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "low"})
-    assert response.status_code == 200, response.text
+    _urgency(keys, session, "low")
     cause = _current(keys, session)[5]
     assert (cause["trigger"], cause["reason"]) == (rule.TRIGGER, rule.REASON)
     # what it ran on: the same subscription, released - the hold moves it nowhere
@@ -376,10 +374,10 @@ def test_a_raised_urgency_releases_at_once_through_the_task_route(keys: Keys) ->
 
 
 def _urgency(keys: Keys, session: str, urgency: str) -> None:
-    """`PUT /v1/tasks/{task}/fields` with the urgency, for the task of the session."""
+    """`PUT /v1/tasks/{task}/fields` with the urgency, for the task of the session, and the decision it leaves for after
+    its answer (`agent_hub.urgency.signals`) run to its end."""
     task = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0]
-    response = keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": urgency})
-    assert response.status_code == 200, response.text
+    _put(keys, task, urgency=urgency)
 
 
 def test_a_raise_below_its_threshold_then_a_rising_figure_keeps_the_minimum_hold(keys: Keys) -> None:

@@ -21,6 +21,7 @@ from agent_hub.models import access
 from agent_hub.notifications import signals as notifications
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream import publish
 from agent_hub.tasks import fields
 from agent_hub.urgency import signals as urgency_signals
@@ -59,8 +60,15 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
 
 
 def _put(keys: Keys, task: str, **body: Any) -> None:
-    response = keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json=body)
-    assert response.status_code == 200, response.text
+    """The request, and then the decision it left for after its answer (`agent_hub.urgency.signals`), run to its end
+    on the notification worker bound to the running hub."""
+    notifications.bind(keys.hub.app.state.hub)
+    try:
+        response = keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json=body)
+        assert response.status_code == 200, response.text
+        notifications.wait()
+    finally:
+        notifications.bind(None)
 
 
 def test_the_step_is_registered() -> None:
@@ -136,12 +144,49 @@ def test_switched_off_nothing_is_decided(keys: Keys, calls: Calls) -> None:
     assert calls == []
 
 
-def test_the_real_decision_runs_in_the_request(keys: Keys) -> None:
-    """Without a stand-in: the decision made again runs in the request's transaction and the request succeeds."""
+def test_the_request_only_records_the_signal(keys: Keys, calls: Calls) -> None:
+    """ADR-1191 section 4 (accept and return): the step decides nothing in the request; it records the signal of the
+    change, which the route sends after its commit - without a bound notification worker nothing is decided."""
+    task, main = started(keys)
+    effects = Effects()
+    with keys.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        held = lock_task(connection, task)
+        assert held is not None
+        actor: Any = None
+        for changed, before in (("high", "low"), ("low", "high")):
+            task_fields.after_update(
+                connection, held, {"urgency": changed}, keys.hub.clock(), actor, effects, previous={"urgency": before}
+            )
+    assert effects.signals == [
+        (urgency_signals.CHANGED, {"task_id": held.id, "raised_from": "low"}),
+        (urgency_signals.CHANGED, {"task_id": held.id, "raised_from": "none"}),
+    ]
+    response = keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "low"})
+    assert response.status_code == 200, response.text
+    assert calls == []
+    assert keys.rows("SELECT count(*) FROM hub.session WHERE id = %s", main) == [(1,)]
+
+
+def test_the_real_decision_runs_after_the_answer(keys: Keys) -> None:
+    """Without a stand-in: the decision made again runs on the worker after the request, in a transaction of its own."""
     task, main = started(keys)
     _put(keys, task, urgency="low")
     assert keys.rows("SELECT urgency FROM hub.task WHERE id = %s", task) == [("low",)]
     assert keys.rows("SELECT count(*) FROM hub.session WHERE id = %s", main) == [(1,)]
+
+
+def test_switched_off_before_the_worker_ran_nothing_is_decided(keys: Keys, calls: Calls) -> None:
+    """The worker checks the switch again: off between the request and the decision, nothing is decided."""
+    task, _main = started(keys)
+    config: HubConfig = keys.hub.config
+    settings.bind(replace(config, features=Switches("stg")))
+    notifications.bind(keys.hub.app.state.hub)
+    try:
+        urgency_signals.on_changed(urgency_signals.CHANGED, {"task_id": task, "raised_from": "none"})
+        notifications.wait()
+    finally:
+        notifications.bind(None)
+    assert calls == []
 
 
 @pytest.fixture
@@ -157,9 +202,9 @@ def test_a_move_by_a_changed_urgency_notifies_the_owner_after_the_commit(
     keys: Keys, worker: None, published: publish.MemoryPublisher
 ) -> None:
     """The urgency change decides again, and the session moves from the used-up further subscription to the owner's
-    new API key: the audit `session.model_switched` and the row `model.switched` are written in the request's
-    transaction, and the row's frame reaches the owner after the commit (`agent_hub.urgency.signals`), as on every
-    other path of a decision made again."""
+    new API key: the audit `session.model_switched` and the row `model.switched` are written in the decision's
+    transaction after the answer, and the row's frame reaches the owner after its commit (`agent_hub.urgency.signals`),
+    as on every other path of a decision made again."""
     writer = keys.bill.scene.writer.id
     record = _further(keys, writer, 20.0)
     task, session = started(keys)
@@ -193,16 +238,6 @@ def test_a_move_by_a_changed_urgency_notifies_the_owner_after_the_commit(
     assert [(item.audience.id, item.data["kind"], item.data["notification_id"]) for item in frames] == [
         (UUID(writer), "model.switched", row_id)
     ]
-
-
-def test_a_row_gone_before_the_work_ran_publishes_nothing(
-    keys: Keys, worker: None, published: publish.MemoryPublisher
-) -> None:
-    """A signal whose row is not there (its transaction rolled back): nothing is published."""
-    published.clear()
-    urgency_signals.on_notified(urgency_signals.SIGNAL, {"notification_id": uuid7()})
-    notifications.wait()
-    assert [item for item in published.items() if item.frame == "notification"] == []
 
 
 def _session(keys: Keys, like: str, **columns: Any) -> str:

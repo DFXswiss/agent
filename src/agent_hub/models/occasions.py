@@ -305,7 +305,9 @@ def read(context: Any, keys: Sequence[str], now: datetime, *, trigger: str = acc
     bound.bind(context.config)
     with context.pool.connection() as connection, connection.transaction():
         found = unserved(connection, keys, context.config)
-        asked = [session for session in found if access.changes(connection, session, now)]
+        # one pass for the looks: the platform state and each organization's figure are read once
+        verified = access.platform_once(context.config.platform_root_key)
+        asked = [session for session in found if access.changes(connection, session, now, verified)]
     return reported(context, asked, now, trigger=trigger) if asked else []
 
 

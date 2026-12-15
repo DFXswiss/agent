@@ -857,10 +857,11 @@ class Facts:
     urgency: str = "normal"
     """The urgency of the session's task (`hub.task.urgency`): the threshold of the hold by urgency (ADR-1148,
     `urgency.rule.THRESHOLDS`)."""
-    verified: Verified | None = field(default=None, repr=False, compare=False)
-    """How the verified platform state is read for the figure of the organization (`urgency.rule.judge`) - for every
-    device, because the figure counts the operator's token files of a granted organization whatever device the session
-    is on; read only when the rule needs a figure. None: no platform state (no token files in the figure)."""
+    verified: Pass | None = field(default=None, repr=False, compare=False)
+    """The pass of the decision (`Pass`): how the verified platform state is read for the figure of the organization
+    (`urgency.rule.judge`) - for every device, because the figure counts the operator's token files of a granted
+    organization whatever device the session is on; read only when the rule needs a figure, once per pass - and the
+    figures it computed for the pass. None: no platform state (no token files in the figure)."""
 
 
 LOGS_READ = (
@@ -969,17 +970,33 @@ Verified = Callable[[Connection], PlatformState | None]
 """The verified platform state for the decisions of one pass (`platform_once`)."""
 
 
-def platform_once(root_key: bytes) -> Verified:
+class Pass:
+    """What the decisions of one pass or request read once, however many sessions they decide for (ADR-1191 section 4):
+    the verified platform state (`read`, called at the first ask) and the organizations' figures of the urgency rule
+    (`figures`, `urgency.rule.Figures`). A `Verified`."""
+
+    def __init__(self, read: Verified) -> None:
+        self._read = read
+        self._found: list[PlatformState | None] = []
+        self.figures = urgency.Figures()
+
+    def __call__(self, connection: Connection) -> PlatformState | None:
+        if not self._found:
+            self._found.append(self._read(connection))
+        return self._found[0]
+
+
+def platform_once(root_key: bytes) -> Pass:
     """The verified platform state, read and verified once for every decision of one pass (the periodic review
-    decides for many sessions in a row)."""
-    found: list[PlatformState | None] = []
+    decides for many sessions in a row), with the figures of the urgency rule computed once per organization."""
+    return Pass(lambda connection: platform_state(connection, root_key))
 
-    def verified(connection: Connection) -> PlatformState | None:
-        if not found:
-            found.append(platform_state(connection, root_key))
-        return found[0]
 
-    return verified
+def _pass(verified: Verified | None, root_key: bytes) -> Pass:
+    """The pass of `verified`, or a new one for a caller that brings none (or only a way to read the state)."""
+    if isinstance(verified, Pass):
+        return verified
+    return Pass(verified) if verified is not None else platform_once(root_key)
 
 
 def facts_of(
@@ -991,7 +1008,7 @@ def facts_of(
     if row is None:
         return None
     # the operator's subscriptions reach platform devices only (`agent_hub.subscriptions.device_state`)
-    read = verified or (lambda held: platform_state(held, root_key))
+    read = _pass(verified, root_key)
     platform = read(connection) if row[10] else None
     known = bound.access()
     held = pinning.effective(combinations.find(row[18], row[19], row[20]), OFF if known is None else known.features)
@@ -1436,7 +1453,7 @@ def decide(
         record(connection, facts, order, reader.candidates, trigger=trigger, former=former, since=judged.since)
         bind(connection, facts, order, catalog)
         # the hold before the wait: the derivation of the task that `_written` runs reads the hold as it is now
-        _held(connection, task, judged)
+        _held(connection, facts, task, judged)
         held = judged.verdict is not None and judged.verdict.differs
         found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects, held=held)
         if notices is not None:
@@ -1463,17 +1480,21 @@ class Judged:
     """The rule's verdict (`urgency.rule.judge`): `differs` when a hold begins or ends with this order."""
 
 
-def _held(connection: Connection, task: TaskRow | None, judged: Judged) -> None:
+def _held(connection: Connection, facts: Facts, task: TaskRow | None, judged: Judged) -> None:
     """Write the hold by urgency that begins or ends with the recorded order (ADR-1148 section 6 point 4), in the
     transaction that records it and under the task's row lock: the row the decision made again locked (`task`), else
     - a placement - the row its caller holds already (`agent_hub.sessions.lifecycle`: every caller of `place` holds
     the task row or has just created it), which `lock_task` takes again without waiting, so no lock is taken after the
-    lock of the audit chain that another transaction could hold the other way round."""
+    lock of the audit chain that another transaction could hold the other way round. A hold that begins stores the
+    organization's figures of both variants, those the rule computed for this pass (`Pass.figures`)."""
     if judged.verdict is None or judged.subject is None or not judged.verdict.differs:
         return
     held = task or lock_task(connection, judged.subject.task)
     assert held is not None  # the session's task exists (`SESSION` joins it)
-    urgency_store.record(connection, held, judged.subject, judged.verdict)
+    subject = judged.subject
+    once = _once(facts)
+    both = once.figures.both(connection, subject.org, subject.now, once(connection)) if judged.verdict.hold else None
+    urgency_store.record(connection, held, subject, judged.verdict, both or (None, None))
 
 
 def _orchestrator(connection: Connection, facts: Facts) -> bool:
@@ -1521,6 +1542,16 @@ def _no_platform(_connection: Connection) -> PlatformState | None:
     return None
 
 
+def _once(facts: Facts) -> Pass:
+    """The pass of the decision (`Facts.verified`); facts made without one get a pass without a platform state, whose
+    figures count no token files. Facts that carry no pass are kept in the facts themselves (`object.__setattr__` on
+    the frozen dataclass), so the rule and the hold of one decision share it."""
+    if facts.verified is None:
+        object.__setattr__(facts, "verified", Pass(_no_platform))
+    assert facts.verified is not None
+    return facts.verified
+
+
 def _over(
     connection: Connection, facts: Facts, subject: urgency.Subject, order: Order
 ) -> tuple[Order, urgency.Verdict]:
@@ -1528,7 +1559,8 @@ def _over(
     walk's access (kind, source, key) and waits until the hub's next look, without the choice of DFX access - a hold
     never moves a session to another access; every other order stays as the walk gave it. While the feature is off
     nothing is held (an open hold ends, `switch_off`)."""
-    verdict = urgency.judge(connection, subject, on=urgency.enabled(), platform=facts.verified or _no_platform)
+    once = _once(facts)
+    verdict = urgency.judge(connection, subject, on=urgency.enabled(), platform=once, figure=once.figures)
     if not verdict.hold:
         return order, verdict
     return Order(order.kind, order.source, order.key, wait_until=verdict.until, reason=urgency.REASON), verdict
@@ -1900,6 +1932,8 @@ def decide_again(
     asked = sorted(set(sessions))
     # every task row first, in one order, before the first decision takes the lock of the audit chain
     lock_tasks(connection, asked)
+    # one pass for all of them: the platform state and each organization's figure are read once (ADR-1191 section 4)
+    verified = _pass(verified, known.root_key)
     for session in asked:
         decide(
             connection,

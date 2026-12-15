@@ -1,20 +1,23 @@
 """After-commit work of the urgency area on internal signals (ADR-027 section 4; ADR-1148 section 4 point 3).
 
-A change of a task's urgency decides the access of its live main sessions again inside the request's transaction
-(`agent_hub.urgency.task_fields`). When that moves a session to another access, the decision writes the notification
-rows of the switch (`model.switched` to the task's owner, `agent_hub.models.moves`), which every other caller of
-`agent_hub.models.access.decide_again` publishes after its commit. The step of the task fields has no commit of its
-own: it records one signal per row on the request's `Effects` (`announce`), which the route sends after the commit,
-and the subscriber here publishes each row then (`agent_hub.notifications.rules.publish_rows`) - on the notification
-worker with the hub context it is bound to (`agent_hub.notifications.signals`), like the watchers area. A row that is
-gone (its transaction rolled back, so no signal was sent) is skipped.
+A change of a task's urgency decides the access of its live main sessions again at once, but not inside the request:
+the decision of each session walks its accesses and takes tens of milliseconds, so a task with several live sessions
+would hold `PUT /v1/tasks/{task}/fields` beyond 100 ms (ADR-1191 section 4, "accept and return"). The step of the task
+fields records one signal on the request's `Effects` (`changed`), which the route sends after its commit; the
+subscriber here queues the decision on the notification worker with the hub context it is bound to
+(`agent_hub.notifications.signals`, like the watchers area), so it runs right after the answer, in a transaction of
+its own: it reads the task's live main sessions then, decides again for them (`agent_hub.models.access.decide_again`
+with the trigger `urgency` and, for a raise, the urgency before it), and after its commit sends their frames and hints
+and publishes the notification rows of a move to another access (`model.switched`,
+`agent_hub.notifications.rules.publish_rows`). The decision checks the feature switch again: switched off meanwhile,
+nothing is decided.
 
-- `urgency.notified` (`notification_id`): one row of the decision made again for the change of the urgency.
+- `urgency.changed` (`task_id`, `raised_from`: the urgency before a raise, `none` for any other change).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -23,32 +26,55 @@ from agent_hub.db.pool import transaction
 from agent_hub.notifications import rules
 from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
+from agent_hub.urgency import rule
 
-SIGNAL = "urgency.notified"
+CHANGED = "urgency.changed"
+NO_RAISE = "none"
+"""`raised_from` of a change that raised nothing (a signal carries identifier text, never an empty one)."""
+LIVE_MAIN = (
+    "SELECT id FROM hub.session WHERE task_id = %s AND depth = 0 AND device_id IS NOT NULL"
+    " AND state NOT IN ('stopped', 'failed') ORDER BY id"
+)
+"""The live main sessions of a task that are placed on a device: those the hub decides an access for."""
 
 
-def announce(effects: Effects, notices: Iterable[rules.Notification]) -> None:
-    """Record the signal that publishes each of `notices` after the commit of the request."""
-    for notice in notices:
-        effects.signal(SIGNAL, notification_id=notice.id)
+def changed(effects: Effects, task: UUID, raised_from: str | None) -> None:
+    """Record the signal that decides the task's live main sessions again after the commit of the request."""
+    effects.signal(CHANGED, task_id=task, raised_from=raised_from or NO_RAISE)
 
 
-def _published(notification_id: UUID) -> worker.Work:
-    """The row, read after the commit, published."""
+def on_changed_work(task: UUID, raised_from: str | None) -> worker.Work:
+    """The decision made again for the live main sessions of `task` (module docstring)."""
 
     def run(context: Any) -> None:
+        from agent_hub.models.access import decide_again  # noqa: PLC0415 - the decision imports the tasks area
+
+        effects, notices = Effects(), list[rules.Notification]()
         with transaction(context.pool) as connection:
-            found = connection.execute(
-                f"SELECT {rules.COLUMNS} FROM hub.notification WHERE id = %s", (notification_id,)
-            ).fetchone()
-        rules.publish_rows([] if found is None else [rules.row(found)], context.pool)
+            if not rule.enabled():
+                return
+            sessions = [UUID(str(row[0])) for row in connection.execute(LIVE_MAIN, (task,)).fetchall()]
+            if not sessions:
+                return
+            decide_again(
+                connection,
+                sessions,
+                context.clock(),
+                trigger=rule.TRIGGER,
+                effects=effects,
+                notices=notices,
+                raised_from=raised_from,
+            )
+        effects.flush()
+        rules.publish_rows(notices, context.pool)
 
     return run
 
 
-def on_notified(_name: str, ids: Mapping[str, Any]) -> None:
-    """`urgency.notified`: the frame and the push of one row."""
-    worker.queue(_published(ids["notification_id"]))
+def on_changed(_name: str, ids: Mapping[str, Any]) -> None:
+    """`urgency.changed`: the decision of the task's live main sessions, queued on the notification worker."""
+    raised_from = str(ids["raised_from"])
+    worker.queue(on_changed_work(UUID(str(ids["task_id"])), None if raised_from == NO_RAISE else raised_from))
 
 
-SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {SIGNAL: [on_notified]}
+SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {CHANGED: [on_changed]}
