@@ -75,8 +75,9 @@ A key an hour no longer holds (an entity whose kind changed) keeps its row with 
 The route reads the rows only from the back-fill's bound on and answers an hour before it with null, never 0.
 The newest hour counts what the rollup pass has written of it, so it lags up to one pass (5 minutes).
 
-The kind of a work VM: `hub.ci_vm` names every CI VM; the handler of the `runtime` item adds a VM at its first item with `vm_kind` `ci`, with the session that bore it and the time it was recorded (`agent_hub.consumption.outbox.CI_VM`).
-A CI VM whose first `runtime` item arrives after its samples - by any delay, the items and the samples drain through separate queues of the runner - is counted as a work VM only until the next pass, which recomputes every hour of its rollups.
+The kind of a work VM: `hub.ci_vm` names every CI VM; each rollup pass adds the VMs that `reservation_counter` counts with `vm_kind` `ci` and it does not know yet, with the session that bore them and the time of the pass (`agent_hub.monitoring.rollup.CI_VMS_FILL`, by the partial index `reservation_counter_ci`).
+The handler of the `runtime` item stays as it was, so the open call `POST /v1/device/outbox` (ADR-1191 §5) gets no further statement.
+A CI VM whose first `runtime` item arrives after its samples - by any delay, the items and the samples drain through separate queues of the runner - is counted as a work VM only until the pass that takes it in, which recomputes every hour of its rollups.
 The migration adds every VM `reservation_counter` holds with `vm_kind` `ci`: the same items, recorded since the hub keeps that counter (migration `0070_task_consumption`, whose prices start on 2026-12-02).
 So CI values exist as CI from 2026-12-02 on, as far back as the hours reach (the 90 days of the 5-minute rollups); a CI run before it counts as an Ubuntu VM.
 This is the measurement the owner asked for: no figure is estimated, and the runner sends nothing new.
@@ -101,8 +102,6 @@ The same order is the exception from C6 (the charts open on the start page) and 
 The first reads who used how much (`TOTALS`: the whole UTC days from `runner_usage_person_day`, the hours of the days at the window's edges from `runner_usage_hour`).
 The second reads the lines (`LINES`: the kinds and the hours from `runner_usage_hour_kind`, the hours of the at most four people shown from `runner_usage_hour` by its index `runner_usage_hour_owner`), each line one row with its hours as arrays.
 It was measured as ADR-1191 §2 asks, at a volume like production's; the figures are in 08-monitoring.md §6.3a.
-The `runtime` handler inside `POST /v1/device/outbox` adds one statement, the insert of `CI_VM` by its primary key; its figures are there as well.
-
 ## Consequences
 
 - The start page answers the two questions the owner named first: how much of the subscriptions and how much of the devices is free, each over time.

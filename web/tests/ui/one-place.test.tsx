@@ -492,6 +492,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
+  // the monitoring page: from the device capacity on the start page (ADR-1291), and the way back of its sub-page of
+  // the entries assigned to no device
+  '/o/:org/monitoring': [
+    'src/ui/screens/monitoring/StartDeviceCapacity.tsx',
+    'src/ui/screens/monitoring/UnassignedScreen.tsx',
+  ],
   '/o/:org/billing': [
     'src/ui/shell/header/billing.tsx',
     'src/ui/subscriptions/UsageOverview.tsx',

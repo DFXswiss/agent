@@ -91,21 +91,11 @@ def device_class(item: ItemContext) -> str | None:
     return cast(tuple[str | None], item.connection.execute(query, (item.device,)).fetchone())[0]
 
 
-CI_VM = "INSERT INTO hub.ci_vm (vm_id, session_id, seen_at) VALUES (%s, %s, %s) ON CONFLICT (vm_id) DO NOTHING"
-"""Remember a CI VM at its first `runtime` item (migration `20261215132200_runner_usage_hour`): the runner samples it as
-a work VM, and the hourly charts of the used device capacity count its CPU as CI by this row
-(`agent_hub.monitoring.rollup.HOURS_FILL`)."""
-
-
 def record_reservation(item: ItemContext, body: RuntimeBody) -> None:
     """Add the item's share and reserved capacity to `reservation_counter` and, in the same transaction, to the hours of
     the interval in `hub.cost_hour` (ADR-1010 section 4, `agent_hub.costs.record.reserved`): each quantity over the
-    part of `[from, to)` its price was in force. A CI VM is remembered in `hub.ci_vm` (`CI_VM`), whoever bore it."""
+    part of `[from, to)` its price was in force."""
     start, end = parse_time(body.from_), parse_time(body.to)
-    if body.vm_kind == "ci":
-        # the session that bore it (the one that created the pull request), none for another bearer
-        bearer = body.bearer_id if body.bearer_kind == "session" else None
-        item.connection.execute(CI_VM, (body.vm_id, bearer, start))
     vm_class = device_class(item)
     rows: list[tuple[str, int, int, datetime, datetime]] = [("held", 0, body.runtime_ms, start, end)]
     for resource, amount in capacity(body, vm_class).items():

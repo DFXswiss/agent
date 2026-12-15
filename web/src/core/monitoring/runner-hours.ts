@@ -50,7 +50,7 @@ export interface HoursRest {
 export interface RunnerHours {
   /** Oldest first. */
   readonly hours: readonly RunnerHour[];
-  /** Unix ms: the end of the window, the hub's now. */
+  /** Unix ms: the end of the window, the end of the range's step that holds the hub clock. */
   readonly until: number;
   /** The hub's sum of the known hours; null while none is known. */
   readonly total: number | null;

@@ -395,11 +395,20 @@ def runner_hours(account: Account, org: str, range_id: str) -> dict[str, Any]:
         and isinstance(kinds, list)
         and [kind.get("kind") if isinstance(kind, dict) else None for kind in kinds] == list(HOUR_KINDS)
         and all(parsed_time(answer.get(name)) is not None for name in ("since", "until"))
-        and (answer.get("complete_from") is None or parsed_time(answer.get("complete_from")) is not None)
-        and _amount_or_null(answer.get("total"))
+        # both keys present, each null or a value, as `parseRunnerHours` of the web reads them
+        and "complete_from" in answer
+        and (answer["complete_from"] is None or parsed_time(answer["complete_from"]) is not None)
+        and "total" in answer
+        and _amount_or_null(answer["total"])
         and _is_count(answer.get("people_count"))
         and (
-            rest is None or (isinstance(rest, dict) and _is_count(rest.get("count")) and _is_amount(rest.get("total")))
+            rest is None
+            or (
+                isinstance(rest, dict)
+                and _is_count(rest.get("count"))
+                and rest["count"] >= 2
+                and _is_amount(rest.get("total"))
+            )
         )
     ):
         raise unverified("response_invalid")

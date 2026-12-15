@@ -5,8 +5,10 @@ The start page shows the chart "Net free over time" of the devices below the one
 
 ## Storage (migration `20261215132200_runner_usage_hour`)
 
-- New table `hub.ci_vm`: every work VM the hub knows to be a CI VM (`vm_id` text, primary key; `session_id` uuid NULL, the session that bore it; `seen_at` timestamptz NULL, the start of its first `runtime` item; `recorded_at` timestamptz NOT NULL, default `now()`); indexes `ci_vm_session` (`session_id`) and `ci_vm_recorded` (`recorded_at`).
-  The handler of `runtime` adds a VM at its first item with `vm_kind` `ci`; the migration adds every VM `hub.reservation_counter` holds with `vm_kind` `ci` (`seen_at` NULL, `recorded_at` the epoch).
+- New table `hub.ci_vm`: every work VM the hub knows to be a CI VM (`vm_id` text, primary key; `session_id` uuid NULL, the session that bore it; `recorded_at` timestamptz NOT NULL, default `now()`); indexes `ci_vm_session` (`session_id`) and `ci_vm_recorded` (`recorded_at`).
+  Each rollup pass adds the VMs `hub.reservation_counter` holds with `vm_kind` `ci` that it does not know yet; the migration adds every such VM at once (`recorded_at` the epoch).
+  The handler of `runtime` is unchanged.
+- New partial index `reservation_counter_ci` on `hub.reservation_counter (vm_id) INCLUDE (session_id) WHERE vm_kind = 'ci'`, by which the pass reads the CI VMs.
   The export of an organization takes the rows of its sessions.
 - New table `hub.runner_usage_hour`: per workgroup, UTC hour, owner and kind (`session`, `workvm`, `ci`) the core-seconds of the 5-minute rollups of its sessions and work VMs (`numeric`); indexes `runner_usage_hour_ts` (`ts`) and `runner_usage_hour_owner` (`owner_id`, `wg_id`, `ts`) INCLUDE (`core_seconds`).
 - New table `hub.runner_usage_hour_kind`: its sums per workgroup, UTC hour and kind (`numeric`); primary key (`wg_id`, `ts`, `kind`).

@@ -2366,9 +2366,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Alles andere der Abos bleibt an seinem einen Ort, der Seite „Meine Abos“; dorthin führt ihr Navigationseintrag.
     Auch „Wann wieder frei – ohne weiteren Verbrauch“ bleibt dort (Auftraggeber, 2026-12-15).
   - **Umsetzung:** [ADR-1189](adr/1189-start-page-net-free.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module mit diesem Entscheid als Grund.
-- **Ausnahme (2026-12-15) – Geräte-Kapazität auf der Startseite:**
-  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): Das Diagramm „Netto frei im Verlauf“ der Geräte-Kapazität soll zusätzlich auf die Startseite, direkt unter das Diagramm „Netto frei“ der Abos: „das sind die 2 wichtigsten Kernmarken“.
-    Darunter zwei Stunden-Diagramme der genutzten Geräte-Kapazität, nach Person und nach Art, die ebenso auf der Monitoring-Seite stehen (gleiche Komponente).
+- **Ausnahme (2026-12-15) – Gerätekapazität auf der Startseite:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): Das Diagramm „Netto frei im Verlauf“ der Gerätekapazität soll zusätzlich auf die Startseite, direkt unter das Diagramm „Netto frei“ der Abos: „das sind die 2 wichtigsten Kernmarken“.
+    Darunter zwei Stunden-Diagramme der genutzten Gerätekapazität, nach Person und nach Art, die ebenso auf der Monitoring-Seite stehen (gleiche Komponente).
   - **Geltungsbereich:** Solange der Schalter `start_device_capacity` (`src/agent_hub/features.json`) an ist, stehen das Diagramm „Netto frei im Verlauf“ der Geräte und die zwei Stunden-Diagramme auch auf der Startseite `/o/:org`, offen und je unter einer eigenen Überschrift („Abos: netto frei“, „Geräte: netto frei“).
     Sie kommen aus denselben Antworten des Hubs und aus denselben Komponenten wie auf der Monitoring-Seite; nichts wird ein zweites Mal berechnet.
   - **Umsetzung:** [ADR-1291](adr/1291-device-capacity-on-the-start-page.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module von `CapacityChart` mit diesem Entscheid als Grund.

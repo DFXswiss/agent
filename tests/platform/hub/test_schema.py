@@ -1824,7 +1824,6 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "ci_vm": [
         ("vm_id", T),
         ("session_id", U),
-        ("seen_at", TS),
         ("recorded_at", TS),
     ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)

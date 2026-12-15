@@ -107,7 +107,7 @@
   "runners.sort.name": "Name",
   "start.heading": "Geräte: netto frei",
   "start.link": "Zum Monitoring",
-  "hours.title": "Genutzte Geräte-Kapazität pro Stunde",
+  "hours.title": "Genutzte Gerätekapazität pro Stunde",
   "hours.intro": "Die gemessene CPU der Sessions, Ubuntu-VMs und CI-Läufe pro Stunde, in Kernstunden: eine Kernstunde ist ein voll genutzter CPU-Kern während einer Stunde.",
   "hours.person.title": "Pro Stunde nach Person",
   "hours.kind.title": "Pro Stunde nach Art",
@@ -116,7 +116,7 @@
   "hours.kind.ci": "CI",
   "hours.rest": "{count} weitere Personen",
   "hours.total": "Gesamt",
-  "hours.failed": "Die genutzte Geräte-Kapazität pro Stunde konnte nicht gelesen werden: {reason}",
+  "hours.failed": "Die genutzte Gerätekapazität pro Stunde konnte nicht gelesen werden: {reason}",
   "hours.pending": "Die Stunden vor {time} werden noch berechnet und bleiben bis dahin leer.",
   "hours.pending.all": "Die Stunden dieses Zeitraums werden noch berechnet und bleiben bis dahin leer."
 }

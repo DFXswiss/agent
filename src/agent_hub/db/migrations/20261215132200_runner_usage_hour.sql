@@ -8,13 +8,13 @@
 --
 -- `ci_vm`: every work VM the hub knows to be a CI VM (16-ci-runners.md section 17): the runner samples a CI VM as a
 -- work VM (`entity_kind` `workvm`, the session that created the pull request), and only its `runtime` items name it a
--- CI VM (`vm_kind` `ci`, every `TICK_S` of the meter). The handler of `runtime` adds the VM here at its first such item,
--- with the session that bore it - the session that created the pull request, by which the export of an org takes the
--- row (`agent_hub.consumption.outbox.record_reservation`) - and `recorded_at`, the start of that transaction: the rollup
--- pass recomputes every hour of the VM's rollups once it sees a row recorded since its last pass, so a CI VM known
--- after its samples moves to CI however late its `runtime` item arrives. Back-fill: every VM `reservation_counter`
--- holds with `vm_kind` `ci` - the same items, recorded before this migration (`seen_at` NULL: the time of that first
--- item is not kept; `recorded_at` the epoch: the back-fill of the hours below counts them as CI from the start).
+-- CI VM (`vm_kind` `ci`, every `TICK_S` of the meter), which the handler of `runtime` counts in `reservation_counter`.
+-- Each rollup pass adds the CI VMs of that counter it does not know yet (`agent_hub.monitoring.rollup.CI_VMS_FILL`, by
+-- the partial index `reservation_counter_ci`), with the session that bore it - the session that created the pull
+-- request, by which the export of an org takes the row - and `recorded_at`, the start of that pass: the same pass
+-- recomputes every hour of the VM's rollups, so a CI VM known after its samples moves to CI however late its `runtime`
+-- item arrives. The handler of `runtime` itself does nothing more. Back-fill: every VM the counter holds with `vm_kind`
+-- `ci` at this migration (`recorded_at` the epoch: the back-fill of the hours below counts them as CI from the start).
 --
 -- `runner_usage_hour`: per workgroup, UTC hour (a multiple of 3600 s since the epoch), owner and kind (`session`, a
 -- work VM `workvm`, a CI VM `ci`) the sum of the core-seconds of the 5-minute rollups (`metric_rollup`, the term
@@ -34,12 +34,13 @@
 CREATE TABLE hub.ci_vm (
   vm_id       text        PRIMARY KEY CHECK (char_length(vm_id) BETWEEN 1 AND 63),
   session_id  uuid        NULL,
-  seen_at     timestamptz NULL,
   recorded_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX ci_vm_session ON hub.ci_vm (session_id);
 -- the CI VMs recorded since the last pass, whose hours the pass recomputes
 CREATE INDEX ci_vm_recorded ON hub.ci_vm (recorded_at);
+-- the rows of the CI VMs in the counter, which the pass reads for new CI VMs
+CREATE INDEX reservation_counter_ci ON hub.reservation_counter (vm_id) INCLUDE (session_id) WHERE vm_kind = 'ci';
 
 INSERT INTO hub.ci_vm (vm_id, session_id, recorded_at)
   SELECT DISTINCT ON (vm_id) vm_id, session_id, '1970-01-01T00:00:00Z' FROM hub.reservation_counter

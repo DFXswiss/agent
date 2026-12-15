@@ -108,7 +108,7 @@ describe('the device capacity on the start page', () => {
     await act(() => router.navigate(`/o/${t.org}/monitoring`));
     const closed = await screen.findByTestId('monitoring.hours.disclosure');
     expect(within(closed).queryByTestId('monitoring.hours')).toBeNull();
-    fireEvent.click(within(closed).getByText('Genutzte Geräte-Kapazität pro Stunde'));
+    fireEvent.click(within(closed).getByText('Genutzte Gerätekapazität pro Stunde'));
     expect(await within(closed).findByTestId('monitoring.hours')).toBeInTheDocument();
   });
 

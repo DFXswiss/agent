@@ -147,9 +147,10 @@ def _capacity_response(context: HubContext, user: UUID, org: str | None, range_i
 def _runner_hours(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> JSONResponse:
     """The answer written as JSON at once, as `_capacity_response` (a 90-day answer holds some 2 200 hours per line)."""
     org_id = capacity.parse_org(org)
-    window = capacity.parse_window(range_id, context.clock())
+    now = context.clock()
+    window = capacity.parse_window(range_id, now)
     with context.pool.connection() as connection:
-        return JSONResponse(runner_hours.answer(connection, org_id, user, window))
+        return JSONResponse(runner_hours.answer(connection, org_id, user, window, now))
 
 
 @router.get(

@@ -171,13 +171,23 @@ def assert_moved_to_ci(watch: Watch) -> None:
 
 
 def test_a_ci_vm_known_late_moves_to_ci_on_the_next_pass_without_a_new_sample(watch: Watch) -> None:
-    """A work VM that `hub.ci_vm` names counts as `ci`: one whose first `runtime` item arrives after the last pass of
-    its hours, with no sample since, moves from `workvm` to `ci` on the next pass, which recomputes every hour of its
-    rollups; a pass after that has nothing more to move."""
-    ci_scene(watch)
-    watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, seen_at) VALUES ('wvm-0c1c1c1c', %s)", watch.now())
+    """A work VM that `hub.ci_vm` names counts as `ci`: one whose first `runtime` item reaches `reservation_counter`
+    after the last pass of its hours, with no sample since, is taken into `hub.ci_vm` by the next pass, which moves it
+    from `workvm` to `ci` by recomputing every hour of its rollups; a pass after that adds nothing."""
+    session = ci_scene(watch)
+    # what the handler of the `runtime` item counts (`agent_hub.consumption.outbox.record_reservation`)
+    watch.desk.execute(
+        "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+        " VALUES (%s, 'wvm-0c1c1c1c', 'ci', 'held', 0, 60000)",
+        session,
+    )
     with watch.hub.pool.connection() as connection:
-        assert roll_up(connection, watch.now()).hours >= 2
+        assert roll_up(connection, watch.now()).hours >= 3
+    assert watch.desk.rows("SELECT vm_id, session_id::text FROM hub.ci_vm") == [("wvm-0c1c1c1c", session)]
+    assert_moved_to_ci(watch)
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())
+    assert watch.desk.rows("SELECT count(*) FROM hub.ci_vm") == [(1,)]
     assert_moved_to_ci(watch)
 
 
@@ -185,13 +195,30 @@ def test_the_back_fill_moves_a_ci_vm_known_since_and_counts_it_once(watch: Watch
     """An hour written live while the VM counted as a work VM, the VM known as a CI VM since (as the migration records
     the earlier ones: `recorded_at` the epoch, so no pass recomputes it), then the back-fill passes that hour: the
     VM's core-seconds move to CI and the old key is kept with 0, never counted twice."""
-    ci_scene(watch)
+    session = ci_scene(watch)
     watch.desk.execute(
-        "INSERT INTO hub.ci_vm (vm_id, seen_at, recorded_at) VALUES ('wvm-0c1c1c1c', NULL, '1970-01-01T00:00:00Z')"
+        "INSERT INTO hub.ci_vm (vm_id, session_id, recorded_at) VALUES ('wvm-0c1c1c1c', %s, '1970-01-01T00:00:00Z')",
+        session,
     )
     watch.desk.execute("UPDATE hub.metric_rollup_cursor SET hours_before = NULL WHERE id = 1")
     back_fill_hours(watch)
     assert_moved_to_ci(watch)
+
+
+def test_a_work_vm_with_the_id_of_a_ci_vm_of_another_session_stays_a_work_vm(watch: Watch) -> None:
+    """`hub.ci_vm` names a CI VM with its session: a work VM of another session that drew the same random ID counts
+    as a work VM."""
+    ci_scene(watch)
+    (other,) = sessions(watch, watch.mine.default_wg, watch.admin.id, [(3, None)])
+    watch.desk.execute(
+        "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+        " VALUES (%s, 'wvm-0c1c1c1c', 'ci', 'held', 0, 60000)",
+        other,
+    )
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())
+    assert watch.desk.rows("SELECT vm_id, session_id::text FROM hub.ci_vm") == [("wvm-0c1c1c1c", other)]
+    assert watch.desk.rows(KINDS_SQL) == [("session", True), ("workvm", True)]
 
 
 def hour_rows(watch: Watch, wg: str, user: str, at: Any, core: float, *, kind: str = "session") -> None:
@@ -300,7 +327,7 @@ def test_nothing_before_the_back_fill_and_none_while_it_has_not_started(watch: W
     assert part["hours"][first]["start"] == part["complete_from"]
     assert part["total"] is not None
     assert_adds_up(part)
-    # a window that ends before the bound: every hour null, the total too
+    # a window wholly after the bound is complete
     assert answer(watch, watch.admin, "1h")["total"] is not None
     back_fill_hours(watch)
     with watch.hub.pool.connection() as connection, connection.transaction():
@@ -310,6 +337,22 @@ def test_nothing_before_the_back_fill_and_none_while_it_has_not_started(watch: W
     watch.desk.execute("UPDATE hub.metric_rollup_cursor SET hours_before = NULL WHERE id = 1")
     back_fill_hours(watch)
     assert watch.desk.rows("SELECT * FROM hub.runner_usage_hour ORDER BY 1, 2, 3, 4") == before
+
+
+@pytest.mark.parametrize("range_id", ["30d", "90d"])
+def test_an_hour_not_begun_by_the_hub_clock_has_no_figure(watch: Watch, range_id: str) -> None:
+    """The windows of `30d` and `90d` end with a step of 2 or 6 hours that holds the clock: their hours after the one
+    holding it are null, never 0, in every line; the hour holding it counts."""
+    watch.desk.execute("UPDATE hub.metric_rollup_cursor SET hours_before = %s", NEVER)
+    body = answer(watch, watch.admin, range_id)
+    now = hour_start(watch.now())
+    starts = [hour["start"] for hour in body["hours"]]
+    holding = starts.index(now.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
+    assert holding < len(starts) - 1  # the window reaches past the clock
+    assert body["hours"][holding]["core_seconds"] == 0
+    assert all(hour["core_seconds"] is None for hour in body["hours"][holding + 1 :])
+    assert all(value is None for kind in body["kinds"] for value in kind["core_seconds"][holding + 1 :])
+    assert body["total"] == 0
 
 
 def test_a_bound_after_the_window_leaves_every_hour_unknown(watch: Watch) -> None:

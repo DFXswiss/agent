@@ -5,7 +5,8 @@ page are drawn - per hour who used the runner capacity and in which kind - behin
 **Window.** `range` is one of the ranges of the capacity charts (`agent_hub.monitoring.capacity.RANGES`), its window
 that of `GET /v1/monitoring/capacity` (`capacity.parse_window`). The bars are the UTC hours that window touches: from
 the start of the hour holding the window's start (`since`) up to its end (`until`), oldest first, every hour also one
-without use; the last hour counts what the rollup pass has written of it so far (it runs every 5 minutes).
+without use; the hour holding the hub clock counts what the rollup pass has written of it so far (it runs every 5
+minutes), and an hour after it (the window ends with the range's step that holds the clock) has no figure, never 0.
 
 **Figures.** The measured CPU core-seconds of the sessions and work VMs of the organization's workgroups the caller
 reads (`wg:read`, `agent_hub.monitoring.read.readable_wgs`), as the rollup pass keeps them per workgroup, UTC hour,
@@ -95,10 +96,10 @@ def hours_progress(connection: Connection) -> datetime | None:
     return None if found is None else cast(datetime | None, found[0])
 
 
-def _dense(indexes: list[int], values: list[float], count: int, first: int) -> list[float | None]:
-    """The values of a line per hour: its rows at their indexes, 0 for a known hour without a row, None before the
-    first known hour (`first`)."""
-    line: list[float | None] = [None if index < first else 0.0 for index in range(count)]
+def _dense(indexes: list[int], values: list[float], count: int, known: range) -> list[float | None]:
+    """The values of a line per hour: its rows at their indexes, 0 for a known hour without a row, None for an hour
+    outside `known` - before the back-fill's bound, or not begun by the hub clock."""
+    line: list[float | None] = [0.0 if index in known else None for index in range(count)]
     for index, value in zip(indexes, values, strict=True):
         line[index] = value
     return line
@@ -130,10 +131,14 @@ def _reads(
     return [(str(row[0]), float(row[1])) for row in people], lines
 
 
-def answer(connection: Connection, org: UUID, user: UUID, window: Window) -> dict[str, Any]:
-    """`GET /v1/monitoring/runner-hours` (module docstring); `404 not_found` for a caller who is no member of `org`."""
+def answer(connection: Connection, org: UUID, user: UUID, window: Window, now: datetime) -> dict[str, Any]:
+    """`GET /v1/monitoring/runner-hours` (module docstring); `404 not_found` for a caller who is no member of `org`.
+    `now` is the hub clock: an hour of the window that has not begun by it (the window ends with the range's step that
+    holds the clock, up to 6 hours after it) has no figure, never 0."""
     since = hour_start(window.start)
     count = math.ceil((window.end - since) / HOUR)
+    # the hours begun by the hub clock: up to and including the one that holds it
+    begun = min(count, math.floor((now - since) / HOUR) + 1)
     people: list[tuple[str, float]] = []
     lines: list[tuple[Any, ...]] = []
     with connection.transaction():
@@ -144,12 +149,13 @@ def answer(connection: Connection, org: UUID, user: UUID, window: Window) -> dic
         if complete is not None and complete < window.end:
             people, lines = _reads(connection, wgs, since, max(since, complete), window.end)
     first = count if complete is None else max(0, math.ceil((complete - since) / HOUR))
-    known = first < count
+    figures = range(first, begun)
+    known = len(figures) > 0
     totals = dict(people)
     found: dict[tuple[str, str | None], tuple[float, list[float | None]]] = {
-        (part, key): (total, _dense(indexes, values, count, first)) for part, key, indexes, values, total in lines
+        (part, key): (total, _dense(indexes, values, count, figures)) for part, key, indexes, values, total in lines
     }
-    empty = _dense([], [], count, first)
+    empty = _dense([], [], count, figures)
     everybody, hours = found.get(("hours", None), (0.0, empty))
     shown = [person for person, _ in (people if len(people) <= SERIES else people[: SERIES - 1])]
     rest = found.get(("rest", None))

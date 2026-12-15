@@ -568,10 +568,12 @@ HOUR_SECONDS = 3600
 _HOUR = f"to_timestamp(floor(extract(epoch FROM {{ts}}) / {HOUR_SECONDS}) * {HOUR_SECONDS})"
 HOUR_KINDS = ("session", "workvm", "ci")
 """The kinds of `runner_usage_hour`: a session (a "Claude session"), a work VM (an "Ubuntu VM") and a CI VM - a work VM
-that `hub.ci_vm` names (migration `20261215132200_runner_usage_hour`)."""
+that `hub.ci_vm` names with the session it counts for (migration `20261215132200_runner_usage_hour`)."""
 _HOUR_KIND = (
     "CASE WHEN r.entity_kind = 'session' THEN 'session'"
-    " WHEN EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = r.entity_id) THEN 'ci' ELSE 'workvm' END"
+    # by its ID and its session: a later work VM that draws the random ID of a former CI VM stays a work VM
+    " WHEN EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = r.entity_id AND c.session_id = u.session_id) THEN 'ci'"
+    " ELSE 'workvm' END"
 )
 _HOUR_SUMS = (
     "SELECT u.wg_id, {hour} AS ts, u.owner_id, " + _HOUR_KIND + " AS kind,"
@@ -583,6 +585,16 @@ _HOUR_SUMS = (
 (the term of `COARSE_TERMS`, so the hours of a two-hour bucket add up to its row of `runner_usage_2h`), each entity with
 its owner and workgroup from `runner_usage_entity`."""
 _HOUR_UPSERT = " ON CONFLICT (wg_id, ts, owner_id, kind) DO UPDATE SET core_seconds = EXCLUDED.core_seconds"
+CI_VMS_FILL = (
+    "INSERT INTO hub.ci_vm (vm_id, session_id) SELECT DISTINCT ON (r.vm_id) r.vm_id, r.session_id"
+    " FROM hub.reservation_counter r WHERE r.vm_kind = 'ci'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = r.vm_id)"
+    " ORDER BY r.vm_id, r.session_id ON CONFLICT (vm_id) DO NOTHING"
+)
+"""Add the CI VMs `reservation_counter` names that `hub.ci_vm` does not know yet (by the partial index
+`reservation_counter_ci`), each with the session that bore it and `recorded_at` the start of this pass: the runner
+samples a CI VM as a work VM, and only its `runtime` items, which the counter adds up, name it a CI VM. Before
+`HOURS_FILL`, whose `TOUCHED_HOURS` then recomputes every hour of the new CI VMs' rollups."""
 _SINCE_CURSOR = "(SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1) - make_interval(secs => %(late)s)"
 TOUCHED_HOURS = (
     "SELECT DISTINCT "
@@ -836,7 +848,8 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         usage_backfilled = backfill_usage(connection, now)
         # the hours of the hourly charts, after the entities whose person and workgroup they take
         hours_params = {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS), "kept": now - ROLLUP_RETENTION}
-        hours = connection.execute(HOURS_FILL, hours_params).rowcount
+        hours = connection.execute(CI_VMS_FILL).rowcount
+        hours += connection.execute(HOURS_FILL, hours_params).rowcount
         hours += connection.execute(HOUR_KINDS_FILL, hours_params).rowcount
         hours += connection.execute(PERSON_DAYS_FILL, hours_params).rowcount
         hours_backfilled = backfill_hours(connection, now)

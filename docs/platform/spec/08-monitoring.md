@@ -934,9 +934,10 @@ An hour before the back-fill's bound has no figures (null, never 0); the newest 
 
 **The kind CI.**
 A CI VM is a work VM of the scope `ci` (16-ci-runners.md §17): the runner samples it as a work VM (entity `workvm`, with the session that created the pull request), so its CPU was measured all along, but counted as a work VM.
-What names it a CI VM are its `runtime` items (`vm_kind` `ci`, every 5 s of the meter): the hub remembers each CI VM at its first such item in `hub.ci_vm`, with the session that bore it and the time it was recorded, and the pass counts a work VM `hub.ci_vm` names as `ci`.
-The items and the samples drain through separate queues of the runner, so the first item may arrive after the samples, by any delay: the next pass then recomputes every hour of the VM's rollups, which moves its core-seconds to CI.
-The migration fills `hub.ci_vm` from every VM `reservation_counter` holds with `vm_kind` `ci`, the counter the hub keeps since migration `0070_task_consumption` (its prices start on 2026-12-02).
+What names it a CI VM are its `runtime` items (`vm_kind` `ci`, every 5 s of the meter), which the hub counts in `reservation_counter` (ADR-477 §7).
+Each rollup pass takes the CI VMs of that counter it does not know yet into `hub.ci_vm`, with the session that bore them and the time of the pass (`agent_hub.monitoring.rollup.CI_VMS_FILL`, by the partial index `reservation_counter_ci`), and counts a work VM `hub.ci_vm` names as `ci`; the handler of the `runtime` item is unchanged.
+The items and the samples drain through separate queues of the runner, so the first item may arrive after the samples, by any delay: the pass that takes the VM in recomputes every hour of its rollups, which moves its core-seconds to CI.
+The migration fills `hub.ci_vm` from every VM the counter holds with `vm_kind` `ci`, the counter the hub keeps since migration `0070_task_consumption` (its prices start on 2026-12-02).
 So the CI runs count as CI from 2026-12-02 on, as far back as the hours reach (the 90 days of the rollups); a CI run before it counts as an Ubuntu VM.
 Nothing is estimated, and the runner sends nothing new.
 
@@ -950,7 +951,6 @@ So a request reads a bounded number of rows per hour, whatever the number of peo
 It was measured through the whole hub pipeline of the test suite (routing, rights, read log, the answer as JSON), each request timed from sending to reading the last byte with the client's signing included, so the figures are an upper bound of the hub's own time; one warm request, then 20 per range, on a work VM of 8 CPUs with PostgreSQL 16 after `VACUUM ANALYZE` and `CHECKPOINT`.
 The data were 90 days of hours in which every person of the organization's two workgroups used a session, a work VM and a CI VM in every other hour (the worst case), beside as many rows of 200 or 400 further workgroups: 1.4 million rows with 20 people and 3.0 million with 60.
 The slowest single request of any range took 44 ms with 20 people and 62 ms with 60 (`90d`, an answer of 0.37 MB); `24h`, the default range, at most 17 ms.
-The `runtime` handler inside `POST /v1/device/outbox` adds one statement, the insert of a CI VM into `hub.ci_vm` by its primary key (`ON CONFLICT DO NOTHING`); with 200 000 rows in the table the slowest of 2 000 such inserts took 4.3 ms, and the slowest of 40 whole pushes of a `runtime` item of a CI VM through the hub pipeline of the test suite 26 ms.
 
 ## 7. Tests
 

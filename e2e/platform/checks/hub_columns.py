@@ -204,7 +204,7 @@ runner_usage_2h: metrics | wg_id:uuid ts:time owner_id:uuid entity_kind:code cor
 runner_usage_hour: metrics | wg_id:uuid ts:time owner_id:uuid kind:code core_seconds:number
 runner_usage_hour_kind: metrics | wg_id:uuid ts:time kind:code core_seconds:number
 runner_usage_person_day: metrics | wg_id:uuid day:time owner_id:uuid core_seconds:number
-ci_vm: metrics | vm_id:code session_id:uuid seen_at:time recorded_at:time
+ci_vm: metrics | vm_id:code session_id:uuid recorded_at:time
 metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
   measured_seconds:number cpu_seconds:number cpu_core_seconds:number cpu_peak:number mem_seconds:number
   mem_byte_seconds:number mem_peak_bytes:number first_at:time last_at:time net_tx_last:number

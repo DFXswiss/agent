@@ -115,7 +115,8 @@ export function RunnerHoursChart({ org }: { readonly org: string }) {
               {hours.completeFrom === null
                 ? t('monitoring.hours.pending.all')
                 : t('monitoring.hours.pending', {
-                    // the date in front when the bound lies on another day than the window's end (the hub's now)
+                    // the date in front when the bound lies on another day than the window's end (at most one step
+                    // after the hub clock)
                     time: logTime(hours.completeFrom, { locale, timeZone: localTimeZone(), now: hours.until }),
                   })}
             </p>

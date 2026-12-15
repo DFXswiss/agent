@@ -1029,7 +1029,7 @@ class Estate:
                 (self.session,),
             ),
             (
-                "INSERT INTO hub.ci_vm (vm_id, session_id, seen_at) VALUES ('wvm-0000c1c1', %s, %s)",
+                "INSERT INTO hub.ci_vm (vm_id, session_id, recorded_at) VALUES ('wvm-0000c1c1', %s, %s)",
                 (self.session, now),
             ),
             (
