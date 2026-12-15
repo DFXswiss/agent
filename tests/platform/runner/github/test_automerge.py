@@ -32,10 +32,12 @@ from agent_runner.github import (
     approval_gate,
     approval_policy,
     automerge,
+    checks_rule,
     merge,
     migration_numbers,
     ops,
     pull_update,
+    review_rule,
 )
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
@@ -66,6 +68,8 @@ ANSWERS = object()
 SENTINEL: Any = object()
 GUARD_SYNC = automerge.guard_sync
 """The guard's readers themselves (the facts' tests replace them, `_guard_read`)."""
+REAL_LIGHT = checks_rule.refusal
+"""The light-check rule of every merge itself (`_guard_read` replaces it; its tests put it back)."""
 
 
 def key_of(byte: int) -> str:
@@ -245,8 +249,16 @@ ORDER = automerge.Order(IDENTITY, (".github/workflows/**",), frozenset({"main", 
 @pytest.fixture(autouse=True)
 def _guard_read(monkeypatch: pytest.MonkeyPatch) -> None:
     """The guard's own readers (`guard_sync`) are proved on their own below; here they answer a pull request without a
-    hold and a clean Review 2, and the base declares migration series."""
+    hold and a clean Review 2, and the base declares migration series. The review rule of every merge
+    (`review_rule.refusal`) is proved in `test_review_rule.py` and `test_merge_reviews.py`; here it lets the head
+    merge, and `test_the_review_rule_refuses_the_attempt_before_the_merge_call` puts it back."""
     monkeypatch.setattr(automerge, "guard_sync", lambda api, repo, number, head, config: GUARDED)
+
+    async def reviewed(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(review_rule, "refusal", reviewed)
+    monkeypatch.setattr(checks_rule, "refusal", reviewed)  # proved below (`REAL_LIGHT`) and in `test_checks_rule.py`
 
     async def declared(client: Any, repo: str, ref: str) -> tuple[Any, ...]:
         return ("runner",)
@@ -1482,8 +1494,6 @@ def test_the_merger_is_no_session_of_the_links_workgroup() -> None:
     assert (found.id, found.wg_id, found.task_id, found.parent_id) == ("", WG, TASK, None)
     refusal = automerge.Refusal("rights_denied", message="no")
     assert (refusal.code, str(refusal)) == ("rights_denied", "no")
-    with pytest.raises(ops.NotConnected):
-        automerge._no_reader()
 
 
 def guarded_by(monkeypatch: pytest.MonkeyPatch, guarded: automerge.Guarded) -> None:
@@ -1676,47 +1686,48 @@ def parsed_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(
-    ("status_word", "comment", "one_review", "expected"),
+    ("status_word", "comment", "expected"),
     [
-        ("blocking", None, False, "defects"),
-        ("clear", "zero", False, "clean"),
-        ("clear", "zero-upper", False, "clean"),
-        ("clear", "two", False, "defects"),
-        ("clear", "broken", False, "missing"),
-        ("clear", None, False, "missing"),
+        ("blocking", None, "defects"),
+        ("clear", "zero", "clean"),
+        ("clear", "zero-upper", "clean"),
+        ("clear", "two", "defects"),
+        ("clear", "broken", "missing"),
+        ("clear", None, "missing"),
         # a second run the guard lets cover the head although it names an older one is no Review 2 of this head
-        ("clear", "zero-older", False, "missing"),
-        ("clear", "zero-older", True, "missing"),
-        ("clear", "two-older", False, "missing"),
-        ("clear", "zero-no-head", False, "missing"),
+        ("clear", "zero-older", "missing"),
+        # a run with defects stays `defects`, whichever head it names: it never lets a head merge
+        ("clear", "two-older", "defects"),
+        ("clear", "zero-no-head", "missing"),
         # defects that are no integer are no result: `false == 0` and `0.0 == 0` in Python
-        ("clear", "false", False, "missing"),
-        ("clear", "float", False, "missing"),
-        ("clear", "text", False, "missing"),
-        ("absent", None, False, "missing"),
-        ("absent", None, True, "waived"),
-        ("review is stale: aaaaaaa -> bbbbbbb", None, True, "waived"),
-        ("review is stale: aaaaaaa -> bbbbbbb", None, False, "missing"),
-        ("review ancestry unavailable", None, True, "missing"),
-        ("blocking", None, True, "defects"),
+        ("clear", "false", "missing"),
+        ("clear", "float", "missing"),
+        ("clear", "text", "defects"),  # the review rule reads a defects count that is not 0 as defects
+        ("absent", None, "missing"),
+        ("review is stale: aaaaaaa -> bbbbbbb", None, "missing"),
+        ("review ancestry unavailable", None, "missing"),
     ],
 )
 def test_review_2_is_the_guards_newest_second_run(
-    monkeypatch: pytest.MonkeyPatch, status_word: str, comment: Any, one_review: bool, expected: str
+    monkeypatch: pytest.MonkeyPatch, status_word: str, comment: Any, expected: str
 ) -> None:
     """Stricter than the guard: a second run with any defect is `defects`, also when they do not block the merge, and
     only a second run that names exactly the head is clean."""
     parsed_blocks(monkeypatch)
     monkeypatch.setattr(a38_review, "is_stale_review_reason", lambda reason: str(reason).startswith("review is stale"))
     found = None if comment is None else {"body": comment}
-    assert automerge.review2_of(status_word, found, one_review, HEAD) == expected
+    assert automerge.review2_of(status_word, found, HEAD) == expected
 
 
-def test_only_a_true_one_review_opener_waives_review_2() -> None:
-    """`one_review` must be exactly `True`: a truthy value of another type never waives."""
-    assert automerge.review2_of("absent", None, True, HEAD) == "waived"
-    assert automerge.review2_of("absent", None, 1, HEAD) == "missing"  # type: ignore[arg-type]
-    assert automerge.review2_of("absent", None, "solo", HEAD) == "missing"  # type: ignore[arg-type]
+def test_no_opener_waives_review_2_and_another_model_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`one_review_authors` waives no Review 2 for a merge (ADR-1153): no second run is `missing` for every opener, and
+    a clean second run whose lanes do not name the model the base names is `missing` as well."""
+    parsed_blocks(monkeypatch)
+    monkeypatch.setattr(a38_review, "is_stale_review_reason", lambda reason: str(reason).startswith("review is stale"))
+    assert automerge.review2_of("absent", None, HEAD) == "missing"
+    assert automerge.review2_of("review is stale: aaaaaaa -> bbbbbbb", None, HEAD) == "missing"
+    assert automerge.review2_of("clear", {"body": "zero"}, HEAD) == "clean"
+    assert automerge.review2_of("clear", {"body": "zero"}, HEAD, "another-model") == "missing"
 
 
 class StubApi:
@@ -1748,6 +1759,15 @@ REVIEWER_ID = 21
 PEOPLE = frozenset({3, REVIEWER_ID})
 
 
+FABLE_LANES = [
+    {"id": "conformity-b", "result": "pass", "model_number": "claude-fable-5-2"},
+    {"id": "logic-b", "result": "pass", "model_number": "claude-fable-5-2"},
+]
+"""The pass lanes of a second run with the model the shipped policy names for `develop` (ADR-1153)."""
+V2 = {"schema": "a38-review/v2"}
+"""The schema of a parsed review block whose pass lanes name their model number (`review_rule.model_named`)."""
+
+
 def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
     """The guard's readers answering a head with a first and a clean second run and no hold; `answers` replaces one."""
     seen: list[Any] = []
@@ -1773,7 +1793,9 @@ def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
     monkeypatch.setattr(a38_review, "select_review_comment", answer("select", (first, [])))
     monkeypatch.setattr(a38_review, "_second_run_selection", answer("second", ("clear", second)))
     monkeypatch.setattr(a38_review, "_declared_sha", lambda body: HEAD)
-    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {"defects": 0, "head": HEAD})
+    monkeypatch.setattr(
+        a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "head": HEAD, "lanes": FABLE_LANES}
+    )
     monkeypatch.setattr(a38_guard, "load_draft_hold", answer("hold", ("ok", HOLD)))
     return seen
 
@@ -1792,10 +1814,30 @@ def test_the_guards_readers_give_the_hold_and_review_2(monkeypatch: pytest.Monke
     assert hold == {"guard_user_id": 11}
 
 
-def test_the_one_review_opener_is_read_from_the_trusted_file(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_review_2_of_another_model_than_the_policy_names_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1153 (#1087): the shipped policy names the model of Review 2 for `develop`; a clean second run of another
+    model does not count - `missing`, also for a one-review opener. A base it names none for takes any."""
+    guard_world(monkeypatch)
+    other = [{**lane, "model_number": "claude-opus-5-5"} for lane in FABLE_LANES]
+    monkeypatch.setattr(
+        a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "head": HEAD, "lanes": other}
+    )
+    api: Any = StubApi()
+    assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "missing"
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "missing"
+    guard_world(monkeypatch, fetch_pull=replace(SNAP, base_ref="feature-base"))
+    monkeypatch.setattr(
+        a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "head": HEAD, "lanes": other}
+    )
+    assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "clean"
+
+
+def test_a_one_review_opener_has_no_review_2_waived(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1153: the opener is listed in `one_review_authors` of the trusted file (`CONFIG`); without a second run its
+    Review 2 is `missing`, so the hub orders no auto-merge."""
     guard_world(monkeypatch, second=("absent", None))
     api: Any = StubApi()
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "waived"
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "missing"
     assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "missing"
 
 
@@ -1809,7 +1851,7 @@ def test_the_one_review_opener_is_read_from_the_trusted_file(monkeypatch: pytest
         ({"fetch_pull": replace(SNAP, head_sha=OTHER)}, ("held", "missing", 11, None, "missing")),
         ({"collect_comments": GuardError("gone")}, ("held", "missing", 11, None, "missing")),
         ({"select": (None, ["review completion comment missing"])}, ("held", "clean", 11, PEOPLE, "missing")),
-        ({"second": ("absent", None)}, ("none", "waived", 11, frozenset({3}), "clean")),
+        ({"second": ("absent", None)}, ("none", "missing", 11, frozenset({3}), "clean")),
         ({"second": ("clear", {"body": "zero"})}, ("none", "clean", 11, None, "clean")),  # a counted poster unknown
         ({"hold": GuardError("timeline")}, ("unavailable", "clean", 11, PEOPLE, "clean")),
         ({"hold": ("unavailable", None)}, ("unavailable", "clean", 11, PEOPLE, "clean")),
@@ -2003,11 +2045,10 @@ class Merger:
             if self.leaving is not None and op_type == ops.READ_CONTENTS:
                 raise self.leaving
 
-        async def migration_refusal(
-            github: Any, opener: Any, *, repo: str, number: int, base_ref: str, reads: frozenset[str]
-        ) -> str | None:
-            assert (github, opener, repo, number) == (self.client, automerge._no_reader, REPO, 5)
-            self.migrations.append((base_ref, reads))
+        async def migration_refusal(github: Any, *, repo: str, number: int, base_ref: str) -> str | None:
+            assert (github, repo, number) == (self.client, REPO, 5)
+            # the scope the facts' client reads in: the pull request's files of the migration check among them
+            self.migrations.append((base_ref, app.READING.get()))
             return self.migration
 
         monkeypatch.setattr(automerge, "merger_client", merger_client)
@@ -2762,6 +2803,113 @@ def test_a_pull_request_text_that_breaks_the_rule_is_criteria_false() -> None:
     assert facts_read(failing).facts["criteria"] is False
     # a repository that states no rule is not judged at the merge
     assert facts_read(FakeClient(routes(pull=pull_data(title="Feature")))).facts["criteria"] is True
+
+
+def test_the_review_rule_refuses_the_attempt_before_the_merge_call(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1153: the A38 review rule of every merge (`review_rule.refusal`) refuses the attempt as `github.merge` does,
+    on exactly the head and the base of the lock, before the merge call."""
+    merger = Merger()
+    merger.client.routes[("ITEMS", f"/repos/{REPO}/pulls/5/reviews")] = []
+    merger.install(monkeypatch)
+    asked: list[tuple[Any, ...]] = []
+
+    async def refuses(client: Any, repo: str, number: int, *, head: str, base_ref: str, failure: Any) -> None:
+        asked.append((repo, number, head, base_ref))
+        raise failure("rights_denied", message="review_rule=review2_missing: missing")
+
+    monkeypatch.setattr(review_rule, "refusal", refuses)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == automerge.REFUSED
+        assert (await rows(env))[0][2:4] == ("refused", "rights_denied")
+        assert merger.puts() == []
+        assert asked == [(REPO, 5, HEAD, "develop")]
+
+    with_env(store_dsn, body)
+
+
+STATIC_WF = ".github/workflows/static.yml"
+LIGHT_CONFIG = {**REQUIRING, "workflow_approval": {"enabled": True, "workflows": [CI, STATIC_WF]}}
+"""Light checks: the required workflow `CI` with its check `Test`, and `static`, judged when it ran."""
+
+
+def crun(name: str, conclusion: str | None, ident: int) -> dict[str, Any]:
+    """A check run of `GET …/check-runs?filter=all` with its ID."""
+    return {"id": ident, **run(name, conclusion, "completed" if conclusion else "in_progress")}
+
+
+def light_routes(workflows: list[dict[str, Any]], check_runs: list[dict[str, Any]]) -> dict[tuple[str, str], Any]:
+    """The trusted file with the light checks and the head's workflow runs and check runs (`filter=all`)."""
+    return {
+        ("GET", f"/repos/{REPO}/contents/.github/pr-guard.json"): contents(LIGHT_CONFIG),
+        ("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}"): workflows,
+        ("ITEMS", f"/repos/{REPO}/commits/{HEAD}/check-runs?filter=all"): check_runs,
+    }
+
+
+GREEN_TEST = [crun("Test", "success", 5)]
+SUPERSEDED = (
+    [wf(conclusion="cancelled"), wf(at="2026-12-11T11:00:00Z", ident=2), wf(STATIC_WF, ident=3)],
+    [crun("Test", "cancelled", 4), crun("Test", "success", 5), crun("static", "success", 6)],
+)
+
+
+@pytest.mark.parametrize(
+    ("workflows", "check_runs", "expected"),
+    [
+        ([wf(), wf(STATIC_WF, ident=2)], GREEN_TEST, "success"),
+        ([wf(), wf(STATIC_WF, "failure", ident=2)], GREEN_TEST, "failure"),  # a light check that ran and failed
+        ([wf()], GREEN_TEST, "success"),  # `static` did not run for the head's paths
+        ([wf()], [], "failure"),  # the required check has no run on the head
+        ([wf()], [crun("Test", "success", 4), crun("Test", "cancelled", 5)], "failure"),  # the newest run decides
+        (*SUPERSEDED, "success"),  # a cancelled run a newer run replaced is no result
+    ],
+)
+def test_the_light_checks_of_the_head_hold_the_facts(
+    monkeypatch: pytest.MonkeyPatch, workflows: list[dict[str, Any]], check_runs: list[dict[str, Any]], expected: str
+) -> None:
+    """ADR-1153 decision 10: the light-check rule of every merge (`checks_rule`) holds the `checks` fact as
+    `github.merge` would refuse the head, so the hub never orders such a merge."""
+    monkeypatch.setattr(checks_rule, "refusal", REAL_LIGHT)
+    client = requiring(config=LIGHT_CONFIG, workflows=workflows)
+    client.routes.update(light_routes(workflows, check_runs))
+    assert facts_read(client).facts["checks"] == expected
+
+
+@pytest.mark.parametrize(
+    ("workflows", "check_runs", "outcome"),
+    [
+        ([wf(), wf(STATIC_WF, "failure", ident=2)], GREEN_TEST, automerge.REFUSED),
+        ([wf(STATIC_WF)], GREEN_TEST, automerge.REFUSED),  # the required workflow never ran
+        (*SUPERSEDED, automerge.MERGED),
+    ],
+)
+def test_the_light_rule_judges_the_attempt_before_the_merge_call(
+    store_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+    workflows: list[dict[str, Any]],
+    check_runs: list[dict[str, Any]],
+    outcome: str,
+) -> None:
+    """`github.merge`'s light-check rule (`checks_rule.refusal`) right before the call: a light check whose newest run
+    failed, or a required one without a run, refuses the attempt; a cancelled run that a newer green run replaced does
+    not."""
+    monkeypatch.setattr(checks_rule, "refusal", REAL_LIGHT)
+    merger = Merger()
+    merger.client.routes.update(light_routes(workflows, check_runs))
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == outcome
+        if outcome == automerge.REFUSED:
+            assert (await rows(env))[0][2:4] == ("refused", "rights_denied")
+            assert merger.puts() == []
+        else:
+            assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
+
+    with_env(store_dsn, body)
 
 
 @pytest.mark.parametrize("text", [{"title": "Feature", "body": "EN:\nThe feature."}, PROSE_TEXT])

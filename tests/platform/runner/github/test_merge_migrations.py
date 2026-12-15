@@ -19,12 +19,13 @@ import psycopg
 import pytest
 
 from agent_doubles.github.repos import CheckRun, Review
-from agent_runner.github import app, merge, ops
+from agent_runner.github import app, automerge, merge, ops
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.keeper_migrations import MERGE_STEPS, MESSAGE_MAX, merge_refusal
 from agent_runner.github.migration_numbers import Change, Inputs, Released, Series, assess
 from agent_runner.operations import records
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.operations.settings import WorkgroupSettings
 
 from .conftest import REPO
 from .run10_kit import R10, MockDouble, known_user, refused, run10
@@ -523,18 +524,26 @@ def test_the_gates_already_read_the_pull_request(store_dsn: str, start_github: A
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_every_caller_reads_the_files_with_its_own_client() -> None:
+    """The migration check opens no client of its own (ADR-1153): the gates' reads of every merge hold the pull
+    request's files through the light-check rule's reads, auto-merge's facts client through its `READS`."""
+    assert merge.LIGHT_READS >= merge.MIGRATION_READS
+    assert merge.gate_reads(WorkgroupSettings(frozenset(), (), False), None, REPO) >= merge.MIGRATION_READS
+    assert frozenset(automerge.READS) >= merge.MIGRATION_READS
+
+
 def test_the_files_client_finds_no_credential(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The client the migration check opens for the pull request's files (`merge.MIGRATION_READS`) finds no usable
-    credential: the pre-check answers `github_not_connected`, as for the gates' client, and the operation waits for
-    the task owner's connection (held `github_connection`); nothing is merged."""
+    """The client that reads the pull request's files (`merge.MIGRATION_READS`, the gates' client of the merge) finds
+    no usable credential: the operation waits for the task owner's connection (held `github_connection`); nothing is
+    merged."""
     github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n"}))
     declaring(github)
     real = ops.identity_client
 
     def opening(*args: Any, **kw: Any) -> Any:
-        if "pull_requests" in app.READING.get():  # only the migration check's own client reads them here
+        if app.READING.get() >= merge.MIGRATION_READS:  # the client that reads the files
             raise ops.NotConnected
         return real(*args, **kw)
 

@@ -2759,6 +2759,10 @@ Deltas of different subscriptions are not merged.
   (`credentials.acting.writing_owner`, ADR-636; else that read is skipped as `owner_gone`) -, and reports the ended ones to
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
+  A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
+  asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a
+  base whose rule asks no A38 reviews; the hub names the session that gets the instruction of a merge obligation
+  (`session_id`), and the device hands it over (`contexts.obligations`).
   The first rounds after the
   update reach every pull request the device ever registered (the one-time catch-up).
   Target of
@@ -4441,6 +4445,7 @@ in `one_review_authors` without a second run); the checks of the head and of Git
 `clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
 merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a
 list GitHub cuts counts as protected); the approvals of the head; the named checks; the head commit's time.
+Since ADR-1153 the fact `review2` is `clean` only with the model the approval policy names for the base (`review2_model`), and `missing` instead of `waived` for an opener in `one_review_authors` without a second run: that list waives no Review 2 for a merge.
 Only flags,
 state words, counts and a time reach the hub, the head and the facts as opaque keys (`head_key`, `facts_key`,
 04-crypto.md §4.11b like the conflict key, each under its own key of the workgroup epoch).
@@ -4685,7 +4690,10 @@ Pipeline for every `request_operation`:
    first, which GitHub refuses to `contents` alone on a private repository); the keeper's merge
    (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
    write and `pull_requests` read (`app.ON_BRANCH`) plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
-   and approvals, `checks` and `statuses` for green checks and agent CI's gate); the migration check of a base that
+   and approvals, `checks` and `statuses` for green checks and agent CI's gate);
+   the light-check rule of ADR-1153 always adds `pull_requests`, `checks` and `actions` (`merge.LIGHT_READS`: the pull request, the head's check runs and its workflow runs), whatever the workgroup's criteria say;
+   the review rule of ADR-1153 adds `pull_requests` and `issues` (`merge.REVIEW_READS`: the pull request's files, commits and comments) for every repository the approval policy serves, or every repository when the policy does not load (`merge.review_serves`);
+   the migration check of a base that
    declares series reads the pull request's files with its `pull_requests` read (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
    `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`), with
    `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it);

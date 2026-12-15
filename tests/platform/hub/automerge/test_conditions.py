@@ -105,9 +105,9 @@ def test_a_finished_draft_is_wanted_ready() -> None:
 
 def test_every_condition_met_orders_the_merge() -> None:
     assert missing() is None
-    # the passing values of each condition (ADR-695 section 3): a waived second run, an undeclared migration series,
-    # a listed default branch such as develop, approvals beyond what the link asks
-    assert missing(broken(review2="waived")) is None
+    # the passing values of each condition (ADR-695 section 3): an undeclared migration series, a listed default
+    # branch such as develop, approvals beyond what the link asks; a waived second run is none (ADR-1153)
+    assert missing(broken(review2="waived")) == "review2"
     assert missing(broken(migrations="undeclared")) is None
     assert missing(broken(base_default=True)) is None
     assert missing(broken(approvals=3), Conditions(github_approvals=2)) is None

@@ -159,7 +159,15 @@ def test_a_merged_pull_request_is_reported_once_and_never_read_again(
         [sent] = hub.sent
         assert sent == {
             "items": [
-                {"session_id": sid, "epoch": 1, "tag": TAG, "outcome": "merged", "at": "2027-01-15T08:01:40.000Z"}
+                {
+                    "session_id": sid,
+                    "epoch": 1,
+                    "tag": TAG,
+                    "outcome": "merged",
+                    "at": "2027-01-15T08:01:40.000Z",
+                    # ADR-1153: a merged item always carries its review facts; the hub did not ask for them yet
+                    "reviews": {"review1": "unread", "review2": "unread"},
+                }
             ]
         }
         assert await rows(r) == [("merged", 1, TAG, "completed", None, True)]

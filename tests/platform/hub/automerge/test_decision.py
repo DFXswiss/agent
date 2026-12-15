@@ -552,13 +552,13 @@ def test_every_missing_condition_holds_the_merge(
 
 def test_the_1028_case_tells_the_task_and_merges_once_the_verdict_is_there(checkpoints: Checkpoints) -> None:
     """#1028: a ready pull request into `develop` of a repository whose guard is removed, light checks green, Review 2
-    waived for its opener, no conflict - but no check run `agent/approval`, because no approval gate judged it (`guard`
-    `missing`). The hub waited with `guard` and told nobody; now the task's audit records why it waits, whenever the
-    head or the first missing condition is new. Once the gate's verdict is on the same head, the merge is ordered on
-    the next report."""
+    clean (ADR-1153: no opener's waiver counts any more), no conflict - but no check run `agent/approval`, because no
+    approval gate judged it (`guard` `missing`). The hub waited with `guard` and told nobody; now the task's audit
+    records why it waits, whenever the head or the first missing condition is new. Once the gate's verdict is on the
+    same head, the merge is ordered on the next report."""
     desk = checkpoints.outbox.desk
     task, session, _identity = ready(checkpoints)
-    case = {"guard": "missing", "review2": "waived", "base_default": True}
+    case = {"guard": "missing", "review2": "clean", "base_default": True}
     for _report in range(3):  # the device reports every round: the reason is recorded once, not per round
         assert decided(checkpoints, merge_item(facts(**case))) == [
             {"state": "waiting", "reason": "guard", "attempt": None}

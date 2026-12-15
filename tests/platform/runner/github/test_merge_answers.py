@@ -21,7 +21,9 @@ from agent_runner.github.client import GitHubOptions
 from agent_runner.operations.extensions import CheckFailed, PrecheckResult
 from agent_runner.operations.settings import MergeCriteria
 
+from . import light_answers
 from .conftest import REPO
+from .light_answers import base
 from .run10_kit import R10, MockDouble, known_user, refused, run10
 
 HEAD = "a" * 40
@@ -30,7 +32,7 @@ PULL = {
     "merged": False,
     "draft": False,
     "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": REPO}},
-    "base": {"ref": "develop", "repo": {"full_name": REPO}},
+    "base": base("develop", "main", REPO),
 }
 MERGE = {"repo": REPO, "number": 1, "head_sha": HEAD}
 MERGED = (200, {"merged": True, "sha": "b" * 40})
@@ -40,7 +42,8 @@ def mock(
     pulls: list[dict[str, Any]] | None = None, **answers: tuple[int, Any]
 ) -> Callable[[httpx.Request], httpx.Response]:
     """Answers by the last path part (`pull`, `merge`, `reviews`, `runs`, `status`); `pulls`: the answers of
-    `GET …/pulls/1` in turn, the last one for every later read."""
+    `GET …/pulls/1` in turn, the last one for every later read; the other reads of the light-check rule find a green
+    light check on the head (`light_answers`)."""
     reads = iter(pulls or [])
     last: list[dict[str, Any]] = []
 
@@ -57,8 +60,11 @@ def mock(
             ("status", "/status"),
         ):
             if path.endswith(suffix):
-                status, body = answers.get(key, (200, PULL if key == "pull" else {}))
+                status, body = answers.get(key, (200, PULL if key == "pull" else light_answers.answer(path) or {}))
                 return httpx.Response(status, json=body)
+        light = light_answers.answer(path)
+        if light is not None:
+            return httpx.Response(200, json=light)
         if path.endswith(f"/repos/{REPO}"):
             return httpx.Response(200, json={"full_name": REPO, "default_branch": "main", "private": True})
         return httpx.Response(404, json={})
@@ -85,7 +91,8 @@ def pull(base: object = "develop", head: object = "feature", repo: object = REPO
     """The pull request with another base and head branch, and the head's repository (None: a deleted fork; a
     string: its `full_name`; anything else as it is)."""
     owner = None if repo is None else {"full_name": repo} if isinstance(repo, str) else repo
-    return {**PULL, "head": {"sha": HEAD, "ref": head, "repo": owner}, "base": {"ref": base}}
+    branch = {"ref": base, "repo": {"full_name": REPO, "default_branch": "main"}}
+    return {**PULL, "head": {"sha": HEAD, "ref": head, "repo": owner}, "base": branch}
 
 
 NAMES = {"release_bases": ["staging", "main"], "release_heads": ["develop", "staging", "main"]}
@@ -140,8 +147,6 @@ def released(
         (pull(base="develop", head="main"), (False, True)),  # a release branch of the repository into develop
         (pull(base="feature-y", head="develop"), (False, True)),  # develop into any other base
         (pull(base="feature-y", head="Staging", repo="OCTO-ORG/HELLO"), (False, True)),  # names in any case
-        (pull(base=None), (None, False)),  # the base does not read: fail closed
-        (pull(base=""), (None, False)),
         (pull(head=None), (False, None)),  # the head branch does not read
         (pull(head="develop", repo={"name": "hello"}), (False, None)),  # nor does the release head's repository
     ],
@@ -160,6 +165,27 @@ def test_the_hub_refuses_a_release_on_the_facts_of_the_pre_check(
         assert registration["local_check"] == "passed"  # the runner refuses nothing itself
         assert registration["merge_release"] == {"base_release": facts[0], "head_release": facts[1]}
         assert refused(op) == "merge_release_base"
+
+    released(store_dsn, tmp_path, {"pull": (200, found), "merge": MERGED}, body, calls)
+    assert f"PUT /repos/{REPO}/pulls/1/merge" not in calls
+
+
+@pytest.mark.parametrize("found", [pull(base=None), pull(base="")])
+def test_a_base_that_does_not_read_is_refused_by_the_pre_check(
+    store_dsn: str, tmp_path: Path, found: dict[str, Any]
+) -> None:
+    """A base that does not read fails closed before the hub's release check: the review and light-check rules of every
+    merge (ADR-1153) cannot read the rules of an unnamed base, so the pre-check refuses it (`upstream_error`), no
+    release fact is sent and nothing is merged."""
+    calls: list[str] = []
+
+    async def body(r: R10) -> None:
+        op = await r.run(await r.session(), "github.merge", MERGE)
+        (registration,) = r.ok.hub.requests
+        assert registration["local_check"] == "rejected"
+        assert "merge_release" not in registration or registration["merge_release"] is None
+        assert op.answer is not None
+        assert (op.answer["status"], op.answer["error"]["code"]) == ("rejected", "upstream_error")
 
     released(store_dsn, tmp_path, {"pull": (200, found), "merge": MERGED}, body, calls)
     assert f"PUT /repos/{REPO}/pulls/1/merge" not in calls

@@ -102,6 +102,7 @@ All of them are read fresh right before the merge call; the driver passes `head_
    counted on this head, a Review 2 comment without blocking defects (one review for an opener in
    `one_review_authors`), the local CI report started after Review 1 or its waiver, and the policy and migration
    checks.
+   Auto-merge no longer accepts the one review of such an opener (addendum of 2026-12-14 below, ADR-1153).
    For a repository in `a38.guard_removed` of the approval policy (today `DFXswiss/agent`), which runs no guard,
    the condition is the gate's verdict instead: the newest check run `agent/approval` on the head from the App
    `check_app_id` is `success` (ADR-871, second addendum of 2026-12-11).
@@ -111,6 +112,7 @@ All of them are read fresh right before the merge call; the driver passes `head_
    person looks at such defects before the merge.
    For an opener in `one_review_authors` without a second run this
    condition is empty.
+   Since ADR-1153 it is not empty for such an opener either (addendum of 2026-12-14 below).
 4. Every required check of the head and of the merge commit `success`, read as Ready reads it
    (`docs/pull-request-lifecycle.md` point 3), and `agent/migrations` `success`.
 5. GitHub `mergeable` true and `mergeable_state` `clean`; no review `CHANGES_REQUESTED` that is still current.
@@ -303,6 +305,7 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    current `CHANGES_REQUESTED`; whether the workgroup's merge criteria and separate duties of ADR-094 hold for the merge
    account; whether a changed path matches the hub's protected paths or the repository's `auto_merge.protected_paths`;
    the GitHub approvals of the head, the state of the named checks and the time of the head's commit.
+   Since ADR-1153 the fact `review2` is `clean` only with the model the approval policy names, and `missing` instead of `waived` for an opener in `one_review_authors` without a second run (addendum of 2026-12-14 below).
    Every fact is a
    flag, a count, a state word or a time - no name, path or text of the repository reaches the hub - and the head and
    the facts reach it only as opaque keys (`head_key`, `facts_key`, like the conflict key of ADR-608).
@@ -412,7 +415,7 @@ This addendum replaces the opt-in of §1, §8 and §9 decision D2 and the class 
 A pull request of a watched link into an allowed base (`develop`) is finished when, at exactly its current head:
 
 - a Review 1 comment the A38 guard counts names that head (or an older one with only Markdown changes after it) and reports no defect (`review1` clean);
-- a Review 2 comment the guard counts names that head and reports no defect (`review2` clean; waived only for an opener in `one_review_authors`, until ADR-1153 of pull request #1153 removes that waiver);
+- a Review 2 comment the guard counts names that head and reports no defect (`review2` clean; `one_review_authors` waives no Review 2 for a merge, addendum "no merge without Review 2" below);
 - every check of the head and of GitHub's merge commit is green as Ready reads it, the light checks of the trusted `lifecycle` included (`platform-pr-check`);
 - GitHub reports it mergeable and clean, it is no draft, no person holds it as a draft, and no `CHANGES_REQUESTED` is current;
 - its title and text keep CONTRIBUTING.md "Pull request text" (`wording`, the reason `pr_text`);
@@ -500,6 +503,14 @@ The owner ordered that the platform refuses every such merge.
    A token a person puts into a work VM (`gh pr merge`) is outside the platform; GitHub's own branch protection of `staging` and `main` is what stops it.
    `github.create_branch`, `github.commit`, `github.push`, `github.rebase` and `github.merge_base` on `staging` or `main` are refused (`branch_protected`) only where the workgroup lists the branch in its protected branches, and otherwise only GitHub's own protection stops them ([ADR-079](079-no-approval-as-precondition.md), protected branches and A17: no platform default).
 
+## Addendum of 2026-12-14: no merge without Review 2
+
+[ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (decision of the owner of 2026-12-14) changes points 2 and 3 of section 3 and the fact `review2` of section 10.
+`one_review_authors` of `.github/pr-guard.json` waives no Review 2 for a merge: for such an opener without a second run the fact `review2` is `missing`, and auto-merge does not merge.
+Where the approval policy names `review2_model` for the base, a Review 2 of another model is `missing` too.
+Right before the merge call the attempt applies the review rule of every merge (`agent_runner.github.review_rule`) and refuses with `rights_denied` and `review_rule=<code>`.
+The word `waived` of an older runner no longer lets a head merge.
+
 ## Addendum of 2026-12-15: two reviews on the head, checks that ran, a row for every merge
 
 The hub merged DFXswiss/app#1983 and #2026 with only a Review 1 comment on the head and with no check but a skipped `cancel older run`, and no `pr.auto_merge` row `merged` was found for them.
@@ -508,11 +519,13 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
 1. **Review 2 on exactly the head.**
    `review2` is `clean` only for a counted second-run comment whose block names exactly the head and reports the integer defects 0 (`agent_runner.github.automerge.judged`); a second run of an older head that the guard lets cover the head is `missing`, and so is a `defects` that is no integer.
    `review1` is judged the same way.
-   `waived` holds only without a counted second run and only for an opener in `one_review_authors` of the trusted `.github/pr-guard.json` on the default branch; a file that is missing or does not read never waives.
+   `waived` never passes: `one_review_authors` waives no Review 2 for a merge (addendum "no merge without Review 2" above, ADR-1153).
+   The device takes Review 2 from the review rule of every merge (`review_rule.review2_of`, with the model the base names) and calls it `clean` only when `judged` finds the exact head as well.
 2. **Checks that ran and passed.**
    `checks` is `success` only when every check run and status of the head and of GitHub's merge commit concluded `success` and what the trusted lifecycle requires ran on them and passed (`ran_state`).
    Skipped, neutral, cancelled and every other conclusion fail; the one skip the guard documents is the placeholder of a matrix job that never expanded.
    A head on which nothing ran but the verdicts on the pull request (the guard's status, the gate's check run, `agent/migrations`) is `none`, which never passes.
+   The light-check rule of every merge (`checks_rule`, ADR-1153 decision 10) holds the head as well (`light_passes`); it judges the newest run of each light check, while `ran_state` judges every check that ran.
 3. **Every merge writes its row.**
    The hub writes the `pr.auto_merge` row `merged` for the merge of every attempt it ordered for the link, also when its state no longer holds that attempt; a merge of an attempt it never ordered for the link changes nothing, and a repeated report writes no second row.
    The device reports a merge call whose answer was lost or out of form as `merged` once GitHub reports the pull request merged, not as `refused`.

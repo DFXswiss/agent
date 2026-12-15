@@ -43,8 +43,9 @@ is required by name, and a one-review list without the opener."""
 
 
 def review_comment(head: str, defects: Any, *, user: int, created: str = "2026-12-11T11:00:00Z") -> dict[str, Any]:
-    """A review comment as GitHub lists it: its body carries the A38 machine block naming `head` and `defects`."""
-    block = json.dumps({"schema": "a38-review/v2", "head": head, "defects": defects})
+    """A review comment as GitHub lists it: its body carries the A38 machine block naming `head` and `defects`, with the
+    pass lanes of the model the shipped policy names for `develop` (ADR-1153, `review_rule.central_model`)."""
+    block = json.dumps({"schema": "a38-review/v2", "head": head, "defects": defects, "lanes": device.FABLE_LANES})
     body = f"{a38_review.REVIEW_BEGIN}\n```json\n{block}\n```\n{a38_review.REVIEW_END}"
     return {"body": body, "created_at": created, "user": {"id": user}}
 

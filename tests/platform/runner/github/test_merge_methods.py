@@ -19,7 +19,9 @@ import pytest
 from agent_runner.github import merge
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubOptions
 
+from . import light_answers
 from .conftest import REPO
+from .light_answers import base
 from .run10_kit import R10, MockDouble, known_user, run10
 
 HEAD = "a" * 40
@@ -30,7 +32,7 @@ PULL = {
     "draft": False,
     "title": "Fix the referral detail",
     "head": {"sha": HEAD, "ref": "feature"},
-    "base": {"ref": "develop"},
+    "base": base("develop", "main", REPO),
 }
 MERGE = {"repo": REPO, "number": 7, "head_sha": HEAD}
 SQUASH = {**MERGE, "method": "squash"}
@@ -49,7 +51,8 @@ SQUASH_ONLY_SAID = "Repository rule violations found\n\nMerges must be made thro
 
 
 def mock(sent: list[dict[str, Any]], **answers: tuple[int, Any]) -> Callable[[httpx.Request], httpx.Response]:
-    """Answers by path (`merge`, `commits`, `rules`, `pull`, `repo`); every merge call's body lands in `sent`."""
+    """Answers by path (`merge`, `commits`, `rules`, `pull`, `repo`) and the green light check of the head
+    (`light_answers`); every merge call's body lands in `sent`."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -65,7 +68,8 @@ def mock(sent: list[dict[str, Any]], **answers: tuple[int, Any]) -> Callable[[ht
                     sent.append(json.loads(request.content))
                 status, body = answers.get(key, default)
                 return httpx.Response(status, json=body)
-        return httpx.Response(404, json={})
+        light = light_answers.answer(path)
+        return httpx.Response(404, json={}) if light is None else httpx.Response(200, json=light)
 
     return handle
 

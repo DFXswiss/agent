@@ -24,10 +24,10 @@ the condition's reason.
   not name the source) does not pass.
 - `review1`: only `clean` passes - the Review 1 comment the guard counts names exactly this head and reports no defect;
   `defects`, `missing` and a fact the device did not report (None) do not.
-- `review2`: `clean` (a counted second run whose block names exactly this head with the integer defects 0 - a second
-  run of an older head the guard lets cover it is `missing`) and `waived` (no counted second run, and the opener is in
-  `one_review_authors` of the trusted file on the default branch; a file that is missing or does not read never
-  waives) pass; `defects` and `missing` do not (owner decision of 2026-12-15, DFXswiss/app#1983).
+- `review2`: only `clean` passes - a counted second run whose block names exactly this head with the integer defects 0
+  (a second run of an older head the guard lets cover it is `missing`, owner decision of 2026-12-15, DFXswiss/app#1983);
+  `defects`, `missing` and `waived` (the word of an older runner for an opener of `one_review_authors` without a second
+  run) do not - `one_review_authors` waives no Review 2 for a merge (ADR-1153).
 - `checks`: only `success` passes - every check of the head and of GitHub's merge commit ran and concluded `success`
   and every workflow and check the trusted lifecycle requires ran on them and passed; `none` (nothing ran but the
   verdicts on the pull request), skipped, neutral, cancelled, missing or pending checks do not (owner decision of
@@ -208,7 +208,7 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("draft_hold", lambda facts, _conditions, _now: facts.draft_hold != "none"),
     ("guard", lambda facts, _conditions, _now: _guard(facts)),
     ("review1", lambda facts, _conditions, _now: facts.review1 != "clean"),
-    ("review2", lambda facts, _conditions, _now: facts.review2 not in ("clean", "waived")),
+    ("review2", lambda facts, _conditions, _now: facts.review2 != "clean"),
     ("checks", lambda facts, _conditions, _now: facts.checks != "success"),
     ("migrations", lambda facts, _conditions, _now: _migrations(facts)),
     ("not_mergeable", lambda facts, _conditions, _now: facts.mergeable is not True),
