@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.monitoring import capacity
-from agent_hub.monitoring.rollup import NEVER, backfill_coarse, backfill_steps, bucket_start, roll_up
+from agent_hub.monitoring.rollup import NEVER, backfill_coarse, backfill_steps, bucket_start, coarse_start, roll_up
 from agent_hub.workgroups import read as workgroups_read
 from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.monitoring.support import Watch, insert_sample
@@ -656,6 +656,17 @@ def test_the_steps_after_the_rollup_pass_are_read_from_the_raw_samples(watch: Wa
         )
     assert split.steps is not None
     assert split.tail == (start + timedelta(minutes=25), window(watch, "7d").end)
+    # `90d`: the step holding the edge from its whole two-hour buckets, the 5-minute rollups only after them
+    edge = start + timedelta(minutes=25)
+    ninety = window(watch, "90d")
+    whole = ninety.start + timedelta(seconds=(edge - ninety.start).total_seconds() // 21600 * 21600)
+    with watch.hub.pool.connection() as connection:
+        long = capacity.device_plan(ninety, *capacity.progress(connection), capacity.steps_progress(connection))
+    assert long == capacity.Plan(
+        (whole, coarse_start(edge)), ((coarse_start(edge), edge),), None, (ninety.start, whole), (edge, ninety.end)
+    )
+    assert long.coarse is not None
+    assert long.coarse[0] < long.coarse[1]
     assert {name: answer(watch.admin, PATHS[0], watch.mine.id, name) for name in ranges} == raw
 
 

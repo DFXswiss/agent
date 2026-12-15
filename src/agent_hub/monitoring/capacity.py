@@ -40,8 +40,9 @@ for its owner, a work VM for the owner of its session (`agent_hub.monitoring.rol
 whose lifetime meets the window, and a part of the plan that starts more than `SESSION_GRACE` after a session ended is
 not read for it; the work VMs are found by their raw samples that name a session of those
 workgroups and, from the rollups, by the totals folded for such a session (`hub.metric_total`), and then attributed
-by `owners`. `people_of` sums per person. Once the back-fill of `runner_usage_entity` and `runner_usage_2h` reached
-the window (`usage_progress`), `measured` reads the same per person and bucket instead of per session.
+by `owners`. `people_of` sums per person. Once the back-fill of `runner_usage_entity`, `runner_usage_last`,
+`runner_usage_2h` and `runner_usage_day` reached the window (`usage_progress`), `measured` reads the same per person
+and bucket instead of per session.
 """
 
 from __future__ import annotations
@@ -160,7 +161,8 @@ def device_plan(
     the rollup pass reached (`rolled`) as the 5-minute rollups the next pass writes of them (`tail`), before it from
     the device steps where they are complete (`steps_complete`), hold the window's step (every rolled-up range) and
     the whole step is rolled up, and elsewhere from the two-hour rollups where they are complete and the window's steps
-    are whole buckets (`30d`, `90d`), else from the 5-minute rollups."""
+    are whole buckets (`30d`, `90d`) - before the device steps, or, where none are read before them, in the step that
+    holds the edge -, else from the 5-minute rollups."""
     if not window.rollup:
         return Plan(None, (), (window.start, window.end))
     edge = _edge(window, rolled)
@@ -173,7 +175,13 @@ def device_plan(
     if window.step in DEVICE_STEPS and steps_complete is not None and max(window.start, steps_complete) < whole:
         steps = (max(window.start, steps_complete), whole)
         end, rest = steps[0], ((whole, edge),)
-    coarse = _coarse(window.start, end, complete) if window.step % COARSE_SECONDS == 0 else None
+    whole_buckets = window.step % COARSE_SECONDS == 0
+    coarse = _coarse(window.start, end, complete) if whole_buckets else None
+    if coarse is None and steps is not None and whole_buckets:
+        # the step holding the edge (up to 6 hours of `90d`) from its whole two-hour buckets where complete
+        coarse = _coarse(whole, edge, complete)
+        if coarse is not None:
+            return Plan(coarse, _spans((window.start, end), (whole, coarse[0]), (coarse[1], edge)), None, steps, tail)
     if coarse is None:
         return Plan(None, _spans((window.start, end), *rest), None, steps, tail)
     return Plan(coarse, _spans((window.start, coarse[0]), (coarse[1], end), *rest), None, steps, tail)
@@ -485,12 +493,12 @@ def capacity(connection: Connection, org: UUID, user: UUID, window: Window) -> d
         points: list[list[Any]] = [[moment, None] for moment in moments] if lines else []
         counted = device.steps(window)
         # only the steps of its membership the device sent samples in; each step's list keeps the order of the devices
+        # (`found` holds rows only with device lines: without them the database handed over `frees` above)
         for index, values in found.get(device.device_id, {}).items():
             if index in counted:
                 value = device_free(values[0], device.cpus, values[1], values[2])
                 free[index].append(value)
-                if lines:
-                    points[index][1] = _percent(value)
+                points[index][1] = _percent(value)
         name = {} if device.name_hint is None else {"name_hint": device.name_hint}
         shown.append({"device_id": device.device_id, **name, "cpus": device.cpus, "points": points})
     return {
@@ -580,8 +588,8 @@ def _no_jit(connection: Connection) -> None:
 
 
 def usage_progress(connection: Connection) -> datetime | None:
-    """From where `runner_usage_entity` and `runner_usage_2h` are complete (None before their back-fill's first step,
-    the epoch once it is done)."""
+    """From where `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h` and `runner_usage_day` are complete
+    (None before their back-fill's first step, the epoch once it is done)."""
     found = connection.execute("SELECT usage_before FROM hub.metric_rollup_cursor WHERE id = 1").fetchone()
     return None if found is None else cast(datetime | None, found[0])
 
