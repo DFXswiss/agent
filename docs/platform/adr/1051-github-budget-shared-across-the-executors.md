@@ -132,8 +132,9 @@ view, as before this decision.
   `view.BACKGROUND_SHARE` (40 %, 30 % since ADR-798): it only uses what the steps a person waits for leave over.
   Its
   types of work (`quota.BACKGROUND_KINDS`): the branch keeper with the conflict watch and the moved-target check
-  (`keeper`), the outcome reads (`outcomes`), the CI controller's polls (`ci`) and the reads of the repository overview
-  of ADR-1035 (`overview`, `github.overview.KIND`).
+  (`keeper`), the outcome reads (`outcomes`) and the reads of the repository overview of ADR-1035 (`overview`,
+  `github.overview.KIND`); the CI controller's polls (`ci`) were among them until the addendum of 2026-12-15 made them
+  reads of a session of their own.
   The overview's GraphQL queries are reads (`graphql_read`): sent as
   `graphql`'s `POST` they would be in the write lane, never held below a floor, able to use up the write reserve, and
   a refused one would count a write hold and raise `github_person_held` although nobody waits for it.
@@ -156,24 +157,25 @@ a second identity chosen for tasks on purpose (a second App installation), not a
 
 `tests/platform/runner/github/test_adr1051_replay.py` replays the hour: the journal's operations by type, evenly over
 the hour, round robin over three executors and 55 sessions, and the CI controller as the fourth consumer (its polls as
-background work, two status writes per pushed head, its report through the runner of one executor); their requests
+reads of its own session since the addendum of 2026-12-15, before as background work, two status writes per pushed
+head, its report through the runner of one executor); their requests
 through the real `quota.Budget` and the hub's real `view.merge` every ten seconds; GitHub as a counter of `limit` per
 hour, refused at 0.
 Two hours of the same load come first, so the rates and the held operations settle.
 The longest
 wait of an operation a person waits for in the measured hour, per lane (the CI controller's status writes wait exactly
-when the writes do):
+when the writes do; the figures since the addendum of 2026-12-15, those before it in brackets where they differ):
 
 | Requests per operation | Load | Budget | Write | Read | GitHub at 0 |
 |---|---|---:|---:|---:|---|
-| 5.2 (calibrated to the measured total, split estimated) | 1x | 6 750 | 0 s | 2 867 s (615 of 855 reads) | never |
-| 5 / 6 / 7 | 1x | 6 750 | 0 s | 1 998 / 3 600 / 3 600 s | never |
-| 5 / 6 / 7 | 2x | 6 750 | 0 / 1 346 / 2 629 s | 3 600 s | 5: never; 6, 7: yes - the writes alone are 7 636 and 8 827 an hour |
-| 5 / 6 / 7 | 3x | 6 750 | 3 340 / 3 599 / 3 599 s | 3 600 s | yes - the writes alone are 9 667 and more |
+| 5.2 (calibrated to the measured total, split estimated) | 1x | 6 750 | 0 s | 3 600 s (796 of 855 reads; before 2 867 s, 615) | never |
+| 5 / 6 / 7 | 1x | 6 750 | 0 s | 3 074 / 3 600 / 3 600 s (before 1 998 at 5) | never |
+| 5 / 6 / 7 | 2x | 6 750 | 0 / 1 346 / 2 641 s (before 2 629 at 7) | 3 600 s | 5: never; 6, 7: yes - the writes alone are 7 636 and 8 827 an hour |
+| 5 / 6 / 7 | 3x | 6 750 | 3 346 / 3 599 / 3 599 s (before 3 340 at 5) | 3 600 s | yes - the writes alone are 9 667 and more |
 | 2 / 2.5 / 3 (after #1052) | 1x | 6 750 | 0 s | 0 s | never |
-| 2 / 2.5 / 3 | 2x | 6 750 | 0 s | 0 / 2 862 / 3 600 s | never |
+| 2 / 2.5 / 3 | 2x | 6 750 | 0 s | 370 / 3 600 / 3 600 s (before 0 / 2 862 / 3 600) | never |
 | 2 / 2.5 / 3 | 3x | 6 750 | 0 s | 3 600 s | never |
-| 2.1 (#1052's measured cut) | 1x / 2x / 3x | 6 750 | 0 s | 0 / 0 / 3 600 s | never |
+| 2.1 (#1052's measured cut) | 1x / 2x / 3x | 6 750 | 0 s | 0 / 997 / 3 600 s (before 0 / 0 / 3 600) | never |
 | 2.1, the hub out of reach | 1x | 6 750 | 0 s | 0 s | never |
 | 3, a second installation | 2x | 13 500 | 0 s | 0 s | never |
 | 3, Enterprise Cloud | 2x | 15 000 | 0 s | 0 s | never |
@@ -181,9 +183,10 @@ when the writes do):
 
 So: with this decision no write - of an operation or of the CI controller - waits and GitHub never reaches 0 while the
 writes alone fit into the budget, at every cost and load the replay runs; the measured hour's reads need more than
-6 750 and wait until #1052 is in; with it nobody waits at today's load, and at #1052's measured cut not at twice
-today's load either.
-Three times today's load holds reads at every cost, twice it from 2.5 requests per operation: that
+6 750 and wait until #1052 is in; with it nobody waits at today's load.
+At twice today's load the reads now wait at every cost (from 2.0 requests per operation, at #1052's measured cut
+997 s), since the CI controller's polls are among them (addendum of 2026-12-15); before, they waited from 2.5.
+Three times today's load holds reads at every cost: that
 needs a second installation or Enterprise Cloud - no scheduler makes the reads and writes of a busier hour fit into
 6 750.
 
@@ -263,8 +266,9 @@ leaves it out.
 The replay of section 4 (`tests/platform/runner/github/replay.py`) shows the price: at today's load nothing waits, as
 before; at twice today's load the sessions' reads now wait up to about 17 minutes of the hour (before: none, while the
 controller's polls waited the whole hour); at three times, reads wait as before.
-Section 6's "background work", the Summary's line on the controller, the Consequences' "Reads wait only while ..." and
-the share of the background work in Follow-up 3 are amended by this.
+Section 3's list of background work, section 4's replay table and its sentences, section 6's "background work", the
+Summary's line on the controller, the Consequences' "Reads wait only while ..." and the share of the background work
+in Follow-up 3 are amended by this.
 
 ## Rejected alternatives
 
