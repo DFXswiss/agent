@@ -117,8 +117,8 @@ off.
 `login.program` (the owner decision of 2026-12-14): the runner runs the second agent program's subscription login
 `program.login` - it handles the kind and the program's login command resolves exactly as the login starts it: the
 absolute pinned build by default, looked up in the daemon's `PATH` only for a different command named without a path
-(`PROGRAM_LOGIN`). The hub offers the purpose `program_login` only to such a device and stores a `program.login` only for it (`409
-peer_outdated` with that device otherwise), a central executor included.
+(`PROGRAM_LOGIN`). The hub offers the purpose `program_login` only to such a device and stores a `program.login` only
+for it (`409 peer_outdated` with that device otherwise), a central executor included.
 """
 
 from __future__ import annotations
