@@ -238,7 +238,7 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
 - Metric: `agent_runner_device_session_starts` (session starts and resumes `running`, or `waiting` for their turn while a transitional brake holds them - by default none waits; HOT-42, 05-runner.md §6.1) / `agent_runner_device_session_start_wait_seconds_max` (how long the oldest start or resume that still waits has waited, 0 without one)
   - Type: gauge
   - Labels: `state` / –
-- Metric: `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `outcomes`, `overview`, `auto_merge`, `other` -, endpoint - method and path with names, numbers and SHAs replaced - and outcome:
+- Metric: `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `outcomes`, `overview`, `auto_merge`, `auto_merge_attempt` (an auto-merge attempt: its reads under `github.merge`'s lock and the merge call, read lane), `other` -, endpoint - method and path with names, numbers and SHAs replaced - and outcome:
   `counted`, `not_modified` (a `304` GitHub does not count), `cached` (no request), `fresh` (a kept answer within its fresh window, no request), `coalesced` (the answer of the same read on its way, no request), `batched` (a read of the keeper's or the watch's round answered from the round's GraphQL query, endpoint `POST /graphql`, no request; ADR-809);
   HOT-52, ADR-370, ADR-798, ADR-809) / `agent_runner_github_session_requests_total` (counted requests per session; target of ADR-538, rule E-62: counted by the central executor that runs the GitHub operations and the keeper's reads, from step P4)
   - Type: counter

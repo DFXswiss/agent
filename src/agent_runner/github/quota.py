@@ -12,13 +12,13 @@ since ADR-1051, 30 % since ADR-798, 20 % before): background work (the branch ke
 waits for keep the rest.
 
 **Meter** (`Meter`, one per daemon): every request by the type of work that made it (`CALLER`: the operation type,
-`keeper` or `outcomes`, else `other`), its endpoint (`endpoint_of`: the path with names, numbers and SHAs replaced, a
-bounded set) and its outcome - `counted` (GitHub counted it), `not_modified` (a conditional request answered `304`,
-which GitHub does not count), `cached` (an object named by its SHA, answered from `ResponseCache` without a request),
-`fresh` (a fresh answer, below), `coalesced` (the answer of the same read on its way, below) or `batched` (a read of a
-background round answered from the round's GraphQL query, endpoint `POST /graphql`; `pullbatch`, ADR-809 section 3) -
-and the counted requests per session. The
-monitoring textfile shows them (`agent_runner_github_requests_total`, `agent_runner_github_session_requests_total`,
+`keeper`, `outcomes`, `overview`, `auto_merge` or `auto_merge_attempt`, else `other`), its endpoint (`endpoint_of`:
+the path with names, numbers and SHAs replaced, a bounded set) and its outcome - `counted` (GitHub counted it),
+`not_modified` (a conditional request answered `304`, which GitHub does not count), `cached` (an object named by its
+SHA, answered from `ResponseCache` without a request), `fresh` (a fresh answer, below), `coalesced` (the answer of the
+same read on its way, below) or `batched` (a read of a background round answered from the round's GraphQL query,
+endpoint `POST /graphql`; `pullbatch`, ADR-809 section 3) - and the counted requests per session. The monitoring
+textfile shows them (`agent_runner_github_requests_total`, `agent_runner_github_session_requests_total`,
 `agent_runner_github_rate_remaining`, `agent_runner_github_rate_limit`,
 `agent_runner_github_rate_reset_timestamp_seconds`).
 
@@ -66,7 +66,7 @@ pre-check reads it; GitHub changes it with every push to any branch, so in an ac
 matches) is given again without asking for `FRESH_REPO_S`, the check runs and the combined status of a commit named by
 its SHA for `FRESH_CHECKS_S` (sessions waiting for CI ask for them every few seconds, and they change with every job).
 Any write of this daemon to the repository ends that at once (`ResponseCache.written`); the reads of a merge's gates
-always ask (`UNFRESH_KINDS`). The meter counts such an answer as `fresh`.
+(`github.merge`, an auto-merge attempt) always ask (`UNFRESH_KINDS`). The meter counts such an answer as `fresh`.
 
 **One request for the same read** (`Flights`, ADR-798 section 4): while a `GET` is on its way, the same read of the
 same token (another session waiting for the same checks, the keeper and a session reading the same pull request)
@@ -138,8 +138,9 @@ WRITE_KINDS = frozenset(
 """Operation types that write to GitHub (ADR-1051 section 3): every request of theirs is in the write lane from the
 first one, so a comment's guard reads or a push's pre-check reads never hold the write a person waits for."""
 LANES = ("write", "read", "background")
-UNFRESH_KINDS = frozenset({"github.merge"})
-"""Types whose reads always ask GitHub (`fresh_for`): the gates of a merge read the checks as they are now."""
+UNFRESH_KINDS = frozenset({"github.merge", "auto_merge_attempt"})
+"""Types whose reads always ask GitHub (`fresh_for`): the gates of a merge read the checks as they are now - those of
+`github.merge` and those of an auto-merge attempt under `github.merge`'s lock (`github.automerge.ATTEMPT_KIND`)."""
 FRESH_REPO_S = 300.0
 FRESH_CHECKS_S = 60.0
 FRESH_LIVE_S = 600.0
@@ -484,7 +485,8 @@ class Note:
 
 NOTE: ContextVar[Note | None] = ContextVar("github_quota_note", default=None)
 CALLER: ContextVar[tuple[str, str | None]] = ContextVar("github_caller", default=("other", None))
-"""The type of work and the session of the requests that follow (operation type, `keeper`, `outcomes`, `other`)."""
+"""The type of work and the session of the requests that follow (operation type, `keeper`, `outcomes`, `overview`,
+`auto_merge`, `auto_merge_attempt`, `other`)."""
 
 
 def wrote() -> None:

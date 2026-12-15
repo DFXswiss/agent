@@ -342,6 +342,70 @@ def test_an_attempt_under_the_lock_does_not_wait_at_the_background_floor(
     assert automerge.ATTEMPT_KIND not in quota.WRITE_KINDS
 
 
+def test_the_reads_of_an_attempt_always_ask_github() -> None:
+    """An attempt reads the gates of a merge as they are now, like `github.merge` (`quota.UNFRESH_KINDS`): no fresh
+    answer of the repository or of the checks of a commit, also while the owner's webhooks are live; the round's reads
+    keep their fresh windows."""
+    checks = f"/repos/{REPO}/commits/{HEAD}/check-runs"
+    status = f"/repos/{REPO}/commits/{HEAD}/status"
+    assert automerge.ATTEMPT_KIND in quota.UNFRESH_KINDS
+    for path in (f"/repos/{REPO}", checks, status):
+        for live in (False, True):
+            assert quota.fresh_for("GET", path, automerge.ATTEMPT_KIND, live=live) == 0.0
+            assert quota.fresh_for("GET", path, "github.merge", live=live) == 0.0
+            assert quota.fresh_for("GET", path, automerge.KIND, live=live) > 0.0
+
+
+def test_an_attempt_asks_github_for_a_kept_answer_the_round_takes_fresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Through the real client: a kept answer of the checks of the head, fresh for the round's `auto_merge` reads, is
+    asked for again by a read of the attempt (`ATTEMPT_KIND`), as the meter's outcomes show."""
+    import httpx  # noqa: PLC0415 - only this test drives the real client
+
+    from agent_runner.github.client import GitHubClient, RateGate  # noqa: PLC0415
+
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(200, json={"sha": HEAD, "statuses": []}, headers={"ETag": '"a"'})
+
+    clock = Clock()
+    meter = quota.Meter()
+
+    async def body() -> None:
+        async def sleep(seconds: float) -> None:
+            return None
+
+        client = GitHubClient(
+            api_url="https://api.github.test",
+            web_url="https://github.test",
+            token="t",
+            wall=clock,
+            sleep=sleep,
+            gate=RateGate(),
+            transport=httpx.MockTransport(answer),
+            meter=meter,
+            cache=quota.ResponseCache(),
+            fresh=True,
+        )
+        path = f"/repos/{REPO}/commits/{HEAD}/status"
+        try:
+            for kind in (automerge.KIND, automerge.KIND, automerge.ATTEMPT_KIND):
+                caller = quota.CALLER.set((kind, None))
+                try:
+                    await client.request("GET", path)
+                finally:
+                    quota.CALLER.reset(caller)
+        finally:
+            await client.aclose()
+
+    asyncio.run(body())
+    assert len(asked) == 2  # the round's second read was fresh; the attempt asked GitHub
+    outcomes = {(kind, outcome) for (kind, _endpoint, outcome) in meter.calls}
+    assert (automerge.KIND, "fresh") in outcomes
+    assert all(outcome != "fresh" for kind, outcome in outcomes if kind == automerge.ATTEMPT_KIND)
+
+
 def test_kept_facts_are_pruned_to_the_links_of_the_round() -> None:
     context = SimpleNamespace()
     automerge.prune(context, set())  # nothing kept yet: nothing to prune

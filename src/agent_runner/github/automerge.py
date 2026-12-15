@@ -169,7 +169,9 @@ this daemon's writes to the repository, the order and the workgroup's settings. 
 (`agent_runner_github_webhook_total{what="auto_merge_kept"}`); a read time as `head_at` is replaced by the time of the
 round, so a quiet time never passes on kept facts. Without live webhooks the stamp is none and every round reads as
 before. An attempt never merges on kept facts: `carry_out` forgets them first (`forget`), so its read under the lock
-reads the facts in full, not the kept ones. A read that fails reports no facts, as before.
+reads the facts in full, not the kept ones, and as `ATTEMPT_KIND` (one of `quota.UNFRESH_KINDS`) each of its reads asks
+GitHub, never a fresh answer of the response cache, as `github.merge`'s gates do. A read that fails reports no facts,
+as before.
 
 Nothing is logged with a repository, branch or path.
 """
@@ -231,7 +233,8 @@ KIND = "auto_merge"
 """The type of work of the round's facts reads (module docstring, "Consumer"; one of `quota.BACKGROUND_KINDS`)."""
 ATTEMPT_KIND = "auto_merge_attempt"
 """The type of work of an attempt (`carry_out`): its reads under `github.merge`'s lock and the merge call, in the read
-lane (not in `quota.BACKGROUND_KINDS`), so a held read never keeps the base's lock until the reset."""
+lane (not in `quota.BACKGROUND_KINDS`), so a held read never keeps the base's lock until the reset, and one of
+`quota.UNFRESH_KINDS`, so each of its reads asks GitHub like `github.merge`'s gates."""
 KEPT = "github_auto_merge_kept"
 """The daemon's attribute that holds the kept facts by link (`_kept`)."""
 KEPT_WHAT = "auto_merge_kept"
@@ -1661,7 +1664,7 @@ async def _carried(
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
             base_ref = str((await merge._pull(client, target.repo, target.number))["base_ref"])
             async with merge.serialised(env.context.pool, merge.lock_key(target.repo, base_ref), base_ref):
-                forget(env.context, target)  # never merged on kept facts: the read under the lock reads them in full
+                forget(env.context, target)  # never merged on kept facts: under the lock every read asks GitHub
                 found = await reader()
                 if found is None or not same(found, attempt, base_ref):
                     return OUTDATED, None
