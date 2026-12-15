@@ -13,6 +13,10 @@
 //   over every open link (`counts` of the first page, read anew after a link or an unlink on the page), each a link to
 //   the full list with that filter set. The client counts nothing itself: from a hub before `counts` the figures are
 //   '–';
+// - directly below the figures, while the hub sends them (`stale_people`, feature `pulls_stale_by_person`,
+//   PR-STALE-BY-PERSON) and any pull request is older than 24 hours: who is responsible for those, a compact table
+//   "person - number" in the hub's order whose numbers add up to the figure, each person a link to the full list
+//   filtered to their old pull requests (`StalePeople`);
 // - the ten pull requests that need a person first (`byNeed`: a conflict, then past the bound, a stopped auto-merge, a
 //   state not known yet, then the clean ones; the hub's order, newest first, within each), one calm row each
 //   (`PullRow`), then "Show all {n}" to the full list (`PullsAllScreen`) – the rows of the overview are the first rows
@@ -38,6 +42,7 @@ import { Sheet } from '../../responsive/Sheet';
 import { Unlocking } from '../../unlock/Unlocking';
 import { BUTTON } from '../members/ActionDialog';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
+import { StalePeople } from './StalePeople';
 
 const FIGURE_LINK =
   '-my-1 inline-flex min-h-11 min-w-11 items-center underline decoration-gray-400 underline-offset-4 ' +
@@ -144,6 +149,9 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
           limit={OVERVIEW_LIMIT}
           {...(partial ? { remainder: { label: t('pulls.show-all.more'), to: all } } : { allTo: all })}
         >
+          {list.stalePeople !== undefined && list.stalePeople.length > 0 && (
+            <StalePeople org={org} people={list.stalePeople} all={all} />
+          )}
           <LinkState links={links} empty={t('pulls.empty')} />
           {entries.length > 0 && (
             <OverviewList

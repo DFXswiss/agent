@@ -10,6 +10,7 @@ import {
   type PullLink,
   type PullsState,
   type PullStatus,
+  type StalePerson,
   supersede,
 } from '../store/slices/pulls';
 import type { Store } from '../store/store';
@@ -21,7 +22,15 @@ export function lastState(status: PullStatus | null): PullState | null {
   return status.status === 'ready' ? status.state : (status.last ?? null);
 }
 
-export type { LinkList, LinkListStatus, PullCounts, PullLink, PullsState, PullStatus } from '../store/slices/pulls';
+export type {
+  LinkList,
+  LinkListStatus,
+  PullCounts,
+  PullLink,
+  PullsState,
+  PullStatus,
+  StalePerson,
+} from '../store/slices/pulls';
 
 export const linkId = (wg: string, epoch: number, tag: string): string => `${wg} ${epoch} ${tag}`;
 export const listKey = (wg: string, task: string | null): string => `${wg} ${task ?? ''}`;
@@ -51,16 +60,31 @@ export function listFailed(store: Store, key: string, code: string): void {
   }));
 }
 
-/** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts`, absent
- *  from an older hub), a further one appends and keeps them. A link whose kept state changed supersedes the device
- *  answer of its pull request (`supersede`). */
+/** The hub's figures of a workgroup's open list (its first page): `counts` and, while the hub has the feature
+ *  `pulls_stale_by_person` on, `stalePeople` (PR-STALE-BY-PERSON). */
+export interface ListFigures {
+  readonly counts: PullCounts | null;
+  readonly stalePeople: readonly StalePerson[] | null;
+}
+
+const NO_FIGURES: ListFigures = { counts: null, stalePeople: null };
+
+/** The figures of `figures` as the fields of a list: each only when the hub sent it. */
+const figureFields = ({ counts, stalePeople }: ListFigures) => ({
+  ...(counts !== null && { counts }),
+  ...(stalePeople !== null && { stalePeople }),
+});
+
+/** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts` and
+ *  `stalePeople`, each absent from an older hub), a further one appends and keeps them. A link whose kept state changed
+ *  supersedes the device answer of its pull request (`supersede`). */
 export function listPage(
   store: Store,
   key: string,
   items: readonly PullLink[],
   nextCursor: string | null,
   first: boolean,
-  counts: PullCounts | null = null,
+  figures: ListFigures = NO_FIGURES,
 ): void {
   store.update('pulls', (state) => {
     const links = { ...state.links };
@@ -69,40 +93,47 @@ export function listPage(
       status = supersede(status, links[idOf(item)], item);
       links[idOf(item)] = item;
     }
-    const before = first ? [] : linkList(state, key).ids;
+    const known = linkList(state, key);
+    const before = first ? [] : known.ids;
     const ids = [...new Set([...before, ...items.map(idOf)])];
-    const kept = first ? counts : (linkList(state, key).counts ?? null);
+    const kept = first ? figures : { counts: known.counts ?? null, stalePeople: known.stalePeople ?? null };
     return {
       ...state,
       links,
       status,
       lists: {
         ...state.lists,
-        [key]: { ids, nextCursor, status: 'ready', code: null, ...(kept !== null && { counts: kept }) },
+        [key]: { ids, nextCursor, status: 'ready', code: null, ...figureFields(kept) },
       },
     };
   });
 }
 
-/** The responsible person a member set for a link (null: the one of its task again) replaces the one it had; a link no
- *  longer loaded stays out. */
-export function setLinkAssignee(store: Store, link: PullLink, assignee: string | null): void {
+/** The responsible person a member set for a link (null: the one of its task again) replaces the one it had, with the
+ *  hub's responsible person of the link now (`person`, PR-STALE-BY-PERSON; null from a hub without it, which drops the
+ *  one the row had); a link no longer loaded stays out. */
+export function setLinkAssignee(store: Store, link: PullLink, assignee: string | null, person: string | null): void {
   const id = idOf(link);
   store.update('pulls', (state) => {
     const known = state.links[id];
     if (known === undefined) return state;
-    const { assigneeId: _old, ...rest } = known;
-    const changed: PullLink = assignee === null ? rest : { ...rest, assigneeId: assignee };
+    const { assigneeId: _old, personId: _person, ...rest } = known;
+    const changed: PullLink = {
+      ...rest,
+      ...(assignee !== null && { assigneeId: assignee }),
+      ...(person !== null && { personId: person }),
+    };
     return { ...state, links: { ...state.links, [id]: changed } };
   });
 }
 
 /** The hub's figures of a loaded list read anew (`core/pulls/links.ts` `refreshCounts`); a list not loaded stays out. */
-export function setListCounts(store: Store, key: string, counts: PullCounts): void {
+export function setListCounts(store: Store, key: string, figures: ListFigures): void {
   store.update('pulls', (state) => {
     const list = state.lists[key];
     if (list === undefined) return state;
-    return { ...state, lists: { ...state.lists, [key]: { ...list, counts } } };
+    const { counts: _counts, stalePeople: _people, ...rest } = list;
+    return { ...state, lists: { ...state.lists, [key]: { ...rest, ...figureFields(figures) } } };
   });
 }
 

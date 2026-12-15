@@ -104,7 +104,7 @@ export function PersonChange({ org, link }: { readonly org: string; readonly lin
   const change = async (next: string) => {
     setSaving({ kind: 'busy' });
     try {
-      await setAssignee(app.tasks, link, next === '' ? null : next);
+      await setAssignee(app.tasks, org, link, next === '' ? null : next);
       setSaving({ kind: 'saved' });
     } catch (failure) {
       setSaving({ kind: 'error', code: sendErrorCode(failure) });
