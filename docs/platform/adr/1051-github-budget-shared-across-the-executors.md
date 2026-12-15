@@ -135,6 +135,8 @@ view, as before this decision.
   (`keeper`), the outcome reads (`outcomes`) and the reads of the repository overview of ADR-1035 (`overview`,
   `github.overview.KIND`); the CI controller's polls (`ci`) were among them until the addendum of 2026-12-15 made them
   reads of a session of their own.
+  Since 2026-12-15 the auto-merge facts of the conflict watch's rounds are among them too (`auto_merge`, `github.automerge.KIND`; before, they ran as `other` in the read lane).
+  An auto-merge attempt is not (`auto_merge_attempt`, `github.automerge.ATTEMPT_KIND`): it reads under `github.merge`'s lock in the read lane.
   The overview's GraphQL queries are reads (`graphql_read`): sent as
   `graphql`'s `POST` they would be in the write lane, never held below a floor, able to use up the write reserve, and
   a refused one would count a write hold and raise `github_person_held` although nobody waits for it.

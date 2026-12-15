@@ -161,7 +161,7 @@ Its lane comes from the method and the type of work
   - What: the reads of operations and of everything a person waits for
   - Goes while the budget's share left is: at least 5 % (`FLOOR_READ`)
 - Lane: `background`
-  - What: the branch keeper with the conflict watch and the moved-target check (`keeper`), the outcome reads (`outcomes`)
+  - What: the branch keeper with the conflict watch and the moved-target check (`keeper`), the outcome reads (`outcomes`), since ADR-1035 the overview reads (`overview`), since 2026-12-15 the auto-merge facts of the watch's rounds (`auto_merge`)
   - Goes while the budget's share left is: at least 30 % (`RESERVE_SHARE`, ADR-370's 20 % raised)
 
 Below 50 % (`FAIR_FROM`), and only while the budget is used faster than its window passes - less of it left than of
@@ -184,7 +184,7 @@ scheduler per quota owner of the platform; a device of an organization keeps its
   A write of
   the platform to the repository ends this at once (`ResponseCache.written`, a write generation per repository; an
   answer that was on its way during the write is stale).
-  The gates of `github.merge` always ask (`UNFRESH_KINDS`).
+  The gates of `github.merge` and of an auto-merge attempt (`auto_merge_attempt`) always ask (`UNFRESH_KINDS`).
   A
   session waiting for CI sees a check at most a minute late; the brief `github.get_pull_request` reads the checks the
   same way.
@@ -447,7 +447,7 @@ window: its `mergeable_state` changes with every check or status of its head, an
 request from a fork do not name it.
 Without live webhooks (an owner without a hook, or the feed silent for three
 minutes) the windows of section 4 apply unchanged.
-The gates of `github.merge` always ask, as before.
+The gates of `github.merge` and of an auto-merge attempt (`auto_merge_attempt`) always ask, as before.
 
 The branch keeper's reads use the same cache, and a `push` or `pull_request` event starts its next round early (at
 least 15 s after the last one), so a moved base is merged sooner.

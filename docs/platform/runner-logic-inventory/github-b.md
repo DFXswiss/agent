@@ -417,7 +417,7 @@
 - where: `src/agent_runner/github/quota.py` `fresh_for`, `keeps`, `ResponseCache.fresh`, `ResponseCache.written` (178-199, 404-417)
 - names: `agent_runner.github.quota:fresh_for`, `agent_runner.github.quota:keeps`, `agent_runner.github.quota:ResponseCache.fresh`, `agent_runner.github.quota:ResponseCache.written`, `agent_runner.github.quota:FRESH_REPO_S`, `agent_runner.github.quota:FRESH_CHECKS_S`, `agent_runner.github.quota:UNFRESH_KINDS`
 - kind: threshold, local-state, measure-decide
-- decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates always ask.
+- decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates (`github.merge`, an auto-merge attempt) always ask.
 - inputs: the daemon's cache and write generations, the device's clock.
 - hub knows today: nothing.
 - two devices differ: a write from another device does not end the freshness here: a pre-check sees the repository and a session sees checks up to 300 s / 60 s old.

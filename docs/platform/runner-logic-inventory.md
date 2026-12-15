@@ -2062,7 +2062,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, local-state, measure-decide
   - Where: `src/agent_runner/github/quota.py` `fresh_for`, `keeps`, `ResponseCache.fresh`, `ResponseCache.written` (178-199, 404-417)
-  - Decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates always ask.
+  - Decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates (`github.merge`, an auto-merge attempt) always ask.
   - Package: WP-30
 - ID: GB-30
   - Risk: medium
