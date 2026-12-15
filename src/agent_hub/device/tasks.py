@@ -202,7 +202,7 @@ def get_task(connection: Connection, view: DeviceView, task: UUID) -> dict[str, 
             "id": str(found[0]),
             "type": found[1],
             "state": found[2],
-            "error_code": compat.device_code(found[3], knows=knows),
+            "error_code": compat.device_code(found[3], knows=knows, op_type=found[1]),
             "result_event_id": _json(found[4]),
         }
         for found in connection.execute(

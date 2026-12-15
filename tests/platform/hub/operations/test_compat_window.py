@@ -154,13 +154,29 @@ def test_a_registration_without_an_outdated_field_is_refused_runner_outdated(
 
 
 def test_the_device_reads_the_code_in_the_form_it_knows() -> None:
-    merge = RegistrationRequest.model_construct(type="github.merge", merge_release=None)
-    assert compat.device_code(compat.CODE, knows=True, request=merge) == "runner_outdated"
-    assert compat.device_code(compat.CODE, knows=False, request=merge) == "rights_denied"
-    assert compat.device_code(compat.CODE, knows=False) == "params_invalid" == compat.FALLBACK
-    assert compat.device_code("label_forbidden", knows=False) == "label_forbidden"
-    assert compat.device_code(None, knows=False) is None
+    assert compat.device_code(compat.CODE, knows=True, op_type="github.merge") == "runner_outdated"
+    assert compat.device_code(compat.CODE, knows=False, op_type="github.merge") == "rights_denied"
+    assert compat.device_code(compat.CODE, knows=False, op_type="github.comment") == "params_invalid"
+    assert compat.device_code(compat.CODE, knows=False, op_type=None) == "params_invalid" == compat.FALLBACK
+    assert compat.device_code("label_forbidden", knows=False, op_type="github.merge") == "label_forbidden"
+    assert compat.device_code(None, knows=False, op_type=None) is None
     assert compat.FALLBACK in failures.OPERATION_ERROR_CODES  # every runner knows it
+
+
+def test_the_fallback_follows_the_operation_type() -> None:
+    """`fallback_for`: the `fallback` of the `OUTDATED` field the type needs, else `FALLBACK`; the runner maps a guest
+    without RUNNER-OUTDATED the same way (`guest_features.OUTDATED_FALLBACKS`)."""
+    expected = {
+        op_type: fact.fallback
+        for fact in compat.FACTS.values()
+        if fact.when_missing == compat.OUTDATED
+        for op_type in fact.types
+    }
+    assert {op_type: compat.fallback_for(op_type) for op_type in expected} == expected
+    assert compat.fallback_for("github.merge") == "rights_denied"
+    assert compat.fallback_for("task.set_title") == compat.FALLBACK
+    assert {t: f for t, f in expected.items() if f != compat.FALLBACK} == guest_features.OUTDATED_FALLBACKS
+    assert guest_features.OUTDATED_CODES == {compat.CODE: compat.FALLBACK}
 
 
 def test_the_refusal_names_the_missing_field_of_its_type_only_to_a_device_that_knows_the_code() -> None:

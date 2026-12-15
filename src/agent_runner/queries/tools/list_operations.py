@@ -106,6 +106,7 @@ async def list_operations(call: QueryCall) -> QueryOutcome:
                         reviews=reviews,
                         releases=releases,
                         outdated=outdated,
+                        op_type=op_type,
                     )
                     if code in ERROR_CODES
                     else None

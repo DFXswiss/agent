@@ -153,7 +153,8 @@ def test_a_runner_that_knows_the_code_reads_runner_outdated_and_the_missing_fiel
 def test_the_refusal_without_facts_is_a_code_a_runner_without_adr_983_knows() -> None:
     assert labels.OUTDATED_CODE != labels.CODE
     assert labels.OUTDATED_CODE == compat.CODE
-    assert compat.device_code(labels.OUTDATED_CODE, knows=False) in RUNNER_CODES_BEFORE_983
+    for op_type in LABEL_TYPES:
+        assert compat.device_code(labels.OUTDATED_CODE, knows=False, op_type=op_type) in RUNNER_CODES_BEFORE_983
     assert labels.CODE not in RUNNER_CODES_BEFORE_983
     assert LABEL_CODES[labels.CODE] == compat.FALLBACK  # what a guest without ADR-983 gets as well
     assert labels.refusal("github.update_pull_request", None) == "runner_outdated"

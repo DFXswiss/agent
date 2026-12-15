@@ -32,11 +32,14 @@ field it also fails when the hub accepts that registration from a device that an
 The device's form of a code (`device_code`): `CODE` is new to the runners of the releases before it. A runner from
 before 2026-12-14 refuses an answer with a code it does not know and registers again until the operation expires
 (`hub_unreachable`), a newer one ends it as `upstream_error`; neither names the reason. So the hub answers `CODE` only
-to a device that announced `KNOWS_CODE`, and to every other one the `fallback` of the missing field: the code that
-device read for the same refusal before `CODE` existed (`FALLBACK`, `params_invalid`, whose sentence names the missing
-facts, `agent_runner.operations.failures.hub_reason`; `rights_denied` for `merge_release`). The hub's own record
-(operation row, transition, audit, the browsers' frames) names `CODE`. Every list of operations a device reads
-(`agent_hub.device.tasks.get_task`, `agent_hub.analysis.reads.operations`) names `FALLBACK` for it.
+to a device that announced `KNOWS_CODE`, and to every other one the code that device read for the same refusal before
+`CODE` existed, by the operation's type (`fallback_for`: the `fallback` of the `OUTDATED` field the type needs -
+`rights_denied` for `github.merge`, `merge_release` - else `FALLBACK`, `params_invalid`, whose sentence names the
+missing facts, `agent_runner.operations.failures.hub_reason`). The hub's own record (operation row, transition,
+audit, the browsers' frames) names `CODE`. The registration answer and every list of operations a device reads
+(`agent_hub.device.tasks.get_task`, `agent_hub.analysis.reads.operations`) use the same `fallback_for`; a guest
+without the change RUNNER-OUTDATED gets the same mapping by type from its runner
+(`agent_runner.subagents.guest_features.OUTDATED_FALLBACKS`, a test compares them).
 """
 
 from __future__ import annotations
@@ -119,13 +122,19 @@ def missing(request: object) -> str | None:
     return None
 
 
-def device_code(code: str | None, *, knows: bool, request: object = None) -> str | None:
-    """`code` in the form the device reads (module docstring): `CODE` becomes the `fallback` of the field `request`
-    misses (`FALLBACK` without a request, in a list) for a device that does not know it; every other value as it is."""
-    if code != CODE or knows:
-        return code
-    needs = None if request is None else missing(request)
-    return FALLBACK if needs is None else FACTS[needs].fallback
+def fallback_for(op_type: str | None) -> str:
+    """The code a device that does not know `CODE` reads for a refusal of an operation of `op_type`: the `fallback` of
+    the `OUTDATED` field whose `types` contain it, else `FALLBACK` (module docstring)."""
+    for fact in FACTS.values():
+        if fact.when_missing == OUTDATED and op_type in fact.types:
+            return fact.fallback
+    return FALLBACK
+
+
+def device_code(code: str | None, *, knows: bool, op_type: str | None) -> str | None:
+    """`code` in the form the device reads (module docstring): `CODE` becomes `fallback_for(op_type)` for a device that
+    does not know it; every other value as it is."""
+    return fallback_for(op_type) if code == CODE and not knows else code
 
 
 def refusal_field(code: str | None, request: object, *, knows: bool) -> dict[str, Any]:

@@ -144,6 +144,37 @@ def test_the_counts_merge_runner_outdated_into_params_invalid_for_a_device_that_
     assert reads.ok("operations", group_by="type") == {"groups": expected, "truncated": False}
 
 
+def _merge_scene(reads: Reads) -> dict[str, str]:
+    """A `github.merge` refused `runner_outdated` (no `merge_release`) and one refused `rights_denied`."""
+    task = reads.task(reads.ago(hours=4))
+    session = reads.session(task, reads.ago(hours=4))
+    merge = "github.merge"
+    found: dict[str, str] = {}
+    for name, code, hours in (("outdated", "runner_outdated", 2), ("denied", "rights_denied", 1)):
+        found[name] = reads.operation(session, reads.ago(hours=hours), op_type=merge, state="rejected", error=code)
+    return found
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_merge_refused_runner_outdated_reads_rights_denied_for_an_older_device(reads: Reads, known: bool) -> None:
+    """A device that does not know `runner_outdated` reads, for a `github.merge` without `merge_release`, the code the
+    hub answered it before (`compat.fallback_for`): `rights_denied`, in the list and merged in the counts."""
+    ids = _merge_scene(reads)
+    _knows(reads, known)
+    codes = {row["operation_id"]: row["error_code"] for row in reads.ok("operations")["operations"]}
+    assert codes == {ids["outdated"]: "runner_outdated" if known else "rights_denied", ids["denied"]: "rights_denied"}
+    merge = "github.merge"
+    expected = (
+        [
+            {"type": merge, "state": "rejected", "error_code": "rights_denied", "count": 1},
+            {"type": merge, "state": "rejected", "error_code": "runner_outdated", "count": 1},
+        ]
+        if known
+        else [{"type": merge, "state": "rejected", "error_code": "rights_denied", "count": 2}]
+    )
+    assert reads.ok("operations", group_by="type") == {"groups": expected, "truncated": False}
+
+
 def test_the_merged_groups_keep_the_order_of_the_statement() -> None:
     """Count descending, then the values ascending with null last, as `_groups` orders them."""
     groups = [

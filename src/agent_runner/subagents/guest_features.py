@@ -42,8 +42,9 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
 - A guest without `RELEASES` knows no operation error code `merge_release_base` (`github.merge` of a release):
   `without_release_codes(answer)` and `code_for` name it `rights_denied` with the same message (`RELEASE_CODES`).
 - A guest without `OUTDATED` (`RUNNER-OUTDATED`) knows no operation error code `runner_outdated` (the hub refused a
-  registration of a runner older than its release): `without_outdated_codes(answer)` and `code_for` name it
-  `params_invalid` with the same message, which names the reason (`OUTDATED_CODES`).
+  registration of a runner older than its release): `without_outdated_codes(answer, op_type)` and `code_for` name it
+  `params_invalid`, for a `github.merge` `rights_denied` (the code by the operation's type, `OUTDATED_FALLBACKS`), with
+  the same message, which names the reason (`OUTDATED_CODES`).
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
@@ -164,22 +165,33 @@ def without_verification(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, Any]) -> dict[str, Any]:
-    """An operation answer in the form the guest of `vm_id` accepts (`older_answer` before `FORKS`,
+async def answer_for(
+    db_or_conn: Any, vm_id: str | None, answer: Mapping[str, Any], op_type: str | None = None
+) -> dict[str, Any]:
+    """An operation answer of an operation of `op_type` in the form the guest of `vm_id` accepts (`older_answer` before
+    `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
     `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
     without `REVIEWS`, `without_release_codes` without `RELEASES`, `without_outdated_codes` without `OUTDATED`,
-    `without_app_logins` before `APP_LOGINS`, `task_scope` before `MAC_BOOKING`)."""
+    `without_app_logins` before `APP_LOGINS`, `task_scope` before `MAC_BOOKING`; `without_outdated_codes` names
+    `runner_outdated` by `op_type`)."""
     out = dict(answer)
-    for feature, older in _older_forms():
+    for feature, older in _older_forms(op_type):
         if not await current_guest(db_or_conn, vm_id, feature):
             out = older(out)
     return out
 
 
-def _older_forms() -> tuple[tuple[Feature, Callable[[Mapping[str, Any]], dict[str, Any]]], ...]:
-    """Each gate of `answer_for` with the older form of an answer a guest without it gets, in the order they apply."""
+def _older_forms(
+    op_type: str | None = None,
+) -> tuple[tuple[Feature, Callable[[Mapping[str, Any]], dict[str, Any]]], ...]:
+    """Each gate of `answer_for` with the older form of an answer of an operation of `op_type` a guest without it
+    gets, in the order they apply."""
+
+    def without_outdated(answer: Mapping[str, Any]) -> dict[str, Any]:
+        return without_outdated_codes(answer, op_type)
+
     return (
         (FORKS, older_answer),
         (MOVES, without_move_codes),
@@ -187,7 +199,7 @@ def _older_forms() -> tuple[tuple[Feature, Callable[[Mapping[str, Any]], dict[st
         (LABELS, without_label_codes),
         (REVIEWS, without_review_codes),
         (RELEASES, without_release_codes),
-        (OUTDATED, without_outdated_codes),
+        (OUTDATED, without_outdated),
         (RESOURCES, without_resources),
         (RELEASE_IN_USE, without_in_use),
         (WAITING, without_waiting),
@@ -281,10 +293,11 @@ def code_for(
     reviews: bool = True,
     releases: bool = True,
     outdated: bool = True,
+    op_type: str | None = None,
 ) -> Any:
-    """An operation error code in the form a guest accepts: `older_code` before `FORKS`, `move_code` without
-    `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS`, `review_code` without `REVIEWS`,
-    `release_code` without `RELEASES`, `outdated_code` without `OUTDATED` (`list_operations`,
+    """An operation error code of an operation of `op_type` in the form a guest accepts: `older_code` before `FORKS`,
+    `move_code` without `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS`, `review_code` without
+    `REVIEWS`, `release_code` without `RELEASES`, `outdated_code` without `OUTDATED` (`list_operations`,
     `list_workgroup_operations`)."""
     found = code if forks else older_code(code)
     found = found if moves else move_code(found)
@@ -292,7 +305,7 @@ def code_for(
     found = found if labels else label_code(found)
     found = found if reviews else review_code(found)
     found = found if releases else release_code(found)
-    return found if outdated else outdated_code(found)
+    return found if outdated else outdated_code(found, op_type)
 
 
 RELEASES = Change("MERGE-RELEASE-BASE")
@@ -365,21 +378,28 @@ OUTDATED = Change("RUNNER-OUTDATED")
 """The guest change that knows the operation error code `runner_outdated` (the hub refused a registration because the
 runner of the device is older than the hub's release and lacks what the hub needs to judge it)."""
 OUTDATED_CODES = {"runner_outdated": "params_invalid"}
-"""The operation error code of `RUNNER-OUTDATED` -> the code a guest without `OUTDATED` knows (the message stays)."""
+"""The operation error code of `RUNNER-OUTDATED` -> the code a guest without `OUTDATED` knows (the message stays),
+unless the operation's type names another one (`OUTDATED_FALLBACKS`)."""
+OUTDATED_FALLBACKS = {"github.merge": "rights_denied"}
+"""The operation types whose refusal `runner_outdated` a guest without `OUTDATED` reads as another code than
+`params_invalid`: the code the hub answered for the same refusal before (`agent_hub.compat.fallback_for`, a test
+compares them; `github.merge` without `merge_release`)."""
 
 
-def outdated_code(code: Any) -> Any:
-    """The code a guest without `OUTDATED` knows; any other value as it is."""
-    return OUTDATED_CODES.get(code, code) if isinstance(code, str) else code
+def outdated_code(code: Any, op_type: str | None = None) -> Any:
+    """The code a guest without `OUTDATED` knows for an operation of `op_type`; any other value as it is."""
+    if not isinstance(code, str) or code not in OUTDATED_CODES:
+        return code
+    return OUTDATED_FALLBACKS.get(op_type, OUTDATED_CODES[code]) if isinstance(op_type, str) else OUTDATED_CODES[code]
 
 
-def without_outdated_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
-    """An operation answer in the form a guest without `OUTDATED` accepts: `runner_outdated` named `params_invalid`,
-    with its message, which names the reason."""
+def without_outdated_codes(answer: Mapping[str, Any], op_type: str | None = None) -> dict[str, Any]:
+    """An operation answer of an operation of `op_type` in the form a guest without `OUTDATED` accepts:
+    `runner_outdated` named `outdated_code(code, op_type)`, with its message, which names the reason."""
     out = dict(answer)
     error = out.get("error")
     if isinstance(error, dict):
-        out["error"] = {**error, "code": outdated_code(error.get("code"))}
+        out["error"] = {**error, "code": outdated_code(error.get("code"), op_type)}
     return out
 
 

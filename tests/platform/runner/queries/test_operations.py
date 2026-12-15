@@ -301,6 +301,45 @@ def test_a_guest_without_runner_outdated_reads_it_as_params_invalid(rig: Rig) ->
     run(rig, body)
 
 
+def test_a_guest_without_runner_outdated_reads_a_merge_refusal_as_rights_denied(rig: Rig) -> None:
+    """A `github.merge` the hub refused `runner_outdated` (no `merge_release`): a guest without RUNNER-OUTDATED reads
+    `rights_denied`, the code of the same refusal before (`guest_features.OUTDATED_FALLBACKS`), in `get_operation` and
+    `list_operations`; a guest with the change the code itself."""
+
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        op_id = await _received(k, sid, "github.merge", error_code="runner_outdated")
+        error = {"code": "runner_outdated", "message": "The hub refused this github.merge."}
+        async with k.env.pool.connection() as conn:
+            answer = {"operation_id": op_id, "status": "rejected", "error": error}
+            await op_records.update(conn, op_id, answer=answer)
+        others = ["ADR-631", "HOST-BRIDGE", "ADR-983", "ADR-1145", "MERGE-RELEASE-BASE"]
+        found: list[object] = []
+        for changes in (others, [*others, "RUNNER-OUTDATED"]):
+            async with k.env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.golden SET guest_version = '0.70.0', guest_changes = %s", (changes,))
+            found.append((await k.ok(sid, "get_operation", {"operation_id": op_id}))["error"])
+            found.append((await k.ok(sid, "list_operations"))["operations"][0]["error_code"])
+        older = {**error, "code": "rights_denied"}
+        assert found == [older, "rights_denied", error, "runner_outdated"]
+
+    run(rig, body)
+
+
+def test_the_older_forms_of_runner_outdated_follow_the_operation_type() -> None:
+    refused = {"operation_id": "x", "status": "rejected", "error": {"code": "runner_outdated", "message": "m"}}
+    merge = guest_features.without_outdated_codes(refused, "github.merge")
+    assert merge["error"] == {"code": "rights_denied", "message": "m"}
+    comment = guest_features.without_outdated_codes(refused, "github.comment")
+    assert comment["error"] == {"code": "params_invalid", "message": "m"}
+    assert guest_features.without_outdated_codes(refused)["error"]["code"] == "params_invalid"
+    assert guest_features.outdated_code("timeout", "github.merge") == "timeout"
+    assert [
+        guest_features.code_for("runner_outdated", forks=True, moves=True, outdated=False, op_type=op_type)
+        for op_type in ("github.merge", "github.update_issue", None)
+    ] == ["rights_denied", "params_invalid", "params_invalid"]
+
+
 def test_an_answer_names_runner_outdated_only_to_a_guest_with_the_change(monkeypatch: pytest.MonkeyPatch) -> None:
     """`answer_for` maps `runner_outdated` exactly when the guest lacks `OUTDATED`, whatever its other gates."""
     refused = {"operation_id": "x", "status": "rejected", "error": {"code": "runner_outdated", "message": "m"}}
@@ -316,6 +355,8 @@ def test_an_answer_names_runner_outdated_only_to_a_guest_with_the_change(monkeyp
     monkeypatch.setattr(guest_features, "current_guest", guest(False))
     older = asyncio.run(guest_features.answer_for(None, "vm", refused))
     assert older == {**refused, "error": {"code": "params_invalid", "message": "m"}}
+    merge = asyncio.run(guest_features.answer_for(None, "vm", refused, "github.merge"))
+    assert merge == {**refused, "error": {"code": "rights_denied", "message": "m"}}
     assert guest_features.without_outdated_codes({"status": "pending"}) == {"status": "pending"}
     assert guest_features.outdated_code(None) is None
 

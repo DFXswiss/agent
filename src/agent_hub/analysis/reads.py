@@ -311,7 +311,7 @@ def operations(
             "session_id": str(item[2]),
             "type": item[3],
             "state": item[4],
-            "error_code": compat.device_code(item[5], knows=knows),
+            "error_code": compat.device_code(item[5], knows=knows, op_type=item[3]),
             "created_at": format_time(item[6]),
             "finished_at": None if item[7] is None else format_time(item[7]),
         }
@@ -328,7 +328,8 @@ def device_groups(groups: list[dict[str, Any]], *, knows: bool) -> list[dict[str
     values) holds again."""
     merged: dict[tuple[Any, Any, Any], int] = {}
     for group in groups:
-        key = (group["type"], group["state"], compat.device_code(group["error_code"], knows=knows))
+        code = compat.device_code(group["error_code"], knows=knows, op_type=group["type"])
+        key = (group["type"], group["state"], code)
         merged[key] = merged.get(key, 0) + int(group["count"])
     # as the statement orders them: count descending, then the values ascending with null last
     ordered = sorted(merged.items(), key=lambda item: (-item[1], *((v is None, str(v)) for v in item[0])))

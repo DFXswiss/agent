@@ -56,6 +56,7 @@ async def list_workgroup_operations(call: QueryCall) -> QueryOutcome:
                 reviews=reviews,
                 releases=releases,
                 outdated=outdated,
+                op_type=row.get("type"),
             )
         count = len(rows)
         return common.ok(result, count, target_kind="workgroup", target_id=wg_id, read_wg_id=wg_id)

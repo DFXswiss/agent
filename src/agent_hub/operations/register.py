@@ -368,7 +368,8 @@ def _answer(
     read for the refusal of `request` before)."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
-        body["error_code"] = compat.device_code(error_code, knows=knows_outdated, request=request)
+        op_type = None if request is None else request.type
+        body["error_code"] = compat.device_code(error_code, knows=knows_outdated, op_type=op_type)
     elif state == "duplicate":
         original = cast(
             tuple[str, UUID | None],

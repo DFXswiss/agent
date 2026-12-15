@@ -1445,7 +1445,7 @@ class Pipeline:
             self.line(f"answer_undeliverable operation_id={op.id} vm_id={op.vm_id} reason={gone}")
         sent = op.answer
         if not delivered:  # a guest before HOT-33 or ADR-390 gets the form it knows (`guest_features`)
-            sent = await guest_features.answer_for(self.env.db, op.vm_id, sent)
+            sent = await guest_features.answer_for(self.env.db, op.vm_id, sent, op.type)
         for attempt in range(0 if delivered else ANSWER_ATTEMPTS):
             assert row is not None
             try:
