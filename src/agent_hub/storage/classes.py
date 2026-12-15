@@ -462,11 +462,14 @@ BUCKET = f"to_timestamp(floor(extract(epoch FROM t.ts) / {BUCKET_SECONDS}) * {BU
 
 _SAME_BUCKET = f"r.entity_kind = t.entity_kind AND r.entity_id = t.entity_id AND r.ts = {BUCKET}"
 _BUILT_BEFORE = f"r.received_through <= t.removed_at - make_interval(secs => {LATE_COMMIT_SECONDS})"
-"""The rollup `r` took in nothing received after the sample `t` was pruned, less the late-commit bound: a rollup built
-after the prune took in a sample committed after it, received after `t.removed_at - LATE_COMMIT_SECONDS` (the pass
-assumes every transaction started before that bound has committed), and its `received_through` is at least the earlier
-of that receipt and its pass's start minus `LATE_COMMIT_SECONDS`, both later than the bound. A rollup a pass committed
-before the pruning pass's transaction began ends at that pass's start minus `LATE_COMMIT_SECONDS` at the latest, below
+"""The rollup `r` ends at or below the sample `t`'s `removed_at` less the late-commit bound. A rollup a later pass
+writes is built from the samples live then and never took `t` in; its `received_through` is the earlier of that pass's
+start minus `LATE_COMMIT_SECONDS`, later than the bound, and the newest `received_at` of the counted samples it took in.
+That receipt is later than the bound when a counted sample (`rollup.ran`) received since the pass's cursor made the
+pass build the rollup; `touched` in `ROLLUP` is not filtered by `ran`, so a late sample of a stopped work VM can make a
+pass build a rollup of a bucket without one from older counted samples still live in it, whose receipt may lie below
+the bound, and this condition does not exclude such a rollup. A rollup a pass committed before the pruning pass's
+transaction began ends at that pass's start minus `LATE_COMMIT_SECONDS` at the latest, below
 the bound; one the pruning pass writes itself (or a pass that committed while the pruning pass waited for the cursor's
 lock) may end above it, but the trigger judged the sample against that rollup at its delete and copied it only when the
 rollup did not take it in."""
@@ -481,7 +484,7 @@ _PRUNED_WITH = (
 )
 """Whether the rollup that was live when the archived sample `t` was pruned took it in: the first rollup of its bucket
 removed at or after the sample (NULL when none is archived yet); False for a rollup without `received_through` and for
-one built after the prune (`_BUILT_BEFORE`: then no rollup of the bucket was live at the prune)."""
+one that ends above the bound of `_BUILT_BEFORE`."""
 
 
 def folded(rollups: tuple[str, ...]) -> str:
@@ -491,7 +494,8 @@ def folded(rollups: tuple[str, ...]) -> str:
     archive of rollups in `rollups`) and, when none is archived, the live one (`_LIVE_TOOK_IN`).
     A bucket can have a second rollup over its life (the pass prunes rollups after 90 days, and builds a rollup for a
     later sample of a bucket that had none or whose rollup was pruned, whose `ts` the device chooses); such a rollup was
-    built after `t` was pruned and fails the upper bound, so it never makes `t` taken in.
+    built after `t` was pruned and fails the upper bound whenever a counted sample received after the prune made the
+    pass build it (`_BUILT_BEFORE`).
     The trigger of migration `20261214164822_narrow_archives` judges the same sample at its delete against the rollup
     live then. A rollup without `received_through` (written before that column) counts as not known: its samples are
     not taken here, `unrolled_expired` takes them."""
