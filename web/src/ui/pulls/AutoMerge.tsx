@@ -3,11 +3,12 @@
 //
 // - the line "Auto-merge: <state> – <reason>" exactly as the hub decided it (`autoMerge` of the link: the state, or
 //   the setting while there is none, and the reason of the closed list in the user's language; the refused attempts
-//   of the head). It is shown once the link is set (`on`/`off`), in effect or has a state; a link that only follows a
-//   task without auto-merge shows nothing. The browser computes no state (KONZEPT E-58).
+//   of the head). It is shown once the link is set (`on`/`off`), in effect or has a state; a link with the default
+//   setting (`inherit`) that the hub has not in effect and gives no state shows nothing. The browser computes no state
+//   (KONZEPT E-58).
 // - for a person with write access to the workgroup, "Auto-merge settings" (closed until asked for, ADR-796 C6): on,
-//   off or as the task, the optional extra conditions (GitHub approvals, named checks, a quiet time after the last
-//   push; decision D1) and the sentence that the platform never merges into staging or main nor a protected path.
+//   off or by default (the hub merges it once finished), the optional extra conditions (GitHub approvals, named
+//   checks, a quiet time after the last push; decision D1) and the sentence that the platform never merges into staging or main nor a protected path.
 //   Saving sends `PUT .../auto-merge` (`core/pulls/autoMerge.ts`) and shows the hub's answer.
 import { useId, useState } from 'react';
 import {

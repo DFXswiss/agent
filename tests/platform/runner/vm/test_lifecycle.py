@@ -617,7 +617,7 @@ def test_a_restart_on_a_device_of_a_class_that_is_not_sold_books_no_disk(harness
 def test_a_work_vm_sees_the_growth_a_restart_holds(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #1306: while a stopped workgroup VM restarts, its row stays `stopped` (booking what it allocated)
     through the boot and the health wait; the growth its restart reserved must count for a work VM requested meanwhile
-    (`Admission.pending_disk` in `workvm.service.disk_room_of`), and nothing stays counted after the restart."""
+    (`Admission.disk_in_flight` in `workvm.service.disk_room_of`), and nothing stays counted after the restart."""
     from agent_runner.workvm import service  # noqa: PLC0415 - the work VM area's disk room
 
     harness.add_golden()
@@ -641,13 +641,15 @@ def test_a_work_vm_sees_the_growth_a_restart_holds(harness: Harness, monkeypatch
         seen: list[tuple[int, int | None]] = []
         start = manager._start_assigned
 
+        pool_gib = vm_size.disk_gib(4)  # the disk a work VM pool clone holds (no pool entry here)
+
         async def booting(row: Any) -> None:
-            seen.append((manager.env.admission.pending_disk(), await work_room()))
+            seen.append((manager.env.admission.pending_disk(), await work_room(pool_gib)))
             await start(row)
 
         manager._start_assigned = booting  # type: ignore[method-assign]
         await manager._restart(stopped)
-        return seen, manager.env.admission.pending_disk(), await work_room()
+        return seen, manager.env.admission.pending_disk(), await work_room(pool_gib)
 
     seen, after, room_after = harness.run(body)
     # during the boot: the growth (180 - 12) counts, so a second 60 GiB VM would not fit next to the work VM's 60

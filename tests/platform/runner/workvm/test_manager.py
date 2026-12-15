@@ -1767,6 +1767,8 @@ def test_without_an_event_writer_nothing_is_written() -> None:
     identity = manager_module.Identity("o", "w", "t", "s")
     emitted: Any = deps.emit(identity, "workvm.state", {})
     assert asyncio.run(emitted) is None
+    known: Any = deps.base_disk_gib("wp-t-wimg-1")
+    assert asyncio.run(known) == 0  # no base known: the clone reads it from Lima
 
 
 def test_a_session_of_another_task_never_reaches_the_task_vm(world: World) -> None:
@@ -2770,7 +2772,8 @@ def test_a_work_vm_whose_disk_the_device_cannot_promise_does_not_start(world: Wo
     (`Deps.disk_room_gib`): a work VM of 4 cores needs 60 GiB of that room, with or without a quota of its own."""
     room: list[int | None] = [59]
 
-    async def disk_room() -> int | None:
+    async def disk_room(pool_gib: int) -> int | None:
+        assert pool_gib == vm_size.disk_gib(4)  # no base known: a pool entry holds the disk of the pool's cores
         return room[0]
 
     async def body(vms: WorkVms) -> list[bool]:

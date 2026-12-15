@@ -18,7 +18,8 @@ ends it without registering it. A session stopping for any other reason is handl
 
 `local_check:"rejected"` is binding: the guest already answered `rejected` with its `local_error`, so the runner
 registers the operation as rejected with that error and never executes it. A rejection without a well-formed error
-is recorded as `params_invalid`.
+is recorded as `params_invalid`. The error keeps the guest's message and the pointers the contract allows
+(`failures.contract_pointers`), so the result event names the reason as the session's answer did.
 """
 
 from __future__ import annotations
@@ -31,8 +32,8 @@ from psycopg import AsyncConnection
 
 from agent_runner.credentials import acting
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.operations import records
-from agent_runner.operations.extensions import known_code
+from agent_runner.operations import failures, records
+from agent_runner.operations.extensions import known_code, message_text
 from agent_runner.sessions.journal import JournalRecordInvalid
 from agent_runner.sessions.moving import moves_of, session_moving
 
@@ -58,7 +59,6 @@ process): its acting user is the person who chose the mode `monitor` for the tas
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _CODE_RE = re.compile(r"^[a-z][a-z_]{0,63}$")
 _TIME_RE = re.compile(r"^[0-9T:.Z-]{1,40}$")
-_POINTER_RE = re.compile(r"^(/[^/]*)*$")
 _UNSTORABLE_RE = re.compile("[\\x00\\ud800-\\udfff]")
 MAX_DEPTH = 64
 
@@ -97,13 +97,11 @@ def local_error(body: Mapping[str, Any]) -> dict[str, Any] | None:
         return {"code": "params_invalid"}
     found: dict[str, Any] = {"code": known_code(code, "params_invalid")}
     assert isinstance(error, dict)
-    pointers = error.get("pointers")
-    if (
-        isinstance(pointers, list)
-        and pointers
-        and all(isinstance(p, str) and len(p) <= 256 and _POINTER_RE.fullmatch(p) for p in pointers[:32])
-    ):
-        found["pointers"] = pointers[:32]
+    # the guest's sentence goes on into the result event (`agent-platform task operations`), as the contract allows it
+    message = message_text(error.get("message"))
+    if message is not None:
+        found["message"] = message
+    found.update(failures.contract_pointers(error.get("pointers")))
     return found
 
 

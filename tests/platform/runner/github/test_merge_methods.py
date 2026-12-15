@@ -31,7 +31,7 @@ PULL = {
     "merged": False,
     "draft": False,
     "title": "Fix the referral detail",
-    "head": {"sha": HEAD},
+    "head": {"sha": HEAD, "ref": "feature"},
     "base": base("develop", "main", REPO),
 }
 MERGE = {"repo": REPO, "number": 7, "head_sha": HEAD}

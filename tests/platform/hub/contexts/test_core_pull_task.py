@@ -124,11 +124,13 @@ def connection(ops: Ops) -> Any:
 
 def clone(ops: Ops, task: str, prefix: str) -> str:
     """A copy of `task` under an ID that starts with `prefix` (8 hex digits) and the next number, without sessions: the
-    tasks a test makes share the prefix of their creation time (UUIDv7, 65.536 s per prefix)."""
+    tasks a test makes share the prefix of their creation time (UUIDv7, 65.536 s per prefix). The copy takes a rank of
+    its own (the trigger `task_rank_assign`): a copied rank breaks `task_rank_unique` of migration
+    `20261214072649_boards`."""
     copy = f"{prefix}-0000-7000-8000-{new_id()[-12:]}"
     ops.desk.execute(
         "INSERT INTO hub.task SELECT (jsonb_populate_record(NULL::hub.task, to_jsonb(t)"
-        " || jsonb_build_object('id', %s::text, 'number', NULL))).* FROM hub.task t WHERE t.id = %s",
+        " || jsonb_build_object('id', %s::text, 'number', NULL, 'rank', NULL))).* FROM hub.task t WHERE t.id = %s",
         copy,
         task,
     )
