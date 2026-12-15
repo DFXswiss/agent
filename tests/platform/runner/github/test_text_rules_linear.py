@@ -278,6 +278,7 @@ def test_inline_code_spans() -> None:
     assert text_rules._inline_code("``a`b", marked) == "[``]a`b"  # one tick of the run closes it
     assert text_rules._inline_code("a`b", marked) == "a`b"  # a single tick without a later one
     assert text_rules._inline_code("no ticks", marked) == "no ticks"
+    assert text_rules._inline_code("a `b` c `<d>` `e", marked) == "a [`b`] c [`<d>`] `e"  # single ticks only
 
 
 def test_reported_skips_the_runs_of_a_failed_chain() -> None:
@@ -296,6 +297,9 @@ ADVERSARIAL = 200_000
 """The length of each adversarial text: three times the most GitHub keeps of a pull request text or comment."""
 BOUND = 1.0
 """Seconds an adversarial text may take; the patterns replaced took from seconds to hours on it."""
+SHORT_BOUND = 0.25
+"""Seconds for the adversarial texts the old reading takes only 0.32 s to 1.56 s on (against 0.002 s to 0.05 s now):
+below the fastest old reading, with room for a slow machine."""
 
 
 def _timed(work: Callable[[], object]) -> float:
@@ -322,6 +326,7 @@ def _long(part: str, end: str = "x", start: str = "", size: int = ADVERSARIAL) -
         ("also", lambda: list(text_rules._ALSO.finditer(_long(" ")))),
         ("closing_hashes", lambda: text_rules._CLOSING_HASHES.sub("", _long(" \t"))),
         ("inline_code", lambda: text_rules._inline_code(_long("`", start="x"), text_rules._code)),
+        ("inline_code_single", lambda: text_rules._inline_code(_long("x`", start="`"), text_rules._code)),
         ("comment", lambda: text_rules._uncommented(_long("<!--"))),
         ("any_tag", lambda: text_rules._sub_tags(text_rules._ANY_TAG, "", _long("<"))),
         ("break", lambda: text_rules._sub_tags(text_rules._BREAK, "\n", _long("<p "))),
@@ -347,10 +352,10 @@ def test_an_adversarial_text_is_decided_fast(name: str, work: Callable[[], objec
 def test_deeply_nested_details_are_shown_fast(hidden: str | None) -> None:
     """Thousands of open `<details>`, then as many `<summary>` tags: `visible` counts the closed `<details>` around a
     tag, where it read every enclosing one again at each tag before (0.35 s for this text, against 0.01 s now); the
-    bound is a tenth of `BOUND`, as the old reading stays below `BOUND` on 200,000 characters."""
+    bound is `SHORT_BOUND`, as the old reading stays below `BOUND` on 200,000 characters."""
     half = ADVERSARIAL // 2
     body = "<details open>" * (half // len("<details open>")) + "<summary>" * (half // len("<summary>"))
-    assert _timed(lambda: text_rules.visible(body, hidden=hidden)) < BOUND / 10
+    assert _timed(lambda: text_rules.visible(body, hidden=hidden)) < SHORT_BOUND
 
 
 def test_only_the_first_item_of_a_required_line_is_read() -> None:
@@ -404,12 +409,12 @@ def test_many_empty_required_items_are_judged_fast(section: str) -> None:
     sub-items) or each nested deeper: `unanswered` builds the continuation of the first item alone, where it copied
     the rest of the section for every item and read every deeper line again for each nested one before (0.5 s to
     0.7 s for the repeated ones and those nested by spaces, 1.5 s for those nested by tabs, against 0.02 s now); the
-    bound is a tenth of `BOUND`, as most old readings stay below `BOUND` on 200,000 characters."""
+    bound is `SHORT_BOUND`, as most old readings stay below `BOUND` on 200,000 characters."""
     rule = text_rules.repo_rule((HERE.parents[3] / "CONTRIBUTING.md").read_text(encoding="utf-8"), "CONTRIBUTING.md")
     assert rule is not None
     texts = {text_rules.PRODUCTION_IMPACT: section.split("\n")}
     found: list[text_rules.Broken] = []
-    assert _timed(lambda: found.extend(text_rules.unanswered(texts, rule))) < BOUND / 10
+    assert _timed(lambda: found.extend(text_rules.unanswered(texts, rule))) < SHORT_BOUND
     assert {item.code for item in found} == {"section_line_repeated", "section_line_missing"}
 
 

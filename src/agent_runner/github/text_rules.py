@@ -135,6 +135,8 @@ _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _INDENTED = re.compile(r"^(?: {4}|\t)")
 _TICKS = re.compile(r"`+")
+_SINGLE_TICKS = re.compile(r"`[^`]*`")
+"""An inline code span of a line whose every run of backticks is one backtick (`_inline_code`): from one to the next."""
 """A run of backticks: where an inline code span opens or closes (`_inline_code`)."""
 _HEADING = re.compile(r"^#{1,6}[ \t]+")
 _EMPHASIS = re.compile(r"\*+|(?<!\w)__+|(?<!_)__+(?!\w)")
@@ -260,6 +262,8 @@ _JOINED = re.compile(_JOIN, re.IGNORECASE)
 _TAIL = re.compile(rf"{_LINK}{_RESULT}", re.IGNORECASE)
 """What ends a match of `_REPORTED` after its chain of runs: the link and the result."""
 _PARENS = re.compile(r"[()]")
+_REVIEW_WORD = re.compile("review", re.IGNORECASE)
+"""What every run's name holds (`_FIRST_RUN`, `_SECOND_RUN`), in their case rules: a line without it reports no run."""
 _ASIDE = re.compile(r"\([^)]*\)")
 NAMED_REPORT = (
     "The text names DFX-LOCAL-CI, and the A38 guard reads every comment that does as a local CI report (KONZEPT E-80);"
@@ -424,7 +428,9 @@ def _uncommented(text: str) -> str:
 
 def _sub_tags(pattern: re.Pattern[str], replace: str, text: str) -> str:
     """`pattern.sub(replace, text)` for a pattern whose every match ends with `>` (`_ANY_TAG`, `_BREAK`), searched up to
-    the last `>` of `text` (`_upto`)."""
+    the last `>` of `text` (`_upto`). Every match also starts with `<`, so a text without one is returned at once."""
+    if "<" not in text:
+        return text
     cut = _upto(text, ">")
     return pattern.sub(replace, text[:cut]) + text[cut:]
 
@@ -443,7 +449,15 @@ def _inline_code(line: str, replace: Callable[[str], str]) -> str:
     the opening run against the whole rest of the line (cubic time). A span starts at the first backtick from where
     the last one ended and opens with the longest part `k` of its run of `own` backticks that `k` later backticks
     close: inside the run itself when `2k <= own`, else the first later run of at least `k`, whose first `k` backticks
-    end the span; a single backtick without any later one opens nothing."""
+    end the span; a single backtick without any later one opens nothing. Most lines take a shortcut with the same
+    spans: a line without a backtick has none, and in a line whose every run is one backtick each span is one backtick
+    to the next (`_SINGLE_TICKS`)."""
+    if "`" not in line:
+        return line
+    if "``" not in line:
+        if replace is _code:  # the same word for every span
+            return _SINGLE_TICKS.sub("code", line)
+        return _SINGLE_TICKS.sub(lambda span: replace(span.group()), line)
     runs = [(found.start(), found.end()) for found in _TICKS.finditer(line)]
     longest = [0] * (len(runs) + 1)  # longest[r]: the longest run from runs[r] on
     for at in range(len(runs) - 1, -1, -1):
@@ -512,8 +526,11 @@ def without_code(body: str, *, inline: bool = True, escaped: bool = False) -> st
 
 def plain(line: str) -> str:
     """A line as it reads without Markdown emphasis (`**`, `*`, `__`) and without a heading's `#` marks: what a person
-    sees, so emphasis does not hide a review title or result."""
+    sees, so emphasis does not hide a review title or result. Every emphasis mark holds `*` or `__`: a line without
+    either has none to remove."""
     text = _HEADING.sub("", line.strip())
+    if "*" not in text and "__" not in text:
+        return text.strip()
     return _EMPHASIS.sub("", text).strip()
 
 
@@ -1008,14 +1025,16 @@ def _reported(line: str) -> Iterator[tuple[int, int]]:
     pattern itself scanned to the next `)` again from every aside (`review 1 (` repeated) and walked the rest of a chain
     of joined runs again from every run of it (quadratic time); here every aside's end is found in one pass
     (`_asides`) and the rest of the pattern is decided once per position (`_rest`), in the order the pattern tries its
-    ways, so the first way that matches is the pattern's."""
-    asides = _asides(line)
+    ways, so the first way that matches is the pattern's. The asides are found only in a line that names a run."""
+    asides: dict[int, int] | None = None
     ends: dict[int, int | None] = {}
     end = 0
     for start in _RUN_AT.finditer(line):
         at = start.start()
         if at < end:
             continue
+        if asides is None:
+            asides = _asides(line)
         for way in _ways(line, start.end(1), asides):
             found = _rest(line, way, asides, ends)
             if found is not None:
@@ -1029,6 +1048,8 @@ def reports_review(body: str) -> set[str]:
     runs: set[str] = set()
     for line in without_code(body).splitlines():
         read = plain(line)
+        if _REVIEW_WORD.search(read) is None:
+            continue
         for start, end in _reported(read):
             reported = read[start:end]
             named = _RUN.finditer(reported)
