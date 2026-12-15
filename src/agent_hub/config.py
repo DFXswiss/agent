@@ -44,6 +44,7 @@ STATIC_DIR = "AGENT_HUB_STATIC_DIR"
 DOWNLOADS_DIR = "AGENT_HUB_DOWNLOADS_DIR"
 TEXTFILE_DIR = "AGENT_HUB_TEXTFILE_DIR"
 DATA_VOLUME_DIR = "AGENT_HUB_DATA_VOLUME_DIR"
+BACKUP_STATUS_DIR = "AGENT_HUB_BACKUP_STATUS_DIR"
 DEVICE_ONLINE_SECONDS = "AGENT_HUB_DEVICE_ONLINE_SECONDS"
 PLATFORM_BUDGET = "AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY"
 START_CREDIT = "AGENT_HUB_BILLING_START_CREDIT_USD"
@@ -95,6 +96,7 @@ KNOWN_VARIABLES = frozenset(
         DOWNLOADS_DIR,
         TEXTFILE_DIR,
         DATA_VOLUME_DIR,
+        BACKUP_STATUS_DIR,
         DEVICE_ONLINE_SECONDS,
         PLATFORM_BUDGET,
         START_CREDIT,
@@ -367,6 +369,10 @@ class HubConfig:
     data_volume_dir: Path | None = None
     """`AGENT_HUB_DATA_VOLUME_DIR`: a directory on the file system of the hub database (ADR-111 addendum 2026-12-07);
     `agent_hub.prom` then names that file system's size and free bytes. None = not measured."""
+    backup_status_dir: Path | None = None
+    """`AGENT_HUB_BACKUP_STATUS_DIR`: the directory, mounted read-only, in which the backup script of the hub host
+    writes `agent_hub_backup.prom`; the job `health.backup_state` reads it for `GET /v1/health/backup`
+    (`agent_hub.health.backup`). None = the job reads nothing and the route answers `404 not_found`."""
     capacity_refusals: int = DEFAULT_CAPACITY_REFUSALS
     refusal_hold_seconds: int = DEFAULT_REFUSAL_HOLD_SECONDS
     device_failover_seconds: int = DEFAULT_DEVICE_FAILOVER_SECONDS
@@ -903,6 +909,7 @@ def load_config(
         downloads_dir=_downloads_dir(environ),
         textfile_dir=_downloads_dir(environ, TEXTFILE_DIR),
         data_volume_dir=_downloads_dir(environ, DATA_VOLUME_DIR),
+        backup_status_dir=_downloads_dir(environ, BACKUP_STATUS_DIR),
         capacity_refusals=_bounded_int(
             environ, CAPACITY_REFUSALS, DEFAULT_CAPACITY_REFUSALS, _SECONDS_RE, MAX_CAPACITY_REFUSALS
         ),

@@ -648,6 +648,26 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the sums of the two-hour rollups per workgroup, person and kind, replaced only by their recomputation; the"
             " rollups are in metric_rollup_2h (monitoring.rollup.USAGE_FILL)",
         ),
+        "runner_usage_hour": (
+            "3c",
+            "the core-seconds of the 5-minute rollups per workgroup, UTC hour, person and kind, replaced only by their"
+            " recomputation; the rollups are in metric_rollup and metric_rollup_removed (monitoring.rollup.HOURS_FILL)",
+        ),
+        "runner_usage_hour_kind": (
+            "3c",
+            "the sums of runner_usage_hour per workgroup, UTC hour and kind, replaced only by their recomputation"
+            " (monitoring.rollup.HOUR_KINDS_FILL)",
+        ),
+        "runner_usage_person_day": (
+            "3c",
+            "the sums of runner_usage_hour per workgroup, UTC day and person, replaced only by their recomputation"
+            " (monitoring.rollup.PERSON_DAYS_FILL)",
+        ),
+        "ci_vm": (
+            "3c",
+            "a work VM the runtime items named a CI VM, written once and never changed; the items are counted in"
+            " reservation_counter (monitoring.rollup.CI_VMS_FILL)",
+        ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member_span": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
@@ -667,6 +687,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, the cursor of the one-time fill of the membership spans, written by the job's first pass and"
             " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
             " starts without a row and the hub's first start fills again",
+        ),
+        "audit_verify": (
+            "cursor",
+            "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"
+            " moved by its steps; derived from hub.audit; not exported, so a restored hub verifies its chain again",
         ),
         "market_price": ("seeded", "append-only by grant; restore replaces the seeded rows"),
         "event_audit_cover": ("cursor", "how far the audit job summarised a scope"),
