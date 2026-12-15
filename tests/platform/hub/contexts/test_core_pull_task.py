@@ -4,6 +4,8 @@ the link of a title's task prefix and the responsible task the read routes answe
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from typing import Any
@@ -12,6 +14,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import limits
 from agent_hub.pulls import tasks
@@ -372,6 +375,65 @@ def test_a_title_names_a_task_only_when_exactly_one_matches(ops: Ops) -> None:
         assert tasks.link_title(conn, org_id=UUID(ops.scene.org), pull=pull, title=title, now=later) is None
         assert tasks.title_task(conn, ops.scene.org, title) is None
     assert len(links(ops)) == 2
+
+
+def involve_waiting(ops: Ops, session: str, operation: str, holder: Any, then: Callable[[Any], None]) -> Any:
+    """Post a `pushed` row of the core pull request 544 while `holder` holds the global audit lock in its open
+    transaction; once the route waits for a lock, run `then` on `holder` (a writer of the task that took the audit lock
+    first) and commit it. The route's answer (Review 2 of #1167: before the lock order, the route held its task's row
+    while it waited for the audit lock, `then` waited for that row, and PostgreSQL ended the route after
+    `deadlock_timeout`: 503)."""
+    answers: list[tuple[int, Any]] = []
+    pull = {"repo": REPO, "number": 544}
+    worker = threading.Thread(target=lambda: answers.append(involve(ops, session, operation, "pushed", pull=pull)))
+    with holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        worker.start()
+        deadline = time.monotonic() + 10
+        while not ops.desk.rows(
+            "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        ):
+            assert time.monotonic() < deadline, "the route never waited for the audit lock"
+            time.sleep(0.01)
+        started = time.monotonic()
+        then(holder)
+        assert time.monotonic() - started < 0.5  # the writer never waited for the route
+    worker.join(10)
+    return answers
+
+
+def test_a_working_row_takes_the_audit_lock_before_its_task_and_repository(ops: Ops, core_org: CoreOrg) -> None:
+    """The route and a writer of its task that holds the audit lock and then touches the task (as
+    `sessions.taskstate.refresh_task` its `last_activity_at`) or closes it (`close_task`, the claims' trigger): the
+    route waits for the audit lock without holding a lock the writer needs, and answers 200 after its commit; the claim
+    follows the task's state the writer committed."""
+    core_org(ops.scene.org)
+    repo_id = repo(ops, REPO.lower())
+    pull_row(ops, repo_id, 544, "Pull")
+    claimed = "SELECT claimed FROM hub.core_pull WHERE repo_id = %s AND number = 544"
+    task, session = ops.session()
+    pushed = done(ops, session, "github.push")
+    with connection(ops) as holder:
+
+        def touch(conn: Any) -> None:
+            conn.execute("UPDATE hub.task SET last_activity_at = now() WHERE id = %s", (task,))
+
+        assert involve_waiting(ops, session, pushed, holder, touch) == [(200, {"replayed": False})]
+    assert ops.desk.rows(claimed, repo_id) == [(True,)]
+    other, second = ops.session()
+    again = done(ops, second, "github.push")
+    with connection(ops) as holder:
+
+        def close(conn: Any) -> None:
+            conn.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", (other,))
+
+        # the route's own task closes while the route waits: its row counts for no claim
+        assert involve_waiting(ops, second, again, holder, close) == [(200, {"replayed": False})]
+    assert ops.desk.rows(claimed, repo_id) == [(True,)]  # the first task is open
+    with connection(ops) as conn, conn.transaction():
+        conn.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", (task,))
+    assert ops.desk.rows(claimed, repo_id) == [(False,)]  # both workers closed
+    assert [row[6] for row in links(ops)] == ["pushed", "pushed"]
 
 
 def test_the_link_rows_are_append_only(ops: Ops) -> None:

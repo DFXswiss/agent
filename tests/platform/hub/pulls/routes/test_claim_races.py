@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, Seed
 
@@ -65,6 +66,29 @@ def close_task(task: str) -> Write:
         connection.execute("UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %s", (task,))
 
     return write
+
+
+def touch_task(task: str) -> Write:
+    """An update of the task that is no change of its state (`sessions.taskstate.refresh_task`'s activity)."""
+
+    def write(connection: Connection) -> None:
+        connection.execute("UPDATE hub.task SET last_activity_at = now() WHERE id = %s", (task,))
+
+    return write
+
+
+def hold_audit(connection: Connection) -> None:
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+
+
+def restoring(write: Write) -> Write:
+    """`write` in a transaction of the backup restore (`agent_hub.backup.restore._lock`'s setting)."""
+
+    def run(connection: Connection) -> None:
+        connection.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
+        write(connection)
+
+    return run
 
 
 def race(desk: Desk, first: Write, second: Write) -> bool:

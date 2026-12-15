@@ -21,7 +21,9 @@ amendment of 2026-12-12); a tag linked already - to whichever task - stays as it
 section 6) the row carries `pull {repo, number}` in the clear besides the tag, and the hub writes the pull request's
 task link with the new row (`agent_hub.pulls.tasks.link_operation`): only for a repository it lists, else the field
 changes nothing; a replay writes no link either. A `pull` of a session outside the core organization is refused (`400`
-at `/pull`, `tasks.check_pull`), before anything is stored.
+at `/pull`, `tasks.check_pull`), before anything is stored. A new row takes the global audit lock before the link and
+its audit (the lock order of migration `20261214231556_core_pull_claimed`: the audit lock, the task, the repository,
+the pull request rows), so it never holds the locks of a link while it waits for the audit lock.
 
 **A person's row** (`ask`, `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}`, `wg:write`
 checked by the route): a person asked a task to work on the pull request (`role` `asked`, e.g. `pr fix-conflicts`).
@@ -52,7 +54,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit import recorder
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import store, watch
 from agent_hub.crypto.encoding import format_time
@@ -203,6 +205,10 @@ def register(
             raise HubError("id_conflict")
         recorder.unchanged()
         return True
+    # the audit lock before the link: the link of a working role takes its task's lock and the repository's lock
+    # (migration `20261214231556_core_pull_claimed`, its lock order), which a close or reopen of the task takes after
+    # the audit lock - holding them while waiting for the audit lock would close a cycle with it
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     if pull is not None:
         tasks.link_operation(
             connection,
