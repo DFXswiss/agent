@@ -128,8 +128,9 @@ __all__ = [
 ]
 
 CI_KIND = "ci"
-"""The type of work of the controller's requests (`quota.CALLER`): background work (`quota.BACKGROUND_KINDS`), its
-status and check-run writes in the write lane by their method (ADR-1051)."""
+"""The type of work of the controller's requests (`quota.CALLER`): its polls are reads a person waits for - they wait
+only below the write reserve, never below the background floor (ADR-1051 addendum of 2026-12-15, not in
+`quota.BACKGROUND_KINDS`) -, its status and check-run writes in the write lane by their method (ADR-1051)."""
 APP_PENDING = "app:pending"
 """The gate of the App's JWT while its numeric ID is not known yet (`AppGitHub.gates`)."""
 SHA = gitobj.OID_RE
@@ -688,7 +689,7 @@ class AppGitHub:
     async def _call(self, repository: Repository, act: Callable[[GitHubClient], Awaitable[Any]]) -> Any:
         if repository.installation_id is None:
             raise GitHubUnavailable("not_installed")
-        caller = quota.CALLER.set((CI_KIND, None))  # background work, its writes in the write lane (ADR-1051)
+        caller = quota.CALLER.set((CI_KIND, None))  # reads, its writes in the write lane (`CI_KIND`, ADR-1051)
         try:
             token = await self.token(repository.installation_id)
             gate = quota.installation_gate(repository.installation_id)

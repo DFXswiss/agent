@@ -208,7 +208,8 @@ Its gates are now keyed
 exactly like the executors' (`installation:<id>` with the numeric installation ID, `app:<id>` with the App's numeric
 ID for its JWT - from its configuration's `app.app_id`, else from its first `GET /app` - never the App's client ID),
 so the hub adds its requests to theirs; its requests are the type of work `ci` - background work, so its polls wait
-below the hub's floors while its status and check-run writes are writes by their method - and a background task of
+below the hub's floors while its status and check-run writes are writes by their method (amended 2026-12-15, below:
+its polls are reads) - and a background task of
 its own (`agent_runner.ci.budgets.Budgets.run`, like the daemon's `budgets.run`) reports its budgets every 10 s, or
 the period the hub named, through the local socket to the runner's CI area (`budgets`), which sends them to the hub
 like an executor's own report and hands the view back.
@@ -242,6 +243,20 @@ Same alert path as the budget alarms:
 - `GET /v1/platform/github-budgets` lists both (`apps`, `owners`).
   The App's settings are the owner's to fix; this
   decision only makes the loss visible within the hour.
+
+### Addendum of 2026-12-15: the CI controller's polls are reads
+
+Measured: from 11:53 to 12:21 CET on 2026-12-15 the CI controller released with this decision refused its own reads
+(`ci.github_failed ... error=rate_limited`, 1 088 reads of the definition, 248 of the migration series, 138 of the
+orders, 16 release compares) while GitHub answered the same installation with 5 490 of 7 850 left, also after the
+reset; no check of any repository started, and the controller was rolled back.
+The background floor of section 3 is the read floor plus the reads' whole demand until the reset: on a busy day that is
+more than is left in the window, and a background lane waits for the whole hour.
+That is right for the keeper, the outcome reads and the overview, which nobody waits for; it is wrong for the CI
+controller, whose every poll a person waits for (the checks of a pull request, the release pull requests).
+So the controller's requests (`ci`) are no background work any more: its polls are reads, which wait only below the
+read floor (the write reserve), like a session's reads; its status and check-run writes stay writes.
+Section 6's "background work" and the share of the background work in Follow-up 3 are amended by this.
 
 ## Rejected alternatives
 

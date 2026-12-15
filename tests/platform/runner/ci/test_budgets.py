@@ -58,21 +58,56 @@ def with_app_id() -> dict[str, Any]:
     return {"client_id": "Iv23-test", "app_id": APP_ID, "key_file": "/nonexistent/app.pem"}
 
 
-def test_the_controller_counts_against_the_installation_and_its_polls_are_background_work() -> None:
-    assert CI_KIND in quota.BACKGROUND_KINDS
+def test_the_controller_counts_against_the_installation_and_its_polls_are_reads() -> None:
+    assert CI_KIND not in quota.BACKGROUND_KINDS  # ADR-1051 addendum of 2026-12-15
     double = _github()
     app = _app(double, app=with_app_id())
     repository = config().repositories[0]
     asyncio.run(app.open_pulls(repository))
     asyncio.run(app.status(repository, SHA, state="pending", context="agent/unit", description="queued"))
     installation = app.gates["installation:11"]
-    # the poll is one GraphQL query on the installation's `graphql` budget (ADR-1052), background work like REST's
-    # pages; the status write goes on `core`, both under the executors' key of the installation
-    assert installation.budget("graphql").counted == {"background": 1}
+    # the poll is one GraphQL query on the installation's `graphql` budget (ADR-1052), a read like REST's pages; the
+    # status write goes on `core`, both under the executors' key of the installation
+    assert installation.budget("graphql").counted == {"read": 1}
     assert installation.budget("core").counted == {"write": 1}
     assert app.gates[f"app:{APP_ID}"].budget("core").counted == {"write": 1}  # the token's mint, by the numeric ID
     assert quota.CALLER.get() == ("other", None)  # the type of work ends with the call
     assert app.owners() == [{"owner": REPO.split("/")[0].lower(), "open": 2}]
+
+
+def test_the_controller_polls_while_github_has_quota_above_the_write_reserve() -> None:
+    """2026-12-15: the hub's view held the controller's polls for 25 minutes - 5 490 of 7 850 left, the background
+    floor (the read floor plus the reads' demand of the hour) above it - and no check of any repository started. The
+    polls are reads: they go while the remaining is above the read floor (the write reserve), whatever the background
+    floor says, and wait only below the read floor. Red before: the read of the definition failed `rate_limited`."""
+    double = _github()
+    app = _app(double, app=with_app_id())
+    repository = config().repositories[0]
+    assert asyncio.run(app.definition(repository, SHA)) is not None
+    budget = app.gates["installation:11"].budget("core")
+    budget.counted.clear()
+
+    def view(remaining: int) -> None:
+        budget.limit, budget.remaining, budget.reset = 7850, remaining, 9999999999.0
+        budget.shared = quota.Shared(
+            limit=7850,
+            remaining=remaining,
+            reset=9999999999.0,
+            sessions=40,
+            floors={"read": 1200, "background": 6700},
+            low=False,
+            until=9999999999.0,
+        )
+
+    view(5490)
+    asyncio.run(app.definition(repository, "c" * 40))  # above the read floor: it goes (another commit, not cached)
+    assert budget.counted == {"read": 1}
+    assert budget.held == {}
+    view(1000)
+    with pytest.raises(GitHubUnavailable) as held:  # below the write reserve: it waits, as a session's read does
+        asyncio.run(app.definition(repository, "d" * 40))
+    assert held.value.kind == "rate_limited"
+    assert budget.held == {"read": 1}
 
 
 def test_the_controller_s_keys_are_the_executors_keys_of_the_same_app_and_installation() -> None:
@@ -100,7 +135,7 @@ def test_without_the_app_id_in_its_configuration_the_controller_learns_it_from_g
     assert app.gates[APP_PENDING].budget("core").counted == {"write": 1}
     asyncio.run(app.app_slug())
     assert APP_PENDING not in app.gates
-    assert app.gates[quota.app_gate(APP_ID)].budget("core").counted == {"write": 1, "background": 1}
+    assert app.gates[quota.app_gate(APP_ID)].budget("core").counted == {"write": 1, "read": 1}
     double.faults["/app"] = [(200, {"id": 7, "slug": "dfx-agent"})]
     asyncio.run(app.app_slug())
     assert set(app.gates) == {quota.app_gate(APP_ID), quota.installation_gate(11)}

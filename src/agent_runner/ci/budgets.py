@@ -6,8 +6,8 @@ executor does (`github.budgets.collect`) together with the App's webhook events 
 start and hourly, `read_events`, `AppGitHub.events`) and the open pull requests per GitHub owner of the repositories
 it polls (`AppGitHub.owners`), and hands them over the local socket to the CI area of the runner (`budgets`,
 `ci.area.Area`), which sends them to the hub and raises the alarms (`github.budgets.exchange`). The hub's view of each
-budget is kept on the controller's gates (`github.budgets.take`): its polls are background work and wait below the
-hub's floors, its status and check-run writes never.
+budget is kept on the controller's gates (`github.budgets.take`): its polls are reads and wait only below the hub's
+read floor (the write reserve; ADR-1051 addendum of 2026-12-15), its status and check-run writes never.
 
 The reports run in a background task of their own (`run`, started by `controller.serve`, like the daemon's
 `github.budgets.run`): every `github.budgets.PERIOD_S`, or the period the hub's last answer named. The controller's
