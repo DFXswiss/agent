@@ -2421,7 +2421,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zentrale Zertifikat, die Weiterleitung von Geräteanfragen und Operationen mit Zugangsdaten an einen zentralen
   Ausführungsdienst und das Flag im Soll-Zustand; solange kein zentraler Ausführungsdienst läuft, ändert sich nichts.
   **Geändert durch [E-83](#e-83)** (2026-12-14): Den Zustand der Pull Requests der Core-Repositories liest der Hub selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihn im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
-  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; ob er dafür einen eigenen Schreibzugang hält, ist offen ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), D-1).
+  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; zum Schreiben hält er eine zweite App, die nur er hat ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), Entscheid D-1 vom 2026-12-15).
 
 <a id="e-63"></a>
 
@@ -3949,8 +3949,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Das Lesen scheiterte, das Gerät verschluckte den Fehler, und der Hub zeigte „unread“ ohne Fehler und ohne Kontingent; die Kette im Code und was davon belegt ist, steht in ADR-1316, Kontext.
   Schärft [E-76](#e-76) (ein Gerät entscheidet nichts) und [E-78](#e-78) (reine VM-Hoster): für die Koordination führt das Gerät auch nichts aus; die Aufteilung „der Hub entscheidet, das Gerät führt aus“ von [ADR-820](adr/820-a-device-decides-nothing.md) gilt nur noch für die Ausführung.
   Ändert [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 und §6 und [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) (das überwachende Gerät führt den Merge aus).
-  Ein Schreibzugang des Hubs zu GitHub wäre eine weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83); er ist offen (ADR-1316, offene Entscheidung D-1).
-- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, offene Entscheidungen D-1 bis D-6); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
+  Der Schreibzugang des Hubs zu GitHub, eine zweite App nur für den Hub, ist eine weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83) (ADR-1316, Entscheid D-1 vom 2026-12-15).
+- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, Entscheide D-1 bis D-7 vom 2026-12-15); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-88 Koordination auf den Runner-Geräten“).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
@@ -4247,7 +4247,15 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Sie überwachen die Pull Requests und lesen die Fakten des Auto-Merge (`github/watch.py`, `github/automerge.py`), mergen, markieren bereit und starten das CI-Gate, prüfen den Text der Pull Requests, halten die Branches aktuell und prüfen verschobene Ziele (`github/keeper.py`, `github/moved_target.py`).
     Sie führen das Approval-Gate aus, lesen die Repository-Übersicht und den Zustand eines Pull Requests auf Anfrage (`github.pull_status`), melden Ergebnisse und Pflichten gemergter Pull Requests, koordinieren im CI-Controller, liefern Notizen an Sessions aus und betreiben die Treiber der Arbeitsweisen und die Telegram-Brücke.
     Die vollständige Liste mit Klassen steht in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält sie fest
-  - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P6 und P11a nach dem Entscheid D-1, P10 nach D-1 und D-3, P9 nach D-4 und D-5, P11b nach D-6
+  - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P1 ist mit Pull Request #1317 erledigt.
+    Die Entscheide D-1 bis D-7 hat der Auftraggeber am 2026-12-15 getroffen (Anweisung von 22:15 MEZ: jeweils die empfohlene Option), ADR-1316 Abschnitt 9.
+    D-1: Eine zweite GitHub App, die nur der Hub hält, mit genau den nötigen Schreibrechten (Inhalte und Pull Requests für Merge und Bereit-Markieren, Actions für den Start des Gates, Checks und Commit-Status); ihr Schlüssel liegt wie der der lesenden App in der Dienstumgebung des Hubs, Anlegen und Installieren ist ein Schritt des Betreibers.
+    D-2: Die Koordination des Hubs umfasst jedes Repository, in dem die Apps des Hubs installiert sind; der Hub hält Repository und Nummer jedes verknüpften Pull Requests im Klartext, wie ADR-1137 für die Core-Repositories.
+    D-3: Alles am zentralen Ausführer von ADR-538, was Koordination ist (Approval-Gate, Messen von Kontingenten und Abos, Audits von Webhooks und Apps), wandert in den Prozess des Hubs; die Verwahrung der Zugangsdaten für Sessions (Modell-Relay, Logins) bleibt bei ADR-538 P4 bis P6.
+    D-4: Der Hub erkennt und weist nur an; jeden Commit macht die Session selbst mit ihren eigenen Operationen, und der Branch-Keeper schreibt keinen Commit.
+    D-5: Für die Textprüfung des verschobenen Ziels wendet der Gast eine Regel an, die der Hub schickt (ADR-820 D-820-5); ihr GitHub-Teil kommt aus dem Zustand des Hubs.
+    D-6: Der Hub reiht die CI-Jobs ein und stellt je Job ein kurzlebiges Lese-Token für ein Repository aus, das nur die CI-VM des Jobs erhält; ein Image-Build pusht ebenso mit einem Registry-Token je Job.
+    D-7 (neu): Die Bedingung `criteria` des Auto-Merge (Merge-Kriterien der Workgroup, getrennte Pflichten, geschützte Branches und dass der Mergende weder Autor noch Committer noch Reviewer ist) prüft nur die Prüfung vor dem Merge unter der Merge-Sperre unmittelbar vor dem Merge-Aufruf; ein Verstoß ist eine laute Ablehnung, die die Regel nennt, und alle übrigen Fakten bildet der Hub selbst.
 - Regel / Stelle: [E-81](#e-81) Weitere Agentenprogramme
   - Gebauter Stand heute: Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` gebaut (Pull Request #1027), und das zentrale Modell-Relay von ADR-538 §3 ist mit #1030 auf `develop` (nach #1028 und #1029).
     Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).

@@ -1,7 +1,7 @@
 # ADR-1316: Hub work runs only on the hub - runner devices run CI, sessions and VMs
 
 Status: Accepted (2026-12-15; rule E-88 of the owner).
-The open decisions D-1 to D-6 of section 9 wait for the owner; until they are taken, the work packages that depend on them are not built.
+The owner decided D-1 to D-6 of section 9 and the new D-7 on 2026-12-15 (order of 22:15 CET: the recommended option for each); no work package waits for a decision any more.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-62](../KONZEPT.md#e-62), [E-83](../KONZEPT.md#e-83), [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no
@@ -28,7 +28,7 @@ Amends:
 - [ADR-820](820-a-device-decides-nothing.md): its split "the hub decides, the device carries out" no longer holds for coordination (section 7).
 - [ADR-538](538-a-runner-is-only-hardware.md) §1 and §6: a runner device takes orders only for the three kinds of execution; the branch keeper's round that §6 keeps on the runner moves to the hub.
 - [ADR-695](695-auto-merge-per-task-and-pull-request.md) §5 and §10: the hub merges itself; "the watching device carries the merge out" is replaced.
-- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): the hub's GitHub access is no longer read-only once the owner decides D-1.
+- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): beside its read-only App the hub holds a second App that writes (D-1).
 
 ## Context
 
@@ -136,9 +136,9 @@ A side effect of a session operation that serves coordination (for example the g
   Every item of `runner-logic-inventory.md` that belongs to coordination moves with the work package of this decision that moves its job, not with its ADR-820 package.
 - **ADR-538 §1**: a runner device "takes orders" only for the three kinds of section 1.
   **ADR-538 §6**: the branch keeper's round, which §6 keeps on the runner, leaves the runner (P9).
-- **ADR-695**: "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges"; the merge account acts from the hub (P6, which needs D-1).
-- **ADR-1137**: the hub's reader stays read-only; a write credential on the hub is open decision D-1.
-- **[E-62](../KONZEPT.md#e-62) and KM-36** (`key-model.md`): a hub-held write credential for GitHub would be a further exception beside the read-only App of E-83; it is open as D-1 and not created by this decision.
+- **ADR-695**: "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges"; the hub merges with its write App (P6, D-1), and the condition `criteria` is checked right before the merge call (D-7).
+- **ADR-1137**: the hub's reader stays read-only; the hub's write credential is the second App of D-1, and the hub keeps every linked pull request of every repository its Apps are installed on (D-2).
+- **[E-62](../KONZEPT.md#e-62) and KM-36** (`key-model.md`): the hub-held write App of D-1 is a further exception beside the read-only App of E-83.
 - **[E-76](../KONZEPT.md#e-76)** and **[E-78](../KONZEPT.md#e-78)**: sharpened by E-88; a device that only runs CI, sessions and VMs is the "plain, interchangeable VM host" of E-78.
 
 ### 8. The work packages
@@ -151,33 +151,49 @@ The inventory lists them with their items:
 - P3: the watch's state comes from the hub's reader (ADR-1137) instead of the device's reads.
 - P4: a generic route for orders from the hub to a session; the hub writes every notice, also those the device writes itself today (the watch's `_told`, `automerge.tell_text` with the device's own notices, the keeper's `notice_of`, the monitor notices).
 - P5: the auto-merge facts are read on the hub, with loud read errors (section 4).
-- P6: the auto-merge is carried out on the hub (needs D-1).
+- P6: the auto-merge is carried out on the hub (with the write App of D-1, `criteria` as D-7 says).
 - P7: the pull request text rule runs on the hub.
 - P8: outcomes and obligations of merged pull requests come from the hub's state.
 - P9: the branch keeper and the moved-target check run on the hub (D-4, D-5).
-- P10: the approval gate runs as a job of the hub (needs D-1 for its check run `agent/approval`, and D-3 for what of the central executor it takes).
-- P11a: the coordination part of the CI controller moves to the hub (needs D-1 for its statuses, check runs and gate dispatches).
-- P11b: the CI job queue lives on the hub (WP-20 of ADR-820, E-78); D-6 decides how a CI job gets its code.
+- P10: the approval gate runs as a job of the hub (its check run `agent/approval` with the write App of D-1; it moves into the hub process as D-3 says).
+- P11a: the coordination part of the CI controller moves to the hub (its statuses, check runs and gate dispatches with the write App of D-1).
+- P11b: the CI job queue lives on the hub (WP-20 of ADR-820, E-78); a CI job gets its code as D-6 says.
 - P12: the rest: the alarms of the App webhooks, the trimmed event feed, the operator audit, WP-12 (the mode drivers) and WP-34 (the Telegram bridge).
 
-### 9. Open decisions for the owner
+### 9. Decisions of the owner
 
-The owner is being asked; none of these is decided here.
+The owner decided all of them on 2026-12-15 (order of 22:15 CET: take the recommended option for each); D-7 was added with that order.
 
 - **D-1 A write credential on the hub.**
   Merge, ready marking and gate dispatch need a GitHub credential that can write, and so do check runs and commit statuses: the approval gate writes the check run `agent/approval`, and the CI controller writes statuses and check runs and dispatches the gate (`src/agent_runner/ci/github.py` lines 22, 79 and 83).
   P6, P10 and P11a need it.
-  Recommended: a second GitHub App that only the hub holds, with only the write permissions these need, beside the read-only App of ADR-1137.
+  Decided: a second GitHub App held only by the hub, beside the read-only App of ADR-1137.
+  It has exactly the write permissions needed: contents and pull requests write for the merge and the ready marking, actions write for the gate dispatch, checks write and commit statuses write.
+  Its key lives in the hub's service environment like the key of the reader App.
+  Creating and installing it is an operator step.
 - **D-2 Repositories that are not core repositories.**
-  ADR-1137 reads only the core repositories; whether and how the hub coordinates the pull requests of other repositories is open.
+  ADR-1137 reads only the core repositories.
+  Decided: the hub's coordination covers every repository the hub's Apps are installed on.
+  The hub stores the repository and the number of every linked pull request in the clear, as ADR-1137 does for the core repositories.
 - **D-3 What of the central executor of ADR-538 moves into the hub.**
-  Credential functions stay with the central executor today; which of them serve coordination and move is open.
+  Decided: everything of the central executor that is coordination moves into the hub process: the approval gate, the measuring of quotas and subscriptions, and the audits of webhooks and Apps.
+  The custody of credentials for sessions (the model relay, the logins) stays with ADR-538 P4 to P6.
 - **D-4 The branch keeper's commits.**
-  The branch keeper writes merge commits on the branches of tasks; whether the hub writes them or a session is told to is open.
+  Decided: the hub only detects and instructs; the session makes every commit itself with its own operations.
+  The branch keeper writes no commit.
 - **D-5 The moved-target check.**
-  It reads the text of a session's turn end, which the hub must not read; where it runs is open.
+  It reads the text of a session's turn end, which the hub must not read.
+  Decided: the guest applies a rule the hub sends for the text check (ADR-820 D-820-5).
+  Its GitHub part comes from the hub's state.
 - **D-6 How CI jobs get code without a device credential.**
-  A CI job checks out the head it tests; how it gets the code without a credential on the device is open.
+  A CI job checks out the head it tests.
+  Decided: the hub queues the CI jobs and mints, per job, a short-lived read token for one repository that only the job's CI VM receives.
+  An image build pushes the same way, with a registry token per job.
+- **D-7 The auto-merge condition `criteria`.**
+  The condition `criteria` covers the merge criteria of the workgroup, separate duties, protected branches and that the merger is no author, committer or reviewer.
+  Decided: it is checked only right before the merge call, by the pre-merge check under the merge lock.
+  A breach is a loud refusal that names the rule.
+  The hub builds every other fact of the auto-merge itself.
 
 ## Consequences
 
