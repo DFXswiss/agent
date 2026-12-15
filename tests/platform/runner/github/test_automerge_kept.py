@@ -66,6 +66,11 @@ def live_merger(monkeypatch: pytest.MonkeyPatch, *, live: bool = True) -> tuple[
     return merger, clock, reads
 
 
+def daemon(merger: Merger) -> Any:
+    """The merge account's client with what `live_merger` gave it (its cache, meter and clock)."""
+    return merger.client
+
+
 def env_of() -> Any:
     lines: list[str] = []
     return SimpleNamespace(context=SimpleNamespace(pool="pool"), log=lines.append, lines=lines)
@@ -78,11 +83,12 @@ def test_an_unchanged_head_is_not_read_again_while_the_webhooks_are_live(monkeyp
     async def body() -> None:
         first = await automerge.facts_of(env, TARGET, ORDER)
         again = await automerge.facts_of(env, TARGET, ORDER)
-        assert first is not None and again is not None
+        assert first is not None
+        assert again is not None
         assert {**again.facts, "head_at": None} == {**first.facts, "head_at": None}
         assert (again.head_sha, again.base_ref) == (first.head_sha, first.base_ref)
         assert len(reads) == 1
-        assert merger.client.meter.webhooks == {automerge.KEPT_WHAT: 1}
+        assert daemon(merger).meter.webhooks == {automerge.KEPT_WHAT: 1}
         # each round still asks for the pull request itself (a conditional read GitHub answers `304`, not counted)
         assert merger.client.paths("GET").count(PULL[1]) == 2
 
@@ -92,7 +98,7 @@ def test_an_unchanged_head_is_not_read_again_while_the_webhooks_are_live(monkeyp
 def test_every_change_the_facts_rest_on_reads_them_again(monkeypatch: pytest.MonkeyPatch) -> None:
     merger, _clock, reads = live_merger(monkeypatch)
     env = env_of()
-    cache: quota.ResponseCache = merger.client.cache
+    cache: quota.ResponseCache = daemon(merger).cache
     other = replace(ORDER, checks=("e2e",))
 
     async def body() -> None:
@@ -151,7 +157,7 @@ def test_without_live_webhooks_every_round_reads_the_facts(monkeypatch: pytest.M
         for _ in range(3):
             assert await automerge.facts_of(env, TARGET, ORDER) == read_as()
         assert len(reads) == 3
-        assert merger.client.meter.webhooks == {}
+        assert daemon(merger).meter.webhooks == {}
         assert merger.client.paths("GET").count(PULL[1]) == 0  # no read of its own: the round reads as before
         assert TARGET.key not in automerge._kept(env.context)
 
@@ -205,14 +211,16 @@ def test_kept_facts_carry_the_time_of_the_round_when_their_head_at_was_a_read_ti
     async def body() -> None:
         first = await automerge.facts_of(env, TARGET, ORDER)
         kept = await automerge.facts_of(env, TARGET, ORDER)
-        assert first is not None and kept is not None
+        assert first is not None
+        assert kept is not None
         assert first.facts["head_at"] == "2099-01-01T00:00:00.000Z"
         assert kept.facts["head_at"] != first.facts["head_at"]  # a time after the read began is the read's own
         assert {**kept.facts, "head_at": None} == {**first.facts, "head_at": None}
-        merger.client.cache.touch(PATH)
+        daemon(merger).cache.touch(PATH)
         pushed = await automerge.facts_of(env, TARGET, ORDER)
         again = await automerge.facts_of(env, TARGET, ORDER)
-        assert pushed is not None and again is not None
+        assert pushed is not None
+        assert again is not None
         assert again.facts["head_at"] == pushed.facts["head_at"] == "2026-12-11T10:00:00.000Z"  # a push time stays
 
     asyncio.run(body())
