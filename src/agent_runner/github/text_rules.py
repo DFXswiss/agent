@@ -78,8 +78,9 @@ their own. Every other text follows the visible rule; the word "review" alone ch
 **Linear time.** The runner judges a text on its single event loop, and a session or a pull request author writes the
 text, so every rule here runs in time linear in the length of the text, with the verdicts of the plain patterns: no
 pattern tries a run of characters again from every start inside it (`_PLACEHOLDER`, `_AUTOLINK`, `_SENTENCE_END`,
-`_EMPHASIS`, `_ALSO`, `_CLOSING_HASHES`), and where a pattern would scan the rest of the text again from many starts, a
-function bounds it (`_upto`, `_sub_tags`, `_uncommented`, `_inline_code`, `_reported`).
+`_EMPHASIS`, `_ALSO`, `_CLOSING_HASHES`); where a pattern would scan the rest of the text again from many starts, it is
+searched only up to the last character its matches end with (`_upto`, `_sub_tags`, `_uncommented`); and two patterns
+are replaced by a scan of their own (`_inline_code` for inline code, `_reported` for `_REPORTED` with its asides).
 """
 
 from __future__ import annotations
@@ -126,9 +127,7 @@ NUMBERS = {
 }
 _COMMENT = re.compile(r"(?<!\\)<!--(?:-?>|.*?-->)", re.DOTALL)
 """An HTML comment as GitHub reads it: `<!-->` and `<!--->` end at once and hide nothing; an escaped `\\<!--` is
-text (so is every escaped tag below). Searched only up to the last `-->` (`_uncommented`)."""
-_SHORT_COMMENT = re.compile(r"(?<!\\)<!---?>")
-"""The comments `_COMMENT` can still find after the last `-->` of a text: `<!-->` and `<!--->`."""
+text (so is every escaped tag below). Every match ends with `-->`: searched only up to the last one (`_uncommented`)."""
 _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _INDENTED = re.compile(r"^(?: {4}|\t)")
@@ -248,9 +247,16 @@ findings`, `Review 1 and Review 2 found no defects`, `Reviews 1 and 2: no defect
 with `_reported`, never with a plain `finditer`."""
 _RUN_AT = re.compile(rf"\b(?=(?:{_FIRST_RUN}|{_SECOND_RUN})\b)", re.IGNORECASE)
 """Where `_REPORTED` can start: before a run's name."""
-_ONE = re.compile(_ONE_RUN, re.IGNORECASE)
-_STEP = re.compile(rf"{_JOIN}(?:(?P<run>{_ONE_RUN})|{_NUMBER_ONLY})", re.IGNORECASE)
-"""One more run of a chain `_REPORTED` names, after its join: a run's name (`run`) or a number alone."""
+_RUN_NAME = re.compile(rf"\b(?:{_FIRST_RUN}|{_SECOND_RUN})\b", re.IGNORECASE)
+"""A run's name in a chain of `_REPORTED`, without its aside."""
+_NUMBER = re.compile(r"[12]\b")
+"""A further run's number alone in a chain of `_REPORTED`, without its aside."""
+_OPENS = re.compile(r"\s*\(")
+"""The start of the aside after a run's name or number, which ends at the next `)`."""
+_JOINED = re.compile(_JOIN, re.IGNORECASE)
+_TAIL = re.compile(rf"{_LINK}{_RESULT}", re.IGNORECASE)
+"""What ends a match of `_REPORTED` after its chain of runs: the link and the result."""
+_PARENS = re.compile(r"[()]")
 _ASIDE = re.compile(r"\([^)]*\)")
 NAMED_REPORT = (
     "The text names DFX-LOCAL-CI, and the A38 guard reads every comment that does as a local CI report (KONZEPT E-80);"
@@ -407,10 +413,10 @@ def _upto(text: str, close: str) -> int:
 
 
 def _uncommented(text: str) -> str:
-    """`text` without its HTML comments (`_COMMENT`), in linear time: a comment that is not `<!-->` or `<!--->` ends
-    at a `-->`, so after the last one only those two remain (`_SHORT_COMMENT`)."""
+    """`text` without its HTML comments (`_COMMENT`), in linear time: every comment ends with `-->` (`<!-->` and
+    `<!--->` too), so it is searched only up to the last `-->` (`_upto`)."""
     cut = _upto(text, "-->")
-    return _COMMENT.sub("", text[:cut]) + _SHORT_COMMENT.sub("", text[cut:])
+    return _COMMENT.sub("", text[:cut]) + text[cut:]
 
 
 def _sub_tags(pattern: re.Pattern[str], replace: str, text: str) -> str:
@@ -934,38 +940,96 @@ def pull_shape(body: str) -> list[Broken]:
     return _unmarked(body)
 
 
-def _reported(line: str) -> Iterator[re.Match[str]]:
-    """The matches of `_REPORTED` in `line`, exactly those its `finditer` yields, in linear time. Where no result
-    follows the runs named from one start, none follows from any run that start's chain of joined runs reaches either:
-    every chain from that run continues the chain from the start. `finditer` tried each of them again and walked the
-    rest of the chain each time (quadratic time); here a failed start marks the runs of its chain as tried."""
-    tried: set[int] = set()
+def _asides(line: str) -> dict[int, int]:
+    """Where the aside `\\([^)]*\\)` that starts at each `(` of `line` ends: after the next `)`; a `(` without a later
+    `)` opens none. One pass from the end of the line."""
+    ends: dict[int, int] = {}
+    close = -1
+    for paren in reversed([found.start() for found in _PARENS.finditer(line)]):
+        if line[paren] == ")":
+            close = paren + 1
+        elif close >= 0:
+            ends[paren] = close
+    return ends
+
+
+def _ways(line: str, end: int, asides: dict[int, int]) -> list[int]:
+    """Where a run of a chain of `_REPORTED` may end when its name or number ends at `end`, in the order the pattern
+    tries them: after its aside (`(?:\\s*\\([^)]*\\))?`) when one follows, else, or then, at `end`."""
+    opened = _OPENS.match(line, end)
+    if opened is not None and opened.end() - 1 in asides:
+        return [asides[opened.end() - 1], end]
+    return [end]
+
+
+def _steps(line: str, at: int, asides: dict[int, int]) -> list[int]:
+    """Where one more run of a chain of `_REPORTED` (a join, then a run's name or a number alone) may end from
+    `at`, in the order the pattern tries them. A join's spaces are taken whole: a name or a number never starts with a
+    space, so a shorter join leaves no run behind it."""
+    joined = _JOINED.match(line, at)
+    if joined is None:
+        return []
+    run = _RUN_NAME.match(line, joined.end()) or _NUMBER.match(line, joined.end())
+    return [] if run is None else _ways(line, run.end(), asides)
+
+
+def _rest(line: str, at: int, asides: dict[int, int], ends: dict[int, int | None]) -> int | None:
+    """Where the rest of `_REPORTED` after its first run - further joined runs, then the link and the result - ends
+    when it starts at `at`, as the pattern decides it: one more run first, in the order of `_steps`, else the link and
+    the result at `at` (`_TAIL`); None when nothing matches. Each start is decided once (`ends`), without recursion."""
+    stack = [at]
+    while stack:
+        here = stack[-1]
+        if here in ends:
+            stack.pop()
+            continue
+        nexts = _steps(line, here, asides)
+        undecided = [step for step in nexts if step not in ends]
+        if undecided:
+            stack.extend(undecided)
+            continue
+        end = next((ends[step] for step in nexts if ends[step] is not None), None)
+        if end is None:
+            tail = _TAIL.match(line, here)
+            end = None if tail is None else tail.end()
+        ends[here] = end
+        stack.pop()
+    return ends[at]
+
+
+def _reported(line: str) -> Iterator[tuple[int, int]]:
+    """The spans of the matches of `_REPORTED` in `line`, exactly those its `finditer` yields, in linear time. The
+    pattern itself scanned to the next `)` again from every aside (`review 1 (` repeated) and walked the rest of a chain
+    of joined runs again from every run of it (quadratic time); here every aside's end is found in one pass
+    (`_asides`) and the rest of the pattern is decided once per position (`_rest`), in the order the pattern tries its
+    ways, so the first way that matches is the pattern's."""
+    asides = _asides(line)
+    ends: dict[int, int | None] = {}
     end = 0
     for at in (start.start() for start in _RUN_AT.finditer(line)):
-        if at < end or at in tried:
+        if at < end:
             continue
-        found = _REPORTED.match(line, at)
-        if found is not None:
-            end = found.end()
-            yield found
+        name = _RUN_NAME.match(line, at)
+        if name is None:  # never: _RUN_AT found a name here
             continue
-        step = _ONE.match(line, at)
-        while step is not None:
-            step = _STEP.match(line, step.end())
-            if step is not None and step.group("run") is not None:
-                if step.start("run") in tried:
-                    break
-                tried.add(step.start("run"))
+        for way in _ways(line, name.end(), asides):
+            found = _rest(line, way, asides, ends)
+            if found is not None:
+                end = found
+                yield at, found
+                break
 
 
 def reports_review(body: str) -> set[str]:
     """The review runs (`first`, `second`) that lines of `body` report a result of (module docstring)."""
     runs: set[str] = set()
     for line in without_code(body).splitlines():
-        for reported in _reported(plain(line)):
-            named = _RUN.finditer(reported.group(0))
+        read = plain(line)
+        for start, end in _reported(read):
+            reported = read[start:end]
+            named = _RUN.finditer(reported)
             runs |= {name for match in named for name, text in match.groupdict().items() if text}
-            numbers = _ALSO.finditer(_ASIDE.sub("", reported.group(0)))
+            numbers = _ALSO.finditer(_ASIDE.sub("", reported))
             runs |= {"first" if match.group(1) == "1" else "second" for match in numbers}
     return runs
 

@@ -38,7 +38,7 @@ OLD_CLOSING_HASHES = re.compile(r"[ \t]+#+[ \t]*$")
 OLD_INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
 OLD_COMMENT = re.compile(r"(?<!\\)<!--(?:-?>|.*?-->)", re.DOTALL)
 """The patterns as they were before (develop at aba82e78e0); `_TAG`, `_BREAK`, `_ANY_TAG` and `_REPORTED` are unchanged
-and only searched differently."""
+and only searched differently (`_REPORTED` stays the reference of `_reported`)."""
 
 PIECES = (
     *"`<>!?-.@_ \t()#*:,/&+12aeonrstvwxz\\\"'",
@@ -135,6 +135,42 @@ def generated_cases(count: int = 6000, seed: int = 1152) -> list[str]:
 
 CASES = existing_cases() + generated_cases()
 
+ASIDE_PIECES = (
+    "review 1",
+    "Review 2",
+    "first review",
+    "zweiter review",
+    "(",
+    ")",
+    " (",
+    "(x",
+    "(Model A)",
+    " ",
+    ", ",
+    " and ",
+    "/",
+    "1",
+    "2",
+    ": ",
+    " - ",
+    "no defects",
+    "3 findings",
+    "approved",
+    "found ",
+    "result ",
+)
+"""The parts of the generated chains of `_REPORTED`: run names, numbers, joins, links, results and asides that open,
+close, nest or never close."""
+
+
+def aside_cases(count: int = 6000, seed: int = 1249) -> list[str]:
+    """Chains of up to 16 random parts (`ASIDE_PIECES`), the same on every run."""
+    pick = random.Random(seed)
+    return ["".join(pick.choice(ASIDE_PIECES) for _ in range(pick.randint(1, 16))) for _ in range(count)]
+
+
+ASIDE_CASES = aside_cases()
+
 
 def spans(found: Iterator[re.Match[str]]) -> list[tuple[tuple[int, int], tuple[str | None, ...]]]:
     return [(match.span(), match.groups()) for match in found]
@@ -215,10 +251,17 @@ def test_reported_finds_as_before() -> None:
         "review 1 (a (b) no defects, review 2 and 1 found 3 findings",
         "Review 1, review 2, x Review 2, Review 1 passed",
         "review 1 (review 2, review 1 (x) , review 2 x",
+        "review 1 (review 1 (review 1 (x) no defects",
+        "review 1 (a) (b) approved, review 2 ( ) and 1 (c passed) passed",
+        "review 1 (: no defects",
+        "review 1 (x) and 2 (y and review 2 (z) found 2 findings)",
+        "Review 1 ((x)) passed, review 2 (x))) approved",
     ]
-    for text in [*CASES, *extra]:
+    for text in [*CASES, *extra, *ASIDE_CASES]:
         for line in text.split("\n"):
-            assert spans(text_rules._REPORTED.finditer(line)) == spans(text_rules._reported(line)), line
+            assert [match.span() for match in text_rules._REPORTED.finditer(line)] == list(
+                text_rules._reported(line)
+            ), line
 
 
 def test_upto() -> None:
@@ -239,13 +282,13 @@ def test_inline_code_spans() -> None:
 
 def test_reported_skips_the_runs_of_a_failed_chain() -> None:
     line = "review 1, review 2, review 1 / 2, review 2 and nothing; review 1: no defects"
-    assert [match.group(0) for match in text_rules._reported(line)] == ["review 1: no defects"]
+    assert [line[start:end] for start, end in text_rules._reported(line)] == ["review 1: no defects"]
     assert text_rules.reports_review(line) == {"first"}
     looped = "review 1, review 2, review 1, review 2"
     assert list(text_rules._reported(looped)) == []
     # the run inside the first run's aside starts a chain of its own, which ends in the first chain's last run
     merged = "review 1 (review 2, review 1 (x) , review 2 x"
-    assert list(text_rules._reported(merged)) == list(text_rules._REPORTED.finditer(merged)) == []
+    assert list(text_rules._reported(merged)) == [match.span() for match in text_rules._REPORTED.finditer(merged)] == []
     assert text_rules.reports_review("Reviews 1   and 2: no defects") == {"first", "second"}
 
 
@@ -285,6 +328,10 @@ def _long(part: str, end: str = "x", start: str = "") -> str:
         ("tag", lambda: text_rules.visible(_long("<details"))),
         ("reported", lambda: list(text_rules._reported(_long("review 1, ")))),
         ("reported_numbers", lambda: list(text_rules._reported(_long(", 1", start="review 1")))),
+        ("reported_open_asides", lambda: list(text_rules._reported(_long("review 1 (")))),
+        ("reported_closed_asides", lambda: list(text_rules._reported(_long("review 1 (", end=")")))),
+        ("reported_aside_chain", lambda: list(text_rules._reported(_long("review 1 (x), ")))),
+        ("reports_review_asides", lambda: text_rules.reports_review(_long("review 1 ("))),
     ],
 )
 def test_an_adversarial_text_is_decided_fast(name: str, work: Callable[[], object]) -> None:
@@ -292,7 +339,7 @@ def test_an_adversarial_text_is_decided_fast(name: str, work: Callable[[], objec
 
 
 @pytest.mark.timing
-@pytest.mark.parametrize("part", ["!", "_", "`", " ", "<!--", "<details", "<", "review 1, ", "<a@b."])
+@pytest.mark.parametrize("part", ["!", "_", "`", " ", "<!--", "<details", "<", "review 1, ", "review 1 (", "<a@b."])
 def test_a_whole_adversarial_pull_request_text_is_judged_fast(part: str) -> None:
     rule = text_rules.repo_rule((HERE.parents[3] / "CONTRIBUTING.md").read_text(encoding="utf-8"), "CONTRIBUTING.md")
     assert rule is not None
