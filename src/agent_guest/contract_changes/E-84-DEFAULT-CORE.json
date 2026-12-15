@@ -1,0 +1,6 @@
+{
+  "summary": "The cpus of workvm_exec and workvm_browse are described with the default of 1 core when a call names no size (KONZEPT E-84 point 2, owner decision of 2026-12-15); the inputs themselves are unchanged.",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}

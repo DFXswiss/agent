@@ -24,6 +24,9 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   `state=obligation`, the merged pull requests whose merge obligation is open, ADR-1153), for `--org` in every
   workgroup of the org the user can read, and adds each task's verified title (for `--task` read from that task's
   title events alone; `--fresh` verifies every title again). It answers from the hub alone and asks no device.
+- `pr list --by-person --wg|--org` prints instead, per workgroup, the open pull requests older than 24 hours per
+  responsible person as the hub counts them (`stale_people` of one request of one row, `pr_by_person`,
+  contracts/changes/PR-STALE-BY-PERSON.md).
 - `pr show`, `pr unlink` and `pr fix-conflicts` find a pull request by looking its tag up under every epoch the user
   holds of every readable workgroup (`--wg`: of that one), `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`. `pr show`
   reads the involvement instead, which carries the link as well - all tags in one read, `GET /v1/me/pr-involvement`
@@ -69,6 +72,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import hashlib
 import json
 import re
@@ -76,7 +80,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import autofix, involvement, tasks, weblinks
+from agent_platform import autofix, involvement, tasks, tickets, weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -629,13 +633,8 @@ def pr_list(
     if task is not None:
         row = _task_row(account, task)
         groups = [(find_org(account, str(row["wg_id"])), str(row["wg_id"]))]
-    elif wg is not None:
-        groups = [(find_org(account, uuid_argument(wg)), wg)]
     else:
-        org = uuid_argument(str(org))
-        if org not in {str(item.get("org_id")) for item in account.me().get("orgs", []) if isinstance(item, dict)}:
-            raise PlatformError("no_org")
-        groups = [(org, found) for found in _readable(account, org)]
+        groups = _groups(account, wg, org)
     links: list[dict[str, Any]] = []
     skipped = 0
     for place_org, place_wg in groups:
@@ -670,6 +669,68 @@ def _shown_state(hub: Hub, orgs: list[str], repo: str, number: int) -> dict[str,
         if repo.lower() in hub.repos(org):
             return hub.read(org, repo, number)
     return answer(repo, number, None, None)
+
+
+def _groups(account: Account, wg: str | None, org: str | None) -> list[tuple[str, str]]:
+    """`(org, wg)` of `--wg`, or of every workgroup of `--org` the user reads (`no_org` for an org not theirs)."""
+    if wg is not None:
+        return [(find_org(account, uuid_argument(wg)), wg)]
+    org = uuid_argument(str(org))
+    if org not in {str(item.get("org_id")) for item in account.me().get("orgs", []) if isinstance(item, dict)}:
+        raise PlatformError("no_org")
+    return [(org, found) for found in _readable(account, org)]
+
+
+def _stale_people(value: object) -> list[dict[str, Any]] | None:
+    """`stale_people` of a list answer (contracts/changes/PR-STALE-BY-PERSON.md) when it has the contract's form,
+    else None."""
+    if not isinstance(value, list):
+        return None
+    found: list[dict[str, Any]] = []
+    for item in value:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"person_id", "count"}
+            or not is_uuid7(item["person_id"])
+            or not _count(item["count"], 2**53 - 1)
+            or item["count"] < 1
+        ):
+            return None
+        found.append({"person_id": item["person_id"], "count": item["count"]})
+    # each person once, as the web client's parser asks (`web/src/core/pulls/links.ts` `parseStalePeople`)
+    return found if len({item["person_id"] for item in found}) == len(found) else None
+
+
+def pr_by_person(account: Account, where: tuple[str | None, str | None, str | None]) -> dict[str, Any]:
+    """`pr list --by-person`: per workgroup of `--wg` or `--org` the open pull requests older than 24 hours per
+    responsible person, exactly as the hub counts them (`stale_people` of the first page of the open list, one request
+    of one row per workgroup; contracts/changes/PR-STALE-BY-PERSON.md), each person with the name the member directory
+    shows (`tickets.person_names`; null for a person it does not name). The tool counts nothing itself: a hub whose
+    feature `pulls_stale_by_person` is off, or an older one, sends no `stale_people` and the workgroup has `people`
+    null; a malformed answer is `response_invalid`."""
+    wg, task, org = where
+    if task is not None:
+        raise PlatformError("invalid_argument", reason="by_person")
+    found: list[dict[str, Any]] = []
+    # the member directory of an organization is read once, however many of its workgroups name persons
+    named = functools.cache(lambda place: tickets.person_names(account, place))
+    for place_org, place_wg in _groups(account, wg, org):
+        try:
+            answer = _page(account, place_wg, {"state": "open", "limit": 1})
+        except PlatformError as error:
+            if not _older_hub(error):
+                raise
+            answer = {}
+        counts, sent = answer.get("counts"), answer.get("stale_people")
+        people = None if sent is None else _stale_people(sent)
+        stale = counts.get("stale") if isinstance(counts, dict) else None
+        if sent is not None and (people is None or not _count(stale, 2**53 - 1)):
+            raise unverified("response_invalid")
+        if people is not None:
+            names = named(place_org)
+            people = [{**item, "name": names.get(item["person_id"])} for item in people]
+        found.append({"org_id": place_org, "wg_id": place_wg, "stale": stale, "people": people})
+    return {"workgroups": found}
 
 
 def pr_show(account: Account, ref: str, wg: str | None, status: bool, *, fresh: bool = False) -> dict[str, Any]:
@@ -867,6 +928,11 @@ def pr_auto_fix(account: Account, ref: str, setting: str | None, wg: str | None)
 
 
 def _list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    if args.by_person:
+        # the breakdown reads no link and no state: an option of the list of links is refused, never ignored
+        if args.all or args.obligations or args.fresh or args.no_status:
+            raise PlatformError("invalid_argument", reason="by_person")
+        return pr_by_person(account, (args.wg, args.task, args.org))
     return pr_list(
         account,
         (args.wg, args.task, args.org),
@@ -928,6 +994,12 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--no-status", action="store_true", help="without any state")
     sub.add_argument("--fresh", action="store_true", help=LIST_FRESH_HELP)
+    sub.add_argument(
+        "--by-person",
+        action="store_true",
+        help="instead of the links: the open pull requests older than 24 hours per responsible person, as the hub"
+        " counts them (--wg or --org; not with --task, --all, --obligations, --fresh or --no-status)",
+    )
     sub = tree.command(
         group,
         "show",

@@ -2753,7 +2753,8 @@ covers that.
   - Kind: choose, policy-check
   - Where: `src/agent_runner/workvm/resources.py` `declared` (916), `_Resolver` (616), `choose` (934), `smallest` (925); `manager.py` `WorkVms._declared` (1167), `WorkVms._call` (3385); `testrun.py` `TestRuns._choice` (320)
   - Decides: which script a command runs, what it declares and the smallest size that gives it; an invalid declaration refuses the call.
-    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D8) a declaration names `cpus=N` (memory, if named, exactly 2·N GiB), the larger of the declared and the requested cores counts, and a call with neither is refused with `vm_size_invalid` instead of running on `standard`.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D8) a declaration names `cpus=N` (memory, if named, exactly 2·N GiB), the larger of the declared and the requested cores counts.
+    A call with neither gets the default the hub names in the device state (`default_cpus`, 1 core: KONZEPT E-84 point 2, owner decision of 2026-12-15) - without it the call is refused with `vm_size_invalid`, never run on a size of the device's own.
   - Package: WP-19
 - ID: WV-04
   - Risk: medium

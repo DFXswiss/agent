@@ -65,6 +65,10 @@ describe('the answer of the used device capacity per hour', () => {
     ['no count of the people', { ...RUNNER_HOURS, people_count: null }],
     ['an hour without a time', { ...RUNNER_HOURS, hours: [{ start: 'x', core_seconds: 1 }, RUNNER_HOURS.hours[1]] }],
     ['an hour that is no object', { ...RUNNER_HOURS, hours: ['x', RUNNER_HOURS.hours[1]] }],
+    [
+      'an hour whose time is no text',
+      { ...RUNNER_HOURS, hours: [{ start: 1, core_seconds: 1 }, RUNNER_HOURS.hours[1]] },
+    ],
     ['an hour with a text', { ...RUNNER_HOURS, hours: [{ start: H1, core_seconds: '1' }, RUNNER_HOURS.hours[1]] }],
     ['a person without total', { ...RUNNER_HOURS, people: [{ ...RUNNER_HOURS.people[0], total: null }] }],
     ['a person without ID', { ...RUNNER_HOURS, people: [{ ...RUNNER_HOURS.people[0], user_id: '' }] }],

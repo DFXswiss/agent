@@ -1,0 +1,248 @@
+# Coordination on the device: inventory and moves
+
+Status: working basis, 2026-12-15, read at `develop` 6bb135b.
+Owner's rule [E-88](KONZEPT.md#e-88) (2026-12-15): hub work runs only on the hub; a runner device runs CI jobs, the sessions of tasks and Ubuntu VMs, plus only what these strictly need ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
+This inventory lists, each with its class, what the runner's registries hold (daemon tasks, device request kinds, reconcile steps and WebSocket hints, `agent_runner.registry`), every route of the hub's device API the device's code names and every module of the device that calls GitHub.
+The device's code is `src/agent_runner`, `src/agent_guest` and the legacy modules the runner imports (the list of `test_runner_decisions.py`, ADR-820 section 1).
+It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) (rule [E-76](KONZEPT.md#e-76), decisions) for coordination.
+The guard `tests/platform/test_runner_coordination.py` keeps it true: the files of `tests/platform/runner_coordination/` name every entry, `execution.json` with its class and one file per work package (`P1.json` to `P12.json`, `P11a.json`) for the coordination it moves.
+Each package file has its own `ceiling`, which only goes down (`tests/platform/test_runner_coordination_ceiling.py`), so parallel work packages never edit the same file.
+What the guard does not cover (a function inside a module, a path the scan does not know) is listed under "Limits of the guard".
+
+## Classes
+
+- `execution:CI`: running a CI check in a VM the hub ordered.
+- `execution:session`: running the session of a task: its agent program, operations, prompts, subagents, checkpoints and model use.
+- `execution:VM`: running Ubuntu VMs: work VMs, guests, the pool, the Mac.
+- `execution:support`: what the three strictly need: pairing, heartbeat, capacity, transport, the local store and its sync, retention of the device's own files, metrics, the self-check, receiving the device's own jobs and reporting their results.
+- `credential`: a credential function of [ADR-538](adr/538-a-runner-is-only-hardware.md) (logins, quota and subscription measuring, the model relay, DFX keys); it moves to the central executor with ADR-538, not with ADR-1316.
+- coordination: everything else; the entry names the work package (P1 to P12) that moves it to the hub.
+  A task, step or module that does coordination besides execution carries the package until the coordination left it.
+
+## Daemon tasks
+
+The daemon tasks of the runner's registry (`<area>/tasks.py:TASKS`); `src/agent_guest` has no registry of its own.
+
+| Task | Module | Class |
+|---|---|---|
+| `github_branch_keeper` | `github/tasks.py` (watch, keeper, moved target) | P9 |
+| `github_approval_gate` | `github/approval_gate.py` | P10 |
+| `github_repo_overview` | `github/overview.py` | P1 |
+| `github_events` | `github/events.py` | P12 |
+| `github_operator_users` | `github/operator_audit.py` | P12 |
+| `telegram` | `telegram/tasks.py` | P12 |
+| `github_budgets` | `github/budgets.py` (the App webhook audit `read_apps`; the budget report is support) | P12 |
+| `contexts` | `contexts/tasks.py` (outcomes and obligations; checkpoints and links are support) | P8 |
+| `ci` | `ci/tasks.py` (the controller's coordination; running a check is `execution:CI`) | P11a |
+| `github_fix_orders` | `github/autofix.py` (hands the hub's fix orders) | execution:support |
+| `operations` | `operations/tasks.py` | execution:session |
+| `prompts` | `prompts/tasks.py` | execution:session |
+| `guestlink` | `sessions/tasks.py` | execution:session |
+| `subagents` | `subagents/tasks.py` | execution:session |
+| `agent_liveness` | `startguard/tasks.py` | execution:session |
+| `model_fallback` | `model/tasks.py` | execution:session |
+| `usage_merge` | `model/tasks.py` | execution:session |
+| `vm-pool` | `vm/tasks.py` | execution:VM |
+| `vm-idle` | `vm/tasks.py` | execution:VM |
+| `vm-class` | `vm/tasks.py` | execution:VM |
+| `workvm` | `workvm/tasks.py` | execution:VM |
+| `workvm_health` | `workvm/tasks.py` | execution:VM |
+| `mac` | `mac/tasks.py` | execution:VM |
+| `inbox` | `inbox/tasks.py` | execution:support |
+| `sync` | `sync/tasks.py` | execution:support |
+| `ws` | `sync/tasks.py` | execution:support |
+| `reconcile` | `reconcile/tasks.py` | execution:support |
+| `requests` | `requests/tasks.py` | execution:support |
+| `retention` | `retention/tasks.py` | execution:support |
+| `self-check` | `selfcheck/tasks.py` | execution:support |
+| `metrics` | `metrics/tasks.py` | execution:support |
+| `loop-watch` | `metrics/tasks.py` | execution:support |
+| `files-watch` | `metrics/tasks.py` | execution:support |
+| `threads-watch` | `metrics/tasks.py` | execution:support |
+| `billing_meter` | `billing/tasks.py` | execution:support |
+| `revocation` | `assignments/tasks.py` | execution:support |
+| `store-watch` | `store/tasks.py` | execution:support |
+| `operator_subscriptions` | `model/tasks.py` | credential |
+| `quota` | `quota/tasks.py` | credential |
+| `model_relay` | `relay/tasks.py` | credential |
+| `dfx_keys` | `dfxkeys/tasks.py` | credential |
+
+## Device request kinds
+
+The kinds of the runner's registry (`<area>/requests.py:HANDLERS`).
+
+| Kind | Module | Class |
+|---|---|---|
+| `telegram.link` | `telegram/requests.py` | P12 |
+| `github.connect` | `github/requests.py` | credential |
+| `claude.login` | `login/requests.py` | credential |
+| `program.login` | `login/requests.py` | credential |
+| `credential.check` | `login/requests.py` | credential |
+| `mailbox.check` | `login/requests.py` | credential |
+| `mac.restore` | `mac/requests.py` | execution:VM |
+| `process.profile` | `profiling/requests.py` | execution:support |
+| `terminal.attach` | `terminal/requests.py` | execution:session |
+| `vnc.open` | `vnc/requests.py` | execution:session |
+
+## Reconcile steps
+
+The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every reconcile of the device's desired state.
+
+| Step | Module | Class |
+|---|---|---|
+| `mode_drivers` | `modes/reconcile.py` (the drivers of working modes, WP-12) | P12 |
+| `telegram` | `telegram/reconcile.py` | P12 |
+| `credentials` | `credentials/reconcile.py` | credential |
+| `dfx_keys` | `dfxkeys/reconcile.py` | credential |
+| `github_revoke` | `github/reconcile.py` | credential |
+| `github_selection` | `github/reconcile.py` | credential |
+| `agent_profiles` | `profiles/reconcile.py` | execution:session |
+| `agent_start_timeout` | `startguard/reconcile.py` | execution:session |
+| `model` | `model/reconcile.py` | execution:session |
+| `model_fallback` | `model/reconcile.py` | execution:session |
+| `monitor` | `monitor/reconcile.py` (starts `notices.deliver`; the check's runs are session) | P4 |
+| `orchestrator` | `orchestrator/reconcile.py` | execution:session |
+| `pings` | `pings/reconcile.py` (hands the hub's pings to the sessions it runs) | execution:session |
+| `prompts` | `prompts/reconcile.py` | execution:session |
+| `release` | `prompts/reconcile.py` | execution:session |
+| `sessions` | `sessions/reconcile.py` | execution:session |
+| `subagents` | `subagents/reconcile.py` | execution:session |
+| `task_modes` | `modes/reconcile.py` | execution:session |
+| `mac` | `mac/reconcile.py` | execution:VM |
+| `vm_switch` | `vm/reconcile.py` | execution:VM |
+| `workvm` | `workvm/reconcile.py` | execution:VM |
+| `revoked` | `assignments/reconcile.py` | execution:support |
+| `assignments` | `assignments/reconcile.py` | execution:support |
+| `billing` | `billing/reconcile.py` | execution:support |
+| `catchup` | `catchup/reconcile.py` | execution:support |
+| `state` | `reconcile/reconcile.py` | execution:support |
+| `logs` | `reconcile/reconcile.py` | execution:support |
+| `wraps` | `reconcile/reconcile.py` | execution:support |
+| `outbox` | `sync/reconcile.py` | execution:support |
+| `platform_key` | `platformkey/reconcile.py` | execution:support |
+| `platformjoin` | `platformjoin/reconcile.py` | execution:support |
+| `requests` | `requests/reconcile.py` | execution:support |
+| `task_wipe` | `taskwipe/reconcile.py` | execution:support |
+
+## WebSocket hints
+
+The hint kinds of the runner's registry (`<area>/hints.py:HANDLERS`).
+
+| Hint | Module | Class |
+|---|---|---|
+| `github_events` | `github/hints.py` (wakes the event feed) | P12 |
+| `repo_overview` | `github/hints.py` | P1 |
+| `fix_order_now` | `github/hints.py` | execution:support |
+| `credentials` | `credentials/hints.py` | credential |
+| `browser` | `workvm/hints.py` | execution:session |
+| `ping` | `pings/hints.py` | execution:session |
+| `prompt` | `prompts/hints.py` | execution:session |
+| `session.control` | `prompts/hints.py` | execution:session |
+| `session.orchestrator` | `orchestrator/hints.py` | execution:session |
+| `session.start` | `reconcile/hints.py` | execution:session |
+| `decertified` | `reconcile/hints.py` | execution:support |
+| `log` | `reconcile/hints.py` | execution:support |
+| `reconcile` | `reconcile/hints.py` | execution:support |
+| `wraps` | `reconcile/hints.py` | execution:support |
+| `events` | `inbox/hints.py` | execution:support |
+| `hello` | `sync/hints.py` | execution:support |
+| `request` | `requests/hints.py` | execution:support |
+
+## Coordination items
+
+Paths are below `src/agent_runner`, except where a path names its package.
+
+- **Pull request watch** (P3, P4, P5, P6, P7): `github/watch.py` with the route `GET`/`POST /v1/device/pr-watch` reads every linked pull request of a session on this device, its conflict, the pull request text rule (`github/pull_text.py`, P7) and the auto-merge facts (`github/automerge.py` `facts_of`, `read_facts`, from `watch._auto_merge`, P5).
+  - The merge, the ready marking and the gate dispatch of auto-merge run there as well, reported with `POST /v1/device/auto-merge-attempts` (P6).
+  - The device writes notices to the session itself (P4): the watch's `_told` (`github/watch.py` line 1637) hands the text of `automerge.tell_text` (`github/automerge.py` line 2139), with the device's own notices `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY` (lines 275 to 279).
+  - Moves to: the hub's reader of ADR-1137 for the state (P3), the hub for facts, text rule and merge (P5, P7, P6), the hub's notices (P4).
+- **Branch keeper and moved target** (P9, P4): `github/keeper.py`, `github/keeper_migrations.py`, `github/moved_target.py` and the batch reads `github/pullbatch.py`, in the task `github_branch_keeper`.
+  - The keeper writes its notices to the session itself (`notice_of`, `github/keeper.py` line 1101, P4).
+  - Moves to: the hub (open decisions D-4 and D-5), the hub's notices (P4).
+- **Repository overview** (P1): `github/overview.py`, `GET`/`POST /v1/device/repo-overview` and the hint `repo_overview`, retired by ADR-1137 section 9.
+  - Moves to: nothing; it is deleted.
+- **Pull request state through a device** (P2, moved): the device request `github.pull_status` (`github/requests.py`, `github/pull_status.py`), asked through `GET /v1/me/devices?purpose=pull_status` by `src/agent_platform/pulls.py` and the web client.
+  - Moved to: the hub's state (ADR-1137); `pr show`, `pr list` (also `--fresh`) and `pr fix-conflicts` read `GET /v1/orgs/{org}/pulls/summary`, `/pulls` and `/pulls/{owner}/{name}/{number}` (`src/agent_platform/pullstate.py`), the web client `web/src/core/pulls/hubState.ts`.
+  - The request kind, its handler `github/pull_status.py`, the purpose `pull_status` and `P2.json` are gone; rows stored before stay readable (`stored_request_kind`, contracts/changes/ADR-1316-P2.md).
+- **Outcomes and obligations** (P8): `contexts/outcomes.py`, `contexts/obligations.py`, `POST /v1/device/pr-outcomes`, in the task `contexts`.
+  - Moves to: the hub's state of merged pull requests.
+- **Notices to sessions** (P4): `monitor/notices.py` (`PUT /v1/device/monitor/notices/{}`), started by the reconcile step `monitor`, hands the hub's monitor notices to the hosted orchestrator.
+  - The device also writes notices itself: the watch's `_told` (`github/watch.py` line 1637) with `automerge.tell_text` (`github/automerge.py` line 2139) and the device's own `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY` (lines 275 to 279), and the keeper's `notice_of` (`github/keeper.py` line 1101).
+  - The guard lists a module once: `github/watch.py`, `github/automerge.py` and `github/keeper.py` carry several packages and are counted under their first (P3, P5, P9), so these notices have no entry of their own in `P4.json`.
+  - Moves to: one route for orders from the hub to a session; the hub writes every notice.
+- **Approval gate** (P10): `github/approval_gate.py` with the legacy `agent_cli.a38_guard`, the check run `agent/approval`.
+  - Moves to: a job of the hub (open decisions D-1 for writing the check run and D-3).
+- **CI controller, coordination part** (P11a): `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py`, `ci/publish.py` and `ci/links.py` (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`), in the task `ci`.
+  - What they do: polling of pull requests, the start rule, the Review 1 hold, the gate dispatch, `/agent-ci` orders, the status `agent/migrations`, release pull requests, statuses and the attribution of CI to tasks.
+  - The side effects of session operations that serve coordination belong here as well: `pull_update.start_gate` (the gate dispatch) and the label `ci` of the platform's Review 1 (`comments.label_first`).
+  - Running a check itself stays `execution:CI`.
+  - Moves to: the hub (open decision D-1 for its statuses, check runs and dispatches).
+- **CI job queue** (P11b): the queue of CI jobs of the controller (WP-20 of ADR-820, E-78).
+  - Moves to: the hub (open decision D-6).
+- **Leftovers** (P12): the App webhook audit of `github/budgets.py` (`read_apps`, in the task `github_budgets`) and the operator audit `github/operator_audit.py`.
+  - The event feed `github/events.py` (`GET /v1/device/github-events`, the hint `github_events`) and its wake-ups of keeper and gate.
+  - The mode drivers `modes/drivers.py` (`PUT /v1/device/tasks/{}/modes/{}/driver`, the step `mode_drivers`, WP-12 of ADR-820).
+  - The Telegram bridge `telegram/` (`PUT /v1/device/telegram/{}`, the request `telegram.link`, the step `telegram`, WP-34).
+  - Moves to: the hub.
+
+## Hub routes that serve only coordination
+
+The routes in the form the guard scans them (every field `{}`), except where a module names a template.
+
+| Route | Package |
+|---|---|
+| `GET`/`POST /v1/device/pr-watch` | P3 |
+| `POST /v1/device/auto-merge-attempts` | P6 |
+| `POST /v1/device/pr-outcomes` | P8 |
+| `GET`/`POST /v1/device/repo-overview` | P1 |
+| `PUT /v1/device/monitor/notices/{}` | P4 |
+| `GET /v1/device/github-events` | P12 |
+| `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` (the CI controller's lookup) | P11a |
+| `PUT /v1/device/tasks/{}/modes/{}/driver` | P12 |
+| `PUT /v1/device/telegram/{}` | P12 |
+
+## Modules that call GitHub
+
+Every module the guard finds (a GitHub API path, a GraphQL call or an identity client), below `src/agent_runner` unless it names `agent_cli`.
+
+| Module | Class |
+|---|---|
+| `github/watch.py` | P3 |
+| `github/automerge.py` | P5 |
+| `github/pull_text.py` | P7 |
+| `github/keeper.py`, `github/keeper_migrations.py`, `github/moved_target.py`, `github/pullbatch.py` | P9 |
+| `github/overview.py` | P1 |
+| `contexts/outcomes.py`, `contexts/obligations.py` | P8 |
+| `github/approval_gate.py`, `agent_cli.a38_guard` | P10 |
+| `ci/github.py`, `ci/setup.py` | P11a |
+| `github/budgets.py`, `github/events.py` | P12 |
+| `ci/repos.py` (configuration paths only) | execution:CI |
+| `github/app.py`, `github/device_flow.py` | credential |
+| `github/client.py`, `github/ops.py`, `github/quota.py` | execution:support |
+| `agent_cli.a38_review`, `agent_cli.readme_only` (the A38 check of `github.comment`) | execution:session |
+| the other 31 modules of `github/` and `skills/fetch.py` | execution:session (session operations) |
+
+## Work packages
+
+Each package is its own pull request: it moves its items to the hub, removes their entries from its own file `runner_coordination/<package>.json` and lowers that file's `ceiling`.
+
+- **P1** Delete the device reader of ADR-1035: `github/overview.py`, the task `github_repo_overview`, the hint `repo_overview` and `/v1/device/repo-overview`.
+- **P2** (done) `pr show`, `pr list --fresh` and `pr fix-conflicts` answer from the hub's state, also for a kept conflict; the request kind `github.pull_status` is gone, and with its last entries the file `P2.json`.
+- **P3** The watch's state comes from the hub's reader of ADR-1137: `github/watch.py`, `/v1/device/pr-watch`.
+- **P4** One route for orders from the hub to a session; the hub writes every notice (`monitor/notices.py`, the step `monitor`, the watch's `_told` with `automerge.tell_text` and its `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY`, the keeper's `notice_of`).
+- **P5** The auto-merge facts are read on the hub, with every read error shown with GitHub's error and the quota (`github/automerge.py`).
+- **P6** The auto-merge is carried out on the hub (`/v1/device/auto-merge-attempts`); needs D-1.
+- **P7** The pull request text rule runs on the hub (`github/pull_text.py`).
+- **P8** Outcomes and obligations come from the hub's state (`contexts/outcomes.py`, `contexts/obligations.py`, the coordination of the task `contexts`).
+- **P9** Branch keeper and moved-target check run on the hub (the task `github_branch_keeper`); needs D-4 and D-5.
+- **P10** The approval gate runs as a job of the hub (the task `github_approval_gate`, `agent_cli.a38_guard`); needs D-1 and D-3.
+- **P11a** The coordination part of the CI controller moves to the hub: `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py`, `ci/publish.py`, `ci/links.py`, `start_gate`, `label_first`; needs D-1.
+- **P11b** The CI job queue lives on the hub (WP-20, E-78); needs D-6.
+- **P12** The leftovers: App webhook alarms (`github_budgets`), the event feed, the operator audit, WP-12 (`mode_drivers`) and WP-34 (the Telegram bridge).
+
+## Limits of the guard
+
+- The guard lists a GitHub caller by module, not by function: a module whose main role is a session operation is `execution:session` even where one of its functions serves coordination (`pull_update.start_gate`, `comments.label_first`); the items above name them, and the review finds them.
+- A module that calls GitHub only through a helper of another module is found through its task, step, hint, route or the helper's module, not by its own name.
+- The registries name what the runner runs; work that a registered task or step starts inside itself is found only through its routes and GitHub calls.
+- The scan is a net, not a proof (`REVIEW.md`, "Hub work runs only on the hub").

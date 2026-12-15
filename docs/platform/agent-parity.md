@@ -862,6 +862,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
     a link with an outcome shows the hub's `outcome`, its row is read only on "Check again", contracts/changes/PR-LINKS.md)
   - Command: `pr list --wg|--task|--org --all --no-status --fresh` (the open links by default, with --all every link; the hub's state with state_source hub, state_line and status_error), `pr show --wg --no-status --fresh`
   - State: done
+- Action: pr-stale-by-person
+  - Screen: screens/pulls (the table at the figure "Older than 24 h" and its sub-page `/o/:org/pulls/people`, PR-STALE-BY-PERSON)
+  - Command: `pr list --wg|--org --by-person` (no new route: the breakdown comes with the open list of the pull-request links)
+  - State: done
 - Action: pr-involved
   - Screen: screens/pulls, screens/task ("Who worked on it" of a row and "Who worked on a pull request?" of the workgroup view: every task and session that took part in a pull request with its roles and times, ADR-650; the responsible task and person first, PR-LIST-OPEN)
   - Command: `pr show --wg --no-status` (its field involved), `pr who` (who made it, in every readable workgroup at once, ADR-930), `pr responsible` (the responsible task and person, then the other tasks, PR-LIST-OPEN)

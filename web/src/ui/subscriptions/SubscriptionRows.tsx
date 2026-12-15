@@ -50,12 +50,14 @@ const STATE_TONE: Readonly<Record<RowState, Tone>> = {
 };
 
 export function OverviewRow({ item }: RowProps<OverviewEntry>) {
-  const { t, locale, rowName, sharedText } = useTexts();
+  const { t, locale, rowName, emailText, sharedText } = useTexts();
   const { row, account } = item.entry;
   const state = rowState(item.entry);
   const figure = account.figure;
   const shared = row.source === 'shared';
   const name = shared ? sharedText(row) : rowName(row);
+  // the address of its account, or "e-mail unknown" for an own record that names none (as the full list's row)
+  const email = shared ? null : emailText(row);
   const action = rowAction(row);
   // the platform logs it in again by itself: it is at work, nothing is wrong yet
   const tone = state === 'needs' && row.status === 'renewing' ? 'busy' : STATE_TONE[state];
@@ -70,8 +72,17 @@ export function OverviewRow({ item }: RowProps<OverviewEntry>) {
       className="grid min-w-0 grid-cols-1 items-center gap-x-4 md:grid-cols-[minmax(0,4fr)_minmax(0,2fr)_minmax(10rem,4fr)_minmax(0,3fr)_auto]"
       data-testid="subscriptions.row"
     >
-      <span className="flex min-h-11 min-w-0 items-center font-medium [overflow-wrap:anywhere]">
+      <span className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-1 font-medium [overflow-wrap:anywhere]">
         {shared ? <NameWithId name={name} id={row.key} testId="subscriptions.row.name" /> : name}
+        {email !== null && email !== name && (
+          <span
+            className="font-normal text-gray-600"
+            data-testid="subscriptions.row.email"
+            data-known={row.email !== null ? 'yes' : 'no'}
+          >
+            {email}
+          </span>
+        )}
       </span>
       <StateLabel label={label} tone={tone} testId="subscriptions.row.state" />
       {figure === null ? (
