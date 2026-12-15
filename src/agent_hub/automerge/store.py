@@ -37,7 +37,7 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   no longer a draft then gets its light checks started as above (`dispatch`), and is merged once they pass.
 - **Told** (`tell`, ADR-695 section 10 point 8): the answer names what the task is told by the device - `merged` once
   the hub took the merge, `refused` and `stopped` with the refusal's code, `readied` when it had a draft marked ready,
-  and `waiting` with the reason when a head whose reviews are clean (`review1` clean, `review2` clean or waived) cannot
+  and `waiting` with the reason when a head whose reviews are clean (`review1` and `review2` clean, ADR-1153) cannot
   be merged for a reason a person or the session must act on (`TOLD`; `checks`, `guard` and `migrations` only with
   `failure`), once per head and reason (`told_key`, kept apart from the reason: a reason may become one to tell while
   it stays, for example a pending check that fails) - never while a required light workflow has no run on the
@@ -79,7 +79,8 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   another device, the link removed) gets an end the hub decides.
 - **Decision** on a report (`decide`, inside `POST /v1/device/pr-watch`): the outcome of the open attempt first -
   `merged` ends auto-merge of the link, also the `merged` outcome of an attempt the hub ordered for the link but no
-  longer awaits, because every merge writes its audit row `merged` (`_merged`); `refused` counts against the head
+  longer awaits (the attempt it last ordered, `State.ordered`, read with the locked row and never from the audit),
+  because every merge writes its audit row `merged` (`_merged`); `refused` counts against the head
   (`refusals`; after `MAX_REFUSALS` refusals of one head the state is `stopped`), and the hub orders again only on
   new facts; `outdated` drops the attempt and the hub decides again on the facts of the same report. Then, for a
   candidate without an open attempt: no facts -> `waiting`/`unread`, audited as the event `waiting` (without facts)
@@ -157,6 +158,7 @@ PROTECTED_PATHS = (
     "src/agent_hub/contexts/watch.py",
     "src/agent_hub/db/migrations/*_auto_merge*.sql",
     "src/agent_hub/operations/releases.py",
+    "src/agent_hub/operations/register.py",
     "src/agent_runner/github/automerge*.py",
     "src/agent_runner/github/watch.py",
     "src/agent_runner/github/approval_policy.py",
@@ -164,6 +166,8 @@ PROTECTED_PATHS = (
     "src/agent_runner/github/approval_gate.py",
     "src/agent_runner/github/merge.py",
     "src/agent_runner/github/merge_release.py",
+    "src/agent_runner/github/review_rule.py",
+    "src/agent_runner/github/checks_rule.py",
     "src/agent_runner/crypto/prnotice.py",
     "src/agent_runner/reviews/criteria.py",
     "src/agent_runner/store/migrations/*_auto_merge*.sql",
@@ -171,6 +175,7 @@ PROTECTED_PATHS = (
     "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
     "docs/pull-request-lifecycle.md",
     "contracts/changes/ADR-695.md",
+    "contracts/changes/MERGE-RELEASE-BASE.md",
     "contracts/modes/auto_merge.json",
     "contracts/api/workgroup-*auto-merge*.json",
     "contracts/audit/*auto_merge*.json",
@@ -260,6 +265,9 @@ class State:
     told_key: str | None = None
     """The head key and waiting reason the task was last told of (`told_key_of`; module docstring, "Told"): kept apart
     from `reason`, because whether a reason is told depends on facts that change while the reason stays."""
+    ordered: UUID | None = None
+    """The attempt the hub last ordered for the link (`_facts`): it stays when the state lets the attempt go, so a
+    `merged` outcome of it that comes later is still taken and audited (`_merged`) without a read of the audit."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -275,6 +283,7 @@ class State:
             self.method,
             self.readied,
             self.told_key,
+            self.ordered,
         )
 
 
@@ -355,7 +364,7 @@ _LINKS = (
     " EXISTS (SELECT 1 FROM hub.credential c JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = l.wg_id"
     " WHERE c.id = r.identity_id AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = t.org_id),"
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
-    " a.dispatched, a.method, a.readied, a.told_key"
+    " a.dispatched, a.method, a.readied, a.told_key, a.ordered"
     " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
@@ -392,7 +401,7 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method, readied, told_key) = row  # fmt: skip
+     method, readied, told_key, ordered) = row  # fmt: skip
     return Link(
         wg_id=cast(UUID, wg_id),
         epoch=cast(int, epoch),
@@ -423,6 +432,7 @@ def _link(row: tuple[Any, ...]) -> Link:
             method,
             readied,
             told_key,
+            ordered,
         ),
     )
 
@@ -595,35 +605,33 @@ class Decision:
 def _locked(connection: Connection, key: Key) -> State | None:
     row = connection.execute(
         "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,"
-        " method, readied, told_key FROM hub.auto_merge_state WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
+        " method, readied, told_key, ordered FROM hub.auto_merge_state WHERE wg_id = %s AND epoch = %s AND tag = %s"
+        " FOR UPDATE",
         key,
     ).fetchone()
     return None if row is None else State(*row)
 
 
-_ORDERED = (
-    "SELECT 1 FROM hub.audit WHERE action = %s AND wg_id = %s AND target_id = %s AND detail->>'event' = 'ordered'"
-    " AND detail->>'attempt' = %s AND detail->>'epoch' = %s LIMIT 1"
-)
-
-
-def ordered_here(connection: Connection, key: Key, attempt: UUID) -> bool:
-    """Whether the hub ordered `attempt` for the link `key`: its `pr.auto_merge` row `ordered` names it (`_audit`)."""
-    wg, epoch, tag = key
-    return connection.execute(_ORDERED, (AUDIT, wg, tag, str(attempt), str(epoch))).fetchone() is not None
+def ordered_here(state: State | None, attempt: UUID) -> bool:
+    """Whether the hub ordered `attempt` for the link: the state holds it as its open attempt or as the attempt it last
+    ordered (`State.ordered`, kept when the state let the attempt go) - a read of the locked row, never of the audit
+    (ADR-1191 section 6)."""
+    return state is not None and attempt in (state.attempt, state.ordered)
 
 
 def _merged(decision: Decision, outcome: Outcome, *, ordered: bool) -> bool:
     """A `merged` outcome (`_outcome`): the link is merged and the merge audited with its attempt - the open attempt, or
     one the hub ordered for this link (`ordered`, `ordered_here`) but no longer holds; an attempt the hub never ordered
-    for it changes nothing, and a link merged already (a repeated report of its merge) writes no second row."""
+    for it changes nothing - also on a link without a state row, which the hub never ordered an attempt for -, and a
+    link merged already (a repeated report of its merge) writes no second row."""
     state = decision.state
-    if state is not None and state.state == MERGED:
-        return True
-    if (state is None or state.attempt != outcome.id) and not ordered:
+    if state is None:
         return False
-    found = state or State(MERGED)
-    decision.state = replace(found, state=MERGED, reason=None, attempt=None, restarted=False, method=None)
+    if state.state == MERGED:
+        return True
+    if state.attempt != outcome.id and not ordered:
+        return False
+    decision.state = replace(state, state=MERGED, reason=None, attempt=None, restarted=False, method=None)
     decision.events.append((MERGED, outcome.id, None, None))
     return True
 
@@ -631,8 +639,8 @@ def _merged(decision: Decision, outcome: Outcome, *, ordered: bool) -> bool:
 def _outcome(decision: Decision, outcome: Outcome, *, ordered: bool = False) -> bool:
     """Take the outcome of the open attempt; True when the decision ends here (`merged`, `stopped`). A refusal or an
     outdated attempt of another attempt changes nothing, but the merge of an attempt the hub ordered for the link
-    (`ordered`) always ends the link and is audited, also when the hub no longer awaits it - no state, or a state that
-    holds another attempt or none: it is still the merge of the pull request by the merge account, and every merge
+    (`ordered`) always ends the link and is audited, also when the hub no longer awaits it - a state that holds another
+    attempt or none: it is still the merge of the pull request by the merge account, and every merge
     writes its `pr.auto_merge` row `merged` (owner decision of 2026-12-15; a link merged already writes none twice,
     `_merged`). After a person's setting restarted the link (`restarted`), a refusal or an outdated attempt is audited
     and then the link starts afresh as `set_link` starts it (`waiting`, no refusals, no facts of an attempt): the
@@ -652,6 +660,7 @@ def _outcome(decision: Decision, outcome: Outcome, *, ordered: bool = False) -> 
             dispatched=state.dispatched,
             readied=state.readied,
             told_key=state.told_key,
+            ordered=state.ordered,
         )
         return False
     if outcome.outcome == "refused":
@@ -717,16 +726,17 @@ def _facts(decision: Decision, link: Link, facts: Facts | None, now: datetime) -
     # every condition holds, `merge_method` among them: GitHub allows the method on the base
     method = method_of(facts)
     decision.state = replace(
-        state, state=MERGING, reason=None, facts_key=facts.facts_key, attempt=attempt, method=method
+        state, state=MERGING, reason=None, facts_key=facts.facts_key, attempt=attempt, method=method, ordered=attempt
     )
     decision.ordered = decision.state
     decision.events.append(("ordered", attempt, None, None))
 
 
 def finished_reviews(facts: Facts | None) -> bool:
-    """Both reviews of the head are clean (`review1` clean, `review2` clean or waived): the pull request is finished as
-    far as the reviews go, so a reason that holds it is told (module docstring, "Told")."""
-    return facts is not None and facts.review1 == "clean" and facts.review2 in ("clean", "waived")
+    """Both reviews of the head are clean (`review1` and `review2` clean; `waived`, the word of an older runner, is no
+    clean Review 2, ADR-1153): the pull request is finished as far as the reviews go, so a reason that holds it is told
+    (module docstring, "Told") in words that say both reviews were clean."""
+    return facts is not None and facts.review1 == "clean" and facts.review2 == "clean"
 
 
 def _told(reason: str | None, facts: Facts | None) -> bool:
@@ -761,9 +771,9 @@ def _tell(decision: Decision, attempted: str | None) -> dict[str, Any] | None:
     if name is None:
         return None
     reason, code = found[name]
+    # an outcome is taken only from a state row that holds or ordered its attempt, and the schema keeps both keys with
+    # every attempt (`auto_merge_state_attempt`), so the head of an outcome is always known (`_merged`)
     head = cast(State, decision.state).head_key if name in (WAITING_EVENT, READIED) else attempted
-    if head is None:
-        return None  # a merge of an attempt the hub held no state of names no head to tell (`_outcome`)
     return {"event": name, "reason": reason, "code": code, "head_key": head}
 
 
@@ -772,13 +782,13 @@ def _write(connection: Connection, key: Key, before: State | None, after: State 
         return
     connection.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
-        " restarted, classed, dispatched, method, readied, told_key, updated_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " restarted, classed, dispatched, method, readied, told_key, ordered, updated_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason,"
         " head_key = EXCLUDED.head_key, facts_key = EXCLUDED.facts_key, attempt = EXCLUDED.attempt,"
         " refusals = EXCLUDED.refusals, restarted = EXCLUDED.restarted, classed = EXCLUDED.classed,"
         " dispatched = EXCLUDED.dispatched, method = EXCLUDED.method, readied = EXCLUDED.readied,"
-        " told_key = EXCLUDED.told_key, updated_at = EXCLUDED.updated_at",
+        " told_key = EXCLUDED.told_key, ordered = EXCLUDED.ordered, updated_at = EXCLUDED.updated_at",
         (*key, *after.values(), now),
     )
 
@@ -830,7 +840,7 @@ def decide(
     link = links(connection, [key])[key]
     decision = Decision(before, [])
     reported = report.attempt
-    known = reported is not None and reported.outcome == MERGED and ordered_here(connection, key, reported.id)
+    known = reported is not None and reported.outcome == MERGED and ordered_here(before, reported.id)
     ended = reported is not None and _outcome(decision, reported, ordered=known)
     attempted = None if decision.state is None else decision.state.head_key  # the head of a reported outcome
     link = replace(link, state=decision.state)
@@ -1008,6 +1018,7 @@ def set_link(
             dispatched=current.dispatched,
             readied=current.readied,
             told_key=current.told_key,
+            ordered=current.ordered,
         )
         _write(connection, key, state, replace(current, restarted=True) if current.state == MERGING else fresh, now)
     link = links(connection, [key])[key]

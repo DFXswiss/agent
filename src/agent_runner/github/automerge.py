@@ -194,7 +194,8 @@ other failure `refused` `upstream_error` (`github_not_connected` when the accoun
 the call - the lock's bounded wait ran out, the base or a check did not read - is `outdated` and nothing is called (no
 refusal of the head). The outcome is kept until the hub took the
 report that carried it (`outcome_of`, `acknowledge`); a row the daemon stopped in during the merge call is settled by
-the pull request itself, read with the merge account: `merged` when GitHub reports it merged, else `outdated` - so
+the pull request itself, read with the merge account: `merged` when GitHub reports it merged - at exactly the ordered
+head while the order still names the attempt (`merged_now`) -, else `outdated` - so
 while the order names no merge account (`identity_id` null), or the device cannot open the link, it is reported only
 once the account is valid again and the link opens, and nothing merges meanwhile - unless the hub answers that it no
 longer awaits it ("Settled"). The wipe of a closed task keeps the task's rows until each is reported
@@ -1766,9 +1767,11 @@ async def carry_out(
         # merge onto the base ran out (`merge.BUSY`, an `OperationFailed`), or the base or the checks did not read -
         # nothing was called and nothing about the head is refused, the hub decides again
         outcome, code = OUTDATED, None
-    if outcome == REFUSED and code == "upstream_error" and seen and await merged_now(env, target, order) is True:
-        # the merge call was made, but its answer was lost or out of form while GitHub merged the pull request: the
-        # outcome is the merge, so the hub writes its `merged` audit row (a merge without that row is a defect)
+    merged = outcome == REFUSED and code == "upstream_error" and seen
+    if merged and await merged_now(env, target, order, attempt.head_key) is True:
+        # the merge call was made, but its answer was lost or out of form while GitHub merged the pull request at
+        # exactly the ordered head: the outcome is the merge, so the hub writes its `merged` audit row (a merge without
+        # that row is a defect); a merge of another head stays `refused`
         outcome, code = MERGED, None
     await finish(env, attempt.id, outcome, code)
     env.log(f"runner.github auto_merge session_id={target.session_id} outcome={outcome} code={code or '-'}")
@@ -1805,14 +1808,24 @@ async def report_merge(env: SessionEnv, target: Target, order: Order, found: Rea
     return True
 
 
-async def merged_now(env: SessionEnv, target: Target, order: Order) -> bool | None:
-    """Whether GitHub reports the pull request merged; None when it cannot be read."""
+async def merged_now(env: SessionEnv, target: Target, order: Order, head_key: str | None = None) -> bool | None:
+    """Whether GitHub reports the pull request merged - at exactly the head of `head_key`, the head the hub ordered the
+    attempt for, when the order names it (a merge of another head, a person's merge of a newer one, is no outcome of the
+    attempt: False); None when it cannot be read. An attempt the order names only by its ID (`pending_attempt`) names
+    no head: then the merge alone counts, as for a row whose daemon stopped during its merge call."""
     try:
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, _settings):
             pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
     except Exception:
         return None
-    return pull.get("merged") is True
+    if pull.get("merged") is not True:
+        return False
+    if head_key is None:
+        return True
+    sha = ops.obj(pull.get("head")).get("sha")
+    if not isinstance(sha, str) or not ops.SHA_RE.fullmatch(sha):
+        return False
+    return prnotice.head_key(target.keys.head, head_sha=sha, tag=target.tag) == head_key
 
 
 async def outcome_of(env: SessionEnv, target: Target, order: Order | None) -> dict[str, Any] | None:
@@ -1826,7 +1839,10 @@ async def outcome_of(env: SessionEnv, target: Target, order: Order | None) -> di
         return None
     ident, outcome, code = str(row[0]), row[1], row[2]
     if outcome is None:
-        merged = None if order is None else await merged_now(env, target, order)
+        # the head of the attempt when the order still names it, so only a merge of exactly that head is its outcome
+        ordered = order.attempt if order is not None and order.attempt is not None else None
+        head_key = ordered.head_key if ordered is not None and ordered.id == ident else None
+        merged = None if order is None else await merged_now(env, target, order, head_key)
         if merged is None:
             return None
         outcome, code = (MERGED, None) if merged else (OUTDATED, None)

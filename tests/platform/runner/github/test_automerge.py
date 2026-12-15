@@ -1256,6 +1256,7 @@ GATE = (
     "src/agent_hub/db/migrations/20261214104512_auto_merge_classed.sql",
     "src/agent_hub/db/migrations/20261214182732_auto_merge_finished.sql",
     "src/agent_hub/operations/releases.py",
+    "src/agent_hub/operations/register.py",
     "src/agent_runner/github/automerge.py",
     "src/agent_runner/github/watch.py",
     "src/agent_runner/github/approval_policy.py",
@@ -1263,6 +1264,8 @@ GATE = (
     "src/agent_runner/github/approval_gate.py",
     "src/agent_runner/github/merge.py",
     "src/agent_runner/github/merge_release.py",
+    "src/agent_runner/github/review_rule.py",
+    "src/agent_runner/github/checks_rule.py",
     "src/agent_runner/crypto/prnotice.py",
     "src/agent_runner/reviews/criteria.py",
     "src/agent_runner/store/migrations/20261211125621_auto_merge_attempt.sql",
@@ -1270,6 +1273,7 @@ GATE = (
     "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
     "docs/pull-request-lifecycle.md",
     "contracts/changes/ADR-695.md",
+    "contracts/changes/MERGE-RELEASE-BASE.md",
     "contracts/modes/auto_merge.json",
     "contracts/api/workgroup-auto-merge.request.json",
     "contracts/api/workgroup-auto-merge.response.json",
@@ -2091,27 +2095,38 @@ class LostAnswer(FakeClient):
     """GitHub merges on the merge call but its answer is lost (`502`); the pull request then reads merged when
     `merged` is true."""
 
-    def __init__(self, routes: dict[tuple[str, str], Any], merged: bool) -> None:
+    def __init__(self, routes: dict[tuple[str, str], Any], merged: bool, head: str = HEAD) -> None:
         super().__init__(routes)
         self.merged = merged
+        self.head = head
 
     async def request(self, method: str, path: str, *, body: Any = None, params: Any = None, **_: Any) -> Answer:
         if method == "PUT":
             self.calls.append((method, path, body))
-            self.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(state="closed", merged=self.merged)
+            head = {"sha": self.head, "ref": "feature-x", "repo": {"full_name": REPO}}
+            self.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(state="closed", merged=self.merged, head=head)
             raise GitHubError("server_error", status=502)
         return await super().request(method, path, body=body, params=params)
 
 
-@pytest.mark.parametrize(("merged", "expected"), [(True, ("merged", None)), (False, ("refused", "upstream_error"))])
+@pytest.mark.parametrize(
+    ("merged", "head", "expected"),
+    [
+        (True, HEAD, ("merged", None)),
+        (False, HEAD, ("refused", "upstream_error")),
+        # merged, but at another head than the ordered one: no outcome of this attempt
+        (True, OTHER, ("refused", "upstream_error")),
+    ],
+)
 def test_a_merge_whose_answer_was_lost_is_reported_merged(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, merged: bool, expected: tuple[str, str | None]
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, merged: bool, head: str, expected: tuple[str, str | None]
 ) -> None:
     """Owner decision of 2026-12-15: every merge writes its `pr.auto_merge` row `merged`. A merge call whose answer is
-    lost or out of form is `refused` only while GitHub does not report the pull request merged; once it does, the
-    outcome is the merge, so the hub audits it (develop reported it `refused`, and the merge had no row `merged`)."""
+    lost or out of form is `refused` only while GitHub does not report the pull request merged at exactly the ordered
+    head; once it does, the outcome is the merge, so the hub audits it (develop reported it `refused`, and the merge had
+    no row `merged`)."""
     merger = Merger()
-    merger.client = LostAnswer(merger.client.routes, merged)
+    merger.client = LostAnswer(merger.client.routes, merged, head)
     merger.install(monkeypatch)
 
     async def body(env: Any) -> None:
@@ -2440,6 +2455,31 @@ def test_an_attempt_the_daemon_stopped_in_is_settled_by_the_pull_request(
         found = await automerge.outcome_of(env, TARGET, ORDER)
         assert found == {"id": ATTEMPT_ID, "outcome": expected, "code": None}
         assert merger.opened == [(ops.READ_CONTENTS, automerge.READS)]
+        assert merger.puts() == []
+
+    with_env(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("head", "expected"),
+    [(HEAD, "merged"), (OTHER, "outdated"), ("not a sha", "outdated")],
+)
+def test_an_attempt_the_order_still_names_is_settled_merged_only_at_its_head(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, head: str, expected: str
+) -> None:
+    """A row the daemon stopped in while the order still names its attempt: only a merge of exactly the ordered head
+    (`Attempt.head_key`) is its outcome; a pull request merged at another head - a person's merge of a newer head - or
+    with a head out of form is `outdated`, so the hub writes no `merged` row for a merge it did not order."""
+    merger = Merger()
+    merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(
+        state="closed", merged=True, head={"sha": head, "ref": "feature-x", "repo": {"full_name": REPO}}
+    )
+    merger.install(monkeypatch)
+    order = replace(ORDER, attempt=ATTEMPT)
+
+    async def body(env: Any) -> None:
+        assert await automerge.begin(env, TARGET, ATTEMPT)
+        assert await automerge.outcome_of(env, TARGET, order) == {"id": ATTEMPT_ID, "outcome": expected, "code": None}
         assert merger.puts() == []
 
     with_env(store_dsn, body)

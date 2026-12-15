@@ -528,9 +528,11 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
    The light-check rule of every merge (`checks_rule`, ADR-1153 decision 10) holds the head as well (`light_passes`); it judges the newest run of each light check, while `ran_state` judges every check that ran.
 3. **Every merge writes its row.**
    The hub writes the `pr.auto_merge` row `merged` for the merge of every attempt it ordered for the link, also when its state no longer holds that attempt; a merge of an attempt it never ordered for the link changes nothing, and a repeated report writes no second row.
-   The device reports a merge call whose answer was lost or out of form as `merged` once GitHub reports the pull request merged, not as `refused`.
+   The hub knows such an attempt from the link's own state row (`ordered`, the attempt it last ordered, migration `20261214182732_auto_merge_finished`), never from a read of the audit, so the report stays within 100 ms (ADR-1191 §6).
+   The device reports a merge call whose answer was lost or out of form as `merged` once GitHub reports the pull request merged at exactly the ordered head, not as `refused`; a merge of another head is no outcome of the attempt.
 4. **Tests.**
    `tests/platform/hub/automerge/test_production_defects.py` reads the facts of such pull requests with the device's reader from GitHub's answers and reports them to the hub on a real PostgreSQL: `test_a_head_with_only_review_1_is_not_merged`, `test_a_head_with_no_check_or_only_skipped_checks_is_not_merged` and `test_every_merge_writes_its_merged_audit_row`.
+   They read DFXswiss/app's real trusted file, whose lifecycle requires `pr.yml`.
 
 ## Consequences
 
