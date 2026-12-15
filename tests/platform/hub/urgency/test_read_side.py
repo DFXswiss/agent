@@ -221,8 +221,9 @@ def test_my_subscriptions_name_the_holds_per_organization(keys: Keys) -> None:
     _held(keys)
     task, session = _held(keys)
     [org] = _summary(keys)["urgency_holds"]["orgs"]
-    assert (org["held"], org["fable"]) == (2, None)
-    assert org["general"] == pytest.approx(5.0)
+    assert org["held"] == 2
+    # the figures of both variants the holds began with, then those of the next pass of the sweep
+    assert org["general"] == org["fable"] == pytest.approx(5.0)
     jobs.sweep(keys.hub)
     [org] = _summary(keys)["urgency_holds"]["orgs"]
     assert org["general"] == pytest.approx(5.0)

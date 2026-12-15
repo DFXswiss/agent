@@ -469,6 +469,54 @@ def test_the_figures_are_computed_for_the_organizations_with_an_open_hold(
     assert _sweep(keys, later) == 0
 
 
+def test_a_figure_of_an_earlier_period_of_holds_is_never_shown(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1148 section 7: a hold that begins stores both variants, and the reads show no stored figure computed
+    before the organization's oldest open hold of a live session began - the figure of a period of holds that ended
+    days ago is never shown for a new one."""
+    _computing(monkeypatch)
+    writer = keys.bill.scene.writer.id
+    task, session = _hold_of(keys)
+    first = now(keys)
+    keys.hub.clock.advance(rule.HOLD_MIN.total_seconds())
+    assert recorded(keys, replace(subject(keys, session, task), now=now(keys)), 9.0).cause == rule.FIGURE
+    # days later a new period of holds begins: both variants are stored with it
+    keys.hub.clock.advance(3 * 24 * 3600)
+    again, held = _hold_of(keys)
+    assert keys.rows("SELECT variant, computed_at FROM hub.urgency_figure ORDER BY variant") == [
+        ("fable", now(keys)),
+        ("general", now(keys)),
+    ]
+    # a row left from the earlier period (as one the sweep wrote before the hold ended) is not shown
+    keys.execute("UPDATE hub.urgency_figure SET computed_at = %s, free_percent = 1 WHERE variant = 'general'", first)
+    with keys.hub.pool.connection() as connection:
+        shown = store.task_hold(connection, again)
+        mine = store.summary_holds(connection, writer)
+    assert shown is not None
+    assert (shown["session_id"], shown["figure"]) == (held, None)
+    assert mine["orgs"] == [{"org_id": keys.org, "held": 1, "general": None, "fable": 5.0}]
+    # computed at the start of the period it counts (the oldest open hold of a live session of the organization)
+    keys.execute("UPDATE hub.urgency_figure SET computed_at = %s WHERE variant = 'general'", now(keys))
+    with keys.hub.pool.connection() as connection:
+        shown = store.task_hold(connection, again)
+        mine = store.summary_holds(connection, writer)
+    assert shown is not None
+    assert shown["figure"]["free_percent"] == pytest.approx(1.0)
+    assert mine["orgs"][0]["general"] == pytest.approx(1.0)
+    # the period starts with the oldest open hold of a live session: a later hold does not move it, an ended one does
+    keys.hub.clock.advance(60)
+    _later_task, later = _hold_of(keys)
+    # (the later hold stored 5 percent again; its time is moved between the two holds' starts)
+    between = now(keys) - timedelta(seconds=30)
+    keys.execute("UPDATE hub.urgency_figure SET computed_at = %s WHERE variant = 'general'", between)
+    with keys.hub.pool.connection() as connection:
+        assert store.summary_holds(connection, writer)["orgs"][0]["general"] == pytest.approx(5.0)
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", held)
+    with keys.hub.pool.connection() as connection:
+        assert store.summary_holds(connection, writer)["orgs"][0]["general"] is None
+        assert store.task_hold(connection, _later_task)["figure"] is None  # type: ignore[index]
+    assert later != held
+
+
 def _sweep(keys: Keys, at: Any) -> int:
     """What a pass of the sweep stores: the figures computed first (`held_figures`), then kept (`keep_figures`)."""
     with keys.hub.pool.connection() as connection, connection.transaction():
