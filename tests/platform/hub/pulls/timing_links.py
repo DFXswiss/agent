@@ -11,9 +11,9 @@ claimed (`hub.core_pull.claimed`). 303,150 links in all.
 
 The statements use `%(org)s` and `%(now)s` and run after the pull requests are written.
 
-`job_summary` writes the figures of the two timing tests (`test_pulls_read_timing.py` and
-`routes/test_pulls_read_timing.py`) to the job summary of a GitHub Actions run, where a passing test's output is never
-shown.
+`job_summary` writes the figures of the timing tests of the reads that join the responsible task
+(`test_pulls_read_timing.py`, `routes/test_pulls_read_timing.py` and `glance/test_glance_timing.py`) to the job summary
+of a GitHub Actions run, where a passing test's output is never shown.
 """
 
 from __future__ import annotations
