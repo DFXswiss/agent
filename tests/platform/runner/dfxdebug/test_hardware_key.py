@@ -15,8 +15,10 @@ import base64
 import io
 import json
 import os
+import runpy
 import shutil
 import subprocess
+import warnings
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -96,9 +98,9 @@ class Api:
         self.registered = registered
         self.calls: list[str] = []
         self.sign_in = PENDING
-        self.status: dict[str, Any] = {"nextStep": "Login", "paths": ["Piv"]}
+        self.status: dict[str, Any] | None = {"nextStep": "Login", "paths": ["Piv"]}
         self.keys: list[dict[str, Any]] = [{"id": 42, "status": "Active", "path": "Piv", "publicKey": registered}]
-        self.challenge: dict[str, Any] | None = None
+        self.challenge: Any = None
         self.text = message()
         self.verified = PROVEN
         self.refuse: tuple[str, int, dict[str, Any]] | None = None
@@ -132,7 +134,11 @@ class Api:
                 201, json=self.challenge or {"challenge": CHALLENGE, "message": text, "namespace": namespace}
             )
         if path == "auth/hardwareKey/status":
-            return httpx.Response(200, json=self.status)
+            return (
+                httpx.Response(200, content=b"not json")
+                if self.status is None
+                else httpx.Response(200, json=self.status)
+            )
         if path == "auth/hardwareKey" and request.method == "GET":
             return httpx.Response(200, json=self.keys)
         if path == "auth/hardwareKey/verify":
@@ -244,6 +250,53 @@ def test_no_agent_and_no_registration_stop(agent: Agent, tmp_path: Path) -> None
             run(api, lambda c: hardware_key.prove(c, API, PENDING, agent.sock))
 
 
+def test_a_proven_role_token_renews_itself_without_a_new_first_factor(agent: Agent, tmp_path: Path) -> None:
+    api = Api(tmp_path, agent.key("platform"))
+    api.status = {"nextStep": "Done", "proven": True}
+    renewed = jwt(role="Debug", account=7, user=9, hardwareKey=42, exp=4102444900)
+    api.verified = renewed
+    assert run(api, lambda c: hardware_key.prove(c, API, PROVEN, agent.sock)) == renewed
+    assert "POST auth/signIn" not in api.calls
+    assert "POST auth/hardwareKey/verify" in api.calls
+
+
+def test_unusable_answers_of_the_api_stop(agent: Agent, tmp_path: Path) -> None:
+    api = Api(tmp_path, agent.key("platform"))
+    api.status = None  # a body that is no JSON
+    with pytest.raises(hardware_key.HardwareKeyError, match="status None instead of Login"):
+        run(api, lambda c: hardware_key.prove(c, API, PENDING, agent.sock))
+    api.status = {"nextStep": "Login"}
+    api.challenge = ["not", "an", "object"]
+    with pytest.raises(hardware_key.HardwareKeyError, match="answered no challenge"):
+        run(api, lambda c: hardware_key.prove(c, API, PENDING, agent.sock))
+    api.challenge = None
+    api.verified = ""
+    with pytest.raises(hardware_key.HardwareKeyError, match="proof without a token"):
+        run(api, lambda c: hardware_key.prove(c, API, PENDING, agent.sock))
+
+
+def test_claims_of_a_malformed_token_are_empty() -> None:
+    assert hardware_key.claims("only.two") == {}
+    assert hardware_key.claims("a.!!!.c") == {}
+    assert hardware_key.claims("a." + base64.urlsafe_b64encode(b"[1, 2]").decode().rstrip("=") + ".c") == {}
+    assert hardware_key.claims(PENDING)["hardwareKeyUser"] == 9
+
+
+def test_an_empty_or_silent_agent(agent: Agent, tmp_path: Path) -> None:
+    assert hardware_key.agent_keys(agent.sock) == []  # "The agent has no identities." is no key
+    not_an_agent = tmp_path / "plain-file.sock"
+    not_an_agent.write_text("")
+    with pytest.raises(hardware_key.HardwareKeyError, match="does not answer"):
+        hardware_key.agent_keys(str(not_an_agent))
+
+
+def test_a_signature_the_agent_cannot_make_names_the_reload(agent: Agent) -> None:
+    # The agent does not hold this key - the same answer as a PKCS#11 key whose YubiKey was unplugged.
+    missing = agent.key("not-in-agent", add=False)
+    with pytest.raises(hardware_key.HardwareKeyError, match="unplugged, or the agent must load the key again"):
+        hardware_key.sign(message(), missing, "Login", agent.sock)
+
+
 def test_a_refusal_of_the_api_names_its_code(agent: Agent, tmp_path: Path) -> None:
     api = Api(tmp_path, agent.key("platform"))
     api.registered = agent.key("trusted", add=False)  # the API trusts another key than the one that signs
@@ -329,6 +382,43 @@ def test_the_owner_enroll_registers_the_single_agent_key(
     agent.key("second")
     with pytest.raises(hardware_key.HardwareKeyError, match="holds 2 keys"):
         asyncio.run(key_check.run(args, SIGNATURE, httpx.MockTransport(api.handle)))
+    named = key_check.parse(
+        [*["enroll", "--api-url", API, "--address", ADDRESS], "--sock", agent.sock, "--public-key", api.registered]
+    )
+    assert asyncio.run(key_check.run(named, SIGNATURE, httpx.MockTransport(api.handle)))[0].startswith("registered key")
+
+
+def test_the_owner_commands_stop_on_a_refused_or_empty_sign_in(agent: Agent, tmp_path: Path) -> None:
+    api = Api(tmp_path, agent.key("platform"))
+    args = key_check.parse(["check", "--api-url", API, "--address", ADDRESS, "--sock", agent.sock])
+    api.refuse = ("auth/signIn", 401, {"message": "Invalid signature"})
+    with pytest.raises(hardware_key.HardwareKeyRefused, match="sign-in: HTTP 401 Invalid signature"):
+        asyncio.run(key_check.run(args, SIGNATURE, httpx.MockTransport(api.handle)))
+    api.refuse = None
+    api.sign_in = ""
+    with pytest.raises(hardware_key.HardwareKeyError, match="answered no token"):
+        asyncio.run(key_check.run(args, SIGNATURE, httpx.MockTransport(api.handle)))
+
+
+def test_the_owner_command_prints_its_lines_and_runs_as_a_module(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def lines(args: Any, signature: str, transport: Any = None) -> list[str]:
+        assert signature == SIGNATURE
+        return ["role=Debug hardwareKey=42 expires=x", "debug query ok: asset count=12"]
+
+    monkeypatch.setattr(key_check, "run", lines)
+    monkeypatch.setattr("sys.stdin", io.StringIO(SIGNATURE + "\n"))
+    assert key_check.main(["check", "--api-url", API, "--address", ADDRESS, "--sock", "/tmp/x"]) == 0
+    assert capsys.readouterr().out == "role=Debug hardwareKey=42 expires=x\ndebug query ok: asset count=12\n"
+    monkeypatch.undo()
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    monkeypatch.setattr("sys.argv", ["key_check", "check", "--api-url", API, "--address", ADDRESS])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # the module is imported already; runpy runs it again
+        with pytest.raises(SystemExit) as ended:
+            runpy.run_module("agent_runner.dfxdebug.key_check", run_name="__main__")
+    assert ended.value.code == 2
 
 
 def test_the_owner_commands_refuse_bad_input(

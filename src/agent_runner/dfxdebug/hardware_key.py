@@ -1,12 +1,13 @@
-"""The PIV hardware-key proof of the platform's own DFX Debug account (ADR-1252).
+"""The PIV hardware-key proof of the platform's own read-only DFX account (ADR-1252).
 
 The owner decided that the platform reads production only with its own real YubiKey (2026-12-14). The DFX API proves a
 hardware key on its PIV path (DFXswiss/backend `docs/hardware-key-login.md`, "Login (every client)" and "Registration"):
 the key in PIV slot 9a signs a single-use challenge through ssh-agent, in the SSHSIG namespace of the purpose. This
 module is that client, for the central executor (ADR-538 section 4, P4) and for the owner's check on the key host
-(`python -m agent_runner.dfxdebug.hardware_key`, ADR-1252 section 4):
+(`python -m agent_runner.dfxdebug.key_check`, ADR-1252 section 4):
 
-- `prove(client, api_url, token, sock)`: the pending account token of the sign-in -> the role token proven by the key.
+- `prove(client, api_url, token, sock)`: the pending account token of the sign-in, or a role token proven earlier (the
+  renewal, which needs no new first factor), -> a new role token proven by the key.
 - `enroll(client, api_url, token, sock, attestation)`: registers the slot 9a key for the account of the session.
 
 The key never leaves the YubiKey: this module only asks the ssh-agent at `sock` (the host's narrow socket in front of
@@ -111,6 +112,8 @@ def agent_keys(sock: str) -> list[str]:
     )
     if found.returncode == 2:
         raise HardwareKeyError(f"The ssh-agent at {sock} does not answer.")
+    if found.returncode != 0:  # 1: the agent holds no identity ("The agent has no identities.")
+        return []
     return [" ".join(line.split()[:2]) for line in found.stdout.splitlines() if len(line.split()) >= 2]
 
 
@@ -131,7 +134,12 @@ def sign(message: str, public_key: str, purpose: str, sock: str) -> str:
         )
     if signed.returncode != 0 or not signed.stdout.startswith("-----BEGIN SSH SIGNATURE-----"):
         reason = " ".join(line for line in signed.stderr.splitlines() if not line.startswith("Signing data"))
-        raise HardwareKeyError("The YubiKey did not sign" + (f": {reason.strip()}" if reason.strip() else "."))
+        # A key loaded over PKCS#11 stays listed after the YubiKey is unplugged; only the signature fails then, and the
+        # agent needs `ssh-add -e` and `-s` of the provider again (ADR-1252 section 2).
+        raise HardwareKeyError(
+            "The YubiKey did not sign (unplugged, or the agent must load the key again)"
+            + (f": {reason.strip()}" if reason.strip() else ".")
+        )
     return signed.stdout
 
 
@@ -199,13 +207,15 @@ async def _signed(
 
 
 async def prove(client: httpx.AsyncClient, api_url: str, token: str, sock: str) -> str:
-    """The role token proven by the account's YubiKey, from the session `token` (the pending account token)."""
+    """A role token proven by the account's YubiKey, from the session `token`: the pending account token, or a role
+    token proven earlier (the API answers `Done` for it and takes it as the session of a new proof, `getTargetUser`)."""
     api_url = api_url.rstrip("/")
     status = await api_call(client, "GET", f"{api_url}/auth/hardwareKey/status", token, "status")
     step = status.get("nextStep") if isinstance(status, dict) else None
+    renewal = step == "Done" and claims(token).get("hardwareKey") is not None
     if step == "Register":
         raise HardwareKeyError("The account has no active hardware key; register the YubiKey's slot 9a key first.")
-    if step != "Login":
+    if step != "Login" and not renewal:
         raise HardwareKeyError(f"The API answered the hardware-key status {step!r} instead of Login.")
     public_key = await _registered_key_in_agent(client, api_url, token, sock)
     challenge = await api_call(client, "POST", f"{api_url}/auth/hardwareKey/challenge", token, "challenge")

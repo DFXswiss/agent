@@ -3,13 +3,13 @@
     python -m agent_runner.dfxdebug.key_check enroll --api-url https://api.dfx.swiss/v1 --address <wallet> [--sock S]
     python -m agent_runner.dfxdebug.key_check check  --api-url https://api.dfx.swiss/v1 --address <wallet> [--sock S]
 
-The wallet signature of the platform's Debug account (its first factor) comes on standard input only, never as an
+The wallet signature of the platform's read-only account (its first factor) comes on standard input only, never as an
 argument. `--sock` is the ssh-agent socket in front of the YubiKey (default `SSH_AUTH_SOCK`).
 
 - `enroll` signs in, reads the slot 9a attestation with `ykman` and registers the key the agent holds (it must hold
   exactly one key, or name it with `--public-key`).
 - `check` signs in, proves the role with the key (`hardware_key.prove`) and runs one allow-listed count query on the
-  debug endpoint. It fails when the API issues the Debug role without a hardware key: the owner's rule is that the
+  debug endpoint. It fails when the API issues the account's role without a hardware key: the owner's rule is that the
   platform reads production only with its key, so that answer means the backend prerequisite of ADR-1252 section 1 is
   not deployed.
 
