@@ -18,9 +18,10 @@ Every `PASS_SECONDS`, while the feature `task_glance` is on, one hub process (an
    request, at or after the check (a `merged` row of `hub.core_pull_change`: the check may have seen the branch head
    of a squash- or rebase-merged release before the hub stored that release as merged, so the release was not among
    the candidates of `stages.decide`; `STORE_SLACK` before the check still counts, since a change row carries the time
-   its hand-off started, not the time it was committed). These are the only ways an `outstanding` stage can change, and each happens
-   once per release, so they cost no more than the releases. A stage is also due while it is `unknown` and was
-   checked `RECHECK` ago (an `outstanding` one only when the hub knows no head of its branch or its check saw none).
+   its hand-off started, not the time it was committed). These are the only ways an `outstanding` stage can change,
+   and each happens once per release, so they cost no more than the releases. A stage is also due while it is
+   `unknown` and was checked `RECHECK` ago (an `outstanding` one only when the hub knows no head of its branch or its
+   check saw none).
    The order is the need, so no pull request starves behind newer ones: never checked first (the newest merge first),
    then a moved branch head or a newly stored release, then the oldest check of a stage not reached.
    Its merge commit is asked once and kept in its rows; `agent_hub.glance.stages.decide` decides every later branch,

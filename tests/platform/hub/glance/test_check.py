@@ -403,10 +403,7 @@ def test_a_release_the_hub_stores_as_merged_after_the_check_makes_the_outstandin
     assert check.run_pass(context, _App()) == framed(task)
     assert _stages(ops, repo_id, 10)["staging"] == ("reached", "release_pull", None, 11, squashed)
     assert _stages(ops, repo_id, 10)["main"] == ("outstanding", None, None, None, None)
-    # checked within STORE_SLACK of the stored merge: once more in the next pass (nothing changes), then not again
-    clock[0] += timedelta(seconds=check.PASS_SECONDS)
-    assert _due_numbers(ops, clock[0]) == [10]
-    assert check.run_pass(context, _App()) == []
+    # staging is reached and the release went into staging, not main: not due again
     clock[0] += timedelta(seconds=check.PASS_SECONDS)
     assert _due_numbers(ops, clock[0]) == []
 

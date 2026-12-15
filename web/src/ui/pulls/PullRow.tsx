@@ -341,8 +341,7 @@ export function PullRow({
   // of the row's own read (being read, not readable, failed) stays
   const glanced = useGlanceLists(pull?.repo ?? null, pull?.number ?? null);
   const headWords = glanced && GLANCE_STATES.has(state);
-  const conflict =
-    !glanced && (display.kind === 'found' || display.kind === 'kept') ? display.conflict : null;
+  const conflict = !glanced && (display.kind === 'found' || display.kind === 'kept') ? display.conflict : null;
   const migrations = display.kind === 'found' ? display.migrations : null;
   const primary: RowAction | undefined = canFix(display, writer)
     ? {
