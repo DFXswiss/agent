@@ -427,8 +427,8 @@ def test_every_shape_of_a_picture_the_program_writes_leaves(dirty: bytes, where:
 
 def test_base64_of_a_picture_in_any_text_or_record_leaves_and_what_cannot_be_cleaned_is_left_out() -> None:
     """Fail closed (Review 2 of #1072): the text preview of an oversized result that cut a picture's JSON, and a record
-    of a kind no rule names, lose the base64 run of a picture; a line that would keep one - in a key, as a data URL the
-    rule cannot read, as no JSON - is left out of the checkpoint."""
+    of a kind no rule names, lose the base64 run of a picture; a line that would keep one - a run or a data URL of a
+    picture in base64 in a key, as no JSON - is left out of the checkpoint."""
     preview = '{"content":[{"type":"image","data":"' + SHOT + "...(truncated)"
     shown = record({"type": "item_completed", "text": preview})
     cut = json.loads(contexts.rollout_without_pictures(shown, PLACEHOLDER))
