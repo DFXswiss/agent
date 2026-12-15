@@ -2890,6 +2890,27 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
 
 
 @pytest.mark.parametrize(
+    ("table", "name", "definition"),
+    [
+        # ADR-906 section 3, migration 20261214072649_boards: the form of a rank, and the offset of an organization's
+        # heads below the number of heads (36^10), so the trigger's sum of the clock and the offset never passes bigint
+        ("task", "task_rank_form", "CHECK ((rank ~ '^[0-9a-z]{0,39}[1-9a-z]$'::text))"),
+        (
+            "task_counter",
+            "task_counter_rank_offset",
+            "CHECK (((rank_offset >= 0) AND (rank_offset < '3656158440062976'::bigint)))",
+        ),
+    ],
+)
+def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, definition: str) -> None:
+    rows = owner.execute(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = %s::regclass AND conname = %s",
+        (f"hub.{table}", name),
+    ).fetchall()
+    assert rows == [(definition,)]
+
+
+@pytest.mark.parametrize(
     ("table", "column", "values"),
     [
         ("principal", "kind", ["user", "device"]),

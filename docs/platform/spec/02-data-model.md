@@ -749,8 +749,9 @@ INITIALLY IMMEDIATE (checked at the end of every statement; a transaction that c
 defers it to its commit), and the indexes `task_topic_rank` (`topic_id`, `rank`) WHERE `topic_id` IS NOT NULL and
 `task_wg_rank` (`wg_id`, `rank`).
 `task_counter` gains `rank_last` bigint NULL, the last head of the organization's tasks, and `rank_offset` bigint NOT
-NULL DEFAULT 0, how far its heads run ahead of the clock: together the one source of the rank of its new tasks
-(exported and restored with the organization).
+NULL DEFAULT 0, how far its heads run ahead of the clock, with CHECK `task_counter_rank_offset` (`rank_offset` from 0
+below 36^10, the number of heads, so the trigger's sum of the clock and the offset never passes bigint, whoever writes
+the row): together the one source of the rank of its new tasks (exported and restored with the organization).
 A head is ten base-36 digits and `i` (`hub.rank_head(n)`); its value is a moment in microseconds since 1970.
 The migration gives every existing task of an organization, by `created_at`, then `id`, the head of its `created_at`,
 raised to one above the previous task's head where that is not later; the column is added NULL, filled, then set NOT
