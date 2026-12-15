@@ -7,6 +7,7 @@ Every field the reader reads is checked: a missing field or one of another type 
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -81,7 +82,7 @@ def test_a_full_pull_request_is_parsed() -> None:
     long = graphql.parse_pull(full_node(title="t" * 400, labels={"nodes": [{"name": "é" * 300}]}))
     assert len(long.title) == 300
     assert len(long.labels[0].encode()) <= 255
-    # the pages of comments and checks that were not asked
+    # pages of comments and checks that GitHub answers as null
     bare = graphql.parse_pull(full_node(allComments=None, head=None))
     assert (bare.comments, bare.checks, bare.comments_cursor, bare.checks_cursor) == ((), (), None, None)
     assert graphql.parse_pull(full_node(head={"nodes": []})).checks == ()
@@ -94,6 +95,49 @@ def test_a_full_pull_request_is_parsed() -> None:
     node["allComments"]["nodes"] = [comment(2, "x", author=None) | {"body": None}]
     assert graphql.parse_pull(node).comments[0].author == "ghost"
     assert graphql.parse_pull(node).comments[0].body == ""
+
+
+def without(*keys: str) -> dict[str, Any]:
+    """A full node without `keys`, as GitHub answers a field whose `@include` was false: left out."""
+    node = full_node()
+    for key in keys:
+        del node[key]
+    return node
+
+
+def test_a_list_that_was_not_asked_is_not_parsed() -> None:
+    """Review 2 of #1166: the reader asks the next page of only the list that has one, and GitHub leaves the other
+    one out of its answer."""
+    assert "@include(if: $withComments)" in graphql.PULL_QUERY
+    assert "@include(if: $withContexts)" in graphql.PULL_QUERY
+    only_contexts = graphql.parse_pull(without("allComments"), comments=False)
+    assert (only_contexts.comments, only_contexts.comments_cursor) == ((), None)
+    assert (len(only_contexts.checks), only_contexts.checks_cursor) == (2, "1")
+    only_comments = graphql.parse_pull(without("head"), contexts=False)
+    assert (only_comments.checks, only_comments.checks_cursor) == ((), None)
+    assert [item.comment_id for item in only_comments.comments] == [1]
+    neither = graphql.parse_pull(without("allComments", "head"), comments=False, contexts=False)
+    assert (neither.comments, neither.checks, neither.comments_cursor, neither.checks_cursor) == ((), (), None, None)
+    # a list that was not asked is not read even when an answer carries it
+    assert graphql.parse_pull(full_node(), comments=False, contexts=False).comments == ()
+    # the rest of the pull request is parsed alike
+    assert replace(neither, comments=(), checks=()) == replace(
+        graphql.parse_pull(full_node()), comments=(), checks=(), checks_cursor=None
+    )
+
+
+@pytest.mark.parametrize(
+    ("missing", "asked"),
+    [
+        (("allComments",), {}),
+        (("head",), {}),
+        (("allComments",), {"contexts": False}),
+        (("head",), {"comments": False}),
+    ],
+)
+def test_a_list_that_was_asked_and_is_missing_is_refused(missing: tuple[str, ...], asked: dict[str, bool]) -> None:
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_pull(without(*missing), **asked)
 
 
 def test_an_apps_login_carries_the_bot_suffix_of_the_webhook_payloads() -> None:
