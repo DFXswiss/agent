@@ -95,9 +95,10 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Notes: a confirmed or active row holds `bundle_ct` or `user_ct`; an own-identity row has `cert` and `gen` and no `bundle_ct`; `gen` counts per user (`max+1`), so an own-identity row is revoked (`unclaimed`), never deleted
 - Table: `request_nonce`
   - Columns: (`key_id`,`nonce`) PK, `seen_at`
-  - Notes: rows older than 600 s leave the table on insert (legacy rule) and by the job `request_nonce.purge`; since E-66 they move to `request_nonce_removed` (§2.10); the replay check reads only this live table; columns `owner_kind` text NULL CHECK in (`device`,`user`,`session`,`hub`,`none`) and `owner_id` uuid NULL (`20261210092541_removed_archives`, backfilled;
+  - Notes: rows older than 600 s leave the table on insert (legacy rule) and by the job `request_nonce.purge`; from E-66 until decision B they moved to `request_nonce_removed` (§2.10); the replay check reads only this live table; columns `owner_kind` text NULL CHECK in (`device`,`user`,`session`,`hub`,`none`) and `owner_id` uuid NULL (`20261210092541_removed_archives`, backfilled;
     BEFORE INSERT trigger `request_nonce_owner` with `hub.nonce_owner(text)` fills them when none is given); exported by the owner of its key (`NONCE_ROWS`): a `device.` key with its device's org, an `agent.` or `session.` key with the orgs of its user (from the live tables or their kept delete rows;
-    an `agent.` key without a user with its session's org), `platform-root` hub-wide, a key without any owner or of no known form (`none`) in no export
+    an `agent.` key without a user with its session's org), `platform-root` hub-wide, a key without any owner or of no known form (`none`) in no export.
+    Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) they are deleted without a copy.
 - Table: `device`
   - Columns: `id` PK→principal, `kind` CHECK in (`platform`,`org`), `kem_pub`, `sig_pub`, `owner_org` NULL, `state` CHECK in (`pending_certification`,`active`,`decertified`,`removed`), `enrolled_at`, `certified_seq` NULL, `agent_version`, `os`, `arch`,
     `capacity` jsonb (`{"vm_memory_budget_mib","vm_memory_used_mib","vm_slots_total","vm_slots_free","pool_ready"}` plus the optional counters and settings of ADR-075 §2), `updated_at`, `offline_since` NULL (KOR-58), `features` text[] (capabilities announced on the last live-channel connection, e.g. `log.admit`;
@@ -485,7 +486,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     each at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB since 2026-12-08; no log is stored since 2026-12-12, ADR-080 addendum of 2026-12-12) they are deleted (moved to the archives, §2.10) at the next commit (never one pinned for a successor that has none of its own, HOT-37, ADR-111 §1);
     a checkpoint holds the transcript and a git reference (`git.json` v2: repository, branch, pushed and unpushed commit per repository directory) and no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; until then it held what git did not hold);
     the checkpoints and logs of a task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30) days ago leave the table by the job `storage.context_retention`; no bundle of `github.bundle` enters a checkpoint (ADR-111 addendum 2026-12-08, point C); uploads without a chunk for 6 h leave it by the job `contexts.expire`;
-    since E-66 every such delete is a move into `context_object_removed` / `context_chunk_removed` (§2.10).
+    since E-66 every such delete copies the object into `context_object_removed` and its chunks into `context_chunk_removed` (§2.10).
+    Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) the chunks of a checkpoint a newer complete checkpoint of its session supersedes are deleted without a copy.
     Quota sums count every object of the org in the live table (except a released `workspace` object)
 - Table: `context_chunk`
   - Columns: (`object_id` → `context_object` on delete cascade, `chunk_index`) PK, `ct` bytea (sealed chunk, `04-crypto.md` §4.11), `sha256` bytea
@@ -1065,9 +1067,11 @@ the column, so the migration writes no history row) keep every overwritten value
     `mem_used_bytes`, `mem_limit_bytes`, `disk_used_bytes`, `disk_limit_bytes`, `net_rx_bytes`, `net_tx_bytes` (counters), `uptime_seconds`, `reachable` bool, `state` text (a VM set aside after a failed restart:
     `broken`), `free_vm_slots` int NULL, `free_mem_bytes` bigint NULL, `cpus` smallint NULL (configured vCPUs of a VM or work VM sample, platform overview `03-api.md` §4.11), the memory inside a VM or work VM (`guest_mem_total_bytes`, `guest_mem_available_bytes`, `mem_reserve_bytes`, `swap_total_bytes` bigint, `mem_psi_{some,full}_avg{10,60}` real, `oom_kills` bigint,
     `mem_state` text `ok`/`tight`/`full`, `mem_alarms` text[] of `reserve`/`pressure`/`oom`; `08-monitoring.md` §1.1), all NULL for other entities (migration `0072_sample_vm_values`)
-  - Notes: raw, 7 h in the live table (HOT-37, ADR-111 §3), then moved to `metric_sample_removed` (§2.10)
+  - Notes: raw, 7 h in the live table (HOT-37, ADR-111 §3), then moved to `metric_sample_removed` (§2.10).
+    Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) only a sample its bucket's rollup did not take in is moved there, the others are deleted without a copy: a work VM sample that did not run, one received after the rollup's `received_through`, one of a bucket without a rollup or whose rollup has no `received_through`
 - Table: `metric_rollup`
   - Columns: same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters
+    Since `20261214164822_narrow_archives` also `received_through` timestamptz NULL: the newest `received_at` of the raw samples the rollup took in, at most the pass's start minus `LATE_COMMIT_SECONDS` (NULL for a rollup written before `20261214164822_narrow_archives`)
   - Notes: 90 days in the live table, then moved to `metric_rollup_removed` (§2.10); built every 5 min
 - Table: `metric_rollup_2h`
   - Columns: same key with `ts` = two-hour bucket (a multiple of 7200 s); `entity_kind` CHECK in (`device`,`session`,`workvm`); `device_id` uuid (of the newest 5-minute rollup); `samples` bigint (≥ 1);
@@ -1400,14 +1404,22 @@ overwritten by a work log or a void that changes the remaining estimate, `202612
 columns the hub sets to NULL).
 
 **Pattern A – `<table>_removed`** (migration `20261210092541_removed_archives`) for `context_object`, `context_chunk`,
-`attachment_object`, `attachment_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup` (`ARCHIVED`): the live
+`attachment_object`, `attachment_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup`: the live
 columns with the same names and types, every one nullable, without foreign keys or checks (a row is kept as it was),
 plus `removed_seq` bigint `GENERATED ALWAYS AS IDENTITY` PRIMARY KEY (the order of removal) and `removed_at`
 timestamptz NOT NULL default `now()`.
 The AFTER DELETE trigger `<table>_removed` on the live table runs the function
-`hub.<table>_removed()` and copies every deleted row - by a retention job (`storage.context_retention`, the bounds of
+`hub.<table>_removed()` and copies the deleted row - by a retention job (`storage.context_retention`, the bounds of
 `AGENT_HUB_CONTEXT_KEEP` at a commit (`AGENT_HUB_LOG_KEEP` until 2026-12-12), `contexts.expire`, `attachments.expire`,
-`outbox.prune_receipts`, the rollup pass), by the previous hub code or by `ON DELETE CASCADE`.
+the rollup pass), by the previous hub code or by `ON DELETE CASCADE`.
+Since decision B (migration `20261214164822_narrow_archives`, `agent_hub.storage.history.ARCHIVED_WHEN` and
+`NOT_ARCHIVED`) the trigger of `context_chunk` is a deferred constraint trigger that skips the chunks of a checkpoint a
+newer complete checkpoint of its session supersedes, the trigger of `metric_sample` skips a sample the rollup of its
+bucket took in (it counts and its `received_at` is at most the rollup's `received_through`), `metric_rollup_removed`
+has the column `received_through` too, and `outbox_receipt` and `request_nonce` have no copy trigger any more.
+`20261215011719_empty_six_archives` emptied the six archives once (DFXswiss/agent#1256, the owner's decision of
+2026-12-15; on production on 2026-12-15, before this narrowing); the rows archived since stay until a cleanup class
+removes them.
 The index
 `<table>_removed_export` is the export key (`org_id` of the objects, `object_id` of the chunks, `device_id` of
 receipts, samples and rollups).
@@ -1417,8 +1429,9 @@ The bounds of the live tables bound what readers load, not what is stored.
 `removed_at` timestamptz NOT NULL default `now()`, `key_id` text NULL, `nonce` text NULL, `seen_at` timestamptz NULL,
 `owner_kind` text NULL, `owner_id` uuid NULL; index `request_nonce_removed_export` (`owner_kind`, `owner_id`); AFTER DELETE trigger `request_nonce_removed`, append-only, writer
 `SELECT` only.
-The cleanup on every insert and the job `request_nonce.purge` move the nonces older than 600 s here; the
-replay check reads only the live `request_nonce`.
+The cleanup on every insert and the job `request_nonce.purge` moved the nonces older than 600 s here; the replay check
+reads only the live `request_nonce`.
+Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) the trigger is dropped: the nonces are deleted without a copy, and the archive keeps the nonces moved before.
 Live and archived nonces are exported by the owner of its key (`NONCE_ROWS`): a `device.` key with its device's org, an `agent.` or `session.` key with the orgs of its user (from the live tables or their kept delete rows; an `agent.` key without a user with its session's org), `platform-root` hub-wide; the key is compared in lower case;
 a key without any owner or of no known form (a `device.` key without 32 hex digits) gets `owner_kind` `none` and goes into no export.
 

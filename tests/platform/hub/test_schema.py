@@ -2106,6 +2106,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("mem_psi_full_avg60_avg", R),
         ("mem_psi_full_avg60_max", R),
         ("oom_kills", BI),
+        # the newest received_at the rollup took in (migration 20261214164822_narrow_archives, decision B)
+        ("received_through", TS),
     ],
     "usage_counter": [
         ("session_id", U),
@@ -2432,6 +2434,9 @@ ARCHIVED = (
 the live columns with their names and types after the order of removal and its time."""
 for _table in ARCHIVED:
     EXPECTED[f"{_table}_removed"] = [("removed_seq", BI), ("removed_at", TS), *EXPECTED[_table]]
+NOT_COPIED = ("outbox_receipt", "request_nonce")
+"""The tables of `ARCHIVED` whose copy trigger and function decision B dropped (migration
+20261214164822_narrow_archives); their archives stay with the rows copied before."""
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
 
@@ -2728,7 +2733,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_workflow_status",),
             ("vault_send_subject",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
-            *((f"{table}_removed",) for table in ARCHIVED),
+            *((f"{table}_removed",) for table in ARCHIVED if table not in NOT_COPIED),
         ]
     )
 
@@ -2945,6 +2950,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("metric_sample_removed", "(device_id)"),
         ("metric_rollup_removed", "(device_id)"),
         ("request_nonce_removed", "(owner_kind, owner_id)"),
+        # the archive trigger of the chunks finds a removed object and the newer checkpoints of its session (migration
+        # 20261214164822_narrow_archives)
+        ("context_object_removed", "(id)"),
+        ("context_object_removed", "(session_id, id) WHERE ((kind = 'context'::text) AND (state = 'complete'::text))"),
         # the owner of a removed credential record for the history of its cascade children (`github_app`)
         (
             "row_history",
@@ -3474,7 +3483,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "keep_in_place",
         "nonce_owner",
         "request_nonce_owner",
-        *(f"{table}_removed" for table in ARCHIVED),
+        *(f"{table}_removed" for table in ARCHIVED if table not in NOT_COPIED),
         "session_binding_fixed",
         "task_combination_fixed",
         "device_retired_final",

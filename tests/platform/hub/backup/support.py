@@ -1448,7 +1448,7 @@ class Estate:
                 (device.id, datetime(2026, 8, 13, 12, 0, tzinfo=UTC), device.id),  # a bucket start 100 days back
             ),
             ("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - timedelta(days=90),)),
-            # a nonce that left the replay window (moved to its archive)
+            # a nonce that left the replay window (deleted without a copy since decision B of 2026-12-14)
             (
                 "INSERT INTO hub.request_nonce (key_id, nonce, seen_at) VALUES ('platform-root', 'old-nonce', %s)",
                 (now - timedelta(hours=1),),
@@ -1487,7 +1487,27 @@ class Estate:
         with self.hub.pool.connection() as connection, connection.transaction():
             for statement, params in statements:
                 connection.execute(statement, params)
+        # since decision B (migration 20261214164822_narrow_archives) a deleted receipt or nonce leaves no copy; the
+        # archives keep and export the rows moved there before (production's), written here as they were moved
+        self._archived(
+            "INSERT INTO hub.outbox_receipt_removed (device_id, origin_seq, item_kind, item_sha256, status,"
+            " received_at) VALUES (%s, 2, 'event', %s, 'ok', %s)",
+            (device.id, hashlib.sha256(b"old").digest(), now),
+        )
+        self._archived(
+            "INSERT INTO hub.request_nonce_removed (key_id, nonce, seen_at, owner_kind, owner_id)"
+            " VALUES ('platform-root', 'old-nonce', %s, 'hub', NULL)",
+            (now - timedelta(hours=1),),
+        )
         self._nonces()
+
+    def _archived(self, statement: str, params: tuple[Any, ...]) -> None:
+        """Write a row into an archive as it was moved there before decision B: the writer may only read an archive,
+        so the test's superuser writes it."""
+        with self.hub.pool.connection() as connection:
+            database = connection.info.dbname
+        with psycopg.connect(**{**admin_params(), "dbname": database}, autocommit=True) as admin:
+            admin.execute(statement, params)
 
     def _nonces(self) -> None:
         """Request nonces of the org's device, user and agent and of the other org's (rule E-66: each goes to its
@@ -1529,7 +1549,12 @@ class Estate:
         }
         for key in [*keys["own"], *keys["foreign"]]:
             assert insert_nonce(self.hub.pool, key, f"estate-{len(key)}-{key[-6:]}", now - timedelta(seconds=1))
-        # the other org's session nonce left the window: it is in the archive, still the other org's
+        # the other org's session nonce left the window before decision B: it is in the archive, still the other org's
+        self._archived(
+            "INSERT INTO hub.request_nonce_removed (key_id, nonce, seen_at, owner_kind, owner_id)"
+            " SELECT key_id, nonce, seen_at, owner_kind, owner_id FROM hub.request_nonce WHERE key_id = %s",
+            (keys["foreign"][0],),
+        )
         with self.hub.pool.connection() as connection, connection.transaction():
             connection.execute("DELETE FROM hub.request_nonce WHERE key_id = %s", (keys["foreign"][0],))
         NONCE_KEYS.update(keys)

@@ -700,6 +700,9 @@
    "SESSIONS_MAX": "page",
    "TASKS_MAX": "page"
   },
+  "src/agent_hub/storage/classes.py": {
+   "max_batch": "answer"
+  },
   "src/agent_hub/stream/browser.py": {
    "LIMITER": "page",
    "limit": "page"

@@ -18,13 +18,17 @@ The samples of a work VM that did not run (`RAN`) are left out: a bucket with on
 at a time across hub processes), recomputes from the raw rows every bucket touched by a sample received since the
 cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the table), moves the cursor to
 the start of its transaction and prunes raw rows older than 7 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
-short steps) and rollups older than 90 days. A pruned row moves to `hub.metric_sample_removed` or
-`hub.metric_rollup_removed` (rule E-66, migration `20261210092541_removed_archives`): the retention bounds what the
-readers of the live tables load, nothing is lost. The timelines of jobs (`hub.job_memory`, JOB-TIMELINE) are kept as
-they are: no job prunes them (E-66). Recomputing is idempotent; after an outage the pass catches up with everything
-received meanwhile. A bucket that already has a rollup is only replaced while all its raw samples are still kept
-(bucket start within the raw retention): a late sample of an older bucket would otherwise replace the complete rollup
-by one built from that sample alone.
+short steps) and rollups older than 90 days. A pruned rollup moves to `hub.metric_rollup_removed` (rule E-66,
+migration `20261210092541_removed_archives`); of the pruned raw samples only those no rollup took in move to
+`hub.metric_sample_removed` (`RAN` false, or received after the newest sample the rollup of their bucket took in under
+the pass's late-commit bound - `metric_rollup.received_through` (`TAKEN_IN_THROUGH`), NULL for a rollup written before
+that column -, or a bucket without a rollup:
+decision B of 2026-12-14, migration `20261214164822_narrow_archives`); the others are summed up in their rollup. The
+retention bounds what the readers of the live tables load. The timelines of jobs (`hub.job_memory`, JOB-TIMELINE) are
+kept as they are: no job prunes them (E-66). Recomputing is idempotent; after an outage the pass
+catches up with everything received meanwhile. A bucket that already has a rollup is only replaced while all its raw
+samples are still kept (bucket start within the raw retention): a late sample of an older bucket would otherwise
+replace the complete rollup by one built from that sample alone.
 
 The totals of a task (ADR-477 section 2): in the same transaction the pass folds the rollups of sessions and work VMs
 that became final - buckets that start before the start of the bucket at the raw retention's edge - into
@@ -68,7 +72,8 @@ RAW_RETENTION = timedelta(hours=7)
 """An hour above the longest raw range of the web (6 h, step 60): its window ends up to a step after the browser's
 clock, and the request reaches the hub later - the start must stay within the raw retention by the hub's clock."""
 PRUNE_BATCH = 50_000
-"""Raw rows moved to the archive per pass at most (the job runs every 5 minutes, so a backlog goes in steps)."""
+"""Raw rows deleted per pass at most (the job runs every 5 minutes, so a backlog goes in steps); only those no rollup
+took in are copied to the archive (decision B of 2026-12-14, migration `20261214164822_narrow_archives`)."""
 ROLLUP_RETENTION = timedelta(days=90)
 LATE_COMMIT_SECONDS = 300
 
@@ -159,7 +164,17 @@ def ran(sample: str) -> str:
 RAN = ran("s")
 
 _COLUMNS, _VALUES = _aggregates()
-_UPDATED = ("device_id", "samples", *_COLUMNS, "reachable", "state")
+_UPDATED = ("device_id", "samples", *_COLUMNS, "reachable", "state", "received_through")
+"""`received_through` is the newest `received_at` of the raw samples the rollup took in, under the pass's late-commit
+bound (`TAKEN_IN_THROUGH`; migration `20261214164822_narrow_archives`): the archive trigger of `metric_sample` copies a
+deleted sample unless it counts (`RAN`) and was received no later than that - a sample that arrived after its bucket's
+rollup became final reached no rollup and is kept."""
+TAKEN_IN_THROUGH = "least(max(s.received_at), %(started)s - make_interval(secs => %(late)s))"
+"""`received_through` of a rollup the pass writes: the newest `received_at` it took in, but at most the pass's start
+minus `LATE_COMMIT_SECONDS`. `received_at` is the start of the inserting transaction, not its commit: a sample whose
+transaction started before the newest one the pass read but committed after the pass is not in the rollup, and only
+below this bound does the pass assume, as its cursor does, that every transaction has committed. A sample received
+later counts as not taken in until a later pass raises the bound; if its bucket is final by then, it is copied."""
 ROLLUP = (
     "WITH touched AS (SELECT DISTINCT entity_kind, entity_id,"
     " to_timestamp(floor(extract(epoch FROM ts) / 300) * 300) AS bucket"
@@ -168,7 +183,8 @@ ROLLUP = (
     f" INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, {', '.join(_UPDATED)})"
     " SELECT s.entity_kind, s.entity_id, t.bucket, (array_agg(s.device_id ORDER BY s.ts DESC))[1], count(*),"
     f" {', '.join(_VALUES)},"
-    " (array_agg(s.reachable ORDER BY s.ts DESC))[1], (array_agg(s.state ORDER BY s.ts DESC))[1]"
+    " (array_agg(s.reachable ORDER BY s.ts DESC))[1], (array_agg(s.state ORDER BY s.ts DESC))[1],"
+    f" {TAKEN_IN_THROUGH}"
     " FROM touched t JOIN hub.metric_sample s ON s.entity_kind = t.entity_kind AND s.entity_id = t.entity_id"
     " AND s.ts >= t.bucket AND s.ts < t.bucket + interval '300 seconds'"
     f" AND {RAN}"
@@ -518,7 +534,8 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         ).fetchone()
         assert started is not None  # the row exists: inserted above or by migration 0005
         complete = now - RAW_RETENTION
-        rolled = connection.execute(ROLLUP, {"late": LATE_COMMIT_SECONDS, "complete": complete}).rowcount
+        bounds = {"late": LATE_COMMIT_SECONDS, "complete": complete, "started": started[0]}
+        rolled = connection.execute(ROLLUP, bounds).rowcount
         coarse = connection.execute(
             COARSE_FILL,
             {"late": LATE_COMMIT_SECONDS, "kinds": list(COARSE_KINDS), "kept": now - ROLLUP_RETENTION},
