@@ -862,6 +862,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   It says "No subscription is waiting for your login or check." when none waits, and "No entry matches this selection." when the search finds none of them.
   A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without a button.
   With an older hub, which sends no `owner_requests`, both are the rows whose status asks their owner (`asksOwner`).
+  The number "action needed: {n}" in the line of every category and provider of `/subscriptions/all` counts by the same rule (`ownerAsks`): the rows of that line whose key the hub names in `owner_requests`, with an older hub the rows whose status asks, never a status the browser derives for itself while the hub names the set.
   "Show all {n}" – or, for ten subscriptions and fewer, the link "Show the categories, their totals and the details
   of every subscription" –, in sight whether the list is closed or open, leads to the full list `/subscriptions/all`
   (unchanged), which keeps everything described below: the
@@ -1068,8 +1069,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
      being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
      platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
-     for a login); the provider line counts them ("action needed: 2") instead of "n not readable", and such a line is
-     never marked old.
+     for a login); the provider line names how many of them ask their owner ("action needed: 2", the ones the hub names
+     in `owner_requests`, by the rule of this section above, `ownerAsks`) instead of "n not readable", and such a line is never marked old.
      The button opens the login on the page: automatic for a subscription with its own mailbox, so the
      provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
      in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).
@@ -1081,6 +1082,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      they are no task; at most three of them there, then the link "Show all {n} subscriptions that need you" to this
      page with the hub's number, `attention.subscriptions.all`) as long as the hub names the need; a `subscription.attention`
      notification arriving live (the stream is opened with `account=1`) loads them again at once.
+     The list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
+     The tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names.
      The page is the
      overview of the category "AI subscriptions" ("KI-Abos", ADR-642) with its pages "Who used how much", "Manage
      subscriptions" and "Model access" (`screens/subscriptions/nav.ts`): for every signed-in user one item of the main
