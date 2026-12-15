@@ -51,7 +51,8 @@
       "read_at": "2026-12-14T12:00:00.000Z",
       "written_by": "reconcile",
       "delivery_seq": null,
-      "task": null
+      "task": null,
+      "ignored": false
     }
   ],
   "more": false,

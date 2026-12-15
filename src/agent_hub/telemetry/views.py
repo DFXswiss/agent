@@ -37,6 +37,7 @@ VIEWS = (
     "wg-settings",
     "monitoring",
     "monitoring.unassigned",
+    "monitoring.runners",
     "costs",
     "costs.people",
     "costs.person",

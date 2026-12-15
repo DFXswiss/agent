@@ -417,8 +417,13 @@ def test_a_request_older_than_its_row_counts_from_the_request(rig: Rig) -> None:
 
 
 def test_hub_codes_outside_the_closed_list_are_not_a_decision() -> None:
-    with pytest.raises(ValueError, match="decision"):
-        register.parse_decision({"state": "denied", "error_code": "made_up"})
+    """A code outside the form of an operation error code is no decision; a well-formed code this runner does not know
+    (a newer hub's) is the hub's refusal and ends as `upstream_error`, never as the code itself (#1111)."""
+    for code in ("Made-Up", "made up", "", "x" * 65, 7):
+        with pytest.raises(ValueError, match="decision"):
+            register.parse_decision({"state": "denied", "error_code": code})
+    decided = register.parse_decision({"state": "denied", "error_code": "made_up"})
+    assert (decided.state, decided.error_code) == ("denied", "upstream_error")
 
 
 def test_parameters_that_cannot_be_encoded_are_params_invalid(rig: Rig) -> None:

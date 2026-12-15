@@ -6,6 +6,7 @@ Status: Proposed (2026-12-14)
 - Deviates from DESIGN.md: no (the legacy design's hub reads GitHub itself; the platform rules this changes are listed under "Rules this decision changes")
 - Summary: The hub reads the pull requests of every core repository of `docs/a38.md` itself, with a read-only GitHub App of its own, on GitHub's webhook deliveries and in a reconciliation every 60 seconds.
   It keeps the current state of every pull request in the clear in its own tables, with every change append-only, and answers counts, conflicts, the ones ready to merge (`merge_ready`) and the full list in one indexed query (p95 below 100 ms at the hub).
+  That bound at the 95th percentile is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
   No runner, executor or other device reads GitHub for it.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -230,6 +231,7 @@ Privacy effect: for the core repositories only, the hub sees which task worked o
 - Right: member of the organization; the counts and lists are computed by the hub from columns written at write time (class, `counted`, `merge_ready`, `ci`, `mergeable`), so a read is one statement over at most a few thousand rows.
 - Indexes: `core_pull (repo_id, number)` unique; partial `core_pull (repo_id, class) WHERE state = 'open'`; `core_pull (head_sha)`; `core_pull_task (repo_id, number, at DESC)`; `core_pull_change (at, id)`.
 - A test seeds 50 repositories with 1,000 open pull requests and checks the p95 of 200 calls of each route below 100 ms in the hub's process; in production each route's duration is written to the histogram `agent_hub_pulls_read_seconds` (textfile of the hub's metrics) and alerted at p95 above 100 ms.
+  These bounds at the 95th percentile are open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 - The web page `/o/:org/repos` (ADR-1035 section 7), `agent-platform repo overview` and the orchestrator read these routes; they open nothing and compute nothing (E-58).
 - Live: after every write that changes an answer the hub sends the frame `pulls` (`{org_id}`) to the readers of the organization.
 
@@ -301,7 +303,7 @@ The documents of these rules are changed with this ADR (pull request #1137): `KO
   It is triggered by a row of `hub.core_pull_change` of kind `mergeable` whose new value is `conflict`, and it finds the open conflicts with the hub's read `mergeable=conflict` (section 7).
   It waits for the reader and the read routes.
 - **#1117** (a personal list of ignored pull requests): it is re-keyed from the tags the client computed and sealed onto `hub.core_pull` (its ID, or repository and number), and the hub filters the ignored ones out of the reader's answer (`ignored=0`, the default for the page).
-  It waits for the read routes.
+  Done in #1117 after the read routes: `hub.core_pull_ignore` on the row of `hub.core_pull`, the routes `/v1/orgs/{org}/pulls/ignores`, and `ignored` of the list, the feed, the summary and one pull request (ADR-1035 amendment 1).
 - **#1107**, **#1116**, **#1123** (device reader errors, the task over sealed link tags, the executor's retry of an unknown merge state) are superseded by this ADR's reader, task join and merge-state rule.
 
 ## Rejected alternatives

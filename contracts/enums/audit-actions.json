@@ -806,6 +806,14 @@
       "group": "read"
     },
     {
+      "action": "read.monitoring.capacity",
+      "group": "read"
+    },
+    {
+      "action": "read.monitoring.runner_usage",
+      "group": "read"
+    },
+    {
       "action": "read.notifications",
       "group": "read"
     },
@@ -1390,6 +1398,10 @@
       "group": "read"
     },
     {
+      "action": "read.subscription.limits",
+      "group": "read"
+    },
+    {
       "action": "read.device.subscription",
       "group": "read"
     },
@@ -1696,6 +1708,18 @@
     {
       "action": "read.org.pull",
       "group": "read"
+    },
+    {
+      "action": "read.org.pull_ignores",
+      "group": "read"
+    },
+    {
+      "action": "pull_ignore.add",
+      "group": "pull_ignore"
+    },
+    {
+      "action": "pull_ignore.remove",
+      "group": "pull_ignore"
     },
     {
       "action": "host.use",
