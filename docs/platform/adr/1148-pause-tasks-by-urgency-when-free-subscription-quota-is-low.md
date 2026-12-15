@@ -39,10 +39,12 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    The task page, "My subscriptions" and the agent tool read the figure the hub stored from them (`hub.urgency_figure`, §6 point 5) and compute none.
 3. The variant is the one the choice of the subscription uses for the session (`access._figure` with the model family of `Reader.model`, ADR-091 §3a): the second variant of the summary for a session whose model belongs to the family that variant counts, else `general`.
    The session draws on that quota, so the rule protects what the session uses.
-4. The figure is the hub's at the decision, read from the database and computed in that request, never taken from `hub.urgency_figure`; it carries the time of its oldest reading (`measured_at` of the headline).
-5. The figure is one per organization, whatever device a session runs on: the decision reads the verified platform state for it on every device (`Facts.verified`), so the operator's token files of a granted organization count also for a session on an organization's own device.
-   The state is read only when the rule needs a figure.
-6. A request or job that decides for several sessions computes each organization's figure and the verified platform state once (`access.Pass`, made by `access.platform_once` and shared by `decide_again`, the periodic review and `occasions.read`; ADR-1191 §4): both variants from one `org_rows` per organization, however many of its sessions the pass decides for.
+4. A decision computes no figure (ADR-1191 §4): it reads the figure the job `urgency.sweep` keeps in `hub.urgency_figure` (§6 point 5), the row of the session's variant, one indexed read per organization and pass (`urgency.rule.Kept`).
+   So the figure a decision judges by is up to about a minute old (one pass of the job), with the time of its oldest reading (`measured_at` of the headline); the thresholds and the minimum hold of §3 stay as they are, and the minimum hold is the hysteresis also against that age.
+   A kept figure computed five minutes ago or earlier (`urgency.rule.STALE`, five missed passes of the job), a missing row and a null figure are no figure (fail open, §3 point 5): nothing is held by it, and an open hold ends with the cause `no_figure`.
+   Right after the switch is turned on, and for an organization whose first live session on its subscriptions just started, there is no row until the job's next pass: nothing is held until then.
+5. The figure is one per organization, whatever device a session runs on: the job computes it with the verified platform state, so the operator's token files of a granted organization count also for a session on an organization's own device.
+6. A request or job that decides for several sessions reads each organization's kept figure once (`access.Pass`, made by `access.platform_once` and shared by `decide_again`, the periodic review and `occasions.read`), however many of its sessions the pass decides for, and the verified platform state once where a decision needs it (a platform device, the notice of an outage).
 
 ### 2. Which sessions it holds
 
@@ -76,7 +78,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    An urgency lowered and raised back is a raise in its second change: the hold ends at once when the figure reaches the threshold of the urgency it was raised to.
    Whatever the row keeps, the task page and the agent tool name the task's current urgency and its threshold (§7 point 2), the one that decides the release; the urgency and the threshold the session was held at stay in the row and in the audit `session.urgency_held`.
 5. **Without a figure the rule holds nothing (fail open).**
-   No figure means no subscription of the organization has a reading with a figure (`org_figure` is None), and a measurement gap must never stop the platform.
+   No figure means no subscription of the organization has a reading with a figure (`org_figure` is None), or the job has kept none for the organization within five minutes (§1 point 4), and a measurement gap must never stop the platform.
    The pauses of ADR-081 still act at the real exhaustion of a subscription.
    A subscription that is not measured or does not verify is in no figure (ADR-091 §3, `summary._part`), so it cannot lower the figure by accident.
 
@@ -90,7 +92,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    It is evaluated at once when a task's urgency changes while the switch is on: the trigger `urgency`, from `PUT /v1/tasks/{task}/fields` through the step after a change of the task's fields (`agent_hub.urgency.task_fields`, extension point `agent_hub.tasks.fields.TASK_AFTER`), for the task's live main sessions placed on a device.
    The extension point names the changed fields' values before the request (`previous`); for a raise these decisions carry the urgency before it (`raised_from`), the only way to the immediate release of §3 point 3.
    The decision runs right after the answer, not inside the request (ADR-1191 §4, "accept and return"; a decision walks each session's accesses, and a task with several live sessions would hold the request beyond 100 ms).
-   It runs on the hub's single notification thread, in memory, after the work queued before it (about 100 ms for five sessions).
+   It runs on the hub's single notification thread, in memory, after the work queued before it (measured: about 40 to 95 ms median for five sessions, depending on the machine, §7 point 7).
    It can be lost: a failure there is only logged, a restart of the hub between the commit and the run drops it, and before the hub has bound the worker's context it is dropped.
    The change of the urgency still takes effect then, through the periodic review (`models.access_review`, every 60 s), which judges every held session at its task's current urgency.
    A raise to `urgent` ends the hold at its next pass (cause `urgency`); any other raise ends it by the figure once the hold lasted the minimum hold (cause `figure`); a lowering takes effect at the next decision.
@@ -123,18 +125,17 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    It ends each hold with one `UPDATE ... RETURNING` and audits and counts only the holds it ended itself: a hold the periodic review released in between is neither audited nor counted again.
 4. The hub writes and ends a hold in the transaction that records the order, under the task's row lock (`access.decide`), and before it writes the wait of the session and refreshes the task's attention record, so that record reads the hold as it is now.
    A placement takes the task row its caller already holds.
-5. `hub.urgency_figure` (hub migration `20261215092422_urgency_figure`) keeps the figure the reads of §7 show, so no request computes it (ADR-1191 section 4: a figure the hub keeps up to date instead of computing it per request).
+5. `hub.urgency_figure` (hub migration `20261215092422_urgency_figure`) keeps the figure the decisions of §4 and the reads of §7 read, so no request computes it (ADR-1191 section 4: a figure the hub keeps up to date instead of computing it per request).
    It has one row per organization and variant: `org_id`, `variant`, `free_percent` and `measured_at` (both null when the organization has no figure) and `computed_at`, the time the hub computed it.
-   Only the job `urgency.sweep` writes it, with the one computation of §1 (`org_rows`, `org_figure`): both variants of every organization with an open hold of a live session, every 60 s while the switch is on.
+   Only the job `urgency.sweep` writes it, every 60 s while the switch is on, with the one computation of §1 (`org_rows`, `org_figure`).
+   It keeps both variants of every organization with a live main session whose current order is on the organization's subscriptions (`shared`, `file`: the sessions the rule may hold) or with an open hold of a live session (`urgency.store.LIVE_ORGS`, over the live sessions and their current orders, as the due query of the periodic review).
    A decision never writes it: a row shared by every task of the organization, written in the decision's transaction, would be locked on either side of the lock of the audit chain.
    A decision whose first write is the hold would lock it before the audit chain, one that audited first (a change of the task's model, a consent, a credential store, a pass after its first audit) after it, and two such decisions in one organization would deadlock.
    The decision writes only rows of its session (the hold, under the task's row lock, and the audit), the order every writer of a session keeps; the job writes in a transaction of its own that takes no task row and no lock of the audit chain.
-   So a figure is shown from the job's first pass after an organization's first hold of a period began: at most one pass (60 s) the reads show null.
-   The job computes all of them first, in a transaction that locks nothing, and then stores them in one short upsert, so a request that begins a hold meanwhile never waits for the rest of the pass (ADR-1191 §3).
+   The job computes all of them first, in a transaction that locks nothing, and then stores them in one short upsert, so nothing waits for the rest of the pass (ADR-1191 §3).
    A computation older than the stored one changes nothing.
-   The reads show a stored figure only when it was computed since the organization's oldest open hold of a live session began, the start of its current period of holds; a figure of an earlier period is null for them, so no reader ever sees a figure older than the current period.
+   The decisions and the reads take a row only when it was computed within `urgency.rule.STALE` (five minutes); an older one - also the figure of an earlier period of holds, kept while the organization had live sessions on its subscriptions and left when it had none - is no figure, so no reader and no decision ever uses a figure more than five minutes old.
    The rows are never deleted (rule E-66): the writer may select, insert and overwrite a row with a newer computation; the figure a hold began and ended at stays in `hub.urgency_hold` and its audit.
-   The rule's own decision (§4) always computes a fresh figure and never reads this table.
 
 ### 7. Visible
 
@@ -147,7 +148,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    A change to the record is an occasion of ADR-076 §5 like every `blocked` record.
    By the owner's decision that existing notification of the attention record stays, and the rule has no notification of its own.
 2. **Task page**: `GET /v1/tasks/{task}` names the open hold of a live session of the task (`urgency_hold`: the session, the task's current urgency and its threshold, the variant, since when, and the organization's stored figure in that variant `{free_percent, measured_at}`, null without one).
-   The figure is the one of §6 point 5, computed by every pass of `urgency.sweep`: at most about a minute old, null for at most one pass after the organization's first hold of a period began, and never one of an earlier period of holds (null then); `measured_at` stays the time of its oldest reading.
+   The figure is the one of §6 point 5, computed by every pass of `urgency.sweep`: the one the rule judges by, at most about a minute old, null without one and when older than five minutes; `measured_at` stays the time of its oldest reading.
    The urgency and the threshold are those that decide the release (§3 points 2 and 4), also after the urgency was lowered or raised during the hold; the ones the session was held at stay in the row and the audit only, and a task that is `urgent` now names no hold (the next decision ends it).
    The page shows one line beside the line of a model switch: paused by its urgency, the figure now, the threshold of the current urgency, and that it continues by itself once the figure is at that threshold or above and the pause has lasted at least 15 minutes, at once with a higher urgency whose threshold the figure reaches, and always with `urgent`.
    The page reads the task again when the task or its main session changes state, when the task's urgency changes (the live `task` frame of `PUT /v1/tasks/{task}/fields`), when its attention record changes, and on every live `session` frame of its main session.
@@ -157,7 +158,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 3. **"My subscriptions"**: `GET /v1/me/subscriptions/summary` names, per organization the caller is an active member of that holds at least one task now in the workgroups the caller reads, how many of those tasks the rule holds (live sessions with an open hold) and the figure of each variant as a plain number from 0 to 100, null without one (`urgency_holds`), with the thresholds.
    The workgroups are those of every task count of the start page (`agent_hub.attention.read.readable_workgroups`, the rule of `wg:read`; an organization admin reads only the workgroups granted to them), so the count names nothing of a workgroup the caller cannot read and matches the list it links to.
    An organization without such a held task is left out; the most held come first, then by organization ID.
-   The figures are the stored ones of §6 point 5, both variants stored by every pass of `urgency.sweep`: at most about a minute old, null for at most one pass after the organization's first hold of a period began, and never one of an earlier period of holds (null then).
+   The figures are the kept ones of §6 point 5, both variants stored by every pass of `urgency.sweep`: at most about a minute old, null without one and when older than five minutes.
    The workgroups are read only for an organization with an open hold, and the counts and figures of all of them come from one statement.
    The task answer of point 2 is given only to a caller who reads the task (`task:read` on its workgroup).
    The page shows one line with the count per organization in the workgroups the person reads, each a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`, rule E-61: the list stays in its one place), and the thresholds; it shows no total over the organizations.
@@ -170,14 +171,16 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 5. A person lifts the hold of one task by raising its urgency to one whose threshold the figure reaches (§3 point 3); `urgent` always lifts it.
    Every text that names the raise says so with its condition: the task's line, the hint of the attention record (`attention.urgency.hint`) and the agent tool's sentences.
 6. While the switch `urgency_quota_pause` is off (`src/agent_hub/features.json`), the hub holds nothing and names nothing new: `urgency_hold` and `urgency_holds` are absent from the answers, the attention record does not read a hold, the sweep computes no figure, and the textfile has no line of the rule.
-7. Every call this decision adds or changes answers within 100 ms at a volume like production's (ADR-1191), measured by `tests/platform/hub/urgency/test_timing.py` (marked `timing`); the figures before and after are in the text of pull request #1148, section "E-87 figures".
-   The reads of points 2 and 3 compute nothing, and the attention derivation reads the open holds of all its tasks in one statement on the partial index of the open hold (`urgency.store.held_sessions`).
-   `PUT /v1/tasks/{task}/fields` answers without deciding: the decision of §4 point 3 runs right after the answer.
+7. The calls of this section and the calls that decide accesses are measured by `tests/platform/hub/urgency/test_timing.py` (marked `timing`, ADR-1191) at a volume like production's, each request on its own; the tables are in the text of pull request #1148, section "E-87 figures", measured back to back on one machine against the base's own code.
+   The reads of points 2 and 3 compute nothing and answer within 100 ms (`GET /v1/tasks/{task}` about 18 ms, the summary about 30 to 38 ms median); the attention derivation reads the open holds of all its tasks in one statement on the partial index of the open hold (`urgency.store.held_sessions`, under 1 ms).
+   `PUT /v1/tasks/{task}/fields` answers without deciding (about 16 to 27 ms median); the decision of §4 point 3 runs right after the answer, about 77 to 93 ms median for five sessions on that machine.
    What the rule adds to the hub calls that decide accesses, per decided session: one indexed look at its open hold (`urgency.store.open_hold`, the unique partial index of the open hold).
    For an order on the organization's subscriptions also the look at the hosted orchestrator (`access._orchestrator`, which reads the task's effective rights profile through `profiles.store.effective`, a recursive lookup).
-   Per pass: one figure per organization (`org_rows` and both variants, about 15 to 18 ms at the volume of the test) and one read and verification of the platform state, now also for sessions on an organization's own devices.
-   The measurement of the same calls on develop's own code, on the head before §1 point 6 and on this decision's head shows no slowdown (pull request #1148, "E-87 figures").
-   Those calls (`PUT /v1/me/settings`, `PUT /v1/tasks/{task}/model`, a credential store, the decisions after an outbox push) did not hold the bound with several live sessions of one owner on develop's own code before this decision either; that is measured and named in the same section, and this decision makes none of them slower.
+   Per pass: one indexed read of the kept figure per organization (`urgency.rule.Kept`, under 1 ms); no figure is computed in a call any more, and the platform state is read only where a decision needed it before this decision (a platform device, the notice of an outage).
+   Where a hold begins or ends, the decision writes its row and its audit (§6 point 4, §8): a placement that holds took about 5 to 10 ms longer than on the base (about 20 to 30 ms median).
+   An outbox push whose reading ends or begins the hold of each of 15 sessions took about 100 ms longer (about 270 to 375 ms median against 165 to 240 ms); in the test every push flips every hold, the worst case.
+   `PUT /v1/me/settings`, `PUT /v1/tasks/{task}/model`, the credential store (`PUT /v1/subscriptions/{id}`) and the outbox push do not hold the bound with several live sessions of one owner on the base's own code either (the existing walk of each session's accesses); apart from the outbox push named above, they were within the noise of the base.
+   The job's pass, no call (ADR-1191 §3), takes about 12 ms at that volume, its statement of the organizations to keep (`urgency.store.LIVE_ORGS`, over every session and its current order) about 8 ms.
 
 ### 8. Audit, log and monitoring
 
@@ -206,6 +209,9 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 3. **A deferred subscription counts 0 %.**
    A subscription the hub defers for a few minutes after a refusal of its provider counts 0 % in the hub's net free figure, as on the page "My subscriptions".
    The rule uses that one figure unchanged (§1), so while an organization's only measured subscription is deferred its figure is 0 %, and the rule holds its tasks below `urgent`, for at least the minimum hold of §3 point 2.
+4. **The figure is up to about a minute old.**
+   A decision reads the figure the job kept at its last pass (§1 point 4), so a hold begins or ends up to about a minute after the figure crossed a threshold, and the first session of an organization on its subscriptions, or the first after the switch was turned on, is held at the earliest after the job's next pass.
+   The minimum hold of §3 point 2 stays the hysteresis; a figure the job no longer keeps holds nothing after five minutes (`urgency.rule.STALE`).
 
 ## Alternatives considered
 
