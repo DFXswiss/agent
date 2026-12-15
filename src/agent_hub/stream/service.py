@@ -41,6 +41,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import watched as watched_kinds
 from agent_hub.events.notify import Appended
@@ -425,11 +426,17 @@ class StreamService:
     # --- device sockets ---
 
     async def run_device(
-        self, websocket: WebSocket, device_id: UUID, features: Sequence[str] = (), *, name: str | None = None
+        self,
+        websocket: WebSocket,
+        device_id: UUID,
+        features: Sequence[str] = (),
+        *,
+        name: str | None = None,
+        runner: runner_version.Reported | None = None,
     ) -> None:
         """Serve one device socket from the upgrade to the disconnect (agent_hub.stream.ws); `features` are the
         capabilities the device announced (`agent_hub.device.features`), `name` the hardware name it proposed
-        (`agent_hub.device.name_hint`)."""
+        (`agent_hub.device.name_hint`), `runner` the runner version it named (`agent_hub.device.runner_version`)."""
         if self.closing:
             await websocket.close(RESTART)
             return
@@ -446,6 +453,7 @@ class StreamService:
             features=features,
             name=name,
             effects=adopted,
+            runner=runner,
         )
         if was_online is None:  # no longer usable (changed since the gate resolved the key)
             await websocket.close(POLICY)

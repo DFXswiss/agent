@@ -368,6 +368,16 @@ Each of these is a defect of a change:
 
 Not a defect of a change: the property for which ADR-1191 section 5 lists an open call, when the change does not touch that call or touches it without making it slower and shows its figures before and after, and the change's topic is not that call.
 
+## No work below the minimum runner version (E-88)
+
+This is a rule of the owner ([KONZEPT E-88](docs/platform/KONZEPT.md#e-88), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a device whose running runner is below the runner version the hub release expects gets no work from the hub.
+Each of these is a defect of a change:
+
+- The change makes the hub need something of the runner of its own release that an older runner does not carry out (an order, a field, an answer, a hint) without raising `agent_runner.sync.ws.RUNNER_VERSION` and `agent_hub.device.runner_version.MINIMUM` together.
+- The change adds a path that gives a device work (a session, a VM, a child, a move, a handed operation or request) without the candidates of `agent_hub.scheduler.load` or another check of the minimum.
+- The change places work on a device below the minimum as a fallback or last resort, or stops running work there because of the rule.
+- The change keeps the minimum anywhere else - in a setting of a device or an environment, behind a feature switch, or as a second number - or lets the runner decide with it (E-76).
+
 ## Test coverage
 
 The rule [Complete test coverage is mandatory](CONTRIBUTING.md#complete-test-coverage-is-mandatory) is a hard requirement.

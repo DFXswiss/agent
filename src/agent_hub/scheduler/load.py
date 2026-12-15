@@ -44,6 +44,13 @@ Load (ADR-819): the device's newest stored load measurement (`hub.device.load_sc
 reads no history. A device list serves it as `load` (`load_json`, with the two figures of the newest history row,
 `LOAD_COLUMNS`): `fresh` is judged here, by the hub's clock, so no client judges the age a second time.
 
+The minimum runner version (KONZEPT E-88, ADR-1299): every candidate carries whether its running runner is below the
+version this hub release expects (`Candidate.below_minimum`, from `hub.device.runner_version`; a runner that named
+none is below it, `agent_hub.device.runner_version`). Such a device stays a candidate, so the placement log names it
+(`below_minimum_version`) and a task whose only online devices are below it waits `device_outdated`, but it is never
+eligible: no path that takes its candidates here gives it work, and a session waiting for a device moves to one that
+meets the minimum (`agent_hub.scheduler.reschedule`).
+
 A chosen device (`Pin`, ADR-075 section 6, placed by a platform operator, rule E-78 point 6) is a preference among the
 candidates while it is one (`Inputs.preferred`, `agent_hub.scheduler.core.choose`), never the only candidate; a chosen
 VM that is no longer a live VM there counts as not chosen. Without a chosen device and while the switch `mac_booking` is
@@ -87,6 +94,7 @@ from agent_hub import vm_size
 from agent_hub.agents.combinations import DEVICE_RUNTIME, RUNTIME_FEATURES, UNAVAILABLE
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device import runner_version
 from agent_hub.device.features import TASK_MODEL, outdated_devices
 from agent_hub.features import MAC_BOOKING, MULTI_AGENT, VM_CLASSES, Switches
 from agent_hub.macbooking import store as mac_store
@@ -262,7 +270,9 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND e.scope_id = a.wg_id))"
         " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'org' AND k.scope_id = w.org_id"
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
-        " AND e.scope_id = w.org_id)), d.kind, w.org_id, d.load_score, d.load_measured_at"
+        " AND e.scope_id = w.org_id)), d.kind, w.org_id, d.load_score, d.load_measured_at,"
+        # KONZEPT E-88: the device's runner meets the minimum runner version (unknown does not)
+        f" {runner_version.meets_sql('d')}"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
@@ -302,6 +312,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             unpaid=unpaid and row[8] == "platform",
             load=stored_load(row[10], row[11]),
             start_failures=failed.get(str(row[0]), 0),
+            below_minimum=not row[12],
         )
         for row in found
     ]

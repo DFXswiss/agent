@@ -138,6 +138,9 @@
                 "type": "null"
               }
             ]
+          },
+          "runner_version": {
+            "$ref": "../common.json#/$defs/device_runner_version"
           }
         },
         "required": [

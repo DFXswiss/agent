@@ -4461,6 +4461,9 @@ on every connection; a runner whose feature set changes while connected (its log
 with the next one.
 `log.admit` (ADR-060): the runner verifies `admit` and `user_certify`/`user_decertify`; an
 `admit` batch is refused with `409 peer_outdated` (`detail.devices`) while an active device of the org lacks it.
+It carries `Agent-Runner-Version: <version>`, the runner version of the runner's release (a whole number from 1, no sign, no leading zero; KONZEPT E-88, ADR-1299).
+The hub stores it on every connection in `device.runner_version`; a missing or malformed header stores none, which counts as below every minimum.
+A device whose runner is below the version the hub release expects gets no new work (no session, move, child or handed operation), and `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` serve `runner_version` per device (`{state, running, expected}`, `state` `ok` or `below_minimum_version`).
 It may also carry `Agent-Device-Name: <percent-encoded UTF-8>`, the hardware name the runner proposes for its device
 (a Mac: model and chip, "Mac Studio M5 Ultra"; Linux: maker and model; else the host name; 1–100 code points, one
 line).

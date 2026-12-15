@@ -30,6 +30,8 @@
   Every row carries `retired` (ADR-1006, `retirement_json`): a device a platform operator retired stays in this list
   while its org membership is active, with state `removed` and `{at, by, reason}`, so that the clients, which build the
   org's device list from the verified log, leave it out and show its admins the owed removal; null for every other row.
+  Every row carries `runner_version` (KONZEPT E-88, `agent_hub.device.runner_version.state_json`): the running and the
+  expected runner version and the state, `below_minimum_version` for a device the hub gives no work.
 
 Every device row of these lists carries the capacity fields of `agent_hub.scheduler.core.Capacity.fields` (the reported
 `capacity`, `capacity_low` with `capacity_reasons`, `memory_use`, `load` and `session_limit`): the scheduler's
@@ -52,6 +54,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.device import runner_version
 from agent_hub.events import paging
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler.core import Capacity
@@ -233,7 +236,7 @@ def org_devices(
             " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.state = ANY(%(occupying)s)),"
             " (SELECT count(*) FROM hub.vm v WHERE v.device_id = d.id AND v.state <> 'deleted'),"
             # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
-            f" p.disconnected_at IS NULL, d.retired_at, d.retired_by, d.retire_reason, {LOAD_COLUMNS}"
+            f" p.disconnected_at IS NULL, d.retired_at, d.retired_by, d.retire_reason, d.runner_version, {LOAD_COLUMNS}"
             " FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id"
             " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
             f" WHERE m.org_id = %(org)s AND m.kind = 'device' AND m.removed_seq IS NULL{_keyset(window, params)}"
@@ -260,6 +263,8 @@ def org_devices(
                 **_name_hint(row[9]),
                 **_serves(row),
                 "retired": retirement_json(row[15], row[16], row[17]),
+                # KONZEPT E-88: the running and the expected runner version, `below_minimum_version` gets no work
+                "runner_version": runner_version.state_json(row[18]),
             }
         )
     return {"devices": devices, **window.extra((rows[-1][8], str(rows[-1][0])) if more else None)}

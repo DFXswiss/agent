@@ -124,7 +124,8 @@ def child_device(
     not announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`): the registration
     denies the request, whatever the switch. Else the parent's device, or with the switch on
     `agent_hub.operations.placement.device_for`, which then places a child on the setting only on a device that
-    announced the feature."""
+    announced the feature. None as well while the parent's device runs a runner below the minimum runner version and
+    no other device takes the child (KONZEPT E-88, `agent_hub.operations.placement.below_minimum`)."""
     setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
     if placement.outdated_parent(connection, task, parent.device_id):
         return None
@@ -132,7 +133,8 @@ def child_device(
         return None
     if capacity_move:
         return placement.device_for(connection, task, parent.device_id, now, binding.online_window(), setting=setting)
-    return parent.device_id
+    # KONZEPT E-88: no child on a parent device whose runner is below the minimum runner version
+    return None if placement.below_minimum(connection, parent.device_id) else parent.device_id
 
 
 def create_child(

@@ -49,7 +49,8 @@ needs a credential (`github.*`, `mail.find`, `dfx.debug`, ADR-538 section 4; `we
 session on a platform device whose runner announced `central.handover` (it hands such operations over instead of
 executing them) goes to the online valid central executor with the smallest ID that announced `central.operations` and
 serves the session's workgroup (an active member of the organization assigned to the workgroup - it reads the
-parameters with the workgroup key, which it holds as every platform device that joined the organization, ADR-471).
+parameters with the workgroup key, which it holds as every platform device that joined the organization, ADR-471)
+and whose runner meets the minimum runner version (KONZEPT E-88, `agent_hub.device.runner_version`).
 Without one the session's device executes it as before; an older runner never announces `central.handover`, so its
 operations stay with it. For `web.request`, `telegram.find` and `telegram.send` the hub then refuses that device the
 vault item (`vault.store.session`, rule E-62), so the operation fails with the reason and nothing is read or sent;
@@ -70,6 +71,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.platform import log as platform_log
 from agent_hub.platformjoin.sql import self_joined
@@ -317,6 +319,8 @@ def route_operation(
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
         " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL AND d.id = ANY(%s::uuid[])"
+        # KONZEPT E-88: an executor whose runner is below the minimum runner version is handed no operation
+        f" AND {runner_version.meets_sql('d')}"
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
         f" AND {self_joined('w.org_id', 'd.id')})"
         " ORDER BY d.id LIMIT 1",

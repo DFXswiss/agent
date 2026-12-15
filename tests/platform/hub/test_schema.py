@@ -166,6 +166,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("retire_reason", T),
         # migration 20261214092727_device_vm_class: the stored class of the device (ADR-1085 D15)
         ("vm_class", T),
+        # migration 20261215141500_device_runner_version: the runner version of the last connection (E-88, ADR-1299)
+        ("runner_version", INT),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
     # section 2.8)

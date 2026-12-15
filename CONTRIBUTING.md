@@ -36,6 +36,11 @@ The review does not change files.
   Changed by [E-83](docs/platform/KONZEPT.md#e-83) (2026-12-14): for the pull requests of the core repositories the hub application is not blind; it reads them itself with the key of a read-only GitHub App and keeps their state in the clear ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   Devices of an organization keep only what A25 point 3 names, until D-538-1; enrolling one with those functions is no exception.
   This rule takes precedence over every older text that allows more.
+- **No work below the minimum runner version** ([KONZEPT E-88](docs/platform/KONZEPT.md#e-88), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a rule of the owner, in the owner's words: „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
+  Every release has one runner version, `agent_runner.sync.ws.RUNNER_VERSION`, and its hub expects exactly that one (`agent_hub.device.runner_version.MINIMUM`, kept equal by a test).
+  When a change makes the hub need something an older runner does not carry out, raise both in the same change.
+  The runner only reports the number; the hub decides: every path that gives a device work takes its candidates from `agent_hub.scheduler.load` or checks the minimum, never places work on a device below it as a fallback, and never stops running work because of it.
+  No setting, no feature switch and no second number holds the minimum.
 - **A customer orders a VM in packages of 1, 2, 4, 8 or 12 CPU cores, nothing else** ([KONZEPT E-84](docs/platform/KONZEPT.md#e-84), changing [E-79](docs/platform/KONZEPT.md#e-79)): a rule of the owner.
   A Lima VM the hub hands out has a size of the class table of its device (`contracts/vm/packages.json`, one table per class);
   the class sold, M6, has N packages of 1 core and 2 GiB RAM, offered only as N = 1, 2, 4, 8 or 12: 2N GiB RAM, except that 12 cores get all the device's VM memory, and 15N GiB disk given free with the cores,

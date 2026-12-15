@@ -16,7 +16,9 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   since when, which platform operator and why the device is closed for new sessions: `agent_hub.platform.pause`;
   `online` stays the presence, the scheduler counts a closed device as offline), `vm_class` (the stored class, M6
   sold or M5 the operator's own workspace device: derived once from the chip, set by an operator,
-  `agent_hub.platform.vm_class`, `agent_hub.vm_size.class_sql`; null for a device without a class), the capacity
+  `agent_hub.platform.vm_class`, `agent_hub.vm_size.class_sql`; null for a device without a class), `runner_version` (KONZEPT E-88: the running and
+  the expected runner version, `below_minimum_version` for a device that gets no work,
+  `agent_hub.device.runner_version.state_json`), the capacity
   fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
   score `load` of ADR-819; the `cpus` of
@@ -60,6 +62,7 @@ import psycopg
 
 from agent_hub import vm_size
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS, is_stale, latest_samples, share
@@ -108,7 +111,7 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
             " ARRAY(SELECT m.org_id FROM hub.org_member m WHERE m.principal_id = d.id AND m.kind = 'device'"
             " AND m.removed_seq IS NULL ORDER BY m.org_id LIMIT %s),"
             " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
-            f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, {LOAD_COLUMNS}"
+            f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, {LOAD_COLUMNS}"
             " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'"
             " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
             (ORG_IDS_MAX + 1, DEVICES_MAX + 1),
@@ -137,6 +140,8 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
                 "pause": pause_json(row[9], row[10], row[11]),
                 # the stored class (derived once from the chip, set by an operator); None for a device without one
                 "vm_class": row[13],
+                # KONZEPT E-88: the running and the expected runner version, `below_minimum_version` gets no work
+                "runner_version": runner_version.state_json(row[14]),
                 **capacity.fields(load_json(stored_load(*row[-4:]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 "latest": sample,

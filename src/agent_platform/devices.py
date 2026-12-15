@@ -10,8 +10,9 @@
   RAM use it was computed from, the hub's time of the measurement and whether it is fresh; null for a device that
   never reported one), the device's VMs with workgroup and sessions and the
   hardware name its runner proposed (`name_hint`) and, for a platform device, `serves` (ADR-471: the organizations it
-  serves, whether it joined this one by itself, its sessions and VMs), and a device the log does not know is not
-  shown. For an admin a
+  serves, whether it joined this one by itself, its sessions and VMs) and `runner_version` (KONZEPT E-88: the running
+  and the expected runner version, `below_minimum_version` for a device the hub gives no work), and a device the log
+  does not know is not shown. For an admin a
   device without a label gets that proposal as its label once, without a question (`label_unnamed`, `named`). A device
   whose hub row carries a retirement mark (`retired`, ADR-1006) is in no row; an admin gets each retired org device
   still in the log under `retired` with the `member remove` that takes it out (`next`).
@@ -116,11 +117,15 @@ def name_hint(value: object) -> str | None:
 def _hub_row(row: dict[str, Any]) -> dict[str, Any]:
     hint = name_hint(row.get("name_hint"))
     serves = row.get("serves")
+    version = row.get("runner_version")
     return {
         **{key: row.get(key) for key in HUB_FIELDS},
         **({} if hint is None else {"name_hint": hint}),
         # ADR-471: a platform device's organizations served, whether it joined this one by itself, its load
         **({"serves": serves} if isinstance(serves, dict) else {}),
+        # KONZEPT E-88: the running and the expected runner version, `below_minimum_version` gets no work (the hub
+        # judges it; an older hub does not send it)
+        **({"runner_version": version} if isinstance(version, dict) else {}),
     }
 
 

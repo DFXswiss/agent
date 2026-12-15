@@ -1,0 +1,74 @@
+{
+  "devices": [
+    {
+      "device_id": "01a2104e-0000-7000-8000-000000000000",
+      "kind": "platform",
+      "state": "active",
+      "online": true,
+      "last_seen_at": "2026-11-21T12:00:00.000Z",
+      "agent_version": "0.1.0",
+      "capacity": {
+        "vm_memory_budget_mib": 65536,
+        "vm_memory_used_mib": 0,
+        "vm_slots_total": 8,
+        "vm_slots_free": 8,
+        "pool_ready": 0
+      },
+      "capacity_low": false,
+      "capacity_reasons": [],
+      "memory_use": {
+        "used_mib": 0,
+        "budget_mib": 65536,
+        "share": 0.0,
+        "short": false,
+        "low_below_mib": 6553.6
+      },
+      "load": null,
+      "session_limit": 16,
+      "assigned_wgs": [],
+      "assigned_org": true,
+      "vms": [],
+      "retired": null,
+      "runner_version": {
+        "state": "below_minimum_version",
+        "running": null,
+        "expected": 1
+      }
+    },
+    {
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "kind": "platform",
+      "state": "active",
+      "online": true,
+      "last_seen_at": "2026-11-21T12:00:00.000Z",
+      "agent_version": "0.1.0",
+      "capacity": {
+        "vm_memory_budget_mib": 65536,
+        "vm_memory_used_mib": 8192,
+        "vm_slots_total": 8,
+        "vm_slots_free": 6,
+        "pool_ready": 2
+      },
+      "capacity_low": false,
+      "capacity_reasons": [],
+      "memory_use": {
+        "used_mib": 8192,
+        "budget_mib": 65536,
+        "share": 0.125,
+        "short": false,
+        "low_below_mib": 6553.6
+      },
+      "load": null,
+      "session_limit": 16,
+      "assigned_wgs": [],
+      "assigned_org": true,
+      "vms": [],
+      "retired": null,
+      "runner_version": {
+        "state": "ok",
+        "running": 1,
+        "expected": 1
+      }
+    }
+  ]
+}

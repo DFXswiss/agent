@@ -59,6 +59,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import signals
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.device import runner_version
 from agent_hub.device.features import MODEL_ACCESS_ORDER, announced, record_features
 from agent_hub.device.name_hint import record_name
 from agent_hub.scheduler.core import LOAD_FRESH_SECONDS, LOAD_KEYS, measurement, score
@@ -126,16 +127,20 @@ def connect(
     features: Sequence[str] = (),
     name: str | None = None,
     effects: Effects | None = None,
+    runner: runner_version.Reported | None = None,
 ) -> bool | None:
-    """Record a new connection, the features the device announced with it (`agent_hub.device.features`) and the
-    hardware name it proposed (`agent_hub.device.name_hint`); None when the device is not active, else whether it was
-    online before. `effects`: what the orders of an adopted device announce (the `session` frame of a wait), sent by
-    the caller after its commit."""
+    """Record a new connection, the features the device announced with it (`agent_hub.device.features`), the
+    hardware name it proposed (`agent_hub.device.name_hint`) and the version its runner named (`runner`, KONZEPT
+    E-88: the live channel always passes it, None only for a caller that is no connection of a runner and leaves the
+    stored version as it is); None when the device is not active, else whether it was online before. `effects`: what
+    the orders of an adopted device announce (the `session` frame of a wait), sent by the caller after its commit."""
     device = _device(connection, device_id, "SHARE")
     if device is None or not device[0]:
         return None
     obeyed = announced(connection, device_id, MODEL_ACCESS_ORDER)
     record_features(connection, device_id, features)
+    if runner is not None:
+        runner_version.record(connection, device_id, runner)
     if MODEL_ACCESS_ORDER in features and not obeyed:
         # the runner obeys the access orders from now on: its live sessions get orders that count (ADR-818 section 7)
         from agent_hub.models import access  # noqa: PLC0415 - the decision imports the session area, which imports this

@@ -530,6 +530,9 @@
    "MAX_CURSORS": "open",
    "MAX_EPOCH": "integer"
   },
+  "src/agent_hub/device/runner_version.py": {
+   "VERSION_MAX": "integer"
+  },
   "src/agent_hub/device/tasks.py": {
    "CURSOR_MAX": "size",
    "LIST_MAX": "page"
@@ -3295,6 +3298,8 @@
    "/$defs/count/maximum": "integer",
    "/$defs/device_agent_profile/properties/operations/maxItems": "answer",
    "/$defs/device_agent_profile/properties/withheld_tools/maxItems": "answer",
+   "/$defs/device_runner_version/properties/expected/maximum": "integer",
+   "/$defs/device_runner_version/properties/running/anyOf/0/maximum": "integer",
    "/$defs/device_task_mode/properties/version/maximum": "integer",
    "/$defs/direct_message_header/properties/keys/maxProperties": "answer",
    "/$defs/epoch/maximum": "integer",

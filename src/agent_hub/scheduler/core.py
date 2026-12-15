@@ -15,6 +15,9 @@ Whether a device can take the session at all is a yes or a no before the order (
 that fails one point is no candidate, whatever its score:
 
 1. **online** (`Candidate.online`: connected, heartbeat within the online window, not closed for new sessions);
+1a. **runs the minimum runner version** (`Candidate.below_minimum`, KONZEPT E-88, ADR-1299): a device whose running
+   runner is below the version this hub release expects, or named none, gets no work
+   (`agent_hub.device.runner_version`); the placement log names it `below_minimum_version`;
 2. **keys** (`Candidate.keys`: a device assigned only through the organization holds the wraps it needs);
 3. **paid** (`Candidate.unpaid`: a platform device of an org whose credit is used up is never chosen, KOR-31, ADR-062);
    **runs the task's model** (`Candidate.runs_model`, ADR-641 section 2 as amended 2026-12-12): a task whose model is
@@ -59,7 +62,9 @@ eligible device it is judged as always. Avoiding a device never makes a strained
 
 Nothing eligible: `device_outdated` when no candidate runs the task's model (a device must be updated or the task's
 model cleared; the devices that do not run it count for no other reason, and a chosen device that does not run it is
-left like any other that is not eligible, below); `device_offline` without an online device; `credit_exhausted` when
+left like any other that is not eligible, below), and likewise when every online candidate that runs it is below the
+minimum runner version (point 1a: its runner must be updated; the work waits and is never placed on the old device);
+`device_offline` without an online device; `credit_exhausted` when
 an online device was skipped for the credit (the task waits and is placed once credit is added); `load_unknown` when
 the online devices with the keys have no fresh score; `keys_pending` when only devices without the key had room; else
 `capacity_exhausted`.
@@ -100,6 +105,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 
+from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 
 ESTIMATE_RUNNING_MS = 2500
@@ -138,7 +144,8 @@ LOAD_UNKNOWN = "load_unknown"
 """Devices are online, hold the keys and are paid, but none of them has a fresh load score (ADR-819 section 6)."""
 DEVICE_OUTDATED = "device_outdated"
 """The task's model is chosen and no device of the workgroup announced `task.model` (ADR-641 section 2 as amended
-2026-12-12): the task waits until such a device is updated or its model is cleared (no `waiting_action`)."""
+2026-12-12), or every online device of the workgroup runs a runner below the minimum version (KONZEPT E-88): the task
+waits until such a device is updated or its model is cleared (no `waiting_action`)."""
 DEVICE_FAILED = "device_failed"
 """The task's main session is interrupted because its device failed (ADR-087; set by the task derivation)."""
 COMBINATION_UNAVAILABLE = "combination_unavailable"
@@ -462,6 +469,8 @@ class Candidate:
     """Start failures on the device in the window of `agent_hub.scheduler.health` (point 8)."""
     runs_model: bool = True
     """False for a device that has not announced `task.model` while the task's model is chosen (point 3)."""
+    below_minimum: bool = False
+    """The device's running runner is below the minimum runner version or named none (point 1a, KONZEPT E-88)."""
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
@@ -538,10 +547,12 @@ class Judged:
 
 
 def _absent(item: Candidate) -> str | None:
-    """The first of the points online, keys, paid and the task's model a candidate fails on (module docstring, points
-    1-3)."""
+    """The first of the points online, the minimum runner version, keys, paid and the task's model a candidate fails
+    on (module docstring, points 1-3)."""
     if not item.online:
         return "offline"
+    if item.below_minimum:
+        return BELOW_MINIMUM_VERSION
     if not item.keys:
         return "keys"
     if item.unpaid:
@@ -551,7 +562,8 @@ def _absent(item: Candidate) -> str | None:
 
 def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False) -> Judged:
     """Which candidates are eligible at `now` (module docstring): the yes or no of every point in its order, the
-    first failed point named as the placement log names it - `offline`, `keys`, `unpaid`, `outdated` (it does not run
+    first failed point named as the placement log names it - `offline`, `below_minimum_version` (its runner is below
+    the minimum runner version, KONZEPT E-88), `keys`, `unpaid`, `outdated` (it does not run
     the task's chosen model), `none` (the device never
     reported a score), `stale(<seconds>)` (its score is older than `LOAD_FRESH_SECONDS`), `full` (no room for the
     session), `refused` (it refused the workgroup since its last report), and with `strain` (a new session, `choose`)
@@ -621,11 +633,17 @@ def _fresh(item: Candidate, now: datetime) -> bool:
 
 
 def _reason(items: list[Candidate], now: datetime) -> str:
-    """Why nothing is eligible (module docstring): `device_outdated` when no candidate runs the task's model, else the
-    reason among the candidates that run it - a device that does not counts for no other reason."""
+    """Why nothing is eligible (module docstring): `device_outdated` when no candidate runs the task's model, or when
+    the candidates that run it have an online device only below the minimum runner version (KONZEPT E-88), else the
+    reason among the candidates that run it and meet the minimum - a device that does not counts for no other
+    reason."""
     if items and not any(item.runs_model for item in items):
         return DEVICE_OUTDATED
-    return _reason_among([item for item in items if item.runs_model], now)
+    running = [item for item in items if item.runs_model]
+    current = [item for item in running if not item.below_minimum]
+    if not any(item.online for item in current) and any(item.online for item in running):
+        return DEVICE_OUTDATED
+    return _reason_among(current, now)
 
 
 def _reason_among(items: list[Candidate], now: datetime) -> str:

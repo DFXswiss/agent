@@ -28,7 +28,13 @@ from agent_hub.log.entries import entry_hash, sign_platform_entry
 from agent_hub.platform import log as platform_log
 from agent_hub.stream import publish
 from tests.platform.hub.auth.authenticator import remember_invite
-from tests.platform.hub.conftest import CURRENT_RUNNER_FEATURES, HubHarness, root_private_key, uuid7
+from tests.platform.hub.conftest import (
+    CURRENT_RUNNER_FEATURES,
+    CURRENT_RUNNER_VERSION,
+    HubHarness,
+    root_private_key,
+    uuid7,
+)
 
 CAPACITY = {
     "vm_memory_budget_mib": 65536,
@@ -166,8 +172,8 @@ class Platform:
             )
             connection.execute(
                 "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, state, enrolled_at, agent_version, os, arch,"
-                " capacity, updated_at, features, name_hint, vm_class) VALUES (%s, 'platform', %s, %s,"
-                " 'pending_certification', %s, '0.1.0', 'macos', 'arm64', %s, %s, %s, 'Mac mini M6', 'M6')"
+                " capacity, updated_at, features, name_hint, vm_class, runner_version) VALUES (%s, 'platform', %s, %s,"
+                " 'pending_certification', %s, '0.1.0', 'macos', 'arm64', %s, %s, %s, 'Mac mini M6', 'M6', %s)"
                 " ON CONFLICT DO NOTHING",
                 (
                     enrolled.device_id,
@@ -177,6 +183,7 @@ class Platform:
                     Jsonb(CAPACITY),
                     now,
                     CURRENT_RUNNER_FEATURES,
+                    CURRENT_RUNNER_VERSION,
                 ),
             )
             connection.execute(

@@ -3903,6 +3903,29 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Daten weglassen, um schneller zu sein, ist kein Umbau ([E-66](#e-66)); ein Fehler wird als Fehlerklasse ausgeschlossen ([E-19](#e-19)).
 - **Umsetzung:** offen – [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) (Regel, Messgrösse, erlaubte Umbauten, Anforderungen an die Durchsetzung); die Aufrufe, die ihrer Art nach nicht in 100 ms antworten, und die Stellen des Stands `fc514f6` (ADR-1191 Abschnitt 6), die widersprechen, stehen unter [Offene Abweichungen](#d-offen).
 
+<a id="e-88"></a>
+
+### E-88 – Ein Gerät, dessen Runner unter der erwarteten Mindestversion läuft, bekommt vom Hub keine Aufträge
+
+- **Datum:** 2026-12-15
+- **Regel:**
+  1. **Eine Runner-Version je Release.**
+     Jedes Release hat eine Runner-Version, eine ganze Zahl; der Hub eines Releases erwartet die Version seines eigenen Releases als Mindestversion.
+     Die Zahl steht einmal im Repository (`agent_runner.sync.ws.RUNNER_VERSION`, gleich `agent_hub.device.runner_version.MINIMUM`), nie in einer Einstellung eines Geräts oder einer Umgebung und nie hinter einem Schalter.
+     Ein Release erhöht sie, wenn sein Hub den Runner dieses Releases braucht.
+  2. **Der Runner meldet, der Hub entscheidet** ([E-76](#e-76)).
+     Der Runner nennt seine Version bei jeder Verbindung seines Live-Kanals; ein Runner, der keine nennt, ist älter als diese Regel und liegt unter jeder Mindestversion.
+  3. **Keine Aufträge unter der Mindestversion.**
+     Ein solches Gerät bekommt keine neue Session, keine Folge-Session, keinen Umzug, keinen Subagenten und als zentraler Ausführer keine Operation.
+     Was dort läuft, wird nicht beendet.
+     Arbeit ohne anderes Gerät wartet sichtbar mit `device_outdated` und wird nie auf das alte Gerät gelegt.
+  4. **Sichtbar.**
+     Die Gerätelisten zeigen `below_minimum_version` mit der laufenden und der erwarteten Version.
+- **Wortlaut:** „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
+- **Bezug:** Anlass: Am 2026-12-15 lief ein Hub-Release den Runnern voraus, und jeder Kommentar und jede Work-VM der Sessions auf Geräten mit älterem Runner scheiterte.
+  Ergänzt [E-76](#e-76) (das Gerät entscheidet nichts) und [E-78](#e-78) (gleiche, austauschbare Geräte).
+- **Umsetzung:** gebaut – [ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md), ohne Feature-Schalter.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**

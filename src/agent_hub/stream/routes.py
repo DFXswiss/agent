@@ -25,6 +25,7 @@ from starlette.websockets import WebSocket
 from agent_hub.audit.chain import AuditRow
 from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
+from agent_hub.device import runner_version
 from agent_hub.device.access import device_view
 from agent_hub.device.features import HEADER as FEATURES_HEADER
 from agent_hub.device.features import parse_features
@@ -115,7 +116,9 @@ async def device_ws(websocket: WebSocket, principal: ActiveDevice) -> None:
         return
     features = parse_features(websocket.headers.get(FEATURES_HEADER))
     name = parse_name(websocket.headers.get(NAME_HEADER))
-    await service.run_device(websocket, cast(UUID, principal.principal_id), features, name=name)
+    # KONZEPT E-88: the runner version of this connection; a runner that names none is older than the rule
+    runner = runner_version.Reported(runner_version.parse(websocket.headers.get(runner_version.HEADER)))
+    await service.run_device(websocket, cast(UUID, principal.principal_id), features, name=name, runner=runner)
 
 
 class LiveRequest(BaseModel):

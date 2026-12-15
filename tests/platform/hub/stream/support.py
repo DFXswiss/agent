@@ -39,7 +39,15 @@ from agent_hub.config import HubConfig
 from agent_hub.crypto.keys import Identity
 from agent_hub.stream.publish import LIVE
 from agent_hub.stream.service import StreamService, service_of
-from tests.platform.hub.conftest import FixedClock, HubHarness, KeyRing, SigningKey, contracts_registry
+from agent_runner.sync.ws import VERSION_HEADER
+from tests.platform.hub.conftest import (
+    CURRENT_RUNNER_VERSION,
+    FixedClock,
+    HubHarness,
+    KeyRing,
+    SigningKey,
+    contracts_registry,
+)
 from tests.platform.hub.orgs.support import Actor
 
 PUBLIC_HOST = "localhost:8788"
@@ -272,10 +280,12 @@ class LiveHub:
         return reader
 
     def device(self, key: SigningKey, *, headers: dict[str, str] | None = None) -> DeviceClient:
-        """Open the device socket (raises on a refused handshake)."""
+        """Open the device socket (raises on a refused handshake); without `headers` as a runner of this release, which
+        names its runner version (KONZEPT E-88)."""
+        current = {**signed_headers(key, self.clock, "/v1/device/ws"), VERSION_HEADER: str(CURRENT_RUNNER_VERSION)}
         opener = ws_connect(
             f"ws://127.0.0.1:{self.port}/v1/device/ws",
-            additional_headers=signed_headers(key, self.clock, "/v1/device/ws") if headers is None else headers,
+            additional_headers=current if headers is None else headers,
             open_timeout=10,
             max_size=2**20,
         )

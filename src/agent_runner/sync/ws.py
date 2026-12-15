@@ -37,6 +37,8 @@ through a signed HTTP fetch by the hint handlers.
   device's own `device_assign_org` and the joins of `platform_join` in the device state; the optional Codex token is
   derived from the exact current ready golden's builder receipt alone). A
   header, not a query parameter: an older hub refuses unknown query parameters but ignores unknown headers.
+- The same request names the runner version of this release in the header `Agent-Runner-Version` (`RUNNER_VERSION`,
+  KONZEPT E-88): the hub gives no work to a device whose runner is below the version it expects.
 - The same request names the device's hardware (`agent_runner.hardware`, determined once per daemon) in the header
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known): the proposal for the device's label,
   which an admin's client writes once while the device has none and the web shows while no label is known.
@@ -70,6 +72,12 @@ from agent_runner.vm import golden, records
 WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
+VERSION_HEADER = "Agent-Runner-Version"
+RUNNER_VERSION = 1
+"""The runner version of this release (KONZEPT E-88, ADR-1299), named in `VERSION_HEADER` on every connection: a
+release raises it when its hub needs the runner of that release. The hub gives a device whose running runner is below
+the version it expects (`agent_hub.device.runner_version.MINIMUM`, kept equal to this by a test) no work. A fact of
+the release that the runner only reports; it decides nothing with it (rule E-76)."""
 FEATURES = (
     "log.admit",
     "log.org_assign",
@@ -608,7 +616,12 @@ class WsClient:
             signed = self.signer.sign("GET", WS_TARGET, b"")
             try:
                 self.announced = await self.announcement()
-                headers = {**signed.headers, FEATURES_HEADER: ",".join(self.announced), **named}
+                headers = {
+                    **signed.headers,
+                    FEATURES_HEADER: ",".join(self.announced),
+                    VERSION_HEADER: str(RUNNER_VERSION),
+                    **named,
+                }
                 async with self.connect(self.url, headers) as socket:
                     started = self.clock()
                     self.connects += 1

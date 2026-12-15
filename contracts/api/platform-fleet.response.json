@@ -90,6 +90,9 @@
             ],
             "description": "the class of the device: the one a platform operator chose, else the class of the chip of its hardware name; null for a device of a chip no class names, which gets no new VM; absent from an older hub"
           },
+          "runner_version": {
+            "$ref": "../common.json#/$defs/device_runner_version"
+          },
           "capacity": {
             "$ref": "../common.json#/$defs/capacity"
           },

@@ -1,0 +1,109 @@
+"""U-HUB-operations (KONZEPT E-88, ADR-1299): no child of a `subagent.request` starts on a parent device whose runner is
+below the minimum runner version.
+
+The scene of `test_child_model`: the parent's main session works on `device` (OLD), `other_device` (NEW) has room.
+After the parent started, OLD's runner falls below the minimum (its version is unknown, a runner older than the rule).
+With the hub switch `AGENT_HUB_CAPACITY_MOVE` off the child cannot go elsewhere and the request is denied with
+`workvm_unavailable`; with it on the child goes to NEW while NEW has room, else it is denied the same way; a child
+bound to its parent is denied as well; once OLD's runner meets the minimum the child starts on OLD again."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import replace
+from typing import Any, cast
+from uuid import UUID
+
+import pytest
+
+from agent_hub.device import runner_version
+from agent_hub.operations import placement
+from agent_hub.operations.register import CHILD_VERSION_REFUSAL
+from agent_hub.sessions.taskstate import TaskRow, lock_task
+from agent_runner.operations.extensions import OPERATION_ERROR_CODES
+from agent_runner.operations.register import parse_decision
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_child_model import (
+    DENIED_FIELDS_641,
+    SUBAGENT,
+    _children,
+    _parent_on_old,
+    _room,
+)
+
+
+@pytest.fixture(params=[False, True], ids=["switch-off", "switch-on"])
+def moving(ops: Ops, request: pytest.FixtureRequest) -> Iterator[bool]:
+    """`AGENT_HUB_CAPACITY_MOVE` off and on."""
+    original = ops.hub.app.state.hub
+    state = ops.hub.app.state
+    state.hub = replace(state.hub, config=replace(state.hub.config, capacity_move=bool(request.param)))
+    yield bool(request.param)
+    ops.hub.app.state.hub = original
+
+
+def _old(ops: Ops, version: int | None = None) -> None:
+    ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, ops.device.id)
+
+
+def _assert_denied(ops: Ops, operation: str, answer: dict[str, Any]) -> None:
+    """Denied with `workvm_unavailable`, no child anywhere, an answer an older runner reads."""
+    assert ops.operation(operation)[:2] == ("denied", CHILD_VERSION_REFUSAL)
+    assert (answer["state"], answer["error_code"]) == ("denied", CHILD_VERSION_REFUSAL)
+    assert set(answer) <= DENIED_FIELDS_641
+    parse_decision(answer)
+    assert _children(ops, operation) == []
+
+
+def test_the_refusal_is_a_code_every_runner_reads() -> None:
+    assert CHILD_VERSION_REFUSAL in OPERATION_ERROR_CODES
+
+
+def test_no_child_on_a_parent_device_below_the_minimum(ops: Ops, moving: bool) -> None:
+    _task, parent = _parent_on_old(ops, model=False)
+    _old(ops)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    if moving:
+        # the switch places the child on the compliant device with room
+        assert ops.state(operation) == "accepted"
+        assert _children(ops, operation) == [(ops.scene.other_device.id,)]
+        _room(ops, ops.scene.other_device, children=0.5)
+        operation, answer = ops.decide(parent, SUBAGENT)
+    _assert_denied(ops, operation, answer)
+    # once OLD's runner meets the minimum, the child starts there again
+    _old(ops, runner_version.MINIMUM)
+    _room(ops, ops.scene.other_device)
+    updated, _answer = ops.decide(parent, SUBAGENT)
+    assert ops.state(updated) == "accepted"
+    assert _children(ops, updated) == [(ops.device.id,)]
+
+
+def test_a_child_bound_to_a_parent_below_the_minimum_is_refused(ops: Ops, moving: bool) -> None:
+    """A child of a test workgroup never leaves its parent's device (ADR-112): below the minimum it is refused."""
+    _task, parent = _parent_on_old(ops, model=False)
+    _old(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, now())",
+        ops.desk.wg,
+        ops.desk.scene.admin.id,
+    )
+    operation, answer = ops.decide(parent, SUBAGENT)
+    _assert_denied(ops, operation, answer)
+
+
+def test_the_placement_never_falls_back_to_a_parent_below_the_minimum(ops: Ops) -> None:
+    """`placement.device_for`: another device with room takes the child; without one the answer is None, never the
+    parent's device."""
+    task, _parent = _parent_on_old(ops, model=False)
+    _old(ops)
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        row = cast(TaskRow, lock_task(connection, task))
+        assert placement.below_minimum(connection, UUID(ops.device.id))
+        assert placement.device_for(connection, row, UUID(ops.device.id), now, 30) == UUID(ops.scene.other_device.id)
+        connection.rollback()
+    _room(ops, ops.scene.other_device, children=0.5)
+    with ops.hub.pool.connection() as connection:
+        row = cast(TaskRow, lock_task(connection, task))
+        assert placement.device_for(connection, row, UUID(ops.device.id), now, 30) is None
+        connection.rollback()

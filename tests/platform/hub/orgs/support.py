@@ -29,7 +29,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.log.entries import entry_hash, sign_log_entry, sign_platform_entry
 from agent_hub.orgs.append import Appender, AppendResult, append_batch
-from tests.platform.hub.conftest import HubHarness, SignedClient, root_private_key
+from tests.platform.hub.conftest import CURRENT_RUNNER_VERSION, HubHarness, SignedClient, root_private_key
 
 Json = dict[str, Any]
 Pool = ConnectionPool[psycopg.Connection[Any]]
@@ -105,9 +105,11 @@ def insert_device(
         )
         connection.execute(
             "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
-            " arch, capacity, updated_at, features, name_hint, vm_class)"
-            # a Mac mini M6 that reported its hardware: the hub stored the class of its chip (ADR-1085 D15)
-            " VALUES (%s, %s, %s, %s, %s, 'active', %s, '0.1.0', 'macos', 'arm64', %s, %s, %s, 'Mac mini M6', 'M6')",
+            " arch, capacity, updated_at, features, name_hint, vm_class, runner_version)"
+            # a Mac mini M6 that reported its hardware: the hub stored the class of its chip (ADR-1085 D15); its runner
+            # is the one of this release (KONZEPT E-88)
+            " VALUES (%s, %s, %s, %s, %s, 'active', %s, '0.1.0', 'macos', 'arm64', %s, %s, %s, 'Mac mini M6', 'M6',"
+            " %s)",
             (
                 device_id,
                 kind,
@@ -118,6 +120,7 @@ def insert_device(
                 Jsonb({}),
                 now,
                 [] if outdated else ORG_ASSIGN_FEATURES,
+                CURRENT_RUNNER_VERSION,
             ),
         )
 

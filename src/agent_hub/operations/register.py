@@ -163,7 +163,7 @@ from agent_hub.macbooking import store as mac_store
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
-from agent_hub.operations import children, dedupe, dispatch, labels, limits, remote, reviews
+from agent_hub.operations import children, dedupe, dispatch, labels, limits, placement, remote, reviews
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import (
@@ -202,6 +202,11 @@ CHILD_MODEL_REFUSAL = "model_not_allowed"
 announced `task.model` (module docstring, step 5; ADR-641 section 2 as amended): an existing code of the closed list,
 so the runner of the parent's outdated device reads the answer - its copy of the list refuses a code it does not know,
 and its decision parser takes a denied answer only with `state`, `replayed` and `error_code`."""
+CHILD_VERSION_REFUSAL = "workvm_unavailable"
+"""The error code of a `subagent.request` denied because the parent's device runs a runner below the minimum runner
+version and no other device takes the child (KONZEPT E-88, `agent_hub.operations.placement.below_minimum`): an
+existing code of the closed list that an older runner reads, and that says what is true for the session - no place
+for the request now, ask again later. It wins over `CHILD_MODEL_REFUSAL`: updating the runner settles both."""
 
 
 class DedupeRequest(Strict):
@@ -822,7 +827,9 @@ def _child_placement(
         requested_model=_requested(connection, task, parent, request)["requested_model"],
     )
     if device is None:
-        return "denied", CHILD_MODEL_REFUSAL, None
+        # KONZEPT E-88: a parent device below the minimum runner version gets no child; asked again once it is updated
+        old = placement.below_minimum(connection, parent.device_id)
+        return "denied", CHILD_VERSION_REFUSAL if old else CHILD_MODEL_REFUSAL, None
     return state, error_code, device
 
 

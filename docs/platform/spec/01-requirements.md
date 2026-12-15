@@ -1798,6 +1798,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): No API call of the hub takes longer than 100 ms at the hub, measured as ADR-1191 section 2 defines it, for every request of every route and every database statement behind it; work that needs longer is rebuilt, the bound is never raised, only the owner exempts a call, and a call over the bound is a bug fixed in its own pull request.
   - Status: offen
   - Where: [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (rule, measure, allowed rebuilds, requirements of the enforcement); the open calls and contradictions at the snapshot of ADR-1191 section 6 in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-88
+  - Ref: [E-88](../KONZEPT.md#e-88)
+  - Rule (short): A device whose running runner is below the runner version the hub release expects, or names none, gets no new work from the hub (sessions, moves, subagents, handed operations); running work goes on, other work waits `device_outdated` and is never placed on the old device, and the device lists show `below_minimum_version` with both versions.
+  - Status: gebaut
+  - Where: [ADR-1299](../adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md): `agent_hub.device.runner_version`, `agent_hub.scheduler.core` (point 1a), `agent_hub.scheduler.load`, `agent_hub.operations.placement`, `agent_hub.central.store.route_operation`, `agent_runner.sync.ws.RUNNER_VERSION`, hub migration `20261215141500_device_runner_version`; no feature switch
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

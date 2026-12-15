@@ -682,6 +682,42 @@
       ],
       "additionalProperties": false
     },
+    "device_runner_version": {
+      "type": "object",
+      "description": "KONZEPT E-88, ADR-1299: the runner version the device's runner named on its last live-channel connection (running, null when it named none: a runner older than the rule) and the minimum the hub release expects (expected); state below_minimum_version means the hub gives the device no new work (sessions, work VMs, subagents, moves, handed operations), ok that it meets the minimum. Judged by the hub; an older hub does not send it.",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "below_minimum_version"
+          ]
+        },
+        "running": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expected": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "state",
+        "running",
+        "expected"
+      ],
+      "additionalProperties": false
+    },
     "log_head": {
       "type": "object",
       "description": "membership-log head",

@@ -55,6 +55,7 @@ from agent_hub.auth.keys import (
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
 from agent_hub.db.pool import open_pool
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
@@ -72,6 +73,9 @@ CURRENT_RUNNER_FEATURES = ["log.trust", "log.agents_alongside"]
 """What a device of the tests announces unless a test says otherwise: the runner of this release verifies `trust`
 (ADR-082 section 9.1 as amended) and agents added `alongside` (ADR-432), so an organization with devices accepts
 them."""
+CURRENT_RUNNER_VERSION = runner_version.MINIMUM
+"""The runner version a device of the tests runs unless a test says otherwise: the runner of this release, which meets
+the minimum of the hub (KONZEPT E-88); a test of the rule sets another one."""
 MIN_SERVER_VERSION = 160000
 LOOPBACK_HOSTS = frozenset({"localhost", "::1"})
 ROLE_ATTRIBUTES = sql.SQL("LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")
@@ -588,9 +592,11 @@ class KeyRing:
             )
             connection.execute(
                 "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
-                " arch, capacity, updated_at, features, name_hint, vm_class)"
-                # a Mac mini M6 that reported its hardware: the hub stored the class of its chip (ADR-1085 D15)
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, '0.1.0', 'macos', 'arm64', %s, %s, %s, 'Mac mini M6', 'M6')",
+                " arch, capacity, updated_at, features, name_hint, vm_class, runner_version)"
+                # a Mac mini M6 that reported its hardware: the hub stored the class of its chip (ADR-1085 D15); its
+                # runner is the one of this release (`CURRENT_RUNNER_VERSION`, KONZEPT E-88)
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, '0.1.0', 'macos', 'arm64', %s, %s, %s, 'Mac mini M6', 'M6',"
+                " %s)",
                 (
                     device,
                     kind,
@@ -602,6 +608,7 @@ class KeyRing:
                     Jsonb({}),
                     now,
                     CURRENT_RUNNER_FEATURES,
+                    CURRENT_RUNNER_VERSION,
                 ),
             )
         principal = Principal(
