@@ -226,8 +226,9 @@ def rejoin(watch: Watch, device: Any, seq: int) -> None:
 
 
 def test_a_device_counts_in_the_steps_it_was_the_orgs_device(watch: Watch, migrated_db: HubDatabase) -> None:
-    """A device counts only in the steps that lie wholly within its membership and start before it was retired: the
-    past steps stay as they were when it leaves, and nothing it measured while it was no device of the org shows."""
+    """A device counts only in the steps that lie wholly within one of its memberships and start before it was retired:
+    the past steps stay as they were when it leaves, a rejoin counts both memberships and not the gap, and nothing it
+    measured while it was no device of the org shows."""
     found = window(watch, "1h")
     at = [found.start + timedelta(seconds=300 * index) for index in range(found.points)]
     late = watch.world.device()

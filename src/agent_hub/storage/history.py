@@ -593,8 +593,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),
         "org_member_span_fill": (
             "cursor",
-            "one row of the migration, the cursor of the one-time fill of the membership spans, moved by the fill"
-            " (orgs.fill_member_spans); not exported, a restored hub fills again",
+            "one row, the cursor of the one-time fill of the membership spans, written by the job's first pass and"
+            " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
+            " starts without a row and the hub's first start fills again",
         ),
         "market_price": ("seeded", "append-only by grant; restore replaces the seeded rows"),
         "event_audit_cover": ("cursor", "how far the audit job summarised a scope"),

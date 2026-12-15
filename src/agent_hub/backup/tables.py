@@ -564,8 +564,9 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "org_member_span_fill": (
         "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"
-        " with the IDs of other orgs it could not fill yet: no org's data; a restored hub keeps the migration's seeded"
-        " row and fills again at its start, which writes the rows the restore holds already"
+        " with the IDs of other orgs it could not fill yet: no org's data; the job's first pass writes its row (no row:"
+        " the fill has not started), so a restore starts without one and the hub's first start fills again, which"
+        " writes the span rows the restore holds already"
     ),
 }
 
