@@ -84,8 +84,9 @@ const SHOWN: Readonly<Record<string, string>> = {
   done: '11',
 };
 
-/** The course the hub gives for the window asked for: every step, the newest two measured. */
-const course = (target: string, free: number) => {
+/** The course the hub gives for the window asked for: every step, the newest two measured; without a figure (`null`, a
+ *  subscription without a reading) every step without a value, as the hub keeps no sample without a reading. */
+const course = (target: string, free: number | null) => {
   const query = new URLSearchParams(target.split('?')[1]);
   if (!query.has('since')) return null;
   const since = Date.parse(query.get('since')!);
@@ -101,7 +102,7 @@ const course = (target: string, free: number) => {
       {
         category: 'workspace',
         provider: 'claude',
-        values: x.map((_, index) => [30, free][index - x.length + 2] ?? null),
+        values: x.map((_, index) => (free === null ? null : ([30, free][index - x.length + 2] ?? null))),
       },
     ],
   };
@@ -136,9 +137,9 @@ const measured = (free: number, target: string) =>
 
 /** The figures of the hub: `measured`, or without a headline a subscription without a reading yet, as the hub gives it -
  *  no figure, its part left out as `unmeasured`, so "DFX Workspace" has no headline (`assertHubAnswer` refuses a
- *  headline of null beside a part with a figure). */
+ *  headline of null beside a part with a figure), and its course the same steps without a value. */
 const figures = (free: number, target: string, withHeadline = true) =>
-  withHeadline ? measured(free, target) : variant(NOW, [account(SUB)], { history: course(target, free) });
+  withHeadline ? measured(free, target) : variant(NOW, [account(SUB)], { history: course(target, null) });
 
 /** A user with one subscription of their own; the hub's summary as `figures` gives it. */
 async function world(options: { headline?: boolean; on?: boolean } = {}): Promise<CredWorld> {
