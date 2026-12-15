@@ -307,6 +307,23 @@ def test_new_pull_draft_is_pure() -> None:
 # --- (g): the executor's check after the head moved ----------------------------------------------------------------
 
 
+def test_the_create_executor_surfaces_the_clients_refusal(store_dsn: str, github: GitHub) -> None:
+    """The executor of `github.create_pull_request` called without its pre-check (`draft` false): the GitHub client
+    refuses the create before it is sent, and the operation fails `rights_denied` with
+    `ready_rule=ready_not_permitted` and the log line `ready_refused`, never `upstream_error`."""
+
+    async def body(env: Env) -> None:
+        params = {"repo": REPO, "head": "topic", "base": "main", "title": "Topic", "body": "Adds a page."}
+        failed = await fails(env, "github.create_pull_request", {**params, "draft": False})
+        assert (failed.code, failed.message, failed.retryable) == ("rights_denied", ready_shapes.MESSAGE, False)
+        logged = [line for line in env.context.log.getvalue().splitlines() if "ready_refused" in line]
+        assert len(logged) == 1
+        assert logged[0].endswith(" code=ready_not_permitted")
+        assert not any(line.startswith("POST") for line in github.paths())
+
+    with_env(store_dsn, github, body)
+
+
 def test_the_executor_refuses_when_the_head_moved_after_the_pre_check(store_dsn: str, github: GitHub) -> None:
     """(g) The pre-check passed at the reviewed head; a new commit arrives before the executor runs: the executor reads
     the reviews of the new head right before the mutation and refuses, with the log line `ready_refused`."""
@@ -371,6 +388,12 @@ def test_the_client_sends_no_ready_request_without_a_permit(store_dsn: str, gith
                 ("PATCH", f"/repos/{REPO.upper()}/pulls/1/", {"title": "x", "draft": None}),
                 ("POST", f"/repos/{REPO}/pulls", {"title": "t", "head": "topic", "base": "main"}),
                 ("POST", f"/repos/{REPO}/pulls", {"title": "t", "head": "topic", "base": "main", "draft": False}),
+                # the form by the repository's ID (also where GitHub redirects a renamed repository)
+                ("POST", "/repositories/77/pulls", {"title": "t", "head": "topic", "base": "main"}),
+                ("POST", "/repositories/77/pulls/", {"title": "t", "head": "topic", "base": "main", "draft": "x"}),
+                ("PATCH", "/repositories/77/pulls/1", {"draft": False}),
+                ("POST", "/Repositories/77/%50ulls", {"title": "t"}),
+                ("POST", f"/repos/{REPO}/pulls/1/..", {"title": "t"}),  # a dot segment back to the list
             ):
                 with pytest.raises(ReadyRefused):
                     await client.request(method, path, body=body)
@@ -448,6 +471,13 @@ def test_a_ready_refusal_of_the_client_is_rights_denied() -> None:
         ("POST", "/repos/o/r/pulls", None, "create"),
         ("PATCH", "/repos/o/r/pulls/7", {"draft": False}, "update"),
         ("PUT", "/repos/o/r/pulls/7//", {"draft": 0}, "update"),
+        ("POST", "/repositories/123/pulls", {"title": "t"}, "create"),
+        ("POST", "/api/v3/repositories/123/pulls/?x=1", {"title": "t", "draft": False}, "create"),
+        ("PUT", "/repos/o/r/pulls", {"title": "t"}, "create"),  # any write to the list
+        ("POST", "//repos//o//r//PULLS", {"title": "t"}, "create"),
+        ("POST", "/repos/o/r/%2570ulls", {"title": "t"}, "create"),  # escaped twice
+        ("PATCH", "/repositories/123/pulls/7", {"draft": False}, "update"),
+        ("PATCH", "/repos/o/r/pulls/7/./", {"draft": None}, "update"),
         ("POST", "/graphql", [{"query": "query { viewer { login } }"}, {"query": pull_update.TO_READY}], "graphql"),
         ("POST", "/graphql", {"query": READY_HIDDEN}, "graphql"),
         # every GraphQL write that names createPullRequest: the platform opens pull requests over REST only
@@ -512,6 +542,8 @@ def test_a_permit_lets_exactly_its_pull_request_through() -> None:
         assert ready_shapes.refusal("POST", "/graphql", mutation) is None
         assert ready_shapes.refusal("PATCH", "/repos/o/r/pulls/7", {"draft": False}) is None
         assert ready_shapes.refusal("PATCH", "/repos/o/r/pulls/8", {"draft": False}) == ready_shapes.MESSAGE
+        # the same pull request by the repository's ID is a path no permit names
+        assert ready_shapes.refusal("PATCH", "/repositories/9/pulls/7", {"draft": False}) == ready_shapes.MESSAGE
         assert ready_shapes.refusal("POST", "/repos/o/r/pulls", {"title": "t"}) == ready_shapes.MESSAGE
     finally:
         ready_shapes.PERMIT.reset(token)
@@ -569,6 +601,11 @@ def web_params(method: str, url: str, body: str | None = None) -> dict[str, Any]
         web_params("PATCH", f"{GH}/repos/o/r/%70ulls/7", json.dumps({"draft": False})),
         web_params("POST", "https://ghe.example/api/v3/repos/o/r/pulls", json.dumps({"title": "t", "head": "h"})),
         web_params("POST", f"{GH}/repos/o/r/pulls", "title=t"),
+        web_params("POST", f"{GH}/repositories/123/pulls", json.dumps({"title": "t", "head": "h", "base": "b"})),
+        web_params("POST", f"{GH}/repositories/123/pulls/?draft=true", json.dumps({"title": "t"})),
+        web_params("PATCH", f"{GH}/repositories/123/pulls/7", json.dumps({"draft": False})),
+        web_params("POST", f"{GH}/REPOSITORIES/123/%2570ulls", json.dumps({"title": "t"})),
+        web_params("PUT", f"{GH}/repos/o/r/pulls/7/..", json.dumps({"title": "t"})),
         web_params("POST", f"{GH}/graphql", json.dumps({"query": CREATE, "variables": {"i": INPUT}})),
         web_params("POST", f"{GH}/graphql", json.dumps({"query": CREATE_INLINE % ", draft: false"})),
         web_params("POST", f"{GH}/graphql", json.dumps([{"query": CREATE_VAR, "variables": {"d": False}}])),
@@ -599,6 +636,8 @@ def test_a_web_request_never_takes_a_pull_request_out_of_draft(params: dict[str,
         web_params("PATCH", "https://api.github.com/repos/o/r/pulls/7", json.dumps({"title": "t"})),
         web_params("POST", "https://api.example.com/v1/items", json.dumps({"name": "x"})),
         web_params("POST", f"{GH}/graphql", json.dumps({"query": pull_update.TO_DRAFT, "variables": {"id": "PR_1"}})),
+        web_params("POST", f"{GH}/repositories/123/pulls", json.dumps({"title": "t", "draft": True})),
+        web_params("PATCH", f"{GH}/repositories/123/pulls/7", json.dumps({"title": "t"})),
     ],
 )
 def test_other_web_requests_pass_the_ready_check(params: dict[str, Any]) -> None:

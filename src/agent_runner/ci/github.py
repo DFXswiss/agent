@@ -113,7 +113,7 @@ from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
 from agent_runner.github import budgets, gitobj, merge_base, migration_numbers, quota, ready_shapes
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.app import JWT_AHEAD_S, JWT_BACK_S, TOKEN_MARGIN_S, app_jwt, mint
-from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse, RateGate, TextRefused
+from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse, RateGate, ReadyRefused, TextRefused
 from agent_runner.github.review_once import run_of
 
 __all__ = [
@@ -201,6 +201,8 @@ ISSUE_URL = re.compile(r"/issues/([1-9][0-9]{0,9})$")
 
 
 VENDOR_NAMES = "vendor_names"
+READY_NOT_PERMITTED = "ready_not_permitted"
+"""The kind of a write the GitHub client refused for want of a permit of the Ready rule (ADR-1298)."""
 """The reason of a write the GitHub client refused for a vendor or model name of AI (ADR-657)."""
 
 
@@ -705,6 +707,10 @@ class AppGitHub:
             # ADR-657: a status or release text with a vendor or model name of AI was refused before it was sent; the
             # log line names that reason for the operator (`ci.github_failed ... error=vendor_names`)
             raise GitHubUnavailable(VENDOR_NAMES) from None
+        except ReadyRefused:
+            # ADR-1298: a create or Ready the GitHub client refused before it was sent (no permit); the log line names
+            # that reason for the operator (`ci.github_failed ... error=ready_not_permitted`)
+            raise GitHubUnavailable(READY_NOT_PERMITTED) from None
         except GitHubError as error:
             if error.kind == "unauthorized":
                 self.tokens.pop(repository.installation_id, None)

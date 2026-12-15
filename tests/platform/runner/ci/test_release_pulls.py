@@ -19,6 +19,7 @@ from agent_runner.ci.controller import Controller, release_body, release_title
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable
 from agent_runner.ci.repos import parse
 from agent_runner.github import ready_shapes
+from agent_runner.github.client import ReadyRefused
 
 from .kit import FIXED, FIXED_TASK, REPO, config_data
 
@@ -273,6 +274,12 @@ def test_the_app_calls_answer_what_github_answers(tmp_path: Path) -> None:
         with pytest.raises(GitHubUnavailable, match="unprocessable"):
             asyncio.run(app.open_release(repository, head, base, title="t", body="b"))
     assert setup.posts() == sent
+    # a write the GitHub client refused for want of a permit is named as such in the controller's log (ADR-1298)
+    async def refused(_client: Any) -> None:
+        raise ReadyRefused(ready_shapes.MESSAGE)
+
+    with pytest.raises(GitHubUnavailable, match="ready_not_permitted"):
+        asyncio.run(app._call(repository, refused))
     # a permit that release_permit did not seal is refused
     with pytest.raises(ValueError, match=r"only from ready_shapes\.release_permit"):
         ready_shapes.release_create(ready_shapes.ReleasePermit(REPO, "develop", "staging")).__enter__()

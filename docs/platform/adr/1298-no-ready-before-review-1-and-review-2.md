@@ -62,6 +62,10 @@ Why it passed:
    The executor runs the rule once more right before the mutation (`pull_update.ready`), because the head may move between the pre-check and the executor; its refusal is `operation.failed` with `rights_denied`, and the runner writes the log line `runner.github ready_refused operation_id=… pr=… code=…`, since `operation.failed` keeps no message.
 6. **The GitHub client is the chokepoint** (`agent_runner.github.ready_shapes`, `client.ReadyRefused`).
    The client refuses, before anything is sent, every write whose body is a GraphQL query that names `markPullRequestReadyForReview` (in any case, with any whitespace inside, under an alias or beside other mutations), every REST create of a pull request that does not ask for `draft: true` and every REST update of a pull request with `draft` other than true.
+   A path of pull requests is every path that names `pulls` in any case and in any normalised reading of its percent escapes, as `label_names` reads a label path.
+   That covers `/repos/{o}/{r}/pulls[/{n}]` and `/repositories/{id}/pulls[/{n}]` (where GitHub redirects a renamed repository), with any API prefix, case, repeated slash, dot segment, trailing slash or query.
+   Any write to the list is a create, and a path still escaped after the decoding rounds counts as one (fail closed).
+   Only `/repos/{o}/{r}/pulls/{n}` can be named by a permit; every other spelling is refused.
    The platform opens pull requests over REST only: every GraphQL write whose query text contains `createPullRequest` anywhere (in any case, also in a comment, a string or a type name) is refused, also in a batch and also when it asks for a draft, and never permitted, not even by the release permit.
    A reading of a query's `draft` fields short of a GraphQL parser is defeated by its comments and strings, so over-refusing is the rule here.
    Both mutation names are found as substrings of the raw query text, comments included.
@@ -74,10 +78,13 @@ Why it passed:
    `web.request` with a vault item never passes the rule: its formal check refuses the same shapes on any host and in every decoded reading of its path, body and query (`vaultuse.web.ready_refusal`).
    The hub's read-only reader of the core pull requests (`agent_hub.pulls.github_app`) refuses a query that names the mutation.
    The A38 guard of the repositories that install it (`agent_cli.pr_lifecycle`, running on GitHub Actions with its own token) is the one that owns Ready there (point 2), and is not changed.
-8. **What stays on the device** (rule E-76, [ADR-820](820-a-device-decides-nothing.md) section 3).
+8. **Outside the platform, outside this block.**
+   Two writers of Ready are no path of the platform and so outside this decision: the A38 guard (`agent_cli.pr_lifecycle`, point 7) and the local coordinator of the agent tool in its mode without A38 (`agent_cli.coordinator_github`, `gh pr ready`), which runs on a person's own computer with that person's own `gh` sign-in.
+   No runner, hub, guest or tool path of agent.dfx.swiss imports or runs either of them; a person's own Ready on GitHub is a person's step, as `docs/a38.md` point 1 says.
+9. **What stays on the device** (rule E-76, [ADR-820](820-a-device-decides-nothing.md) section 3).
    The rule is the operation's own check, as the review rule and the text rule of `github.merge` are; `docs/platform/runner-logic-inventory.md` records the modules.
-9. **No feature switch.**
-   This is a fix of the enforcement of an existing rule ([KONZEPT E-80](../KONZEPT.md#e-80) point 3, `docs/a38.md` point 1).
+10. **No feature switch.**
+    This is a fix of the enforcement of an existing rule ([KONZEPT E-80](../KONZEPT.md#e-80) point 3, `docs/a38.md` point 1).
 
 ## Consequences
 
