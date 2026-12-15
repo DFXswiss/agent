@@ -113,8 +113,8 @@ Delete: checkpoint chunks superseded within the same session, outbox receipts in
 nonces, metric samples that have a rollup.
 Keep: the last checkpoint of each session, attachments, rollups, metric samples without a rollup for 90 days.
 Pull request #1182 (task 01a2739a) retired the drop and restored the archives (`20261214151831_restore_archives`);
-migration `20261214164822_narrow_archives` applies the same rule to the rows the hub removes from then on: they are
-not copied into the archives (section 1).
+migration `20261214164822_narrow_archives` applies the same rule to the rows the hub removes from then on.
+They are not copied into the archives (section 1).
 The classes here clean the rows that already sit in the archives, by hand, after the owner's dry-run decision.
 An archive class works on whichever schema the hub has: where a table it reads does not exist (a hub on which the
 drop ran before `20261214151831_restore_archives`), it reports 0 rows and its line names the missing table
@@ -140,9 +140,10 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
   `removed_at` less the late-commit bound (300 s), also for a later rollup of the same bucket after the first was pruned
   at 90 days.
   A rollup written before that column has none and counts as not known: its samples are not in this class.
-- `sample-unrolled-expired` (`metric_sample_removed`): archived raw samples no rollup took in as `sample-archive` knows
-  it, taken more than 90 days ago - so the archived samples whose rollup predates `received_through` stay up to 90
-  days.
+- `sample-unrolled-expired` (`metric_sample_removed`): archived raw samples no rollup took in, taken more than 90 days
+  ago.
+  No rollup took in means as `sample-archive` knows it: archived samples whose rollup predates `received_through` stay
+  up to 90 days.
   The owner's "metric samples without a rollup for 90 days" is read as a retention: such a sample is kept 90 days,
   then it goes.
 - `history-queue-jitter` (`row_history`): versions of `device_vm_queue` that changed only the entries' `since`, by less

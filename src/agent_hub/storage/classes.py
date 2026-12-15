@@ -47,7 +47,7 @@ The classes, in the order a run takes them:
   count for a rollup (`agent_hub.monitoring.rollup.RAN`) and were received no later than that rollup's
   `received_through`, the newest `received_at` the rollup pass took in (migration `20261214164822_narrow_archives`).
   A rollup whose `received_through` is later than the sample's `removed_at` less `LATE_COMMIT_SECONDS` was built after
-  the sample was pruned and never takes it in.
+  the sample was pruned, or in the pruning pass itself; either way it took in no archived sample.
   A sample received after its bucket's rollup became final (also after a stalled pass) is not taken in. A rollup
   written before that column has none: whether it took a sample in is not known, so its samples are not in this class.
 - `sample-unrolled-expired`: archived raw samples no rollup took in as `sample-archive` knows it, taken more than
@@ -465,8 +465,11 @@ _BUILT_BEFORE = f"r.received_through <= t.removed_at - make_interval(secs => {LA
 """The rollup `r` took in nothing received after the sample `t` was pruned, less the late-commit bound: a rollup built
 after the prune took in a sample committed after it, received after `t.removed_at - LATE_COMMIT_SECONDS` (the pass
 assumes every transaction started before that bound has committed), and its `received_through` is at least the earlier
-of that receipt and its pass's start minus `LATE_COMMIT_SECONDS`, both later than the bound. A rollup the pass wrote
-before the prune ends at that earlier pass's start minus `LATE_COMMIT_SECONDS` at the latest."""
+of that receipt and its pass's start minus `LATE_COMMIT_SECONDS`, both later than the bound. A rollup a pass committed
+before the pruning pass's transaction began ends at that pass's start minus `LATE_COMMIT_SECONDS` at the latest, below
+the bound; one the pruning pass writes itself (or a pass that committed while the pruning pass waited for the cursor's
+lock) may end above it, but the trigger judged the sample against that rollup at its delete and copied it only when the
+rollup did not take it in."""
 _LIVE_TOOK_IN = (
     f"EXISTS (SELECT 1 FROM hub.metric_rollup r WHERE {_SAME_BUCKET}"
     f" AND r.received_through IS NOT NULL AND t.received_at <= r.received_through AND {_BUILT_BEFORE})"
