@@ -53,10 +53,10 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.errors import HubError
+from agent_hub.errors import busy
 from agent_hub.features import AUTO_FIX_CONFLICTS, Switches
 from agent_hub.notifications import work as notices
 from agent_hub.sessions.effects import Effects
@@ -182,12 +182,14 @@ COLUMNS = (
 )
 
 
-def orders(connection: Connection, pull_id: UUID, *, lock: bool = False) -> list[Order]:
-    """The rows of the pull request, newest first."""
+def orders(
+    connection: Connection, pull_id: UUID, *, lock: bool = False, only: tuple[str, ...] | None = None
+) -> list[Order]:
+    """The rows of the pull request, newest first; `only` the rows in these states."""
     rows = connection.execute(
-        f"SELECT {COLUMNS} FROM hub.pr_fix WHERE pull_id = %s ORDER BY ordered_at DESC, id DESC"
-        f"{' FOR UPDATE' if lock else ''}",
-        (pull_id,),
+        f"SELECT {COLUMNS} FROM hub.pr_fix WHERE pull_id = %s{'' if only is None else ' AND state = ANY(%s)'}"
+        f" ORDER BY ordered_at DESC, id DESC{' FOR UPDATE' if lock else ''}",
+        (pull_id,) if only is None else (pull_id, list(only)),
     ).fetchall()
     return [Order(*row) for row in rows]
 
@@ -220,13 +222,15 @@ class Decision:
     effects: Effects
     actor: tuple[str, UUID | None, UUID | None] = ("hub", None, None)
     events: list[str] = field(default_factory=list)
+    held: list[AuditRow] | None = None
+    """None: every row is appended at once; a list: the rows wait there until `flush`, so a request takes the audit lock
+    (`append_audits`) last and once, held only until its commit (ADR-1191)."""
 
     def audit(self, order: Order, event: str, code: str | None = None) -> None:
         """`pr.auto_fix` on the order's task (actor `(kind, id, device)`; target the pull request)."""
         kind, actor_id, device = self.actor
         wg = self.connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (order.task_id,)).fetchone()
-        append_audit(
-            self.connection,
+        self.append(
             AuditRow(
                 at=self.now,
                 actor_kind=kind,
@@ -250,6 +254,19 @@ class Decision:
             ),
         )
         self.events.append(event)
+
+    def append(self, row: AuditRow) -> None:
+        """Append `row` to the audit chain now, or hold it for `flush` (`held`)."""
+        if self.held is None:
+            append_audit(self.connection, row)
+        else:
+            self.held.append(row)
+
+    def flush(self) -> None:
+        """Append the held rows in their order with one take of the audit lock (`append_audits`)."""
+        if self.held:
+            append_audits(self.connection, self.held)
+            self.held = []
 
 
 def set_row(connection: Connection, order: Order, **values: Any) -> Order:
@@ -458,19 +475,13 @@ def _text(pull: port.Pull) -> Any:
     return build
 
 
-def busy() -> HubError:
-    """The refusal of a request whose pull request another transaction holds longer than `LOCK_WAIT_MS`: `503
-    unavailable` with `Retry-After: 1`, as other requests of the hub refuse a held lock (`workflows.status._busy`); the
-    request changed nothing and is sent again."""
-    return HubError("unavailable", headers={"Retry-After": "1"})
-
-
 def hold(connection: Connection, pull_id: UUID, org_id: UUID, *, wait: bool = False) -> bool:
     """Take the pull request's row of `hub.pr_fix_state` (created first when missing): every writer of `hub.pr_fix`
     takes it before any order row, so the order rows of a pull request have one writer at a time. The decider and the
     sweep never wait (`SKIP LOCKED`: False when another transaction holds it, which then decides); a person's or a
     device's request waits (`wait`), at most `LOCK_WAIT_MS` for the advisory lock and the row together (`lock_timeout`
-    of these two statements; ADR-1191 section 7), and is refused `busy()` after that. The pull request's advisory lock
+    of these two statements; ADR-1191 section 7), and is refused after that with the hub's refusal of a held lock
+    (`agent_hub.errors.busy`: `503 unavailable`, `Retry-After: 1`). The pull request's advisory lock
     (`PULL_LOCK`) comes first, tried unless `wait`: so no decider waits either for another transaction's row of a pull
     request it sees for the first time, which that transaction has inserted and not committed yet. A row created here,
     before any decision, carries version 0 and the epoch as `decided_at` (never decided), so a pull request that was
@@ -482,10 +493,17 @@ def hold(connection: Connection, pull_id: UUID, org_id: UUID, *, wait: bool = Fa
         if not cast(tuple[bool], tried)[0]:
             return False
         return _row(connection, pull_id, org_id, wait=False)
-    before = cast(tuple[str], connection.execute("SELECT current_setting('lock_timeout')").fetchone())[0]
-    connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{LOCK_WAIT_MS}ms",))
+    # the bound is set in the statement that reads the setting before it (the subquery is evaluated first), and the
+    # advisory lock is taken in the statement that creates the decision row when it is missing
+    before = cast(
+        tuple[str],
+        connection.execute(
+            "SELECT b.before, pg_catalog.set_config('lock_timeout', %s, true) FROM"
+            " (SELECT pg_catalog.current_setting('lock_timeout') AS before OFFSET 0) b",
+            (f"{LOCK_WAIT_MS}ms",),
+        ).fetchone(),
+    )[0]
     try:
-        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PULL_LOCK, str(pull_id)))
         held = _row(connection, pull_id, org_id, wait=True)
     except psycopg.errors.LockNotAvailable:
         raise busy() from None  # the transaction is rolled back: nothing of the request is kept
@@ -494,11 +512,20 @@ def hold(connection: Connection, pull_id: UUID, org_id: UUID, *, wait: bool = Fa
 
 
 def _row(connection: Connection, pull_id: UUID, org_id: UUID, *, wait: bool) -> bool:
-    connection.execute(
-        "INSERT INTO hub.pr_fix_state (pull_id, org_id, version, decided_at) VALUES (%s, %s, 0, 'epoch')"
-        " ON CONFLICT (pull_id) DO NOTHING",
-        (pull_id, org_id),
-    )
+    """Create the decision row when missing and take it; with `wait`, the pull request's advisory lock is taken first,
+    in the same statement (the subquery is evaluated before the row is inserted)."""
+    if wait:
+        connection.execute(
+            "INSERT INTO hub.pr_fix_state (pull_id, org_id, version, decided_at) SELECT %s, %s, 0, 'epoch'"
+            " FROM (SELECT pg_advisory_xact_lock(%s, hashtext(%s)) OFFSET 0) l ON CONFLICT (pull_id) DO NOTHING",
+            (pull_id, org_id, PULL_LOCK, str(pull_id)),
+        )
+    else:
+        connection.execute(
+            "INSERT INTO hub.pr_fix_state (pull_id, org_id, version, decided_at) VALUES (%s, %s, 0, 'epoch')"
+            " ON CONFLICT (pull_id) DO NOTHING",
+            (pull_id, org_id),
+        )
     row = connection.execute(
         f"SELECT 1 FROM hub.pr_fix_state WHERE pull_id = %s FOR UPDATE{'' if wait else ' SKIP LOCKED'}", (pull_id,)
     ).fetchone()
@@ -589,33 +616,41 @@ def _step(order: Order, pull: port.Pull | None) -> dict[str, Any] | None:
     return {"reason": cast(str, order.reason), "url": None}
 
 
-def states(connection: Connection, pull_ids: Iterable[UUID]) -> dict[UUID, dict[str, Any]]:
+_NEWEST = (
+    "SELECT w.id, s.setting, {columns}, l.last FROM unnest(%s::uuid[]) AS w(id)"
+    " LEFT JOIN hub.pr_fix_setting s ON s.pull_id = w.id"
+    " LEFT JOIN LATERAL (SELECT {columns} FROM hub.pr_fix f WHERE f.pull_id = w.id"
+    " ORDER BY f.ordered_at DESC, f.id DESC LIMIT 1) f ON true"
+    " LEFT JOIN LATERAL (SELECT max(o.ordered_at) AS last FROM hub.pr_fix o WHERE o.pull_id = w.id"
+    " AND o.state <> 'blocked') l ON true"
+).format(columns=", ".join("f." + column.strip() for column in COLUMNS.split(",")))
+"""Per pull request its setting, newest order and the time of its newest order that is no blocked row, in one
+statement (`states`)."""
+
+
+def states(
+    connection: Connection, pull_ids: Iterable[UUID], *, known: dict[UUID, port.Pull] | None = None
+) -> dict[UUID, dict[str, Any]]:
     """`auto_fix {setting, effective, state, reason, last_ordered_at, order, step}` per pull request (section 10): for
-    the read by repository and number (`by_ref`) and the setting's answer. While the central state is not bound nothing
-    is in effect."""
+    the read by repository and number (`by_ref`) and the setting's answer, which passes the pull requests it read
+    already (`known`). While the central state is not bound nothing is in effect."""
     wanted = list(dict.fromkeys(pull_ids))
     if not wanted:
         return {}
     state = port.bound()
-    known = {} if state is None else state.pulls(connection, wanted)
+    if known is None:
+        known = {} if state is None else state.pulls(connection, wanted)
     linked = {} if state is None else state.tasks_of(connection, wanted)
-    settings = dict(
-        connection.execute(
-            "SELECT pull_id, setting FROM hub.pr_fix_setting WHERE pull_id = ANY(%s)", (wanted,)
-        ).fetchall()
-    )
-    rows = connection.execute(
-        f"SELECT DISTINCT ON (pull_id) {COLUMNS}, (SELECT max(o.ordered_at) FROM hub.pr_fix o WHERE"
-        " o.pull_id = f.pull_id AND o.state <> 'blocked') FROM hub.pr_fix f WHERE pull_id = ANY(%s)"
-        " ORDER BY pull_id, ordered_at DESC, id DESC",
-        (wanted,),
-    ).fetchall()
-    newest = {cast(UUID, row[1]): (Order(*row[:19]), row[19]) for row in rows}
+    rows = connection.execute(_NEWEST, (wanted,)).fetchall()
+    found = {
+        cast(UUID, row[0]): (cast(str | None, row[1]), None if row[2] is None else Order(*row[2:21]), row[21])
+        for row in rows
+    }
     answer: dict[UUID, dict[str, Any]] = {}
     for pull_id in wanted:
         pull = known.get(pull_id)
-        value = settings.get(pull_id, ON)
-        order, last = newest.get(pull_id, (None, None))
+        stored, order, last = found.get(pull_id, (None, None, None))
+        value = stored or ON
         shown = _state_of(order)
         effective = (
             value == ON and pull is not None and pull.state == "open" and pull.live and bool(linked.get(pull_id))
@@ -642,7 +677,7 @@ def by_ref(connection: Connection, org_id: UUID, refs: Iterable[tuple[str, int]]
     wanted = list(dict.fromkeys(refs))
     state = port.bound()
     found = {} if state is None or not wanted else state.find(connection, org_id, wanted)
-    shown = states(connection, [pull.id for pull in found.values()])
+    shown = states(connection, [pull.id for pull in found.values()], known={pull.id: pull for pull in found.values()})
     return {ref: shown[found[ref].id] if ref in found else None for ref in wanted}
 
 

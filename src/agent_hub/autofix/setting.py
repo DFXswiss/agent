@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
@@ -16,6 +16,16 @@ from agent_hub.sessions.effects import Effects
 
 from . import pulls as port
 from . import store
+
+CHANGE = (
+    "INSERT INTO hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at) SELECT %s, %s, %s, %s, %s"
+    " WHERE %s <> 'on' OR EXISTS (SELECT 1 FROM hub.pr_fix_setting WHERE pull_id = %s)"
+    " ON CONFLICT (pull_id) DO UPDATE SET setting = EXCLUDED.setting, set_by = EXCLUDED.set_by,"
+    " set_at = EXCLUDED.set_at WHERE hub.pr_fix_setting.setting <> EXCLUDED.setting RETURNING 1"
+)
+"""The setting replaces the stored one in one statement and answers a row only when it changed: `on` for a pull
+request without a row is its setting already (no row: `on`), and the same setting changes nothing. The pull request's
+decision row (`store.hold`) serialises its writers, so no other request changes the setting meanwhile."""
 
 
 def set_setting(
@@ -50,20 +60,12 @@ def set_setting(
         raise HubError("forbidden")
     pull_id = pull.id
     store.hold(connection, pull_id, org, wait=True)  # the pull request's decision row first (`store.hold`)
-    stored = connection.execute(
-        "SELECT setting FROM hub.pr_fix_setting WHERE pull_id = %s FOR UPDATE", (pull_id,)
-    ).fetchone()
-    if (store.ON if stored is None else stored[0]) == setting:
+    if connection.execute(CHANGE, (pull_id, org, setting, user, now, setting, pull_id)).fetchone() is None:
         unchanged()
-        return store.states(connection, [pull_id])[pull_id]
-    connection.execute(
-        "INSERT INTO hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at) VALUES (%s, %s, %s, %s, %s)"
-        " ON CONFLICT (pull_id) DO UPDATE SET setting = EXCLUDED.setting, set_by = EXCLUDED.set_by,"
-        " set_at = EXCLUDED.set_at",
-        (pull_id, org, setting, user, now),
-    )
-    append_audit(
-        connection,
+        return store.states(connection, [pull_id], known={pull_id: pull})[pull_id]
+    # the audit rows are held and appended last, so the request holds the audit lock only until its commit
+    decision = store.Decision(connection, now, switches, Effects(), actor=("user", user, None), held=[])
+    decision.append(
         AuditRow(
             at=now,
             actor_kind="user",
@@ -75,9 +77,11 @@ def set_setting(
             target_kind="pull",
             target_id=str(pull_id),
             detail={"pull_id": str(pull_id), "setting": setting},
-        ),
+        )
     )
     if setting == store.OFF:
-        decision = store.Decision(connection, now, switches, Effects(), actor=("user", user, None))
-        store.end(decision, store.orders(connection, pull_id, lock=True), (store.ORDERED,), store.OUTDATED)
-    return store.states(connection, [pull_id])[pull_id]
+        found = store.orders(connection, pull_id, lock=True, only=(store.ORDERED,))
+        store.end(decision, found, (store.ORDERED,), store.OUTDATED)
+    answer = store.states(connection, [pull_id], known={pull_id: pull})[pull_id]
+    decision.flush()
+    return answer

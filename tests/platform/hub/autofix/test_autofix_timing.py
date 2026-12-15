@@ -7,11 +7,15 @@ of `hub.pr_fix` (200,000 ended orders of other pull requests, 20,000 settled one
 Each call is measured as ADR-1191 section 2 says, by a timer around the hub app's whole ASGI stack (`Timer`): from the
 hand-over of the request to the app to the hand-over of the answer's last byte, so the signature and rights check, the
 worker thread, the read log and audit, every statement and the encoding are inside; the test client's own work is
-not. CI's timing job holds the 95th percentile of `CALLS` calls per route below 100 ms, as for ADR-1137's routes; the
-maximum is printed with it (a single slow call of the shared CI runner is no proof either way, ADR-1191 section 2)."""
+not. The bound is the rule's own (ADR-1191 section 1: one request over 100 ms breaks it): every one of the `CALLS`
+measured calls of each route, its maximum, stays below 100 ms. The 99th percentile and the median are printed only as
+an aid for reports (section 2). Noise the routes do not cause is kept out of the measurement, never out of the bound:
+`WARM` calls of each route first, then a full collection of the garbage of the seeding (`gc.collect`), the same timer
+for every call."""
 
 from __future__ import annotations
 
+import gc
 import statistics
 import time
 from collections.abc import Callable
@@ -30,8 +34,9 @@ from tests.platform.hub.contexts.test_pr_watch import TARGET, item, scene
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import SEED
 
 CALLS = 200
-WARM = 5
-P95_SECONDS = 0.100
+WARM = 20
+BOUND_SECONDS = 0.100
+"""ADR-1191 section 1, for every single call."""
 ENDED, SETTLED = 200_000, 20_000
 REPO, NUMBER = "dfxswiss/repo-25", 501
 """The measured pull request: one of the seed's, made a current conflict whose newest task link is the scene's task."""
@@ -82,10 +87,12 @@ class Bench:
     routes: dict[str, Callable[[], Any]] = field(default_factory=dict)
 
     def measure(self, name: str, calls: int = CALLS, warm: int = WARM) -> list[float]:
-        """The durations of `calls` calls of a route in seconds, after `warm` calls not counted."""
+        """The durations of `calls` calls of a route in seconds, after `warm` calls not counted and a full collection of
+        the garbage left before the loop (module docstring)."""
         call = self.routes[name]
         for _ in range(warm):
             call()
+        gc.collect()
         found = []
         for _ in range(calls):
             before = len(self.timer.seen)
@@ -192,5 +199,9 @@ def test_every_route_of_auto_fix_stays_below_100_ms(
     measured = {name: bench.measure(name) for name in bench.routes}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    p95 = {name: statistics.quantiles(durations, n=100)[94] for name, durations in measured.items()}
-    assert all(value < P95_SECONDS for value in p95.values()), p95
+    over = {
+        name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
+        for name, durations in measured.items()
+    }
+    assert not any(over.values()), {name: found for name, found in over.items() if found}
+    assert all(max(durations) < BOUND_SECONDS for durations in measured.values())
