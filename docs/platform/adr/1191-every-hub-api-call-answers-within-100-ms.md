@@ -128,7 +128,7 @@ The calls of these kinds:
   - Proposal: a page bound in bytes at which the measure of section 2, sending the answer included, stays within 100 ms.
 - `POST /v1/device/loki/query` (production logs, 03-api.md section 6.1, ADR-775).
   - Reason: the hub sends the query to the log store inside the request and waits up to 20 s for its answer (`agent_hub.loki.client.TIMEOUT_SECONDS`, applied in `agent_hub.loki.client.fetch`, which `agent_hub.loki.routes` calls); it reads up to 16 MiB of it (`agent_hub.loki.client.MAX_BODY_BYTES`).
-    It is the only call to another system inside a request of the hub (search B4 of the pull request: the other outbound clients, web push and the GitHub App, run in a worker or a job).
+    It is the only call to another system inside a request of the hub (the outbound clients found by a search for `httpx` in `src/agent_hub`: the other ones, web push and the GitHub App, run in a worker or a job).
   - Proposal: accept and return or a job (section 4) - the request records the query and answers at once, a job of the hub runs it, and the device fetches the result with calls that each answer within 100 ms.
 
 This section lists the calls of these kinds that exist at the snapshot of section 6.
@@ -202,7 +202,7 @@ Texts:
   The runbook states that a table of a few GB pauses the hub for minutes, that the copy of `context_chunk` takes 40 minutes or more and its waiting requests can use up the pool and stall the whole hub, and that the copy of `row_history` or `context_chunk_removed` blocks the hub's writes to it.
   Its own bound of 5 s (`DEFAULT_LOCK_TIMEOUT_MS`) bounds only its wait for the lock, during which the requests to that table that come after it wait behind it, not the wait of the hub's requests during the copy.
 - [The runbook of export and restore](../runbooks/export-restore.md) section 4 (`agent-hub rebuild-projections`, `agent_hub.backup.rebuild`, a manual step of the operator while the hub runs): also with `--check`, its one transaction takes an EXCLUSIVE lock on every table that is not append-only (rebuild.py:118) for the whole rebuild and both digests.
-  Meanwhile every request that writes to one of these tables waits until the transaction ends, without a bound; reads continue.
+  Meanwhile every request that writes to one of these tables waits until the transaction ends, without a bound; plain reads continue, a locking read (`FOR SHARE`/`FOR UPDATE`) waits too.
   Its own bound of 30 s (`LOCK_TIMEOUT_MS`) bounds only its wait for the locks, during which the writers that come after it wait behind it, not the wait of the hub's requests during the rebuild.
 
 `agent-hub migrate` and `agent-hub restore`, which take table locks as well (the statements of each migration, an ACCESS EXCLUSIVE lock on every hub table for the restore), run while the hub is stopped ([platform-release.md](../runbooks/platform-release.md) steps 4 and 5, [export-restore.md](../runbooks/export-restore.md) section 3), so no request waits for them and they are no place.
@@ -245,6 +245,6 @@ Tests that hold a hub route, or the work behind it, to a bound that does not fit
 ## Consequences
 
 - `CONTRIBUTING.md` states the rule in its section "Every hub call within 100 ms", and every review asks for it (`REVIEW.md`, section "Every hub call within 100 ms (E-87)").
-- A route or statement that is slow today is no permission: it is a bug until it is repaired.
+- A route or statement that is slow at the snapshot is no permission: it is a bug until it is repaired.
 - The calls section 5 lists stay open in part D until the owner decides; nobody else grants an exemption, also not in a pull request, a runbook or a test.
 - Which calls are open and what a pull request that touches a call must show is stated in section 6.

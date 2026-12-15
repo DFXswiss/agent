@@ -3855,7 +3855,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** Anlass: Am 2026-12-14 lief eine Abfrage auf `hub.audit` (etwa 11,8 Millionen Zeilen) in 8 Anfragen gleichzeitig 5 bis 16 s, belegte den ganzen Verbindungspool von 10 Verbindungen, und etwa eine Minute lang endeten Anfragen nach 30 s im Pool-Timeout.
   Ergänzt die Regel „Jede Seite innert 100 ms“ (`CONTRIBUTING.md`, [06-web.md Abschnitt 12.2a](spec/06-web.md#122a-page-budget-100-ms)), die unverändert bleibt und dort, wo sie gilt, strenger ist (50 ms am Hub für die Anfragen einer gehaltenen Seite); diese Regel gilt für jeden Aufruf des Hubs, auch für die, auf die keine Seite wartet.
   Daten weglassen, um schneller zu sein, ist kein Umbau ([E-66](#e-66)); ein Fehler wird als Fehlerklasse ausgeschlossen ([E-19](#e-19)).
-- **Umsetzung:** offen – [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) (Regel, Messgrösse, erlaubte Umbauten, Anforderungen an die Durchsetzung); die Aufrufe, die ihrer Art nach nicht in 100 ms antworten, und die Stellen, die heute widersprechen, stehen unter [Offene Abweichungen](#d-offen).
+- **Umsetzung:** offen – [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) (Regel, Messgrösse, erlaubte Umbauten, Anforderungen an die Durchsetzung); die Aufrufe, die ihrer Art nach nicht in 100 ms antworten, und die Stellen des Stands `fc514f6` (ADR-1191 Abschnitt 6), die widersprechen, stehen unter [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4187,7 +4187,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die Prüfung `web/e2e/volume/page-budget.ts` liest die Zeit des Hubs aus `Server-Timing` (bis zum Beginn der Antwort) und skaliert ihre 50 ms mit der gemessenen Verlangsamung; die Liste mit Routen steht in ADR-1191 Abschnitt 9.
     Diese Zeile führt Stellen, offen als Stellen, bis ihre Reparatur gemergt ist oder der Auftraggeber entscheidet.
     Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
-    Es gibt keine Messung der Dauer jeder Anfrage und jeder Anweisung, keinen Alarm, keine Ansicht für den Betreiber, keinen Test in CI, der fehlschlägt, wenn eine einzelne Anfrage oder Anweisung bei einem Volumen wie in Produktion länger als 100 ms braucht, und kein Verzeichnis der Verstösse (Anforderungen von ADR-1191 Abschnitt 7)
+    Es gibt keine Messung der Dauer jeder Anfrage und jeder Anweisung, keinen Alarm für eine einzelne Anfrage über der Grenze, keine Ansicht für den Betreiber, keinen Test in CI, der fehlschlägt, wenn eine einzelne Anfrage oder Anweisung bei einem Volumen wie in Produktion länger als 100 ms braucht, und kein Verzeichnis der Verstösse (Anforderungen von ADR-1191 Abschnitt 7)
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6 oder ein Entscheid des Auftraggebers
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
