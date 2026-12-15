@@ -79,7 +79,7 @@ def test_a_refused_child_waits_for_the_hubs_decision_and_fails_when_no_attempt_f
     run(rig, body)
 
 
-def test_the_hubs_decision_is_kept_after_its_window_and_a_restart(rig: Rig) -> None:
+def test_the_hubs_decision_is_kept_after_it_is_no_longer_listed_and_a_restart(rig: Rig) -> None:
     """The hub lists a decision while the parent lives: kept with the session once first seen, so after the entry
     disappeared and after a restart of the daemon (its memory of pings gone) the child stays failed with its reason -
     never `requested` again."""

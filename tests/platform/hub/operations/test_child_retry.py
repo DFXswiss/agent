@@ -148,7 +148,7 @@ def test_without_another_device_that_follows_the_chain_no_attempt_is_made(ops: O
 
 def test_a_device_that_reads_its_state_only_after_hours_still_gets_the_decision(ops: Ops) -> None:
     """Review 2 of #1310: the hub lists its decision as long as the parent has not ended, whenever the parent's device
-    reads its state - not only for an hour - so a device that was away never leaves its child undecided; once the
+    reads its state, with no time window, so a device that was away never leaves its child undecided; once the
     parent ended the entry is gone."""
     other = ops.scene.other_device
     _announce(ops, ops.device, other)
