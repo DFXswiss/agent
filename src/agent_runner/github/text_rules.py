@@ -135,9 +135,9 @@ _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _INDENTED = re.compile(r"^(?: {4}|\t)")
 _TICKS = re.compile(r"`+")
+"""A run of backticks: where an inline code span opens or closes (`_inline_code`)."""
 _SINGLE_TICKS = re.compile(r"`[^`]*`")
 """An inline code span of a line whose every run of backticks is one backtick (`_inline_code`): from one to the next."""
-"""A run of backticks: where an inline code span opens or closes (`_inline_code`)."""
 _HEADING = re.compile(r"^#{1,6}[ \t]+")
 _EMPHASIS = re.compile(r"\*+|(?<!\w)__+|(?<!_)__+(?!\w)")
 """Emphasis marks; the last branch starts only at the first `_` of a run (`(?<!_)`): from inside the run it finds
