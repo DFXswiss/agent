@@ -18,7 +18,7 @@ current head. Three places use this module:
 - GraphQL: a write whose JSON body has a `query` text that names the mutation `markPullRequestReadyForReview`
   (`names_ready`: in any case and with any whitespace inside, also under an alias or beside other mutations). Its
   `ids` are every text of its `variables` (at any depth) and every string literal of the query: the pull requests it
-  may name.
+  may name. A body that is a list (a batch of operations) counts when one of its operations does.
 - REST create: `POST /repos/{o}/{r}/pulls` whose body does not ask for `draft: true` (GitHub opens a pull request
   without `draft` as ready). A new pull request is never permitted: its head carries no review comment yet.
 - REST update: a write to `/repos/{o}/{r}/pulls/{n}` whose body names `draft` with anything but `true`; its id is
@@ -93,6 +93,9 @@ def shape(method: str, path: str, body: object) -> Shape | None:
     URL without the query; `body` its JSON body."""
     if method.upper() not in WRITES:
         return None
+    if isinstance(body, list):  # a batch of GraphQL operations: every one that names the mutation counts
+        found = [item for item in (shape(method, "", part) for part in body) if item is not None]
+        return Shape("graphql", frozenset[str]().union(*(item.ids for item in found))) if found else None
     query = body.get("query") if isinstance(body, Mapping) else None
     if isinstance(query, str) and names_ready(query):
         assert isinstance(body, Mapping)

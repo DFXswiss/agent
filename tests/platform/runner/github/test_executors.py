@@ -647,8 +647,9 @@ def test_prechecks_check_connection_and_repository_access(store_dsn: str, github
             "github.create_pull_request",
             "github.comment",
         ):
-            # a new pull request carries a text, judged by the comment gate (ADR-382)
+            # a new pull request carries a text, judged by the comment gate (ADR-382), and is a draft (ADR-1298)
             params = {"repo": REPO, "head": "feature", "base": "main", "title": "T", "body": "One sentence."}
+            params = {**params, "draft": True} if op_type == "github.create_pull_request" else params
             found = await PRECHECKS[op_type](precheck_request(env, op_type, params))
             # a comment that is no review record names that fact for the hub and reads nothing more (ADR-1145)
             facts = {review_once.DATA: review_once.NOT_A_REVIEW.registration()} if op_type == "github.comment" else {}

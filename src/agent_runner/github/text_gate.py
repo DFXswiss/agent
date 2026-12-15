@@ -32,8 +32,8 @@ is refused at once (`summary_missing`). Then:
    needs the sections `not_found`. A refusal of the title has the pointer `/params/title`, of the text `/params/body`.
    An existing pull request whose text changed outside the platform is marked by the central watch, and its merge is
    refused (`merge`, `automerge`).
-4. Draft (ADR-1298, the owner's order of 2026-12-15): a new pull request is opened only as a draft (`new_pull_draft`,
-   before the repository check), and an update with `draft` false of a pull request that is a draft now passes only
+4. Draft (ADR-1298, the owner's order of 2026-12-15): after the text, a new pull request is opened only as a draft
+   (`new_pull_draft`), and an update with `draft` false of a pull request that is a draft now passes only
    the Ready rule (`ready_checked`, `ready_rule`): Review 1 and a clean Review 2 of exactly its current head, never on
    a repository whose A38 guard owns Ready. Both refuse `rights_denied` with the pointer `/params/draft` and
    `ready_rule=<code>`, a local rejection like the text rule's; a read that fails is `upstream_error`
@@ -336,15 +336,15 @@ def _ready_refused(code: str, *, message: str) -> CheckFailed:
 
 
 async def checked(request: PrecheckRequest) -> PrecheckResult:
-    """The model of an A38 review record (`review_models`), no other vendor or model name of AI (`vendor_free`), a new
-    pull request only as a draft (`new_pull_draft`), `precheck.repo_access`, the gate (module docstring), then the
-    Ready rule of a draft change (`ready_checked`). The verified model texts go to the executor in the data
+    """The model of an A38 review record (`review_models`), no other vendor or model name of AI (`vendor_free`),
+    `precheck.repo_access`, the gate (module docstring), then a new pull request only as a draft (`new_pull_draft`)
+    and the Ready rule of a draft change (`ready_checked`). The verified model texts go to the executor in the data
     (`a38_models.DATA_KEY`)."""
     permitted = await review_models(request)
     vendor_free(request, permitted)
-    new_pull_draft(request)
     result = await precheck.repo_access(request)
     await judge(request, result.data)
+    new_pull_draft(request)
     await ready_checked(request)
     if permitted:
         result = PrecheckResult(dedupe=result.dedupe, data={**result.data, a38_models.DATA_KEY: sorted(permitted)})

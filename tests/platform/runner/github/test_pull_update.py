@@ -13,13 +13,14 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import pull_update, text_gate
-from agent_runner.github.client import graphql_url
+from agent_runner.github import pull_update, ready_rule, text_gate
+from agent_runner.github.client import GitHubClient, graphql_url
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
 
 from ..credentials.kit import Env
 from ..operations.kit import OKit
+from .comment_texts import FIRST_RUN, SECOND_RUN, example
 from .conftest import REPO, GitHub
 from .test_executors import execute, fails, own, precheck_request, refused, with_env
 from .test_issues import mocked_env
@@ -35,9 +36,11 @@ def pull_of(github: GitHub, number: int = 1) -> dict[str, Any]:
 
 
 def never_merges(github: GitHub) -> None:
+    """No write merged, reviewed or moved a branch (the Ready rule reads reviews and refs, ADR-1298)."""
     for line in github.paths():
         assert not line.startswith("PUT "), line
-        assert not any(part in line for part in NEVER[1:]), line
+        if not line.startswith("GET "):
+            assert not any(part in line for part in NEVER[1:]), line
 
 
 # --- the executor against the double ------------------------------------------------------------------------------
@@ -86,11 +89,21 @@ def test_draft_and_ready_go_through_graphql_and_labels_through_the_issue(store_d
         start = len(github.journal())
         again = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": True})
         assert (again["draft"], github.journal()[start:]) == (True, [f"GET {PULL}", f"GET {PULL}"])
+        # Ready only with Review 1 and Review 2 of the head (ADR-1298, `test_ready_rule`): the executor reads them
+        head = github.double.world.repo("octo-org", "hello").refs["refs/heads/feature"]
+        for title in (FIRST_RUN, SECOND_RUN):
+            github.double.world.add_comment(
+                github.double.world.repo("octo-org", "hello"), 1, example(title, head), "octo-user"
+            )
+        start = len(github.journal())
         ready = await execute(
             env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": False, "labels": ["bug", "ui"]}
         )
         assert (ready["draft"], ready["labels"]) == (False, ["bug", "ui"])
-        assert github.journal()[-4:] == [f"GET {PULL}", f"PATCH /repos/{REPO}/issues/1", "POST /graphql", f"GET {PULL}"]
+        sent = github.journal()[start:]
+        assert sent[:2] == [f"GET {PULL}", f"PATCH /repos/{REPO}/issues/1"]
+        assert sent[-2:] == ["POST /graphql", f"GET {PULL}"]
+        assert sent.count("POST /graphql") == 1
         last = [r["body"] for r in github.double.journal.records() if r["path"] == "/graphql"][-1]
         assert "markPullRequestReadyForReview" in last["query"]
         stored = pull_of(github)
@@ -154,9 +167,16 @@ def pull_answer(**changes: Any) -> dict[str, Any]:
     return answer
 
 
-def test_answers_outside_the_contract_and_graphql_refusals(store_dsn: str) -> None:
+def test_answers_outside_the_contract_and_graphql_refusals(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub's answers to the mutations, mocked; the Ready rule itself passes here (its own tests are `test_ready_rule`:
+    this one reads no review comment from the mock)."""
     answers: dict[str, Any] = {"pull": pull_answer(), "graphql": {"data": {"x": {}}}, "graphql_status": 200}
     sent: list[tuple[str, str, Any]] = []
+
+    async def passed(client: GitHubClient, repo: str, number: int, pull: dict[str, Any]) -> ready_rule.Permit:
+        return ready_rule.Permit(str(pull["node_id"]), repo, number, ready_rule._SEAL)
+
+    monkeypatch.setattr(ready_rule, "check", passed)
 
     def handle(request: httpx.Request) -> httpx.Response:
         sent.append((request.method, request.url.path, json.loads(request.content) if request.content else None))

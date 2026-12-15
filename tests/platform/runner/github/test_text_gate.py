@@ -131,7 +131,8 @@ def comment(body: str, **extra: Any) -> dict[str, Any]:
 
 
 def pull(body: str, base: str = "main", title: str = TITLE) -> dict[str, Any]:
-    return {"head": "feature", "base": base, "title": title, "body": body}
+    """A new pull request with `body`, a draft as every new one (ADR-1298)."""
+    return {"head": "feature", "base": base, "title": title, "body": body, "draft": True}
 
 
 def test_every_type_that_writes_a_comment_or_a_pull_request_text_is_gated() -> None:

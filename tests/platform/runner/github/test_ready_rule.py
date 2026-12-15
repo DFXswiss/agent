@@ -310,13 +310,11 @@ def test_the_executor_refuses_when_the_head_moved_after_the_pre_check(store_dsn:
     async def body(env: Env) -> None:
         await PRECHECKS[UPDATE](precheck_request(env, UPDATE, READY))  # passes at the reviewed head
         push(github, {"src/app.py": "x = 4\n"})
-        written: list[str] = []
-        original = env.context.log.write
-        env.context.log.write = lambda line: (written.append(line), original(line))[1]  # type: ignore[method-assign]
         failed = await fails(env, UPDATE, READY)
         assert failed.code == "rights_denied"
         assert str(failed.message).startswith("ready_rule=review_head_mismatch: ")
-        assert any("runner.github ready_refused" in line and "code=review_head_mismatch" in line for line in written)
+        written = env.context.log.getvalue().splitlines()
+        assert any("runner.github ready_refused" in line and "pr=1 code=review_head_mismatch" in line for line in written)
         assert repo(github).pulls[1].draft is True
         no_mutation(github)
 
@@ -406,6 +404,7 @@ def test_a_ready_refusal_of_the_client_is_rights_denied() -> None:
         ("POST", "/repos/o/r/pulls", None, "create"),
         ("PATCH", "/repos/o/r/pulls/7", {"draft": False}, "update"),
         ("PUT", "/repos/o/r/pulls/7//", {"draft": 0}, "update"),
+        ("POST", "/graphql", [{"query": "query { viewer { login } }"}, {"query": pull_update.TO_READY}], "graphql"),
     ],
 )
 def test_the_shapes_of_a_ready_request(method: str, path: str, body: Any, kind: str) -> None:

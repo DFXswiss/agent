@@ -29,6 +29,7 @@ from agent_runner.queries import device_api
 from ..credentials.identity_kit import ORG_A, choose, operation_of
 from ..credentials.kit import ALICE
 from ..operations.kit import TASK, WG
+from .comment_texts import FIRST_RUN, SECOND_RUN, example
 from .conftest import REPO
 from .run10_kit import R10, hub_links, run10
 from .run10_kit import world as run10_world
@@ -161,9 +162,15 @@ async def no_issue_update_of_a_pull_request(r: R10, sid: str, company: str, para
 
 
 async def drafts(r: R10, sid: str, company: str, pull: dict[str, Any]) -> None:
-    """A draft change and back to ready for review: the GraphQL mutation also needs `contents: write`."""
+    """A draft change and back to ready for review: the GraphQL mutation also needs `contents: write`; Ready needs
+    Review 1 and Review 2 of the head by the pull request's author (ADR-1298), whose reads need the comments."""
     drafted = await exact(r, sid, company, "github.update_pull_request", {**pull, "draft": True})
     assert drafted["draft"] is True
+    world = r.github.double.world
+    found = world.repo(*REPO.split("/"))
+    head = str(found.refs["refs/heads/feature"])  # pull request #1: `feature` -> `main`
+    for title in (FIRST_RUN, SECOND_RUN):
+        world.add_comment(found, pull["number"], example(title, head), found.pulls[pull["number"]].user)
     readied = await exact(r, sid, company, "github.update_pull_request", {**pull, "draft": False})
     assert readied["draft"] is False
 
