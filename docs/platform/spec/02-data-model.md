@@ -1344,7 +1344,7 @@ may only read and insert; 08-monitoring.md section 4.1).
   - Columns: `id` smallint PK (= 1), `seq` bigint, `hash` NULL, `broken_seq` NULL, `checked_at`, `sweep_started_at` NULL, `sweep_seq` bigint, `sweep_hash` NULL, `sweep_broken_seq` NULL, `swept_started_at` NULL, `swept_seq` NULL
   - Notes: the stored verification of the chain that `GET /v1/orgs/{org}/audit/verify` answers (ADR-1191 §4, `agent_hub.audit.verification`, migration `20261215151724_audit_verify`).
     The job `audit.verify` moves it in steps of at most 500 rows: the tail (`seq`, `hash`) up to the head, the first row that does not verify in `broken_seq`, and a sweep from `seq` 1 up to the tail at most once a day (`sweep_*`; `swept_*` the newest complete one).
-    Derived from `audit`, written by the job's first step (no row: nothing verified yet), class `cursor` (§2.10), hub-wide and not exported, so a restored hub verifies its chain again
+    Derived from `audit`, written by the job's first step (no row: nothing verified yet), class `cursor` (§2.10), hub-wide and not exported, so a restored hub verifies its chain again.
     With an anchor (`audit_anchor`) both cursors start at the anchor's `seq` and hash, and a cursor that stood before a new anchor starts again there with its finding cleared, so the job verifies from the anchor on and never reaches the removed rows (ADR-063 §6).
 
 `action` values (closed list, `contracts/enums/audit-actions.json`; the subset runners may send via the outbox is `contracts/enums/outbox-audit-actions.json`, `03-api.md` §6.1): authentication (`auth.register`, `auth.login`,

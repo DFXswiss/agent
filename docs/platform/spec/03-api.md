@@ -2940,7 +2940,7 @@ row a reader does not see.
     `unverified` is the number of rows of `head` after `verified`; `broken_seq` the first row the job found that does not verify, or null.
     `ok` is true when no such row was found and the newest checkpoint holds (its signature and the stored hash at its `seq`), or none exists yet.
     `state` is the hub's one statement about the chain, which a client shows as it comes: `broken_row` when a row was found that does not verify (`broken_seq`), `broken` when the checkpoint does not hold, `pending` while `unverified` is above 0, `intact` otherwise.
-    The operator's `agent-hub audit verify` recomputes the whole chain itself (`agent_hub.audit.query.verify`)
+    The operator's `agent-hub audit verify` recomputes the whole chain itself (`agent_hub.audit.query.verify`).
     `proof` is `full`, or `from_anchor` with the signed `anchor` of ADR-063 §6 (`hub.audit_anchor`, null without one): the job verifies the chain from the anchor on without a gap, and before it the chain is provable only up to the anchor (the operator's command checks the rows the anchor sealed).
     With an anchor, `ok` also needs the anchor's signature under the hub key; an anchor whose signature does not verify makes `state` `broken`, and a newest checkpoint whose row the anchor's removal took holds by its signature alone.
 - Endpoint: `POST /v1/telemetry/ui`
