@@ -193,7 +193,7 @@ The header key set is exactly `{"v","id","target","kind","ts","meta","enc_alg"}`
 - **No endpoint grants deploy power**: the hub stores and hands out sealed entries, and the device decides.
 
 #### 3.6 Device authentication
-A device request carries three headers; the hub refuses a device request without them (`signature_invalid`, 401) and one whose header or request line breaks the forms below (`header_invalid`, 400):
+A device request carries three headers; the hub refuses a device request without them (`signature_missing`, 401) and one whose header or request line breaks the forms below (`header_invalid`, 400):
 
 - `X-Deploy-Time`: the device's UTC time, `YYYY-MM-DDTHH:MM:SSZ`;
 - `X-Deploy-Nonce`: 32 lower-case hex characters, random per request;
@@ -211,11 +211,11 @@ body-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
 - Lines in this order with LF line ends and a final LF; `method` upper case; `path` exactly the request target as sent (path and query string, no scheme or host); `target` the target ID of the path; `body-sha256` the lower-case hex SHA-256 of the exact body bytes (of the empty string for a `GET`).
 - The hub checks, in this order:
-  1. the headers are present (`signature_invalid`, 401) and the headers and the request line have their forms (`header_invalid`, 400), as `device_request_text` and the vector cases refuse them;
+  1. the headers are present (`signature_missing`, 401) and the headers and the request line have their forms (`header_invalid`, 400), as `device_request_text` and the vector cases refuse them;
   2. the target exists and is not retired (`not_found`, 404);
   3. `|time − hub time| ≤ 300 s` (`time_skew`, 401);
   4. the signature verifies as in 3.2 with the target's device signing key and the namespace `dfx-deploy-hub` over the text rebuilt from the request it received (`signature_invalid`, 401);
-  5. the nonce was not used for this target within the last 600 seconds (`nonce_replayed`, 409), after which the hub keeps it for 600 seconds.
+  5. the nonce was not used for this target within the last 600 seconds (`nonce_replayed`, 401), after which the hub keeps it for 600 seconds.
 - The authentication protects only against reading by others and against spam; the safety of a deploy never rests on it.
 
 #### 3.7 What the device does each run
