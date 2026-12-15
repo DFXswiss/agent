@@ -87,9 +87,10 @@ referrer, whose own settle books it (`agent_hub.billing.referral`). The relation
 and other credit of every organization are recorded whatever the switch: a period switched on later must already know
 them."""
 START_NET_FREE = "start_net_free"
-"""The start page of the web client (`/o/:org`) shows the net free figure of the subscription "DFX Workspace" and its
-course instead of the situation view. The hub only publishes the switch: no route, field or sealed event kind is behind
-it, and the page reads the routes of "My subscriptions" that answer whatever the switch."""
+"""The start page of the web client (`/o/:org`) shows the net free figure of the subscription "DFX Workspace", its
+course and the numbers of the situations without a single task instead of the situation view. The hub only publishes
+the switch: no route, field or sealed event kind is behind it, and the page reads the routes of "My subscriptions" and
+the counters of the situation view (`GET /v1/me/attention/summary`) that answer whatever the switch."""
 TASK_GLANCE = "task_glance"
 """The task at a glance (contracts/changes/TASK-GLANCE.md): the route `GET /v1/tasks/{task}/glance`, the job
 `glance.stages` that checks the stages of the merged core pull requests at GitHub, the `glance` of

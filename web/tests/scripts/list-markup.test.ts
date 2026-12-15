@@ -239,12 +239,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       '/v1/orgs/{org}), its topics (the newest TOPIC_PAGES pages of topic.profile), the GitHub suggestions (the ' +
       "user's GitHub accounts and the workgroup's repository list, at most 500 by its schema) and the four urgencies",
   },
-  'src/ui/screens/tasks/TasksLandingScreen.tsx': {
-    count: 1,
-    reason:
-      'the links to the ten situations of the start page (closed list behind "By situation", a fixed set), while ' +
-      'the start page of net free is on (ADR-1189)',
-  },
   'src/ui/screens/tasks/TicketFilters.tsx': {
     count: 1,
     reason: 'native <option>s of the filters: the three statuses, the four urgencies, the members and topics as above',
@@ -710,10 +704,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'native <option>s of the VM sizes on offer (VM_CPUS of core/vmsize.ts, the five sizes of the class sold in ' +
       'contracts/vm/packages.json: a closed set, ADR-1085)',
-  },
-  'src/ui/screens/repos/ManageScreen.tsx': {
-    count: 1,
-    reason: 'native <option>s of the writable workgroups (administrative grants); the watches are a FullListPage',
   },
   'src/ui/screens/repos/parts.tsx': {
     count: 1,

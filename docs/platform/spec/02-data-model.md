@@ -95,9 +95,10 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Notes: a confirmed or active row holds `bundle_ct` or `user_ct`; an own-identity row has `cert` and `gen` and no `bundle_ct`; `gen` counts per user (`max+1`), so an own-identity row is revoked (`unclaimed`), never deleted
 - Table: `request_nonce`
   - Columns: (`key_id`,`nonce`) PK, `seen_at`
-  - Notes: rows older than 600 s leave the table on insert (legacy rule) and by the job `request_nonce.purge`; since E-66 they move to `request_nonce_removed` (§2.10); the replay check reads only this live table; columns `owner_kind` text NULL CHECK in (`device`,`user`,`session`,`hub`,`none`) and `owner_id` uuid NULL (`20261210092541_removed_archives`, backfilled;
+  - Notes: rows older than 600 s leave the table on insert (legacy rule) and by the job `request_nonce.purge`; from E-66 until decision B they moved to `request_nonce_removed` (§2.10); the replay check reads only this live table; columns `owner_kind` text NULL CHECK in (`device`,`user`,`session`,`hub`,`none`) and `owner_id` uuid NULL (`20261210092541_removed_archives`, backfilled;
     BEFORE INSERT trigger `request_nonce_owner` with `hub.nonce_owner(text)` fills them when none is given); exported by the owner of its key (`NONCE_ROWS`): a `device.` key with its device's org, an `agent.` or `session.` key with the orgs of its user (from the live tables or their kept delete rows;
-    an `agent.` key without a user with its session's org), `platform-root` hub-wide, a key without any owner or of no known form (`none`) in no export
+    an `agent.` key without a user with its session's org), `platform-root` hub-wide, a key without any owner or of no known form (`none`) in no export.
+    Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) they are deleted without a copy.
 - Table: `device`
   - Columns: `id` PK→principal, `kind` CHECK in (`platform`,`org`), `kem_pub`, `sig_pub`, `owner_org` NULL, `state` CHECK in (`pending_certification`,`active`,`decertified`,`removed`), `enrolled_at`, `certified_seq` NULL, `agent_version`, `os`, `arch`,
     `capacity` jsonb (`{"vm_memory_budget_mib","vm_memory_used_mib","vm_slots_total","vm_slots_free","pool_ready"}` plus the optional counters and settings of ADR-075 §2), `updated_at`, `offline_since` NULL (KOR-58), `features` text[] (capabilities announced on the last live-channel connection, e.g. `log.admit`;
@@ -141,6 +142,17 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 - Table: `org_member` [P]
   - Columns: (`org_id`,`principal_id`) PK, `kind` (`user`/`device`; an agent of the log never gets a row, ADR-082), `role` CHECK in (`admin`,`member`,`device`), `joined_seq`, `removed_seq` NULL, `consented` bool default true
   - Notes: `consented` false for a user that entered by `admit` (ADR-060): the org's devices are not eligible for its `CK`
+- Table: `org_member_span` [P]
+  - Columns: (`org_id`,`principal_id`,`joined_seq`) PK, `kind` text CHECK in (`user`,`device`), `joined_seq` integer, `removed_seq` integer NULL (CHECK `removed_seq > joined_seq`)
+  - Notes: every membership of a user or device, one row per join with the entry that ended it; `org_member` keeps only the newest, which a rejoin overwrites.
+    The device capacity chart counts a device in the steps of each of its memberships (`08-monitoring.md` §6.3).
+    Written with `org_member` by the projection and rebuilt with it from the log; the migration copied the newest membership of every member from `org_member`.
+    The earlier ones of a member that rejoined before it are written by the one-time job `orgs.fill_member_spans` at the hub's start, before the first request: per org, under its row lock, from its verified log (`agent_hub.orgs.jobs`).
+    An org whose stored log does not verify is logged, recorded in `org_member_span_fill.pending` and skipped, so the start goes on; it keeps the newest membership per member until a later pass (hourly) fills it.
+    Stored entries that do not verify already stop `agent-hub rebuild-projections` and a restore, which verify every log; a damaged head in the `org` row alone is rewritten by the rebuild, after which the next pass fills the org
+- Table: `org_member_span_fill`
+  - Columns: `id` smallint PK (= 1), `after_org` uuid NULL, `done` boolean default false, `pending` uuid[] default empty
+  - Notes: the cursor of the one-time fill of `org_member_span`: the last org done, `done` once every org is, `pending` the orgs whose log did not verify when the fill reached them (dropped once filled); written by the job's first pass (no row: the fill has not started); hub-wide state that names other orgs, so not exported (a restored hub fills again at its start)
 - Table: `wg` [P]
   - Columns: `id` PK, `org_id`, `is_default` bool, `created_seq`, `archived_seq` NULL, `session_vm_cpus` integer (1-16, default 4: the cores of the workgroup's session VM, a size of a class table; migration `20261214082227_session_vm_cpus`, ADR-1085 D5)
 - Table: `wg_access` [P]
@@ -286,6 +298,7 @@ Size limits from `04-crypto.md` E8.
   - Columns: `id` PK, (`session_id`,`seq`) UNIQUE, `org_id`, `device_id` (no FK), `trigger`, `kind` NULL, `source` NULL, `chosen` NULL, `wait` jsonb NULL, `reason` NULL, `candidates` jsonb (array), `applied` bool, `decided_at`; index (`org_id`,`decided_at`) (hub migration 20261210100509_access_decisions)
   - Notes: the log of every decision of a session's model access (ADR-818 §8): the trigger (`start`, `child`, and for a session that has an order:
     `observation`, `reading`, `refusal`, `runner`, `setting`, `consent`, `model`, `credential`, `release`, `timer` - `agent_hub.models.access`, ADR-818 §6), the chosen access and every candidate among the organization's subscriptions `{key, source, eligible, reason, free, measured_at, placements, rank, until}`; append-only by its grants (SELECT and INSERT only) and never deleted (E-66);
+    partial index `access_decision_served` (`org_id`,`decided_at`) WHERE `wait` IS NULL AND `source` IN (`shared`,`file`) (hub migration `20261214221240_model_access_none`: the newest order of an organization on one of its subscriptions without a wait, `agent_hub.notifications.rules._SERVED`);
     exported with the org
 - Table: `session_release` [AO]
   - Columns: (`session_id`,`seq`) PK, `kind` CHECK in (`requested`,`answered`,`cut`,`closed`), `at` (hub time of the change), `requested_at`, `target` NULL, `cut`, `event_id` NULL (CHECK `cut` = (`event_id` NOT NULL)), `need_mib` ≥ 0, `outcome` CHECK in (`releasing`,`cutting`,`busy`) NULL, `closed_at` NULL; no foreign key, the writer may only add rows (hub migration `0103_task_move_marks`)
@@ -486,7 +499,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     each at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB since 2026-12-08; no log is stored since 2026-12-12, ADR-080 addendum of 2026-12-12) they are deleted (moved to the archives, §2.10) at the next commit (never one pinned for a successor that has none of its own, HOT-37, ADR-111 §1);
     a checkpoint holds the transcript and a git reference (`git.json` v2: repository, branch, pushed and unpushed commit per repository directory) and no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; until then it held what git did not hold);
     the checkpoints and logs of a task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30) days ago leave the table by the job `storage.context_retention`; no bundle of `github.bundle` enters a checkpoint (ADR-111 addendum 2026-12-08, point C); uploads without a chunk for 6 h leave it by the job `contexts.expire`;
-    since E-66 every such delete is a move into `context_object_removed` / `context_chunk_removed` (§2.10).
+    since E-66 every such delete copies the object into `context_object_removed` and its chunks into `context_chunk_removed` (§2.10).
+    Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) the chunks of a checkpoint a newer complete checkpoint of its session supersedes are deleted without a copy.
     Quota sums count every object of the org in the live table (except a released `workspace` object)
 - Table: `context_chunk`
   - Columns: (`object_id` → `context_object` on delete cascade, `chunk_index`) PK, `ct` bytea (sealed chunk, `04-crypto.md` §4.11), `sha256` bytea
@@ -834,6 +848,7 @@ the column, so the migration writes no history row) keep every overwritten value
     which adds it to the kinds the check admits), and `milestone.at_risk`,`milestone.overdue`,`milestone.reached`
     (ADR-1049, hub migration `20261212151830_milestones`)), `org_id` (NULL only for `agent.account_change`, `operator.request` (ADR-079) and `subscription.attention` (SUB-NEED, hub migration 0052)), `wg_id` NULL, `task_id` NULL, `ref` NULL, `created_at`, `read_at` NULL
   - Notes: content-free
+  - Kind `model.access_none`: admitted by hub migration `20261214221240_model_access_none` (2026-12-14), an organization-level row to an admin with the release of the organization's subscriptions as `ref` (NULL while nobody knows it).
 - Table: `direct_message` (hub migration `20261212154500_direct_messages`)
   - Columns: `id` PK (= `header.id`), `org_id`, `sender_id` (the sender person), `author_id` (the signer: the sender or one of its agents), `recipient_id` (CHECK ≠ `sender_id`), `reply_to` NULL, `thread_id` (`reply_to`'s thread, else `id`), `created_at` (the hub's receive time), `ct_bytes` (1–16384), `header` jsonb, `ct` bytea, `sig` bytea (64 bytes), `read_at` NULL
   - Notes: a direct message between two members of an organization (ADR-1050), sealed: the hub holds no key that opens it (`04-crypto.md` §4.19); never deleted or changed but for `read_at`, set once (the trigger `direct_message_kept`, E-66); no foreign keys
@@ -1066,9 +1081,11 @@ the column, so the migration writes no history row) keep every overwritten value
     `mem_used_bytes`, `mem_limit_bytes`, `disk_used_bytes`, `disk_limit_bytes`, `net_rx_bytes`, `net_tx_bytes` (counters), `uptime_seconds`, `reachable` bool, `state` text (a VM set aside after a failed restart:
     `broken`), `free_vm_slots` int NULL, `free_mem_bytes` bigint NULL, `cpus` smallint NULL (configured vCPUs of a VM or work VM sample, platform overview `03-api.md` §4.11), the memory inside a VM or work VM (`guest_mem_total_bytes`, `guest_mem_available_bytes`, `mem_reserve_bytes`, `swap_total_bytes` bigint, `mem_psi_{some,full}_avg{10,60}` real, `oom_kills` bigint,
     `mem_state` text `ok`/`tight`/`full`, `mem_alarms` text[] of `reserve`/`pressure`/`oom`; `08-monitoring.md` §1.1), all NULL for other entities (migration `0072_sample_vm_values`)
-  - Notes: raw, 7 h in the live table (HOT-37, ADR-111 §3), then moved to `metric_sample_removed` (§2.10)
+  - Notes: raw, 7 h in the live table (HOT-37, ADR-111 §3), then moved to `metric_sample_removed` (§2.10).
+    Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) only a sample its bucket's rollup did not take in is moved there, the others are deleted without a copy: a work VM sample that did not run, one received after the rollup's `received_through`, one of a bucket without a rollup or whose rollup has no `received_through`
 - Table: `metric_rollup`
   - Columns: same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters
+    Since `20261214164822_narrow_archives` also `received_through` timestamptz NULL: the newest `received_at` of the raw samples the rollup took in, at most the pass's start minus `LATE_COMMIT_SECONDS` (NULL for a rollup written before `20261214164822_narrow_archives`)
   - Notes: 90 days in the live table, then moved to `metric_rollup_removed` (§2.10); built every 5 min
 - Table: `metric_rollup_2h`
   - Columns: same key with `ts` = two-hour bucket (a multiple of 7200 s); `entity_kind` CHECK in (`device`,`session`,`workvm`); `device_id` uuid (of the newest 5-minute rollup); `samples` bigint (≥ 1);
@@ -1079,11 +1096,29 @@ the column, so the migration writes no history row) keep every overwritten value
   - Columns: (`device_id` uuid, `step` integer CHECK in (300, 1800, 7200, 21600), `ts` timestamptz, a multiple of `step`) PK; `cpu_ratio`, `mem_used_bytes`, `mem_limit_bytes` double precision NULL
   - Notes: a device's averaged CPU and memory per step of the free capacity chart (`24h`, `7d`, `30d`, `90d`; `08-monitoring.md` §6.3), computed by the chart's own expression over the device's 5-minute rollups of the step, so a step read from here equals the step computed from them.
     Filled by the rollup pass for every step a received sample touches, and back-filled by it in bounded steps backwards (`steps_before`); a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted (migration `20261214230136_device_capacity_step`)
+- Table: `runner_usage_entity`
+  - Columns: (`entity_kind` text CHECK in (`session`,`workvm`), `entity_id` text) PK; `session_id` uuid (the session it counts for), `owner_id` uuid and `wg_id` uuid (that session's, fixed with it), `first_at` and `last_at` timestamptz (its first and last 5-minute bucket whose rollup holds a CPU value; CHECK `first_at <= last_at`);
+    index `runner_usage_entity_window` (`wg_id`, `last_at`) INCLUDE (`first_at`, `owner_id`, `entity_kind`), index `runner_usage_entity_first` (`wg_id`, `first_at`) INCLUDE (`owner_id`, `entity_kind`), index `runner_usage_entity_session` (`session_id`)
+  - Notes: a session or work VM that measured CPU, for the counts of the runner usage (`08-monitoring.md` §6.3): it measured in a window when its first bucket lies before the window's end and its last at or after its start, and - only when it measured before and after the window - one of its rollups inside holds a CPU value.
+    A work VM counts for the session of its newest raw sample, else of its folded totals (the rule of `metric_total`); an entity without a session row has no row.
+    Widened by the rollup pass for every bucket a received sample touches, and back-filled by it in bounded steps backwards (`usage_before`); none is deleted (class `3c`, §2.10; migration `20261215032233_runner_usage`)
+- Table: `runner_usage_last`
+  - Columns: (`wg_id` uuid, `day` date (UTC), `owner_id` uuid, `entity_kind` text CHECK in (`session`,`workvm`)) PK; `entities` integer
+  - Notes: how many rows of `runner_usage_entity` of the workgroup, person and kind have their last measured bucket on that day; the rollup pass moves an entity from the day of its old last bucket to the day of its new one in the statement that widens it, so a row may hold 0.
+    How many measured since a moment is the sum over the days after it and the entities of its own day; class `3c` (§2.10), none is deleted (migration `20261215032233_runner_usage`)
+- Table: `runner_usage_2h`
+  - Columns: (`wg_id` uuid, `ts` timestamptz a multiple of 7200 s, `owner_id` uuid, `entity_kind` text CHECK in (`session`,`workvm`)) PK; `core_seconds` numeric NULL, `cpu_seconds` bigint
+  - Notes: per workgroup, two-hour bucket, person and kind the sums of `metric_rollup_2h.cpu_core_seconds` and `cpu_seconds` of its sessions and work VMs (their person and workgroup from `runner_usage_entity`), in `numeric`, so a window summed from here equals the same window summed per entity exactly.
+    Filled by the rollup pass for every two-hour bucket a received sample touches, and back-filled by it with `runner_usage_entity`; a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted (migration `20261215032233_runner_usage`, which also adds the indexes `runner_usage_2h_ts` (`ts`) and `metric_rollup_2h_ts` on `metric_rollup_2h` (`ts`))
+- Table: `runner_usage_day`
+  - Columns: (`wg_id` uuid, `day` date (UTC), `owner_id` uuid, `entity_kind` text CHECK in (`session`,`workvm`)) PK; `core_seconds` numeric NULL, `cpu_seconds` bigint
+  - Notes: the sums of `runner_usage_2h` per UTC day, recomputed from all two-hour rows of the day whenever the pass touches one of them or the back-fill reaches the day, so a long window reads a row per person and day and the two-hour rows only at its edges; class `3c` (§2.10), none is deleted (migration `20261215032233_runner_usage`)
 - Table: `metric_rollup_cursor`
-  - Columns: `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL, `coarse_before` timestamptz NULL, `steps_before` timestamptz NULL
+  - Columns: `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL, `coarse_before` timestamptz NULL, `steps_before` timestamptz NULL, `usage_before` timestamptz NULL
   - Notes: how far the rollup pass looked and how far it folded the totals (`folded_through` NULL before the first fold; migration `0070_task_consumption`)
   - Notes: `coarse_before`: from where `metric_rollup_2h` is complete, NULL before the first back-fill step, the epoch once nothing older is left (migration `20261214200254_metric_rollup_2h`)
   - Notes: `steps_before`: the same for `device_capacity_step` (migration `20261214230136_device_capacity_step`)
+  - Notes: `usage_before`: the same for `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h` and `runner_usage_day`, never below `coarse_before` (migration `20261215032233_runner_usage`)
 - Table: `prompt_steps_by_time`
   - Columns: `only_row` boolean PK (always true), `since` timestamptz
   - Notes: one row, seeded by migration `0083_prompt_steps_by_time` with the time it ran: steps of a main session received from then on deliver only a prompt the hub received before them, earlier steps are counted by number (`agent_hub.sessions.prompts`, 03-api.md section 4.6.4 "Delivered")
@@ -1410,14 +1445,22 @@ overwritten by a work log or a void that changes the remaining estimate, `202612
 columns the hub sets to NULL).
 
 **Pattern A – `<table>_removed`** (migration `20261210092541_removed_archives`) for `context_object`, `context_chunk`,
-`attachment_object`, `attachment_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup` (`ARCHIVED`): the live
+`attachment_object`, `attachment_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup`: the live
 columns with the same names and types, every one nullable, without foreign keys or checks (a row is kept as it was),
 plus `removed_seq` bigint `GENERATED ALWAYS AS IDENTITY` PRIMARY KEY (the order of removal) and `removed_at`
 timestamptz NOT NULL default `now()`.
 The AFTER DELETE trigger `<table>_removed` on the live table runs the function
-`hub.<table>_removed()` and copies every deleted row - by a retention job (`storage.context_retention`, the bounds of
+`hub.<table>_removed()` and copies the deleted row - by a retention job (`storage.context_retention`, the bounds of
 `AGENT_HUB_CONTEXT_KEEP` at a commit (`AGENT_HUB_LOG_KEEP` until 2026-12-12), `contexts.expire`, `attachments.expire`,
-`outbox.prune_receipts`, the rollup pass), by the previous hub code or by `ON DELETE CASCADE`.
+the rollup pass), by the previous hub code or by `ON DELETE CASCADE`.
+Since decision B (migration `20261214164822_narrow_archives`, `agent_hub.storage.history.ARCHIVED_WHEN` and
+`NOT_ARCHIVED`) the trigger of `context_chunk` is a deferred constraint trigger that skips the chunks of a checkpoint a
+newer complete checkpoint of its session supersedes, the trigger of `metric_sample` skips a sample the rollup of its
+bucket took in (it counts and its `received_at` is at most the rollup's `received_through`), `metric_rollup_removed`
+has the column `received_through` too, and `outbox_receipt` and `request_nonce` have no copy trigger any more.
+`20261215011719_empty_six_archives` emptied the six archives once (DFXswiss/agent#1256, the owner's decision of
+2026-12-15; on production on 2026-12-15, before this narrowing); the rows archived since stay until a cleanup class
+removes them.
 The index
 `<table>_removed_export` is the export key (`org_id` of the objects, `object_id` of the chunks, `device_id` of
 receipts, samples and rollups).
@@ -1427,8 +1470,9 @@ The bounds of the live tables bound what readers load, not what is stored.
 `removed_at` timestamptz NOT NULL default `now()`, `key_id` text NULL, `nonce` text NULL, `seen_at` timestamptz NULL,
 `owner_kind` text NULL, `owner_id` uuid NULL; index `request_nonce_removed_export` (`owner_kind`, `owner_id`); AFTER DELETE trigger `request_nonce_removed`, append-only, writer
 `SELECT` only.
-The cleanup on every insert and the job `request_nonce.purge` move the nonces older than 600 s here; the
-replay check reads only the live `request_nonce`.
+The cleanup on every insert and the job `request_nonce.purge` moved the nonces older than 600 s here; the replay check
+reads only the live `request_nonce`.
+Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) the trigger is dropped: the nonces are deleted without a copy, and the archive keeps the nonces moved before.
 Live and archived nonces are exported by the owner of its key (`NONCE_ROWS`): a `device.` key with its device's org, an `agent.` or `session.` key with the orgs of its user (from the live tables or their kept delete rows; an `agent.` key without a user with its session's org), `platform-root` hub-wide; the key is compared in lower case;
 a key without any owner or of no known form (a `device.` key without 32 hex digits) gets `owner_kind` `none` and goes into no export.
 
@@ -1449,16 +1493,18 @@ turns a delete of the previous hub code into nothing.
   - Tables: `browser_live`, `request_picture` (the newest picture of a check for humans, relayed only), `event_pruned` (the counts of removed terminal and browser events; only grows)
 - Class: `3c`
   - Meaning: derived at runtime, the information is elsewhere
-  - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps)
+  - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
+    `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
-  - Tables: `org` (also `platform_access_grant`), `org_member`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)
+  - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)
 - Class: `seeded`
   - Meaning: a migration seeds it; the restore replaces the seeded row
   - Tables: `metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`
 - Class: `cursor`
   - Meaning: a position
-  - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration)
+  - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration),
+    `org_member_span_fill` (the cursor of the one-time fill of the membership spans, `20261215074814_org_member_span`)
 - Class: `additive`
   - Meaning: an update only adds
   - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `cost_hour` (ADR-1010), `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`),

@@ -16,7 +16,6 @@
   "range.invalid": "Gib Beginn und Ende des Zeitraums an.",
   "loading": "Die Kosten werden geladen …",
   "failed": "Die Kosten konnten nicht gelesen werden: {reason}",
-  "reload": "Neu laden",
   "empty": "Keine Kosten in diesem Zeitraum.",
   "spread": "Vor {time} ist der Verlauf gleichmässig über die Laufzeit jeder Session verteilt.",
   "real.title": "Echte Kosten (belastet)",

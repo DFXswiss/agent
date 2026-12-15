@@ -320,7 +320,7 @@ also opens that page of the chosen one.
   The API value is by definition the token value the cost monitoring computes, and the order asks for it under one view switch with the subscription value, applied to every figure, the chart, the ranking and the breakdown by model.
   The AI value pages must also work while the feature `cost_monitoring` is off, when the cost pages do not exist, so a link alone cannot replace the figures.
   While `cost_monitoring` is on, the overview links below its headline to `/o/:org/costs` and the models page to `/o/:org/costs/models`, each with the period kept.
-- The figure "Net free (DFX Workspace)" and the chart "Net free over time" (`NetFreeChart`) on "My subscriptions" and, while the feature `start_net_free` is on, on Home ([ADR-1189](1189-start-page-net-free.md), the owner's order of 2026-12-14): one component with the same reads and figures; Home shows nothing else of the subscriptions and links to their one place.
+- The figure "Net free (DFX Workspace)" and the chart "Net free over time" (`NetFreeChart`) on "My subscriptions" and, while the feature `start_net_free` is on, on Home ([ADR-1189](1189-start-page-net-free.md), the owner's order of 2026-12-14): one component with the same reads and figures; Home shows nothing else of the subscriptions, whose one place its navigation entry opens.
   The exception is recorded at [KONZEPT E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)").
 
 ### 7. The check

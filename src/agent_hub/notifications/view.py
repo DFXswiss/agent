@@ -25,6 +25,7 @@ values and split nothing themselves.
 | `skills.failed` | `skills:<setting or empty>:<skill error>` | `{setting, error}` (`setting` null for none, ADR-433) |
 | `monitor.alert` | the event: `degraded`, `stale`, `wake_cap`, `cost_cap`, `recovered` | `{event}` (ADR-940) |
 | `host.waiting` | the host operation that waits for the owner's laptop | `{operation}` (ADR-904 stage S4b) |
+| `model.access_none` | the release of the org's subscriptions, none if unknown | `{until}` (null without one) |
 | `message.direct` | `<sender>:<message>` | `{from, message}` (ADR-1050) |
 | `milestone.at_risk`, `milestone.overdue`, `milestone.reached` | `<milestone>:<seq>` | `{milestone, seq}` (ADR-1049) |
 
@@ -199,6 +200,12 @@ def _monitor(ref: str | None) -> Detail | None:
     return {"event": ref} if ref in MONITOR_EVENTS else None
 
 
+def _until(ref: str | None) -> Detail | None:
+    if ref is None:
+        return {"until": None}  # nobody knows the release
+    return {"until": ref} if _time(ref) else None
+
+
 def _direct(ref: str | None) -> Detail | None:
     parts = _split(ref, 2)
     if parts is None or not is_uuid7(parts[0]) or not is_uuid7(parts[1]):
@@ -239,6 +246,7 @@ DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "skills.failed": _skills,
     "monitor.alert": _monitor,
     "host.waiting": _id("operation"),
+    "model.access_none": _until,
     "message.direct": _direct,
     **dict.fromkeys(sorted(MILESTONE_KINDS), _milestone),
 }

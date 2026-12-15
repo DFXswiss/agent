@@ -8,7 +8,9 @@
 //   percentage of the locale, '–' without one;
 // - `NetFreeChart`: the course of net free over time (`FreeChart`, ADR-091 section 3c) below the one row with the range
 //   and the preview (`ChartControls`, section 3d, its state kept by the page); the page may add a chart on the same
-//   time axis below it (the token use per hour of "My subscriptions"), and the section of both then has a name.
+//   time axis below it (the token use per hour of "My subscriptions"), and the section of both then has a name; the
+//   start page sets its compact form (`compact`, `lead`: the figure in the row of the controls, no milestones, the
+//   control "Data table" out of sight until focused), "My subscriptions" keeps the full one.
 import { type ReactNode, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { formatPercent } from '../../core/monitoring/units';
@@ -97,6 +99,8 @@ export function NetFreeChart({
   label,
   testId,
   below,
+  lead,
+  compact = false,
 }: {
   readonly variant: Variant;
   readonly ready: boolean;
@@ -112,13 +116,35 @@ export function NetFreeChart({
   readonly testId: string;
   /** A chart below the course on its time axis. */
   readonly below?: (course: Course, range: HistoryRange) => ReactNode;
+  /** What stands in the one row before the range and the preview (`<testId>.head`, wrapping where the width ends): the
+   *  figure "Net free (DFX Workspace)" of the start page of net free. */
+  readonly lead?: ReactNode;
+  /** The form of the start page of net free (owner, 2026-12-15): closer rows, no milestones "When free again" and the
+   *  control "Data table" out of sight until it has the keyboard focus (`ChartWithPreview.compact`). */
+  readonly compact?: boolean;
 }) {
   const range = historyRange(rangeId);
   const course = useCourse(variant, ready, foresee);
+  const controls = <ChartControls range={range} onRange={onRange} foresee={foresee} onForesee={onForesee} />;
   return (
-    <section className="flex min-w-0 flex-col gap-4" aria-label={label} data-testid={testId}>
-      <ChartControls range={range} onRange={onRange} foresee={foresee} onForesee={onForesee} />
-      <FreeChart variant={variant} course={course} range={range} foresee={foresee} fable={fable} now={now} />
+    <section className={`flex min-w-0 flex-col ${compact ? 'gap-2' : 'gap-4'}`} aria-label={label} data-testid={testId}>
+      {lead === undefined ? (
+        controls
+      ) : (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-8 gap-y-1" data-testid={`${testId}.head`}>
+          {lead}
+          {controls}
+        </div>
+      )}
+      <FreeChart
+        variant={variant}
+        course={course}
+        range={range}
+        foresee={foresee}
+        fable={fable}
+        now={now}
+        compact={compact}
+      />
       {below?.(course, range)}
     </section>
   );

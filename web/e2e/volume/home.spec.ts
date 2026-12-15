@@ -37,8 +37,8 @@ test('route:/o/:org (start_net_free)', async ({ volume }, info) => {
       path: orgPath(volume.data),
       // the figure of net free, from the hub's summary of the user's subscriptions
       ready: (page) => page.getByTestId('home.netfree.overview.figure.free'),
-      // the way to "My subscriptions"
-      primary: (page) => page.getByTestId('home.netfree.subscriptions'),
+      // the first number of the overview of the tasks, the way to the sub-page of its situation
+      primary: (page) => page.getByTestId('home.netfree.tasks.link').first(),
     });
   } finally {
     volume.startNetFree = false;

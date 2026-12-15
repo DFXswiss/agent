@@ -5,7 +5,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 Until then this decision holds as written.
 Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of E-47 is removed, and with it the attention rule for a local main session (rule 4).
 Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner: a business figure is computed once, by the hub): the summary carries `open_total`, and `GET /v1/me/attention/summary` gives the counters of every org of the caller with their sums; clients show them and add nothing up (section 4).
-Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, the start page `/o/:org` shows net free of DFX Workspace instead of the situation view; the situations are reached from "Tasks" and their sub-pages, and the badge of `needs_decision_mine` stands on "Tasks".
+Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, the start page `/o/:org` shows net free of DFX Workspace instead of the situation view; the situations are reached from its numbers and their sub-pages, and the badge of `needs_decision_mine` stands on "Tasks".
+Of the situation view that start page shows the numbers of the situations without their tasks (ADR-1189 §9).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
 - Deviates from DESIGN.md: no

@@ -56,6 +56,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
+  // the numbers of the situations while the start page of net free is on (ADR-1189 section 9): on that page only; the
+  // landing page of the tasks renders no second form of them (`LINKS` keeps it from linking their sub-pages)
+  NetFreeTasks: 'src/ui/screens/home/NetFreeScreen.tsx',
   // the user's Telegram bot (its state, the linked accounts, the link and the notice): the section "Telegram" on
   // "Connections" only; the chat shows at most the mark "via Telegram" of a prompt, no view of the bot
   TelegramView: 'src/ui/settings/sections/telegram/index.tsx',
@@ -208,7 +211,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     reason:
       'the course of net free over time on "My subscriptions" and, by the owner\'s order of 2026-12-14, on the start ' +
       'page while the hub has `start_net_free` on (ADR-1189): one component with the same reads and figures, the ' +
-      'start page shows nothing else of the subscriptions and links to their one place',
+      'start page shows nothing else of the subscriptions (in the compact form, without the milestones)',
   },
   ElsewhereList: {
     modules: [
@@ -218,7 +221,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     ],
     reason:
       "the other organizations with tasks of a situation and the hub's number of each: beside the tiles of the start " +
-      'page, and on the sub-page of the situation while the start page of net free shows no tile (ADR-1189) - one ' +
+      'page, and on the sub-page of the situation while the start page of net free shows the numbers of the ' +
+      'situations without the other organizations (ADR-1189) - one ' +
       'component, the same counters, never both at once; likewise the other organizations with open tasks of the ' +
       'view by person, on the sub-page of every person while the start page of net free is on',
   },
@@ -420,8 +424,6 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
     // (ADR-1189): "Show all {n} subscriptions that need you"
     'src/ui/screens/home/HomeScreen.tsx',
-    // the start page of net free (ADR-1189): the figure and its course, then the way to their one place
-    'src/ui/screens/home/NetFreeScreen.tsx',
     'src/ui/settings/sections/model-quotas/index.tsx',
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -514,12 +516,13 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
   // every task of one situation (the sub-page of the start page's situation view): "Show all {n}" of the start page's
   // list and the other organizations of its sub-page (`HomeScreen.tsx`); while the start page of net free is on
-  // (ADR-1189), whose page lists no task, the situation links of the landing page of the tasks and the start page's
-  // redirect of an address of before (`?show=`)
+  // (ADR-1189), whose page lists no task, the start page's redirect of an address of before (`?show=`) and the numbers
+  // of its overview of the tasks (`NetFreeTasks`, ADR-1189 section 9) – the one place of these numbers, so the landing
+  // page of the tasks links no situation (rule E-61)
   '/o/:org/situation': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
-    'src/ui/screens/tasks/TasksLandingScreen.tsx',
+    'src/ui/screens/home/NetFreeTasks.tsx',
   ],
   // every person with open main agents: "Show all {n}" of the start page's view "By person" (`HomeScreen.tsx`); while
   // the start page of net free is on (ADR-1189), the link "By person" of the landing page of the tasks and the start
@@ -622,8 +625,8 @@ const SUB_PAGES: Readonly<
   '/o/:org/situation': {
     landing: '/o/:org',
     // every task of one situation of the start page: the attention list with its window, searched and ordered. While
-    // the start page of net free is on (ADR-1189) its landing page shows no situation: the landing page of the tasks
-    // links it and its way back leads there (`useSituationBack`; `LINKS` names every place that links it)
+    // the start page of net free is on (ADR-1189) its landing page links it from the number of the situation and its
+    // way back leads there as well (decided in `HomeSituationScreen`; `LINKS` names every place that links it)
     module: 'src/ui/screens/home/HomeScreen.tsx',
   },
   '/o/:org/people': {
@@ -671,10 +674,9 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/milestones/:milestone',
     module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
   },
-  // ADR-1035: every watched repository, the watched list of the manage page and one repository's pull requests
+  // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
-  '/o/:org/repos/manage': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ManageScreen.tsx' },
-  '/o/:org/repos/:watch': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
+  '/o/:org/repos/:owner/:name': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
 };
 
 function sources(dir: string): string[] {
