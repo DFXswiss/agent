@@ -27,8 +27,8 @@ text unchanged as priority 1 and reports what happened.
   platform prompt was accepted), `lost` (the session ended, `stopping` included, before its agent took it - also when
   it was never handed: the hub wakes the task) or `refused` with the guest's code (`guest_unsupported` for a guest
   that does not know `first`: the order fails visibly, logged and reported, and is never handed without its priority).
-  Each outcome is reported once while the hub lists the order (`Memory.reported`); one the hub could not be told is
-  reported again with the next fetch.
+  Each outcome is reported once while the hub lists the order (`Memory.reported`); one the hub could not be told, or
+  refused as busy (`BUSY`), is reported again with the next fetch.
 
 Nothing is logged with a repository, branch or text.
 """
@@ -76,6 +76,9 @@ REUSED = "prompt_id_reused"
 """The code of `refused` for an order whose prompt ID another session of this device holds already: the hub derives a
 prompt ID per order and session, so this is a defect of the hub, reported instead of a hand-over that `taken` could
 never see."""
+BUSY = "unavailable"
+"""The hub's refusal of an outcome while another request holds the order's pull request (`503`, `Retry-After: 1`,
+ADR-1088 section 14): the hub took nothing, so the outcome is reported again with the next fetch."""
 
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 _UUID7_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -335,8 +338,8 @@ def chat(order: Order) -> dict[str, Any]:
 
 async def report(env: SessionEnv, order: Order, outcome: str, code: str | None) -> None:
     """`POST /v1/device/fix-orders/{id}` `{outcome, session_id, code}` once per outcome (`Memory.reported`); a refusal
-    of the hub (the order is no longer open) counts as told, a hub that cannot be reached is told with the next
-    fetch."""
+    of the hub (the order is no longer open) counts as told, a hub that cannot be reached, or that answers `503
+    unavailable` because another request holds the pull request (ADR-1088 section 14), is told with the next fetch."""
     sync = runtime(env.context)
     kept = memory(env.context)
     told = (outcome, order.session_id, code)
@@ -347,6 +350,8 @@ async def report(env: SessionEnv, order: Order, outcome: str, code: str | None) 
         await sync.client.request("POST", f"{TARGET}/{order.id}", body)
     except HubRefusal as refused:
         _line(env, f"report_refused order_id={order.id} code={refused.code}")
+        if refused.code == BUSY:
+            return
     except HubTransportError as failed:
         _line(env, f"report_failed order_id={order.id} error={type(failed).__name__}")
         return

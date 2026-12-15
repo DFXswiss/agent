@@ -262,7 +262,8 @@ Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref
 
 `autofix.sweep` (every 60 seconds, `agent_hub/autofix/jobs.py`) decides every consistent conflicting pull request of `conflicting()` and every pull request with an open order (a lost signal, another hub process).
 It also wakes the tasks of section 6a whose device does not report and reads the operation outcomes of section 8; a person is told in the transaction that blocks the order, so the job has no notification left to write.
-It tries the audit lock first and ends the pass at once when another transaction holds it; it then tries each pull request's lock and takes its rows `FOR UPDATE SKIP LOCKED` (the task's prompt lock is tried too), so it never waits for a lock.
+Each pull request and each order is a transaction of its own, after a short transaction that reads the candidates of the path, so the pass holds the audit lock and a pull request's lock only as long as one decision (section 14).
+Each of these transactions tries the audit lock first and ends the pass at once when another transaction holds it; it then tries the pull request's lock and takes its rows `FOR UPDATE SKIP LOCKED` (the task's prompt lock is tried too), so it never waits for a lock.
 It takes at most `SWEEP_LIMIT` (200) rows per path and pass, and each path orders its rows in SQL so that no row starves the others:
 
 - the changed and conflicting pull requests and those with an open order, the one decided longest ago first (`hub.pr_fix_state.decided_at`, which every decision moves; a pull request never decided, or only held for a wake or a read, carries the epoch and comes first);
@@ -301,10 +302,23 @@ Every field below exists only while the switch is on.
   The device holds back a link's conflict notice only for the pull request named in an open order's `chat {repo, number}`.
 - `auto_fix` is `{setting, effective, state, reason, last_ordered_at, order, step}`; `order` is `{id, state, at}` or null, `step` is `{reason, url}` or null, `url` `https://…` (the install link of the App) or null.
 - `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>#<number>` (`org:member`, `pull` 1 to 50 times, the `#` sent as `%23`) answers `{items: [{pull, auto_fix}]}` in the order asked, `pull` as `<owner>/<name>#<number>` in lower case, `auto_fix` null for a pull request the central state does not hold in the organization; a malformed or missing `pull` is `400 request_invalid` at `/pull`.
-- `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` (`wg:write`, persons only) takes `{setting}` and answers the pull request's `auto_fix`; an unknown pull request is `404 not_found`, a session's request `403 forbidden`.
+- `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` (`wg:write` on the workgroup of the newest task link, `org:admin` while no task is linked; persons only) takes `{setting}` and answers the pull request's `auto_fix`; an unknown pull request is `404 not_found`, a session's request `403 forbidden`.
+- The PUT and `POST /v1/device/fix-orders/{id}` answer `503 unavailable` with `Retry-After: 1` while another transaction holds the pull request longer than `store.LOCK_WAIT_MS` (section 14); nothing was taken, and the device reports the outcome again with its next fetch.
 - The link rows (the list, the single link read and the `link` of the involvement reads) and the frame `pr_watch` carry nothing of auto-fix: the clients name each link's pull request by repository and number from its opened body and read or set it with the two routes above.
 - The notification `pr.conflict_unfixable` names the task (`task_id`); its step is read with the pull request's `auto_fix`.
 - The order states are `ordered`, `handed`, `taken`, `outdated`, `superseded`, `lost` and `blocked` (`enums/auto-fix-states.json`); the reasons are those of section 8 (`enums/auto-fix-reasons.json`).
+
+### 14. Every call within 100 ms (ADR-1191)
+
+The four routes of this decision and the changed read of `GET /v1/device/pr-watch` (its `auto_fix`) are calls with the full duty of [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6; none of them is a call of a kind its section 5 names.
+`GET /v1/orgs/{org}/pulls/auto-fix` reads at most 50 pull requests by key: the central state's rows by repository and number, `hub.pr_fix_setting` by its primary key and the newest order per pull request by the index `pr_fix_pull`.
+`GET /v1/device/fix-orders` reads the open orders (`ordered`, `handed`, by the partial index `pr_fix_open`) with each one's newest main session, at most 100.
+The read behind `auto_fix.fixing` of `GET /v1/device/pr-watch` (`store.fixing`) reads only the orders of the watching task that are open or taken and not settled (`settled_at IS NULL`), by the partial index `pr_fix_task_unsettled`: a taken order whose turn ended is settled by the sweep and never read again, so the read does not grow with the orders a task took over time.
+The PUT and `POST /v1/device/fix-orders/{id}` wait for the pull request's advisory lock and its decision row at most `store.LOCK_WAIT_MS` (50 ms) together (`lock_timeout` of these two statements, restored afterwards); after that they answer `503 unavailable` with `Retry-After: 1`, as other requests of the hub refuse a held lock (`agent_hub.workflows.status`), and change nothing.
+Every other holder of these locks is one short transaction: a decision of one pull request, one item of the sweep or another such request.
+The sweep (section 11) runs one transaction per pull request and per order, so it holds the global audit lock, which every write of the hub takes with its audit row, only as long as one decision, never for a whole pass.
+The write audit of the two writing routes waits for that audit lock like every write of the hub; that wait is a place of ADR-1191 section 9, and this decision adds no holder of it beyond one decision.
+The pull request that brings this decision names the figures of each route, measured as ADR-1191 section 2 says.
 
 ## Decisions on the open points (2026-12-14)
 

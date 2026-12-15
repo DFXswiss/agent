@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import time
 from datetime import timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -17,10 +18,11 @@ from uuid import UUID
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.autofix import delivery, detect, jobs, notification_kinds, store
+from agent_hub.autofix import blocked, delivery, detect, jobs, notification_kinds, store
 from agent_hub.autofix import pulls as port
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto.ids import is_uuid7, uuid7
+from agent_hub.errors import HubError
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
@@ -1264,4 +1266,142 @@ def test_the_notification_kind_reads_only_its_own_reference() -> None:
 
 def test_constants_of_the_decision() -> None:
     assert (store.SAME_HEAD_S, store.REHAND_AFTER_S, store.HOLD_S, detect.SWEEP_LIMIT) == (3600, 300, 900, 200)
+    assert store.LOCK_WAIT_MS == 50
     assert store.enabled(None) is False
+
+
+# ------------------------------------------------------------------------------------ ADR-1191: within 100 ms
+
+
+def test_the_assignment_reads_only_the_unsettled_orders(
+    checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 3a of Review 2 (ADR-1191): the device's pr-watch read (`store.fixing`) never reads a taken order the
+    sweep settled - its turn has ended - and finds the task's open and unsettled orders by the partial index
+    `pr_fix_task_unsettled`, however many settled orders the task has."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    pull, task, session = linked(checkpoints, pulls)
+    assert report(checkpoints, item())[0] == 200
+    decide(checkpoints, pull)
+    [order] = fetch(checkpoints)
+    answer(checkpoints, order["id"], "taken", session_id=session)
+    turn_ended(checkpoints, session)
+    later(checkpoints, 1)
+    jobs.sweep(job(checkpoints))
+    assert desk.rows("SELECT state, settled_at IS NOT NULL FROM hub.pr_fix") == [("taken", True)]
+    read: list[UUID] = []
+    monkeypatch.setattr(store, "_turn_ended", lambda _connection, found: read.append(found.id) or True)
+    assert watched(checkpoints)["items"][0]["auto_fix"] == {"open": False, "fixing": []}
+    assert read == []
+    monkeypatch.undo()
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(  # many settled orders of the task: the read must not walk them
+            "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, session_id,"
+            " ordered_at, handed_at, taken_at, settled_at)"
+            " SELECT gen_random_uuid(), gen_random_uuid(), %s, %s, %s, %s, 'develop', 'taken', %s, %s, %s, %s, %s"
+            " FROM generate_series(1, 5000)",
+            (pull.org_id, task, HEAD, BASE, session, *([hub.clock()] * 4)),
+        )
+        connection.execute("ANALYZE hub.pr_fix")
+        plan = connection.execute(
+            "EXPLAIN SELECT 1 FROM hub.pr_fix f WHERE f.task_id = %s AND f.state IN ('ordered', 'handed', 'taken')"
+            " AND f.settled_at IS NULL",
+            (task,),
+        ).fetchall()
+    assert "pr_fix_task_unsettled" in " ".join(row[0] for row in plan)
+    assert watched(checkpoints)["items"][0]["auto_fix"] == {"open": False, "fixing": []}
+
+
+def test_a_request_waits_for_a_held_pull_request_only_within_the_bound(
+    checkpoints: Checkpoints, pulls: PullsDouble
+) -> None:
+    """Defect 3b of Review 2 (ADR-1191 section 7): the PUT of the setting and the device's POST of an outcome wait for
+    the pull request's advisory lock and its decision row at most `store.LOCK_WAIT_MS`, then answer `503 unavailable`
+    with `Retry-After: 1` and change nothing; once the holder is done, both go through. A request that got its lock
+    keeps the transaction's `lock_timeout` as it was."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    pull, _task, session = linked(checkpoints, pulls)
+    decide(checkpoints, pull)
+    [order] = fetch(checkpoints)
+    path = f"/v1/orgs/{checkpoints.scene.org}/pulls/{pull.repo}/{pull.number}/auto-fix"
+    holds = (
+        ("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (store.PULL_LOCK, str(pull.id))),
+        ("SELECT 1 FROM hub.pr_fix_state WHERE pull_id = %s FOR UPDATE", (pull.id,)),
+    )
+    for statement, values in holds:
+        with hub.pool.connection() as holder, holder.transaction():
+            holder.execute(statement, values)
+            put = checkpoints.scene.writer.browser.put(path, json={"setting": "off"})
+            assert (put.status_code, put.headers.get("Retry-After"), put.json()) == (503, "1", {"error": "unavailable"})
+            assert answer(checkpoints, order["id"], "handed", session_id=session)[0] == 503
+            started = time.monotonic()
+            with pytest.raises(HubError) as refused, hub.pool.connection() as connection, connection.transaction():
+                store.hold(connection, pull.id, pull.org_id, wait=True)
+            waited = time.monotonic() - started
+        assert (refused.value.code, refused.value.headers) == ("unavailable", {"Retry-After": "1"})
+        assert store.LOCK_WAIT_MS / 1000 <= waited < 0.1, waited
+    assert desk.rows("SELECT count(*) FROM hub.pr_fix_setting") == [(0,)]
+    assert rows(checkpoints)[0][0] == "ordered"
+    with hub.pool.connection() as connection, connection.transaction():
+        before = connection.execute("SELECT current_setting('lock_timeout')").fetchone()
+        assert store.hold(connection, pull.id, pull.org_id, wait=True) is True
+        assert connection.execute("SELECT current_setting('lock_timeout')").fetchone() == before
+    assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    assert setting(checkpoints, pull, "off")[1]["state"] == "handed"
+
+
+def test_the_sweep_holds_no_lock_beyond_one_pull_request(
+    checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 3c of Review 2 (ADR-1191 section 3): the sweep decides each pull request in a transaction of its own -
+    when it decides the next one, the previous one's decision is committed and its lock and the audit lock are free, so
+    a request waits for the sweep at most one decision."""
+    hub = checkpoints.outbox.hub
+    task, _session = scene(checkpoints)
+    first, second = (pulls.new(checkpoints.scene.org, checkpoints.outbox.desk.wg) for _ in range(2))
+    for pull in (first, second):
+        pulls.task(pull, task, "created")
+    decided: list[UUID] = []
+    seen: list[tuple[list[bool], int]] = []
+    original = detect._pull
+
+    def spy(decision: store.Decision, state: port.PullState, pull_id: UUID) -> None:
+        with hub.pool.connection() as other, other.transaction():
+            free = [
+                other.execute(
+                    "SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (store.PULL_LOCK, str(done))
+                ).fetchone()[0]
+                for done in decided
+            ]
+            committed = other.execute("SELECT count(*) FROM hub.pr_fix WHERE pull_id = ANY(%s)", (decided,)).fetchone()
+        seen.append((free, committed[0]))
+        original(decision, state, pull_id)
+        decided.append(pull_id)
+
+    monkeypatch.setattr(detect, "_pull", spy)
+    assert jobs.sweep(job(checkpoints)) == 2
+    assert seen == [([], 0), ([True], 1)]
+    with hub.pool.connection() as other, other.transaction():  # nothing of the pass is held after it
+        assert other.execute("SELECT pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone() == (True,)
+
+
+def test_the_sweep_skips_what_changed_since_its_read(
+    checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each item of a pass is read again in its own transaction: a candidate the central state no longer knows and
+    that has no order changes nothing, and a taken order that is no longer taken when its turn comes is not read for
+    a refusal."""
+    pull, _task, session = linked(checkpoints, pulls)
+    decide(checkpoints, pull)
+    [order] = fetch(checkpoints)
+    answer(checkpoints, order["id"], "taken", session_id=session)
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        [stale] = blocked.taken_orders(connection, 1)
+    outdated = "UPDATE hub.pr_fix SET state = 'outdated', ended_at = now() WHERE id = %s"
+    checkpoints.outbox.desk.execute(outdated, stale.id)
+    monkeypatch.setattr(detect, "_candidates", lambda _connection, _state, _now: [UUID(uuid7())])
+    monkeypatch.setattr(blocked, "taken_orders", lambda _connection, _limit: [stale])
+    before = rows(checkpoints)
+    assert jobs.sweep(job(checkpoints)) == 0
+    assert rows(checkpoints) == before
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.pr_fix WHERE state = 'blocked'") == [(0,)]

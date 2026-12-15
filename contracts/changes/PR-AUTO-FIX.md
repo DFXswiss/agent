@@ -21,9 +21,10 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 - `session_id` is the order's session with every outcome; `code` is the guest's refusal code (e.g. `guest_unsupported`) with `refused` and null with every other outcome; another body is `400`.
 - `taken` makes the order's link told for ADR-608 through the device's own report (`told_session_id`, see below); `lost` orders it again for the next session, or ends it `outdated` once the setting is `off`; `refused` ends the order `lost` with reason `undelivered`.
 - An order of another device's session is `404 not_found`; an outcome of an order that is not open changes nothing and answers its state.
+- While another request holds the order's pull request longer than 50 ms the hub answers `503 unavailable` with `Retry-After: 1` and takes nothing; the device reports the outcome again with its next fetch.
 
 ## Device: `GET /v1/device/pr-watch`
-- An item carries `auto_fix {open, fixing}` (`objects.json#/$defs/auto_fix_open`): `open` is true while `fixing` is not empty; `fixing` lists (possibly empty) the pull requests, as `<owner>/<name>#<number>` in lower case, of the watching task's orders that are open, or taken while their turn runs.
+- An item carries `auto_fix {open, fixing}` (`objects.json#/$defs/auto_fix_open`): `open` is true while `fixing` is not empty; `fixing` lists (possibly empty) the pull requests, as `<owner>/<name>#<number>` in lower case, of the watching task's orders that are open, or taken while their turn runs (a taken order the hub settled once its turn ended is not read again).
 - The hub cannot read which pull request a link names; the device opens the link's body and hands no conflict notice of its own only for a link whose pull request an open order's `chat {repo, number}` names (the same as in `fixing`), and reports that link told (`told_session_id`) by the session that took the order.
 - `POST /v1/device/pr-watch` carries nothing new of auto-fix.
 
@@ -36,6 +37,7 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 - `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` `{setting: on|off}` (`wg:write` on the workgroup of the pull request's newest task link, persons only) answers the pull request's `auto_fix`.
 - A pull request the central state holds and no task is linked to yet is set by an admin of the organization (`org:admin`), so the opt-out is stored before the first order exists.
 - A session's request and a person without the right are `403 forbidden`; a pull request the central state does not hold in the organization is `404 not_found`, and every request while the switch is off.
+- While another request holds the pull request longer than 50 ms the hub answers `503 unavailable` with `Retry-After: 1` and changes nothing; the client sends the setting again.
 - `off` outdates an order not handed yet (never sent, it uses up nothing); a handed one runs to its end.
 - `on` again: the hub's next decision orders a conflict that is still open, also on the same head and base, unless an order of that head and base was handed before.
 - Audit `pr.auto_fix_setting {pull_id, setting}`.

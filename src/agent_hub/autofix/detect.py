@@ -11,25 +11,31 @@
   moves `decided_at`, so the next pass takes the next ones: no row starves the others. Then the wakes (section 6a) and
   the refusals of taken orders (section 8). A person is told in the transaction that blocks the order (`store.notify`),
   so nothing is left for a later pass to tell. Every lock is tried and every row taken `SKIP LOCKED`; the pass never
-  waits.
+  waits. Each pull request and each order is a transaction of its own, so the pass holds the audit lock and a pull
+  request's lock only as long as one decision (ADR-1191 section 3).
 
 Nothing runs while the feature is off or no central state is bound (`pulls.bound`, I-7).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
+import psycopg
+from psycopg_pool import ConnectionPool
+
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.db.pool import transaction
 from agent_hub.features import Switches
 from agent_hub.sessions.effects import Effects
 
 from . import blocked, store, wake
 from . import pulls as port
 
+Pool = ConnectionPool[psycopg.Connection[Any]]
 SWEEP_LIMIT = 200
 """The pull requests (and, each, the orders to wake, the taken orders and the notices) one pass takes at most."""
 FEED_WINDOW = timedelta(hours=1)
@@ -82,18 +88,20 @@ def _candidates(connection: store.Connection, state: port.PullState, now: dateti
     return list(dict.fromkeys([*signalled, *conflicting, *(cast(UUID, row[0]) for row in rows)]))
 
 
-def _forgotten(decision: store.Decision, known: dict[UUID, port.Pull], wanted: list[UUID]) -> None:
-    """An order whose pull request the central state no longer knows ends `outdated` (it can never be decided)."""
-    for pull_id in wanted:
-        if pull_id in known:
-            continue
-        found = store.orders(decision.connection, pull_id)  # a candidate it does not know has an order (`_candidates`)
-        if not store.hold(decision.connection, pull_id, found[0].org_id):
-            continue
-        decision.connection.execute(
-            "UPDATE hub.pr_fix_state SET decided_at = %s WHERE pull_id = %s", (decision.now, pull_id)
+def _pull(decision: store.Decision, state: port.PullState, pull_id: UUID) -> None:
+    """Decide one candidate (`decide_pulls`); an order whose pull request the central state no longer knows ends
+    `outdated` (it can never be decided)."""
+    connection = decision.connection
+    if state.pulls(connection, [pull_id]):
+        decision.events.extend(
+            decide_pulls(connection, [pull_id], switches=decision.switches, now=decision.now, effects=decision.effects)
         )
-        store.end(decision, store.orders(decision.connection, pull_id, lock=True), store.OPEN, store.OUTDATED)
+        return
+    found = store.orders(connection, pull_id)  # a candidate it does not know has an order (`_candidates`)
+    if not found or not store.hold(connection, pull_id, found[0].org_id):
+        return
+    connection.execute("UPDATE hub.pr_fix_state SET decided_at = %s WHERE pull_id = %s", (decision.now, pull_id))
+    store.end(decision, store.orders(connection, pull_id, lock=True), store.OPEN, store.OUTDATED)
 
 
 def _waiting(connection: store.Connection) -> list[store.Order]:
@@ -106,10 +114,6 @@ def _waiting(connection: store.Connection) -> list[store.Order]:
     return [store.Order(*row) for row in rows]
 
 
-def _checked(connection: store.Connection, order: store.Order, now: datetime) -> None:
-    connection.execute("UPDATE hub.pr_fix SET checked_at = %s WHERE id = %s", (now, order.id))
-
-
 def _held(decision: store.Decision, order: store.Order) -> store.Order | None:
     """The order again under its pull request's decision row, None when another transaction holds that row."""
     if not store.hold(decision.connection, order.pull_id, order.org_id):
@@ -117,27 +121,57 @@ def _held(decision: store.Decision, order: store.Order) -> store.Order | None:
     return store.order_of(decision.connection, order.id, lock=True)
 
 
-def sweep_pass(
-    connection: store.Connection, *, switches: Switches, now: datetime, online_seconds: int, effects: Effects
-) -> list[str] | None:
-    """One pass of the job (module docstring): the events audited, None when the audit lock is held elsewhere (the pass
-    then ends at once and the next one, a minute later, runs) or nothing is to be done."""
-    state = port.bound() if store.enabled(switches) else None
-    if state is None:
-        return None
-    taken = connection.execute("SELECT pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone()
-    if not cast(tuple[bool], taken)[0]:
-        return None
-    wanted = _candidates(connection, state, now)
-    decision = store.Decision(connection, now, switches, effects)
-    known = state.pulls(connection, wanted)
-    _forgotten(decision, known, wanted)
-    decision.events.extend(decide_pulls(connection, list(known), switches=switches, now=now, effects=effects))
-    for order in _waiting(connection):
-        held = _held(decision, order)
-        if held is not None:
-            wake.wake(decision, held, online_seconds=online_seconds)
-            _checked(connection, held, now)
-    taken_rows = [held for order in blocked.taken_orders(connection, SWEEP_LIMIT) if (held := _held(decision, order))]
-    blocked.refusals(decision, state, taken_rows)
-    return decision.events
+def _wake(decision: store.Decision, order: store.Order, online_seconds: int) -> None:
+    held = _held(decision, order)
+    if held is not None:
+        wake.wake(decision, held, online_seconds=online_seconds)
+        decision.connection.execute("UPDATE hub.pr_fix SET checked_at = %s WHERE id = %s", (decision.now, held.id))
+
+
+def _refusal(decision: store.Decision, state: port.PullState, order: store.Order) -> None:
+    held = _held(decision, order)
+    if held is not None and held.state == store.TAKEN:  # still taken: no outcome or decision moved it since the read
+        blocked.refusals(decision, state, [held])
+
+
+def sweep_pass(pool: Pool, *, switches: Switches, now: datetime, online_seconds: int) -> list[str]:
+    """One pass of the job (module docstring): the events audited, each step's counted after its own commit.
+
+    Every step is a transaction of its own - the read of a phase's candidates, then one per pull request or order - so
+    no lock a request needs, the audit lock above all, is held longer than one pull request's decision (ADR-1191
+    section 3). A step tries the audit lock first and never waits: when another transaction holds it, the pass ends at
+    once and the next one, a minute later, goes on (the oldest first, so nothing starves). Each step sends its effects
+    after its commit."""
+    found = port.bound() if store.enabled(switches) else None
+    events: list[str] = []
+    if found is None:
+        return events
+    state: port.PullState = found
+
+    def phase(read: Callable[[store.Connection], list[Any]], step: Callable[[store.Decision, Any], None]) -> bool:
+        """Read the phase's items, then one transaction per item; False when the audit lock was held elsewhere."""
+        with transaction(pool) as connection:
+            items = read(connection)
+        for item in items:
+            effects = Effects()
+            with transaction(pool) as connection:
+                taken = connection.execute("SELECT pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone()
+                if not cast(tuple[bool], taken)[0]:
+                    return False
+                decision = store.Decision(connection, now, switches, effects)
+                step(decision, item)
+            effects.flush()
+            for event in decision.events:
+                store.count(event)
+            events.extend(decision.events)
+        return True
+
+    phases: tuple[tuple[Callable[[store.Connection], list[Any]], Callable[[store.Decision, Any], None]], ...] = (
+        (lambda connection: _candidates(connection, state, now), lambda d, pull_id: _pull(d, state, pull_id)),
+        (_waiting, lambda d, order: _wake(d, order, online_seconds)),
+        (lambda connection: blocked.taken_orders(connection, SWEEP_LIMIT), lambda d, order: _refusal(d, state, order)),
+    )
+    for read, step in phases:
+        if not phase(read, step):
+            break
+    return events

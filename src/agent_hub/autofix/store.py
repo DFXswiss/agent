@@ -56,6 +56,7 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
 from agent_hub.features import AUTO_FIX_CONFLICTS, Switches
 from agent_hub.notifications import work as notices
 from agent_hub.sessions.effects import Effects
@@ -123,6 +124,10 @@ WAITING_PERSON = (
 """The task waits for a person's answer: its attention record names an open `human.question` or `human.approval`."""
 PULL_LOCK = 742181088
 """The advisory lock class of one pull request's auto-fix rows, with `hashtext(pull_id)` (`hold`)."""
+LOCK_WAIT_MS = 50
+"""The longest a person's or a device's request waits for the pull request's lock and decision row (`hold`), well
+inside the 100 ms of ADR-1191: every other holder is one short transaction - one decision, one pull request of the
+sweep (`jobs.sweep`) or another such request."""
 METRIC = "agent_auto_fix_total"
 COUNTS: Counter[str] = Counter()
 _lock = threading.Lock()
@@ -453,22 +458,42 @@ def _text(pull: port.Pull) -> Any:
     return build
 
 
+def busy() -> HubError:
+    """The refusal of a request whose pull request another transaction holds longer than `LOCK_WAIT_MS`: `503
+    unavailable` with `Retry-After: 1`, as other requests of the hub refuse a held lock (`workflows.status._busy`); the
+    request changed nothing and is sent again."""
+    return HubError("unavailable", headers={"Retry-After": "1"})
+
+
 def hold(connection: Connection, pull_id: UUID, org_id: UUID, *, wait: bool = False) -> bool:
     """Take the pull request's row of `hub.pr_fix_state` (created first when missing): every writer of `hub.pr_fix`
     takes it before any order row, so the order rows of a pull request have one writer at a time. The decider and the
     sweep never wait (`SKIP LOCKED`: False when another transaction holds it, which then decides); a person's or a
-    device's request waits (`wait`). The pull request's advisory lock (`PULL_LOCK`) comes first, tried unless `wait`:
-    so no decider waits either for another transaction's row of a pull request it sees for the first time, which that
-    transaction has inserted and not committed yet. A row created here, before any decision, carries version 0 and the
-    epoch as `decided_at` (never decided), so a pull request that was only held stays first in the sweep's order."""
+    device's request waits (`wait`), at most `LOCK_WAIT_MS` for the advisory lock and the row together (`lock_timeout`
+    of these two statements; ADR-1191 section 7), and is refused `busy()` after that. The pull request's advisory lock
+    (`PULL_LOCK`) comes first, tried unless `wait`: so no decider waits either for another transaction's row of a pull
+    request it sees for the first time, which that transaction has inserted and not committed yet. A row created here,
+    before any decision, carries version 0 and the epoch as `decided_at` (never decided), so a pull request that was
+    only held stays first in the sweep's order."""
     if not wait:
         tried = connection.execute(
             "SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (PULL_LOCK, str(pull_id))
         ).fetchone()
         if not cast(tuple[bool], tried)[0]:
             return False
-    else:
+        return _row(connection, pull_id, org_id, wait=False)
+    before = cast(tuple[str], connection.execute("SELECT current_setting('lock_timeout')").fetchone())[0]
+    connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{LOCK_WAIT_MS}ms",))
+    try:
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PULL_LOCK, str(pull_id)))
+        held = _row(connection, pull_id, org_id, wait=True)
+    except psycopg.errors.LockNotAvailable:
+        raise busy() from None  # the transaction is rolled back: nothing of the request is kept
+    connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (before,))
+    return held
+
+
+def _row(connection: Connection, pull_id: UUID, org_id: UUID, *, wait: bool) -> bool:
     connection.execute(
         "INSERT INTO hub.pr_fix_state (pull_id, org_id, version, decided_at) VALUES (%s, %s, 0, 'epoch')"
         " ON CONFLICT (pull_id) DO NOTHING",
@@ -630,7 +655,9 @@ def fixing(connection: Connection, keys: Iterable[port.Link]) -> dict[port.Link,
     """`auto_fix.fixing` of ADR-608's assignment per link: the pull requests (`owner/name#n`) of the orders of the task
     the link is watched for that are open (`ordered`, `handed`), or taken while their turn runs (section 6). The device
     hands no conflict notice of its own for a link whose pull request it opened is one of them, and reports that link
-    told by the session that took the order; the hub cannot read which pull request a link names (I-1)."""
+    told by the session that took the order; the hub cannot read which pull request a link names (I-1). A taken order
+    the sweep settled (`settled_at`, its turn ended) is never read: the read stays on the open and unsettled orders of
+    the index `pr_fix_task_unsettled`, however many orders a task took over time (ADR-1191)."""
     from agent_hub.contexts import watch  # noqa: PLC0415 - the watch imports this package
 
     wanted = list(dict.fromkeys(keys))
@@ -641,6 +668,7 @@ def fixing(connection: Connection, keys: Iterable[port.Link]) -> dict[port.Link,
         f"SELECT l.wg_id, l.epoch, l.tag, {', '.join('f.' + c.strip() for c in COLUMNS.split(','))}"
         f" FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{watch.WATCHER}"
         f" JOIN hub.pr_fix f ON f.task_id = {watch.WATCHING_TASK} AND f.state IN ('ordered', 'handed', 'taken')"
+        " AND f.settled_at IS NULL"
         " WHERE (l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[]))",
         ([link[0] for link in wanted], [link[1] for link in wanted], [link[2] for link in wanted]),
     ).fetchall()

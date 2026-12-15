@@ -81,6 +81,10 @@ CREATE UNIQUE INDEX pr_fix_once ON hub.pr_fix (pull_id, head_sha, base_sha)
 CREATE INDEX pr_fix_pull ON hub.pr_fix (pull_id, ordered_at DESC);
 CREATE INDEX pr_fix_open ON hub.pr_fix (ordered_at) WHERE state IN ('ordered', 'handed', 'taken');
 CREATE INDEX pr_fix_task ON hub.pr_fix (task_id);
+-- the orders of a task that may still be fixing (`agent_hub.autofix.store.fixing`, the device's pr-watch read): open, or
+-- taken and not settled; a settled order's turn has ended, so the read skips it by this index (ADR-1191)
+CREATE INDEX pr_fix_task_unsettled ON hub.pr_fix (task_id)
+  WHERE state IN ('ordered', 'handed', 'taken') AND settled_at IS NULL;
 CREATE INDEX pr_fix_session ON hub.pr_fix (session_id) WHERE state IN ('ordered', 'handed');
 
 CREATE TABLE hub.pr_fix_state (

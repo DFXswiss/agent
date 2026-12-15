@@ -2880,6 +2880,11 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("pr_fix", "(pull_id, ordered_at DESC)"),
         ("pr_fix", "(ordered_at) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text, 'taken'::text]))"),
         ("pr_fix", "(task_id)"),
+        (
+            "pr_fix",
+            "(task_id) WHERE ((state = ANY (ARRAY['ordered'::text, 'handed'::text, 'taken'::text]))"
+            " AND (settled_at IS NULL))",
+        ),
         ("pr_fix", "(session_id) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text]))"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),

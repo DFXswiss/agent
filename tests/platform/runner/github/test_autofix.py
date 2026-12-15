@@ -519,6 +519,14 @@ def test_the_fetch_and_the_report_take_only_what_the_hub_sends(
         await autofix.run_once(deliverer)
         assert hub.told == []
         assert sum("autofix report_refused" in line for line in lines) == 1
+        # a busy hub (another request holds the pull request, ADR-1088 section 14) took nothing: told again
+        autofix.memory(env.context).reported.clear()
+        hub.post_fail = [HubRefusal(503, autofix.BUSY, retry_after=1)]
+        await autofix.run_once(deliverer)
+        assert hub.told == []
+        await autofix.run_once(deliverer)
+        assert hub.told == [told(hub, "lost", sid)]
+        assert sum("autofix report_refused" in line for line in lines) == 2
 
     run10(store_dsn, MockDouble(), tmp_path, body, guest=files, extra=SIGNED)
 
