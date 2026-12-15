@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -150,6 +151,8 @@ STAY = {
 
 RUN = {suite: f"python3 -I scripts/light_consistency.py {suite}" for suite in TOOL.SUITES}
 """The step of the job `check` that runs the consistency tests of each suite."""
+BUILD_CHECK = "npm --prefix web run build:check"
+"""The step of the job `check` that runs the checks of a release build (web/scripts/build-check.mjs)."""
 NODE_PROJECT = re.compile(r"tests/(?:core|build|scripts)/[\w./-]+\.test\.ts")
 """The files of the Vitest project `node` (web/vitest.config.ts: `tests/{core,build,scripts}/**/*.test.ts`)."""
 INVENTORY = ROOT / "tests" / "platform" / "light-consistency-inventory.md"
@@ -221,8 +224,9 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
 
 
 def test_the_light_job_runs_every_listed_test() -> None:
-    """Both suites run in the required job `check`, after its fail-closed first step and without a condition of their
-    own; the platform tests run before `npm ci`, whose node_modules the hygiene scan would walk."""
+    """Both suites and the checks of a release build run in the required job `check`, after its fail-closed first step
+    and without a condition of their own; the platform tests run before `npm ci`, whose node_modules the hygiene scan
+    would walk."""
     steps = check_job()["steps"]
     platform = step_index(steps, run=RUN["platform"])
     web = step_index(steps, run=RUN["web"])
@@ -230,8 +234,9 @@ def test_the_light_job_runs_every_listed_test() -> None:
     install = step_index(steps, run='python3 -m pip install -q -e ".[platform,platform-test]"')
     node = step_index(steps, uses="actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce")
     npm = step_index(steps, run="npm ci --prefix web")
-    assert 0 < python < install < platform < node < npm < web
-    for index in (python, install, platform, node, npm, web):
+    build = step_index(steps, run=BUILD_CHECK)
+    assert 0 < python < install < platform < node < npm < web < build
+    for index in (python, install, platform, node, npm, web, build):
         assert set(steps[index]) <= {"name", "run", "uses", "with"}, steps[index]
     assert steps[node]["with"]["node-version-file"] == "web/.nvmrc"
 
@@ -271,6 +276,16 @@ def test_main_refuses_a_missing_test_and_a_wrong_argument(
     monkeypatch.setattr(TOOL, "ROOT", tmp_path)
     assert TOOL.main(["web"]) == 2
     assert "web: tests/core/gone.test.ts does not exist" in capsys.readouterr().err
+
+
+def test_the_script_as_a_program_exits_with_the_code_of_main(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT)])
+    with pytest.raises(SystemExit) as exit_:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert exit_.value.code == 2
+    assert "usage: light_consistency.py platform|web" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("suite", ["platform", "web"])

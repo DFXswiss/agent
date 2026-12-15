@@ -3,9 +3,11 @@
 # sets Ready here any more (ADR-871 phase 3). It checks out the head without credentials and checks that the
 # repository's JSON configuration files parse and that every tracked Markdown file keeps one sentence per line, no line
 # over 400 characters and no prose in table cells (scripts/check_markdown.py, ADR-1040, also for a pull request that
-# changes only Markdown), and runs the fast consistency tests of the platform and the web client
+# changes only Markdown), runs the fast consistency tests of the platform and the web client
 # (tests/platform/light-consistency.json: tests that read repository files only and need no service, database, browser,
-# Docker or network), in about three minutes; lint, format and types are platform-static.yml (its paths). The
+# Docker or network) and the release build checks of the web client (`npm --prefix web run build:check`: reproducible
+# build, CSP/SRI, manifest, guide bytes, initial JavaScript budget), in about four minutes; lint, format and types are
+# platform-static.yml (its paths). The
 # heavy suites (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an explicit manual
 # start.
 #
@@ -120,3 +122,8 @@ jobs:
       - run: npm ci --prefix web
       - name: The fast consistency tests of the web client
         run: python3 -I scripts/light_consistency.py web
+      # The checks of a release build (web/scripts/build-check.mjs, 06-web.md sections 10.2, 10.3, 12.2 and 13): two
+      # builds are byte-identical, CSP/SRI, the build manifest, the guide's bytes and the initial JavaScript budget
+      # (INITIAL_JS_BUDGET), so a pull request that breaks one cannot be merged and block a release.
+      - name: The release build checks of the web client
+        run: npm --prefix web run build:check
