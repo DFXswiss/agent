@@ -18,9 +18,9 @@ workgroup, `scripts/hub_test_volume.py` `COUNTS["pr_links"]`). Measured, `RUNS` 
 The bound is asserted for the statement only, and for every single run, never a percentile: every run must stay below
 `BOUND_S`, with no retry. A failure names each run over the bound with its time and the statement's max, p50 and p99,
 so it keeps its reason. The route cases are measured and their max, p50 and p99 printed, but not asserted: the
-existing registration route `POST /v1/device/operations` occasionally exceeds 100 ms (about 1 in 4 000 requests, also
-without check H4c), a defect that predates H4c and is tracked separately with the owner's written deferral; the
-assertion of the route cases returns once it is fixed. The figures and the plan are printed (`pytest -s`) for the pull
+existing registration route `POST /v1/device/operations` exceeds 100 ms in single requests also without check H4c -
+rarely on 8 CPU / 16 GiB, at p99 on 4 CPU / 8 GiB, so the share depends on the machine -, a defect that predates H4c
+and is tracked separately with the owner's written deferral; the assertion of the route cases returns once it is fixed. The figures and the plan are printed (`pytest -s`) for the pull
 request. `AGENT_HUB_DISPATCH_VOLUME_ROWS` sets `ROWS`.
 
 Marked `timing` like the other volume tests of the hub (`tests/platform/hub/*/test_volume.py`): it runs without the
