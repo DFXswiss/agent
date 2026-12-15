@@ -1060,6 +1060,34 @@ def test_diagnose_a_prompt_that_does_not_reach_the_agent(
         assert document["healthy"] is False
 
 
+@pytest.mark.parametrize(
+    ("attention", "reason"),
+    [
+        # a model-quota wait reported with `session_wait` sets the hub's `wait_until` without a `state_reason`: the
+        # task's attention record names it (`quota_wait`, or `quota_choice` while DFX access could take over)
+        ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
+        ({"reason": "quota_choice", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
+        # a quota wait of another session, another reason or no record holds nothing
+        ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _PAUSED}, "prompt_undelivered"),
+        ({"reason": "idle", "ref_kind": None, "ref_id": None}, "prompt_undelivered"),
+        (None, "prompt_undelivered"),
+    ],
+)
+def test_diagnose_a_prompt_held_by_a_quota_wait(
+    tool: Tool, hub: HubFake, account: User, attention: dict[str, Any] | None, reason: str
+) -> None:
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    sessions = [
+        {"session": {"session_id": _IDLE, "state": "idle", "state_reason": None}},
+        {"session": {"session_id": _PAUSED, "state": "suspended", "state_reason": "user_paused"}},
+    ]
+    record = None if attention is None else {"task_id": task_id, **attention}
+    hub.tasks[task_id] = {"task": {"state": "idle"}, "sessions": sessions, "transitions": [], "attention": record}
+    answer = {"task_id": task_id, "withdrawals": [], **_resolved({"prompts": [_queued("waiting", _at(240))]})}
+    hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
+    assert tool.run("diagnose", "--task", task_id)[1]["findings"][-1]["reason"] == reason
+
+
 # --- the generic call, status, display name ---
 
 

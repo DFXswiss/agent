@@ -31,6 +31,10 @@ ANNOUNCING = (
     # a "you" later in the sentence does not hide the agent's own wait
     "I'll continue once the checks finish, then you can review it.",
     "Ich werde mergen, sobald sie grün sind.",
+    # a lowercase "sie"/"ihr"/"ihre" is "they"/"its"/"their", not the reader
+    "Ich mache weiter, sobald ihr Lauf durch ist.",
+    "Ich warte auf sie.",
+    "ich warte auf ihre Ergebnisse",
 )
 FINISHED = (
     # "once ... passes" about work that is not the agent's own (no first-person subject in its sentence)
@@ -51,7 +55,9 @@ FINISHED = (
     "I'll continue when you're back.",
     "Ich werde weitermachen, sobald du bereit bist.",
     "Ich werde es mergen, wenn Sie zustimmen.",
-    "Ich werde den Release starten, nachdem ihr ihn freigegeben habt.",
+    "Ich werde den Release starten, nachdem euch der Plan zusagt.",
+    "Ich warte auf Ihre Antwort.",
+    "ich warte auf deine Antwort",
     "Ich werde es anpassen, wenn dir der Vorschlag passt.",
     "Ich mache weiter, sobald du dich meldest.",
     "Ich melde mich, wenn du mir die Daten schickst.",

@@ -64,10 +64,11 @@ NEXT = "agent-platform task prompt --task {task} --text 'continue'"
 _YOU = r"(?:you|your|yours)\b"
 """The reader in English ("you", "your", also "you're" and "you've")."""
 _DU = (
-    r"(?:du|dich|dir|dein|deine|deinen|deinem|deiner|deines|ihr|euch|euer|eure|euren|eurem|eurer"
+    r"(?:du|dich|dir|dein|deine|deinen|deinem|deiner|deines|euch|euer|eure|euren|eurem|eurer"
     r"|(?-i:Sie|Ihnen|Ihr|Ihre|Ihren|Ihrem|Ihrer|Ihres))\b"
 )
-"""The reader in German; the polite forms only capitalised, so "sobald sie grün sind" (the checks) stays own work."""
+"""The reader in German; the polite forms only capitalised, and no lowercase "ihr" (also "its"/"their"), so "sobald
+sie grün sind" (the checks) and "sobald ihr Lauf durch ist" stay own work."""
 _TRIGGERS = r"(?:once|when|after|as soon as|then)"
 _TRIGGERS_DE = r"(?:sobald|wenn|nachdem|dann)"
 _NOT_READER = rf"(?!\s+{_YOU})"
@@ -88,7 +89,7 @@ _ANNOUNCES = (
     r"^\s*waiting\s+for\b" + _NOT_READER,  # the agent's own elliptic status line
     # German: "danach ... ich", "ich warte auf", "ich mache ... weiter"
     r"\bdanach\s+(?:\S+\s+){0,3}?(?:ich|werde)\b",
-    r"\bich\s+warte\s+(?:noch\s+)?auf\b(?!\s+(?:dich|deine|deinen|ihre|ihren|sie|eure)\b)",
+    r"\bich\s+warte\s+(?:noch\s+)?auf\b" + _NOT_READER_DE,
     r"\bich\s+(?:mache|fahre|arbeite)\s+(?:\S+\s+){0,4}?weiter\b" + _NO_READER_WAIT_DE,
     r"\bich\s+werde\s+(?:\S+\s+){0,8}?(?:dann|sobald|wenn|nachdem)\b" + _NOT_READER_DE,
     r"\bich\s+melde\s+mich\b" + _NO_READER_WAIT_DE,
