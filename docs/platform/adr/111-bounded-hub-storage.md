@@ -5,7 +5,7 @@ autovacuum, no file history, 32 MiB per checkpoint, no Git bundles); addendum 20
 no file contents); the deletion rule of 1 December is replaced by
 [E-66](../KONZEPT.md#e-66) (section 7, 2026-12-08); section 1 is sharpened by the owner's decision of 2026-12-12
 ([E-67](../KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)):
-**a checkpoint holds no workspace** - the hub stores no copies of code, git holds it
+**a checkpoint holds no workspace** - the hub stores no copies of code, git holds it.
 Addendum 2026-12-15 (event contents): the stored event contents of before 2026-12-14 above 8192 sealed bytes go by
 hand, each with a placeholder.
 
@@ -974,8 +974,8 @@ The rows come back only from a copy taken before, such as the restore point of t
 
 The owner's decision of 2026-12-15, verbatim: „Event-Inhalte: Alle Events der Arten session.tool, operation.result, workvm.run und session.file, die vor dem 14.12.2026 00:00 UTC gespeichert wurden und grösser sind als die heutige Kürzungsgrenze ihrer Art, werden gelöscht – bei allen Tasks, auch laufenden (Owner: 'Alles vor dem 14.12.').
 Umsetzung als Aufräum-Klasse des Hubs (storage-cleanup, mit Probelauf/dry run), keine Ad-hoc-SQL; die Lücke im Task-Verlauf soll im Web als 'Eintrag entfernt (Aufräumen 2026-12)' erkennbar sein statt still zu fehlen, soweit das ohne Signaturbruch der verbleibenden Events geht.“
-It is a deviation from the rule that the hub never deletes such data ([E-66](../KONZEPT.md#e-66), `CONTRIBUTING.md`, `REVIEW.md`), for exactly these events, once, by hand.
-Expected gain on production by the owner's measurement: about 8.5 GB (an extrapolation); the dry run gives the exact figure before the apply.
+It is a deviation from the rule that the hub never deletes such data ([E-66](../KONZEPT.md#e-66), `CONTRIBUTING.md`, `REVIEW.md`), for exactly these events, by hand.
+Expected gain on production by the owner's measurement: about 8.5 GB (an extrapolation); the dry run gives the rows and sealed bytes per kind before the apply.
 
 **Which events.**
 Section 3 says why they were stored: until the owner's decisions of 2026-12-12 a tool call kept its input and result, an operation its whole result, a run the head and tail of its output and a file change its patch; the hub cannot shorten a sealed event, only remove it.
@@ -987,7 +987,8 @@ For `session.tool` the runner caps each of `input`, `result_summary` and `input_
 For `workvm.run` the runner kept until 2026-12-12 the head and tail of a job's output, 8192 characters in all (up to about 49 KB sealed), and keeps none of it since.
 Events of these two kinds that stayed within those character caps but are larger than 8192 sealed bytes are removed as well.
 For `operation.result` and `session.file` today's writer has no cap at all; the reduction of 2026-12-12 drops content instead of cutting it.
-What the bound says is narrower: today's content-free records of the four kinds are normally a few hundred bytes (a `workvm.run` about 550 bytes sealed), so an event of before 2026-12-14 above 8192 sealed bytes is almost always one that still carried content; a small one that did is kept.
+Today's writer stores facts only in these kinds; a `workvm.run` event was about 550 bytes of ciphertext in the measurement of 2026-12-12 ([measurement](../measurements/hub-db-size-2026-12-12.md) section 1).
+How many events of before 2026-12-14 above the bound still carried content is not measured; an event at or below the bound stays, also when it carried content.
 The dry run counts the events per kind before anything is removed.
 The rule lives in the database (`hub.event_contents_2026_12`, migration `20261215135002_event_contents_cleanup`) and in Python; a test keeps the two equal.
 
@@ -1011,8 +1012,6 @@ For every removed event the function writes one row of `hub.event_removed`: its 
 The table is append-only (only the function writes it; the writer reads it) and goes with the org export.
 `GET /v1/scopes/{scope_id}/removed-events?task=` (03-api.md section 4.4, read log `read.scope.removed_events`) answers a task's placeholders, and the web's chat and tab "Claude Code" show each where the event stood as the neutral row „Eintrag entfernt (Aufräumen 2026-12)“ / "Entry removed (cleanup 2026-12)".
 A placeholder is the hub's statement, not a signed event: the web shows it like an unverifiable item, never as content.
-The other views that read these events (the operations of a task) show nothing for a removed one, as for terminal output: an operation of before 2026-12-14 whose result event went shows its parameters without a result.
-A device's duplicate check that does not find the original operation's result answers `pending` until its wait ends, as for an original it cannot read; a duplicate of an operation of before 2026-12-14 is not expected.
 
 **Open for the owner.**
 The reading of „heutige Kürzungsgrenze“ as one bound of 8192 bytes of sealed content for all four kinds (option A of the owner question, kept until the owner decides).

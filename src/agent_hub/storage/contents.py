@@ -15,11 +15,10 @@ plus the 16-byte seal tag) for all four kinds - a reading, not a cap the code ap
 2026-12-15, open with the owner). The runner caps three fields of a `session.tool` at 8192 characters each
 (`agent_runner.sessions.clip.FIELD_CAP`), which is up to about 148 KB sealed (6 bytes per escaped character), and kept
 8192 characters of a run's output until 2026-12-12; events of these kinds within those character caps but above
-8192 sealed bytes are removed too. `operation.result` and `session.file` have no cap today. Today's content-free records
-are normally a few hundred bytes, so an event of before 2026-12-14 above the bound is almost always one that carried
-content; a smaller one that did is kept. The
-database holds the same rule (`hub.event_contents_2026_12`, migration `20261215135002_event_contents_cleanup`); a test
-keeps the two equal.
+8192 sealed bytes are removed too. `operation.result` and `session.file` have no cap today. How many events of before
+2026-12-14 above the bound still carried content is not measured; an event at or below the bound stays, also when it
+carried content. The database holds the same rule (`hub.event_contents_2026_12`, migration
+`20261215135002_event_contents_cleanup`); a test keeps the two equal.
 
 **How.** `prune_all` (the class `event-contents-2026-12`, `agent-hub storage-cleanup --apply --class
 event-contents-2026-12`) reads the candidates once along `event (received_at)` and removes them scope by scope in
