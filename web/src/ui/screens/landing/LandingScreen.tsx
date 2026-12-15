@@ -1,11 +1,11 @@
 // The public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42 and E-84 point 8, interpretation A23), in the
-// look of dfx.swiss: a navy header with the logo on the left and the sign-in on the right, the sections that present the
-// platform, and the DFX footer. The page sells autonomous AI agents that run in high numbers: the hero and the features
-// present parallelism as the main advantage, and the offers, prices and calculator are a page of their own (`/offers`,
-// linked from the hero and the header), so the page keeps its height (calm pages, criterion C2). Every statement names
-// something the platform has built (spec/01-requirements.md); nothing of a user is read before sign-in. The button top
-// right is "Sign in" (→ `/login`), on an unlocked browser "Open app" (→ the landing org, else the settings, like
-// `/app`). The page renders without the app shell (`shell/layout.tsx`).
+// look of dfx.swiss: a navy header with the logo on the left and the sign-in on the right, the sections that present
+// the platform, and the DFX footer. The page sells autonomous AI agents that run in high numbers: the hero and the
+// features present parallelism as the main advantage, and the offers, prices and calculator are a page of their own
+// (`/offers`, linked from the hero and the header), so the page keeps its height (calm pages, criterion C2). Every
+// statement names something the platform has built (spec/01-requirements.md); nothing of a user is read before sign-in.
+// The button top right is "Sign in" (→ `/login`), on an unlocked browser "Open app" (→ the landing org, else the
+// settings, like `/app`). The page renders without the app shell (`shell/layout.tsx`).
 import '../../../core/i18n/lazy/landing';
 import { Link } from 'react-router-dom';
 import { CONTENT_ID, SkipLink } from '../../a11y/SkipLink';
@@ -29,7 +29,9 @@ const PRIMARY =
   'inline-flex min-h-11 items-center justify-center rounded bg-dfx-button px-5 font-semibold text-white hover:bg-dfx-button-hover';
 const OUTLINE =
   'inline-flex min-h-11 items-center justify-center rounded border border-white/70 px-5 font-semibold text-white hover:bg-white/10';
-/** An entry of the header's navigation: a little smaller from `md` to `lg`, so five entries fit beside logo and button. */
+/**
+ * An entry of the header's navigation: a little smaller from `md` to `lg`, so five entries fit beside logo and button.
+ */
 const NAV_LINK =
   'inline-flex min-h-11 items-center px-2 text-sm text-gray-100 hover:text-white hover:underline lg:px-3 lg:text-base';
 const H2 = 'text-3xl font-bold tracking-tight text-white sm:text-4xl';

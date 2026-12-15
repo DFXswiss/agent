@@ -1,8 +1,8 @@
 // U-WEB-ui-landing: the public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42 and E-84 point 8): visible
-// without sign-in and without the app shell, "Sign in" top right to `/login`, "Open app" on an unlocked browser to where
-// `/app` leads, the sections of develop's page in both languages with parallelism as the main advantage in the hero and
-// the features, the way to the offers and prices (`/offers`, `offers.test.tsx`) from the hero and the header, the
-// footer with the existing DFX pages in the page's language and the security page.
+// without sign-in and without the app shell, "Sign in" top right to `/login`, "Open app" on an unlocked browser to
+// where `/app` leads, the sections of develop's page in both languages with parallelism as the main advantage in the
+// hero and the features, the way to the offers and prices (`/offers`, `offers.test.tsx`) from the hero and the header,
+// the footer with the existing DFX pages in the page's language and the security page.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { signIn } from '../../src/core/account/login';

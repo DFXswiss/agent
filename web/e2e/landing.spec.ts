@@ -1,8 +1,8 @@
 // The public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42 and E-84 point 8) on the desktop and both phone
 // projects: visible without sign-in under the hub CSP, in English and German, with the layout, touch-target and
 // accessibility checks of the other anonymous pages (text only, KONZEPT E-46: no screenshots); "Sign in" leads to the
-// passkey sign-in and from there into the app, an unlocked browser gets "Open app" instead; the hero and the header lead
-// to the page of the offers and prices (`offers.spec.ts`).
+// passkey sign-in and from there into the app, an unlocked browser gets "Open app" instead; the hero and the header
+// lead to the page of the offers and prices (`offers.spec.ts`).
 import { CONTENT_SECURITY_POLICY } from './fixtures/headers.ts';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
