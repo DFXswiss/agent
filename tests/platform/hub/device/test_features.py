@@ -45,10 +45,11 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
         *runner_ws.CENTRAL_FEATURES,
         *runner_ws.RUNTIME_FEATURES.values(),
     )
-    assert len(announced) == 40
+    assert len(announced) == 41  # capacity.move (ADR-1284) and review.once (ADR-1145)
     assert len(set(announced)) == len(announced) < features.MAX_FEATURES
     assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
     assert features.CI_CHECKS in announced
+    assert features.REVIEW_ONCE in runner_ws.FEATURES  # ADR-1145 as amended 2026-12-15
     assert features.PROGRAM_LOGIN == runner_ws.PROGRAM_LOGIN
 
 
