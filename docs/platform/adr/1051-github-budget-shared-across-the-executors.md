@@ -254,8 +254,9 @@ The background floor of section 3 is the read floor plus the reads' whole demand
 more than is left in the window, and a background lane waits for the whole hour.
 That is right for the keeper, the outcome reads and the overview, which nobody waits for; it is wrong for the CI
 controller, whose every poll a person waits for (the checks of a pull request, the release pull requests).
-So the controller's requests (`ci`) are no background work any more: its polls are reads, which wait only below the
-read floor (the write reserve), like a session's reads; its status and check-run writes stay writes.
+So the controller's requests (`ci`) are no background work any more: its polls are reads, which wait below the read
+floor (the write reserve) or while the fair share of their session holds them, like a session's reads; its status and
+check-run writes stay writes.
 Its requests count for a session of its own (`ci.github.CI_SESSION`), so the fair share of section 3 bounds its polls
 like a busy session's once the budget falls behind its window; the name is no session ID, and the report to the hub
 leaves it out.

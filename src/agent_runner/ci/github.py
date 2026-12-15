@@ -129,8 +129,9 @@ __all__ = [
 
 CI_KIND = "ci"
 """The type of work of the controller's requests (`quota.CALLER`): its polls are reads a person waits for - they wait
-only below the write reserve, never below the background floor (ADR-1051 addendum of 2026-12-15, not in
-`quota.BACKGROUND_KINDS`) -, its status and check-run writes in the write lane by their method (ADR-1051)."""
+below the write reserve or while the fair share of their session holds them (`CI_SESSION`), never below the
+background floor (ADR-1051 addendum of 2026-12-15, not in `quota.BACKGROUND_KINDS`) -, its status and check-run writes
+in the write lane by their method (ADR-1051)."""
 CI_SESSION = "ci"
 """The session the controller's requests count for (`quota.CALLER`): its polls are one consumer among the sessions, so
 the fair share of `quota.Budget.hold` bounds them like a session's reads once the budget falls behind its window - they
