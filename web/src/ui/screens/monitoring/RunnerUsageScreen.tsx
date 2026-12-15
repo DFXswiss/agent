@@ -2,7 +2,8 @@
 // route `/o/:org/monitoring/runner-usage`, feature `device_capacity_charts`, ADR-796 C4): every person of the hub's
 // runner usage for the range in the address (`runners_range`, the one the overview was opened with), with the range
 // switch, search by name and the order "used most" (the hub's) or by name. The way back leads to the opened overview
-// with the same range. Every figure is the hub's; the page only formats it.
+// with the same range. Every figure is the hub's; the page only formats it. A failed re-read keeps the rows of the last
+// answer and says the failure with its reason and "Reload" above them (`StaleFailure`).
 import '../../../core/i18n/lazy/monitoring';
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
@@ -18,6 +19,7 @@ import {
   runnerKey,
   RunnerRow,
   runnerText,
+  StaleFailure,
   useHubRead,
   useRangeParam,
   useRunnerItems,
@@ -64,6 +66,7 @@ export function RunnerUsageScreen() {
         <>
           <p className="text-sm text-gray-700">{t('monitoring.runners.intro')}</p>
           <RangeRow testId="monitoring.runners.range" rangeKey={RUNNERS_RANGE_KEY} />
+          <StaleFailure read={read} failed="monitoring.runners.failed" testId="monitoring.runners" />
         </>
       }
       empty={

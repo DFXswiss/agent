@@ -119,6 +119,14 @@ export function ReadState({
   return null;
 }
 
+/** A failed re-read beside the answer the page still shows (like the costs pages' `StaleFailure`): its reason and
+ *  "Reload" above the kept rows, so they never look current. Nothing without an answer: the page's empty state says
+ *  the read then (`ReadState`). */
+export function StaleFailure(props: Parameters<typeof ReadState>[0]) {
+  if (props.read.value === null || props.read.error === null) return null;
+  return <ReadState {...props} />;
+}
+
 /** Core-seconds as the page writes them: "12.5 core hours". */
 export function useCoreHours(): (coreSeconds: number) => string {
   const { t, locale } = useI18n();
