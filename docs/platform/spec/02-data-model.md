@@ -898,7 +898,7 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `core_pull_change` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `at`, `kind` (`opened`, `merged`, `closed`, `reopened`, `head`, `draft`, `mergeable`, `ci`, `review`, `class`, `comment`, `task`), `from_value` NULL, `to_value` NULL,
     `cause` (`delivery`, `read`, `reconcile`), `delivery_seq` NULL (set exactly for `delivery`)
-  - Keys: index (`at`, `id`), index (`repo_id`, `number`, `at`) WHERE `kind` = `merged` (TASK-GLANCE, migration `20261214225800_core_pull_change_merged`)
+  - Keys: index (`at`, `id`), index (`repo_id`, `number`, `at`) WHERE `kind` = `merged` (TASK-GLANCE, migration `20261214225800_core_pull_change_merged`); index (`repo_id`, `number`, `at`, `id`) for the feed of a person's ignored pull requests (ADR-1035 amendment 1, migration `20261214222314_core_pull_ignore`)
   - Notes: every change of a core pull request the hub writes, the change feed of ADR-1137 section 7; append-only (`hub.refuse_change()`, E-66).
     The job `glance.stages` reads the stored merges of the release pull requests through the second index.
 - Table: `core_pull_task` [AO] **(new, ADR-1137)**
@@ -915,6 +915,10 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
     A row whose task no longer exists is skipped.
     The read routes of the pull requests (ADR-1137 §7, `agent_hub.pulls.read`) answer this task: they join the same rule (`agent_hub.pulls.tasks.responsible_join`) into their one statement.
     Index (`task_id`, `at` DESC) for the pull requests of a task (TASK-GLANCE, migration `20261214173809_core_pull_stages`); `core_pull` has an index (`org_id`, `left(title, 11)`) for the title rule and (`repo_id`, `merged_at`) WHERE `state` = `merged`.
+- Table: `core_pull_ignore` **(new, ADR-1035 amendment 1 as ADR-1137 re-keys it)**
+  - Columns: `id` PK, `org_id`, `user_id`, `core_pull_id` → `core_pull`, `created_at`, `removed_at` NULL, `removed_by` NULL (both or neither)
+  - Keys: UNIQUE (`user_id`, `core_pull_id`) WHERE `removed_at` IS NULL
+  - Notes: a core pull request a person ignores in their own reads (hub migration `20261214222314_core_pull_ignore`): at most 500 active per person and organization; the reads of ADR-1137 section 7 leave it out of that person's counts, list and feed; a removal is a mark (E-66).
 - Table: `core_pull_stage` **(new, TASK-GLANCE)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `branch`, `state` (`reached`, `outstanding`, `unknown`), `via` NULL (`ancestor`, `release_pull`; set exactly for `reached`), `reached_at` NULL (set exactly for `reached`),
     `reason` NULL (`compare_failed`, `merge_commit_unknown`, `history_rewritten`, `carrier_unknown`, `not_installed`, `forbidden`; set exactly for `unknown`), `release_number` NULL (set for `release_pull`), `merge_sha` NULL, `carrier_sha` NULL (set exactly for `reached`), `branch_sha` NULL, `checked_at`
@@ -977,9 +981,20 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `metric_rollup`
   - Columns: same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters
   - Notes: 90 days in the live table, then moved to `metric_rollup_removed` (§2.10); built every 5 min
+- Table: `metric_rollup_2h`
+  - Columns: same key with `ts` = two-hour bucket (a multiple of 7200 s); `entity_kind` CHECK in (`device`,`session`,`workvm`); `device_id` uuid (of the newest 5-minute rollup); `samples` bigint (≥ 1);
+    per gauge `cpu`, `mem_used`, `mem_limit` the samples that measured it, `<gauge>_samples` bigint, and the sum of each 5-minute average times its samples, `<gauge>_sum` numeric NULL; `cpu_seconds` bigint and `cpu_core_seconds` numeric NULL (ADR-477 §2)
+  - Notes: sums, never averages, in `numeric`, so a window summed from these rows equals the same window summed from the 5-minute rollups exactly (`08-monitoring.md` §6.3).
+    Filled by the rollup pass for every two-hour bucket a received sample touches, and back-filled by it in bounded steps backwards (`coarse_before`); a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted (migration `20261214200254_metric_rollup_2h`)
+- Table: `device_capacity_step`
+  - Columns: (`device_id` uuid, `step` integer CHECK in (300, 1800, 7200, 21600), `ts` timestamptz, a multiple of `step`) PK; `cpu_ratio`, `mem_used_bytes`, `mem_limit_bytes` double precision NULL
+  - Notes: a device's averaged CPU and memory per step of the free capacity chart (`24h`, `7d`, `30d`, `90d`; `08-monitoring.md` §6.3), computed by the chart's own expression over the device's 5-minute rollups of the step, so a step read from here equals the step computed from them.
+    Filled by the rollup pass for every step a received sample touches, and back-filled by it in bounded steps backwards (`steps_before`); a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted (migration `20261214230136_device_capacity_step`)
 - Table: `metric_rollup_cursor`
-  - Columns: `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL
+  - Columns: `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL, `coarse_before` timestamptz NULL, `steps_before` timestamptz NULL
   - Notes: how far the rollup pass looked and how far it folded the totals (`folded_through` NULL before the first fold; migration `0070_task_consumption`)
+  - Notes: `coarse_before`: from where `metric_rollup_2h` is complete, NULL before the first back-fill step, the epoch once nothing older is left (migration `20261214200254_metric_rollup_2h`)
+  - Notes: `steps_before`: the same for `device_capacity_step` (migration `20261214230136_device_capacity_step`)
 - Table: `prompt_steps_by_time`
   - Columns: `only_row` boolean PK (always true), `since` timestamptz
   - Notes: one row, seeded by migration `0083_prompt_steps_by_time` with the time it ran: steps of a main session received from then on deliver only a prompt the hub received before them, earlier steps are counted by number (`agent_hub.sessions.prompts`, 03-api.md section 4.6.4 "Delivered")
@@ -1336,7 +1351,7 @@ turns a delete of the previous hub code into nothing.
   - Tables: `browser_live`, `request_picture` (the newest picture of a check for humans, relayed only), `event_pruned` (the counts of removed terminal and browser events; only grows)
 - Class: `3c`
   - Meaning: derived at runtime, the information is elsewhere
-  - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`
+  - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)

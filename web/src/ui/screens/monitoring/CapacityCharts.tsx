@@ -1,0 +1,188 @@
+// The device capacity charts of the monitoring page (08-monitoring.md section 6.3, 06-web.md section 9.1; feature
+// `device_capacity_charts`), built like the two charts of "My subscriptions" and closed until asked for (ADR-796 C6):
+//
+// - "Net free over time" (`CapacityChart`): the hub's free device capacity in percent 0..100 per step - the total line
+//   and, for at most `DEVICE_LINES` devices, one line per device -, a step without a figure as a gap, with the range
+//   switch of "My subscriptions" (1 h to 90 days), the legend and the data table of the shared `Chart`;
+// - "Who used how much" (`RunnerUsage`): the runner capacity per person as the overview of "Who used how much" of the
+//   subscriptions shows its people - the figures of the hub's total, the ten people who used most, each with the hub's
+//   share as a bar and its core hours, and "Show all {n}" to the full list (`RunnerUsageScreen`), which keeps the range.
+//
+// Each panel reads its answer only while it is open, for the range in the address (`capacity_range`, `runners_range`),
+// so a link leads to the same chart; the open state is in the address as well (`capacity`, `runners`).
+import '../../../core/i18n/lazy/monitoring';
+import { useMemo } from 'react';
+import { logTime } from '../../../core/calm/time';
+import { formatNumber, localTimeZone } from '../../../core/i18n';
+import {
+  CAPACITY_RANGES,
+  capacityChartData,
+  DEFAULT_CAPACITY_RANGE,
+  DEVICE_LINES,
+  loadCapacity,
+  loadRunnerUsage,
+} from '../../../core/monitoring/capacity';
+import { formatPercent } from '../../../core/monitoring/units';
+import { Disclosure } from '../../calm/Disclosure';
+import { type Figure, Overview, OverviewList } from '../../calm/Overview';
+import { Chart } from '../../charts/Chart';
+import { RangeSwitch } from '../../charts/RangeSwitch';
+import { useI18n } from '../../i18n';
+import {
+  CAPACITY_RANGE_KEY,
+  ReadState,
+  RUNNERS_RANGE_KEY,
+  runnerAttributes,
+  runnerKey,
+  RunnerRow,
+  useCoreHours,
+  useHubRead,
+  useRangeParam,
+  useRunnerItems,
+} from './capacity-parts';
+import { useUnits } from './units';
+
+/** The top of the axis: a share in percent. */
+const TOP = 100;
+
+/** The range switch of a panel with its visible name, as on "My subscriptions". */
+export function RangeRow({ testId, rangeKey }: { readonly testId: string; readonly rangeKey: string }) {
+  const { t } = useI18n();
+  const [range, setRange] = useRangeParam(rangeKey);
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-2">
+      <span className="text-sm text-gray-700" aria-hidden="true">
+        {t('monitoring.range.label')}
+      </span>
+      <RangeSwitch ranges={CAPACITY_RANGES} value={range} onChange={setRange} testId={testId} />
+    </span>
+  );
+}
+
+export function CapacityChart({ org }: { readonly org: string }) {
+  const { t, locale } = useI18n();
+  const units = useUnits();
+  const [range] = useRangeParam(CAPACITY_RANGE_KEY);
+  const read = useHubRead(loadCapacity, org, range.id);
+  const chart = useMemo(
+    () => (read.value === null ? null : { capacity: read.value, data: capacityChartData(read.value) }),
+    [read.value],
+  );
+  const title = t('monitoring.capacity.title');
+  return (
+    <section className="flex min-w-0 flex-col gap-2" data-testid="monitoring.capacity" data-range={range.id}>
+      <p className="text-sm text-gray-700">{t('monitoring.capacity.intro')}</p>
+      <RangeRow testId="monitoring.capacity.range" rangeKey={CAPACITY_RANGE_KEY} />
+      <ReadState read={read} failed="monitoring.capacity.failed" testId="monitoring.capacity" />
+      {chart !== null && (
+        <>
+          <Chart
+            id="monitoring-capacity"
+            title={title}
+            data={chart.data}
+            labels={chart.data.series.map((_, index) => {
+              if (index === 0) return t('monitoring.capacity.total');
+              // the device lines follow the total in the hub's order of the devices
+              const device = chart.capacity.devices[index - 1]!;
+              return device.nameHint ?? t('monitoring.capacity.device', { number: formatNumber(index, locale) });
+            })}
+            format={(value) => formatPercent(value / TOP, locale)}
+            // the time of a point without milliseconds, the date in front when it is not today (ADR-796)
+            formatTime={(seconds) => logTime(seconds * 1000, { locale, timeZone: localTimeZone(), now: Date.now() })}
+            formatTick={units.tick}
+            yMax={TOP}
+            axis={{ span: [chart.capacity.window.from / 1000, chart.capacity.window.to / 1000] }}
+          />
+          {chart.capacity.devices.length > DEVICE_LINES && (
+            <p className="text-sm text-gray-700" data-testid="monitoring.capacity.devices-hidden">
+              {t('monitoring.capacity.devices-hidden', { count: formatNumber(DEVICE_LINES, locale) })}
+            </p>
+          )}
+          {chart.capacity.truncated && (
+            <p className="text-sm text-gray-700" data-testid="monitoring.capacity.truncated">
+              {t('monitoring.capacity.truncated')}
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function RunnerUsage({ org }: { readonly org: string }) {
+  const { t, locale } = useI18n();
+  const units = useUnits();
+  const coreHours = useCoreHours();
+  const [range] = useRangeParam(RUNNERS_RANGE_KEY);
+  const read = useHubRead(loadRunnerUsage, org, range.id);
+  const usage = read.value;
+  const items = useRunnerItems(org, usage?.people ?? null);
+  const count = (value: number) => formatNumber(value, locale);
+  const total = usage?.total ?? null;
+  const top = items[0];
+  const figures: Figure[] =
+    total === null
+      ? []
+      : [
+          { id: 'people', label: t('monitoring.runners.figure.people'), value: count(total.people) },
+          {
+            id: 'core-hours',
+            label: t('monitoring.runners.figure.core-hours'),
+            value: total.coreSeconds === null ? '–' : coreHours(total.coreSeconds),
+          },
+          {
+            id: 'mean',
+            label: t('monitoring.runners.figure.mean'),
+            value: total.meanCores === null ? '–' : units.cores(total.meanCores),
+          },
+          { id: 'sessions', label: t('monitoring.runners.figure.sessions'), value: count(total.sessions) },
+          { id: 'workvms', label: t('monitoring.runners.figure.workvms'), value: count(total.workvms) },
+          // the first person of the hub's order is who used most
+          { id: 'top', label: t('monitoring.runners.figure.top'), value: top === undefined ? '–' : top.name },
+        ];
+  const query = range.id === DEFAULT_CAPACITY_RANGE ? '' : `?${RUNNERS_RANGE_KEY}=${range.id}`;
+  return (
+    <section className="flex min-w-0 flex-col gap-3" data-testid="monitoring.runners" data-range={range.id}>
+      <p className="text-sm text-gray-700">{t('monitoring.runners.intro')}</p>
+      <RangeRow testId="monitoring.runners.range" rangeKey={RUNNERS_RANGE_KEY} />
+      <ReadState read={read} failed="monitoring.runners.failed" testId="monitoring.runners" />
+      {usage !== null && items.length === 0 && (
+        <p className="text-gray-700" data-testid="monitoring.runners.empty">
+          {t('monitoring.runners.empty')}
+        </p>
+      )}
+      {usage !== null && items.length > 0 && (
+        <Overview
+          figures={figures}
+          total={items.length}
+          allTo={`/o/${encodeURIComponent(org)}/monitoring/runner-usage${query}`}
+          testId="monitoring.runners.overview"
+        >
+          <OverviewList
+            items={items}
+            getKey={runnerKey}
+            Row={RunnerRow}
+            label={t('monitoring.runners.list')}
+            rowAttributes={runnerAttributes}
+            testId="monitoring.runners.list"
+          />
+        </Overview>
+      )}
+    </section>
+  );
+}
+
+/** Both charts, each closed until asked for (module comment). */
+export function CapacityCharts({ org }: { readonly org: string }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-testid="monitoring.capacity-charts">
+      <Disclosure summary={t('monitoring.capacity.title')} urlKey="capacity" testId="monitoring.capacity.disclosure">
+        <CapacityChart org={org} />
+      </Disclosure>
+      <Disclosure summary={t('monitoring.runners.title')} urlKey="runners" testId="monitoring.runners.disclosure">
+        <RunnerUsage org={org} />
+      </Disclosure>
+    </div>
+  );
+}

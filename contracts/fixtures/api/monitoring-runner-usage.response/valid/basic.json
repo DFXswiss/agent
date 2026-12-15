@@ -1,0 +1,38 @@
+{
+  "from": "2026-12-14T10:00:00.000Z",
+  "to": "2026-12-14T11:00:00.000Z",
+  "step": 300,
+  "rollup": false,
+  "people": [
+    {
+      "user_id": "01930014-0000-7000-8000-000000000011",
+      "core_seconds": 2700.0,
+      "measured_seconds": 1800,
+      "session_core_seconds": 900.0,
+      "workvm_core_seconds": 1800.0,
+      "sessions": 1,
+      "workvms": 1,
+      "mean_cores": 0.75,
+      "share": 0.75
+    },
+    {
+      "user_id": "01930014-0000-7000-8000-000000000012",
+      "core_seconds": 900.0,
+      "measured_seconds": 900,
+      "session_core_seconds": 900.0,
+      "workvm_core_seconds": null,
+      "sessions": 1,
+      "workvms": 0,
+      "mean_cores": 0.25,
+      "share": 0.25
+    }
+  ],
+  "total": {
+    "people": 2,
+    "core_seconds": 3600.0,
+    "measured_seconds": 2700,
+    "sessions": 2,
+    "workvms": 1,
+    "mean_cores": 1.0
+  }
+}
