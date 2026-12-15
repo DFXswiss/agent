@@ -1,7 +1,7 @@
 // The switch of the device capacity on the start page (ADR-1291, feature `start_device_capacity`): on, the start page
 // of net free shows the devices' "Net free over time" below the subscriptions' one and the hourly charts of the used
-// device capacity, which the monitoring page shows as well. A module of its own, so the start page's chunk holds only
-// this question and loads the charts' code only while the switch is on (06-web.md section 12.2).
+// device capacity, which the monitoring page shows as well. A module of its own, so the start page reads the switch
+// without the monitoring code; the chart code (uPlot) loads only when a chart is drawn (06-web.md section 12.2).
 import type { StoreState } from '../store';
 import { DEVICE_CAPACITY_CHARTS, featureOn } from '../work/features';
 
