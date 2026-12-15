@@ -175,7 +175,7 @@ def replace_link(link: Any, auto_merge: object) -> Any:
 def test_the_auto_merge_reads_are_their_own_background_consumer(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[str, str | None]] = []
 
-    async def item(env: Any, target: Any, raw: object) -> dict[str, Any]:
+    async def item(env: Any, target: Any, raw: object, heads: Any = None) -> dict[str, Any]:
         seen.append(quota.CALLER.get())
         if raw == "fails":
             raise RuntimeError("records")
@@ -183,7 +183,7 @@ def test_the_auto_merge_reads_are_their_own_background_consumer(monkeypatch: pyt
 
     monkeypatch.setattr(automerge, "item", item)
     lines: list[str] = []
-    env: Any = SimpleNamespace(log=lines.append)
+    env: Any = SimpleNamespace(log=lines.append, context=SimpleNamespace())
     monkeypatch.setattr(watch, "_line", lambda env, text: lines.append(text))
     link: Any = SimpleNamespace(
         wg_id=TARGET.wg_id,

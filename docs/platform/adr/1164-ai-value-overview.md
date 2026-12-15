@@ -228,6 +228,7 @@ The settings tables are not behind the switch in the database (the migration alw
   Danach ist ein eigener Bugfix-PR für die zwei Ursachen erlaubt."
   In English: the two causes count as existing violations of `develop`, this change may be merged with them, and a bug-fix pull request of its own for the two causes is allowed after it.
   The decision covers these two causes and no other request above 100 ms; it adds no call to section 5 of [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md).
+  Both causes are repaired by pull request #1300 ([ADR-1300](1300-no-cold-platform-log-check-and-no-long-full-collection-in-a-request.md)).
 - The subscription value moves when a price or a tier changes: it is computed at read time from the settings, nothing is stored per task.
 - A subscription removed today disappears from every earlier period, because its rows are no longer readable; the answer names this.
 - Contract change AI-VALUE: three new routes, the feature `ai_value` in `features` of `GET /v1/config`, the read logs `read.org.costs.value` and `read.org.costs.value.settings`, the audit action `org.ai_value_settings` and the six view types `costs.value…` of the UI health report (`contracts/enums/ui-views.json`).

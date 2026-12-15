@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import agent_runner
+from agent_runner.github import autofix as github_autofix
 
 SOURCE = Path(agent_runner.__file__).resolve().parent
 
@@ -20,21 +21,43 @@ def _modules() -> dict[str, str]:
 
 
 def test_a_prompt_reaches_a_guest_only_through_the_speaker() -> None:
+    """The one other caller is the hub's order "fix merge conflicts" (`github/autofix.py`, ADR-1088 section 6): it is
+    the platform's own order with no person (05-runner.md, `runner.platform_prompt` cause `fix_order`), it must reach
+    the guest with `first` and is never handed without it, so it cannot take the speaker's retry without the sender
+    line; it still sends the platform's sender line (`speaker.platform_line`). Its GitHub work acts with the task
+    owner's identity like every turn (`github.identity`, ADR-636), never with the person of a turn."""
     callers = sorted(name for name, text in _modules().items() if ".register_prompt(" in text)
-    assert callers == ["prompts/speaker.py"]
+    assert callers == ["github/autofix.py", "prompts/speaker.py"]
+    autofix = _modules()["github/autofix.py"]
+    assert "speaker.platform_line(LINE, order.text)" in autofix
+    assert "register_prompt(session_id, order.prompt_id, order.text, line, first=True)" in autofix
+    # the stored row names no person (`actor_id` NULL, not typed): the order is the platform's own
+    assert "actor_id, cause, actor_typed, priority, handed_at, hold_until) VALUES (%s, %s, NULL, %s, false," in (
+        github_autofix.HAND
+    )
 
 
 def test_every_platform_prompt_records_the_person_of_its_turn() -> None:
     writers = {name: text for name, text in _modules().items() if "speaker.PLATFORM_" in text}
     assert sorted(writers) == [
         "billing/pause.py",
+        "contexts/obligations.py",
         "github/keeper.py",
         "github/moved_target.py",
         "model/fallback.py",
         "model/retry.py",
         "pings/wake.py",
     ]
+    # the instruction of a merge obligation (ADR-1153) is handed through the branch keeper's notice, which stores the
+    # person of the turn it continues (`keeper.notify` -> `acting.continue_turn`)
+    delegates = {"contexts/obligations.py": "keeper.notify("}
+    keeper = _modules()["github/keeper.py"]
+    notify = keeper[keeper.index("async def notify(") : keeper.index("# -- rows")]
+    assert "await acting.continue_turn(" in notify
     for name, text in writers.items():
+        if name in delegates:
+            assert delegates[name] in text, name
+            continue
         assert "acting.continuation(" in text or "acting.continue_turn(" in text, name
 
 

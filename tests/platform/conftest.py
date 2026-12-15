@@ -111,8 +111,9 @@ def pytest_runtest_protocol(item: pytest.Item) -> Iterator[None]:
 def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
     """A test marked `timing` asserts wall-clock bounds, and coverage tracing slows the measured code several times
     (CONTRIBUTING, "Tests marked `timing`"): its call runs without the tracer of `coverage run`, which goes on with the
-    next test. The legacy suite runs these tests in a step of their own instead (`test.yml`); the shards of
-    `platform-runner` run them in place, so a test file stays whole on its shard.
+    next test. Both suites run these tests in a job of their own: the legacy suite without coverage (`test.yml`), the
+    platform suite one at a time under `coverage run` (`platform-runner.yml`, job `timing`, `-n 0`), never next to the
+    four xdist workers of a shard, whose load decided their bounds (run 49555973701).
 
     Its call also starts with the objects that the tests before it left in this worker frozen (`gc.freeze`): the
     collector then scans only what the test itself makes, as a process of its own would, instead of the heap of
