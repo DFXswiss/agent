@@ -153,11 +153,13 @@ The hint kinds of the runner's registry (`<area>/hints.py:HANDLERS`).
 
 Paths are below `src/agent_runner`, except where a path names its package.
 
-- **Pull request watch** (P3, P5, P6, P7): `github/watch.py` with the route `GET`/`POST /v1/device/pr-watch` reads every linked pull request of a session on this device, its conflict, the pull request text rule (`github/pull_text.py`, P7) and the auto-merge facts (`github/automerge.py` `facts_of`, `read_facts`, from `watch._auto_merge`, P5).
+- **Pull request watch** (P3, P4, P5, P6, P7): `github/watch.py` with the route `GET`/`POST /v1/device/pr-watch` reads every linked pull request of a session on this device, its conflict, the pull request text rule (`github/pull_text.py`, P7) and the auto-merge facts (`github/automerge.py` `facts_of`, `read_facts`, from `watch._auto_merge`, P5).
   - The merge, the ready marking and the gate dispatch of auto-merge run there as well, reported with `POST /v1/device/auto-merge-attempts` (P6).
-  - Moves to: the hub's reader of ADR-1137 for the state (P3), the hub for facts, text rule and merge (P5, P7, P6).
-- **Branch keeper and moved target** (P9): `github/keeper.py`, `github/keeper_migrations.py`, `github/moved_target.py` and the batch reads `github/pullbatch.py`, in the task `github_branch_keeper`.
-  - Moves to: the hub (open decisions D-4 and D-5).
+  - The device writes notices to the session itself (P4): the watch's `_told` (`github/watch.py` line 1637) hands the text of `automerge.tell_text` (`github/automerge.py` line 2139), with the device's own notices `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY` (lines 275 to 279).
+  - Moves to: the hub's reader of ADR-1137 for the state (P3), the hub for facts, text rule and merge (P5, P7, P6), the hub's notices (P4).
+- **Branch keeper and moved target** (P9, P4): `github/keeper.py`, `github/keeper_migrations.py`, `github/moved_target.py` and the batch reads `github/pullbatch.py`, in the task `github_branch_keeper`.
+  - The keeper writes its notices to the session itself (`notice_of`, `github/keeper.py` line 1101, P4).
+  - Moves to: the hub (open decisions D-4 and D-5), the hub's notices (P4).
 - **Repository overview** (P1): `github/overview.py`, `GET`/`POST /v1/device/repo-overview` and the hint `repo_overview`, retired by ADR-1137 section 9.
   - Moves to: nothing; it is deleted.
 - **Pull request state through a device** (P2): the device request `github.pull_status` (`github/requests.py`, `github/pull_status.py`), asked through `GET /v1/me/devices?purpose=pull_status` by `src/agent_platform/pulls.py`.
@@ -166,14 +168,16 @@ Paths are below `src/agent_runner`, except where a path names its package.
 - **Outcomes and obligations** (P8): `contexts/outcomes.py`, `contexts/obligations.py`, `POST /v1/device/pr-outcomes`, in the task `contexts`.
   - Moves to: the hub's state of merged pull requests.
 - **Notices to sessions** (P4): `monitor/notices.py` (`PUT /v1/device/monitor/notices/{}`), started by the reconcile step `monitor`, hands the hub's monitor notices to the hosted orchestrator.
+  - The device also writes notices itself: the watch's `_told` (`github/watch.py` line 1637) with `automerge.tell_text` (`github/automerge.py` line 2139) and the device's own `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY` (lines 275 to 279), and the keeper's `notice_of` (`github/keeper.py` line 1101).
+  - The guard lists a module once: `github/watch.py`, `github/automerge.py` and `github/keeper.py` carry several packages and are counted under their first (P3, P5, P9), so these notices have no entry of their own in `P4.json`.
   - Moves to: one route for orders from the hub to a session; the hub writes every notice.
 - **Approval gate** (P10): `github/approval_gate.py` with the legacy `agent_cli.a38_guard`, the check run `agent/approval`.
-  - Moves to: a job of the hub.
+  - Moves to: a job of the hub (open decisions D-1 for writing the check run and D-3).
 - **CI controller, coordination part** (P11a): `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py`, `ci/publish.py` and `ci/links.py` (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`), in the task `ci`.
   - What they do: polling of pull requests, the start rule, the Review 1 hold, the gate dispatch, `/agent-ci` orders, the status `agent/migrations`, release pull requests, statuses and the attribution of CI to tasks.
   - The side effects of session operations that serve coordination belong here as well: `pull_update.start_gate` (the gate dispatch) and the label `ci` of the platform's Review 1 (`comments.label_first`).
   - Running a check itself stays `execution:CI`.
-  - Moves to: the hub.
+  - Moves to: the hub (open decision D-1 for its statuses, check runs and dispatches).
 - **CI job queue** (P11b): the queue of CI jobs of the controller (WP-20 of ADR-820, E-78).
   - Moves to: the hub (open decision D-6).
 - **Leftovers** (P12): the App webhook audit of `github/budgets.py` (`read_apps`, in the task `github_budgets`) and the operator audit `github/operator_audit.py`.
@@ -228,14 +232,14 @@ Each package is its own pull request: it moves its items to the hub, removes the
 - **P1** Delete the device reader of ADR-1035: `github/overview.py`, the task `github_repo_overview`, the hint `repo_overview` and `/v1/device/repo-overview`.
 - **P2** `pr show`, `pr list --fresh` and `pr fix-conflicts` answer from the hub's state, also for a kept conflict; the request kind `github.pull_status` goes.
 - **P3** The watch's state comes from the hub's reader of ADR-1137: `github/watch.py`, `/v1/device/pr-watch`.
-- **P4** One route for orders from the hub to a session; the hub writes every notice (`monitor/notices.py`, the step `monitor`).
+- **P4** One route for orders from the hub to a session; the hub writes every notice (`monitor/notices.py`, the step `monitor`, the watch's `_told` with `automerge.tell_text` and its `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY`, the keeper's `notice_of`).
 - **P5** The auto-merge facts are read on the hub, with every read error shown with GitHub's error and the quota (`github/automerge.py`).
 - **P6** The auto-merge is carried out on the hub (`/v1/device/auto-merge-attempts`); needs D-1.
 - **P7** The pull request text rule runs on the hub (`github/pull_text.py`).
 - **P8** Outcomes and obligations come from the hub's state (`contexts/outcomes.py`, `contexts/obligations.py`, the coordination of the task `contexts`).
 - **P9** Branch keeper and moved-target check run on the hub (the task `github_branch_keeper`); needs D-4 and D-5.
-- **P10** The approval gate runs as a job of the hub (the task `github_approval_gate`, `agent_cli.a38_guard`).
-- **P11a** The coordination part of the CI controller moves to the hub: `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py`, `ci/publish.py`, `ci/links.py`, `start_gate`, `label_first`.
+- **P10** The approval gate runs as a job of the hub (the task `github_approval_gate`, `agent_cli.a38_guard`); needs D-1 and D-3.
+- **P11a** The coordination part of the CI controller moves to the hub: `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py`, `ci/publish.py`, `ci/links.py`, `start_gate`, `label_first`; needs D-1.
 - **P11b** The CI job queue lives on the hub (WP-20, E-78); needs D-6.
 - **P12** The leftovers: App webhook alarms (`github_budgets`), the event feed, the operator audit, WP-12 (`mode_drivers`) and WP-34 (the Telegram bridge).
 

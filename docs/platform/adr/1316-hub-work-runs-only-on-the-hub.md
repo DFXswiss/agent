@@ -41,7 +41,8 @@ The chain in the code (line numbers of `develop` 6bb135b, paths below `src/`):
 - `_one` first runs `_link_round`, which reads the pull request with the session's identity; when that client's budget is low (`client.low()`, `watch.py` lines 1189 to 1192), only `_link_round` ends, with `checking` and the reason `quota`.
 - `_one` then calls `_auto_merge` for every link that is an auto-merge candidate, whatever `_link_round` found (`watch.py` lines 1487 to 1489).
 - `_auto_merge` reaches `automerge.facts_of`, which reads the facts of the head (`read_facts`) through `merger_client`, a client of the merge account (`automerge.py` lines 1683 to 1717); neither checks `client.low()`, so the facts reads go on spending the bucket while it is low.
-- When such a read fails - with the bucket spent, GitHub refuses it with its rate limit - `facts_of` catches every exception, logs only its type and returns `None` (`automerge.py` lines 1715 to 1717).
+- With the bucket spent such a read fails as `rate_limited`, either from GitHub's own refusal (`client.py` lines 631 to 634) or from the device's closed rate gate, which refuses it locally without sending it when the wait exceeds 60 seconds (`RATE_WAIT_MAX_S`, `client.py` lines 92 and 530 to 542).
+- `facts_of` catches every exception, logs only its type and returns `None` (`automerge.py` lines 1715 to 1717).
 - The hub turns `facts is None` into `waiting` with the reason `unread`, without the error and without the quota (`agent_hub/automerge/conditions.py` lines 240 and 241, `agent_hub/automerge/store.py` lines 695 to 703).
 - `agent-platform pr show` reads through the device request `github.pull_status` whenever the kept state is missing or not current (`agent_platform/pulls.py` lines 43 and 44; `_with_states` reads stale states by default, `read_stale=True`, lines 613 and 631), with `--fresh` and for every kept conflict (lines 47 and 48, 780 to 782).
 - `pr list --fresh` (lines 44 and 45) and `pr fix-conflicts` read through the same device request (`agent_runner/github/pull_status.py`), and all of them failed the same way.
@@ -97,7 +98,8 @@ A side effect of a session operation that serves coordination (for example the g
 ### 3. The hub carries out coordination itself
 
 - The hub reads and writes GitHub for coordination with its own credentials, never through a device.
-- The hub keeps its own rate-limit budget per credential: it caches, uses conditional requests (`ETag`, `If-None-Match`) and backs off on GitHub's limits, as ADR-1137 section 3 does for the core repositories.
+- The hub keeps its own rate-limit budget per credential, coalesces its reads and holds them on GitHub's limits, as ADR-1137 section 3 does for the core repositories (its rate budget, the coalescing of reads per pull request and its guard with the state `throttled`).
+- New beyond ADR-1137: the hub caches what it read and asks GitHub with conditional requests (`ETag` with `If-None-Match`), so an unchanged answer costs no request of the budget.
 - Coordination never spends the bucket of the sessions.
 
 ### 4. Read failures are loud
@@ -147,14 +149,14 @@ The inventory lists them with their items:
 - P1: delete the device reader of ADR-1035 (`github/overview.py`, `/v1/device/repo-overview`).
 - P2: `pr show`, `pr list` and `pr fix-conflicts` answer from the hub's state; the request kind `github.pull_status` goes.
 - P3: the watch's state comes from the hub's reader (ADR-1137) instead of the device's reads.
-- P4: a generic route for orders from the hub to a session; the hub writes every notice.
+- P4: a generic route for orders from the hub to a session; the hub writes every notice, also those the device writes itself today (the watch's `_told`, `automerge.tell_text` with the device's own notices, the keeper's `notice_of`, the monitor notices).
 - P5: the auto-merge facts are read on the hub, with loud read errors (section 4).
 - P6: the auto-merge is carried out on the hub (needs D-1).
 - P7: the pull request text rule runs on the hub.
 - P8: outcomes and obligations of merged pull requests come from the hub's state.
 - P9: the branch keeper and the moved-target check run on the hub (D-4, D-5).
-- P10: the approval gate runs as a job of the hub.
-- P11a: the coordination part of the CI controller moves to the hub.
+- P10: the approval gate runs as a job of the hub (needs D-1 for its check run `agent/approval`, and D-3 for what of the central executor it takes).
+- P11a: the coordination part of the CI controller moves to the hub (needs D-1 for its statuses, check runs and gate dispatches).
 - P11b: the CI job queue lives on the hub (WP-20 of ADR-820, E-78); D-6 decides how a CI job gets its code.
 - P12: the rest: the alarms of the App webhooks, the trimmed event feed, the operator audit, WP-12 (the mode drivers) and WP-34 (the Telegram bridge).
 
@@ -163,7 +165,8 @@ The inventory lists them with their items:
 The owner is being asked; none of these is decided here.
 
 - **D-1 A write credential on the hub.**
-  Merge, ready marking and gate dispatch need a GitHub credential that can write.
+  Merge, ready marking and gate dispatch need a GitHub credential that can write, and so do check runs and commit statuses: the approval gate writes the check run `agent/approval`, and the CI controller writes statuses and check runs and dispatches the gate (`src/agent_runner/ci/github.py` lines 22, 79 and 83).
+  P6, P10 and P11a need it.
   Recommended: a second GitHub App that only the hub holds, with only the write permissions these need, beside the read-only App of ADR-1137.
 - **D-2 Repositories that are not core repositories.**
   ADR-1137 reads only the core repositories; whether and how the hub coordinates the pull requests of other repositories is open.
