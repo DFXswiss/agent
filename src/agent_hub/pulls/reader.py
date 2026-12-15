@@ -24,7 +24,9 @@ pass at a time. A pass:
    holds due: a pull request in full (all pages of its comments and checks), written by
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
    `UNKNOWN` is read again after 2, 4, 8, 16 and 30 seconds and then every 30 seconds (reason `mergeable`);
-4. sends the frame `pulls` (`{org_id}`, `frames.send`) to the readers of every organization whose stored answer
+4. builds the facts of auto-merge of the due pull requests (`agent_hub.automerge.hubfacts.build_due`, ADR-1316 P5:
+   after the reader wrote a pull request again, its head moved, or the build aged; a few per pass);
+5. sends the frame `pulls` (`{org_id}`, `frames.send`) to the readers of every organization whose stored answer
    changed.
 
 The CI of a head and the class, `counted`, `merge_ready`, `release` and `on_head` come from `agent_hub.pulls.derive`,
@@ -128,7 +130,15 @@ class Reader:
             with transaction(context.pool) as connection:
                 readable = [repo for repo in store.listed(connection) if repo.full_name is not None]
             await self._read_queue(context, {repo.id: repo for repo in readable}, changed)
+            # the facts of auto-merge after the reader's own reads, on its loop and budget (ADR-1316 P5)
+            from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
+
+            await hubfacts.build_due(context, self.app, {repo.id: repo.org_id for repo in readable})
         except Held:
+            self.was_held = True
+        except GitHubAppError as error:  # a build the budget held (`hubfacts.build_due` raises only those)
+            if error.code not in HOLDING:
+                raise
             self.was_held = True
         return changed
 

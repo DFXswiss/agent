@@ -38,6 +38,7 @@ import base64
 import json
 import re
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -66,6 +67,8 @@ RECONCILE_SECONDS = 60
 SLOW_RECONCILE_SECONDS = 300
 HOLD_SECONDS = 60
 """How long every query waits after a rate limit answer that names no time (GitHub: at least one minute)."""
+ETAGS_MAX = 4096
+"""The REST addresses whose ETag and answer `GitHubApp.rest` keeps (ADR-1316 P5), the least recently used dropped."""
 MAX_WAIT_SECONDS = 24 * 3600
 """The latest a hold or a reset GitHub names may lie ahead: a later (or absurd) time is taken as this one, so every
 time the guard keeps can be written as a date (`iso`). GitHub's hourly window never names more than an hour."""
@@ -381,6 +384,8 @@ class GitHubApp:
         self._token: _Token | None = None
         self._lock = asyncio.Lock()
         self.guard = RateGuard()
+        self.etags: OrderedDict[tuple[str, tuple[tuple[str, str], ...]], tuple[str, Any, str]] = OrderedDict()
+        """The ETag, JSON and `Link` header of every REST address read (`rest`), the least recently used first."""
 
     def __repr__(self) -> str:
         return f"GitHubApp(app_id={self._app.app_id}, installation_id={self._app.installation_id})"
@@ -395,7 +400,14 @@ class GitHubApp:
         return {"reader": "ok", "reconcile_seconds": self.guard.reconcile_seconds(now)}
 
     async def _send(
-        self, path: str, authorization: str, payload: Mapping[str, Any] | None
+        self,
+        path: str,
+        authorization: str,
+        payload: Mapping[str, Any] | None,
+        *,
+        method: str = "POST",
+        params: Mapping[str, str | int] | None = None,
+        etag: str | None = None,
     ) -> tuple[int, httpx.Headers, bytes]:
         headers = {
             "Accept": "application/vnd.github+json",
@@ -403,11 +415,15 @@ class GitHubApp:
             "User-Agent": USER_AGENT,
             "X-GitHub-Api-Version": API_VERSION,
         }
+        if etag is not None:
+            headers["If-None-Match"] = etag
+        url = f"{self._api_url}{path}"
+        body = payload if method == "POST" else None
         try:
             async with (
                 asyncio.timeout(TIMEOUT_SECONDS),
                 httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=self._transport, follow_redirects=False) as client,
-                client.stream("POST", f"{self._api_url}{path}", headers=headers, json=payload) as response,
+                client.stream(method, url, headers=headers, json=body, params=dict(params or {})) as response,
             ):
                 return response.status_code, response.headers, await _body(response)
         except (TimeoutError, httpx.TimeoutException):
@@ -507,6 +523,58 @@ class GitHubApp:
                 await self._drop(token)
             raise self._refusal(status, headers, body)
         return self._answer(status, body)
+
+    async def rest(self, path: str, params: Mapping[str, str | int] | None = None) -> RestAnswer:
+        """One `GET` of GitHub's REST API with the installation token (ADR-1316 P5: the facts of auto-merge), as a
+        conditional request: the answer of the same address and query read before is sent back with its ETag
+        (`If-None-Match`), and GitHub's `304` - which counts against no budget - answers from the kept body (`etags`,
+        at most `ETAGS_MAX` addresses, the oldest dropped first). The guard refuses it `throttled` before any request
+        while the budget is paused or held, like `graphql`; every other status than `200` and `304` is the
+        `GitHubAppError` of `_refusal` (a rate limit holds the reader), a body that is no JSON `invalid_answer`."""
+        if not path.startswith("/") or "?" in path:
+            raise ValueError("a REST path of the reader starts with / and carries no query")
+        self._admitted()
+        token = await self.token()
+        self._admitted()
+        key = (path, tuple(sorted((name, str(value)) for name, value in (params or {}).items())))
+        kept = self.etags.get(key)
+        status, headers, body = await self._send(
+            path, f"Bearer {token}", None, method="GET", params=params, etag=None if kept is None else kept[0]
+        )
+        self._observe(headers)
+        if status == 304 and kept is not None:
+            self.etags.move_to_end(key)
+            return RestAnswer(kept[1], kept[2], cached=True)
+        if status != 200:
+            if status == 401:
+                await self._drop(token)
+            raise self._refusal(status, headers, body)
+        data = _json(body)
+        if data is None and body.strip() != b"null":
+            raise GitHubAppError("invalid_answer", status)
+        link = headers.get("link") or ""
+        etag = headers.get("etag")
+        if etag is not None:
+            self.etags[key] = (etag, data, link)
+            self.etags.move_to_end(key)
+            while len(self.etags) > ETAGS_MAX:
+                self.etags.popitem(last=False)
+        return RestAnswer(data, link)
+
+
+@dataclass(frozen=True)
+class RestAnswer:
+    """A REST answer of `GitHubApp.rest`: its JSON (`data`), GitHub's `Link` header (empty without one, for the
+    pages of a list) and whether it came from the ETag cache (`cached`)."""
+
+    data: Any
+    link: str = ""
+    cached: bool = False
+
+    @property
+    def has_next(self) -> bool:
+        """GitHub's `Link` header names a next page."""
+        return 'rel="next"' in self.link
 
 
 def reader_status(app: GitHubApp | None) -> dict[str, Any]:

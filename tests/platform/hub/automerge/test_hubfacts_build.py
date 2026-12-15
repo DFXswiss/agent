@@ -1,0 +1,423 @@
+"""The hub's build of the facts of auto-merge of one head (`hubfacts.build`, ADR-1316 P5), step by step as the
+device's `read_facts` read them, with every failing value - GitHub as an in-memory read (`Answers`), the rule modules
+of the other pieces of P5 as stand-ins of their interface (`agent_hub.automerge.rules.__init__`; their own parity tests
+cover them)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_hub.automerge import hubfacts
+from agent_hub.pulls.github_app import GitHubAppError
+
+REPO = "o/r"
+NUMBER = 7
+HEAD = "a" * 40
+MERGE = "b" * 40
+NOW = datetime(2026, 12, 15, 20, 0, tzinfo=UTC)
+
+
+@dataclass
+class Answers:
+    """GitHub as the rule modules read it (`rules.read.GitHubRead`): answers by path, a failure where it is an
+    exception; `pulls` answers the pull request one read after the other."""
+
+    answers: dict[str, Any] = field(default_factory=dict)
+    files: dict[str, Any] = field(default_factory=dict)
+    pulls: list[dict[str, Any]] = field(default_factory=list)
+
+    def _found(self, path: str) -> Any:
+        found = self.answers[path]
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    async def get(self, path: str, params: Any = None) -> Any:
+        if path == f"/repos/{REPO}/pulls/{NUMBER}":
+            return self.pulls.pop(0) if len(self.pulls) > 1 else self.pulls[0]
+        return self._found(path)
+
+    async def items(self, path: str, *, key: str | None = None, params: Any = None, max_pages: int = 10) -> Any:
+        found = self._found(path)
+        return found[key] if key is not None else found
+
+    async def file(self, repo: str, path: str, ref: str) -> Any:
+        found = self.files.get(path)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+
+def pull(**change: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "state": "open",
+        "merged": False,
+        "draft": False,
+        "mergeable": True,
+        "mergeable_state": "clean",
+        "changed_files": 2,
+        "merge_commit_sha": MERGE,
+        "labels": [{"name": "web"}],
+        "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": "O/R"}},
+        "base": {"ref": "develop", "repo": {"default_branch": "develop"}},
+    }
+    found.update(change)
+    return found
+
+
+def run_(name: str, conclusion: str = "success", suite: int | None = 1, status: str = "completed") -> dict[str, Any]:
+    return {"name": name, "status": status, "conclusion": conclusion, "check_suite": {"id": suite}}
+
+
+def world() -> Answers:
+    base = f"/repos/{REPO}"
+    return Answers(
+        answers={
+            f"{base}/pulls/{NUMBER}/files": [{"filename": "src/a.py"},
+                                             {"filename": "b.md", "previous_filename": "c.md"}],
+            f"{base}/commits/{HEAD}/check-runs": {"check_runs": [run_("check")]},
+            f"{base}/commits/{HEAD}/status": {"statuses": [{"context": "agent/migrations", "state": "success"}],
+                                               "total_count": 1},
+            f"{base}/commits/{MERGE}/check-runs": {"check_runs": [run_("lint", suite=None)]},
+            f"{base}/commits/{MERGE}/status": {"statuses": [], "total_count": 0},
+            f"{base}/actions/runs": {"workflow_runs": [
+                {"id": 1, "path": ".github/workflows/check.yml", "status": "completed", "conclusion": "success",
+                 "created_at": "2026-12-15T10:00:00Z", "check_suite_id": 1, "pull_requests": [{"number": NUMBER}]},
+                {"id": 2, "path": ".github/workflows/cancel.yml", "status": "completed", "conclusion": "skipped",
+                 "created_at": "2026-12-15T10:00:00Z", "check_suite_id": 9, "pull_requests": []},
+                {"id": 3, "path": ".github/workflows/other.yml", "status": "completed", "conclusion": "failure",
+                 "check_suite_id": 5, "pull_requests": [{"number": 99}]},
+            ]},
+            f"{base}/pulls/{NUMBER}/reviews": [
+                {"id": 1, "user": {"login": "dev-one"}, "state": "APPROVED", "commit_id": HEAD},
+                {"id": 2, "user": {"login": "dev-two"}, "state": "APPROVED", "commit_id": HEAD},
+                {"id": 3, "user": {"login": "app[bot]"}, "state": "APPROVED", "commit_id": HEAD},
+                {"id": 4, "user": {"login": "dev-three"}, "state": "APPROVED", "commit_id": HEAD},
+            ],
+            f"{base}/collaborators/dev-one/permission": {"permission": "write"},
+            f"{base}/collaborators/dev-two/permission": {"permission": "read"},
+            f"{base}/collaborators/dev-three/permission": GitHubAppError("not_found", 404),
+            f"{base}/activity": [{"after": HEAD, "timestamp": "2026-12-15T09:00:00Z"},
+                                 {"after": "c" * 40, "timestamp": "2026-12-15T11:00:00Z"}],
+            f"{base}/commits/{HEAD}": {"commit": {"committer": {"date": "2026-12-15T08:00:00Z"}}},
+            base: {"allow_merge_commit": False, "allow_squash_merge": True, "default_branch": "develop"},
+            f"{base}/rules/branches/develop": [],
+        },
+        files={".github/auto-merge.json": json.dumps({"schema": "auto-merge/v1",
+                                                      "classes": {"markdown": {"paths": ["**/*.md"]}}})},
+        pulls=[pull()],
+    )  # fmt: skip
+
+
+CONFIG = {
+    "auto_merge": {"bases": ["develop"], "protected_paths": ["secret/**"]},
+    "a38": {"exclude": ["main"]},
+    "lifecycle": {
+        "required_workflows": [".github/workflows/check.yml"],
+        "ignored_workflows": [".github/workflows/cancel.yml"],
+        "required_checks": {".github/workflows/check.yml": ["check"]},
+    },
+}
+
+
+@dataclass
+class Rules:
+    """Stand-ins of the rule modules of the other pieces (their interface only)."""
+
+    config: Any = field(default_factory=lambda: dict(CONFIG))
+    policy_loads: bool = True
+    gate: bool = True
+    light: bool = True
+    migrations: Any = "success"
+    wording: bool = True
+
+    def modules(self) -> dict[str, Any]:
+        rules = self
+
+        async def trusted(read: Any, repo: str, default_branch: str) -> Any:
+            if isinstance(rules.config, Exception):
+                raise rules.config
+            return rules.config
+
+        def load() -> Any:
+            if not rules.policy_loads:
+                raise ValueError("does not load")
+            return SimpleNamespace(release_rule_bases=lambda: frozenset({"staging"}))
+
+        async def guard_of(read: Any, repo: str, head: str, base_ref: str) -> tuple[str, str]:
+            return "success", "approval"
+
+        async def state(read: Any, repo: str, base_ref: str, statuses: Any) -> str:
+            if isinstance(rules.migrations, Exception):
+                raise rules.migrations
+            return str(rules.migrations)
+
+        async def files(read: Any, repo: str, base_ref: str, paths: Any) -> bool:
+            return paths is None
+
+        async def gate_passes(*_: Any) -> bool:
+            return rules.gate
+
+        async def light_passes(*_: Any) -> bool:
+            return rules.light
+
+        async def guarded(*_: Any) -> Any:
+            return SimpleNamespace(draft_hold="none", review1="clean", review2="clean")
+
+        async def keeps(*_: Any) -> bool:
+            return rules.wording
+
+        return {
+            "guard_config": SimpleNamespace(trusted=trusted),
+            "policy": SimpleNamespace(load=load, guard_of=guard_of,
+                                      own_verdicts=lambda base: frozenset({"agent/approval"})),
+            "migrations": SimpleNamespace(state=state, files=files),
+            "gate": SimpleNamespace(gate_passes=gate_passes, light_passes=light_passes),
+            "guard": SimpleNamespace(guarded=guarded),
+            "text": SimpleNamespace(keeps=keeps),
+        }  # fmt: skip
+
+
+@pytest.fixture
+def rules(monkeypatch: pytest.MonkeyPatch) -> Rules:
+    found = Rules()
+    monkeypatch.setattr(hubfacts, "_rules", found.modules)
+    return found
+
+
+def build(read: Answers, protected: tuple[str, ...] = (".github/workflows/**",)) -> hubfacts.Built:
+    return asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=protected, now=NOW))
+
+
+EXPECTED = {
+    "open": True,
+    "draft": False,
+    "fork": False,
+    "base_listed": True,
+    "base_release": False,
+    "base_default": True,
+    "base_excluded": False,
+    "base_release_rule": False,
+    "mergeable": True,
+    "guard": "success",
+    "checks": "success",
+    "migrations": "success",
+    "draft_hold": "none",
+    "review2": "clean",
+    "changes_requested": False,
+    "approvals": 1,
+    "protected": False,
+    "head_at": "2026-12-15T09:00:00.000Z",
+    "change_class": "none",
+    "head_release": False,
+    "review1": "clean",
+    "guard_source": "approval",
+    "migration_files": False,
+    "wording": True,
+    "merge_methods": ["squash", "rebase"],
+    "light_missing": False,
+    "red_checks": False,
+}
+
+
+def test_the_facts_of_a_finished_head(rules: Rules) -> None:
+    built = build(world())
+    assert (built.head_sha, built.base_ref) == (HEAD, "develop")
+    assert built.facts == EXPECTED
+    assert built.lists["read"] is True
+    assert [run["name"] for run in built.lists["runs"]] == ["check", "lint"]
+    assert built.lists["runs"][1]["suite"] is None
+
+
+def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
+    read = world()
+    base = f"/repos/{REPO}"
+    read.answers[f"{base}/pulls/{NUMBER}/files"] = GitHubAppError("unavailable", 502)
+    read.answers[f"{base}/commits/{MERGE}/check-runs"] = GitHubAppError("unavailable", 502)
+    read.answers[f"{base}/pulls/{NUMBER}/reviews"] = GitHubAppError("forbidden", 403)
+    read.answers[f"{base}/activity"] = GitHubAppError("unavailable", 502)
+    read.answers[base] = GitHubAppError("unavailable", 502)
+    read.files[".github/auto-merge.json"] = GitHubAppError("unavailable", 502)
+    rules.policy_loads, rules.gate, rules.light, rules.wording = False, False, False, False
+    rules.migrations = GitHubAppError("unavailable", 502)
+    built = build(read)
+    assert built.facts == {
+        **EXPECTED,
+        "base_release_rule": True,
+        "checks": "failure",
+        "migrations": "success",  # the head's lists read; the migration status of its own module failed...
+        "changes_requested": True,
+        "approvals": 0,
+        "protected": True,
+        "head_at": "2026-12-15T20:00:00.000Z",
+        "migration_files": True,
+        "wording": False,
+        "merge_methods": [],
+        "red_checks": True,
+    } | {"migrations": "failure"}
+    assert built.lists == {"read": False, "runs": [], "statuses": []}
+
+
+def test_the_budget_is_never_a_failing_value(rules: Rules) -> None:
+    """A failure of the budget is raised from every read that otherwise gives a failing value (`rules.read`)."""
+    base = f"/repos/{REPO}"
+    for path in (
+        f"{base}/pulls/{NUMBER}/files",
+        f"{base}/commits/{HEAD}/check-runs",
+        f"{base}/actions/runs",
+        f"{base}/pulls/{NUMBER}/reviews",
+        f"{base}/collaborators/dev-one/permission",
+        f"{base}/activity",
+        f"{base}/commits/{HEAD}",
+        f"{base}/rules/branches/develop",
+    ):
+        read = world()
+        read.answers[path] = GitHubAppError("rate_limited", 403)
+        with pytest.raises(GitHubAppError, match="rate_limited"):
+            build(read)
+    read = world()
+    read.files[".github/auto-merge.json"] = GitHubAppError("throttled")
+    with pytest.raises(GitHubAppError, match="throttled"):
+        build(read)
+    read = world()
+    rules.migrations = GitHubAppError("throttled")
+    with pytest.raises(GitHubAppError, match="throttled"):
+        build(read)
+
+
+def test_a_pull_request_that_cannot_be_built(rules: Rules) -> None:
+    read = world()
+    read.pulls = [pull(head={"sha": "short"})]
+    with pytest.raises(hubfacts.Unbuilt, match="pull_invalid"):
+        build(read)
+    read.pulls = [pull(base={"ref": "develop", "repo": {}})]
+    read.answers[f"/repos/{REPO}"] = {"default_branch": None}
+    with pytest.raises(hubfacts.Unbuilt, match="pull_invalid"):
+        build(read)
+    read = world()
+    rules.config = ValueError("refused by the guard's schema")
+    with pytest.raises(hubfacts.Unbuilt, match="config_invalid"):
+        build(read)
+    rules.config = dict(CONFIG)
+    read = world()
+    read.pulls = [pull(), pull(head={"sha": "c" * 40})]
+    with pytest.raises(hubfacts.Moved):
+        build(read)
+
+
+def test_the_default_branch_of_the_repository_and_a_fork_and_a_release_head(rules: Rules) -> None:
+    read = world()
+    read.pulls = [pull(base={"ref": "develop", "repo": {}}, head={"sha": HEAD, "ref": "develop", "repo": None})]
+    built = build(read)
+    assert (built.facts["base_default"], built.facts["fork"], built.facts["head_release"]) == (True, True, False)
+    read = world()
+    read.pulls = [pull(head={"sha": HEAD, "ref": "Staging", "repo": {"full_name": "o/r"}})]
+    assert build(read).facts["head_release"] is True
+    read.pulls = [pull(head={"sha": HEAD, "ref": "main", "repo": {"name": "unread"}})]
+    assert build(read).facts["head_release"] is True  # the head's repository does not read: counts as a release
+    read.pulls = [pull(head={"sha": HEAD, "ref": None, "repo": {"full_name": "o/r"}})]
+    assert build(read).facts["head_release"] is True
+
+
+@pytest.mark.parametrize(
+    ("change", "facts"),
+    [
+        # no lifecycle at all: nothing required, no workflow read
+        ({"config": {}}, {"checks": "success", "light_missing": False}),
+        # a required workflow without any run on the head or the merge commit
+        ({"lifecycle": {"required_workflows": [".github/workflows/none.yml"]}}, {"checks": "pending",
+                                                                                "light_missing": True}),
+        # workflow runs that do not read: the requirement and the ignored suites fail closed
+        ({"runs": GitHubAppError("unavailable", 502)}, {"checks": "failure"}),
+        # only ignored workflows: a run that does not read fails closed as well
+        ({"lifecycle": {"required_workflows": [], "ignored_workflows": ["x"]},
+          "runs": GitHubAppError("unavailable", 502)}, {"checks": "failure"}),
+    ],
+)  # fmt: skip
+def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], facts: dict[str, Any]) -> None:
+    read = world()
+    if "config" in change:
+        rules.config = change["config"]
+    if "lifecycle" in change:
+        rules.config = {**CONFIG, "lifecycle": change["lifecycle"]}
+    if "runs" in change:
+        read.answers[f"/repos/{REPO}/actions/runs"] = change["runs"]
+    found = build(read).facts
+    assert {name: found[name] for name in facts} == facts
+
+
+@pytest.mark.parametrize(
+    ("answers", "readable"),
+    [
+        ({"check-runs": {"check_runs": ["not a run"]}}, False),
+        ({"check-runs": {"check_runs": [run_("check", status="Done")]}}, False),
+        ({"status": {"statuses": "x"}}, False),
+        ({"status": {"statuses": ["x"]}}, False),
+        ({"status": {"statuses": [], "total_count": 3}}, False),
+        ({"check-runs": {"check_runs": [{"name": "", "status": "completed", "conclusion": "success"}]}}, True),
+    ],
+)
+def test_lists_out_of_form_or_cut_do_not_read(rules: Rules, answers: dict[str, Any], readable: bool) -> None:
+    read = world()
+    for name, value in answers.items():
+        read.answers[f"/repos/{REPO}/commits/{HEAD}/{name}"] = value
+    built = build(read)
+    assert built.lists["read"] is readable
+    if readable:
+        assert built.lists["runs"][0]["name"] == "check"  # an empty name is read as GitHub's default
+
+
+def test_a_head_without_merge_commit_and_a_cut_file_list(rules: Rules) -> None:
+    read = world()
+    read.pulls = [pull(merge_commit_sha=None, changed_files=5)]
+    built = build(read)
+    assert [run["name"] for run in built.lists["runs"]] == ["check"]
+    assert built.facts["protected"] is True  # fewer files than GitHub counts: the list may be cut
+
+
+def test_a_protected_path_and_a_class(rules: Rules) -> None:
+    read = world()
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/files"] = [{"filename": "secret/a"}]
+    read.pulls = [pull(changed_files=1)]
+    assert build(read).facts["protected"] is True
+    read = world()
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/files"] = [{"filename": "a.md"}]
+    read.pulls = [pull(changed_files=1)]
+    assert build(read).facts["change_class"] == "markdown"
+    for broken in (None, "{"):
+        read.files[".github/auto-merge.json"] = broken
+        assert build(read).facts["change_class"] == "none"
+
+
+def test_the_time_of_the_head(rules: Rules) -> None:
+    read = world()
+    read.answers[f"/repos/{REPO}/commits/{HEAD}"] = {"commit": {"committer": {"date": "2026-12-15T09:30:00Z"}}}
+    assert build(read).facts["head_at"] == "2026-12-15T09:30:00.000Z"  # a later committer time
+    read.answers[f"/repos/{REPO}/commits/{HEAD}"] = GitHubAppError("unavailable", 502)
+    assert build(read).facts["head_at"] == "2026-12-15T09:00:00.000Z"
+    read.answers[f"/repos/{REPO}/activity"] = {"not": "a list"}
+    assert build(read).facts["head_at"] == "2026-12-15T20:00:00.000Z"
+    read.answers[f"/repos/{REPO}/activity"] = [{"after": HEAD, "timestamp": "no time"}, "x"]
+    assert build(read).facts["head_at"] == "2026-12-15T20:00:00.000Z"
+    read.pulls = [pull(head={"sha": HEAD, "ref": "", "repo": {"full_name": "o/r"}})]
+    assert build(read).facts["head_at"] == "2026-12-15T20:00:00.000Z"
+
+
+def test_merge_methods_out_of_form_are_none(rules: Rules) -> None:
+    read = world()
+    read.answers[f"/repos/{REPO}/rules/branches/develop"] = {"not": "a list"}
+    assert build(read).facts["merge_methods"] == []
+    read.answers[f"/repos/{REPO}/rules/branches/develop"] = GitHubAppError("unavailable", 502)
+    assert build(read).facts["merge_methods"] == []
+
+
+def test_the_rule_modules_are_the_interfaces_names() -> None:
+    """`_rules` imports exactly the modules of the interface (`rules.__init__`), each by its name."""
+    assert hubfacts.RULE_MODULES == ("gate", "guard", "guard_config", "migrations", "policy", "text")

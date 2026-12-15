@@ -307,6 +307,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_pull", ORG_ROWS),
     TableRule("core_check", ORG_ROWS),
     TableRule("core_review", ORG_ROWS),
+    TableRule("core_pull_facts", ORG_ROWS),  # ADR-1316 P5: the facts of auto-merge the hub built
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
     # the core pull requests a member ignores in their own reads (ADR-1035 amendment 1), after the pull requests

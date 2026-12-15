@@ -1252,6 +1252,19 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 sections 4 and 8,
     # migration 20261214110324_core_pulls)
+    # the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts)
+    "core_pull_facts": [
+        ("repo_id", U),
+        ("number", INT),
+        ("org_id", U),
+        ("head_sha", T),
+        ("base_ref", T),
+        ("facts", J),
+        ("lists", J),
+        ("failure", T),
+        ("built_at", TS),
+        ("pull_read_at", TS),
+    ],
     "core_repo": [
         ("id", U),
         ("org_id", U),
@@ -2725,6 +2738,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "pr_link_notice": ("wg_id", "epoch", "tag"),  # ADR-608
     "pr_link_auto_merge": ("wg_id", "epoch", "tag"),  # ADR-695
     "auto_merge_state": ("wg_id", "epoch", "tag"),  # ADR-695
+    "core_pull_facts": ("repo_id", "number"),  # ADR-1316 P5
     "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
@@ -2795,6 +2809,9 @@ PLAINTEXT_ALLOWED = {
     ("core_pull_stage", "branch"),
     ("core_pull_stage", "branch_sha"),
     ("core_pull_revert", "repo_id"),
+    # the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts): the repository's
+    # row ID, never a name
+    ("core_pull_facts", "repo_id"),
     # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
     # `core_repo` and never a name
     ("merge_obligation", "repo_id"),
@@ -3486,6 +3503,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
             "pr_fix",
             "pr_fix_state",
