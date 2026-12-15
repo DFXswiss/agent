@@ -53,7 +53,7 @@ This is the one exception to ADR-983's rule that only a person sets `ci` before 
 A review comment is an A38 review record: the guard's marker anywhere in the text, or `a38_review: true`.
 Its kind is `first` or `second`: the lanes of the second review run make a second run, as the guard's `check_comment` reads them.
 Its result is the integer `defects` of its machine block, for Review 2 together with its boolean `blocks_merge` (null when the block names none).
-A newer Review 2 with `blocks_merge` false clears an older blocking Review 2 of the same head ([a38.md, Review completion](../../a38.md#review-completion)), also with the same `defects`, so it is no repetition; the `blocks_merge` of a Review 1 is no part of its result.
+A newer Review 2 with `blocks_merge` false clears an older blocking Review 2 of the same head (`docs/a38.md`, section "Review completion"), also with the same `defects`, so it is no repetition; the `blocks_merge` of a Review 1 is no part of its result.
 The hub refuses a review comment (check H3b of the registration, `agent_hub.operations.reviews`) with `review_duplicate` when the pull request already holds a review comment of the same kind for the head the new review names whose result is the same or whose `defects` are unknown.
 The head is the one the review's machine block names, else the pull request's current head: the guard counts a Review 1 of an ancestor after markdown-only commits, so such a review is held and claimed under the head it names, never under the newer current head.
 A new review of the same kind passes only for a new head, or when every review of that kind for the head names another result.
