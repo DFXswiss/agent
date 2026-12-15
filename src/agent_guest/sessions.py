@@ -502,6 +502,21 @@ def _put_first(prompts: queue.Queue[tuple[str, str] | None], prompt: tuple[str, 
         prompts.not_empty.notify()
 
 
+def _drain_and_end(prompts: queue.Queue[tuple[str, str] | None]) -> list[tuple[str, str]]:
+    """Every prompt waiting in the unbounded queue ``prompts``, in its order, out and the end mark ``None`` in - one
+    step under the queue's own mutex, as ``_put_first`` does: the stopped worker's ``get`` takes either the old head
+    before the drain or the end mark after it, never a prompt from between two steps of it, so the order of the
+    prompts stays (Review 2 of #1138 at d882cd2a). An end mark already waiting is dropped, as the drain never hands
+    one over."""
+    with prompts.mutex:
+        waiting = [prompt for prompt in prompts.queue if prompt is not None]
+        prompts.queue.clear()
+        prompts.queue.append(None)
+        prompts.unfinished_tasks += 1
+        prompts.not_empty.notify()
+    return waiting
+
+
 @dataclass
 class _CodexRunning:
     """One trusted pipe-mode unit and its serialized protocol worker."""
@@ -1434,14 +1449,7 @@ class SessionManager:
             running.stop.set()
             running.begin.set()
             # the prompts it has not taken yet go to the next worker (`_hand_over`), never lost with the old one
-            while True:
-                try:
-                    waiting = running.prompts.get_nowait()
-                except queue.Empty:
-                    break
-                if waiting is not None:
-                    running.handed.append(waiting)
-            running.prompts.put(None)
+            running.handed.extend(_drain_and_end(running.prompts))
             protocol = running.protocol
             start = replace(
                 running.start,
@@ -1464,18 +1472,19 @@ class SessionManager:
                 self.context.state.save_session(renewed, db)
             if not self._launch_codex(renewed, start, first=False):
                 return False
-            # in their order: a prompt the old worker had taken first (`_hand_over`), then the drained queue
+            # in their order: a prompt the old worker had taken first (`_hand_over`), then the drained queue. No ID can
+            # be there already or twice: the new worker was made under this lock without a prompt (`prompt=None`), and
+            # `submit_codex` queued each ID once while the old worker kept it in `queued` until its turn ended
             handed, running.handed = list(running.handed), []
             current = self._codex[session_id]
             for waiting in handed:
-                if waiting[0] not in current.queued:
-                    current.queued.add(waiting[0])
-                    current.prompts.put(waiting)
+                current.queued.add(waiting[0])
+                current.prompts.put(waiting)
         self._emit("agent_starting", session_id)
         with self._lock:
-            current = self._codex.get(session_id)
-            if current is not None:
-                current.begin.set()
+            started = self._codex.get(session_id)
+            if started is not None:
+                started.begin.set()
         return True
 
     def _rerun(

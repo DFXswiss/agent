@@ -8,12 +8,13 @@ nothing real runs (``test_codex_lifecycle.py`` holds the rest of the program's l
 from __future__ import annotations
 
 import json
+import queue
 import threading
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -414,6 +415,92 @@ def test_a_prompt_the_stopped_worker_had_taken_runs_before_the_drained_ones(
     manager.stop(SESSION)
 
 
+class SteppedLock:
+    """The mutex of a ``SteppedQueue``: after each release it runs the queue's ``step``."""
+
+    def __init__(self, step: Callable[[], None]) -> None:
+        self._lock = threading.Lock()
+        self._step = step
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        return self._lock.acquire(blocking, timeout)
+
+    def release(self) -> None:
+        self._lock.release()
+        self._step()
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, *_exc: object) -> None:
+        self.release()
+
+
+class SteppedQueue(queue.Queue[tuple[str, str] | None]):
+    """A queue whose first release of its mutex once ``armed`` lets the old worker's ``get`` take what is at the head
+    then (``taken``): the moment between two steps of a drain that would take the prompts one at a time."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.armed = False
+        self.taken: list[tuple[str, str] | None] = []
+        self.mutex = cast(Any, SteppedLock(self._step))
+        self.not_empty = threading.Condition(self.mutex)
+        self.not_full = threading.Condition(self.mutex)
+        self.all_tasks_done = threading.Condition(self.mutex)
+
+    def _step(self) -> None:
+        if self.armed:
+            self.armed = False
+            self.taken.append(self.get(block=False))
+
+
+def test_the_old_workers_get_during_the_drain_takes_the_end_mark_and_the_order_stays(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1138 at d882cd2a: the old worker's ``get`` holds no lock of the manager, so it may take from the
+    queue the moment the drain lets go of the queue's mutex. The drain takes every waiting prompt and puts the end mark
+    in one step: that ``get`` takes the end mark, and the new worker runs the three prompts in their order. A drain of
+    one prompt per step would let the worker take the second one, hand it back first, and run it before the first."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)  # type: ignore[arg-type]
+    manager.create(codex_request())
+    session = context.state.session(SESSION)
+    assert session is not None
+    manager._transition(session, "idle")
+    manager._codex_thread(SESSION, THREAD)
+    steps = SteppedQueue()
+    old = sessions._CodexRunning(manager._starts[SESSION], [], {}, prompts=steps)
+    registry = PromptRegistry(context.journal, context.state)
+    prompts = [(FOLLOW_UP, "First."), (QUEUED, "Second."), (HANDED, "Third.")]
+    for prompt in prompts:
+        registry.register(SESSION, prompt[0], prompt[1], None)
+        old.queued.add(prompt[0])
+        steps.put(prompt)
+    manager._codex[SESSION] = old
+    real_stop_unit = manager.system.stop_unit
+    spy = NoTurn()
+
+    def hand_back_then_stop(name: str) -> None:
+        # the old worker hands back a prompt it took (`_codex_turn` sees its stop), as its loop would
+        for taken in [prompt for prompt in steps.taken if prompt is not None]:
+            manager._codex_turn(SESSION, spy, taken, old)  # type: ignore[arg-type]
+        real_stop_unit(name)
+
+    monkeypatch.setattr(manager.system, "stop_unit", hand_back_then_stop)
+    steps.armed = True
+    assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True
+    assert steps.taken == [None]  # the end mark: the old worker ends, every prompt went to the drain
+    assert spy.turns == []
+    wait_for(lambda: bool(launcher.processes) and len(turns(launcher)) == 3)
+    first, *rest = turns(launcher)
+    assert SENTENCE in first
+    assert first.endswith("First.")
+    assert rest == ["Second.", "Third."]
+    wait_for(lambda: state_of(context) == "idle")
+    manager.stop(SESSION)
+
+
 def test_a_prompt_handed_back_to_a_running_new_worker_goes_in_front_of_its_queue(
     manager: sessions.SessionManager,
 ) -> None:
@@ -456,7 +543,7 @@ def test_a_worker_checks_its_stop_and_accepts_a_prompt_under_the_lock(
         probe.join()
         return decide(registry, session_id, text)
 
-    monkeypatch.setattr(sessions.PromptRegistry, "decide", watched)
+    monkeypatch.setattr(PromptRegistry, "decide", watched)
     PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, "Now.", None)
     assert manager.submit_codex(SESSION, FOLLOW_UP, "Now.") is True
     wait_for(lambda: held == [True])
