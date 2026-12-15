@@ -14,6 +14,7 @@
 // account whose newest version a revoked agent wrote (ADR-082 section 9.14) says "not verifiable": the devices refuse
 // it until an admin connects it again with the agent tool, and it is not offered as the default (one that is the
 // default can still be cleared).
+import '../../../core/i18n/lazy/github';
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {

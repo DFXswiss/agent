@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import NamedTuple, TypeGuard
 
 FAILURE = frozenset({"failure", "timed_out", "cancelled", "action_required", "startup_failure", "error"})
 SUCCESS = frozenset({"success", "neutral", "skipped"})
@@ -162,10 +162,37 @@ def derive(facts: Facts, counting_base: str | None, *, one_review: bool = False)
         pull_class = "merge_ready"
     else:
         pull_class = "waiting"
-    counted = not release and counting_base is not None and facts.base == counting_base
-    return Derived(pull_class, counted, merge_ready, release, on1, on2)
+    return Derived(pull_class, counts(facts.base, facts.head, counting_base), merge_ready, release, on1, on2)
+
+
+def counts(base: str, head: str, counting_base: str | None) -> bool:
+    """`counted` of a pull request into `base` from `head`: no release pull request, and into the repository's
+    counting base (None while the hub knows none: nothing is counted)."""
+    return head not in RELEASE_HEADS and counting_base is not None and base == counting_base
 
 
 def counting_base(branches: Iterable[str], default_branch: str | None) -> str | None:
     """`develop` where the repository lists it, else its default branch (ADR-1035 section 6, the counting rule)."""
     return "develop" if "develop" in set(branches) else default_branch
+
+
+def storable(value: object) -> TypeGuard[str]:
+    """A text PostgreSQL stores: valid UTF-8 (no lone surrogate, which JSON allows) and no NUL character - the same
+    rule for every writer of GitHub's text (webhook hand-off and reader)."""
+    if not isinstance(value, str) or "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def change_value(value: object) -> str | None:
+    """The text of an old or new value of a `hub.core_pull_change` row, the same for every writer (webhook hand-off
+    and reader): None stays None, a boolean is `true` or `false`, anything else its `str`."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)

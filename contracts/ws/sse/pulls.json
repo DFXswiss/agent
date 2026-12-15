@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ws/sse/pulls.json",
+  "title": "stream frame pulls",
+  "description": "Data of the stream frame pulls of GET /v1/stream (03-api.md section 5, ADR-1137 section 7): the organization whose stored pull requests of the core repositories changed, for the browsers of its members.",
+  "$ref": "objects.json#/$defs/data_pulls"
+}
