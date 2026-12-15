@@ -1262,6 +1262,22 @@ describe('the page', () => {
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
   });
 
+  it('names the address of an own record on the landing page, or that it is unknown', async () => {
+    const t = await fullWorld();
+    mount(t, ALL, '/subscriptions?list=1');
+    await waitFor(() => expect(screen.getAllByTestId('subscriptions.row').length).toBeGreaterThan(0));
+    const email = (key: string) =>
+      document.querySelector(`[data-key="${key}"] [data-testid="subscriptions.row.email"]`) as HTMLElement | null;
+    // the row "own sessions" with the address of its account
+    await waitFor(() => expect(email(id(2))).toHaveTextContent('claude@example.com'));
+    expect(email(id(2))).toHaveAttribute('data-known', 'yes');
+    // a record that names none says so
+    expect(email(id(4))).toHaveTextContent('e-mail unknown');
+    expect(email(id(4))).toHaveAttribute('data-known', 'no');
+    // one that does not verify says nothing of its address
+    expect(email(id(7))).toBeNull();
+  });
+
   it('names the address of every opened record, or that it is unknown', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
