@@ -352,6 +352,10 @@ TABLES = {
         "accepted_at",
         "actor_typed",
         "ended_at",  # 20261212065927_monitor_turn_end
+        # 20261214083159_conflict_fix_priority (ADR-1088): the hub's priority-1 order and its hand-over
+        "priority",
+        "handed_at",
+        "hold_until",
     ],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": [

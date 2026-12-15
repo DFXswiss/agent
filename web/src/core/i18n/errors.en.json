@@ -49,6 +49,11 @@
     "body": "The entry was written by someone without write access (or no longer with it) and is neither shown nor used.",
     "action": "If an earlier agent of yours that was replaced since wrote it, agent-platform credentials rotate --force re-signs it. Otherwise no action is needed."
   },
+  "backup_unhealthy": {
+    "title": "Backup not healthy",
+    "body": "The daily backup of the hub database failed, is too old, or its state is not known.",
+    "action": "Tell the operator of the hub."
+  },
   "branch_exists": {
     "title": "Branch exists",
     "body": "A branch with this name already exists.",

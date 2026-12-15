@@ -140,11 +140,23 @@ class Store:
         rows = self.rows("SELECT events, seq_xor, bytes FROM hub.event_pruned WHERE scope_id = %s", scope)
         return None if not rows else (int(rows[0][0]), int(rows[0][1]), int(rows[0][2]))
 
-    def checkpoint(self, session: UUID, *, state: str = "complete", size: int = 40, kind: str = "context") -> UUID:
-        """A checkpoint of the session with one chunk, the object ID newer than every earlier one."""
+    def checkpoint(
+        self,
+        session: UUID,
+        *,
+        state: str = "complete",
+        size: int = 40,
+        kind: str = "context",
+        chunk: int | None = None,
+        sealed: datetime | None = None,
+    ) -> UUID:
+        """A checkpoint of the session with one chunk, the object ID newer than every earlier one. `size` is the
+        object's recorded size, `chunk` the length of its one chunk (`size` when None), so a test can record a size
+        above a bound without writing it; `sealed` is its `created_at` and `completed_at` (the hub clock when None)."""
         task = self.rows("SELECT task_id FROM hub.session WHERE id = %s", session)[0][0]
         self.made += 1
-        object_id, now = uuid7(self.now() + timedelta(milliseconds=self.made)), self.now()
+        object_id, now = uuid7(self.now() + timedelta(milliseconds=self.made)), sealed or self.now()
+        stored = bytes(size if chunk is None else chunk)
         complete = state == "complete"
         self.execute(
             "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, chunks, size,"
@@ -170,8 +182,8 @@ class Store:
         self.execute(
             "INSERT INTO hub.context_chunk (object_id, chunk_index, ct, sha256) VALUES (%s, 0, %s, %s)",
             object_id,
-            bytes(size),
-            hashlib.sha256(bytes(size)).digest(),
+            stored,
+            hashlib.sha256(stored).digest(),
         )
         return object_id
 
