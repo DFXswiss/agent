@@ -2494,6 +2494,7 @@
         "skills.failed",
         "monitor.alert",
         "host.waiting",
+        "model.access_none",
         "milestone.at_risk",
         "milestone.overdue",
         "milestone.reached",
@@ -2567,6 +2568,11 @@
           "description": "the kinds of work management (ADR-906 section 9; contracts/changes/WM-16a.md): <by>:<what>, <by> the person who made the change (empty: no person did - the hub, an agent's session, a rule). task.assigned: <by>: ; task.status and task.changed: <by>:<names of the changed task fields, at most 32, separated by commas>; task.mentioned: <by>:<the event that holds the mention>"
         },
         {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+          "description": "model.access_none (2026-12-14): the release until which no subscription of the organization (its further subscriptions and the token files of its pool) is usable; null while nobody knows it"
+        },
+        {
           "type": "null"
         }
       ],
@@ -2617,6 +2623,26 @@
           },
           "required": [
             "operation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "model.access_none (2026-12-14): the release until which no subscription of the organization is usable; until null while nobody knows it (a time of the next try is no release)",
+          "properties": {
+            "until": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "until"
           ],
           "additionalProperties": false
         },

@@ -140,11 +140,8 @@ def test_nonce_purge_job(hub_pool: ConnectionPool[psycopg.Connection[Any]], cloc
     assert purge_request_nonces(PurgeContext(hub_pool, clock)) == 0
     with hub_pool.connection() as connection:
         assert connection.execute("SELECT nonce FROM hub.request_nonce").fetchall() == [("n2",)]
-    # rule E-66: the job is a move - the purged nonce is in its archive, typed as it was
-    # with the owner of its key: the platform root is hub-wide
-    assert archived(hub_pool, "request_nonce") == [
-        {"key_id": "platform-root", "nonce": "n1", "seen_at": FIXED_NOW, "owner_kind": "hub", "owner_id": None}
-    ]
+    # the purged nonce leaves no copy (decision B, migration 20261214164822_narrow_archives)
+    assert archived(hub_pool, "request_nonce") == []
 
 
 # Signals.

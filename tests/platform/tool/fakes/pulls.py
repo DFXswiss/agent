@@ -314,8 +314,8 @@ def install(hub: HubFake) -> None:
     hub.add_route("POST", links, create)
     hub.add_route("DELETE", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", delete)
     hub.add_route("GET", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", single)
-    for more in (install_involvement, install_auto_merge, install_auto_fix):
-        more(hub, place, find)
+    for extra in (install_involvement, install_auto_merge, install_assignee, install_auto_fix):
+        extra(hub, place, find)
 
 
 def install_auto_fix(
@@ -419,6 +419,35 @@ NO_FIX: Json = {
 }
 """The `auto_fix` of a pull request without a row of `hub.pr_fix_setting` (`on`) and without an order (ADR-1088
 section 7)."""
+
+
+def install_assignee(
+    hub: HubFake,
+    place: Callable[[Request, str, bool], tuple[int, Json] | None],
+    find: Callable[[str, str, str], Json | None],
+) -> None:
+    """`PUT .../pr-links/{epoch}/{tag}/assignee` of PR-AGE-RESPONSIBLE (`task:write`; `{assignee_id}`: a member of the
+    organization or null, `400 request_invalid` otherwise; answer `{assignee_id}`, the value the link holds now)."""
+
+    def assignee(request: Request, body: Json, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
+        refused = place(request, wg, True)
+        if refused is not None:
+            return refused
+        known = find(wg, epoch, tag)
+        if known is None:
+            return 404, {"error": "not_found"}
+        org = cast(str, hub.org_of_wg(wg))
+        person = body.get("assignee_id") if set(body) == {"assignee_id"} else "absent"
+        if person is not None and (not isinstance(person, str) or hub.orgs[org].log.state.member(person) is None):
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/assignee_id"]}}
+        known["assignee_id"] = person
+        return 200, {"assignee_id": person}
+
+    hub.add_route(
+        "PUT",
+        r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)/assignee",
+        assignee,
+    )
 
 
 NO_RELEASE: Json = {"enabled": False, "identity_id": None, "set_by": None, "set_at": None}

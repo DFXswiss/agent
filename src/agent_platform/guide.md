@@ -1200,22 +1200,23 @@ agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # onl
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
 agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it shown: the platform's own fix order (persons only)
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
+agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <user_id>   # or me; --as-task: the task's person again
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 ```
 
-**Repositories** (ADR-1035, while the hub has `repo_overview` on): the state of an organization's watched
-repositories - every open pull request of every author, open issues, the CI of `develop`, `staging` and `main` - kept
-current by the platform from GitHub's webhooks.
-One call answers it within a second; you need no GitHub token and never
-ask GitHub per repository.
+**Repositories** (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its read): the state of the
+organization's core repositories - every open pull request of every author, open issues, the CI of `develop`,
+`staging` and `main` - kept current by the hub itself from GitHub's webhooks and its own reconciliation.
+One call answers it within a second; you need no GitHub token and never ask GitHub per repository.
 Open pull requests are those from a feature branch into `develop` (the default branch where
-there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release`.
+there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release` or `--class release`.
 A red CI on `develop` or `staging` (`blocked`) blocks every merge there.
-While the hub has the switch off, every `repo overview`
-and `repo watch` command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
+Each repository names its newest read and the hub's reader state: `ok`, `throttled` with `reset_at`, or
+`not_configured` (the hub's GitHub App is not set up, so nothing is read).
+`repo overview` reads no switch; only `repo watch`, the watched list of ADR-1035 that ADR-1137 retires, still ends as
+`hub_refused` `repo_overview_off` while the hub has that switch off.
 Pull requests of the core repositories you ignore (`repo ignore add`, ADR-1035 amendment 1) leave your own lists,
-counts and changes of the hub's pull request reads (`/v1/orgs/{org}/pulls`), and only yours; these commands need no
-switch.
+counts and changes of the hub's pull request reads (`/v1/orgs/{org}/pulls`), and only yours.
 
 ```sh
 agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]   # --fields, --class, --author, --no-task, --release
@@ -2249,6 +2250,8 @@ agent-platform costs overview --org <org_id> --period 30d --all-people --people-
 agent-platform costs person --org <org_id> --user <user_id> --sort number_desc --models-sort tokens_desc   # the hub orders
 agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
+agent-platform monitoring --org <org_id> --capacity --range 24h      # free device capacity over time, per device
+agent-platform monitoring --org <org_id> --runner-usage --range 7d   # runner capacity per person (core-seconds)
 agent-platform audit                                             # your user's security activity
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
 agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T23:59:59.999Z   # a time window
@@ -2626,8 +2629,9 @@ agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or
 agent-platform task model-consent --task <task_id>                       # quota_choice: continue on DFX access
 ```
 
-While the web client's start page shows net free of DFX Workspace (feature `start_net_free`), its situation view,
-tiles and numbers are reached from "Tasks" instead.
+While the web client's start page shows net free of DFX Workspace (feature `start_net_free`), it shows the numbers of
+the situations without their tasks, each a link to the list of its situation; the rest of its situation view is
+reached from "Tasks" instead.
 
 `blocked/quota_wait` waits for model quota and continues by itself at `wait_until` (no agent works on it meanwhile; a
 session waits only while no subscription it may use is usable).

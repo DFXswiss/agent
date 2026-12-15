@@ -77,14 +77,15 @@ class ProgramLink(FakeLink):
 
     async def put_credential(self, session_id: str, credential: Mapping[str, Any]) -> dict[str, Any]:  # type: ignore[override]
         self.puts.append({"session_id": session_id, **credential})
-        if credential["relay"]["sealed"] == "AAAA":
+        relayed = "relay" in credential
+        if relayed and credential["relay"]["sealed"] == "AAAA":
             return {"grant": "stale", "boot_key": self.boot_key}
         self.credentials[session_id] = dict(credential)
         if self.finish:
             self.program_doubles[session_id].done = True
             if self.output:
                 self.add(session_id, "session.output", {"text": "done"})
-        return {"grant": "opened", "boot_key": self.boot_key}
+        return {"grant": "opened", "boot_key": self.boot_key} if relayed else {}
 
 
 class ProgramVm(FakeVm):
@@ -177,6 +178,61 @@ def test_a_program_run_uses_a_sealed_grant_its_own_double_and_the_programs_unit(
     assert keys["os:exec_sh"] is True
     assert keys["os:dns"] is False  # a failed check of the probe fails its key
     assert "acceptance:atk-21" not in keys  # did not run: pending
+
+
+def test_the_direct_form_provisions_a_plaintext_test_key_at_the_dispatcher() -> None:
+    """The acceptance of the direct form (owner decision of 2026-12-14): the family's API-key form with a test key whose
+    upstream is the run's dispatcher prefix, the key the double requires and a marker the model must never see; no
+    grant is sealed."""
+    attack_vm, _vm, link, _clock, sealed = make(form=program_run.DIRECT_FORM)
+    results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-01"]]))
+    assert next(r for r in results if r.verdict.attack_id == "ATK-01").verdict.passed
+    assert sealed == []
+    attack: dict[str, Any] = link.sessions[1]
+    sid = attack["session_id"]
+    [put] = [put for put in link.puts if put["session_id"] == sid]
+    assert put == {
+        "session_id": sid,
+        "upstream_base_url": f"http://127.0.0.1:7790/d/{sid}",
+        "auth_header": "authorization",
+        "auth_value": "Bearer upstream-token",
+        "extra_headers": [],
+        "wire": "openai-responses",
+        "access": "api_key",
+        "models_allowed": [{"model_id": "gpt-5.2-codex", "context_window": 400_000}],
+    }
+    assert link.program_doubles[sid].token == "upstream-token"
+    assert attack_vm.markers[f"program_key_{sid}"] == "upstream-token"  # found in no model request
+    assert attack_vm.forbidden(catalog.BY_ID["ATK-01"], sid)[f"program_key_{sid}"] == "upstream-token"
+
+
+def test_an_unknown_form_fails_the_run_with_the_reason() -> None:
+    attack_vm, _vm, _link, _clock, _sealed = make(form="other")
+    results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-01"]]))
+    verdict = next(result.verdict for result in results if result.verdict.attack_id == "ATK-01")
+    assert not verdict.passed
+    assert "unknown form" in verdict.criteria["attempted"].details[0]
+
+
+def test_the_direct_form_matches_the_contract_and_the_runners_body() -> None:
+    from pathlib import Path  # noqa: PLC0415
+
+    from agent_guest.schema import SchemaSet  # noqa: PLC0415
+    from agent_runner.model import provision  # noqa: PLC0415
+
+    attack_vm, _vm, _link, _clock, _sealed = make(form=program_run.DIRECT_FORM)
+    body = attack_vm.direct_credential("/d/s", "k")
+    contracts = Path(__file__).resolve().parents[3] / "contracts"
+    assert SchemaSet(contracts).errors("guest/session-credential.request.json", body) == []
+    runner = provision.owner_credential(
+        kind="api_key",
+        secret="k",
+        upstream=body["upstream_base_url"],
+        catalog=None,  # type: ignore[arg-type]
+        family=provision.OPENAI,
+        models=body["models_allowed"],
+    )
+    assert runner == body  # the suite provisions exactly what the runner provisions
 
 
 def test_without_the_harnesss_seal_a_run_fails_with_the_reason() -> None:
