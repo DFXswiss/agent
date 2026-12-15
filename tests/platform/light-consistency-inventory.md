@@ -7,12 +7,12 @@ A reviewer who finds a test file that fits this rule and is not on the list adds
 ## The scan
 
 Every file of `tests/platform` and every Vitest file of the web project `node` ran once without PostgreSQL and without network, on four CPUs.
-80 files are light and on the list; the other files fall into these categories.
+83 files are light and on the list; the other files fall into these categories.
 
 | Category | Files | Meaning |
 | --- | --- | --- |
 | postgres | 860 | needs the test PostgreSQL |
-| logic | 705 | unit or behaviour test of code |
+| logic | 702 | unit or behaviour test of code |
 | network | 206 | needs a socket, loopback or the internet |
 | fails-here | 29 | needs root, a tool or an install the job lacks |
 | slow | 13 | passes, in more than 10 s |
@@ -21,7 +21,8 @@ Every file of `tests/platform` and every Vitest file of the web project `node` r
 
 ## Consistency tests that stay heavy
 
-These files check repository files as well, but miss the rule in one point; the category names it, the seconds are the summed time of the scan.
+These files pass without PostgreSQL and check repository files as well, but miss the rule in one point; the category names it, the seconds are the summed time of the scan.
+A consistency test that needs the test PostgreSQL (for example `tests/platform/hub/test_read_log_complete.py`) is counted under postgres and not named here.
 
 - `tests/platform/contracts/test_audit_details.py` - slow, 33.5 s: the hub enforces exactly the audit detail schemas of `contracts/audit/`.
 - `tests/platform/contracts/test_schemas.py` - slow, 75.0 s: every contract schema is valid Draft 2020-12, closed and resolves its references.
@@ -30,6 +31,8 @@ These files check repository files as well, but miss the rule in one point; the 
 - `tests/platform/test_feature_switch_pins.py` - slow, 26.0 s: no test reads the shipped value of a feature switch.
 - `tests/platform/test_release_gate.py` - slow, 106.0 s: the release gate workflow `platform-release-gate.yml`.
 - `tests/platform/test_threadcheck.py` - slow, 10.5 s: the class check of `threadcheck.py` runs pytest in a subprocess.
+- `tests/platform/hub/outbox/test_cut_transition_schema.py` - slow, 12.8 s: the hub's copy of the transition schema equals `contracts/outbox/objects.json`.
+- `tests/platform/guest/test_schema.py` - slow, 12.7 s: every contract fixture validates against its schema.
 - `tests/platform/guest/test_contract_version.py` - git-history, 1.6 s: the contracts of a guest version need `git merge-base origin/develop HEAD`.
 - `tests/platform/test_legacy_untouched.py` - git-history, 15.1 s: the platform work changes no legacy file, judged against `origin/develop`.
 - `tests/platform/test_runner_decisions.py` - git-history, 5.8 s: a device decides nothing the hub can decide, judged against `origin/develop`.
