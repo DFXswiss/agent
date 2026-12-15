@@ -4543,6 +4543,82 @@ task by its number and, where the caller reads it, its title.
   View types of the UI health report: `costs`,
   `costs.people`, `costs.person`, `costs.tasks`, `costs.models`, `costs.person-models`.
 
+### 9.3a AI value overview (`/o/:org/costs/value`)
+
+**(new, [ADR-1164](../adr/1164-ai-value-overview.md); feature `ai_value`.)**
+What the tokens of the organization are worth, valued twice: as the subscription value and as the API value.
+Both are comparison values: nothing is charged, and every page of the overview says so in one line below its title ("Both are comparison values: nothing is charged.").
+Every figure, share, count and order is the hub's (`GET /v1/orgs/{org}/costs/value`, 03-api.md §4.11b); the client sums, divides and orders nothing.
+The answer carries both views at once; the view switch only chooses which of the hub's figures and which of the hub's orders a page shows.
+The pages read their answer as the pages of the cost monitoring do (`useReads` of `web/src/ui/screens/costs/useCosts.ts`, `useFreshReload`): on every visit and change, then again as every page that reads once on mount, an answer only for the request it was read for, nothing kept between two visits.
+The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`, its texts the lazily loaded area `value` (`web/src/core/i18n/lazy/value.*.json`, German and English).
+
+- **Feature switch.**
+  The six routes (`/o/:org/costs/value`, `/o/:org/costs/value/tasks`, `/o/:org/costs/value/people`, `/o/:org/costs/value/models`, `/o/:org/costs/value/assumptions`, `/o/:org/costs/value/subscriptions`) stand in `web/src/ui/screens/costs/routes.tsx` with `handle: { feature: 'ai_value' }` (`AI_VALUE_ROUTE` of `web/src/core/work/features.ts`).
+  The router leaves them out while the hub has the feature off.
+  They do not depend on `cost_monitoring`: either feature is served alone.
+- **Navigation.**
+  An entry of its own, "AI value" ("KI-Gegenwert"), in the category "Monitoring and audit" right after "Costs", hidden while the hub has the feature off (`web/src/ui/screens/costs/nav.ts`).
+  It is no link of the costs pages, because the costs pages are gone while `cost_monitoring` is off and the overview must still be reachable.
+  It is the current page on its own sub-pages; "Costs" names its own sub-pages one by one (`also`) instead of every page below its path, so it is not the current page on the AI value overview.
+- **View.**
+  The shared range switch of the charts (`RangeSwitch`) with "Subscription value" (the default) and "API value".
+  The view is part of the address (`?view=api`; the default view leaves the address as it is), kept beside the period of §9.3, so a link and a reload open the same view and every sub-page keeps both.
+- **Period.**
+  The period switch, its address, its refusals and the spread line are those of §9.3 (`PeriodBar`, `useCostPeriod`).
+- **Overview** (`/o/:org/costs/value`, a calm landing page of §12.3c):
+  1. Four headline figures of the chosen view (`Overview` figures): the value in the period, the price per million tokens ("none" while the period has no tokens), the tokens consumed and the number of tasks.
+  2. One line that says what the chosen view's value is.
+  3. One line that compares both prices per million tokens, shown while the hub names both.
+  4. One line with the hub's `factor` ("The API value is {factor} times the subscription value."); while it is null the line says the hub's reason `factor_reason` (`no_subscriptions`, `no_priced_subscription`, `subscription_cost_zero`, `no_tokens`), a code the client has no sentence for, or a missing reason, as "No factor for this period."; the client works out no reason of its own.
+  5. The spread line ("Before {time} the tokens are spread evenly over each session's lifetime.") while the hub names `recorded_since` and the code `spread_before_recorded_since`, the time in the answer's time zone.
+  6. Side by side where there is room: the people and the tasks with the highest value of the chosen view, the first five rows of the hub's lists (ordered by the view: `people_sort` and `tasks_sort` `subscription_desc`, the API view the hub's default), each with "Show all {n}" (n = `totals.people`, `totals.tasks`) to its full list.
+  7. A person row names the person by the member list (`NameWithId`), the number of tasks, the chosen view's value, the tokens and the hub's share as a `UsageBar` (`api_share` in the API view, `tokens_share` in the subscription view, which is the share of the subscription value).
+  8. A task row names the task with the costs pages' own `TaskName` (its number and, where readable, its title with the link to its tab Consumption; "Task #N · not readable for you" otherwise), its responsible person, the chosen view's value and the tokens.
+  9. Closed until asked for (C6): "By model" (`?models=1`; the first five of the hub's `models`, "Show all {n}" with n = `models_count`) and "Course" (`?course=1`; one bar chart of the chosen view's `series` over the hub's buckets, in a chart series token of §12.3a).
+  10. One line that the subscription value rests on the tiers, their prices and further assumptions, with the link "Every assumption and the prices per tier" to the assumptions page, the one place of the tiers and the assumptions of the period (the overview shows neither).
+- **Full lists** (`/o/:org/costs/value/tasks` with `?tasks=all`, `/o/:org/costs/value/people` with `?people=all`, `/o/:org/costs/value/models`; `FullListPage`, list ids `value.tasks`, `value.people`, `value.models`).
+  The rows as on the overview, the period and the view switch above them.
+  The order control (`?sort=`) offers the hub's orders of the chosen view, its default first: the view's value descending and ascending, in the API view also the tokens, for tasks also the task's number, for people also the number of tasks.
+  The subscription view offers no order by tokens, because the hub's subscription value gives the same order.
+  The search filters the rows the page holds (tasks by "Task #N" and the responsible person, people by name, models by name).
+  A list the hub cut says so in the line of §9.3 with the hub's cap (`limits`).
+- **Assumptions and prices** (`/o/:org/costs/value/assumptions`, a calm landing page).
+  The subscription cost of the period ("{cost}, from {priced} of {count} counted subscriptions"), then the hub's `tiers` in a `ResponsiveTable`: tier, subscriptions, active days, the monthly price in force at the end of the period ("No price" while null, with "{n} other prices in the period" while `price_changes` is above 0), the cost and the hub's share as a `UsageBar`.
+  One line names the counted subscriptions without a tier (`unassigned`) while there are some.
+  The tiers are the closed list of the contract, translated by the client ("Pro", "Max 5x", "Max 20x", "Team Standard", "Team Premium", "Enterprise").
+  "What applies to this period" lists every code of `assumptions` that is not one of the method as a sentence; "How the values are computed" (`?method=1`, closed by default) lists the eleven codes of the method.
+  Every one of the 18 codes has a sentence in German and English, `view_only_not_counted` among them (a subscription only shared to look at - not assigned to the organization by an active member or through the operator pool, and not serving one of its sessions in the period - is not counted).
+- **Stored settings.**
+  For an organization admin (the organization's log) the assumptions page and the subscriptions page read the stored settings (`GET /v1/orgs/{org}/costs/value/settings`): the newest price of every tier and the newest tier of every subscription.
+  They read them on every visit and again after every save, keeping the settings shown until the new ones are read; until they are read the page says so, and a failed read names its reason with "Reload".
+  A member who is no admin never asks for them (the hub refuses them with `403 forbidden`, and anyone who is no member of the organization with `404 not_found`).
+- **Prices per tier.**
+  An admin gets one field per tier in US dollars, prefilled with the stored price, not with the price of a period (an empty field: no price).
+  "Save prices" sends the tiers whose field changed (`PUT /v1/orgs/{org}/costs/value/settings`, `prices`), says "Saved" or "Saved: nothing changed" from the hub's `written`, and reads the stored settings and the answer again; the page shows no figure computed from the change.
+  A field that holds no price is marked and stops the save; a refused save names its reason.
+  Every other member reads the prices in the table of the tiers and one line says that an admin sets them.
+- **Counted subscriptions** (`/o/:org/costs/value/subscriptions`, `FullListPage`, list id `value.subscriptions`).
+  The hub's `subscriptions` (an admin's answer only), each named by its owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "No active member of the organization" while it has neither (`owner_id` null and `pool` false: its owner is no active member, also an operator whose pool no longer reaches the organization).
+  No part of its ID is shown (C9 of §12.3c): the row's tier and the creation of its record tell two records of one owner apart, and the copy control of `NameWithId` gives the ID on request.
+  Each row also shows its stored tier, when its record was created, its active days, its cost and why it is counted.
+  The search filters by that name.
+  An admin chooses the tier in a select, which waits until the stored settings are read; the choice is saved at once (`assignments`) and the page reads the stored settings and the answer again.
+  The client suggests no tier: the plan of a subscription is sealed in its record, and the client does not read it for this page.
+  A member is told that only an admin sees the single subscriptions.
+- **Overlap with the cost monitoring.**
+  The headline API value repeats the computed token costs of `/o/:org/costs`, and `/o/:org/costs/value/models` in the API view shows the per-model token value and tokens of `/o/:org/costs/models`.
+  The AI value pages keep both figures: the owner's order of 2026-12-14 for this overview asks for the API value under one view switch with the subscription value, applied to every figure, the chart, the ranking and the breakdown by model, and the pages must work while `cost_monitoring` is off.
+  The overlap is a kept one of [ADR-642](../adr/642-every-view-in-one-place.md) §6 ("Kept, with the reason"), which quotes the order; `KEPT` of `web/tests/ui/one-place.test.tsx` points there (`ValueHeadline`, `ValueModelsScreen`).
+  While the hub has `cost_monitoring` on, the overview links below its headline to `/o/:org/costs` and the models page to `/o/:org/costs/models`, each with the period kept.
+- **Who sees it.**
+  Every active member of the organization; for anyone else, and while the feature is off, the hub answers `404 not_found` and the page shows "not found" like any unknown address.
+- **Empty, loading, failure.**
+  Each page shows every state of its read as the pages of §9.3 do, with their `ReadState` and `StaleFailure` in the words of the area `value` (the stored settings in those of `value.settings`): "Loading" until the first answer, a failure with its reason and "Reload" while nothing was read, and a failed re-read with its reason beside the figures or rows it keeps.
+  A period without tokens says "No tokens in this period." and shows the figures at 0.
+- Volume: the lists of the overview are bounded by the hub (10 rows, five shown); the full lists are windowed (`e2e/volume/value.spec.ts`).
+  View types of the UI health report: `costs.value`, `costs.value-tasks`, `costs.value-people`, `costs.value-models`, `costs.value-assumptions`, `costs.value-subscriptions`.
+
 ## 10. Build, reproducibility, CSP, SRI, security page
 
 ### 10.1 Build output

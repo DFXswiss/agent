@@ -193,13 +193,21 @@ def test_monitoring(tool: Tool, hub: HubFake, account: User) -> None:
         ["x"],
         [1, 2],
         ["t", "v"],
+        # a time that is no ISO time: `parsePoints` of `monitoring/series.ts` leaves it out (`Date.parse` gives NaN)
+        ["yesterday", 1],
+        # elements after the value are ignored there: the point is kept as `[time, value]`
+        ["2026-11-24T08:00:30.000Z", 0.25, "extra"],
     ]
     assert inbox.now_ms() > 1_700_000_000_000
     session = uuid7()
     series = tool.run(
         "monitoring", "--org", org, "--entity-kind", "session", "--entity-id", session, "--metric", "cpu_ratio"
     )[1]
-    assert series["points"] == [["2026-11-24T08:00:00.000Z", 0.5], ["2026-11-24T08:00:15.000Z", None]]
+    assert series["points"] == [
+        ["2026-11-24T08:00:00.000Z", 0.5],
+        ["2026-11-24T08:00:15.000Z", None],
+        ["2026-11-24T08:00:30.000Z", 0.25],
+    ]
     # the tool asks for the range and prints the window the hub answered
     assert views(hub).series_queries[-1] == {
         "entity_kind": "session",
@@ -241,46 +249,29 @@ def test_monitoring(tool: Tool, hub: HubFake, account: User) -> None:
         assert tool.run("monitoring", "--org", org, *ninety)[1]["reason"] == "response_invalid", broken
 
 
+def test_points_are_kept_as_the_web_client_keeps_them() -> None:
+    """`rows_of_points` keeps exactly what `parsePoints` of `web/src/core/monitoring/series.ts` keeps: an ISO time and
+    null or a finite number (`Number.isFinite`), the value of a longer list as its second element."""
+    at = "2026-11-24T08:00:00.000Z"
+    points = [
+        [at, 1],
+        [at, None],
+        [at, 2.5, "extra"],
+        [at, float("nan")],
+        [at, float("inf")],
+        [at, -float("inf")],
+        [at, True],
+        [at],
+        [5, 1],
+        ["yesterday", 1],
+        "x",
+    ]
+    assert inbox.rows_of_points({"points": points}) == [[at, 1], [at, None], [at, 2.5]]
+
+
 def answering(answer: dict[str, Any]) -> Any:
     """A hook of the hub double that answers `answer`."""
     return lambda body, request: (200, answer)
-
-
-def test_monitoring_capacity_and_runner_usage(tool: Tool, hub: HubFake, account: User) -> None:
-    """`monitoring --capacity|--runner-usage` (feature `device_capacity_charts`): the tool asks the hub's route with
-    the org and the range and prints the answer as it came; an answer without its lists is refused."""
-    org = private_org(hub, account)
-    window = {"from": "2026-12-14T00:00:00.000Z", "to": "2026-12-15T00:00:00.000Z", "step": 300, "rollup": True}
-    device = {"device_id": "d", "name_hint": None, "cpus": 8, "points": [["2026-12-14T00:00:00.000Z", 40.5]]}
-    free = {
-        **window,
-        "points": [["2026-12-14T00:00:00.000Z", 40.5]],
-        "available": [["2026-12-14T00:00:00.000Z", 1]],
-        "devices": [device],
-        "devices_truncated": False,
-    }
-    total = {"people": 0, "core_seconds": None, "measured_seconds": 0, "sessions": 0, "workvms": 0, "mean_cores": None}
-    usage = {**window, "people": [], "total": total}
-    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(free)
-    hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(usage)
-    code, shown = tool.run("monitoring", "--org", org, "--capacity", "--range", "24h")
-    assert code == 0, shown
-    assert shown == {"ok": True, "org_id": org, **free}
-    assert [r.query for r in hub.requests if r.path == "/v1/monitoring/capacity"] == [{"org": org, "range": "24h"}]
-    code, shown = tool.run("monitoring", "--org", org, "--runner-usage")
-    assert code == 0, shown
-    assert shown == {"ok": True, "org_id": org, **usage}
-    assert [r.query for r in hub.requests if r.path == "/v1/monitoring/runner-usage"] == [{"org": org, "range": "1h"}]
-    for argv in (
-        ("--capacity", "--runner-usage"),
-        ("--capacity", "--entity-kind", "session", "--entity-id", uuid7(), "--metric", "cpu_ratio"),
-    ):
-        assert tool.run("monitoring", "--org", org, *argv)[1]["error"] == "invalid_argument", argv
-    assert tool.run("monitoring", "--org", "x", "--capacity")[1]["error"] == "invalid_argument"
-    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering({**free, "devices": None})
-    assert tool.run("monitoring", "--org", org, "--capacity")[1]["reason"] == "response_invalid"
-    hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering({"total": total})
-    assert tool.run("monitoring", "--org", org, "--runner-usage")[1]["reason"] == "response_invalid"
 
 
 def test_monitoring_prints_the_figures_of_the_shared_fixtures(tool: Tool, hub: HubFake, account: User) -> None:
@@ -317,6 +308,83 @@ def test_monitoring_prints_the_figures_of_the_shared_fixtures(tool: Tool, hub: H
     series = tool.run("monitoring", "--org", org, *argv)[1]
     assert {key: series[key] for key in ("from", "to", "step", "rollup", "points")} == answer
     assert [value for _, value in series["points"]] == [None, 1000, None, 500, None]
+
+
+def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, account: User) -> None:
+    """The two charts of the monitoring page (08-monitoring.md section 6.3, `web/src/core/monitoring/capacity.ts`): the
+    tool prints the shared fixtures the hub tests produce as they came, asks for the chart's default range 24h, leaves
+    out malformed points and refuses a malformed device, person, total or window as the web client does."""
+    org = private_org(hub, account)
+    capacity = json.loads((FIXTURES / "monitoring-capacity.response/valid/basic.json").read_text())
+    usage = json.loads((FIXTURES / "monitoring-runner-usage.response/valid/basic.json").read_text())
+    nothing = json.loads((FIXTURES / "monitoring-runner-usage.response/valid/nothing-measured.json").read_text())
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(capacity)
+    hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(usage)
+    code, shown = tool.run("monitoring", "--org", org, "--capacity")
+    assert code == 0, shown
+    # a device without a name hint prints it as null, like the web's `nameHint`
+    devices = [{"name_hint": None, **device} for device in capacity["devices"]]
+    assert shown == {"ok": True, "org_id": org, **capacity, "devices": devices}
+    assert [r.query for r in hub.requests if r.path == "/v1/monitoring/capacity"][-1] == {"org": org, "range": "24h"}
+    assert shown["device_points"] is True
+    # more devices than the chart draws lines for: the hub leaves every device's points out and says so
+    many = json.loads((FIXTURES / "monitoring-capacity.response/valid/without-device-points.json").read_text())
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(many)
+    shown = tool.run("monitoring", "--org", org, "--capacity")[1]
+    assert shown == {"ok": True, "org_id": org, **many, "devices": [{"name_hint": None, **d} for d in many["devices"]]}
+    assert shown["device_points"] is False
+    assert all(d["points"] == [] for d in shown["devices"])
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(capacity)
+    shown = tool.run("monitoring", "--org", org, "--runner-usage", "--range", "7d")[1]
+    assert shown == {"ok": True, "org_id": org, **usage}
+    assert [r.query for r in hub.requests if r.path == "/v1/monitoring/runner-usage"][-1] == {"org": org, "range": "7d"}
+    hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(nothing)
+    assert tool.run("monitoring", "--org", org, "--runner-usage")[1]["total"]["core_seconds"] is None
+    # without --range the chart's default range, as for the capacity
+    usage_queries = [r.query for r in hub.requests if r.path == "/v1/monitoring/runner-usage"]
+    assert usage_queries[-1] == {"org": org, "range": "24h"}
+    # malformed points are left out; a malformed device, person, total or window refuses the answer
+    gappy = {**capacity, "points": [*capacity["points"], ["x"], [1, 2]]}
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(gappy)
+    assert tool.run("monitoring", "--org", org, "--capacity")[1]["points"] == capacity["points"]
+    device = capacity["devices"][0]
+    for broken in (
+        {**capacity, "devices": [{**device, "cpus": -1}]},
+        # a device without `cpus` at all, which `parseDevice` refuses as well (`null` is the hub's "not known")
+        {**capacity, "devices": [{k: v for k, v in device.items() if k != "cpus"}]},
+        {**capacity, "devices": [{**device, "name_hint": 5}]},
+        {**capacity, "devices": ["x"]},
+        {**capacity, "devices": None},
+        {**capacity, "devices_truncated": "no"},
+        # `device_points`, a required boolean of the contract (contracts/changes/DEVICE-CAPACITY.md)
+        {**capacity, "device_points": "yes"},
+        {key: value for key, value in capacity.items() if key != "device_points"},
+        {**capacity, "available": None},
+        {**capacity, "step": True},
+    ):
+        hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(broken)
+        assert tool.run("monitoring", "--org", org, "--capacity")[1]["reason"] == "response_invalid", broken
+    person = usage["people"][0]
+    for broken in (
+        {**usage, "people": [{**person, "share": 1.5}]},
+        {**usage, "people": [{**person, "sessions": -1}]},
+        {**usage, "people": [{**person, "workvm_core_seconds": "x"}]},
+        {**usage, "people": [{**person, "core_seconds": True}]},
+        {**usage, "total": {**usage["total"], "people": None}},
+        {**usage, "total": None},
+        {**usage, "people": None},
+        {**usage, "from": "x"},
+    ):
+        hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(broken)
+        assert tool.run("monitoring", "--org", org, "--runner-usage")[1]["reason"] == "response_invalid", broken
+    # one chart at a time, never with a series
+    for argv in (
+        ("--capacity", "--runner-usage"),
+        ("--capacity", "--entity-kind", "vm", "--entity-id", "vm-0a1b2c3d", "--metric", "cpu_ratio"),
+        ("--runner-usage", "--entity-kind", "session", "--entity-id", uuid7(), "--metric", "cpu_ratio"),
+    ):
+        assert tool.run("monitoring", "--org", org, *argv)[1]["error"] == "invalid_argument", argv
+    assert tool.run("monitoring", "--org", "x", "--capacity")[1]["error"] == "invalid_argument"
 
 
 def audit_row(org: str | None, actor: str, **extra: Any) -> dict[str, Any]:

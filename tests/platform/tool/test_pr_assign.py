@@ -77,11 +77,23 @@ def test_pr_assign_refusals(tool: Tool, hub: HubFake, account: User) -> None:
     assert run("--pr", "5", "--assignee", "bob")[1]["error"] == "invalid_argument"
     assert run("--pr", "5")[0] != 0
     assert run("--pr", "5", "--assignee", "me", "--as-task")[0] != 0
-    assert not bodies(hub)
-    # a person who is no member of the organization: the hub's refusal
+    # a person who is no user member of the organization: refused before anything is sent, as the web client offers
+    # only the members
     refused = run("--pr", "5", "--assignee", uuid7())[1]
-    assert (refused["error"], refused["hub_error"]) == ("hub_refused", "request_invalid")
+    assert (refused["error"], refused["reason"]) == ("invalid_argument", "assignee_unknown")
+    assert not bodies(hub)
     assert run("--pr", "5", "--assignee", "me")[0] == 0
+
+
+def test_pr_assign_passes_on_the_hubs_refusal(tool: Tool, hub: HubFake, account: User) -> None:
+    wg = default_wg(hub, account)
+    task = new_task(tool, wg)
+    link = device_link(hub, account, task, "Octo/Repo", 5)
+    path = f"/v1/workgroups/{wg}/pr-links/{link['epoch']}/{link['tag']}/assignee"
+    hub.hooks[("PUT", path)] = lambda body, request: (400, {"error": "request_invalid"})
+    refused = tool.run("pr", "assign", "--task", task, "--pr", "5", "--assignee", "me")[1]
+    assert (refused["error"], refused["hub_error"]) == ("hub_refused", "request_invalid")
+    assert bodies(hub) == [{"assignee_id": account.id}]
 
 
 @pytest.mark.parametrize(
@@ -103,14 +115,6 @@ def test_pr_assign_checks_the_hubs_answer(tool: Tool, hub: HubFake, account: Use
     assert tool.run("pr", "assign", "--task", task, "--pr", "5", "--as-task")[1]["reason"] == "response_invalid"
 
 
-def test_person_of() -> None:
-    class Me:
-        user_id = uuid7()
-
-    me: Any = Me()
-    assert prassign.person_of(me, None) is None
-    assert prassign.person_of(me, "me") == me.user_id
-    person = uuid7()
-    assert prassign.person_of(me, person) == person
+def test_pr_assign_checks_the_task_first() -> None:
     with pytest.raises(PlatformError):
-        prassign.person_of(me, "x")
+        prassign.pr_assign(None, "x", "5", None)  # type: ignore[arg-type]
