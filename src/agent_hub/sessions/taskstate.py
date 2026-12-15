@@ -115,25 +115,51 @@ def audit(
     on_behalf_of: UUID | None = None,
 ) -> None:
     """One audit row of the tasks area (metadata only; `on_behalf_of` for an agent actor, ADR-095 section 4)."""
-    kind, target_id = target or ("task", task.id)
     append_audit(
         connection,
-        AuditRow(
-            at=now,
-            actor_kind=actor.kind,
-            actor_id=actor.id,
-            action=action,
-            result="ok",
-            org_id=task.org_id,
-            wg_id=task.wg_id,
-            task_id=task.id,
+        audit_row(
+            actor,
+            action,
+            task,
+            now,
+            detail=detail,
             session_id=session_id,
             device_id=device_id,
-            target_kind=kind,
-            target_id=str(target_id),
-            detail=detail,
+            target=target,
             on_behalf_of=on_behalf_of,
         ),
+    )
+
+
+def audit_row(
+    actor: Actor,
+    action: str,
+    task: TaskRow,
+    now: datetime,
+    *,
+    detail: dict[str, Any],
+    session_id: UUID | None = None,
+    device_id: UUID | None = None,
+    target: tuple[str, UUID] | None = None,
+    on_behalf_of: UUID | None = None,
+) -> AuditRow:
+    """The row `audit` appends, for a writer that appends several rows together (`append_audits`)."""
+    kind, target_id = target or ("task", task.id)
+    return AuditRow(
+        at=now,
+        actor_kind=actor.kind,
+        actor_id=actor.id,
+        action=action,
+        result="ok",
+        org_id=task.org_id,
+        wg_id=task.wg_id,
+        task_id=task.id,
+        session_id=session_id,
+        device_id=device_id,
+        target_kind=kind,
+        target_id=str(target_id),
+        detail=detail,
+        on_behalf_of=on_behalf_of,
     )
 
 
@@ -147,19 +173,37 @@ def _write_state(
     actor: Actor,
     effects: Effects,
 ) -> TaskRow:
+    return _write_states(connection, [task], state, reason, now, actor=actor, effects=effects)[0]
+
+
+def _write_states(
+    connection: Connection,
+    tasks: Sequence[TaskRow],
+    state: str,
+    reason: str | None,
+    now: datetime,
+    *,
+    actor: Actor,
+    effects: Effects,
+) -> list[TaskRow]:
+    """Write one state of several locked tasks (each once) with their transitions, in one statement each (ADR-1191),
+    and record the signal `task.state` of each in their order."""
     closed = state == CLOSED
+    ids = [task.id for task in tasks]
     connection.execute(
         "UPDATE hub.task SET state = %s, state_reason = %s, state_at = %s, closed_at = %s, completed_by = %s"
-        " WHERE id = %s",
-        (state, reason, now, now if closed else None, completed_by(actor) if closed else None, task.id),
+        " WHERE id = ANY(%s::uuid[])",
+        (state, reason, now, now if closed else None, completed_by(actor) if closed else None, ids),
     )
     connection.execute(
-        "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s,"
-        " (SELECT COALESCE(MAX(seq), 0) + 1 FROM hub.task_transition WHERE task_id = %s), %s, %s, %s, %s)",
-        (task.id, task.id, state, reason, now, actor.id),
+        "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) SELECT k.id,"
+        " (SELECT COALESCE(MAX(t.seq), 0) + 1 FROM hub.task_transition t WHERE t.task_id = k.id), %s, %s, %s, %s"
+        " FROM unnest(%s::uuid[]) WITH ORDINALITY AS k(id, n) ORDER BY k.n",
+        (state, reason, now, actor.id, ids),
     )
-    effects.signal(SIGNAL, task_id=task.id, state=state)
-    return TaskRow(task.id, task.org_id, task.wg_id, task.owner_id, state, reason)
+    for task in tasks:
+        effects.signal(SIGNAL, task_id=task.id, state=state)
+    return [TaskRow(task.id, task.org_id, task.wg_id, task.owner_id, state, reason) for task in tasks]
 
 
 write_state = _write_state
@@ -238,8 +282,19 @@ def refresh_task(
 
 
 def close_task(connection: Connection, task: TaskRow, now: datetime, actor: Actor, effects: Effects) -> TaskRow:
-    """Close the task (user action; the caller stops its sessions)."""
-    closed = _write_state(connection, task, CLOSED, None, now, actor=actor, effects=effects)
-    connection.execute("UPDATE hub.task SET last_activity_at = %s WHERE id = %s", (now, task.id))
-    attention.refresh(connection, task.id, now, effects)
+    """Close the task (user action; the caller stops its sessions; `close_tasks` of the one task)."""
+    return close_tasks(connection, [task], now, actor, effects)[0]
+
+
+def close_tasks(
+    connection: Connection, tasks: Sequence[TaskRow], now: datetime, actor: Actor, effects: Effects
+) -> list[TaskRow]:
+    """Close several locked tasks (each once) as `close_task` closes one, each statement once for all of them
+    (ADR-1191: the tasks one report of their pull requests completes, `agent_hub.tasks.completion.complete_all`); the
+    caller stops their sessions."""
+    closed = _write_states(connection, tasks, CLOSED, None, now, actor=actor, effects=effects)
+    connection.execute(
+        "UPDATE hub.task SET last_activity_at = %s WHERE id = ANY(%s::uuid[])", (now, [task.id for task in tasks])
+    )
+    attention.refresh_all(connection, [task.id for task in tasks], now, effects)
     return closed

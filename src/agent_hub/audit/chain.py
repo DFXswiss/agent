@@ -269,9 +269,9 @@ def append_audit(connection: psycopg.Connection[Any], row: AuditRow) -> StoredAu
 
 
 def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow]) -> list[StoredAudit]:
-    """Append rows in their order inside the connection's transaction, as `append_audit` appends each, with one lock
-    and one read of the chain's head for all of them (ADR-1191: a request that audits many rows answers within
-    100 ms)."""
+    """Append rows in their order inside the connection's transaction, as `append_audit` appends each, with one lock,
+    one read of the chain's head and one insert for all of them (ADR-1191: a request that audits many rows answers
+    within 100 ms)."""
     stored_rows = []
     for row in rows:
         acted = row if row.agent_id is not None else replace(row, agent_id=ACTING_AGENT.get())
@@ -290,16 +290,26 @@ def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow])
         for stored_row in stored_rows:
             seq += 1
             digest = audit_hash(seq, stored_row, prev_hash)
-            stored = StoredAudit(seq=seq, row=stored_row, prev_hash=prev_hash, hash=digest)
-            connection.execute(_INSERT, _values(stored))
-            found.append(stored)
+            found.append(StoredAudit(seq=seq, row=stored_row, prev_hash=prev_hash, hash=digest))
             prev_hash = digest
+        values = [_values(stored) for stored in found]
+        connection.execute(_INSERT, tuple(list(column) for column in zip(*values, strict=True)))
     for stored in found:
         note(stored.seq, stored.hash, stored.row.result)
     return found
 
 
-_INSERT = f"INSERT INTO hub.audit ({_COLUMNS}) VALUES ({', '.join(['%s'] * 19)})"
+_TYPES = (
+    "bigint, timestamptz, uuid, text, text, text, uuid, uuid, uuid, uuid, uuid, text, text, jsonb, uuid, text, text,"
+    " uuid, uuid"
+)
+"""The types of `_COLUMNS`, in their order."""
+_INSERT = (
+    f"INSERT INTO hub.audit ({_COLUMNS}) SELECT * FROM unnest("
+    + ", ".join(f"%s::{kind.strip()}[]" for kind in _TYPES.split(","))
+    + ") AS k ORDER BY 1"
+)
+"""The rows of one append in one statement, in the order of their `seq` (ADR-1191)."""
 
 
 def _values(stored: StoredAudit) -> tuple[Any, ...]:

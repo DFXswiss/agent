@@ -111,7 +111,17 @@ from agent_hub.operations.types import HUMAN_TYPES, PERSON_REQUEST
 from agent_hub.sessions import prompts, rows
 from agent_hub.sessions.derive import CLOSED
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, close_task, lock_task, lock_tasks
+from agent_hub.sessions.taskstate import (
+    HUB,
+    Actor,
+    TaskRow,
+    audit,
+    audit_row,
+    close_task,
+    close_tasks,
+    lock_task,
+    lock_tasks,
+)
 from agent_hub.tasks import obligations
 
 Connection = psycopg.Connection[Any]
@@ -305,26 +315,42 @@ def _audited(device: UUID, item: Item, scope: tuple[UUID, UUID, UUID], now: date
     )
 
 
-def _reopened_at(connection: Connection, task_id: UUID) -> datetime | None:
-    """The newest time the task left `closed` (a prompt or its status reopened it), None when it never did."""
+def _reopened_all(connection: Connection, task_ids: Sequence[UUID]) -> dict[UUID, datetime]:
+    """The newest time each task left `closed` (a prompt or its status reopened it), in one query for all of them; a
+    task that never did is left out."""
     found = connection.execute(
-        "SELECT max(t.at) FROM hub.task_transition t JOIN hub.task_transition p"
-        " ON p.task_id = t.task_id AND p.seq = t.seq - 1 WHERE t.task_id = %s AND p.state = 'closed'"
-        " AND t.state <> 'closed'",
-        (task_id,),
-    ).fetchone()
-    return None if found is None else cast(datetime | None, found[0])
+        "SELECT t.task_id, max(t.at) FROM hub.task_transition t JOIN hub.task_transition p"
+        " ON p.task_id = t.task_id AND p.seq = t.seq - 1 WHERE t.task_id = ANY(%s::uuid[]) AND p.state = 'closed'"
+        " AND t.state <> 'closed' GROUP BY t.task_id",
+        (list(task_ids),),
+    ).fetchall()
+    return {cast(UUID, row[0]): cast(datetime, row[1]) for row in found}
 
 
 def _busy(connection: Connection, task: TaskRow) -> bool:
-    """An agent works on the task or somebody is asked (the rule's step 3)."""
-    category = connection.execute("SELECT category FROM hub.task_attention WHERE task_id = %s", (task.id,)).fetchone()
-    if category is None or category[0] not in NO_AGENT:
-        return True
-    running = connection.execute(
-        "SELECT 1 FROM hub.session WHERE task_id = %s AND state = ANY(%s) LIMIT 1", (task.id, list(RUNNING))
-    ).fetchone()
-    return running is not None
+    """An agent works on the task or somebody is asked (the rule's step 3; `_busy_all` of the one task)."""
+    return task.id in _busy_all(connection, [task.id])
+
+
+def _busy_all(connection: Connection, task_ids: Sequence[UUID]) -> set[UUID]:
+    """The tasks of `task_ids` an agent works on or where somebody is asked (the rule's step 3): no attention record of
+    the overview's "No agent", or a session in a running state - two queries for all of them."""
+    ids = list(task_ids)
+    calm = {
+        cast(UUID, row[0])
+        for row in connection.execute(
+            "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%s::uuid[]) AND category = ANY(%s)",
+            (ids, list(NO_AGENT)),
+        ).fetchall()
+    }
+    running = {
+        cast(UUID, row[0])
+        for row in connection.execute(
+            "SELECT DISTINCT task_id FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND state = ANY(%s)",
+            (ids, list(RUNNING)),
+        ).fetchall()
+    }
+    return {task_id for task_id in ids if task_id not in calm or task_id in running}
 
 
 def _pulls(connection: Connection, task_id: UUID) -> list[tuple[Any, ...]]:
@@ -371,61 +397,80 @@ def complete_all(
     is what of a merge keeps each task of a report open (`obligations.holds_all`), read once for all of them. The work
     every task needs is done once for all of them (ADR-1191: a page of `MAX_ITEMS` items of many tasks): their rows
     locked in the order of their IDs (`lock_tasks`), the attention records of the open ones refreshed together
-    (`attention_store.refresh_all`) and their pull requests read in one query (`_pulls_all`); the rest of the rule, and
-    the close, per task in the order of their IDs."""
+    (`attention_store.refresh_all`), their pull requests, whether an agent works on them and when they were reopened
+    read in one query each, and the close of every task the rule books (`_close_all`)."""
     ids = sorted(set(task_ids))
     tasks = lock_tasks(connection, ids)  # every task of a link exists (foreign key)
     unclosed = [task_id for task_id in ids if tasks[task_id].state != CLOSED]
     # the record reads the outcomes too: a pull request still open is "waiting for the merge" (attention rule 6)
     attention_store.refresh_all(connection, unclosed, now, effects)
     pulls = _pulls_all(connection, unclosed)
-    return {
-        task_id: _judge(connection, tasks[task_id], pulls[task_id], now, effects, held=held)
-        if task_id in pulls
-        else Verdict(ALREADY_CLOSED)
-        for task_id in ids
-    }
+    verdicts = {task_id: Verdict(ALREADY_CLOSED) for task_id in ids if task_id not in pulls}
+    candidates: list[UUID] = []
+    for task_id in unclosed:
+        found = _waiting(connection, task_id, pulls[task_id], held)
+        if found is None:
+            candidates.append(task_id)
+        else:
+            verdicts[task_id] = Verdict(OPEN, found)
+    busy = _busy_all(connection, candidates) if candidates else set()
+    reopened = _reopened_all(connection, candidates) if candidates else {}
+    closing: list[tuple[TaskRow, list[tuple[Any, ...]]]] = []
+    for task_id in candidates:
+        when = reopened.get(task_id)
+        if task_id in busy:
+            verdicts[task_id] = Verdict(OPEN, AGENT)
+        elif when is not None and max(row[4] for row in pulls[task_id]) <= when:
+            verdicts[task_id] = Verdict(OPEN, REOPENED)
+        else:
+            closing.append((tasks[task_id], pulls[task_id]))
+            verdicts[task_id] = Verdict(COMPLETED)
+    if closing:
+        _close_all(connection, closing, now, effects)
+    return {task_id: verdicts[task_id] for task_id in ids}
 
 
-def _judge(
-    connection: Connection,
-    task: TaskRow,
-    pulls: list[tuple[Any, ...]],
-    now: datetime,
-    effects: Effects,
-    *,
-    held: Mapping[UUID, str | None] | None,
-) -> Verdict:
-    """The rule's steps 2 to 4 for one open, locked task whose record was refreshed, and its close when they hold
-    (`complete_all`)."""
+def _waiting(
+    connection: Connection, task_id: UUID, pulls: list[tuple[Any, ...]], held: Mapping[UUID, str | None] | None
+) -> str | None:
+    """The rule's step 2 for one open task (`complete_all`): `pulls_open`, what of a merge keeps it open (ADR-1153), or
+    None when every pull request it opened ended and no merge owes anything."""
     if not pulls or any(row[2] not in FINAL_OUTCOMES for row in pulls):
-        return Verdict(OPEN, PULLS_OPEN)
+        return PULLS_OPEN
     # ADR-1153: a merge never waives Review 2 or its fixes
-    owed = obligations.holds(connection, task.id) if held is None else held[task.id]
-    if owed is not None:
-        return Verdict(OPEN, owed)
-    if _busy(connection, task):
-        return Verdict(OPEN, AGENT)
-    reopened = _reopened_at(connection, task.id)
-    if reopened is not None and max(row[4] for row in pulls) <= reopened:
-        return Verdict(OPEN, REOPENED)
-    from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service is the tasks area's writer
+    return obligations.holds(connection, task_id) if held is None else held[task_id]
 
-    closed = close_task(connection, task, now, HUB, effects)
-    stop_sessions(connection, closed, now, HUB, effects)
-    last = max(pulls, key=lambda row: (row[3], row[4]))
-    detail = {
-        "by": "system",
-        "reason": REASON,
-        "pulls": len(pulls),
-        "epoch": last[0],
-        "tag": last[1],
-        "outcome": last[2],
-        "at": format_time(last[3]),
-    }
-    audit(connection, HUB, "task.close", closed, now, detail=detail)
-    effects.org_frame(closed.org_id, "task", rows.task_json(connection, task.id) or {})
-    return Verdict(COMPLETED)
+
+def _close_all(
+    connection: Connection, closing: Sequence[tuple[TaskRow, list[tuple[Any, ...]]]], now: datetime, effects: Effects
+) -> None:
+    """Book the tasks the rule holds for as completed (module docstring), each step of a close once for all of them
+    (ADR-1191): close them (`taskstate.close_tasks`), stop their sessions (`service.stop_sessions_all`), append the
+    audit rows of each task - its sessions' and its `task.close` - in the order of the tasks, and send the `task` frame
+    of each with the rows read together."""
+    from agent_hub.tasks.service import stop_sessions_all  # noqa: PLC0415 - the service is the tasks area's writer
+
+    closed = close_tasks(connection, [task for task, _pulls in closing], now, HUB, effects)
+    stopped: list[AuditRow] = []
+    stop_sessions_all(connection, closed, now, HUB, effects, audits=stopped)
+    audits: list[AuditRow] = []
+    for task, (_task, pulls) in zip(closed, closing, strict=True):
+        last = max(pulls, key=lambda row: (row[3], row[4]))
+        detail = {
+            "by": "system",
+            "reason": REASON,
+            "pulls": len(pulls),
+            "epoch": last[0],
+            "tag": last[1],
+            "outcome": last[2],
+            "at": format_time(last[3]),
+        }
+        audits += [row for row in stopped if row.task_id == task.id]
+        audits.append(audit_row(HUB, "task.close", task, now, detail=detail))
+    append_audits(connection, audits)
+    found = rows.tasks_json(connection, [task.id for task in closed])
+    for task in closed:
+        effects.org_frame(task.org_id, "task", found[task.id])
 
 
 def _reported(connection: Connection, task_id: UUID) -> tuple[UUID, UUID, UUID | None] | None:

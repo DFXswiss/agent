@@ -8,6 +8,12 @@ two hub calls ADR-1153 adds to or changes answer every single request within 100
   judged to the end of the rule (its obligations, `obligations.holds`).
 - `GET /v1/workgroups/{wg}/pr-links` (`agent_hub.contexts.store.list_links` with `obligations.views`): every page of
   the whole list and every page of `?state=obligation` (`obligations.OPEN_FILTER`).
+- `POST /v1/device/pr-outcomes` whose tasks complete: a page of `MAX_ITEMS` merged items over 5, 25 and 50 tasks
+  (`COMPLETING`), with and without `reviews`, each of which the system books as completed - its close, the stop of its
+  session, their transitions, frames, signals and audit rows (`completion.complete_all`) - in a workgroup with the
+  history of `VOLUME_TASKS` further tasks (`VOLUME`: 200,000 sessions, 1,000,000 session transitions, operations,
+  events and audit rows, every task's transitions and attention record) and each completing task's own history
+  (`OWN`).
 
 The volume is that of the largest workgroup with every merge of it owing something (the worst case of ADR-1153):
 `LINKS` links of `TASKS` tasks, an obligation for every merged link (`OPEN_EVERY`: one in fifteen still open, the
@@ -16,9 +22,10 @@ of every merged link, 50,000 core pull requests of 50 core repositories, and `NO
 
 Each request is measured on its own, from the client's call to its answer through the hub app (signature and rights,
 the worker thread, every statement, the JSON answer; the client's contract check is left out, it is no part of the
-hub), and every single one must hold the bound - no percentile (ADR-1191 section 2). The statements are inside that
-time, so none of them exceeds it either. A round slowed by the other workers of the parallel CI run is measured again,
-at most `ROUNDS` rounds; the bound of each round is unchanged. Marked `timing`: CI runs it without coverage tracing
+hub), and every single one must hold the bound - no percentile and no second round (ADR-1191 section 2). The
+statements are inside that time, so none of them exceeds it either. Each test sends one warm-up first, which is not
+measured and whose answer it checks: the first page of a report, one read of each list, one completing page of 50
+tasks; every request after it is measured exactly once. Marked `timing`: CI runs it without coverage tracing
 (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
@@ -35,7 +42,6 @@ from agent_hub.tasks import completion
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 
 BOUND_MS = 100.0
-ROUNDS = 3
 LINKS = 6000
 """The links the workgroup ever had (as `test_pr_links_timing`)."""
 TASKS = 2000
@@ -124,6 +130,146 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any], own: list[str
             owner.execute(statement, params)
 
 
+VOLUME_TASKS = 20_000
+"""Further tasks of the workgroup, each with the history below (`VOLUME`)."""
+SESSIONS_PER_TASK = 10
+"""200,000 sessions."""
+TRANSITIONS_PER_SESSION = OPERATIONS_PER_SESSION = 5
+"""1,000,000 session transitions and 1,000,000 operations."""
+EVENTS_PER_TASK = AUDITS_PER_TASK = 50
+"""1,000,000 events of the workgroup's scope and 1,000,000 audit rows."""
+TASK_TRANSITIONS_PER_TASK = 5
+"""100,000 task transitions; every task has its attention record."""
+OWN_OPERATIONS, OWN_EVENTS, OWN_AUDITS = 20, 40, 40
+"""What each task of a completing page did before its pull requests ended: its session's operations, the task's events
+and its audit rows (`own_history`)."""
+VOLUME = f"""
+CREATE TEMP TABLE volume_task AS SELECT {V7} AS id, i FROM generate_series(1, {VOLUME_TASKS}) i;
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+SELECT id, %(org)s::uuid, %(wg)s::uuid, %(owner)s::uuid, 'idle', now() - make_interval(days => 1 + i %% 300),
+  now() - make_interval(hours => i %% 2000), now() - make_interval(hours => i %% 2000) FROM volume_task;
+INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq, subagents_total,
+  subagents_active, updated_at)
+SELECT id, %(org)s::uuid, %(wg)s::uuid, %(owner)s::uuid, 'done', 'idle', now(), 1, 0, 0, now() FROM volume_task;
+INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id)
+SELECT t.id, k, (ARRAY['scheduling', 'starting', 'working', 'idle', 'idle'])[k], NULL,
+  now() - make_interval(hours => 10 - k), NULL
+FROM volume_task t CROSS JOIN generate_series(1, {TASK_TRANSITIONS_PER_TASK}) k;
+CREATE TEMP TABLE volume_session AS SELECT {V7} AS id, t.id AS task_id, t.i, s
+  FROM volume_task t CROSS JOIN generate_series(1, {SESSIONS_PER_TASK}) s;
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, ended_at)
+SELECT id, task_id, %(org)s::uuid, %(wg)s::uuid, %(owner)s::uuid, %(device)s::uuid, 0, 'stopped',
+  now() - make_interval(hours => 100 - s), now() - make_interval(hours => 99 - s) FROM volume_session;
+INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)
+SELECT v.id, k, (ARRAY['requested', 'vm_assigning', 'working', 'idle', 'stopped'])[k], NULL,
+  now() - make_interval(hours => 100 - v.s, mins => 10 - k), now() - make_interval(hours => 100 - v.s, mins => 10 - k),
+  NULL FROM volume_session v CROSS JOIN generate_series(1, {TRANSITIONS_PER_SESSION}) k;
+INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,
+  decided_at, finished_at)
+SELECT {V7}, %(org)s::uuid, %(wg)s::uuid, v.task_id, v.id, %(device)s::uuid, %(owner)s::uuid,
+  (ARRAY['github.get_pull_request', 'github.commit', 'github.push', 'github.comment', 'workvm.request'])[k],
+  'succeeded', now() - make_interval(hours => 100 - v.s, mins => 10 - k),
+  now() - make_interval(hours => 100 - v.s, mins => 10 - k), now() - make_interval(hours => 100 - v.s, mins => 9 - k)
+FROM volume_session v CROSS JOIN generate_series(1, {OPERATIONS_PER_SESSION}) k;
+INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id, author_id, author_kind, kind,
+  ref, epoch, ts, lh, header_text, ct, sig, size, received_at)
+SELECT %(wg)s::uuid, %(events)s::bigint + row_number() OVER (), {V7}, 'wg', %(org)s::uuid, %(wg)s::uuid, t.id, NULL,
+  %(device)s::uuid, 'device', CASE WHEN k = 1 THEN 'prompt' ELSE 'session.turn' END, md5(t.i::text || '.' || k), 1,
+  now() - make_interval(hours => 200 - k), 0, '{{}}', decode(md5(t.i::text || '/' || k), 'hex'),
+  decode(repeat('ab', 64), 'hex'), 16, now() - make_interval(hours => 200 - k)
+FROM volume_task t CROSS JOIN generate_series(1, {EVENTS_PER_TASK}) k;
+UPDATE hub.scope_head SET seq = seq + {VOLUME_TASKS * EVENTS_PER_TASK} WHERE scope_id = %(wg)s::uuid;
+INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, target_kind, target_id,
+  prev_hash, hash)
+SELECT %(audits)s::bigint + row_number() OVER (), date_trunc('milliseconds', now() - make_interval(hours => 200 - k)),
+  %(device)s::uuid, 'device', 'session.idle', 'ok', %(org)s::uuid, %(wg)s::uuid, t.id, 'task', t.id::text,
+  md5(t.i || 'p' || k) || md5(t.i || 'q' || k), md5(t.i || 'h' || k) || md5(t.i || 'j' || k)
+FROM volume_task t CROSS JOIN generate_series(1, {AUDITS_PER_TASK}) k
+"""
+"""The history of `VOLUME_TASKS` further tasks of the workgroup: what production keeps for a workgroup of that size,
+so every statement of a completing report reads tables of that volume. The events continue the workgroup's scope (its
+`scope_head` moves past them) and the audit rows continue the chain's sequence, so what the request appends follows
+them as it would in production."""
+OWN = f"""
+INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,
+  decided_at, finished_at)
+SELECT {V7}, %(org)s::uuid, %(wg)s::uuid, o.task, o.session, %(device)s::uuid, %(owner)s::uuid,
+  (ARRAY['github.get_pull_request', 'github.commit', 'github.push', 'github.comment'])[1 + k %% 4], 'succeeded',
+  now() - make_interval(hours => 5, mins => k), now() - make_interval(hours => 5, mins => k),
+  now() - make_interval(hours => 5, mins => k - 1)
+FROM unnest(%(tasks)s::uuid[], %(sessions)s::uuid[]) AS o(task, session)
+  CROSS JOIN generate_series(1, {OWN_OPERATIONS}) k;
+INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id, author_id, author_kind, kind,
+  ref, epoch, ts, lh, header_text, ct, sig, size, received_at)
+SELECT %(wg)s::uuid, %(events)s::bigint + row_number() OVER (), {V7}, 'wg', %(org)s::uuid, %(wg)s::uuid, o.task,
+  o.session, %(device)s::uuid, 'device', 'session.turn', md5(o.task::text || '.' || k), 1,
+  now() - make_interval(hours => 5, mins => k), 0, '{{}}', decode(md5(o.task::text || '/' || k), 'hex'),
+  decode(repeat('ab', 64), 'hex'), 16, now() - make_interval(hours => 5, mins => k)
+FROM unnest(%(tasks)s::uuid[], %(sessions)s::uuid[]) AS o(task, session) CROSS JOIN generate_series(1, {OWN_EVENTS}) k;
+UPDATE hub.scope_head SET seq = seq + %(own_events)s WHERE scope_id = %(wg)s::uuid;
+INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id, target_kind,
+  target_id, prev_hash, hash)
+SELECT %(audits)s::bigint + row_number() OVER (),
+  date_trunc('milliseconds', now() - make_interval(hours => 5, mins => k)), %(device)s::uuid, 'device',
+  'operation.succeeded', 'ok', %(org)s::uuid, %(wg)s::uuid, o.task, o.session, 'session', o.session::text,
+  md5(o.task || 'p' || k) || md5(o.task || 'q' || k), md5(o.task || 'h' || k) || md5(o.task || 'j' || k)
+FROM unnest(%(tasks)s::uuid[], %(sessions)s::uuid[]) AS o(task, session) CROSS JOIN generate_series(1, {OWN_AUDITS}) k;
+UPDATE hub.session SET state = 'idle' WHERE id = ANY(%(sessions)s::uuid[]);
+UPDATE hub.task SET state = 'idle' WHERE id = ANY(%(tasks)s::uuid[])
+"""
+"""What the tasks of the completing pages did before their pull requests ended (`OWN_OPERATIONS`, `OWN_EVENTS`,
+`OWN_AUDITS` each), and then their turns ended: each task and its session idle, as the device's transition leaves them
+(`test_pr_outcomes.idle`)."""
+
+
+def heads(owner: psycopg.Connection[Any], wg: str) -> dict[str, int]:
+    """The workgroup scope's event head and the audit chain's head, where seeded rows continue; a scope without an event
+    gets its head row as the hub's first append creates it (`agent_hub.events.store`)."""
+    owner.execute(
+        "INSERT INTO hub.scope_head (scope_id, scope, seq) VALUES (%s, 'wg', 0) ON CONFLICT (scope_id) DO NOTHING",
+        (wg,),
+    )
+    events = owner.execute("SELECT seq FROM hub.scope_head WHERE scope_id = %s", (wg,)).fetchone()
+    audits = owner.execute("SELECT max(seq) FROM hub.audit").fetchone()
+    assert events is not None
+    assert audits is not None
+    assert audits[0] is not None
+    return {"events": int(events[0]), "audits": int(audits[0])}
+
+
+def seed_volume(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> None:
+    """`VOLUME` beside the workgroup's own rows, analyzed as the owner of the tables."""
+    scene = checkpoints.scene
+    params = {
+        "org": scene.org,
+        "wg": scene.wg,
+        "owner": scene.writer.id,
+        "device": checkpoints.outbox.device.id,
+        **heads(owner, scene.wg),
+    }
+    for statement in VOLUME.split(";\n"):
+        if statement.strip():
+            owner.execute(statement, params)
+
+
+def own_history(checkpoints: Checkpoints, owner: psycopg.Connection[Any], own: list[tuple[str, str]]) -> None:
+    """`OWN` for the tasks and sessions of the completing pages."""
+    scene = checkpoints.scene
+    params = {
+        "org": scene.org,
+        "wg": scene.wg,
+        "owner": scene.writer.id,
+        "device": checkpoints.outbox.device.id,
+        "tasks": [task for task, _session in own],
+        "sessions": [session for _task, session in own],
+        "own_events": len(own) * OWN_EVENTS,
+        **heads(owner, scene.wg),
+    }
+    for statement in OWN.split(";\n"):
+        if statement.strip():
+            owner.execute(statement, params)
+
+
 def timed(call: Callable[[], Any]) -> tuple[Any, float]:
     """The answer of one request and its time in ms."""
     start = time.perf_counter()
@@ -131,16 +277,10 @@ def timed(call: Callable[[], Any]) -> tuple[Any, float]:
     return answer, (time.perf_counter() - start) * 1000
 
 
-def each_within(measure: Callable[[], float], count: int) -> list[float]:
-    """The slowest single request in ms of `count` calls of `measure` (each answers the time of its slowest request),
-    per round, until a round has every request within the bound (at most `ROUNDS`; the last entry is the round that
-    decides; module docstring)."""
-    found: list[float] = []
-    for _ in range(ROUNDS):
-        found.append(max(measure() for _ in range(count)))
-        if found[-1] <= BOUND_MS:
-            break
-    return found
+def each_time(measure: Callable[[], float], count: int) -> list[float]:
+    """The time in ms of each of `count` calls of `measure` (each answers the time of its slowest request): one pass,
+    no call measured again (module docstring)."""
+    return [measure() for _ in range(count)]
 
 
 def tag(number: int) -> str:
@@ -154,7 +294,7 @@ def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_1
 ) -> None:
     scene = checkpoints.scene
     per_task = completion.MAX_ITEMS // REPORT_TASKS
-    count = ROUNDS * BATCHES + 1
+    count = BATCHES + 1  # the last page is first sent as the warm-up (module docstring)
     # every page reports the pull requests of tasks of its own, all of them merged with it
     own = [checkpoints.outbox.session() for _ in range(count * REPORT_TASKS)]
     seed(checkpoints, owner, [task for task, _session in own])
@@ -194,8 +334,8 @@ def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_1
         assert response.status_code == 200, response.text
         return took
 
-    # the answer is what the rule asks: every item found, an obligation for every merge whose reviews owe something,
-    # each task kept open by it
+    # the warm-up, not measured: the answer is what the rule asks - every item found, an obligation for every merge
+    # whose reviews owe something, each task kept open by it
     answer = client.post("/v1/device/pr-outcomes", json=pages[-1], extensions=NOT_CONTRACT).json()
     assert len(answer["items"]) == completion.MAX_ITEMS
     assert {item["task"]["state"] for item in answer["items"]} == {"open"}
@@ -204,10 +344,10 @@ def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_1
     assert {item["obligation"]["state"] for item in owed} >= {"review"}
     assert len(answer["core_repos"]) == REPOS
     fresh = iter(pages[:-1])
-    first = each_within(lambda: post(next(fresh)), BATCHES)
-    assert first[-1] <= BOUND_MS, f"a first report took {first} ms at the slowest, per round"
-    repeated = each_within(lambda: post(pages[-1]), AGAIN)
-    assert repeated[-1] <= BOUND_MS, f"a repeated report took {repeated} ms at the slowest, per round"
+    first = each_time(lambda: post(next(fresh)), BATCHES)
+    assert max(first) <= BOUND_MS, f"a first report took {max(first):.1f} ms (every report: {first})"
+    repeated = each_time(lambda: post(pages[-1]), AGAIN)
+    assert max(repeated) <= BOUND_MS, f"a repeated report took {max(repeated):.1f} ms (every report: {repeated})"
 
 
 @pytest.mark.timing
@@ -237,13 +377,86 @@ def test_every_page_of_the_pull_requests_with_their_obligations_answers_within_1
                 return rows, slowest
 
     merged = LINKS // 2
+    # the warm-up, not measured: one read of each list, whose answer is what the rule asks
     every, _took = read({})
     assert len(every) == LINKS
     assert sum(row["obligation"] is not None for row in every) == merged
     owed, _took = read({"state": "obligation"})
     assert len(owed) == merged // OPEN_EVERY
     assert {row["obligation"]["state"] for row in owed} == {"review"}
-    every_page = each_within(lambda: read({})[1], PAGE_RUNS)
-    assert every_page[-1] <= BOUND_MS, f"a page of the whole list took {every_page} ms at the slowest, per round"
-    owed_page = each_within(lambda: read({"state": "obligation"})[1], PAGE_RUNS)
-    assert owed_page[-1] <= BOUND_MS, f"a page of the open obligations took {owed_page} ms at the slowest, per round"
+    every_page = each_time(lambda: read({})[1], PAGE_RUNS)
+    assert max(every_page) <= BOUND_MS, f"a page of the whole list took {max(every_page):.1f} ms ({every_page})"
+    owed_page = each_time(lambda: read({"state": "obligation"})[1], PAGE_RUNS)
+    assert max(owed_page) <= BOUND_MS, f"a page of the open obligations took {max(owed_page):.1f} ms ({owed_page})"
+
+
+COMPLETING = (5, 25, 50)
+"""The tasks of a completing page: its `MAX_ITEMS` merged items are every pull request of that many tasks."""
+COMPLETING_PAGES = 4
+"""Measured pages per number of tasks, with and without `reviews`."""
+
+
+@pytest.mark.timing
+def test_a_page_whose_tasks_complete_answers_within_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any]
+) -> None:
+    """A page of `MAX_ITEMS` merged items whose every task the system books as completed (HOT-53): the reviews clean
+    at the merged head (`reviews` ok and clean, no obligation) or an older runner without `reviews`. Each task is
+    closed and its idle session stopped (a stop hint to its device), with every row, frame, signal and audit row of a
+    close - for 5, 25 and 50 tasks per page, in a workgroup of production's volume (`VOLUME`) and with each task's own
+    history (`OWN`). One page of 50 tasks is sent first as the warm-up and not measured; every other page is measured
+    once, and every one of them must hold the bound."""
+    scene = checkpoints.scene
+    cases = [(tasks, reviews) for tasks in COMPLETING for reviews in (True, False)]
+    sizes = [COMPLETING[-1]] + [tasks for tasks, _reviews in cases for _ in range(COMPLETING_PAGES)]
+    own = [checkpoints.outbox.session() for _ in range(sum(sizes))]
+    seed_volume(checkpoints, owner)
+    own_history(checkpoints, owner, own)
+    pages: list[list[tuple[str, str, str]]] = []  # per page its items: session, tag, task
+    start, number = 0, 0
+    for size in sizes:
+        page: list[tuple[str, str, str]] = []
+        for index in range(completion.MAX_ITEMS):
+            task, session = own[start + index % size]
+            page.append((session, f"c{number:041d}A", task))
+            number += 1
+        pages.append(page)
+        start += size
+    links = [item for page in pages for item in page]
+    owner.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) SELECT %s, 1, t, k, s, now()"
+        " FROM unnest(%s::text[], %s::uuid[], %s::uuid[]) AS u(t, k, s)",
+        (scene.wg, [link[1] for link in links], [link[2] for link in links], [link[0] for link in links]),
+    )
+    owner.execute(
+        "ANALYZE hub.task, hub.session, hub.session_transition, hub.operation, hub.event, hub.audit,"
+        " hub.task_attention, hub.task_transition, hub.pr_link, hub.scope_head"
+    )
+    client = checkpoints.client()
+
+    def body(page: list[tuple[str, str, str]], reviews: bool) -> dict[str, Any]:
+        facts = {"reviews": {"review1": "ok", "review2": "clean"}} if reviews else {}
+        return {
+            "items": [
+                {"session_id": session, "epoch": 1, "tag": tag, "outcome": "merged", "at": MERGED_AT, **facts}
+                for session, tag, _task in page
+            ]
+        }
+
+    def post(page: list[tuple[str, str, str]], reviews: bool) -> float:
+        """One report whose every task completes; its time in ms."""
+        response, took = timed(
+            lambda: client.post("/v1/device/pr-outcomes", json=body(page, reviews), extensions=NOT_CONTRACT)
+        )
+        assert response.status_code == 200, response.text
+        states = {item["task"]["task_id"]: item["task"]["state"] for item in response.json()["items"]}
+        assert states == dict.fromkeys({task for _session, _tag, task in page}, "completed")
+        return took
+
+    post(pages[0], True)  # the warm-up, not measured
+    found: dict[tuple[int, bool], list[float]] = {}
+    remaining = iter(pages[1:])
+    for tasks, reviews in cases:
+        found[(tasks, reviews)] = [post(next(remaining), reviews) for _ in range(COMPLETING_PAGES)]
+    slow = {case: times for case, times in found.items() if max(times) > BOUND_MS}
+    assert not slow, f"pages over {BOUND_MS} ms (tasks per page, reviews): {slow}"

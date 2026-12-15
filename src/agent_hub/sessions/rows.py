@@ -506,6 +506,27 @@ def task_session_frames(connection: Connection, task_id: UUID | str) -> list[dic
 
 
 def session_frame(connection: Connection, session_id: UUID | str) -> dict[str, Any]:
-    """The data of the stream frame `session`: the row and its newest transition."""
-    newest = session_transitions(connection, session_id, 1)
-    return {"session": session_json(connection, session_id), "transition": newest[0] if newest else None}
+    """The data of the stream frame `session`: the row and its newest transition (`session_frames` of the one
+    session)."""
+    session = UUID(str(session_id))
+    return session_frames(connection, [session])[session]
+
+
+def session_frames(connection: Connection, session_ids: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
+    """The data of the stream frame `session` of several sessions by ID, each the row (null for an unknown session)
+    and its newest transition, in three queries for all of them (ADR-1191): the rows, their effective profiles
+    (`_sessions`) and their newest transitions."""
+    ids = list(session_ids)
+    found_rows = connection.execute(
+        f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE id = ANY(%s::uuid[])", (ids,)
+    ).fetchall()
+    sessions = {UUID(row["session_id"]): row for row in _sessions(connection, found_rows)}
+    newest = {
+        cast(UUID, row[0]): _zip(("seq", "state", "reason", "at", "received_at"), row[1:])
+        for row in connection.execute(
+            "SELECT DISTINCT ON (session_id) session_id, seq, state, reason, at, received_at"
+            " FROM hub.session_transition WHERE session_id = ANY(%s::uuid[]) ORDER BY session_id, seq DESC",
+            (ids,),
+        ).fetchall()
+    }
+    return {session: {"session": sessions.get(session), "transition": newest.get(session)} for session in ids}
