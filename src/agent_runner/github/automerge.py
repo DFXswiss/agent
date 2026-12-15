@@ -1894,9 +1894,8 @@ async def item(
     if order is not None:
         if order.pending is not None:
             await unbegun(env, target, order.pending)
-        elif order.attempt is not None:
-            if await carry_out(env, target, order, order.attempt) == UNSETTLED:
-                unsettled = order.attempt.id  # settled on a later round only (`outcome_of`)
+        elif order.attempt is not None and await carry_out(env, target, order, order.attempt) == UNSETTLED:
+            unsettled = order.attempt.id  # settled on a later round only (`outcome_of`)
         if order.pending is None and order.identity_id is not None:
             found = await facts_of(env, target, order)
     if found is not None and heads is not None:
