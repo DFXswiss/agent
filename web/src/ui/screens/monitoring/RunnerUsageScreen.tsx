@@ -3,23 +3,23 @@
 // runner usage for the range in the address (`runners_range`, the one the overview was opened with), with the range
 // switch, search by name and the order "used most" (the hub's) or by name. The way back leads to the opened overview
 // with the same range. Every figure is the hub's; the page only formats it. A failed re-read keeps the rows of the last
-// answer and says the failure with its reason and "Reload" above them (`StaleFailure`).
+// answer and says the failure with its reason and "Reload" above them (`StaleFailure` of `ui/calm/ReadState.tsx`).
 import '../../../core/i18n/lazy/monitoring';
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { DEFAULT_CAPACITY_RANGE, loadRunnerUsage } from '../../../core/monitoring/capacity';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { useI18n } from '../../i18n';
 import { RangeRow } from './CapacityCharts';
 import {
-  ReadState,
   RUNNERS_RANGE_KEY,
+  RUNNERS_READ,
   runnerAttributes,
   type RunnerItem,
   runnerKey,
   RunnerRow,
   runnerText,
-  StaleFailure,
   useHubRead,
   useRangeParam,
   useRunnerItems,
@@ -33,7 +33,7 @@ export function RunnerUsageScreen() {
   const { t, locale } = useI18n();
   const [range] = useRangeParam(RUNNERS_RANGE_KEY);
   const read = useHubRead(loadRunnerUsage, org, range.id);
-  const usage = read.value;
+  const usage = read.answer;
   const items = useRunnerItems(org, usage?.people ?? null);
   const sorts = useMemo<readonly SortDef<RunnerItem>[]>(
     () => [
@@ -66,12 +66,12 @@ export function RunnerUsageScreen() {
         <>
           <p className="text-sm text-gray-700">{t('monitoring.runners.intro')}</p>
           <RangeRow testId="monitoring.runners.range" rangeKey={RUNNERS_RANGE_KEY} />
-          <StaleFailure read={read} failed="monitoring.runners.failed" testId="monitoring.runners" />
+          <StaleFailure read={read} {...RUNNERS_READ} testId="monitoring.runners" />
         </>
       }
       empty={
         usage === null ? (
-          <ReadState read={read} failed="monitoring.runners.failed" testId="monitoring.runners" />
+          <ReadState read={read} {...RUNNERS_READ} testId="monitoring.runners" />
         ) : (
           <p className="text-gray-700" data-testid="monitoring.runners.empty">
             {t('monitoring.runners.empty')}
