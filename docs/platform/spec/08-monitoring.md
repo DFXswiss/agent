@@ -879,7 +879,7 @@ Both routes are held to the bound of 100 ms for every single request at the hub 
 Both were measured as ADR-1191 section 2 asks, up to the last byte: the hub app served by uvicorn on loopback, each request timed by an HTTP client from sending it to reading the last byte of the answer, with the client's signature check outside the timed part and no contract check.
 The series ran one warm request and then 20 requests per range, on a work VM of 4 CPUs with PostgreSQL 16 after `VACUUM ANALYZE` and `CHECKPOINT`, on synthetic data of 90 days (follow-up of #1234).
 The runner usage with 5 000, 24 000 and 150 000 sessions of 20 people (5 to 115 minutes each, a work VM for every third session, 300 running) took at most 20, 24 and 23 ms in its slowest single request of any range.
-The free capacity with 50 and 200 devices (5-minute rollups of 90 days, raw samples of 7 hours) took at most 20 and 53 ms, the slowest of them `5h` with 200 devices, which averages some 240 000 raw samples.
+The free capacity with 50 and 200 devices (5-minute rollups of 90 days, raw samples of 7 hours) took at most 17 and 50 ms, the slowest of them `5h` with 200 devices, which averages some 240 000 raw samples.
 There is no forecast part.
 
 **Free device capacity (chart 1).**
