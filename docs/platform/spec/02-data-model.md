@@ -1636,6 +1636,7 @@ notices: {<session>: text}}`), not in a table of its own.
 - Item: Tool
   - Hub: `agent-hub migrate` (owner DSN; refuses superuser and the writer role; `SET ROLE NONE`, `search_path = pg_catalog, pg_temp`; advisory lock `742180100`, 60 s lock timeout)
     A file whose header holds `-- transaction: none` (an index built concurrently) runs after the transaction of the others, statement by statement, under advisory lock `742180105`, taken by asking again every 0.1 s for at most the lock timeout, and stays pending until its last statement ran; it must be safe to run again (`agent_hub.db.migrate`).
+    Every run takes that lock before its transaction and holds it to its end, so a concurrent run never takes such a file between another run's commit and its build.
     The header is exactly `-- transaction: none` in the header block, read in the lines PostgreSQL sees (a line ends at `\n` or `\r` only; only spaces and tabs are stripped); a line of any file that holds `-- transaction:` in any other case, spacing or place is refused (rule `transaction_header`).
     Such a file only builds or drops indexes concurrently, so the loader takes an allow-list and refuses everything else (rule `outside`, at load, in `scripts/check_migrations.py` and in `scripts/new_migration.py`, never at a release).
     The whole file, comment lines included, holds only `\n`, the tab and printable ASCII (0x20 to 0x7E): no `\r`, no other control character and nothing outside ASCII, so no line ends otherwise than at `\n`.

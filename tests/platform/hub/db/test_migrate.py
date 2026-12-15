@@ -497,8 +497,8 @@ def test_a_recorded_only_file_outside_a_transaction_is_recorded_without_running(
 def test_a_file_outside_a_transaction_another_run_applied_meanwhile_is_not_run_again(
     migrated_db: HubDatabase, tmp_path: Path
 ) -> None:
-    """The run reads the pending files again once it holds OUTSIDE_LOCK: another run that held it applied them, so
-    this run changes nothing (`unchanged`)."""
+    """The run takes OUTSIDE_LOCK before it reads the pending files: another run that held it applied them, so this
+    run finds nothing pending and changes nothing (`unchanged`)."""
     directory = _copy_migrations(tmp_path / "m")
     (directory / f"{ID}_outside.sql").write_text(OUTSIDE_FILE + BROKEN)
     outside = next(item for item in load_migrations(directory) if item.version == ID)

@@ -16,14 +16,16 @@ its text while the migration that undoes it is loaded too (ADR-111 addendum 2026
 
 A migration whose header holds the line `-- transaction: none` (`outside_transaction`) cannot run in a transaction
 block, for example `CREATE INDEX CONCURRENTLY`, which builds an index of a large table without blocking its writers.
-The run applies it after the transaction of the other pending files has committed: it takes the advisory lock
-OUTSIDE_LOCK for the session, reads the pending migrations again, runs each such file statement by statement on the
+Every run takes the advisory lock OUTSIDE_LOCK for the session before its transaction and holds it to its end; the
+run applies such a file after the transaction of the other pending files has committed, statement by statement on the
 autocommit connection (`statements`) with LOCK_TIMEOUT_MS as the lock timeout of every statement, and records its
 version after its last statement. Such a build waits for every transaction of the database whose snapshot is older
 than its own, also for a statement that waits for a lock; a second run that waited for MIGRATE_LOCK in a statement
 while the first one builds would deadlock with it. So the build holds MIGRATE_LOCK not, and OUTSIDE_LOCK is taken by
 asking again every POLL_SECONDS (`pg_try_advisory_lock`, which waits for nothing) until LOCK_TIMEOUT_MS has passed
-(`failed lock`). Such a file must be safe to run again after an interruption (an index build that broke leaves an
+(`failed lock`). Held for the whole run, it also keeps a second run from taking the files outside a transaction
+between the first run's commit and its build: a run applies all it found pending, and a concurrent one finds nothing
+(`unchanged`). Such a file must be safe to run again after an interruption (an index build that broke leaves an
 invalid index behind: the file drops it first); until its version is recorded it stays pending, so the next run
 applies it again.
 """
@@ -326,6 +328,9 @@ def _run(owner: ConnectionString, writer: str, migrations: list[Migration], lock
             if not check[0] or check[1] or not check[2]:
                 return _failed(STEP_OWNER)
             step = STEP_LOCK
+            # held to the end of the run (module docstring): no other run takes the files outside a transaction
+            # between this run's commit and its build
+            _take_outside_lock(connection, lock_timeout_ms)
             with connection.transaction():
                 # First statement of the transaction: a default isolation level of the role or database must not
                 # hide a schema that a concurrent run committed while this run waited for the lock.
@@ -352,20 +357,12 @@ def _run(owner: ConnectionString, writer: str, migrations: list[Migration], lock
                     _record(connection, migration)
                 widen_version_column(connection)
             outside = [migration for migration in todo if outside_transaction(migration)]
-            changed = len(outside) < len(todo)
             if outside:
-                step = STEP_LOCK
-                _take_outside_lock(connection, lock_timeout_ms)
-                step = STEP_CHECKSUM
-                # again: a run that held the lock before applied them, or some of them
-                outside = [item for item in pending(migrations, _applied(connection)) if outside_transaction(item)]
-                step = STEP_MIGRATE
                 # also bounds how long an index build waits for older transactions
                 connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, false)", (f"{lock_timeout_ms}ms",))
                 for migration in outside:
                     _apply_outside(connection, migration, skipped, owner.database, writer)
-            # a run that found only such files pending, which another run applied meanwhile, changed nothing
-            return (f"applied {len(migrations)}" if changed or outside else f"unchanged {len(migrations)}"), 0
+            return f"applied {len(migrations)}", 0
     except Exception as error:
         # Never the exception itself: a database message can carry a value.
         if isinstance(error, psycopg.errors.LockNotAvailable):
