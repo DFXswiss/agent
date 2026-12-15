@@ -7,7 +7,12 @@ import { describe, expect, it } from 'vitest';
 import de from '../../src/core/i18n/lazy/pulls.de.json';
 import en from '../../src/core/i18n/lazy/pulls.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
-import { AUTO_MERGE_REASONS, AUTO_MERGE_SETTINGS, AUTO_MERGE_STATES } from '../../src/core/pulls/autoMerge';
+import {
+  AUTO_MERGE_CLASS_REASONS,
+  AUTO_MERGE_REASONS,
+  AUTO_MERGE_SETTINGS,
+  AUTO_MERGE_STATES,
+} from '../../src/core/pulls/autoMerge';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { routes } from '../../src/ui/screens/wg-settings/routes';
@@ -165,9 +170,25 @@ describe('the auto-merge of a linked pull request', () => {
     expect(screen.queryByTestId('pulls.auto-merge.settings')).toBeNull();
   });
 
+  it('says why a head is in no class (ADR-1276), and the rule itself when the hub names no reason', async () => {
+    const t = await taskWorld();
+    const why = await sealedRow(t, { task: TASK, ref: REF });
+    const bare = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
+    await tab(t, [
+      { ...why, auto_merge: { ...MERGE, reason: 'not_eligible', class_reason: 'flag_on' } },
+      { ...bare, auto_merge: { ...MERGE, reason: 'not_eligible' } },
+    ]);
+    const [first, second] = screen.getAllByTestId('pulls.auto-merge');
+    expect(first).toHaveTextContent('Auto-merge: waiting – not eligible: the feature switch is on in production');
+    expect(first).toHaveAttribute('data-class-reason', 'flag_on');
+    expect(second).toHaveTextContent('not eligible: auto-merge is only for tests, features behind a switch');
+    expect(second).toHaveAttribute('data-class-reason', '');
+  });
+
   it('has a text for every reason, state and setting in both languages', () => {
     const catalogs = [en, de] as Record<string, string>[];
     for (const catalog of catalogs) {
+      for (const why of AUTO_MERGE_CLASS_REASONS) expect(catalog[`auto-merge.class-reason.${why}`], why).toBeTruthy();
       for (const reason of AUTO_MERGE_REASONS) expect(catalog[`auto-merge.reason.${reason}`], reason).toBeTruthy();
       for (const state of AUTO_MERGE_STATES) expect(catalog[`auto-merge.state.${state}`], state).toBeTruthy();
       for (const setting of AUTO_MERGE_SETTINGS) {

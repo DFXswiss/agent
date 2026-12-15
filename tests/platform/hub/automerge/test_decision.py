@@ -564,6 +564,11 @@ def test_a_link_set_on_merges_only_a_head_in_a_class(checkpoints: Checkpoints) -
     assert desk.rows("SELECT state, class_reason FROM hub.auto_merge_state") == [("merging", None)]
     assert [row[3].get("change_class") for row in audit_rows(desk, store.AUDIT)[-2:]] == ["feature_off", "tests"]
     assert assignment(checkpoints)["attempt"] == attempt
+    # the merge reported with facts of a runner before the classes: its row names no class and no reason
+    merged = decided(checkpoints, merge_item(UNCLASSED, outcome(attempt, "merged")))
+    assert merged == [{"state": "merged", "reason": None, "attempt": None}]
+    last = audit_rows(desk, store.AUDIT)[-1][3]
+    assert (last["event"], "change_class" in last, "class_reason" in last) == ("merged", False, False)
 
 
 def test_off_on_the_pull_request_wins_over_the_mode_and_the_class(checkpoints: Checkpoints) -> None:
