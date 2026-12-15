@@ -177,6 +177,38 @@ def test_the_parent_follows_the_attempt_with_the_first_childs_id(rig: Rig) -> No
     run(rig, body)
 
 
+def test_a_stop_with_the_first_childs_id_goes_to_the_attempt(rig: Rig) -> None:
+    """`Turns.stop` and its pre-check (`target_checks`): a stop that names the refused child acts on the hub's newest
+    attempt, routed through the hub, and is not refused because the refused child itself has ended."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        await _knows_retry(found)
+        parent, child, request = await _refused_child(found)
+        attempt = uuid7()
+        wanted = [main_desired(1, session_id=parent, state="working")]
+        decided = [{"session_id": child, "attempt_id": attempt}]
+        state(found, remote_children=[_attempt(attempt, child, parent, request, "working")], refused_children=decided)
+        await found.controller.reconcile(wanted, Book())
+        op_id, task = await _instruct(found, parent, child, "subagent.stop")
+
+        async def stop_routed() -> bool:
+            return any(item["operation_id"] == op_id for item in await routed(found))
+
+        await until(stop_routed, "the routed stop")
+        (item,) = [item for item in await routed(found) if item["operation_id"] == op_id]
+        assert item["session_id"] == attempt
+        state(found, remote_children=[_attempt(attempt, child, parent, request, "stopping")], refused_children=decided)
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        await task
+        op = await found.ops.op(op_id)
+        assert op.state == "succeeded"
+        assert op.result is not None and op.result["state"] == "stopping"
+        assert (await found.stored(child)).state == "failed"  # the refused child itself is not touched
+
+    run(rig, body)
+
+
 def test_a_request_placed_elsewhere_follows_the_attempt_of_its_refused_child(rig: Rig) -> None:
     """`Remote.start`: the hub placed the child on another device, which refused it; the hub lists the refused child
     `failed` and its attempt. While the attempt is listed but not recorded the request waits; once recorded it follows

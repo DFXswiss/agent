@@ -1173,7 +1173,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 512,
-      "description": "SUBAGENT-RETRY: the platform's own English sentence of the reason, and for a child that waits that the platform tries it again on another device; never text of a session"
+      "description": "SUBAGENT-RETRY: the platform's own English sentence of the reason; for a child that waits with the hub's attempt listed that the platform tries it again on another device, for one the hub has not decided about yet only that the hub has not decided yet whether another device takes it; never text of a session"
     },
     "wake_note": {
       "type": "string",

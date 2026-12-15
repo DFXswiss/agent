@@ -1,5 +1,5 @@
 {
-  "summary": "The answers of get_subagent_result of a failed child and of a child that waits may carry reason and cause: why it failed or waits, and that the platform tries it again (contracts/changes/SUBAGENT-RETRY.md).",
+  "summary": "The answers of get_subagent_result of a failed child and of a child that waits may carry reason and cause: why it failed or waits, and whether the platform tries it again or has not decided yet (contracts/changes/SUBAGENT-RETRY.md).",
   "parts": [
     "contracts/mcp/objects.json"
   ]

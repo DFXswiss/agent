@@ -1,0 +1,8 @@
+{
+  "session_id": "0193002d-0000-7000-8000-000000000042",
+  "state": "requested",
+  "reason": {
+    "code": "capacity_exhausted"
+  },
+  "cause": "The device had no room for this subagent (capacity_exhausted); the hub has not decided yet whether another device takes it."
+}
