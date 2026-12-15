@@ -42,6 +42,7 @@
     "label_forbidden",
     "review_duplicate",
     "vm_size_invalid",
+    "merge_release_base",
     "runner_outdated"
   ]
 }

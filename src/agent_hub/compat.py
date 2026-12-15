@@ -12,16 +12,17 @@ a newer runner names is never required by accident. `tests/platform/hub/operatio
 field that is not in the register; it registers, for every `OPTIONAL` and `GATED` field, an operation of a type that
 carries the field without it from a device that announced no feature and fails when the hub rejects it; for a `GATED`
 field it also fails when the hub accepts that registration from a device that announced the feature, and for an
-`OUTDATED` field when the hub's refusal is not `CODE`:
+`OUTDATED` field, for each of its `types`, when the hub's refusal is not `CODE`:
 
 - `OPTIONAL`: its absence is a registration every runner may send, and the hub decides without it as it did before the
   field existed (`mac_booking`: a `mac.request` without it books the default duration; the feature `mac.booking` only
   decides whether the answer names the booking order);
 - `GATED`: the hub needs it only from a device that announced `feature`, the token of the runner that sends it; the
-  registration of an older runner without it passes as before the field existed (`review_once` with `review.once`,
-  the gate of #1293, on which this register depends);
-- `OUTDATED`: the hub cannot judge the operation without it and letting it pass would be unsafe, so a registration
-  without it is `rejected` with `CODE`;
+  registration of an older runner without it passes as before the field existed;
+- `OUTDATED`: the hub cannot judge an operation of `types` without it and letting it pass would be unsafe, so such a
+  registration without it is `rejected` with `CODE` (`label_ci`, ADR-983; `review_once`, ADR-1145, refused without
+  its facts as long as the hub has no gate on a feature of the runner that sends them; `merge_release`, the release
+  merge of the ADR-695 addendum of 2026-12-14);
 - `WITH_TYPE`: the runner names it since the change that brought the operation types that carry it; an older runner
   does not know those types and refuses them itself (its contracts), so a registration without it is a defect of the
   runner (`params_invalid`);
@@ -31,10 +32,11 @@ field it also fails when the hub accepts that registration from a device that an
 The device's form of a code (`device_code`): `CODE` is new to the runners of the releases before it. A runner from
 before 2026-12-14 refuses an answer with a code it does not know and registers again until the operation expires
 (`hub_unreachable`), a newer one ends it as `upstream_error`; neither names the reason. So the hub answers `CODE` only
-to a device that announced `KNOWS_CODE`, and `FALLBACK` to every other one: the code of the closed list every runner
-knows, whose sentence names the missing facts (`agent_runner.operations.failures.hub_reason`). The hub's own record
-(operation row, transition, audit, the browsers' frames) names `CODE`. The same holds for every list of operations a
-device reads (`agent_hub.device.tasks.get_task`, `agent_hub.analysis.reads.operations`).
+to a device that announced `KNOWS_CODE`, and to every other one the `fallback` of the missing field: the code that
+device read for the same refusal before `CODE` existed (`FALLBACK`, `params_invalid`, whose sentence names the missing
+facts, `agent_runner.operations.failures.hub_reason`; `rights_denied` for `merge_release`). The hub's own record
+(operation row, transition, audit, the browsers' frames) names `CODE`. Every list of operations a device reads
+(`agent_hub.device.tasks.get_task`, `agent_hub.analysis.reads.operations`) names `FALLBACK` for it.
 """
 
 from __future__ import annotations
@@ -68,11 +70,14 @@ DENIED: When = "denied"
 @dataclass(frozen=True)
 class Fact:
     """One optional field of a registration (module docstring): what the hub does without it, since which change the
-    runner names it, and for `GATED` the feature token of the runner that names it."""
+    runner names it, for `GATED` the feature token of the runner that names it, and for `OUTDATED` the operation types
+    that need it and the code a device that does not know `CODE` reads for the refusal."""
 
     when_missing: When
     since: str
     feature: str | None = None
+    types: frozenset[str] = frozenset()
+    fallback: str = FALLBACK
 
 
 FACTS: dict[str, Fact] = {
@@ -84,13 +89,19 @@ FACTS: dict[str, Fact] = {
     "person_request": Fact(WITH_TYPE, "ADR-351"),
     "milestone_query": Fact(WITH_TYPE, "ADR-1049"),
     "milestone_link": Fact(WITH_TYPE, "ADR-1049"),
-    "label_ci": Fact(OUTDATED, "ADR-983"),
-    "review_once": Fact(GATED, "ADR-1145", "review.once"),
+    "label_ci": Fact(
+        OUTDATED,
+        "ADR-983",
+        types=frozenset({"github.create_issue", "github.update_issue", "github.update_pull_request", "web.request"}),
+    ),
+    "review_once": Fact(OUTDATED, "ADR-1145", types=frozenset({"github.comment", "web.request"})),
     "mac_booking": Fact(OPTIONAL, "ADR-1106"),
     "dispatch_pull": Fact(WITH_TYPE, "ADR-1259"),
+    "merge_release": Fact(OUTDATED, "ADR-695", types=frozenset({"github.merge"}), fallback="rights_denied"),
 }
 """The register of the module docstring, by field name; `error_code` names the runner's own refusal and comes exactly
-with `local_check: "rejected"` (the contract's `oneOf`)."""
+with `local_check: "rejected"` (the contract's `oneOf`). The `types` equal the modules' own (`labels.LABEL_TYPES`,
+`reviews.REVIEW_TYPES`, `releases.MERGE_TYPE`; a test compares them)."""
 
 
 def knows_code(connection: Connection, device: object) -> bool:
@@ -98,19 +109,23 @@ def knows_code(connection: Connection, device: object) -> bool:
     return announced(connection, device, KNOWS_CODE)
 
 
-def device_code(code: str | None, *, knows: bool) -> str | None:
-    """`code` in the form the device reads (module docstring): `CODE` becomes `FALLBACK` for a device that does not
-    know it; every other value as it is."""
-    return FALLBACK if code == CODE and not knows else code
-
-
 def missing(request: object) -> str | None:
-    """The first field of `FACTS` that is `OUTDATED` and that `request` does not name, None when it names all: the field
-    a refusal with `CODE` names (`refusal_field`)."""
+    """The first `OUTDATED` field of `FACTS` that the type of `request` needs and that `request` does not name, None
+    when there is none: the field a refusal with `CODE` names (`refusal_field`)."""
+    op_type = getattr(request, "type", None)
     for name, fact in FACTS.items():
-        if fact.when_missing == OUTDATED and getattr(request, name, None) is None:
+        if fact.when_missing == OUTDATED and op_type in fact.types and getattr(request, name, None) is None:
             return name
     return None
+
+
+def device_code(code: str | None, *, knows: bool, request: object = None) -> str | None:
+    """`code` in the form the device reads (module docstring): `CODE` becomes the `fallback` of the field `request`
+    misses (`FALLBACK` without a request, in a list) for a device that does not know it; every other value as it is."""
+    if code != CODE or knows:
+        return code
+    needs = None if request is None else missing(request)
+    return FALLBACK if needs is None else FACTS[needs].fallback
 
 
 def refusal_field(code: str | None, request: object, *, knows: bool) -> dict[str, Any]:

@@ -4,8 +4,9 @@ section 2.9: "tampering a row in a copy is detected").
 The hub database is copied (`pg_dump` of the run's hub database into a fresh database `agent_hub_tamper` of the same
 cluster, as the superuser) and the audit row `seq` of the *copy* is changed: its `result` flips between `ok` and
 `denied` after the append-only triggers of the copy's `hub.audit` are disabled (they fire in every replication role;
-only the superuser of the test cluster may disable them). Then `agent-hub audit verify` - the operator's check, the
-same verification as `GET /v1/orgs/{org}/audit/verify` - runs once against the copy and once against the original.
+only the superuser of the test cluster may disable them). Then `agent-hub audit verify` - the operator's full check,
+which recomputes every row from `seq` 1, whereas `GET /v1/orgs/{org}/audit/verify` answers the stored result of the
+hub's job `audit.verify` (ADR-1191) - runs once against the copy and once against the original.
 The copy is dropped at the end, also on failure. The live hub database is never written. Answers
 `{"seq": n, "before": result, "after": result, "copy": {"rc", "ok"}, "original": {"rc", "ok"}}`.
 """

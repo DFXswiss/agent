@@ -284,11 +284,12 @@ def test_a_repetition_or_a_fact_that_was_not_read_is_rejected(ops: Ops, review_o
 @pytest.mark.parametrize("op_type", REVIEW_TYPES)
 def test_a_type_that_can_write_a_review_without_the_facts_is_rejected(ops: Ops, op_type: str) -> None:
     """An older runner, or one that leaves the facts out: the hub cannot tell whether the comment is a review, so it
-    refuses - with a code every runner reads (`reviews.OUTDATED_CODE`)."""
+    refuses with `runner_outdated` (`reviews.OUTDATED_CODE`), which a device that does not know it reads as
+    `params_invalid`, a code every runner reads (`agent_hub.compat`)."""
     _task, session = ops.session()
     operation, answer = decide(ops, session, op_type, None)
     assert answer == {"state": "rejected", "error_code": "params_invalid"}
-    assert ops.operation(operation)[:2] == ("rejected", "params_invalid")
+    assert ops.operation(operation)[:2] == ("rejected", "runner_outdated")
     assert set(answer) <= {"state", "replayed", "error_code"}
 
 
@@ -352,15 +353,15 @@ def test_the_codes_and_the_interface_version() -> None:
     assert API >= 3  # the runner sends `review_once` only to a hub with `limits.api` 3 or more
     assert frozenset(REVIEW_TYPES) == reviews.REVIEW_TYPES
     assert reviews.CODE == "review_duplicate"
-    assert reviews.OUTDATED_CODE == "params_invalid"
-    assert REVIEW_CODES[reviews.CODE] == reviews.OUTDATED_CODE  # what a guest without ADR-1145 gets as well
+    assert reviews.OUTDATED_CODE == "runner_outdated"
+    assert REVIEW_CODES[reviews.CODE] == "params_invalid"  # what a guest without ADR-1145 gets as well
 
 
 @pytest.mark.parametrize(
     ("op_type", "review_once", "code"),
     [
-        ("github.comment", None, "params_invalid"),
-        ("web.request", None, "params_invalid"),
+        ("github.comment", None, "runner_outdated"),
+        ("web.request", None, "runner_outdated"),
         ("github.update_pull_request", None, None),
         ("github.comment", reviews.ReviewFacts(**facts(posted=[held()])), "review_duplicate"),
         ("github.comment", reviews.ReviewFacts(**facts(posted=[held(1)])), None),

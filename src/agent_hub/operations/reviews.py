@@ -29,8 +29,9 @@ It refuses before anything is forwarded to a device - `rejected`, recorded in th
 row `operation.rejected` like every refusal (`refusal`):
 
 - a type of `REVIEW_TYPES` registered without `review_once` (an older runner, or one that left the facts out): the hub
-  cannot tell whether the comment is a review, so it refuses (fail closed) with `OUTDATED_CODE`, a code every runner
-  knows (the lesson of the incident of 2026-12-14, `agent_hub.operations.labels`);
+  cannot tell whether the comment is a review, so it refuses (fail closed) with `OUTDATED_CODE`, `runner_outdated`,
+  which a device that does not know it reads as `params_invalid`, a code every runner knows (`agent_hub.compat`, the
+  lesson of the incident of 2026-12-14, `agent_hub.operations.labels`);
 - `review_once` of a review whose kind, head, defects or posted reviews are not known (null): `review_duplicate`
   (`CODE`, fail closed: the hub cannot tell that it is no repetition);
 - a posted review of the same kind and head whose result equals the new one's, or whose `defects` are not known:
@@ -59,6 +60,7 @@ from uuid import UUID
 import psycopg
 from pydantic import Field, StringConstraints
 
+from agent_hub import compat
 from agent_hub.auth.fields import B64u32, Strict
 from agent_hub.operations import dedupe
 
@@ -66,8 +68,9 @@ Connection = psycopg.Connection[Any]
 Epoch = Annotated[int, Field(ge=1, le=2**31 - 1)]
 
 CODE = "review_duplicate"
-OUTDATED_CODE = "params_invalid"
-"""The refusal of a registration without `review_once` (module docstring): the code a guest without ADR-1145 gets for
+OUTDATED_CODE = compat.CODE
+"""The refusal of a registration without `review_once` (module docstring): `runner_outdated`, which a device that does
+not know it reads as `params_invalid` (`compat.FALLBACK`), the code a guest without ADR-1145 gets for
 `review_duplicate` as well (`agent_runner.subagents.guest_features.REVIEW_CODES`)."""
 REVIEW_TYPES = frozenset({"github.comment", "web.request"})
 """Every operation type that can write a review comment on GitHub: `github.comment`, and `web.request`, whose request

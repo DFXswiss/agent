@@ -9,9 +9,11 @@ registration runs in one transaction:
 2. The `operation.params` event is stored with the event rules (`agent_hub.events.store.append_events`, author = the
    device); its header must be of kind `operation.params` and name the operation (`ref`), the request's workgroup
    (`scope_id`), task and session, and the epoch of the dedupe tag; the request's task and workgroup must be the
-   session's (`400 request_invalid` with the pointer otherwise). Then the global audit lock is taken (`append_events`
-   takes it already when it stores the event; a repetition stores nothing), so every registration holds it before the
-   task row and the dedupe slot - the lock order events → audit → task → slot of every registration.
+   session's (`400 request_invalid` with the pointer otherwise). Then the global audit lock is taken explicitly:
+   `append_events` writes no audit row for the `operation.params` event (its kind is in
+   `agent_hub.audit.eventbatch.BATCHED_KINDS` since the owner decision of 2026-12-15, ADR-063 section 4), and a
+   repetition stores nothing, so this explicit lock is what makes every registration hold it before the task row and
+   the dedupe slot - the lock order events → audit → task → slot of every registration.
 3. Idempotency: the operation row is inserted in state `received` (transition 1, `at` = `requested_at`, by the
    device). An operation ID that exists already is a repetition: with the same content (session, task, workgroup,
    type, `requested_at`, dedupe slot, params event, local check and its error code) the original decision is
@@ -51,11 +53,16 @@ registration runs in one transaction:
      target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
      forwarded to a device;
    - H3b one review comment of a kind per head (ADR-1145, `agent_hub.operations.reviews`): a type that can write a
-     review comment (`github.comment`, `web.request`) is `rejected` with `params_invalid` when its registration names no
-     `review_once` (fail closed, a code an older runner reads), and with `review_duplicate` when its facts say it is a
+     review comment (`github.comment`, `web.request`) is `rejected` with `runner_outdated` when its registration names
+     no `review_once` (fail closed; a device that does not know the code reads `params_invalid`, `agent_hub.compat`),
+     and with `review_duplicate` when its facts say it is a
      review whose kind, head, result or the pull request's reviews are not known, or that repeats a review of the same
      kind and head with the same result (`defects`, for Review 2 also `blocks_merge`) - before anything is forwarded
      to a device;
+   - H3c a release (ADR-695 addendum of 2026-12-14, `agent_hub.operations.releases`): a `github.merge` is `rejected`
+     with `runner_outdated` when its registration names no `merge_release` (a device that does not know the code reads
+     `rights_denied`, `agent_hub.compat`), and with `merge_release_base` when its base
+     or head is a release branch or could not be read - a person merges releases;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -165,7 +172,7 @@ from agent_hub.macbooking import store as mac_store
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
-from agent_hub.operations import children, dedupe, dispatch, labels, limits, remote, reviews
+from agent_hub.operations import children, dedupe, dispatch, labels, limits, releases, remote, reviews
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import (
@@ -242,6 +249,8 @@ class RegistrationRequest(Strict):
     review_once: reviews.ReviewFacts | None = None
     """For a type that can write a review comment and passed the local checks: the facts of the review comments of
     the pull request's head (ADR-1145, H3b)."""
+    merge_release: releases.ReleaseFacts | None = None
+    """For a `github.merge` that passed the local checks: whether its base or head is a release branch (H3c)."""
     mac_booking: mac_registration.MacFacts | None = None
     """For a `mac.request` that passed the local checks: its duration in plaintext (ADR-1106, step 5c)."""
     dispatch_pull: dispatch.DispatchFacts | None = None
@@ -258,6 +267,8 @@ class RegistrationRequest(Strict):
             raise HubError("request_invalid", detail={"pointers": ["/label_ci"]})
         if self.review_once is not None and self.local_check != "passed":
             raise HubError("request_invalid", detail={"pointers": ["/review_once"]})
+        if self.merge_release is not None and (self.local_check != "passed" or self.type != releases.MERGE_TYPE):
+            raise HubError("request_invalid", detail={"pointers": ["/merge_release"]})
         if self.dispatch_pull is not None and (self.local_check != "passed" or self.type != dispatch.TYPE):
             raise HubError("request_invalid", detail={"pointers": ["/dispatch_pull"]})
         if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
@@ -342,6 +353,7 @@ def _answer(
     tools: bool = False,
     with_cpus: bool = False,
     knows_outdated: bool = False,
+    request: RegistrationRequest | None = None,
 ) -> dict[str, Any]:
     """The response body of a decision; `child_profile` (the child's effective profile) only for a registration that
     named one (an older runner never does and would not know the field), as the device gets it
@@ -352,10 +364,11 @@ def _answer(
     `access.model_of`) only with `with_access`: for a device whose runner obeys the orders; `child_vm_cpus` (the size of
     a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose
     runner announced `vm.cpus`; the error code in the form the device reads (`compat.device_code`: `runner_outdated`
-    only with `knows_outdated`, for a device whose runner announced `code.runner_outdated`)."""
+    only with `knows_outdated`, for a device whose runner announced `code.runner_outdated`, else the code that device
+    read for the refusal of `request` before)."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
-        body["error_code"] = compat.device_code(error_code, knows=knows_outdated)
+        body["error_code"] = compat.device_code(error_code, knows=knows_outdated, request=request)
     elif state == "duplicate":
         original = cast(
             tuple[str, UUID | None],
@@ -506,6 +519,7 @@ def _replay(
         tools=announced(connection, row[11], PROFILE_TOOLS),
         with_cpus=announced(connection, row[11], VM_CPUS),
         knows_outdated=knows,
+        request=request,
     )
     body.update(compat.refusal_field(decision[1], request, knows=knows))
     captured = requests.request_task(connection, operation)
@@ -598,14 +612,18 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
 
 
 def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
-    """H3, H3a and H3b (module docstring): `unknown_type` (also a type of a feature that is off here),
-    `label_forbidden` or `runner_outdated` (`labels.refusal`), `review_duplicate` or `params_invalid`
-    (`reviews.refusal`), None when all pass."""
+    """H3, H3a, H3b and H3c (module docstring): `unknown_type` (also a type of a feature that is off here),
+    `label_forbidden` or `runner_outdated` (`labels.refusal`), `review_duplicate` or `runner_outdated`
+    (`reviews.refusal`), `merge_release_base` or `runner_outdated` (`releases.refusal`), None when all pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
         return "unknown_type"
-    return labels.refusal(request.type, request.label_ci) or reviews.refusal(request.type, request.review_once)
+    return (
+        labels.refusal(request.type, request.label_ci)
+        or reviews.refusal(request.type, request.review_once)
+        or releases.refusal(request.type, request.merge_release)
+    )
 
 
 def _refusal(
@@ -1120,6 +1138,7 @@ def register(
         tools=announced(connection, device, PROFILE_TOOLS),
         with_cpus=announced(connection, device, VM_CPUS),
         knows_outdated=knows,
+        request=request,
     )
     outcome.body.update(compat.refusal_field(error_code, request, knows=knows))
     _announce_executor(outcome, executor)

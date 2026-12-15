@@ -386,7 +386,8 @@
         "conflict",
         "combination_fixed",
         "combination_unavailable",
-        "vm_size_invalid"
+        "vm_size_invalid",
+        "backup_unhealthy"
       ],
       "description": "codes the hub sends (enums/error-codes.json)"
     },
@@ -434,6 +435,7 @@
         "label_forbidden",
         "review_duplicate",
         "vm_size_invalid",
+        "merge_release_base",
         "runner_outdated"
       ],
       "description": "enums/operation-error-codes.json"
@@ -1538,6 +1540,70 @@
               },
               "minItems": 1,
               "maxItems": 8
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "stale",
+                "unknown",
+                "failed"
+              ],
+              "description": "backup_unhealthy: the state of the daily backup of the hub database (GET /v1/health/backup, contracts/changes/HEALTH-BACKUP.md)"
+            },
+            "reasons": {
+              "type": "array",
+              "description": "backup_unhealthy: every reason that holds, in the order of the rule (contracts/changes/HEALTH-BACKUP.md)",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "status_unreadable",
+                  "no_run_recorded",
+                  "clock_skew",
+                  "last_run_failed",
+                  "no_success_recorded",
+                  "last_success_too_old",
+                  "space_unknown",
+                  "space_low",
+                  "no_space_for_dump"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 9,
+              "uniqueItems": true
+            },
+            "last_success_at": {
+              "description": "backup_unhealthy: the end of the last complete backup, null when none is known",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "last_dump_at": {
+              "description": "backup_unhealthy: the end of the last run that kept a valid dump, null when none is known",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "generations_fit": {
+              "description": "backup_unhealthy: further full backups that fit into the free space, one decimal rounded down, null without a space verdict",
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "additionalProperties": false

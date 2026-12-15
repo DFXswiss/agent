@@ -4924,6 +4924,10 @@
             "stale": {
               "type": "boolean",
               "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
+            },
+            "person_id": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "contracts/changes/PR-STALE-BY-PERSON.md: only in the list and in the link of the answer of POST /v1/workgroups/{wg}/pr-links, and only while the feature pulls_stale_by_person is on - the responsible person of the link by the hub's rule (assignee_id, else the task's assignee_id, else its owner_id, an agent read as its user), the person stale_people counts the link for"
             }
           },
           "required": [
@@ -5008,6 +5012,10 @@
             "stale": {
               "type": "boolean",
               "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
+            },
+            "person_id": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "contracts/changes/PR-STALE-BY-PERSON.md: only in the list and in the link of the answer of POST /v1/workgroups/{wg}/pr-links, and only while the feature pulls_stale_by_person is on - the responsible person of the link by the hub's rule (assignee_id, else the task's assignee_id, else its owner_id, an agent read as its user), the person stale_people counts the link for"
             }
           },
           "required": [
@@ -5085,6 +5093,10 @@
             "stale": {
               "type": "boolean",
               "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
+            },
+            "person_id": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "contracts/changes/PR-STALE-BY-PERSON.md: only in the list and in the link of the answer of POST /v1/workgroups/{wg}/pr-links, and only while the feature pulls_stale_by_person is on - the responsible person of the link by the hub's rule (assignee_id, else the task's assignee_id, else its owner_id, an agent read as its user), the person stale_people counts the link for"
             }
           },
           "required": [
@@ -7155,13 +7167,16 @@
         "base_not_allowed",
         "draft_hold",
         "guard",
+        "review1",
         "review2",
         "checks",
         "migrations",
         "not_mergeable",
         "changes_requested",
+        "pr_text",
         "merge_criteria",
         "protected_path",
+        "merge_method",
         "approvals",
         "named_checks",
         "quiet_time",
@@ -7274,7 +7289,7 @@
     },
     "pr_link_auto_merge": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not stopped or merged it), the state (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown, and merging while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken, also instead of waiting with workgroup_off or no_merge_account; a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
+      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: a candidate by default since the owner decision of 2026-12-14, off: the opt-out), its extra conditions, whether the link is a candidate (effective: the setting is not off, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not stopped or merged it), the state (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown, and merging while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken, also instead of waiting with workgroup_off or no_merge_account; a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
       "properties": {
         "setting": {
           "type": "string",
@@ -7355,12 +7370,21 @@
         },
         "facts_key": {
           "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "merge_method": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the merge method of the call, chosen by the hub from the methods GitHub allows on the base (merge before squash, never rebase); an attempt without it is out of form and never carried out",
+          "type": "string",
+          "enum": [
+            "merge",
+            "squash"
+          ]
         }
       },
       "required": [
         "id",
         "head_key",
-        "facts_key"
+        "facts_key",
+        "merge_method"
       ],
       "additionalProperties": false
     },
@@ -7427,7 +7451,11 @@
           "additionalProperties": false
         },
         "by_class": {
-          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: present (true) only for a link that neither its setting nor its task's mode wants and that only the classes of its repository can make a candidate: the device reports change_class with the facts, and the hub decides the conditions only for a head in a class",
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: present (true) only for a link that neither its setting nor its task's mode wants (setting inherit, mode off): the device reports change_class with the facts; since the owner decision of 2026-12-14 the class is reported for the audit only and the hub decides such a link on every head",
+          "const": true
+        },
+        "finished": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (merge by default): present (true) from a hub that decides the owner's rule; the device then reports head_release, review1, guard_source, migration_files, wording, merge_methods, light_missing and red_checks with the facts",
           "const": true
         }
       },
@@ -7483,6 +7511,10 @@
         "base_release_rule": {
           "type": "boolean"
         },
+        "head_release": {
+          "type": "boolean",
+          "description": "the head is a branch of the same repository named in the hub's limits.release_heads (any case); true when the hub names none or the head's repository does not read (ADR-695 addendum of 2026-12-14); only for an item whose assignment carried finished, like review1 and the facts after it, so an older device's report without it is taken and counts as a release (fail closed)"
+        },
         "guard": {
           "type": "string",
           "enum": [
@@ -7493,6 +7525,7 @@
           ]
         },
         "review2": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-15: the newest second run the guard counts on the head - clean only when its block names exactly this head and reports the integer defects 0 (and, where the base names a Review 2 model, that model on every pass lane), defects, or missing (none, one of an older head, one of another model, or one that does not read); waived is the word of an older runner and never lets a head merge (ADR-1153)",
           "type": "string",
           "enum": [
             "clean",
@@ -7502,6 +7535,7 @@
           ]
         },
         "checks": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-15: success only when every check run and status of the head and of GitHub's merge commit ran and concluded success and what the trusted lifecycle requires ran and passed; failure for skipped, neutral, cancelled or any other conclusion and for a list that does not read whole; left out are only the runs of the workflows the trusted .github/pr-guard.json lists in lifecycle.ignored_workflows (matched by check suite, whatever their conclusion), for a run without a check suite the cancellers' skipped nothing to run job, and the unexpanded matrix placeholder; failure also when the workflow runs do not read; pending while one runs or a required one is missing; none when nothing but such runs and the verdicts on the pull request ran",
           "type": "string",
           "enum": [
             "success",
@@ -7558,6 +7592,53 @@
             "tests",
             "none"
           ]
+        },
+        "review1": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: only for an item whose assignment carried finished, like every fact below: the Review 1 comment the guard counts on the head - clean only when its block names exactly this head and reports the integer defects 0 (owner decision of 2026-12-15), defects, or missing (none, a stale one, one of an older head - also with only Markdown changes after it -, or one that does not read)",
+          "type": "string",
+          "enum": [
+            "clean",
+            "defects",
+            "missing"
+          ]
+        },
+        "guard_source": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: where guard comes from - status (the commit status of the repository's guard workflow) or approval (the check run agent/approval of the gate, in a repository whose guard is removed)",
+          "type": "string",
+          "enum": [
+            "status",
+            "approval"
+          ]
+        },
+        "migration_files": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the head changes a .sql file directly in a migration series directory the base declares (both paths of a rename); true when the declaration or the file list does not read",
+          "type": "boolean"
+        },
+        "wording": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the title and text keep the binding rule of the repository (CONTRIBUTING.md, Pull request text); false when the rule or the file list does not read",
+          "type": "boolean"
+        },
+        "merge_methods": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the merge methods GitHub allows on the base - those the repository's settings allow (allow_merge_commit, allow_squash_merge, allow_rebase_merge) and every pull_request rule of the rulesets active on the base allows (allowed_merge_methods); empty when they do not read",
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "merge",
+              "squash",
+              "rebase"
+            ]
+          }
+        },
+        "light_missing": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: a workflow the trusted lifecycle requires has no run at all on the head or GitHub's merge commit (the light checks of ADR-902 never started); false when it requires none or the runs do not read",
+          "type": "boolean"
+        },
+        "red_checks": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: a check run or status of the head or GitHub's merge commit failed other than the verdicts on A38 themselves (the gate's check run agent/approval and the guard's status A38 / report (<base>), which stay red while the light checks are missing); true when the lists do not read whole",
+          "type": "boolean"
         }
       },
       "required": [
@@ -7588,7 +7669,7 @@
     },
     "auto_merge_outcome": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the outcome of an attempt the device carried out or dropped: merged, refused (with the operation error code of the refusal) or outdated (the head or the facts changed before the merge call); code is null unless refused",
+      "description": "contracts/changes/ADR-695.md: the outcome of an attempt the device carried out or dropped: merged, refused (with the operation error code of the refusal) or outdated (the head or the facts changed before the merge call, or a merge call without a clear answer after which GitHub reports no merge of the head); code is null unless refused, except upstream_error on an outdated attempt whose merge call had no clear answer, which the hub counts against the head like a refusal",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -7659,7 +7740,7 @@
     },
     "auto_merge_answer": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (workgroup_off or no_merge_account while the workgroup switch holds a link its setting or its task's mode wants; null when nothing wants the link any more or its pull request ended without the hub's merge) and the merge the hub orders now (null otherwise)",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (workgroup_off or no_merge_account while the workgroup switch holds a link that is not set off; null when nothing wants the link any more or its pull request ended without the hub's merge) and the merge the hub orders now (null otherwise)",
       "properties": {
         "state": {
           "type": "string",
@@ -7684,6 +7765,111 @@
           "anyOf": [
             {
               "$ref": "#/$defs/auto_merge_order"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dispatch": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the start of the light checks the hub orders now, at most once per head (null otherwise): the device starts the named CI gate workflow (workflow_dispatch with the input pr) with the merge account, only while the pull request's head is the one of head_key",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "head_key": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                },
+                "workflow": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]{1,100}\\.ya?ml$"
+                }
+              },
+              "required": [
+                "head_key",
+                "workflow"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ready": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (Ready): the hub orders the device to mark the pull request ready for review now, at most once per head (null otherwise): the device marks it with the merge account, only while the pull request's head is the one of head_key and it is still a draft; absent from a hub before the Ready step",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "head_key": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                }
+              },
+              "required": [
+                "head_key"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tell": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "event": {
+                  "type": "string",
+                  "enum": [
+                    "merged",
+                    "stopped",
+                    "refused",
+                    "readied",
+                    "waiting"
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/auto_merge_reason"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "code": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "rights_denied",
+                        "merge_outdated",
+                        "github_not_connected",
+                        "upstream_error",
+                        "timeout"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "head_key": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                }
+              },
+              "required": [
+                "event",
+                "reason",
+                "code",
+                "head_key"
+              ],
+              "additionalProperties": false
             },
             {
               "type": "null"

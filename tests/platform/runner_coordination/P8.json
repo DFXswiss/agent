@@ -1,0 +1,15 @@
+{
+  "ceiling": 4,
+  "tasks": {
+    "contexts": "P8"
+  },
+  "routes": {
+    "agent_runner.contexts.outcomes": {
+      "/v1/device/pr-outcomes": "P8"
+    }
+  },
+  "github": {
+    "agent_runner.contexts.obligations": "P8",
+    "agent_runner.contexts.outcomes": "P8"
+  }
+}

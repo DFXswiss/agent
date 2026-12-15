@@ -288,7 +288,7 @@ def test_a_guest_without_runner_outdated_reads_it_as_params_invalid(rig: Rig) ->
         async with k.env.pool.connection() as conn:
             answer = {"operation_id": op_id, "status": "rejected", "error": error}
             await op_records.update(conn, op_id, answer=answer)
-        others = ["ADR-631", "HOST-BRIDGE", "ADR-983", "ADR-1145"]
+        others = ["ADR-631", "HOST-BRIDGE", "ADR-983", "ADR-1145", "MERGE-RELEASE-BASE"]
         found: list[object] = []
         for changes in (others, [*others, "RUNNER-OUTDATED"]):
             async with k.env.pool.connection() as conn:
@@ -318,6 +318,49 @@ def test_an_answer_names_runner_outdated_only_to_a_guest_with_the_change(monkeyp
     assert older == {**refused, "error": {"code": "params_invalid", "message": "m"}}
     assert guest_features.without_outdated_codes({"status": "pending"}) == {"status": "pending"}
     assert guest_features.outdated_code(None) is None
+
+
+def test_a_guest_without_merge_release_base_reads_it_as_rights_denied(rig: Rig) -> None:
+    """`subagents.guest_features.RELEASES`: a guest without the change MERGE-RELEASE-BASE knows no
+    `merge_release_base`; it reads `rights_denied` with the same message in `get_operation` and `list_operations`, a
+    guest with the change the code itself."""
+
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        op_id = await _received(k, sid, "github.merge", error_code="merge_release_base")
+        error = {"code": "merge_release_base", "message": "A person merges releases."}
+        async with k.env.pool.connection() as conn:
+            answer = {"operation_id": op_id, "status": "failed", "error": error}
+            await op_records.update(conn, op_id, answer=answer)
+        found: list[object] = []
+        known = ["ADR-631", "HOST-BRIDGE", "ADR-983"]
+        for changes in (known, [*known, "MERGE-RELEASE-BASE"]):
+            async with k.env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.golden SET guest_version = '0.70.0', guest_changes = %s", (changes,))
+            found.append((await k.ok(sid, "get_operation", {"operation_id": op_id}))["error"])
+            found.append((await k.ok(sid, "list_operations"))["operations"][0]["error_code"])
+        older = {**error, "code": "rights_denied"}
+        assert found == [older, "rights_denied", error, "merge_release_base"]
+
+    run(rig, body)
+
+
+def test_the_older_forms_of_merge_release_base() -> None:
+    """`without_release_codes`, `release_code` and `code_for` name `merge_release_base` `rights_denied` for a guest
+    without `RELEASES` and leave everything else."""
+    failed = {"operation_id": "x", "status": "failed", "error": {"code": "merge_release_base", "message": "m"}}
+    assert guest_features.without_release_codes(failed) == {
+        **failed,
+        "error": {"code": "rights_denied", "message": "m"},
+    }
+    assert guest_features.without_release_codes({"status": "pending"}) == {"status": "pending"}
+    assert guest_features.release_code(None) is None
+    assert guest_features.release_code("merge_outdated") == "merge_outdated"
+    assert [
+        guest_features.code_for("merge_release_base", forks=True, moves=True, releases=releases)
+        for releases in (True, False)
+    ] == ["merge_release_base", "rights_denied"]
+    assert guest_features.RELEASES.name == "MERGE-RELEASE-BASE"
 
 
 def test_the_older_forms_of_host_offline() -> None:
