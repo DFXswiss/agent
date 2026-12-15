@@ -349,7 +349,7 @@ def test_verify_sees_a_removal_that_commits_meanwhile_completely_or_not_at_all(
     `REPEATABLE READ` snapshot the verification still checks the chain before the removal, not its gaps without an
     anchor (which would be a false break)."""
     _fill(writer)
-    real = query.read_anchor
+    real = read_anchor
     applied: list[prune.Applied] = []
 
     def read_then_remove(connection: psycopg.Connection[Any]) -> AuditAnchor | None:

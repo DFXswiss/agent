@@ -146,12 +146,16 @@ def test_from_anchor_leaves_what_is_not_before_the_anchor(
 def test_no_step_runs_while_the_removal_holds_the_lock(
     migrated_db: HubDatabase, writer: psycopg.Connection[Any]
 ) -> None:
-    """The removal takes the job's `VERIFY_LOCK` for its whole transaction (`agent_hub.audit.prune.apply`)."""
-    assert prune.VERIFY_LOCK == VERIFY_LOCK
+    """The removal takes the job's `VERIFY_LOCK` for its whole transaction (`agent_hub.audit.prune.apply`): while
+    another session holds it, the removal waits (here: until its `lock_timeout`) and a step of the job does nothing."""
     _fill(writer)
     with migrated_db.connect(migrated_db.owner_role) as owner, owner.transaction():
         owner.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (VERIFY_LOCK,))
         assert verify_step(writer, NOW) is False
+        with migrated_db.connect(migrated_db.owner_role, autocommit=True) as second:
+            second.execute("SET lock_timeout = '200ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                prune.apply(second, _signer(migrated_db), NOW)
     assert verify_step(writer, NOW) is True
 
 
