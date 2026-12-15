@@ -259,8 +259,8 @@ def load() -> dict[str, object]:
 def test_the_device_holds_only_listed_coordination() -> None:
     found = problems(load(), scan(SRC), INVENTORY.read_text(encoding="utf-8"))
     assert found == [], (
-        "hub work runs only on the hub (KONZEPT E-88, ADR-1316): build new coordination in the hub; list a new entry of "
-        "execution in tests/platform/runner_coordination/allow.json with its class, and remove an entry that is gone"
+        "hub work runs only on the hub (KONZEPT E-88, ADR-1316): build new coordination in the hub; list a new entry "
+        "of execution in tests/platform/runner_coordination/allow.json with its class, and remove an entry that is gone"
     )
 
 
@@ -312,8 +312,11 @@ def test_the_scan_finds_a_seeded_shape() -> None:
     source = 'KIND = "mac.restore"\nHANDLERS: dict = {"github.pull_status": f, KIND: g, OTHER: h}\nX = {"x": f}\n'
     assert request_kinds(source, "m") == ["github.pull_status", "mac.restore", "m.OTHER"]
     assert request_kinds('HANDLERS = {"a": f, **more}\n') == ["a"]
-    assert github_path("/repos") and github_path("/user?per_page=1") and not github_path("/approval")
-    assert not github_path("/v1/device/state") and not github_path("repos/x")
+    assert github_path("/repos")
+    assert github_path("/user?per_page=1")
+    assert not github_path("/approval")
+    assert not github_path("/v1/device/state")
+    assert not github_path("repos/x")
 
 
 def test_the_rules_find_every_break(tmp_path: Path) -> None:
