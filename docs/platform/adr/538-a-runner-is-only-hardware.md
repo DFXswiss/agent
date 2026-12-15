@@ -1163,7 +1163,7 @@ path is removed only after every running session moved over by itself.
    between the central executor and the guest's boot key for every guest that has one (section 4); a guest without a
    boot key keeps the old path until its VM moves to a golden of P3 or later.
    By the owner's decisions of 2026-12-15 P4 also contains: the GitHub reads with a credential of Q2 (section 2), the CI controller's loop with its GitHub and registry calls (Q3, an amendment of its own within P4), `rules.set` of the level `personal` (Q4) and the Telegram bridge with `telegram.link` (Q5, variant A).
-   For Q5 the owner gave no recommendation; the task chose variant A under the owner's order "decide yourself", as KONZEPT part D records.
+   For Q5 the owner gave no recommendation; the task chose variant A under the owner's order "decide yourself", as [KONZEPT part D](../KONZEPT.md#d-offen) records.
    Moving live credentials - the App key and registry token of the CI controller, the bot token of the Telegram bridge - is left out of P4.
    By rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)) the outcome reads, the branch keeper's reads and the moved-target check named above go to the hub instead (section 4b points 6 and 7), and so does every item of this list ADR-1316 places on the hub.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
