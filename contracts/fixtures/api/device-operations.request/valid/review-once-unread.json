@@ -39,6 +39,7 @@
     "run": "first",
     "head": null,
     "defects": 0,
+    "blocks_merge": null,
     "posted": null,
     "pull": {
       "epoch": 2,

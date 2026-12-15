@@ -2,12 +2,14 @@
 DFXswiss/agent#1105: the same Review 1 of the same head was posted twice, 30 seconds apart).
 
 A review comment of a kind - Review 1 (the first review run) or Review 2 (the second) - is posted once per head of a
-pull request; a further one of the same kind for the same head only with another result, the integer `defects` of its
-machine block. The **hub** decides (`agent_hub.operations.reviews`, check H3b of the registration): it never sees the
-parameters of an operation and does not read GitHub, so the runner reads the facts in the pre-check and names them in
-plaintext in the registration (`review_once`). The runner refuses no repetition by a rule of its own (KONZEPT E-76,
-E-78): a fact it cannot read it names as unknown (`None`), and the hub refuses (fail closed); the one local refusal is
-the guard's own, of a review block the guard does not read (`checked`).
+pull request; a further one of the same kind for the same head only with another result: the integer `defects` of its
+machine block, and for Review 2 also its boolean `blocks_merge` (a newer Review 2 with `blocks_merge` false clears an
+older blocking one, `docs/a38.md`, "Review completion"). The **hub** decides (`agent_hub.operations.reviews`, check
+H3b of the registration): it never sees the parameters of an operation and does not read GitHub, so the runner reads
+the facts in the pre-check and names them in plaintext in the registration (`review_once`). The runner refuses no
+repetition by a rule of its own (KONZEPT E-76, E-78): a fact it cannot read it names as unknown (`None`), and the hub
+refuses (fail closed); the one local refusal is the guard's own, of a review block the guard does not read
+(`checked`).
 
 - `Facts`: `review` - the comment is an A38 review record (`text_rules.kind`: the guard's marker anywhere, or
   `a38_review: true`); `run` - `first` or `second` (the guard's own rule: the lanes of the second run make a second
@@ -15,9 +17,11 @@ the guard's own, of a review block the guard does not read (`checked`).
   pull request's current head: the guard counts a review of an ancestor after markdown-only commits, so a review is
   held and claimed under the head it names (Review 2 of #1145); it is known only once the pull request read (its
   author is needed); `defects` - the new review's number of
-  defects; `posted` - the review comments of the same kind the pull request already holds for that head: the comments
-  of the pull request's author (the only poster the guard counts) whose machine block names the head, each with its
-  ID and its `defects`; `None` where nothing was read or a read failed.
+  defects; `blocks_merge` - for Review 2 the block's `blocks_merge` when it is a boolean (`flag`), else - and always
+  for Review 1, whose result is its `defects` alone - `None`; `posted` - the review comments of the same kind the pull
+  request already holds for that head: the comments of the pull request's author (the only poster the guard counts)
+  whose machine block names the head, each with its ID, its `defects` and its `blocks_merge` (`flag`); `None` where
+  nothing was read or a read failed.
 - `read_facts(client, repo, number, body, a38_review)` reads them: the pull request (`GET /repos/{r}/pulls/{n}`: its
   head and author), then its comments (at most `COMMENT_PAGES` pages).
 - `checked(request)`: the pre-check of `github.comment` - the comment gate (`text_gate.checked`), then for a review
@@ -64,7 +68,7 @@ HUB_TYPES = (COMMENT, WEB)
 """Every type whose registration names `review_once` (the hub's `agent_hub.operations.reviews.REVIEW_TYPES`)."""
 DATA = "review_once"
 """The key of the facts in the pre-check data and in the registration."""
-FIELDS = ("review", "run", "head", "defects", "posted")
+FIELDS = ("review", "run", "head", "defects", "blocks_merge", "posted")
 """The facts of the registration, in the contract's order."""
 COMMENT_PAGES = 10
 """At most 1000 comments of a pull request are read for its reviews (as `label_ci`)."""
@@ -89,6 +93,7 @@ class Posted:
 
     comment_id: int
     defects: int | None
+    blocks_merge: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -99,12 +104,20 @@ class Facts:
     run: str | None = None
     head: str | None = None
     defects: int | None = None
+    blocks_merge: bool | None = None
     posted: tuple[Posted, ...] | None = None
 
     def registration(self) -> dict[str, Any]:
         """`review_once` of the registration (`contracts/api/device-operations.request.json`)."""
         posted = None if self.posted is None else [asdict(item) for item in self.posted]
-        return {"review": self.review, "run": self.run, "head": self.head, "defects": self.defects, "posted": posted}
+        return {
+            "review": self.review,
+            "run": self.run,
+            "head": self.head,
+            "defects": self.defects,
+            "blocks_merge": self.blocks_merge,
+            "posted": posted,
+        }
 
 
 NOT_A_REVIEW = Facts(review=False)
@@ -154,6 +167,13 @@ def count(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
+def flag(data: Mapping[str, Any], run: str) -> bool | None:
+    """The block's `blocks_merge` when the review is a second run and it is a boolean, else None: part of the result of
+    Review 2 (a newer one with `blocks_merge` false clears an older blocking one, `docs/a38.md`), never of Review 1."""
+    value = data.get("blocks_merge")
+    return value if run == "second" and isinstance(value, bool) else None
+
+
 def _user_id(item: Mapping[str, Any]) -> object:
     user = item.get("user")
     return user.get("id") if isinstance(user, Mapping) else None
@@ -166,10 +186,11 @@ def posted_reviews(comments: list[Any], *, author: object, head: str, run: str) 
         if not isinstance(comment, Mapping) or _user_id(comment) != author:
             continue
         data = block(comment.get("body"))
-        comment_id = comment.get("id")
-        if data is None or data.get("head") != head or run_of(data) != run or not count(comment_id):
+        comment_id = count(comment.get("id"))
+        if data is None or data.get("head") != head or run_of(data) != run or not comment_id:
             continue
-        found.append(Posted(comment_id=int(comment_id), defects=count(data.get("defects"))))  # type: ignore[arg-type]
+        defects, blocks = count(data.get("defects")), flag(data, run)
+        found.append(Posted(comment_id=comment_id, defects=defects, blocks_merge=blocks))
     return tuple(found)
 
 
@@ -180,7 +201,8 @@ async def read_facts(client: GitHubClient, repo: str, number: int, body: str, *,
     data = block(body)
     run = None if data is None else run_of(data)
     defects = None if data is None else count(data.get("defects"))
-    unknown = Facts(review=True, run=run, defects=defects)
+    blocks = None if data is None or run is None else flag(data, run)
+    unknown = Facts(review=True, run=run, defects=defects, blocks_merge=blocks)
     try:
         pull = (await client.request("GET", f"/repos/{repo}/pulls/{number}")).data
     except GitHubError:
@@ -200,9 +222,9 @@ async def read_facts(client: GitHubClient, repo: str, number: int, body: str, *,
     try:
         comments = await client.items(f"/repos/{repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
     except GitHubError:
-        return Facts(review=True, run=run, head=head, defects=defects)
+        return Facts(review=True, run=run, head=head, defects=defects, blocks_merge=blocks)
     posted = posted_reviews(comments, author=author, head=head, run=run)
-    return Facts(review=True, run=run, head=head, defects=defects, posted=posted)
+    return Facts(review=True, run=run, head=head, defects=defects, blocks_merge=blocks, posted=posted)
 
 
 async def checked(request: PrecheckRequest) -> PrecheckResult:
@@ -337,23 +359,31 @@ def message(facts: object, repo: object, number: object) -> str:
     kind = KINDS.get(str(known.get("run")), "review")
     head = known.get("head")
     defects = known.get("defects")
+    second = known.get("run") == "second"
+    found = known.get("blocks_merge")
+    blocks = found if second and isinstance(found, bool) else None
     posted = known.get("posted")
     rule = (
         " A review comment of a kind is posted once per head of a pull request; a new one only for a new head or with"
-        " another number of defects (ADR-1145)."
+        " another result: another number of defects, for Review 2 also another blocks_merge (ADR-1145)."
     )
     same = [
         item
         for item in (posted if isinstance(posted, list) else [])
-        if isinstance(item, Mapping) and item.get("defects") in (defects, None)
+        if isinstance(item, Mapping)
+        and (
+            item.get("defects") is None
+            or (item.get("defects") == defects and (not second or item.get("blocks_merge") == blocks))
+        )
     ]
+    result = f"{defects} defects" + (f", blocks_merge {json.dumps(blocks)}" if second else "")
     known_run = known.get("run") in KINDS
     if isinstance(head, str) and isinstance(defects, int) and known_run and isinstance(posted, list) and not same:
         # every fact read and no posted comment matched: the hub's claim (`hub.review_claim`) holds it for another
         # operation of the workgroup that is posting, or just posted, this review
         return (
             f"Not posted: another operation of this workgroup is already posting (or just posted) this {kind} comment"
-            f" for head {head[:12]} of pull request {repo}#{number} with the same result ({defects} defects)." + rule
+            f" for head {head[:12]} of pull request {repo}#{number} with the same result ({result})." + rule
         )
     if not isinstance(head, str) or not isinstance(defects, int) or not same:
         return (
@@ -363,5 +393,5 @@ def message(facts: object, repo: object, number: object) -> str:
     url = f"https://github.com/{repo}/pull/{number}#issuecomment-{same[0].get('comment_id')}"
     return (
         f"Not posted: pull request {repo}#{number} already holds a {kind} comment for head {head[:12]} with the same"
-        f" result ({defects} defects): {url}." + rule
+        f" result ({result}): {url}." + rule
     )

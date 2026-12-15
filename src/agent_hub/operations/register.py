@@ -53,7 +53,8 @@ registration runs in one transaction:
      review comment (`github.comment`, `web.request`) is `rejected` with `params_invalid` when its registration names no
      `review_once` (fail closed, a code an older runner reads), and with `review_duplicate` when its facts say it is a
      review whose kind, head, result or the pull request's reviews are not known, or that repeats a review of the same
-     kind and head with the same number of defects - before anything is forwarded to a device;
+     kind and head with the same result (`defects`, for Review 2 also `blocks_merge`) - before anything is forwarded
+     to a device;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);

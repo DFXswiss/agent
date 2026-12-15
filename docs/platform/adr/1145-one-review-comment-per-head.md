@@ -4,7 +4,7 @@ Status: Accepted (2026-12-14), the owner's finding on DFXswiss/agent#1105; amend
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
-- Summary: The platform posts a review comment of a kind (Review 1 or Review 2) once per head of a pull request; a further one of the same kind for the same head passes only with another number of defects.
+- Summary: The platform posts a review comment of a kind (Review 1 or Review 2) once per head of a pull request; a further one of the same kind for the same head passes only with another result: another number of defects, for Review 2 also another `blocks_merge`.
   The hub refuses a repetition (`review_duplicate`) on the facts the runner reads at GitHub, and refuses when a fact is unknown or a registration names none (fail closed).
   The platform sets the label `ci` on a draft right before it posts a defect-free Review 1 comment there, and dispatches the gate of the light checks when it adds `ci` after the comment, so the comment is never repeated to start the light checks.
   Every refusal the hub decides names its reason in the runner's answer, `label_forbidden` the missing fact.
@@ -52,16 +52,17 @@ This is the one exception to ADR-983's rule that only a person sets `ci` before 
 
 A review comment is an A38 review record: the guard's marker anywhere in the text, or `a38_review: true`.
 Its kind is `first` or `second`: the lanes of the second review run make a second run, as the guard's `check_comment` reads them.
-Its result is the integer `defects` of its machine block.
-The hub refuses a review comment (check H3b of the registration, `agent_hub.operations.reviews`) with `review_duplicate` when the pull request already holds a review comment of the same kind for the head the new review names whose `defects` are the same or unknown.
+Its result is the integer `defects` of its machine block, for Review 2 together with its boolean `blocks_merge` (null when the block names none).
+A newer Review 2 with `blocks_merge` false clears an older blocking Review 2 of the same head ([a38.md, Review completion](../../a38.md#review-completion)), also with the same `defects`, so it is no repetition; the `blocks_merge` of a Review 1 is no part of its result.
+The hub refuses a review comment (check H3b of the registration, `agent_hub.operations.reviews`) with `review_duplicate` when the pull request already holds a review comment of the same kind for the head the new review names whose result is the same or whose `defects` are unknown.
 The head is the one the review's machine block names, else the pull request's current head: the guard counts a Review 1 of an ancestor after markdown-only commits, so such a review is held and claimed under the head it names, never under the newer current head.
-A new review of the same kind passes only for a new head, or when every review of that kind for the head names another number of defects.
+A new review of the same kind passes only for a new head, or when every review of that kind for the head names another result.
 Only the comments of the pull request's author count as held reviews, because only they count for the guard.
 
-The hub never sees the parameters and does not read GitHub, so the runner's pre-check reads the facts and names them in plaintext in the registration (`review_once`: `review`, `run`, `head`, `defects`, `posted`), as ADR-983 does for the label.
+The hub never sees the parameters and does not read GitHub, so the runner's pre-check reads the facts and names them in plaintext in the registration (`review_once`: `review`, `run`, `head`, `defects`, `blocks_merge`, `posted`), as ADR-983 does for the label.
 A fact the runner cannot read stays `null`, and the hub refuses (fail closed).
 A `github.comment` or `web.request` registered without `review_once` is refused with `params_invalid`, a code every runner knows.
-Two registrations close together both read no posted review, so the hub also keeps one live row of the new table `hub.review_claim` per workgroup, pull request, head, kind and number of defects, written in the registration's transaction when it accepts the operation (unique index `review_claim_live`).
+Two registrations close together both read no posted review, so the hub also keeps one live row of the new table `hub.review_claim` per workgroup, pull request, head, kind and result, written in the registration's transaction when it accepts the operation (unique index `review_claim_live`, a null `blocks_merge` equal to another).
 The registration names the pull request as the device names a link of one (`pull`: the link tag of repository and number under the workgroup key); the hub reads neither.
 A second operation for a held row is refused with `review_duplicate` while the first one is pending, executing or succeeded; when the first one fails or expires its row is released, never deleted.
 A review comment whose machine block the guard's parser does not read, or that names no non-negative integer of defects, is refused in the runner's pre-check with `params_invalid` and the guard's reason, never with `review_duplicate`.
@@ -80,7 +81,7 @@ That comment named head `da53a7d7`; the current head was `7edd75a3`, a markdown-
 The facts of the label count only a Review 1 comment that names the current head, as the gate `ci-after-review-1.yml` does, which would have started nothing for the label either; so the hub refused it with `label_forbidden`, as ADR-983 says.
 The task saw a bare `params_invalid` without a sentence: the hub answers a refusal with its code only, the runner added no sentence, and a guest without the change `ADR-983` gets `label_forbidden` named `params_invalid`.
 So the runner now names the reason of every refusal the hub decides.
-For `label_forbidden` it names the missing fact from the facts it read: the current head and the heads the defect-free Review 1 comments name, or which read failed, or that an issue or a web request never gets `ci`.
+For `label_forbidden` it names the missing fact from the facts it read: the current head and the heads the defect-free Review 1 comments name, or that a defect-free Review 1 comment names the current head but its poster has no write access to the repository, or which read failed, or that an issue or a web request never gets `ci`.
 For `review_duplicate` it names the existing comment, and for every other code the reason of the code; a guest without the change keeps the sentence under the older code.
 A Review 1 comment of the current head - which the platform posts with the label set right before it on a draft (section 2) - lets `ci` through.
 

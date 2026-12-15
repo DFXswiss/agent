@@ -86,7 +86,12 @@ def read(client: Client, body: str, *, a38_review: bool = True) -> dict[str, Any
 
 
 def facts(**changes: Any) -> dict[str, Any]:
-    return {"review": True, "run": "first", "head": HEAD, "defects": 0, "posted": [], **changes}
+    return {"review": True, "run": "first", "head": HEAD, "defects": 0, "blocks_merge": None, "posted": [], **changes}
+
+
+def held(comment_id: int, defects: int | None = 0, blocks_merge: bool | None = None) -> dict[str, Any]:
+    """A posted review of `posted`."""
+    return {"comment_id": comment_id, "defects": defects, "blocks_merge": blocks_merge}
 
 
 # --- the facts ------------------------------------------------------------------------------------------------------
@@ -97,12 +102,12 @@ def test_the_incident_of_1105_is_named_for_the_hub() -> None:
     hub refuses on it (`hub/operations/test_reviews.py`)."""
     again = review_body(extra="\nPosted again after the label `ci` was set, so the gate starts the light checks.")
     client = Client(comments=[comment(review_body())])
-    assert read(client, again) == facts(posted=[{"comment_id": FIRST, "defects": 0}])
+    assert read(client, again) == facts(posted=[held(FIRST)])
     assert client.seen == [f"GET /repos/{REPO}/pulls/1105", f"GET /repos/{REPO}/issues/1105/comments pages=10"]
 
 
 def test_only_reviews_of_the_same_kind_head_and_author_are_named() -> None:
-    held = [
+    comments_held = [
         comment(review_body(OLDER), 1),  # a former head
         comment(review_body(second=True), 2),  # another kind
         comment(review_body(), 3, user=7),  # not the pull request's author: the guard does not count it
@@ -113,10 +118,10 @@ def test_only_reviews_of_the_same_kind_head_and_author_are_named() -> None:
         comment(review_body(), 0),  # no comment ID
         "not a comment",
     ]
-    found = read(Client(comments=held), review_body())
-    assert found == facts(posted=[{"comment_id": 5, "defects": 2}, {"comment_id": 6, "defects": None}])
-    second = read(Client(comments=held), review_body(defects=1, second=True))
-    assert second == facts(run="second", defects=1, posted=[{"comment_id": 2, "defects": 0}])
+    found = read(Client(comments=comments_held), review_body())
+    assert found == facts(posted=[held(5, 2), held(6, None)])
+    second = read(Client(comments=comments_held), review_body(defects=1, second=True))
+    assert second == facts(run="second", defects=1, posted=[held(2)])
 
 
 def test_a_review_of_an_ancestor_head_is_held_and_claimed_under_the_head_it_names() -> None:
@@ -125,7 +130,7 @@ def test_a_review_of_an_ancestor_head_is_held_and_claimed_under_the_head_it_name
     so the hub refuses it, and the claim is keyed on X, not on Y."""
     current = "c" * 40
     client = Client(pull={"head": {"sha": current}, "user": {"id": AUTHOR}}, comments=[comment(review_body(HEAD))])
-    assert read(client, review_body(HEAD)) == facts(head=HEAD, posted=[{"comment_id": FIRST, "defects": 0}])
+    assert read(client, review_body(HEAD)) == facts(head=HEAD, posted=[held(FIRST)])
     assert read(client, review_body(current)) == facts(head=current, posted=[])
     unnamed = review_body().replace(f'"head":"{HEAD}"', '"head":"8379f042"')  # no full commit ID: the current head
     assert read(client, unnamed)["head"] == current
@@ -140,8 +145,43 @@ def test_a_comment_that_is_no_review_reads_nothing() -> None:
         "run": None,
         "head": None,
         "defects": None,
+        "blocks_merge": None,
         "posted": None,
     }
+
+
+def v2_second(defects: int, blocks_merge: object, head: str = HEAD) -> str:
+    """A Review 2 comment of schema v2 whose block names `blocks_merge`."""
+    body = review_body(head, defects, second=True)
+    return body.replace('"a38-review/v1"', '"a38-review/v2"').replace(
+        f'"defects":{defects}', f'"defects":{defects},"blocks_merge":{json.dumps(blocks_merge)}'
+    )
+
+
+def test_a_review_2_names_its_blocks_merge_and_a_review_1_none() -> None:
+    """Review 2 of #1145 at d8af2d57: a Review 2 with `blocks_merge` false after a blocking one of the same head and
+    with the same `defects` clears it (`docs/a38.md`, "Review completion"); its result includes `blocks_merge`, so the
+    hub tells it from a repetition. A Review 1 names none, also when its block carries one."""
+    blocking = comment(v2_second(2, True), 11)
+    plain = comment(review_body(defects=2, second=True), 12)  # schema v1: no blocks_merge
+    odd = comment(v2_second(2, "yes"), 13)  # not a boolean: none
+    clearing = read(Client(comments=[blocking, plain, odd]), v2_second(2, False))
+    assert clearing == facts(
+        run="second", defects=2, blocks_merge=False, posted=[held(11, 2, True), held(12, 2), held(13, 2)]
+    )
+    assert read(Client(comments=[]), v2_second(2, True))["blocks_merge"] is True
+    assert read(Client(comments=None), v2_second(2, True)) == facts(
+        run="second", defects=2, blocks_merge=True, posted=None
+    )
+    assert read(Client(pull_fails=True), v2_second(2, True)) == facts(
+        run="second", head=None, defects=2, blocks_merge=True, posted=None
+    )
+    first = review_body().replace('"defects":0', '"defects":0,"blocks_merge":false')
+    flagged = comment(first, 14)
+    assert read(Client(comments=[flagged]), first) == facts(posted=[held(14)])
+    assert review_once.flag({"blocks_merge": True}, "first") is None
+    assert review_once.flag({"blocks_merge": True}, "second") is True
+    assert review_once.flag({"blocks_merge": 1}, "second") is None
 
 
 def test_a_fact_that_cannot_be_read_stays_unknown() -> None:
@@ -200,7 +240,7 @@ def test_the_pre_check_names_the_facts_and_refuses_nothing(store_dsn: str, monke
         params = {"repo": REPO, "number": 1105, "body": review_body(), "a38_review": True}
         found = await PRECHECKS["github.comment"](precheck_request(env, "github.comment", params))
         assert found.data["kept"] is True
-        assert found.data[review_once.DATA] == facts(posted=[{"comment_id": FIRST, "defects": 0}])
+        assert found.data[review_once.DATA] == facts(posted=[held(FIRST)])
         assert not any(line.startswith("POST") for line in seen)
         answers.pop(f"/repos/{REPO}/pulls/1105")  # the pull request does not read: unknown, never a refusal
         found = await PRECHECKS["github.comment"](precheck_request(env, "github.comment", params))
@@ -227,6 +267,7 @@ def test_an_identity_that_cannot_open_leaves_the_facts_unknown(store_dsn: str, m
             "run": None,
             "head": None,
             "defects": None,
+            "blocks_merge": None,
             "posted": None,
         }
 
@@ -441,7 +482,15 @@ def test_the_registration_field() -> None:
     assert register.review_field("github.get_issue", params, noted, workgroup_key=KEY, epoch=4) == {}
     web = register.review_field("web.request", {"body": review_body()}, {}, workgroup_key=KEY, epoch=4)
     assert web == {
-        review_once.DATA: {"review": True, "run": None, "head": None, "defects": None, "posted": None, "pull": None}
+        review_once.DATA: {
+            "review": True,
+            "run": None,
+            "head": None,
+            "defects": None,
+            "blocks_merge": None,
+            "posted": None,
+            "pull": None,
+        }
     }
 
 
@@ -494,7 +543,7 @@ def test_through_the_pipeline_the_refusal_names_the_existing_comment(
         assert (op.state, op.error_code) == ("rejected", "review_duplicate")
         (registration,) = kit.hub.requests
         assert registration["local_check"] == "passed"  # the runner refuses nothing itself
-        assert registration[review_once.DATA]["posted"] == [{"comment_id": held.id, "defects": 0}]
+        assert registration[review_once.DATA]["posted"] == [{"comment_id": held.id, "defects": 0, "blocks_merge": None}]
         assert op.answer is not None
         message = op.answer["error"]["message"]
         assert f"https://github.com/{REPO}/pull/1#issuecomment-{held.id}" in message
@@ -517,7 +566,7 @@ CLAIMED = (
 def test_a_claim_of_another_operation_is_named_as_such() -> None:
     """Review 1 of #1145 at 3178c4b4: every fact read and no posted comment matched - the hub refused on its claim
     (`hub.review_claim`), which the message names instead of an unread fact."""
-    for posted in ([], [{"comment_id": 4, "defects": 2}]):
+    for posted in ([], [held(4, 2)]):
         text = review_once.message(facts(posted=posted), REPO, 1105)
         assert text.startswith(CLAIMED)
         assert "could not be read" not in text
@@ -557,16 +606,30 @@ def test_through_the_pipeline_a_claimed_review_names_the_other_operation(
 
 
 def test_the_message_names_the_comment_or_says_what_could_not_be_read() -> None:
-    named = review_once.message(facts(posted=[{"comment_id": FIRST, "defects": 0}]), REPO, 1105)
+    named = review_once.message(facts(posted=[held(FIRST, blocks_merge=True)]), REPO, 1105)
     assert named == (
         f"Not posted: pull request {REPO}#1105 already holds a Review 1 comment for head 8379f0420000 with the same"
         f" result (0 defects): https://github.com/{REPO}/pull/1105#issuecomment-{FIRST}. A review comment of a kind is"
-        " posted once per head of a pull request; a new one only for a new head or with another number of defects"
-        " (ADR-1145)."
+        " posted once per head of a pull request; a new one only for a new head or with another result: another number"
+        " of defects, for Review 2 also another blocks_merge (ADR-1145)."
     )
-    second = review_once.message(facts(run="second", defects=2, posted=[{"comment_id": 9, "defects": None}]), REPO, 1)
+    second = review_once.message(facts(run="second", defects=2, posted=[held(9, None)]), REPO, 1)
     assert "a Review 2 comment" in second
     assert "#issuecomment-9" in second
+    assert "(2 defects, blocks_merge null)" in second
+
+
+def test_the_message_of_a_review_2_names_its_blocks_merge() -> None:
+    """Review 2 of #1145 at d8af2d57: a posted Review 2 with the same `defects` but another `blocks_merge` is not the
+    comment the refusal names; one with the same result is."""
+    blocking, clearing = held(9, 2, True), held(10, 2, False)
+    again = facts(run="second", defects=2, blocks_merge=False, posted=[blocking, clearing])
+    text = review_once.message(again, REPO, 1)
+    assert "#issuecomment-10" in text
+    assert "with the same result (2 defects, blocks_merge false)" in text
+    claimed = review_once.message({**again, "posted": [blocking]}, REPO, 1)
+    assert claimed.startswith("Not posted: another operation of this workgroup is already posting")
+    assert "(2 defects, blocks_merge false)" in claimed
     for unknown in (facts(posted=None), facts(head=None), facts(defects=None), facts(run=None), None):
         text = review_once.message(unknown, REPO, 1105)
         assert text.startswith(f"Not posted: whether pull request {REPO}#1105 already holds this")

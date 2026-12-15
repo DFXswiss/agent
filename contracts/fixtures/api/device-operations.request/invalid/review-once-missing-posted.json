@@ -39,6 +39,7 @@
     "run": "first",
     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "defects": 0,
+    "blocks_merge": null,
     "pull": {
       "epoch": 2,
       "tag": "DAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw"

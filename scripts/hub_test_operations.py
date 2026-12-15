@@ -42,7 +42,15 @@ from agent_hub.wraps.rules import wraps_for
 Json = dict[str, Any]
 REVIEW_TYPES = frozenset({"github.comment", "web.request"})
 """The types whose registration names the facts of the review comments (ADR-1145, `agent_hub.operations.reviews`)."""
-NO_REVIEW = {"review": False, "run": None, "head": None, "defects": None, "posted": None, "pull": None}
+NO_REVIEW = {
+    "review": False,
+    "run": None,
+    "head": None,
+    "defects": None,
+    "blocks_merge": None,
+    "posted": None,
+    "pull": None,
+}
 """The facts of a comment that is no review record."""
 Pool = ConnectionPool[psycopg.Connection[Any]]
 Signed = Callable[[str, str, str, Json | None], httpx.Response]

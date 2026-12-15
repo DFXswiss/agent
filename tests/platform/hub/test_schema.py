@@ -899,6 +899,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("head", T),
         ("run", T),
         ("defects", INT),
+        ("blocks_merge", BOOL),
         ("created_at", TS),
         ("released_at", TS),
     ],
@@ -2659,9 +2660,9 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 20261210100509_access_decisions
         # one open hit per digest of a monitor (ADR-940, migration 20261211141501_monitor)
         ("monitor_hit", "task_id, digest) WHERE (state = 'open'::text"),
-        # one live review comment of a kind per pull request, head and number of defects (ADR-1145, migration
-        # 20261214181503_review_claims)
-        ("review_claim", "wg_id, tag, head, run, defects) WHERE (released_at IS NULL"),
+        # one live review comment of a kind per pull request, head and result - defects and, for Review 2, blocks_merge,
+        # a null equal to another (ADR-1145, migration 20261214181503_review_claims)
+        ("review_claim", "wg_id, tag, head, run, defects, blocks_merge) NULLS NOT DISTINCT WHERE (released_at IS NULL"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -2691,7 +2692,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("event", "(received_at)"),
         ("event", "(session_id, scope_seq) WHERE (session_id IS NOT NULL)"),
         ("dedupe_slot", "(wg_id, epoch, tag)"),
-        ("review_claim", "(wg_id, tag, head, run, defects) WHERE (released_at IS NULL)"),  # ADR-1145
+        (
+            "review_claim",
+            "(wg_id, tag, head, run, defects, blocks_merge) NULLS NOT DISTINCT WHERE (released_at IS NULL)",
+        ),
         ("wg", "(org_id) WHERE is_default"),
         ("task_attention", "(org_id, category, since DESC, task_id DESC)"),
         ("task_attention", "(wg_id, category, since)"),

@@ -78,7 +78,7 @@ HUB_REASONS = {
     "label_forbidden": "The hub refused the label ci: no defect-free Review 1 comment names the pull request's current"
     " head (ADR-983).",
     "review_duplicate": "The hub refused this review comment: it repeats one of the same kind for the same head with"
-    " the same number of defects (ADR-1145).",
+    " the same result (ADR-1145).",
 }
 """The reason of a refusal the hub decided, which answers only its code (`hub_reason`)."""
 

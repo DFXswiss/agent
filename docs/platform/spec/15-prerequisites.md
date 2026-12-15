@@ -1127,7 +1127,8 @@ packages that add them.
 - Code: `review_duplicate`
   - Where: operation (`github.comment`, `web.request`; hub, check H3b)
   - Class: `rights`
-  - Why it is needed: the pull request already holds a review comment of the same kind (Review 1 or Review 2) for the head the review's machine block names (else the pull request's current head) with the same number of defects, or the facts to rule out a repetition could not be read (ADR-1145); a registration that names no facts `review_once` is refused with `params_invalid` instead
+  - Why it is needed: the pull request already holds a review comment of the same kind (Review 1 or Review 2) for the head the review's machine block names (else the pull request's current head) with the same result (the same number of defects, for Review 2 also the same `blocks_merge`), or the facts to rule out a repetition could not be read (ADR-1145);
+    a registration that names no facts `review_once` is refused with `params_invalid` instead
   - Handling: the step the platform starts (E-05): the message names the existing comment; the session posts a new review only for a new head or with another result, and the label `ci` set after the comment starts the light checks without a second comment
   - Started by: agent, person
 - Code: `device_failed`

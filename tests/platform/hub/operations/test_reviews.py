@@ -42,13 +42,22 @@ def facts(
     *,
     review: bool = True,
     pull: Any = KEEP,
+    blocks_merge: bool | None = None,
 ) -> dict[str, Any]:
     named = (PULL if review else None) if pull is KEEP else pull
-    return {"review": review, "run": run, "head": head, "defects": defects, "posted": posted, "pull": named}
+    return {
+        "review": review,
+        "run": run,
+        "head": head,
+        "defects": defects,
+        "blocks_merge": blocks_merge,
+        "posted": posted,
+        "pull": named,
+    }
 
 
-def held(defects: int | None = 0, comment_id: int = FIRST) -> dict[str, Any]:
-    return {"comment_id": comment_id, "defects": defects}
+def held(defects: int | None = 0, comment_id: int = FIRST, blocks_merge: bool | None = None) -> dict[str, Any]:
+    return {"comment_id": comment_id, "defects": defects, "blocks_merge": blocks_merge}
 
 
 def decide(ops: Ops, session: str, op_type: str, review_once: object) -> tuple[str, dict[str, Any]]:
@@ -59,6 +68,9 @@ def decide(ops: Ops, session: str, op_type: str, review_once: object) -> tuple[s
 
 
 REFUSED = {"state": "rejected", "error_code": "review_duplicate"}
+CODE = "review_duplicate"
+CLEARED = held(2, blocks_merge=True)
+"""A posted blocking Review 2 of the head with two defects."""
 
 
 def test_the_incident_of_1105_is_rejected_and_audited(ops: Ops) -> None:
@@ -106,14 +118,65 @@ def test_a_new_head_gets_its_own_review(ops: Ops) -> None:
     assert decide(ops, session, "github.comment", facts(head=NEWER, posted=[]))[1] == {"state": "accepted"}
 
 
-def claims(ops: Ops) -> list[tuple[Any, ...]]:
-    return [
+def claims(ops: Ops, *, flag: bool = False) -> list[tuple[Any, ...]]:
+    found = [
         tuple(row)
         for row in ops.desk.rows(
-            "SELECT operation_id::text, run, defects, released_at IS NOT NULL FROM hub.review_claim"
+            "SELECT operation_id::text, run, defects, released_at IS NOT NULL, blocks_merge FROM hub.review_claim"
             " ORDER BY created_at, operation_id"
         )
     ]
+    return found if flag else [row[:4] for row in found]
+
+
+def test_a_review_2_that_changes_only_blocks_merge_is_no_repetition(ops: Ops) -> None:
+    """Review 2 of #1145 at d8af2d57: a Review 2 with `blocks_merge` false clears an older blocking Review 2 of the same
+    head (`docs/a38.md`, "Review completion"), so with the same `defects` it is another result, not a repetition - for
+    the posted reviews and for the claim; the same Review 2 again is refused."""
+    _task, session = ops.session()
+    blocking, answer = decide(
+        ops, session, "github.comment", facts(run="second", defects=2, blocks_merge=True, posted=[])
+    )
+    assert answer == {"state": "accepted"}
+    posted = [held(2, blocks_merge=True)]
+    clearing, answer = decide(
+        ops, session, "github.comment", facts(run="second", defects=2, blocks_merge=False, posted=posted)
+    )
+    assert answer == {"state": "accepted"}
+    again = facts(run="second", defects=2, blocks_merge=False, posted=[*posted, held(2, 2, blocks_merge=False)])
+    assert decide(ops, session, "github.comment", again)[1] == REFUSED
+    # the same again while neither is posted yet: the claim of the first holds it
+    assert decide(ops, session, "github.comment", facts(run="second", defects=2, blocks_merge=False, posted=[]))[1] == (
+        REFUSED
+    )
+    assert claims(ops, flag=True) == [
+        (blocking, "second", 2, False, True),
+        (clearing, "second", 2, False, False),
+    ]
+
+
+def test_a_review_2_without_blocks_merge_is_a_result_of_its_own(ops: Ops) -> None:
+    """A Review 2 whose block names no `blocks_merge` (schema v1) is another result than one that names it, and the
+    same again is refused, also by the claim (null equal to null, `NULLS NOT DISTINCT`)."""
+    _task, session = ops.session()
+    plain, answer = decide(ops, session, "github.comment", facts(run="second", posted=[held(0, blocks_merge=False)]))
+    assert answer == {"state": "accepted"}
+    assert decide(ops, session, "github.comment", facts(run="second", posted=[held(0)]))[1] == REFUSED
+    assert decide(ops, session, "github.comment", facts(run="second", posted=[]))[1] == REFUSED
+    assert claims(ops, flag=True) == [(plain, "second", 0, False, None)]
+
+
+def test_a_first_run_ignores_blocks_merge(ops: Ops) -> None:
+    """Review 1's result is its `defects` alone: a `blocks_merge` it or a posted Review 1 names changes nothing, and
+    its claim names none."""
+    _task, session = ops.session()
+    assert decide(ops, session, "github.comment", facts(blocks_merge=True, posted=[held(0, blocks_merge=False)]))[
+        1
+    ] == (REFUSED)
+    first, answer = decide(ops, session, "github.comment", facts(blocks_merge=True, posted=[]))
+    assert answer == {"state": "accepted"}
+    assert decide(ops, session, "github.comment", facts(blocks_merge=False, posted=[]))[1] == REFUSED
+    assert claims(ops, flag=True) == [(first, "first", 0, False, None)]
 
 
 def test_two_registrations_from_the_same_empty_read_post_one_review(ops: Ops) -> None:
@@ -259,6 +322,9 @@ def test_the_facts_come_only_with_a_registration_that_passed_the_local_checks(op
         facts(head="8379f042", posted=[]),
         facts(posted=[{"comment_id": 0, "defects": 0}]),
         facts(posted=[{"comment_id": 1}]),
+        facts(posted=[{"comment_id": 1, "defects": 0}]),  # a posted review without its blocks_merge
+        {k: v for k, v in facts(posted=[]).items() if k != "blocks_merge"},
+        {**facts(run="second", posted=[]), "blocks_merge": "false"},
         {**facts(posted=[]), "review": "yes"},
         {k: v for k, v in facts(posted=[]).items() if k != "pull"},
         facts(posted=[], pull={**PULL, "repo": "DFXswiss/agent"}),
@@ -300,6 +366,18 @@ def test_the_codes_and_the_interface_version() -> None:
         ("github.comment", reviews.ReviewFacts(**facts(posted=[held(None)])), "review_duplicate"),
         ("github.comment", reviews.ReviewFacts(**facts(defects=None, posted=[])), "review_duplicate"),
         ("github.comment", reviews.ReviewFacts(**facts(posted=None)), "review_duplicate"),
+        (
+            "github.comment",
+            reviews.ReviewFacts(**facts("second", defects=2, blocks_merge=False, posted=[CLEARED])),
+            None,
+        ),
+        ("github.comment", reviews.ReviewFacts(**facts("second", defects=2, posted=[CLEARED])), None),
+        (
+            "github.comment",
+            reviews.ReviewFacts(**facts("second", defects=2, blocks_merge=True, posted=[CLEARED])),
+            CODE,
+        ),
+        ("github.comment", reviews.ReviewFacts(**facts(blocks_merge=False, posted=[held(0, blocks_merge=True)])), CODE),
         ("github.comment", reviews.ReviewFacts.model_validate(NO_REVIEW), None),
     ],
 )

@@ -30,7 +30,15 @@ LABELS_UNTOUCHED = object()
 """`request(label_ci=...)` or `request(review_once=...)` not given: the facts a current runner names (`NO_CI` for a type
 that sets labels, `NO_REVIEW` for a type that can write a review comment)."""
 REVIEW_TYPES = frozenset({"github.comment", "web.request"})
-NO_REVIEW = {"review": False, "run": None, "head": None, "defects": None, "posted": None, "pull": None}
+NO_REVIEW = {
+    "review": False,
+    "run": None,
+    "head": None,
+    "defects": None,
+    "blocks_merge": None,
+    "posted": None,
+    "pull": None,
+}
 """`review_once` of a registration of a comment that is no review record (ADR-1145)."""
 
 

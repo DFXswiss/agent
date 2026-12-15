@@ -39,10 +39,12 @@
     "run": "first",
     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "defects": 0,
+    "blocks_merge": null,
     "posted": [
       {
         "comment_id": 7697300374,
-        "defects": 0
+        "defects": 0,
+        "blocks_merge": null
       }
     ],
     "pull": {
