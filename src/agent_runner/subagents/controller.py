@@ -701,11 +701,13 @@ class Subagents:
                 )
         full = await self.turns.view(row) if await self.turns.current(row) else None
         answer = full if full is not None else await self._former_view(row)
-        if answer.get("state") != "failed":
-            return answer
-        single = retries.alone(row, self.env.desired)  # the hub decided no attempt: no other device can take it
-        async with store_session(reader(self.env.db)) as conn:
-            return await retries.explained(conn, caller, answer, row.failure_reason, row.failure_detail, single=single)
+        if answer.get("state") == "failed":
+            single = retries.alone(row, self.env.desired)  # the hub decided no attempt: no other device can take it
+            async with store_session(reader(self.env.db)) as conn:
+                answer = await retries.explained(
+                    conn, caller, answer, row.failure_reason, row.failure_detail, single=single
+                )
+        return answer
 
     async def _former_view(self, row: LocalSession) -> dict[str, Any]:
         """The answer about a child on an older guest (or without instructions): its state, at its end the result."""

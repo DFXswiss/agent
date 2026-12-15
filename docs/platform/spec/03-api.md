@@ -4788,7 +4788,7 @@ Integers reject booleans.
   - Result: `{entity_kind,entity_id,metric,points:[[ts,value]]}` – a monitoring series of an entity of a readable workgroup (≤ 1000 points)
 - Tool: `get_subagent_result`
   - Arguments: `{session_id,wait_seconds?≤30}`
-  - Result: `{session_id,state,final_text?,finished_at?,instruction_id?}` – only for child sessions of the calling session; answers the child's newest instruction (ADR-088 §1): `working` (or a start state) with `instruction_id` while it waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at` (end of that turn) and `instruction_id` once that turn ended;
+  - Result: `{session_id,state,final_text?,finished_at?,instruction_id?,reason?,cause?}` – only for child sessions of the calling session; answers the child's newest instruction (ADR-088 §1): `working` (or a start state) with `instruction_id` while it waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at` (end of that turn) and `instruction_id` once that turn ended;
     `stopped` with `final_text` of the last turn, `finished_at` and `instruction_id`; `failed` with `finished_at`.
     `final_text` = last assistant message of the turn (≤ 64 KiB); empty when read an hour or more after the turn ended (watch window and outbox retention, `05-runner.md` §2.3); for a child on another device (ADR-631 §7) readable while the child lives and empty from an hour after it ended (`05-runner.md` §13).
     `wait_seconds` (30 when absent) waits for the end of the newest instruction's turn or of the child; an answer while that turn waits or runs carries `wake?` for a main session (WAKE-NOTE): it gets a prompt when the turn ends, so with nothing else to do it ends its turn instead of asking again (`05-runner.md` §9 "Wake").

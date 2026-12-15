@@ -203,7 +203,8 @@ def test_a_stop_with_the_first_childs_id_goes_to_the_attempt(rig: Rig) -> None:
         await task
         op = await found.ops.op(op_id)
         assert op.state == "succeeded"
-        assert op.result is not None and op.result["state"] == "stopping"
+        assert op.result is not None
+        assert op.result["state"] == "stopping"
         assert (await found.stored(child)).state == "failed"  # the refused child itself is not touched
 
     run(rig, body)
