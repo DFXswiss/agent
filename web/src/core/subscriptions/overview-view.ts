@@ -2,7 +2,7 @@
 // (ADR-796): every subscription once in the hub's order "least free first", what one says in a word about whether it
 // can be used, and the figures the page opens with. Only presentation: every share, count and time is the hub's, also
 // which subscriptions ask their owner to act (`waiting`, the hub's `owner_requests`).
-import { asksOwner, type SubscriptionRow, unverifiable } from './subscriptions';
+import { asksOwner, ownerAsks, type SubscriptionRow, unverifiable } from './subscriptions';
 import { type Entry, type Section, sorted, type Variant } from './summary';
 
 /** Every subscription of the page, the least free first (the hub's order `least-free`; within one rank by name). */
@@ -14,16 +14,14 @@ export function leastFreeFirst(entries: ReadonlyMap<string, Entry>, variant: Var
  *  whose key the hub names in `asking` (`Summary.asking`, its `owner_requests`) – a key of a record the page has not
  *  listed (yet) is left out, as `entries` leaves it out. The figure "Action needed" counts them and the list "Waiting for
  *  your login or check" shows them. An older hub names none (`asking` null): then the entries whose status asks
- *  (`asksOwner`). */
+ *  (`asksOwner`). One rule with the line of every category of the full list and "Needs your decision" (`ownerAsks`). */
 export function waiting(
   entries: ReadonlyMap<string, Entry>,
   variant: Variant,
   asking: readonly string[] | null,
 ): Entry[] {
-  const named = asking === null ? null : new Set(asking);
-  return leastFreeFirst(entries, variant).filter((entry) =>
-    named === null ? asksOwner(entry.row.status) : named.has(entry.account.key),
-  );
+  const asks = ownerAsks(asking);
+  return leastFreeFirst(entries, variant).filter((entry) => asks(entry.row));
 }
 
 /**

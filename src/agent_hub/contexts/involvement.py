@@ -5,9 +5,10 @@ The hub cannot read which pull request a row names (04-crypto.md section 4.11): 
 a row carries the opaque tag of the pull request under a workgroup epoch and the sealed body of section 4.11a, bound to
 the workgroup, epoch, tag, the row's task and its origin (`device:<session>` or `user:<person>`).
 
-**A device's row** (`register`, `POST /v1/device/pr-involvement {session_id, operation_id, epoch, tag, role, sealed}`,
-`device:session`): the session must exist (`404 not_found`), have run on the calling device in a workgroup the device
-serves (`403 forbidden`; a subagent's session too), the epoch must be one of the workgroup (`400 request_invalid` at
+**A device's row** (`register`, `POST /v1/device/pr-involvement {session_id, operation_id, epoch, tag, role, sealed,
+pull?}`, `device:session`): the session must exist (`404 not_found`), have run on the calling device in a workgroup
+the device serves (`403 forbidden`; a subagent's session too), the epoch must be one of the workgroup (`400
+request_invalid` at
 `/epoch`). The operation must be one the hub knows and whose end reached it (`404 not_found` otherwise, so the runner
 retries while the operation's registration or its last transition is still on its way through the outbox), of that
 session and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`ROLES`, `400` at `/role`). The
@@ -16,7 +17,13 @@ sealed anew, as a retry does; the stored body stays - is `replayed`; the operati
 `409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device). A new row of
 `github.create_pull_request` or `github.merge_base` (`LINKING`) for a tag no link names yet links it to the session's
 task with the row's body, as the device's link would (`store.new_link`, audited `session.pr_linked`; ADR-608
-amendment of 2026-12-12); a tag linked already - to whichever task - stays as it is.
+amendment of 2026-12-12); a tag linked already - to whichever task - stays as it is. For a core repository (ADR-1137
+section 6) the row carries `pull {repo, number}` in the clear besides the tag, and the hub writes the pull request's
+task link with the new row (`agent_hub.pulls.tasks.link_operation`): only for a repository it lists, else the field
+changes nothing; a replay writes no link either. A `pull` of a session outside the core organization is refused (`400`
+at `/pull`, `tasks.check_pull`), before anything is stored. A new row takes the global audit lock before the link and
+its audit (the lock order of migration `20261214231556_core_pull_claimed`: the audit lock, the task, the repository,
+the pull request rows), so it never holds the locks of a link while it waits for the audit lock.
 
 **A person's row** (`ask`, `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}`, `wg:write`
 checked by the route): a person asked a task to work on the pull request (`role` `asked`, e.g. `pr fix-conflicts`).
@@ -47,13 +54,15 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit import recorder
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import store, watch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
+from agent_hub.pulls import tasks
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import obligations
 
 Connection = psycopg.Connection[Any]
 INVOLVED = "pr.involved"
@@ -160,9 +169,14 @@ def register(
     sealed: str,
     now: datetime,
     effects: Effects | None = None,
+    pull: tuple[str, int] | None = None,
+    core_org: str | None = None,
 ) -> bool:
     """Store a device's row (module docstring); True for a replay. A new row of a role in `LINKING` links a tag
-    nothing links yet to the session's task (`store.new_link`; `effects`: the frames of that link)."""
+    nothing links yet to the session's task (`store.new_link`; `effects`: the frames of that link). `pull`, the pull
+    request in the clear a device names for a core repository, also writes its task link with a new row, in the same
+    transaction (`pulls.tasks.link_operation`, ADR-1137 section 6; `core_org` the organization of
+    `AGENT_HUB_CORE_REPOS_ORG`); a replay writes nothing."""
     session = store.own_session(connection, view, device, session_id, main=False)
     known = connection.execute(
         "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
@@ -179,6 +193,8 @@ def register(
         raise _invalid("/operation_id")
     if role not in ROLES.get(operation[1], frozenset()):
         raise _invalid("/role")
+    if pull is not None:
+        tasks.check_pull(core_org, session.org_id)  # another organization's row stays opaque (ADR-650)
     stored = connection.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id",
@@ -190,6 +206,21 @@ def register(
             raise HubError("id_conflict")
         recorder.unchanged()
         return True
+    # the audit lock before the link: the link of a working role takes its task's lock and the repository's lock
+    # (migration `20261214231556_core_pull_claimed`, its lock order), which a close or reopen of the task takes after
+    # the audit lock - holding them while waiting for the audit lock would close a cycle with it
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    if pull is not None:
+        tasks.link_operation(
+            connection,
+            org_id=session.org_id,
+            task_id=session.task_id,
+            session_id=session.session_id,
+            operation_id=operation_id,
+            role=role,
+            at=operation[3],
+            pull=pull,
+        )
     _audit(
         connection,
         at=now,
@@ -293,6 +324,7 @@ def read(
         link["watch"] = watch.watches(connection, wg_id, [key], now=now).get(key)
         link["untold"] = watch.untold(connection, wg_id, [key], now=now, online_seconds=online_seconds).get(key)
         link["auto_merge"] = automerge.views(connection, wg_id, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
+        link["obligation"] = obligations.views(connection, wg_id, [key])[key]  # ADR-1153 decision 8
     rows = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.pr_involvement WHERE wg_id = %s AND epoch = %s AND tag = %s"
         " ORDER BY at, id LIMIT %s",

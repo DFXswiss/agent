@@ -7,6 +7,11 @@ A record of its time: the pictures show the web client as pull request #1175 bui
 afterwards.
 They were made again after the fixes of its Review 2: a pull request's identity is the line of its row on the tab
 "Pull requests" (`owner/name#n` and the title), and a stage not reached says when the hub last checked it.
+The "after" pictures were made once more with pull request #1245 (the Review 2 findings of the merged #1175).
+The figure "Model" is a link to its one place, the head of the conversation, with the model as its label.
+A card always shows the state, conflict state and author of its pull request: the head is the one place of the state word and the conflict state, and the row of the same pull request on the tab "Pull requests" leaves them out while the head is shown.
+More than ten pull requests lead to their full list through "Show all {n}" (pictures 08 and 09).
+The "before" pictures are unchanged.
 
 **How they were made.**
 With Playwright (Chromium) in a work VM, against the hub test server of the web client's end-to-end suite (a real hub
@@ -55,6 +60,12 @@ the bottom), on the tab "Details" that the plain link of a task opens.
   - Screen: a task whose agent asks its owner a question
   - What it shows: the question as the most prominent part, right below the title, with the answer field; the state
     "Waiting"
+- Pictures: `08-many-pulls-after`
+  - Screen: a task with twelve open pull requests
+  - What it shows: the newest ten and the link "Show all 12"
+- Pictures: `09-all-pulls-after`
+  - Screen: the full list `/o/:org/t/:task/pulls` of the same task
+  - What it shows: the way back, the search, the order and all twelve cards
 
 The badge "1" at "Home" in every picture is the waiting question of picture 07, a task of the same person.
 

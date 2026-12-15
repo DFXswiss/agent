@@ -165,8 +165,10 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 - Command: `agent-runner doctor`
   - Purpose: checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`;
     HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`;
-    details in `runbooks/runner-installation.md` §4), what of a credential function is left on the device (`hardware_only`, rule E-62, ADR-538 §6:
-    ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program in the daemon's `PATH`, the `login` extra, the Chromium of the login, each credential table of the store with a row and `store:unknown` for a store that exists but cannot be read; never a value;
+    details in `runbooks/runner-installation.md` §4), the second program's login command (`program_login_cli`: the installed pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, no setting;
+    checked as `login_cli` against the golden's `codex` pin; missing or failing: fail `program_login_cli_missing`, but missing on a device without the login browser (stripped, rule E-62): ok `stripped`; §10.2b), what of a credential function is left on the device (`hardware_only`, rule E-62, ADR-538 §6:
+    ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program (`claude`, `codex`) in the daemon's `PATH` or the directory of the second program's fixed login command, the `login` extra, the Chromium of the login,
+    each credential table of the store with a row and `store:unknown` for a store that exists but cannot be read; never a value;
     it stays a warning until the strip, ADR-538 P6, removes `login_cli`), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization;
     ADR-052), clock skew < 5 s against hub time (`clock`: how far the `hub_time` of the signed state answer lies outside the round trip of its request, so the time the hub takes to build and send the answer is no skew; a clock that is off counts with its skew less at most the round trip;
     fail `skew_seconds`), the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`;
@@ -2287,6 +2289,11 @@ the relay's part defines.
    (KOR-09).
 4. `prompt_accepted` from the hook → `working`; `prompt_delivery` row `accepted`.
    Prompts for a session are delivered strictly in event order.
+   Each session is delivered by a task of its own (`Deliverer.run_once`: at most one per session, a round waits for
+   them at most 5 s, and the idle suspension leaves a session whose lock another holder has), so a slow session - a
+   resume that starts a VM or restores a checkpoint, a lock a wake or a monitor run holds - holds back only its own
+   prompts, never those of the device's other sessions (2026-12-15: two prompts to idle sessions waited almost five
+   minutes behind another session's round).
    A prompt for a `working` main session is registered with
    the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
    A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
@@ -2439,8 +2446,11 @@ Deltas of different subscriptions are not merged.
   with the reason `device_restart` (a `working` one through `idle`, the only way the hub's state machine leads to
   `suspended`); one in `agent_starting` or `prompt_delivering` fails `device_shutdown` like an interrupted start –
   after the VM reconciliation at the start and in every reconcile.
-  The next prompt of a suspended one, or one that
-  already waits, resumes it like any suspended session (its VM is started again, `--resume`).
+  Such a session is not resumed on its VM: once the VM runs again, the guest finds its pane gone, reports it `failed` with `agent_exited` and refuses every resume of it (`state_conflict`); the runner passes that report on unchanged.
+  The hub decides what follows: a turn the stop cut off is started again by the hub's attempt (ADR-371, addendum of 2026-12-04), a prompt that waits goes to that attempt, and a session whose turn had ended leaves the task waiting like an idle task (ADR-076, addendum of 2026-12-14).
+  Its next prompt, or a conflict notice of the hub's pull request watch, then starts a new main session restored from the task's newest context checkpoint (ADR-072).
+  A due run of the task's monitor starts one as well (ADR-940 section 3), unless a person stopped the session or the monitor itself had started it.
+  No other wake-up starts one yet; the addendum lists the kinds that are open.
 - Task closed → all sessions `stopping` → `stopped`; then the device removes what the task left on it (§6.8,
   ADR-776).
 - What of an ended session stays on the guest (ADR-539, since the full disks of 2026-12-03): the directories, harness
@@ -2722,6 +2732,18 @@ Deltas of different subscriptions are not merged.
   A push or rebase finds its pull request through
   an operation of the same task that names that head and waits up to two days for one; only then another task's
   operation counts, the one nearest in time to the push.
+  Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
+  round with due rows first reads `GET /v1/device/core-repos` (the core organization and its repositories), and a
+  row of an operation of that organization and of a repository on that list (compared in lower case) also carries
+  `pull {repo, number}` in the clear; the hub names both, the device decides nothing (E-76).
+  A row of another organization never carries `pull`, also for a listed repository: its tag stays opaque (ADR-650).
+  An empty list sends every row as before.
+  Without the hub's list - a transport failure or any refusal, also an older hub's `404` - the round sends nothing, one
+  log line names the failure (`pr_involvement_core_repos_retry`, no payload, no repository), and every due row takes
+  the backoff of a failing hub below (its attempts count, never given up); the list is read again only when a row is
+  due again, and the device sets no default (ADR-820 §4, §5).
+  The hub is released before the runners (ADR-027, additive), so an older hub only delays the registrations until its
+  release.
   A failing
   hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
   hour; the waits and the failed attempts are counted apart, each pacing its own backoff
@@ -2739,6 +2761,10 @@ Deltas of different subscriptions are not merged.
   (`credentials.acting.writing_owner`, ADR-636; else that read is skipped as `owner_gone`) -, and reports the ended ones to
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
+  A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
+  asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a
+  base whose rule asks no A38 reviews; the hub names the session that gets the instruction of a merge obligation
+  (`session_id`), and the device hands it over (`contexts.obligations`).
   The first rounds after the
   update reach every pull request the device ever registered (the one-time catch-up).
   Target of
@@ -2934,6 +2960,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   authorised control requests); typing into the pane is no longer forbidden (KONZEPT E-52, §5.4); the person's keys
   reach the pane only through the window's `tmux attach` over SSH (ADR-544, §11.3b), no other API carries keys.
   Latency target pane → browser p95 < 1 s.
+  The chain holds calls of the hub (the outbox push, the live channel); its percentile above 100 ms is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 - History: all chunks are kept as events (full history); the web client replays them (`06-web.md`).
 
 ## 8. Harness
@@ -3361,6 +3388,103 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
   At most 256 connections at once (one more is answered `503`), every socket operation of a client
   bounded by 120 s. The settings `MODEL_UPSTREAM_ANTHROPIC` and `MODEL_UPSTREAM_OPENROUTER` are the central
   executor's.
+
+### 10.2b The direct path of the second agent program (owner decision of 2026-12-14)
+
+The second agent program (`codex-app-server`, family `openai`) runs exactly like the first, and its credentials are
+handled exactly like the first program's (ADR-1027 and ADR-538 as amended by PR-0).
+Where the session's VM takes the
+relay form (§10.2a) nothing changes; otherwise the runner provisions the direct form:
+
+- **Records.**
+  The owner's `openai_api_key` (`{key}`) and `openai_subscription` (`{token, refresh_token, account_id,
+  expires_at, kind: "oauth_login"}`) are owner records under `CK`, opened like `anthropic_api_key` and
+  `claude_subscription` (`model.provision.CREDENTIAL_KINDS` per family, `model.ordered._program_own`).
+  Only an own
+  record exists for the family: an order of `platform`, of a shared subscription or of a token file is
+  `order_invalid`.
+  A start makes the check of production logs (`outside`, ADR-775 §3): the models are not Anthropic's.
+- **Program of the session.**
+  Every provisioning keeps the program the session runs, a start or resume as well as a renewal that follows an order
+  (`runner.session.agent_program`, migration `20261214074500_session_agent_program`, `model.access.remember`,
+  `model.gateways.taken`); kept once, never replaced.
+  The migration gives every session provisioned before it (`model_access` set) the first program: no device offered
+  the second program before this release (its attack-suite gate is not passed).
+  The read of production logs counts a
+  session as Anthropic only while that column names the first program, whatever its access kind (`loki.reads.
+  task_outside`; NULL - a session not provisioned yet, or a row written without a program - counts as outside); the
+  hub's own check counts a task pinned to another program as outside (`agent_hub.loki.service.
+  OTHER_PROGRAM`).
+  The renewal and the withdrawal take the session's family from that column first, so a session the
+  hub no longer lists is withdrawn with its own family's body (`model.gateways.family_of_session`).
+- **Body.**
+  `upstream_base_url` `https://api.openai.com` (API key) or `https://chatgpt.com/backend-api/codex` (login), fixed
+  in the code (`config.PROGRAM_API_UPSTREAM`, `config.PROGRAM_SUBSCRIPTION_UPSTREAM`; no device setting, E-76),
+  `Authorization: Bearer <key or access token>`, for the login `extra_headers` `chatgpt-account-id: <account>`,
+  `wire: "openai-responses"`, `models_allowed` the hub's list of the family (`Desired.program`).
+  The header and the
+  backend are those the pinned program uses for such a login (openai/codex tag `rust-v0.166.0`:
+  `codex-rs/model-provider/src/bearer_auth_provider.rs` lines 34-50, `codex-rs/model-provider-info/src/lib.rs` lines 85
+  and 468-482, `codex-rs/codex-api/src/endpoint/responses.rs` line 67).
+- **Gateway.**
+  The guest takes a plaintext body of the family only with that `wire` (`agent_guest.relay`), keeps it in
+  the API process's memory like the first program's credential and injects it only on the program's route
+  `/model/openai/v1/responses` (`agent_guest.relay_gateway`): the program's `/v1/responses` goes to
+  `<upstream>/v1/responses` (API key) or `<upstream>/responses` (login).
+  The program authenticates with its session
+  token alone (`codex_runtime.config_text`): the key and the login's token never enter its sandbox (the security
+  exception of the first program's OAuth token, kept).
+  Each direct request holds one of the VM's model-request slots of the first program's gateway until its answer
+  ended (`529 overloaded` when none is free), a request that can make the agent act is forwarded only in a confirmed
+  turn (`403 turn_unconfirmed`, journaled), and the provisioning's budget applies (`429 budget_exceeded`).
+  The relay form keeps its checks at the relay (§10.2a), and a start in it on an access of the second program's family
+  makes the check of production logs as on the direct path (`model.ordered._relay`).
+- **Usage.**
+  As the first program's gateway journals one `usage` record per forwarded request (§10.4,
+  `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
+  (`agent_guest.responses_usage`): `input_tokens` without the cached part, `cache_read_tokens`, `output_tokens`,
+  `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`.
+  An answer the direct path gives itself - `400 model_not_allowed`, `403 turn_unconfirmed`, `429 budget_exceeded`,
+  `502 unavailable` for a provider it could not reach - is journaled with `gateway_refusal: true`
+  (`relay_gateway._own_refusal`), as the first program's gateway marks every answer it gives itself
+  (`gateway.Gateway._refuse`): the runner sends no `access_observation` for it and starts no quota read
+  (`model.orders.observation`, `model.usage.handle`).
+  The relay form journals none: the relay reports.
+- **Renewal and withdrawal.**
+  As for the first program (§2.6): a new record version is provisioned, a deleted record is
+  withdrawn (the withdrawn body names the family's wire).
+- **Login.**
+  `program.login {kind: "openai_subscription"}` runs on the device the hub sends it to, like `claude.login`
+  (`login.program_login`), on the devices where the first program's login runs, a central executor too (decision A
+  of the ADR-1027 amendment: the login takes the first program's paths only): the program's device-code login
+  (the pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, `config.PROGRAM_LOGIN_ARGV`, no device setting) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
+  (`PUT /v1/device/credentials/{owner}/openai_subscription`), never in the central store; any other body fails
+  `upstream_error`.
+  `model.login` stays only the central executor's (`central_models.handlers.model_login`).
+  The program's command runs like the first program's login command, as a process of the device in a
+  directory of its own; a login VM (`LOGIN_SANDBOX=vm`) serves only the first program's mailbox automation, which a
+  device-code login does not have.
+  The program is never one of the device's own `PATH`: the installation downloads the build of the golden's pin
+  (`images/versions.json` `codex`, tag `rust-v0.166.0`) for the device's system and architecture from the signed
+  manifest (`fetch` entries `codex-darwin-arm64`, `codex-darwin-x86-64`, pinned in `scripts/macos-package/lock.json`),
+  checks its SHA-256, installs the one binary into `<payload>/host/codex-<sha12>/codex` and links
+  `<payload>/host/bin/codex` (`install.hosttools.ensure_program`), exactly like Claude Code for the host.
+  The platform release (`scripts/release/runner_update.py` `program_login`) keeps it at the pin by the rule of Claude
+  Code (`claude_code`): a stripped device (no login browser, rule E-62) without it gets none (`program=absent`), as
+  a release never brings back what the strip of ADR-538 removed.
+  `agent-runner doctor` checks it (`program_login_cli`: missing, not executable or failing `program_login_cli_missing`, but ok `stripped` when it is missing on a device without the login browser; its `--version` against the pin, as `login_cli`), and `hardware_only` names it (`program:codex`) while it is there,
+  its link `host/bin/codex` or a build folder `host/codex-*` (the strip removes both, runner-installation.md §7 step 4).
+  The runner announces the device feature `login.program` on its live channel (`Agent-Features`, `sync.ws.program_login_ready`) only while it offers the first program's logins too (`login_ready`), its login area handles `program.login` and that command resolves, with the same lookup as the doctor check (`login.relay.resolved`);
+  it checks this at every connection and after every heartbeat, a central executor included, and the hub sends `program.login` only to a device that announced it.
+- **Renewal of the login.**
+  One renewing party: the device the hub names in `quota_poll_owners` renews the login
+  `renewal.RENEW_BEFORE_S` before it expires at the program's token endpoint (`config.PROGRAM_TOKEN_URL`, fixed in the
+  code) with the program's grant, and only towards a hub
+  with `subscriptions.api >= 7`, which accepts the write (no rotation without the write path).
+  The provider rotates the refresh token, so the sealed next version is kept in `runner.credential_renewal` before it
+  is written with `renewal: true` (`PUT /v1/device/credentials/{owner}/openai_subscription`); after a
+  `version_conflict` the new tokens are merged into the current record only while it still holds the replaced refresh
+  token, else a newer login won and the row goes (`quota.program_renewal`, the steps of `quota.renewal`).
 
 ### 10.3 Session environment (allow-list; nothing inherited)
 
@@ -4088,6 +4212,7 @@ It ends `ended` (the check passed or was
 given up, the login or the browser session ended), `idle` (120 s without a record of the viewer), `closed`,
 `unpaired` (120 s), `timeout`, `broken` or `unreachable`; `workvm-vnc stop` on every path; final
 `{step:"done", reason}`.
+The hub's remote screen channels, which wait up to 120 s for the other end of the tunnel (`unpaired`), are open calls under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 The password and the key are never logged.
 
 ### 11.3b `terminal.attach` – the person's terminal on a session's pane (ADR-544, KONZEPT E-56)
@@ -4116,6 +4241,7 @@ The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
 upstream_error` when it cannot be read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device
 joins `GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`).
+The hub's terminal channels, which wait up to 120 s for their other end, are open calls under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 Only then it runs
 `agent-guest-attach.sh sshd SESSION ACCESS KEY` in the VM - one `sshd -i` for this connection (its privilege separation
 directory `/run/sshd` made when missing), the forced command `tmux attach` to the session's pane, read-only for `read`
@@ -4418,6 +4544,7 @@ in `one_review_authors` without a second run); the checks of the head and of Git
 `clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
 merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a
 list GitHub cuts counts as protected); the approvals of the head; the named checks; the head commit's time.
+Since ADR-1153 the fact `review2` is `clean` only with the model the approval policy names for the base (`review2_model`), and `missing` instead of `waived` for an opener in `one_review_authors` without a second run: that list waives no Review 2 for a merge.
 Only flags,
 state words, counts and a time reach the hub, the head and the facts as opaque keys (`head_key`, `facts_key`,
 04-crypto.md §4.11b like the conflict key, each under its own key of the workgroup epoch).
@@ -4662,7 +4789,10 @@ Pipeline for every `request_operation`:
    first, which GitHub refuses to `contents` alone on a private repository); the keeper's merge
    (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
    write and `pull_requests` read (`app.ON_BRANCH`) plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
-   and approvals, `checks` and `statuses` for green checks and agent CI's gate); the migration check of a base that
+   and approvals, `checks` and `statuses` for green checks and agent CI's gate);
+   the light-check rule of ADR-1153 always adds `pull_requests`, `checks` and `actions` (`merge.LIGHT_READS`: the pull request, the head's check runs and its workflow runs), whatever the workgroup's criteria say;
+   the review rule of ADR-1153 adds `pull_requests` and `issues` (`merge.REVIEW_READS`: the pull request's files, commits and comments) for every repository the approval policy serves, or every repository when the policy does not load (`merge.review_serves`);
+   the migration check of a base that
    declares series reads the pull request's files with its `pull_requests` read (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
    `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`), with
    `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it);
@@ -5652,7 +5782,9 @@ An own Mac becomes an org device through one signed, versioned package (`agent_r
   - Module: `install/build.py`, `scripts/macos-package/`
   - What it does: From one commit and the lock (`lock.json`, `requirements.lock`, every input pinned by SHA-256): relocatable CPython 3.12 with the runner's dependencies (`pip --require-hashes`) and `agent_runner`/`agent_cli`, Lima (without its agents for macOS guests), PostgreSQL, the golden's sources, the launchers;
     modes and times normalised, byte code with unchecked hashes, each file compiled by a fresh interpreter that reads no byte code (so it does not depend on what a compiling process compiled before);
-    optional code signing (hardened runtime, entitlements) **before** the manifest, refused with `build_failed` `sign_missing` (each `sign_missing path=…` on standard error) when a Mach-O file lies inside an archive; `release.json` + signature; `pkgbuild`; `latest.json` + signature with an expiry (≤ 120 days).
+    optional code signing (hardened runtime, entitlements) **before** the manifest, refused with `build_failed` `sign_missing` (each `sign_missing path=…` on standard error) when a Mach-O file lies inside an archive;
+    `release.json` + signature (with the `fetch` entries the installation downloads itself: `claude-code` and the second agent program's builds `codex-<system>-<arch>` of the lock's `codex`,
+    whose version must be the golden's pin, else `build_failed` `codex_pin`); `pkgbuild`; `latest.json` + signature with an expiry (≤ 120 days).
     Two unsigned builds of one commit give the same `release.json` (a signed build is compared on its unsigned stage).
 - Part: Release
   - Module: `install/release.py`
@@ -5666,7 +5798,8 @@ An own Mac becomes an org device through one signed, versioned package (`agent_r
     No account is created (macOS 27 refuses to delete one again, ADR-074 §3).
 - Part: Root helper
   - Module: `install/root.py`
-  - What it does: `postinstall` (check the payload against its manifest, `current`, keep one previous version, Claude Code for the host, maintenance daemon, runner home created by the owner, enrollment from the spool with the code on `enroll --code-file -`'s standard input, runner daemon, `state.json`), `uninstall` (runner's `uninstall` as the owner,
+  - What it does: `postinstall` (check the payload against its manifest, `current`, keep one previous version,
+    Claude Code and the second agent program's pinned build of the Mac's architecture for the host (`install/hosttools.py`, §10.2b), maintenance daemon, runner home created by the owner, enrollment from the spool with the code on `enroll --code-file -`'s standard input, runner daemon, `state.json`), `uninstall` (runner's `uninstall` as the owner,
     its home and the parents the installation created, plists, receipt, payload; prints `leftovers`), `leftovers`, `maintain`.
 - Part: Daemons
   - Module: `install/daemons.py`

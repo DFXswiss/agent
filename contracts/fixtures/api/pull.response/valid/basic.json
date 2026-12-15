@@ -49,7 +49,16 @@
   "read_at": "2026-12-14T12:00:00.000Z",
   "written_by": "reconcile",
   "delivery_seq": null,
-  "task": null,
+  "task": {
+    "id": "01a273cf-cecc-7e0e-825a-6fe9b223c251",
+    "number": 12,
+    "state": "working",
+    "last_activity_at": "2026-12-14T10:00:00.000Z",
+    "living": true,
+    "via": "working",
+    "source": "operation",
+    "role": "pushed"
+  },
   "checks": [
     {
       "kind": "check_run",
@@ -76,5 +85,6 @@
       "at": "2026-12-14T12:00:00.000Z",
       "read_at": "2026-12-14T12:00:00.000Z"
     }
-  ]
+  ],
+  "ignored": false
 }

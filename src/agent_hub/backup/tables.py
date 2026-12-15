@@ -16,8 +16,11 @@ by every export as well.
 Values are written by their column type (`encode`/`decode`): `uuid` and text as JSON strings, integers and booleans as
 JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the stored precision), `date` as
 `YYYY-MM-DD`, `time` (without a zone) as `HH:MM:SS` (`.ffffff` only for a value with fractions), `bytea` as b64u,
-`jsonb` as its JSON value, `real` as a JSON number, `text[]` as a JSON array of strings. A column of any other type
-stops the export (`ValueUnwritable`), so a new type needs a new rule here.
+`jsonb` as its JSON value, `real` as a JSON number, `numeric` as a JSON string of its exact decimal digits
+(`-?[0-9]+(.[0-9]+)?`, never an exponent, so no digit is lost), `text[]` as a JSON array of strings, `uuid[]` as a JSON
+array of `uuid` strings (read back as `uuid[]`; a file written before kept such a column only when it was empty, `[]`).
+An array column is known by its element type (`Column.data_type` `<element>[]`, from the catalog's `udt_name`). A column
+of any other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
+from decimal import Decimal
 from typing import Any, cast
 from uuid import UUID
 
@@ -56,6 +60,8 @@ REMOVED_CONTEXT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.context_object_re
 REMOVED_ATTACHMENT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.attachment_object_removed WHERE org_id = %(org)s)"
 MILESTONE_ROWS = "milestone_id IN (SELECT id FROM hub.milestone WHERE org_id = %(org)s)"
 """The recorded states of the org's milestones (ADR-1049 section 4), selected by their milestone."""
+OBLIGATION_ROWS = "obligation_id IN (SELECT id FROM hub.merge_obligation WHERE org_id = %(org)s)"
+"""The steps of the org's merge obligations (ADR-1153), selected by their obligation."""
 OWNED_DEVICE_ROWS = "device_id IN (SELECT id FROM hub.device WHERE owner_org = %(org)s)"
 """The devices the org owns: a VM start queue names the tasks a device waits for, of every org on a platform device,
 so only the owner's export carries it (and only the entries of its own tasks, `QUEUE_ENTRIES`)."""
@@ -73,6 +79,7 @@ OWN_ORG_ROWS = frozenset(
         REMOVED_ATTACHMENT_CHUNK_ROWS,
         OWNED_DEVICE_ROWS,
         MILESTONE_ROWS,
+        OBLIGATION_ROWS,
     }
 )
 """Conditions only the export of the org that owns the rows selects (its org, workgroups, tasks, sessions, operations,
@@ -207,6 +214,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("membership_entry", ORG_ROWS, append_only=True),
     TableRule("platform_entry", ALL_ROWS, append_only=True),
     TableRule("org_member", ORG_ROWS),
+    # every membership of a member, one row per join (migration of `org_member_span`, a projection of the log)
+    TableRule("org_member_span", ORG_ROWS),
     TableRule("wg", ORG_ROWS),
     TableRule("wg_access", WG_ROWS),
     TableRule("wg_device", WG_ROWS),
@@ -252,6 +261,11 @@ RULES: tuple[TableRule, ...] = (
     # numbers, so each topic's counter continues
     TableRule("topic_key_counter", ORG_ROWS),
     TableRule("task_key", ORG_ROWS),
+    # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
+    # to the workflow's status
+    TableRule("board", ORG_ROWS),
+    TableRule("board_column", ORG_ROWS),
+    TableRule("board_column_status", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
     # the combination each task of the org was created with (ADR-1027): it stays the task's for its whole life
@@ -295,6 +309,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
+    # the core pull requests a member ignores in their own reads (ADR-1035 amendment 1), after the pull requests
+    TableRule("core_pull_ignore", ORG_ROWS),
     # the stages of a merged core pull request and its revert (TASK-GLANCE), after the repository (foreign key)
     TableRule("core_pull_stage", ORG_ROWS),
     TableRule("core_pull_revert", ORG_ROWS, append_only=True),
@@ -313,6 +329,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("milestone_transition", MILESTONE_ROWS, append_only=True),
     # the kept answer of a session's link to a milestone (ADR-1049 section 8), by its operation
     TableRule("milestone_operation", OPERATION_ROWS, append_only=True),
+    # what a merge of a task's pull request left open and every change of it (ADR-1153), after the task rows
+    TableRule("merge_obligation", WG_ROWS, append_only=True),
+    TableRule("merge_obligation_step", OBLIGATION_ROWS, append_only=True),
+    TableRule("merge_review", WG_ROWS, append_only=True),
     # the dedicated Macs the org's workgroups booked and who held them (ADR-1106, migration 20261214091252_mac_booking):
     # the booking before its holders (foreign key); a holder is a session and task of the booking's workgroup, so it is
     # selected by its task. Ended and void bookings and every past holder are rows too (E-66).
@@ -344,6 +364,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
+    # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
+    # and result (defects and, for Review 2, blocks_merge; ADR-1145, migration 20261214181503_review_claims); a
+    # released claim stays
+    TableRule("review_claim", WG_ROWS),
     TableRule("whiteboard_entry", ORG_ROWS),
     # the sealed direct messages between members of the org (ADR-1050)
     TableRule("direct_message", ORG_ROWS),
@@ -378,6 +402,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     TableRule("metric_sample", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
+    # the two-hour sums of the 5-minute rollups (migration 20261214200254_metric_rollup_2h), kept like them
+    TableRule("metric_rollup_2h", DEVICE_ROWS),
+    # the averaged CPU and memory of the org's devices per step of the capacity chart
+    # (migration 20261214230136_device_capacity_step)
+    TableRule("device_capacity_step", DEVICE_ROWS),
     TableRule("metric_sample_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
@@ -393,6 +422,13 @@ RULES: tuple[TableRule, ...] = (
     # the tokens of the org's sessions per slot, person and access kind (ADR-896 section 8), by token_usage_org
     TableRule("token_usage", ORG_ROWS),
     TableRule("metric_total", SESSION_ROWS),
+    # the runner usage of the capacity charts (migration 20261215032233_runner_usage): per session and work VM of the
+    # org its measured span, per workgroup, day and person how many have their last measured bucket on that day, and
+    # per workgroup, two-hour bucket and person the sums of its two-hour rollups
+    TableRule("runner_usage_entity", SESSION_ROWS),
+    TableRule("runner_usage_last", WG_ROWS),
+    TableRule("runner_usage_2h", WG_ROWS),
+    TableRule("runner_usage_day", WG_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),
     # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)
@@ -544,6 +580,12 @@ EXCLUDED: Mapping[str, str] = {
         "the sessions that spent a request of the platform's GitHub budget per window, for the fair share: no org's"
         " export, and a past window counts for nothing"
     ),
+    "org_member_span_fill": (
+        "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"
+        " with the IDs of other orgs it could not fill yet: no org's data; the job's first pass writes its row (no row:"
+        " the fill has not started), so a restore starts without one and the hub's first start fills again, which"
+        " writes the span rows the restore holds already"
+    ),
 }
 
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery"})
@@ -556,6 +598,7 @@ _TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _CLOCK_RE = re.compile(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{6})?")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_DECIMAL_RE = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 MAX_BIGINT = 2**63 - 1
 
 
@@ -569,7 +612,8 @@ class ValueInvalid(ValueError):
 
 @dataclass(frozen=True)
 class Column:
-    """One column of a hub table: its name and `information_schema` data type (`ARRAY` for `text[]`)."""
+    """One column of a hub table: its name and `information_schema` data type, for an array its element type and `[]`
+    (`text[]`, `uuid[]`; `array_type`)."""
 
     name: str
     data_type: str
@@ -592,15 +636,21 @@ class Table:
         return tuple(row[name] for name in self.key)
 
 
+def array_type(data_type: str, udt_name: str) -> str:
+    """The data type of a column as the export names it: an array (`ARRAY`, `udt_name` `_<element>`) by its element
+    type, `<element>[]`; every other type as the catalog names it."""
+    return f"{udt_name.removeprefix('_')}[]" if data_type == "ARRAY" else data_type
+
+
 def schema_tables(connection: psycopg.Connection[Any]) -> dict[str, Table]:
     """Every table of the schema `hub` with its columns and primary key, from the catalog."""
     columns: dict[str, list[Column]] = {}
-    for table, name, data_type in connection.execute(
-        "SELECT table_name, column_name, data_type FROM information_schema.columns"
+    for table, name, data_type, udt in connection.execute(
+        "SELECT table_name, column_name, data_type, udt_name FROM information_schema.columns"
         " WHERE table_schema = %s ORDER BY table_name, ordinal_position",
         (SCHEMA,),
     ):
-        columns.setdefault(str(table), []).append(Column(str(name), str(data_type)))
+        columns.setdefault(str(table), []).append(Column(str(name), array_type(str(data_type), str(udt))))
     keys: dict[str, tuple[str, ...]] = {}
     for table, key in connection.execute(
         "SELECT c.relname, array_agg(a.attname::text ORDER BY k.ordinality)"
@@ -641,6 +691,10 @@ def _is_texts(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
+def _is_uuids(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, UUID) for item in value)
+
+
 Encoder = tuple[Callable[[object], bool], Callable[[Any], object]]
 _ENCODERS: Mapping[str, Encoder] = {
     "uuid": (lambda value: isinstance(value, UUID), str),
@@ -664,7 +718,11 @@ _ENCODERS: Mapping[str, Encoder] = {
     "real": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
     # the folded CPU and memory integrals of `metric_total` (ADR-477)
     "double precision": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
-    "ARRAY": (_is_texts, _same),
+    # the exact sums of `metric_rollup_2h`: the digits as stored, never an exponent
+    "numeric": (lambda value: isinstance(value, Decimal) and value.is_finite(), lambda value: format(value, "f")),
+    "text[]": (_is_texts, _same),
+    # the sessions of a vault item's VM use (ADR-904), the orgs a fill could not reach yet: the strings of their IDs
+    "uuid[]": (_is_uuids, lambda value: [str(item) for item in value]),
 }
 
 
@@ -736,10 +794,20 @@ def _real(value: object) -> float:
     return float(value)
 
 
+def _decimal(value: object) -> Decimal:
+    return Decimal(_matching(_DECIMAL_RE, value))
+
+
 def _texts(value: object) -> list[str]:
     if not _is_texts(value):
         raise _Invalid()
     return cast(list[str], value)
+
+
+def _uuids(value: object) -> list[UUID]:
+    if not isinstance(value, list):
+        raise _Invalid()
+    return [_uuid(item) for item in value]
 
 
 _DECODERS: Mapping[str, Callable[[object], object]] = {
@@ -756,7 +824,9 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "jsonb": Jsonb,
     "real": _real,
     "double precision": _real,
-    "ARRAY": _texts,
+    "numeric": _decimal,
+    "text[]": _texts,
+    "uuid[]": _uuids,
 }
 
 

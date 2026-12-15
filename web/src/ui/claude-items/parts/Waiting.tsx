@@ -2,6 +2,7 @@
 // that waits for a person is the platform's own; it is drawn as Claude Code draws a notification that needs attention –
 // `●` in its warning colour with the title, the `⎿` lines of what waits and until when, and for the addressee the same
 // controls as the chat's card (connect GitHub or the one next step). Once it is done or expired it is a dim `✻` line.
+import '../../../core/i18n/lazy/github';
 import type { WaitingCard as Card } from '../../../core/github/waiting';
 import type { TimelineItem } from '../../../core/chat/timeline';
 import type { TaskRow } from '../../../core/store/slices/tasks';

@@ -367,7 +367,7 @@ def test_one_session_acts_against_one_subscription_within_600_seconds(keys: Keys
     assert _held(keys, third) == []
 
 
-def test_a_blocked_subscription_until_a_new_login_and_a_blocked_file_until_a_reading(keys: Keys) -> None:
+def test_a_blocked_subscription_until_a_new_login(keys: Keys) -> None:
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -378,12 +378,14 @@ def test_a_blocked_subscription_until_a_new_login_and_a_blocked_file_until_a_rea
     assert _observe(keys, session, "403") == ("ok", None)
     assert _held(keys, record) == [("blocked", None, None)]
     assert keys.rows("SELECT identity FROM hub.access_limit WHERE access_key = %s", record) == [("1",)]
-    # the decision, the page and the picker: not usable, no known release
-    assert _current(keys, session)[1:6] == (
+    # the decision, the page and the picker: not usable, no known release - the session waits until the time of the
+    # next try (2026-12-14: no access only where nothing serves it)
+    current = _current(keys, session)
+    assert current[1:6] == (
         None,
         None,
         None,
-        None,
+        {"until": format_time(current[7] + limits.PROBE), "dfx_choice": False},
         {
             "trigger": "observation",
             "reason": access.UNAVAILABLE,
@@ -398,8 +400,12 @@ def test_a_blocked_subscription_until_a_new_login_and_a_blocked_file_until_a_rea
     assert _state(keys, record) is None
     assert _mine(keys, record)["state"]["usable"] is True
     assert _picker(keys, "operator") == (True, None, None)
-    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
-    # a token file: blocked for every reader, also where its device still calls it usable
+
+
+def test_a_blocked_file_until_a_reading(keys: Keys) -> None:
+    """A token file: blocked for every reader, also where its device still calls it usable."""
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
     _grant_operator_subscriptions(keys)
 
     def snapshot(*entries: Json) -> None:
@@ -1149,6 +1155,53 @@ def test_waiting_sessions_on_a_record_on_probation_defer_no_other(keys: Keys) ->
     assert _decide(keys, newcomer, _wait(keys, 5)) == Order("subscription", SHARED, record)
 
 
+def test_a_record_on_probation_that_is_blocked_again_keeps_its_block(keys: Keys) -> None:
+    """Review 2 of #1206: the probation only defers a record no other reason excludes. A record on probation that is
+    blocked again while the one session placed on it still runs is `blocked` for a further session, not deferred until
+    600 s after that placement."""
+    record, _sessions, tried, device = _tried(keys, 1)
+    _row(keys, record, "blocked", tried, _wait(keys, 5))
+    assert _unproven(keys, record) != {}
+    newcomer = _session(keys, device)
+    _decide(keys, newcomer, _wait(keys, 5))
+    assert _now(keys) < _current(keys, tried)[7] + limits.PROBATION_SPACING
+    found = _candidates(keys, newcomer)[record]
+    assert (found["reason"], found["until"]) == ("blocked", None)
+
+
+def test_a_reading_from_the_future_ends_a_block_at_the_hubs_time(keys: Keys) -> None:
+    """Review 2 of #1206: the clock of the polling device may run ahead of the hub's. A reading taken in the hub's
+    future counts at the hub's time when it is received: the block it ends ends then, not at the device's time."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    session, _order = _placed(keys, device)
+    _wait(keys, 120)
+    assert _observe(keys, session, "401", device=device) == ("ok", None)
+    _wait(keys, 30)
+    _record_reading(keys, record, _now(keys) + timedelta(minutes=10))
+    assert _held(keys, record) == [("blocked", None, _now(keys))]
+    assert _ended_by(keys, record) == ["reading"]
+
+
+def test_an_answered_request_on_a_token_file_ends_nothing(keys: Keys) -> None:
+    """Review 2 of #1206: only a record of the organization ends a block by an answered request; a token file's block
+    ends by a reading of the file. An answered request with its time of a session placed on a token file ends nothing
+    and is taken without an error."""
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    _grant_operator_subscriptions(keys)
+    taken = format_time(_now(keys))
+    body = {"at": format_time(_wait(keys, 1)), "subscriptions": [_file("max-01", 10, fetched_at=taken)]}
+    assert keys.status("operator_quota", body, device) == ("ok", None)
+    session, order = _placed(keys, device)
+    assert order == Order("subscription", FILE, "operator:max-01")
+    _limit(keys, "operator:max-01", "blocked", session, at=_wait(keys, 60))
+    _answered(keys, session, device, _wait(keys, 5))
+    assert _held(keys, "operator:max-01") == [("blocked", None, None)]
+
+
 def test_a_block_of_an_own_subscription_ends_only_by_its_record(keys: Keys) -> None:
     """The ends of a record that works again concern the records of the organization: the block of an owner's own
     subscription ends by its stored record alone, not by a reading or an answered request."""
@@ -1651,7 +1704,8 @@ def test_the_state_of_a_subscription_is_its_strongest_limit(keys: Keys) -> None:
         assert marks(FABLE, keys.device.id) == {record: "refuses_model"}
     # the runner's refusal excludes the subscription for the sessions of that device
     keys.execute("UPDATE hub.access_limit SET ended_at = NULL")
-    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    # ... and the session waits until the time of the next try: a refusal names no release, nothing to start on
+    assert _decide(keys, session, T0) == Order(wait_until=T0 + limits.PROBE, reason=access.UNAVAILABLE)
     assert _candidates(keys, session)[record]["reason"] == "runner_refused"
     other = _session(keys, keys.issuer)
     assert _decide(keys, other, T0) == Order("subscription", SHARED, record)

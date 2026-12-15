@@ -1023,7 +1023,7 @@ def _filter_arguments(sub: Parser) -> None:
     sub.add_argument("--field", action="append", metavar="NAME=VALUE", help=sessions.FIELD_FILTER_HELP)
     sub.add_argument("--not-unique", action="store_true", help=sessions.NOT_UNIQUE_HELP)
     sub.add_argument("--group-by", metavar="GROUP", help=sessions.GROUP_HELP)
-    sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=sessions.OVERVIEW_HELP)
+    sub.add_argument("--overview", choices=tickets.LIST_OVERVIEWS, help=sessions.LIST_OVERVIEW_HELP)
     sub.add_argument("--search", help="only tasks whose title contains this text (any case)")
     sub.add_argument("--order", choices=tickets.ORDERS, help="activity (default), created or urgency")
 

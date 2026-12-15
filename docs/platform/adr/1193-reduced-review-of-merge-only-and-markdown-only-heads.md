@@ -75,3 +75,9 @@ The description of `github.merge_base` in the harness now says to merge the base
 - A session that reviews a `full` head with the reduced text gets no Review 2 carried over: the guard reports the earlier Review 2 as stale, as before.
 - Measurement after the merge: count per later reviewed head the class (`agent a38 review-scope` on the two heads), the review comments posted for it (one Review 1, or a Review 1 and a Review 2) and their findings; the share of full passes on `merge` and `markdown` heads should fall towards zero, and the findings on them should not fall below those of the measurement above.
 - Not covered: a pull request whose own diff reaches GitHub's compare cap of 300 files stays a full review; auto-merge still waits for a Review 2 of the head itself.
+
+## Addendum (2026-12-15): the carried Review 2 counts for Ready only
+
+The owner's decision of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 1 ("at exactly the head being merged, a Review 1 comment and a Review 2 comment exist, both name that head") takes precedence for every merge.
+The Review 2 that section 2 carries over a `merge` head counts for Ready (the guard's status) only, never for `github.merge` or auto-merge: their review rule (`agent_runner.github.review_rule`, `automerge.guard_sync`) does not apply `_reduced_review_cover`.
+A head that only merged the base therefore needs a Review 1 and a Review 2 that both name it before it is merged; without that Review 2 the merge is refused with `review_rule=review_head_mismatch`.

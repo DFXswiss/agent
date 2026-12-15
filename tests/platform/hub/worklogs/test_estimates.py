@@ -10,6 +10,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.boards import ranks
 from agent_hub.worklogs import store
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.tasks.support import Desk
@@ -79,6 +80,31 @@ def test_the_estimates_are_set_cleared_audited_kept_and_told(board: Board) -> No
     # the bound is taken
     put(board, writer, task, estimate_seconds=store.ESTIMATE_MAX, remaining_seconds=0)
     assert estimates(board, task) == (store.ESTIMATE_MAX, 0)
+
+
+def test_a_move_beside_the_estimates_is_one_request(board: Board) -> None:
+    """ADR-906 sections 3 and 9 (WM-05 beside WM-16b): `rank` and the two estimates in one `PUT .../fields` are one
+    change - one audit row `task.fields` naming all three; the watchers are told of the estimates and never of the
+    rank; only the rank takes the organization's lock of its ranks, so a write of estimates alone waits for no move."""
+    scene = board.scene
+    writer, reader = scene.writer, scene.reader
+    first, task = capture(board, writer), capture(board, writer)
+    watch(reader, task)
+    put(board, writer, task, rank={"before_task_id": first}, estimate_seconds=3600, remaining_seconds=1800)
+    ((moved,), (anchor,)) = (board.rows("SELECT rank FROM hub.task WHERE id = %s", one)[0] for one in (task, first))
+    assert moved < anchor
+    assert estimates(board, task) == (3600, 1800)
+    assert [detail for _actor, detail in audits(board, task, "task.fields")] == [
+        # the move is named with its anchor, never with a rank (the rank is hub-internal)
+        {"rank": "moved", "before_task_id": first, "estimate_seconds": 3600, "remaining_seconds": 1800}
+    ]
+    assert told(board, reader, task) == [
+        ("task.changed", {"by": writer.id, "fields": ["estimate_seconds", "remaining_seconds"]})
+    ]
+    with scene.world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (ranks.RANK_LOCK, scene.org))
+        put(board, writer, task, remaining_seconds=900)
+    assert estimates(board, task) == (3600, 900)
 
 
 @pytest.mark.parametrize("value", [-1, 1000000000, 10**400, 3600.0, 1.5, True, "3600", [3600], {"s": 1}])

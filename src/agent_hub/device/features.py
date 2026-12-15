@@ -115,9 +115,11 @@ waits with `combination_unavailable` (`device_runtime`). No device is asked for 
 off.
 
 `login.program` (the owner decision of 2026-12-14): the runner runs the second agent program's subscription login
-`program.login` - it handles the kind and the program's login command resolves in its `PATH` (`PROGRAM_LOGIN`). The hub
-offers the purpose `program_login` only to such a device and stores a `program.login` only for it (`409
-peer_outdated` with that device otherwise), a central executor included.
+`program.login` - its login area handles the kind and the program's device-code login command resolves exactly as the
+login starts it: the absolute path of the pinned build the installation puts on the host, fixed in the runner's code
+(no device setting), and only where the first program's login is offered too (`PROGRAM_LOGIN`). The hub offers the
+purpose `program_login` only to such a device and stores a `program.login` only for it (`409 peer_outdated` with that
+device otherwise), a central executor included.
 """
 
 from __future__ import annotations
@@ -179,10 +181,11 @@ VM_CPUS = "vm.cpus"
 field only to such a device, whose parser takes it."""
 PROGRAM_LOGIN = "login.program"
 """The runner runs the second agent program's subscription login (`program.login`, the owner decision of 2026-12-14):
-its login area handles the kind and the program's device-code login command (`OPENAI_LOGIN_ARGV`) resolves in the
-daemon's `PATH`, exactly as the login would start it - the second program's twin of `subscriptions` without
-`login.cli_missing`. The hub offers the purpose `program_login` only to such a device
-(`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
+its login area handles the kind and the program's device-code login command resolves exactly as the login starts it:
+the absolute path of the pinned build the installation puts on the host, fixed in the runner's code (no device
+setting), announced only together with `subscriptions` (the login takes the first program's paths only) - the second
+program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
+such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
 MAX_FEATURES = 48
 """Room for every token a runner announces (at most 40 since `login.program`, `vm.cpus`, ADR-1085, `mac.booking`,

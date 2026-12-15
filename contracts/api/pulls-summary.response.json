@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-summary.response.json",
   "title": "GET /v1/orgs/{org}/pulls/summary response",
-  "description": "body of GET /v1/orgs/{org}/pulls/summary (03-api.md section 4.20, ADR-1137 section 7): per listed core repository of the organization and in total the counts of its open pull requests, its listed branches with their CI, blocked (a red develop or staging) and its reader state",
+  "description": "body of GET /v1/orgs/{org}/pulls/summary (03-api.md section 4.20, ADR-1137 section 7): per listed core repository of the organization and in total the counts of its open pull requests, its listed branches with their CI, blocked (a red develop or staging) and its reader state; the counts are the caller's: the open pull requests the caller ignores (ADR-1035 amendment 1) are left out, and each repository and the answer name how many (ignored)",
   "type": "object",
   "properties": {
     "repos": {
@@ -254,6 +254,10 @@
               "open_issues"
             ],
             "additionalProperties": false
+          },
+          "ignored": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -269,7 +273,8 @@
           "reader",
           "branches",
           "blocked",
-          "counts"
+          "counts",
+          "ignored"
         ],
         "additionalProperties": false
       }
@@ -325,12 +330,17 @@
     "blocked": {
       "type": "integer",
       "minimum": 0
+    },
+    "ignored": {
+      "type": "integer",
+      "minimum": 0
     }
   },
   "required": [
     "repos",
     "totals",
-    "blocked"
+    "blocked",
+    "ignored"
   ],
   "additionalProperties": false
 }

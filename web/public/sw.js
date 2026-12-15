@@ -33,6 +33,7 @@ const TEXTS = {
     reply: ['Neue Antwort', 'Zu einer Aufgabe gibt es eine Antwort.'],
     laptop: ['Dein Laptop wird gebraucht', 'Eine Session möchte deinen Laptop.'],
     message: ['Neue Nachricht', 'Ein Mitglied hat dir geschrieben.'],
+    no_access: ['Kein Abo nutzbar', 'Kein Abo deiner Organisation ist gerade nutzbar.'],
     generic: ['agent.dfx.swiss', 'Neue Meldung'],
   },
   en: {
@@ -45,6 +46,7 @@ const TEXTS = {
     reply: ['New reply', 'There is a reply on a task.'],
     laptop: ['Your laptop is wanted', 'A session wants your laptop.'],
     message: ['New message', 'A member wrote to you.'],
+    no_access: ['No subscription usable', 'No subscription of your organization is usable right now.'],
     generic: ['agent.dfx.swiss', 'New notification'],
   },
 };

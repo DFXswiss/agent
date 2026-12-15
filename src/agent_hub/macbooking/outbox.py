@@ -92,8 +92,10 @@ def operation_ended(item: ItemContext, body: OperationTransitionBody) -> None:
 
 
 def mac_runtime(item: ItemContext, body: RuntimeBody) -> None:
-    """Start a member's booking with the first runtime of its Mac (module docstring)."""
-    if body.vm_kind != "mac":
+    """Start a member's booking with the first runtime of its Mac (module docstring). An item no session bore (a
+    dedicated Mac between tasks, `bearer_kind` `mac`, ADR-1085 D15) starts no booking: the booking starts with an
+    agent's runtime, and the base handler records such an item as unheld consumption."""
+    if body.vm_kind != "mac" or body.bearer_kind != "session":
         return
     row = item.connection.execute("SELECT wg_id, task_id FROM hub.session WHERE id = %s", (body.session_id,)).fetchone()
     assert row is not None  # the base handler checked the session

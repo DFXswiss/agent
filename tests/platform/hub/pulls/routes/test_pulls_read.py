@@ -5,11 +5,13 @@ audited, a stranger refused, a malformed value refused, and each read's time in 
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from typing import Any
 
 import pytest
 
+from agent_hub.contexts.watch import WORKING_ROLES
 from agent_hub.pulls import metrics, read
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -316,17 +318,22 @@ def test_the_list_answers_every_field_and_the_task(desk: Desk, seed: Seed) -> No
             "id": living,
             "number": number(desk, living),
             "state": "working",
+            "last_activity_at": "2026-11-21T12:00:00.123Z",
             "living": True,
+            "via": "created",
             "source": "operation",
             "role": "created",
         },
+        "ignored": False,
     }
     red = next(item for item in agent if item["number"] == 4)
     assert red["task"] == {
         "id": closed,
         "number": number(desk, closed),
         "state": "closed",
+        "last_activity_at": "2026-11-21T12:00:00.123Z",
         "living": False,
+        "via": "title",
         "source": "title",
         "role": None,
     }
@@ -358,6 +365,91 @@ def test_the_list_answers_every_field_and_the_task(desk: Desk, seed: Seed) -> No
 def test_the_list_filters(desk: Desk, seed: Seed, params: dict[str, str], numbers: list[int]) -> None:
     estate(desk, seed)
     assert [item["number"] for item in get(desk, "", 200, **params)["pulls"]] == numbers
+
+
+def link(seed: Seed, repo: str, pull: int, task: str, *, role: str, minutes: int) -> None:
+    """A task link of `source` `operation` of `pull`, `minutes` after the seed's time."""
+    seed.insert(
+        "core_pull_task",
+        {
+            "id": seed.id(),
+            "org_id": seed.org,
+            "repo_id": repo,
+            "number": pull,
+            "task_id": task,
+            "operation_id": seed.id(),
+            "role": role,
+            "source": "operation",
+            "at": seed.now + timedelta(minutes=minutes),
+        },
+    )
+
+
+def test_the_routes_answer_the_open_worker_before_the_closed_creator(desk: Desk, seed: Seed) -> None:
+    """ADR-1137 section 6: a closed creator yields to the newest open task with a working row, and a newer `read` row
+    of another open task wins nothing - in the list, its `task=none` filter and one pull request (fails when the read
+    routes pick the task by their own order instead of `agent_hub.pulls.tasks.responsible`'s rule)."""
+    ids = estate(desk, seed)
+    scene = desk.scene
+    creator = seed.task(scene.wg, scene.writer.id, state="closed", session="stopped")
+    worker = seed.task(scene.wg, scene.writer.id)
+    reader = seed.task(scene.wg, scene.writer.id)
+    link(seed, ids["agent"], 3, creator, role="created", minutes=1)
+    link(seed, ids["agent"], 3, worker, role="pushed", minutes=2)
+    link(seed, ids["agent"], 3, reader, role="read", minutes=3)
+    expected = {
+        "id": worker,
+        "number": number(desk, worker),
+        "state": "working",
+        "last_activity_at": "2026-11-21T12:00:00.123Z",
+        "living": True,
+        "via": "working",
+        "source": "operation",
+        "role": "pushed",
+    }
+    assert get(desk, "/dfxswiss/agent/3")["task"] == expected
+    assert next(item for item in get(desk)["pulls"] if item["id"] == ids["conflict"])["task"] == expected
+    # once the worker is closed too, the closed creator answers (`created_closed`), never the reader
+    seed.run("UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %(id)s", {"id": worker})
+    task = get(desk, "/dfxswiss/agent/3")["task"]
+    assert (task["id"], task["via"], task["role"], task["living"]) == (creator, "created_closed", "created", False)
+    assert ids["conflict"] not in {item["id"] for item in get(desk, task="none")["pulls"]}
+
+
+def test_a_newer_read_row_never_makes_a_task_responsible(desk: Desk, seed: Seed) -> None:
+    """A `read` (or `commented`) row is newer than the working row of another open task: the worker stays
+    responsible; a pull request with only such rows has no task and passes `task=none` (fails when the read routes
+    take the newest row of any role)."""
+    ids = estate(desk, seed)
+    scene = desk.scene
+    worker = seed.task(scene.wg, scene.writer.id)
+    reader = seed.task(scene.wg, scene.writer.id)
+    link(seed, ids["agent"], 6, worker, role="pushed", minutes=1)
+    link(seed, ids["agent"], 6, reader, role="read", minutes=2)
+    link(seed, ids["agent"], 2, reader, role="read", minutes=1)
+    link(seed, ids["agent"], 2, reader, role="commented", minutes=2)
+    one = get(desk, "/dfxswiss/agent/6")["task"]
+    assert (one["id"], one["role"]) == (worker, "pushed")
+    assert one["via"] == "working"
+    listed = {item["number"]: item["task"] for item in get(desk, repo="dfxswiss/agent")["pulls"]}
+    assert listed[6] == one
+    assert listed[2] is None
+    assert get(desk, "/dfxswiss/agent/2")["task"] is None
+    assert 2 in {item["number"] for item in get(desk, repo="dfxswiss/agent", task="none")["pulls"]}
+    assert 6 not in {item["number"] for item in get(desk, repo="dfxswiss/agent", task="none")["pulls"]}
+
+
+def test_a_title_names_the_task_before_the_reader_wrote_its_row(desk: Desk, seed: Seed) -> None:
+    """The stored title's prefix names the one task it matches also without a `title` row (`via` `title`, no role);
+    a prefix two tasks share names none."""
+    ids = estate(desk, seed)
+    scene = desk.scene
+    task = seed.task(scene.wg, scene.writer.id)
+    seed.pull(ids["api"], 2, title=f"{task[:8]} - A change")
+    body = get(desk, "/dfxswiss/invented/2")["task"]
+    assert (body["id"], body["via"], body["source"], body["role"]) == (task, "title", "title", None)
+    seed.pull(ids["api"], 3, title="Pull 3 - no prefix")
+    assert get(desk, "/dfxswiss/invented/3")["task"] is None
 
 
 def test_a_task_lives_by_its_main_session_not_by_a_subagent(desk: Desk, seed: Seed) -> None:
@@ -399,6 +491,81 @@ def test_the_list_without_a_task(desk: Desk, seed: Seed) -> None:
     )
     assert [item["number"] for item in get(desk, repo="api", task="none")["pulls"]] == []
     assert len(get(desk, repo="dfxswiss/agent", task="none")["pulls"]) == 7
+
+
+def test_task_none_lists_exactly_the_pull_requests_the_rule_names_no_task_for(desk: Desk, seed: Seed) -> None:
+    """`task=none` (`agent_hub.pulls.tasks.none_where`) decides without the rule over `hub.core_pull.claimed`, which the
+    database keeps (migration 20261214231556_core_pull_claimed): it answers exactly the pull requests whose `task` is
+    null, for every rule, for a link written before its pull request and for a worker closed and opened again; a
+    claim keeps no history version (fails when `task=none` or the claim disagrees with the rule)."""
+    scene = desk.scene
+    repo = seed.repo("dfxswiss/claims")
+    opened, worker, gone = (seed.task(scene.wg, scene.writer.id) for _ in range(3))
+    closed = seed.task(scene.wg, scene.writer.id, state="closed", session="stopped")
+    # 9: the link comes before the reader writes the pull request
+    link(seed, repo, 9, opened, role="created", minutes=1)
+    for pull in range(1, 13):
+        seed.pull(repo, pull, title=f"{opened[:8]} - every seeded task shares this prefix" if pull == 11 else "Pull")
+    link(seed, repo, 1, opened, role="created", minutes=1)  # created
+    link(seed, repo, 2, closed, role="created", minutes=1)  # created_closed
+    link(seed, repo, 3, worker, role="pushed", minutes=1)  # working
+    link(seed, repo, 4, closed, role="pushed", minutes=1)  # a working row of a closed task only: none
+    link(seed, repo, 5, worker, role="read", minutes=1)  # never a `read` or `commented` row: none
+    link(seed, repo, 5, worker, role="commented", minutes=2)
+    seed.insert(
+        "core_pull_task",
+        {
+            "id": seed.id(),
+            "org_id": seed.org,
+            "repo_id": repo,
+            "number": 6,
+            "task_id": worker,
+            "source": "title",
+            "at": seed.now,
+        },
+    )  # title
+    link(seed, repo, 7, seed.id(), role="created", minutes=1)  # a task the hub does not know: none
+    # 8: no link, a title without a prefix: none; 11: a prefix of several tasks: none
+    link(seed, repo, 10, worker, role="created", minutes=1)  # the creator alone, also once a later row is a read
+    link(seed, repo, 10, opened, role="read", minutes=2)
+    link(seed, repo, 12, gone, role="pushed", minutes=1)  # a worker that closes later: none
+    seed.run("UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %(id)s", {"id": gone})
+
+    def without_task() -> tuple[set[int], set[int], list[int]]:
+        listed = {item["number"]: item["task"] for item in get(desk, repo="dfxswiss/claims")["pulls"]}
+        none = {item["number"] for item in get(desk, repo="dfxswiss/claims", task="none")["pulls"]}
+        claimed = desk.fleet.rows("SELECT number FROM hub.core_pull WHERE repo_id = %s AND claimed ORDER BY 1", repo)
+        return {pull for pull, task in listed.items() if task is None}, none, [int(row[0]) for row in claimed]
+
+    assert without_task() == ({4, 5, 7, 8, 11, 12}, {4, 5, 7, 8, 11, 12}, [1, 2, 3, 6, 9, 10])
+    # the worker of 12 is opened again: 12 is claimed and has its task again
+    seed.run("UPDATE hub.task SET state = 'working', closed_at = NULL WHERE id = %(id)s", {"id": gone})
+    assert without_task() == ({4, 5, 7, 8, 11}, {4, 5, 7, 8, 11}, [1, 2, 3, 6, 9, 10, 12])
+    assert desk.fleet.rows(
+        "SELECT count(*) FROM hub.row_history WHERE table_name = 'core_pull' AND old_values ? 'claimed'"
+    ) == [(0,)]
+
+
+def test_the_claim_triggers_name_the_working_roles(desk: Desk) -> None:
+    """`hub.core_pull.claimed` follows the rule only while the database's role lists are those of
+    `agent_hub.contexts.watch.WORKING_ROLES` (`created` separately where it counts without an open task) - fails when
+    the roles change without a new migration."""
+    sources = [
+        str(row[0])
+        for row in desk.fleet.rows(
+            "SELECT prosrc FROM pg_proc WHERE proname IN ('core_pull_claimed_now', 'core_pull_claimed')"
+            " UNION ALL SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname = 'core_pull_task_claims'"
+        )
+    ]
+    lists = [
+        tuple(re.findall(r"'([a-z_]+)'", found))
+        for source in sources
+        for found in re.findall(r"role (?:IN \(|= ANY \(ARRAY\[)([^)\]]*)", source)
+    ]
+    # `core_pull_claimed_now`; the trigger's link branch (the task's lock), its close branch (locks and claims); the
+    # trigger's condition
+    assert sorted(lists) == sorted([WORKING_ROLES[1:]] * 4 + [WORKING_ROLES]), lists
+    assert WORKING_ROLES[0] == "created"
 
 
 def test_the_list_pages_after_its_last_pull_request(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -700,7 +867,12 @@ def test_a_stranger_reads_nothing_and_a_member_of_another_org_reads_its_empty_ro
     other = desk.world.public_org(desk.scene.stranger)
     empty = desk.scene.stranger.browser.get(f"/v1/orgs/{other.id}/pulls/summary")
     assert empty.status_code == 200, empty.text
-    assert empty.json() == {"repos": [], "totals": dict.fromkeys(empty.json()["totals"], 0), "blocked": 0}
+    assert empty.json() == {
+        "repos": [],
+        "totals": dict.fromkeys(empty.json()["totals"], 0),
+        "blocked": 0,
+        "ignored": 0,
+    }
 
 
 def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
@@ -711,15 +883,23 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
     get(desk, "/changes")
     get(desk, "/dfxswiss/agent/5")
     get(desk, "/dfxswiss/agent/77", status=404)
+    get(desk, "/ignores")
     assert {route: _count(route) - before[route] for route in metrics.ROUTES} == {
         "summary": 1,
         "pulls": 1,
         "changes": 1,
         "pull": 2,
+        "ignores": 1,
     }
     found = desk.fleet.rows("SELECT action FROM hub.audit WHERE action LIKE %s", "read.org.pull%")
     actions = {row[0] for row in found}
-    assert actions == {"read.org.pulls_summary", "read.org.pulls", "read.org.pull_changes", "read.org.pull"}
+    assert actions == {
+        "read.org.pulls_summary",
+        "read.org.pulls",
+        "read.org.pull_changes",
+        "read.org.pull",
+        "read.org.pull_ignores",
+    }
 
 
 def _count(route: str) -> int:

@@ -46,12 +46,17 @@
     "mac_minimum_hours": {
       "type": "integer",
       "minimum": 0,
-      "maximum": 744
+      "maximum": 744,
+      "description": "the hours the hub charges a dedicated Mac at least: while mac_booking is true those of one booking (the price list's mac_minimum_hours, never fewer than the 24 hours of the macOS licence, ADR-1106 sections 1 and 4); while false the price list's mac_minimum_hours (0 when absent), charged once per assignment (12-billing.md section 2)"
     },
     "mac_minimum_charge_usd": {
       "type": "number",
       "minimum": 0,
       "description": "mac_minimum_hours x mac_per_hour_usd (derived)"
+    },
+    "mac_booking": {
+      "type": "boolean",
+      "description": "whether the hub switch mac_booking is on (rule E-86, ADR-1106): only then a Mac is booked by the workgroup and moves between its agents; while false a Mac is held by a task or session (ADR-325). mac_minimum_hours is the minimum of one booking while true and of one assignment while false"
     },
     "offers": {
       "type": "array",
@@ -170,6 +175,7 @@
     "mac_per_hour_usd",
     "mac_minimum_hours",
     "mac_minimum_charge_usd",
+    "mac_booking",
     "offers"
   ],
   "additionalProperties": false

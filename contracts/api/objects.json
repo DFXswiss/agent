@@ -2490,6 +2490,7 @@
         "skills.failed",
         "monitor.alert",
         "host.waiting",
+        "model.access_none",
         "milestone.at_risk",
         "milestone.overdue",
         "milestone.reached",
@@ -2562,6 +2563,11 @@
           "description": "the kinds of work management (ADR-906 section 9; contracts/changes/WM-16a.md): <by>:<what>, <by> the person who made the change (empty: no person did - the hub, an agent's session, a rule). task.assigned: <by>: ; task.status and task.changed: <by>:<names of the changed task fields, at most 32, separated by commas>; task.mentioned: <by>:<the event that holds the mention>"
         },
         {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+          "description": "model.access_none (2026-12-14): the release until which no subscription of the organization (its further subscriptions and the token files of its pool) is usable; null while nobody knows it"
+        },
+        {
           "type": "null"
         }
       ],
@@ -2612,6 +2618,26 @@
           },
           "required": [
             "operation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "model.access_none (2026-12-14): the release until which no subscription of the organization is usable; until null while nobody knows it (a time of the next try is no release)",
+          "properties": {
+            "until": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "until"
           ],
           "additionalProperties": false
         },
@@ -4851,6 +4877,9 @@
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
+            },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
@@ -4932,6 +4961,9 @@
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
+            },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
@@ -5005,6 +5037,9 @@
             },
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
+            },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
             },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -7144,6 +7179,73 @@
       ],
       "additionalProperties": false
     },
+    "pr_link_obligation": {
+      "description": "ADR-1153: what a merge of the link's pull request left open - review (merged, review pending: Review 1 or Review 2 of the merged head is missing), fix (merged, fix pending: Review 2 found a defect and no fix pull request of the task merged yet) or met - with the time the hub opened it and the link or core pull request of the fix pull request; null for a link without one (its reviews were complete and clean at the merge, or it did not merge); in every row of GET /v1/workgroups/{wg}/pr-links, in GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag} and in the link of the involvement read (GET .../pr-involvement/{epoch}/{tag}, GET /v1/me/pr-involvement)",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "review",
+                "fix",
+                "met"
+              ]
+            },
+            "opened_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "fix": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "epoch": {
+                      "$ref": "../common.json#/$defs/epoch"
+                    },
+                    "tag": {
+                      "$ref": "../common.json#/$defs/b64u_32"
+                    }
+                  },
+                  "required": [
+                    "epoch",
+                    "tag"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "description": "ADR-1153 with ADR-1137: the fix pull request as a core pull request of the same repository, by its number",
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "number"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "opened_at",
+            "fix"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "pr_link_auto_merge": {
       "type": "object",
       "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not stopped or merged it), the state (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown, and merging while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken, also instead of waiting with workgroup_off or no_merge_account; a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
@@ -7617,6 +7719,9 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                },
+                "obligation": {
+                  "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
               },
               "required": [
@@ -7671,6 +7776,9 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                },
+                "obligation": {
+                  "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
               },
               "required": [
@@ -7718,6 +7826,9 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                },
+                "obligation": {
+                  "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
               },
               "required": [
@@ -8755,6 +8866,302 @@
         "completed"
       ],
       "additionalProperties": false
+    },
+    "board_column": {
+      "type": "object",
+      "properties": {
+        "column_id": {
+          "type": "string",
+          "maxLength": 36,
+          "description": "the column's ID; on the computed default board the status key of its one status"
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/board_status_key"
+          },
+          "maxItems": 103,
+          "description": "the statuses the column shows, in the order of the topic's workflow; none for an archived column"
+        },
+        "wip_max": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/board_wip"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "column_id",
+        "statuses",
+        "wip_max",
+        "archived_at"
+      ],
+      "additionalProperties": false,
+      "description": "a column of a board (ADR-906 section 3, hub.board_column with its live rows of hub.board_column_status); its name is in the sealed board.profile"
+    },
+    "board": {
+      "type": "object",
+      "properties": {
+        "board_id": {
+          "type": "string",
+          "maxLength": 44,
+          "description": "the board's ID, or default-<topic ID> for the computed default board"
+        },
+        "topic_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "computed": {
+          "type": "boolean",
+          "description": "the computed default board of a topic without a live stored board, stored nowhere"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "scrum",
+            "kanban"
+          ]
+        },
+        "swimlane": {
+          "type": "string",
+          "enum": [
+            "none",
+            "assignee",
+            "epic",
+            "urgency"
+          ]
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "created_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/board_column"
+          },
+          "maxItems": 50
+        },
+        "unmapped": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/board_status_key"
+          },
+          "maxItems": 103,
+          "description": "the live statuses of the topic's workflow that stand in no live column"
+        }
+      },
+      "required": [
+        "board_id",
+        "topic_id",
+        "computed",
+        "mode",
+        "swimlane",
+        "position",
+        "version",
+        "created_by",
+        "created_at",
+        "updated_by",
+        "updated_at",
+        "archived_at",
+        "columns",
+        "unmapped"
+      ],
+      "additionalProperties": false,
+      "description": "a board of a topic (ADR-906 section 3, hub.board): its mode, swimlane, place among the topic's boards, version and every stored column in its order; the computed default board has version 0 and no author. Names and quick filters are the sealed board.profile of ref board_id"
+    },
+    "board_view_column": {
+      "type": "object",
+      "properties": {
+        "column_id": {
+          "type": "string",
+          "maxLength": 36
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/board_status_key"
+          },
+          "maxItems": 103
+        },
+        "wip_max": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/board_wip"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "the hub's number of the column's cards the caller reads under the request's filters (per reader)"
+        },
+        "wip_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "the hub's number of all tasks of the board's topic in the column, in every workgroup and without the request's filters: the same for every reader, the exception of a bound of ADR-906 section 12, invariant 2 (a number, never a task)"
+        },
+        "over_limit": {
+          "type": "boolean",
+          "description": "wip_count is above wip_max: a mark, never a refusal; the same for every reader"
+        },
+        "cards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/task_row"
+          },
+          "maxItems": 10,
+          "description": "the first ten cards by rank"
+        }
+      },
+      "required": [
+        "column_id",
+        "statuses",
+        "wip_max",
+        "count",
+        "wip_count",
+        "over_limit",
+        "cards"
+      ],
+      "additionalProperties": false,
+      "description": "a live column of the board view (ADR-906 section 3)"
+    },
+    "board_lane": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "maxLength": 36,
+          "description": "a user ID (assignee), an epic's task ID (epic), an urgency code (urgency), or none for the cards without a value"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "key",
+        "count"
+      ],
+      "additionalProperties": false,
+      "description": "a lane of a board's swimlane with the number of its cards (ADR-906 section 3)"
+    },
+    "board_summary": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "by_category": {
+          "type": "object",
+          "properties": {
+            "todo": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "inProgress": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "completed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "todo",
+            "inProgress",
+            "completed"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "total",
+        "by_category"
+      ],
+      "additionalProperties": false,
+      "description": "the number of the board's cards and of its cards per category, under the request's filters (ADR-906 section 3)"
     },
     "task_time": {
       "type": "object",

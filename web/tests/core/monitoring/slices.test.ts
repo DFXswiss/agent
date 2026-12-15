@@ -9,16 +9,8 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { auditView, loadAudit, verifyAudit, verifyState, viewKey } from '../../../src/core/store/slices/audit';
-import {
-  dropSeries,
-  frames,
-  loadChart,
-  loadOverview,
-  loadSeries,
-  orgMonitoring,
-  pollCharts,
-  selectChart,
-} from '../../../src/core/store/slices/monitoring';
+import { dropSeries, loadChart, loadSeries, pollCharts, selectChart } from '../../../src/core/monitoring/charts';
+import { frames, loadOverview, orgMonitoring } from '../../../src/core/store/slices/monitoring';
 import { FakeClient } from '../tasks/world';
 import { auditRow, DEV, iso, jobBody, ORG, overviewBody, S1, S2, sample, T0, TASK } from './fixtures';
 

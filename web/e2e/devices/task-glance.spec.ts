@@ -17,7 +17,7 @@ import { operation } from '../helpers/operations.ts';
 import { freshUser, openChat, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
-type Scenario = 'none' | 'open' | 'several' | 'develop' | 'staging' | 'production' | 'reverted' | 'unknown';
+type Scenario = 'none' | 'open' | 'several' | 'many' | 'develop' | 'staging' | 'production' | 'reverted' | 'unknown';
 
 /** The reasons of an unknown stage the director writes (`REASONS` of scripts/hub_test_glance.py). */
 const REASONS = [
@@ -124,7 +124,8 @@ test('the head shows the pull requests and where each change is, and follows a n
   await expect(page.getByTestId('glance.pulls.count')).toHaveText('1 pull request');
   await expect(page.getByTestId('glance.pulls.none')).toHaveCount(0);
 
-  // one open pull request: Review 1 done on its head, CI running, a conflict; no stages
+  // one open pull request: its state, author, Review 1 done on its head, CI running, a conflict; no stages. The head
+  // is the one place of its state word and conflict state (Review 2 of #1245)
   await openTask(page, user.org, task.open);
   const open = page.getByTestId('glance.pull');
   await expect(open).toHaveCount(1);
@@ -135,7 +136,24 @@ test('the head shows the pull requests and where each change is, and follows a n
   await expect(open.getByTestId('glance.pull.review2')).toHaveText('Review 2 not yet');
   await expect(open.getByTestId('glance.pull.ci')).toHaveText('CI running');
   await expect(open.getByTestId('glance.pull.mergeable')).toHaveText('Conflict');
+  await expect(open.getByTestId('glance.pull.state')).toHaveText('Open');
+  await expect(open.getByTestId('glance.pull.author')).toHaveText('by glance-e2e');
   await expect(open.getByTestId('glance.stages')).toHaveCount(0);
+  // the model as a link to the head of the conversation
+  await expect(page.getByTestId('glance.model.link')).toHaveAttribute('href', `/o/${user.org}/t/${task.open}?tab=chat`);
+  // a person links it on the tab "Pull requests": the card keeps its state words, the tab's row leaves them out
+  const number = await open.getAttribute('data-number');
+  await navigateInApp(page, `/o/${user.org}/t/${task.open}?tab=pulls`);
+  await page.getByTestId('pulls.link.input').fill(`https://github.com/dfxswiss/agent/pull/${number}`);
+  await page.getByTestId('pulls.link.submit').click();
+  await expect(page.getByTestId('pulls.link.created')).toBeVisible();
+  const row = page.getByTestId('pulls.item');
+  await expect(row).toHaveCount(1, { timeout: 20_000 });
+  await expect(row).toHaveAttribute('data-glance', 'yes');
+  await expect(row.getByTestId('pulls.conflict')).toHaveCount(0);
+  await expect(row.locator('[data-testid="pulls.state"][data-state="open"]')).toHaveCount(0);
+  await expect(open.getByTestId('glance.pull.state')).toHaveText('Open');
+  await expect(open.getByTestId('glance.pull.mergeable')).toHaveText('Conflict');
   expect(await layoutProblems(page)).toEqual([]);
 
   // several: a draft, one ready to merge, a closed one
@@ -151,7 +169,7 @@ test('the head shows the pull requests and where each change is, and follows a n
   // merged on develop only: staging and main outstanding, the open release pull request into staging
   await openTask(page, user.org, task.develop);
   const develop = page.getByTestId('glance.pull');
-  await expect(develop.getByTestId('glance.pull.state')).toHaveText('Merged');
+  await expect(develop).toHaveAttribute('data-state', 'merged');
   expect(await stagesOf(develop)).toEqual([
     ['develop', 'reached'],
     ['staging', 'outstanding'],
@@ -199,6 +217,38 @@ test('the head shows the pull requests and where each change is, and follows a n
   await expect(page.getByTestId('glance.stages')).toHaveCount(1);
 });
 
+test('more than ten pull requests: the head shows ten and "Show all" opens their full list', async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(180_000);
+  const user = await freshUser(page, baseURL!);
+  const api = await PageUser.open(page, user.recoveryCode);
+  const wg = (await api.log(user.org)).state.defaultWg;
+  const [task] = await api.createTasks(user.org, wg, ['Glance many']);
+  const numbers = await seed(task!, 'many');
+  await openTask(page, user.org, task!);
+  await expect(page.getByTestId('glance.pulls.count')).toHaveText(`${numbers.length} pull requests`);
+  await expect(page.getByTestId('glance.pull')).toHaveCount(10);
+  // calm pages C3/C4: a link to the sub-page with its own address, never a disclosure on the landing page
+  await expect(page.getByTestId('glance.pulls.more.toggle')).toHaveCount(0);
+  const all = page.getByTestId('glance.pulls.overview.show-all');
+  await expect(all).toHaveText(`Show all ${numbers.length}`);
+  await all.click();
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/t/${task}/pulls$`));
+  const list = page.getByTestId('glance.pulls.page');
+  await expect(list).toHaveAttribute('data-calm-page', 'full-list');
+  await expect(list.getByTestId('glance.pull')).toHaveCount(numbers.length);
+  await expect(page.getByTestId('glance.pulls.page.count')).toHaveAttribute('data-count', String(numbers.length));
+  expect(await layoutProblems(page)).toEqual([]);
+  // the search over the titles (its text stands in the fragment of the address)
+  await page.getByRole('searchbox').fill(`Change 1 of ${numbers.length}`);
+  await expect(list.getByTestId('glance.pull')).toHaveCount(1);
+  await expect(list.getByTestId('glance.pull')).toHaveAttribute('data-number', String(numbers[0]));
+  await page.getByTestId('glance.pulls.page.back').click();
+  await expect(page.getByTestId('glance')).toBeVisible();
+});
+
 test('an unknown stage names its reason in words', async ({ page, baseURL }) => {
   test.setTimeout(240_000);
   const user = await freshUser(page, baseURL!);
@@ -214,7 +264,7 @@ test('an unknown stage names its reason in words', async ({ page, baseURL }) => 
     await openTask(page, user.org, tasks[index]!);
     const pull = page.getByTestId('glance.pull');
     await expect(pull).toHaveCount(1);
-    await expect(pull.getByTestId('glance.pull.state')).toHaveText('Merged');
+    await expect(pull).toHaveAttribute('data-state', 'merged');
     if (reason === 'base_not_listed') {
       // a base outside the release flow: one unknown stage with the reason
       await expect(pull.getByTestId('glance.stage.reason')).not.toHaveCount(0);

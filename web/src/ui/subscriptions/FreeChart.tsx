@@ -137,6 +137,7 @@ export function FreeChart({
   foresee,
   fable,
   now,
+  compact = false,
 }: {
   /** The summary's figures in the variant of the switch "Fable". */
   readonly variant: Variant;
@@ -145,6 +146,8 @@ export function FreeChart({
   readonly foresee: boolean;
   readonly fable: boolean;
   readonly now: number;
+  /** The form of the start page of net free (`ChartWithPreview.compact`). */
+  readonly compact?: boolean;
 }) {
   const { t } = useTexts();
   const { data, ahead, axis } = course;
@@ -164,6 +167,7 @@ export function FreeChart({
           marks={foresee ? variant.preview : null}
           now={now}
           axis={axis}
+          compact={compact}
           info={
             foresee && (
               <ChartInfo title={title} text={t('subscriptions.preview.note')} testId="subscriptions.preview.note" />

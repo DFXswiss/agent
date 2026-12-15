@@ -17,6 +17,8 @@ section 4.8):
   `since`; the queries in `hours_queries`;
 - `GET /v1/orgs/{org}/usage/hours`: the answer in `workspace_hours` as it is (WS-HOURS), else `404 not_found`; the
   organization and query of every read in `workspace_queries`;
+- `GET /v1/subscriptions/{id}/limits`: the page of `limits` for the record and cursor as it is (SUB-LIMITS), to the
+  record's owner only, else `404 not_found`; the record and query of every read in `limits_queries`;
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
   `outdated` (none) and `cli_missing` (`login.cli_missing`), `subscriptions.parallel` (KOR-73) for the devices in
   `parallel`, `vnc` for those in `screens` and `login.program` for those in `programs`.
@@ -67,7 +69,10 @@ class Subscriptions:
     needs: dict[str, Json] = field(default_factory=dict)
     """Record ID -> the `need` the list names (SUB-NEED)."""
     summary: Json | None = None
-    """The answer of `GET /v1/me/subscriptions/summary` (SUB-SUMMARY), sent as it is; None answers no subscription."""
+    """The answer of `GET /v1/me/subscriptions/summary` (SUB-SUMMARY), sent as it is; None answers no subscription.
+    That default is no pair the hub sends beside a list with records: a test that lists records without setting it
+    reads no figure of the summary; a test that sets one pairs it with the list (`summary_stubs.beside`,
+    `assert_hub_order`)."""
     summary_queries: list[dict[str, str]] = field(default_factory=list)
     shared: list[Json] | None = None
     """`shared` of `GET /v1/me/subscriptions` (ADR-703), sent as it is; None leaves it out (an older hub)."""
@@ -79,6 +84,10 @@ class Subscriptions:
     """The answer of `GET /v1/orgs/{org}/usage/hours` (WS-HOURS), sent as it is; None answers `404 not_found` (no
     member, or the feature off)."""
     workspace_queries: list[tuple[str, dict[str, str]]] = field(default_factory=list)
+    limits: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """The answers of `GET /v1/subscriptions/{id}/limits` (SUB-LIMITS) by record ID and cursor ("" for the first page),
+    sent as they are to the record's owner; a record without answers is `404 not_found`."""
+    limits_queries: list[tuple[str, dict[str, str]]] = field(default_factory=list)
 
 
 def empty_variant(query: dict[str, str]) -> Json:
@@ -115,33 +124,43 @@ def add(hub: HubFake, owner: str, record: Json, reading: Json | None = None) -> 
     return str(header["id"])
 
 
+def list_rows(hub: HubFake, user: str) -> list[Json]:
+    """The caller's records as `GET /v1/me/subscriptions` lists them, in the hub's order (`owner_records`: newest
+    change first, then the ID descending): the fake knows no time of a change, so every record of one answer has the
+    same `updated_at` and the IDs decide."""
+    found = state_of(hub)
+    listed = []
+    primary = hub.credentials.get((user, KIND))
+    if primary is not None:
+        listed.append((primary["record"], True, found.readings.get(user)))
+    for record_id, row in found.records.items():
+        if row["owner_id"] == user:
+            listed.append((row["record"], False, found.readings.get(record_id)))
+    listed.sort(key=lambda item: str(item[0]["header"]["id"]), reverse=True)
+    changed = now_ms_text()
+    return [
+        {
+            "id": record["header"]["id"],
+            "owner_id": user,
+            "primary": primary,
+            "version": record["header"]["version"],
+            "epoch": record["header"]["epoch"],
+            "created_at": changed,
+            "updated_at": changed,
+            "reading": reading,
+            "duplicate": record["header"]["id"] in found.duplicates,
+            "need": found.needs.get(record["header"]["id"]),
+            "record": record,
+        }
+        for record, primary, reading in listed
+    ]
+
+
 def install(hub: HubFake) -> None:  # noqa: PLR0915
     found = state_of(hub)
 
     def rows(user: str) -> list[Json]:
-        listed = []
-        primary = hub.credentials.get((user, KIND))
-        if primary is not None:
-            listed.append((primary["record"], True, found.readings.get(user)))
-        for record_id, row in found.records.items():
-            if row["owner_id"] == user:
-                listed.append((row["record"], False, found.readings.get(record_id)))
-        return [
-            {
-                "id": record["header"]["id"],
-                "owner_id": user,
-                "primary": primary,
-                "version": record["header"]["version"],
-                "epoch": record["header"]["epoch"],
-                "created_at": now_ms_text(),
-                "updated_at": now_ms_text(),
-                "reading": reading,
-                "duplicate": record["header"]["id"] in found.duplicates,
-                "need": found.needs.get(record["header"]["id"]),
-                "record": record,
-            }
-            for record, primary, reading in listed
-        ]
+        return list_rows(hub, user)
 
     def own(user: str, record_id: str) -> Json | None:
         return next((row for row in rows(user) if row["id"] == record_id), None)
@@ -260,8 +279,16 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 404, {"error": "not_found"}
         return 200, found.workspace_hours
 
+    def limits(request: Request, body: Any, record_id: str) -> tuple[int, Any]:
+        found.limits_queries.append((record_id, dict(request.query)))
+        pages = found.limits.get(record_id)
+        if pages is None or own(cast(str, request.user), record_id) is None:
+            return 404, {"error": "not_found"}
+        return 200, pages[request.query.get("cursor", "")]
+
     hub.override("r_devices", devices)
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/usage/hours", workspace_hours)
+    hub.add_route("GET", r"/v1/subscriptions/(?P<record_id>[0-9a-f-]+)/limits", limits)
     path = r"/v1/subscriptions/(?P<record_id>[0-9a-f-]+)"
     hub.add_route("GET", r"/v1/me/subscriptions", listing)
     hub.add_route("GET", r"/v1/me/subscriptions/usage", usage)

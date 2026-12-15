@@ -74,15 +74,6 @@ export const milestonesOff = (state: StoreState): boolean => !milestonesOn(state
 /** The `handle` of every route of milestones. */
 export const MILESTONE_ROUTE: FeatureHandle = { feature: MILESTONES };
 
-/** The central repository overview (ADR-1035): its pages and navigation entry exist only where the hub has it on. */
-export const REPO_OVERVIEW = 'repo_overview';
-
-/** `hidden` of the navigation entry of the repository overview. */
-export const repoOverviewOff = (state: StoreState): boolean => !featureOn(state.config.config, REPO_OVERVIEW);
-
-/** The `handle` of every route of the repository overview. */
-export const REPO_ROUTE: FeatureHandle = { feature: REPO_OVERVIEW };
-
 /** The cost monitoring of an organization (ADR-1010): its routes `/o/:org/costs…` and the navigation entry "Costs". */
 export const COST_MONITORING = 'cost_monitoring';
 
@@ -94,6 +85,15 @@ export const costMonitoringOff = (state: StoreState): boolean => !costMonitoring
 
 /** The `handle` of every route of the cost monitoring. */
 export const COST_ROUTE: FeatureHandle = { feature: COST_MONITORING };
+
+/** The device capacity charts of the monitoring page (08-monitoring.md section 6.3): the free device capacity over time
+ *  and the runner capacity per person, both shown only where the hub has them on. The page asks
+ *  `deviceCapacityChartsOn` of `core/monitoring/capacity.ts`, which loads with the page, not with the first load of the
+ *  app (06-web.md section 12.2); only the name and the route's `handle` are here, for the router. */
+export const DEVICE_CAPACITY_CHARTS = 'device_capacity_charts';
+
+/** The `handle` of every route of the device capacity charts. */
+export const DEVICE_CAPACITY_ROUTE: FeatureHandle = { feature: DEVICE_CAPACITY_CHARTS };
 
 /** Direct messages between members of an organization (ADR-1050 section 6): the same three entry points - a navigation
  *  entry with `hidden: directMessagesOff`, routes with `handle: DIRECT_ROUTE` and controls that ask
@@ -108,6 +108,16 @@ export const directMessagesOff = (state: StoreState): boolean => !directMessages
 
 /** The `handle` of every route of direct messages. */
 export const DIRECT_ROUTE: FeatureHandle = { feature: DIRECT_MESSAGES };
+
+/** The start page of net free (06-web.md section 4.0, ADR-1189): on, the start page `/o/:org` shows the figure "Net
+ *  free (DFX Workspace)" and its course over time from the components of "My subscriptions", the chart in its compact
+ *  form, and the overview of the tasks as the hub's numbers per situation without a single task
+ *  (`ui/screens/home/NetFreeScreen.tsx`); the badge of the decisions waiting for the user moves from "Home" to "Tasks"
+ *  (`ui/screens/home/Badge.tsx`). Off, the start page is the situation view of before (`HomeScreen.tsx`). */
+export const START_NET_FREE = 'start_net_free';
+
+/** Whether this hub has the start page of net free switched on. */
+export const startNetFreeOn = (state: StoreState): boolean => featureOn(state.config.config, START_NET_FREE);
 
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
