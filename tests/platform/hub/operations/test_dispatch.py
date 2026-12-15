@@ -57,14 +57,15 @@ def test_the_hub_takes_the_facts_from_limits_api_3() -> None:
 def test_a_branch_of_a_pull_request_of_the_task_is_accepted_with_the_tag_the_hub_matched(ops: Ops) -> None:
     task, session = ops.session()
     link(ops, task, LINKED, session=session)
-    operation, answer = decide(ops, session, {"epoch": 1, "tags": [OTHER, LINKED]})
+    found = body(ops, session, {"epoch": 1, "tags": [OTHER, LINKED]})
+    operation = str(found["operation_id"])
+    answer = ops.register(found).json()
     assert answer == {"state": "accepted", "dispatch_pull": {"tag": LINKED}}
     assert ops.operation(operation)[:2] == ("accepted", None)
     (audit,) = ops.audit(operation)
     assert audit[:2] == ("operation.accepted", "ok")
     # a repetition answers the decision again
-    repeated = ops.register(body(ops, session, {"epoch": 1, "tags": [OTHER, LINKED]}, operation=operation))
-    assert repeated.json() == {**answer, "replayed": True}
+    assert ops.register(found).json() == {**answer, "replayed": True}
 
 
 def test_the_first_tag_in_the_order_of_the_registration_wins(ops: Ops) -> None:

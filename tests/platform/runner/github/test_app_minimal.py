@@ -30,7 +30,7 @@ from ..credentials.identity_kit import ORG_A, choose, operation_of
 from ..credentials.kit import ALICE
 from ..operations.kit import TASK, WG
 from .conftest import REPO
-from .run10_kit import R10, run10
+from .run10_kit import R10, hub_links, run10
 from .run10_kit import world as run10_world
 from .test_a38_models import OPUS, real, record
 from .test_app_pipeline import Kit, app_world
@@ -296,9 +296,9 @@ def test_the_actions_types_need_each_permission_of_their_set(store_dsn: str, sta
 def test_a_workflow_dispatch_needs_each_permission_of_its_set(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`github.workflow_dispatch` reads the task's pull request (`pull_requests`) and the workflow file on its head and
-    its base (`contents`; `feature` takes it unchanged from `main`) and starts the workflow with `actions: write`
-    (ADR-1259, ADR-681 section 2)."""
+    """`github.workflow_dispatch` reads the open pull requests of the branch (`pull_requests`; the hub decides which is
+    the task's) and the workflow file on its head and on the default branch (`contents`; `feature` takes it unchanged
+    from `main`) and starts the workflow with `actions: write` (ADR-1259, ADR-681 section 2)."""
     monkeypatch.setattr(dispatch_policy, "ALLOWED", {REPO: frozenset({"visual-update.yml"})})
     data = world_with()
     main = next(branch for branch in data["repositories"][0]["branches"] if branch["name"] == "main")
@@ -312,6 +312,8 @@ def test_a_workflow_dispatch_needs_each_permission_of_its_set(
         opened = {"repo": REPO, "head": "feature", "base": "main", "title": "Change", "body": "Closes #17."}
         found = await r.run(sid, "github.create_pull_request", {**opened, "github_identity": company})
         assert found.state == "succeeded", found.answer
+        assert found.result is not None
+        hub_links(r, found.result["number"])  # the hub's link of the task decides (ADR-1259 section 3, check H4c)
         params = {"repo": REPO, "workflow": "visual-update.yml", "ref": "feature"}
         assert needed("github.workflow_dispatch", params) == ["actions", "contents", "pull_requests"]
         started = await exact(r, sid, company, "github.workflow_dispatch", params)

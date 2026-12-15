@@ -45,7 +45,7 @@ from agent_runner.operations.extensions import CheckFailed, OperationContext, Op
 from ..operations.test_checks import SETTINGS, request
 from ..reconcile.rig import scope_key
 from .conftest import REPO, GitHub
-from .run10_kit import R10, MockDouble, known_user, refused, run10
+from .run10_kit import R10, MockDouble, hub_links, known_user, refused, run10, tags_of
 from .test_actions import PULL, actions_world, client, failed, hello, ok
 
 VISUAL = "visual-update.yml"
@@ -414,47 +414,7 @@ def test_the_executor_holds_the_checked_head() -> None:
     assert (found["run_id"], found["note"], len(posted), CANCELS) == (None, dispatch.NO_RUN_ID, 1, [])
 
 
-# -- the hub's decision, emulated on the facts of the registration --------------------------------------------------
-
-
-class Links:
-    """The hub's links of the task (`hub.pr_link`): the pull requests of `REPO` linked to the task; check H4c decides
-    on them as `agent_hub.operations.dispatch` does (the tags under the registration's epoch, the first that
-    matches)."""
-
-    def __init__(self, *numbers: int) -> None:
-        self.numbers = set(numbers)
-
-    def decide(self, body: dict[str, Any]) -> dict[str, Any] | None:
-        if body["type"] != dispatch_facts.TYPE or body["local_check"] != "passed":
-            return None
-        facts = body.get(dispatch_facts.DATA)
-        if facts is None:
-            return {"state": "rejected", "error_code": "params_invalid"}
-        key = crypto_context.pr_link_key(scope_key("wg", body["wg_id"], facts["epoch"]))
-        mine = {crypto_context.pr_link_tag(key, REPO, number) for number in self.numbers}
-        for found in facts["tags"]:
-            if found in mine:
-                return {"state": "accepted", dispatch_facts.DATA: {"tag": found}}
-        return {"state": "rejected", "error_code": "rights_denied"}
-
-
-def hub_links(r: R10, *numbers: int, api: int = 3) -> Links:
-    """Installs the emulated check H4c and a hub of `limits.api` `api`."""
-    links = Links(*numbers)
-    r.ok.hub.decider = links.decide
-    r.ok.pipeline.env.desired = {"limits": {"api": api}}
-    return links
-
-
-def tags_of(body: dict[str, Any], *numbers: int) -> dict[str, Any]:
-    """`dispatch_pull` a registration names for the pull requests `numbers`."""
-    epoch = body[dispatch_facts.DATA]["epoch"]
-    key = crypto_context.pr_link_key(scope_key("wg", body["wg_id"], epoch))
-    return {"epoch": epoch, "tags": [crypto_context.pr_link_tag(key, REPO, number) for number in numbers]}
-
-
-# -- the pipeline with the GitHub double -----------------------------------------------------------------------------
+# -- the pipeline with the GitHub double (the hub's check H4c emulated: `run10_kit.Links`) --------------------------
 
 
 def dispatch_world() -> dict[str, Any]:
@@ -497,20 +457,22 @@ def test_a_dispatch_on_the_head_branch_of_the_task_s_pull_request(
     async def body(r: R10) -> None:
         links = hub_links(r)
         sid = await r.session()
-        # a task without a pull request starts nothing: the device names no tag, the hub refuses
+        # the branch has an open pull request (#1 of the world), but none of this task: the device names its tag, the
+        # hub has no link of the task for it and refuses
         lonely = await r.run(sid, "github.workflow_dispatch", OWN)
         assert (refused(lonely), message(lonely)) == ("rights_denied", dispatch.NOT_OWN)
-        assert r.ok.hub.requests[-1][dispatch_facts.DATA]["tags"] == []
-        ok(await r.run(sid, "github.create_pull_request", PULL), "github.create_pull_request")
-        # the pull request is open but not (yet) the task's at the hub: refused, whatever this device recorded
+        registration = r.ok.hub.requests[-1]
+        assert registration[dispatch_facts.DATA] == tags_of(registration, 1)
+        number = ok(await r.run(sid, "github.create_pull_request", PULL), "github.create_pull_request")["number"]
+        # the task found the pull request, but the hub does not link it (yet): refused, whatever this device recorded
         mine = await r.run(sid, "github.workflow_dispatch", OWN, key="before-link")
         assert (refused(mine), message(mine)) == ("rights_denied", dispatch.NOT_OWN)
-        links.numbers.add(1)  # the hub's link of the task (`POST /v1/device/pr-links`)
+        links.numbers.add(number)  # the hub's link of the task (`POST /v1/device/pr-links`)
 
         params = {**OWN, "inputs": {"update": "all"}}
         started = ok(await r.run(sid, "github.workflow_dispatch", params), "github.workflow_dispatch")
         registration = r.ok.hub.requests[-1]
-        assert registration[dispatch_facts.DATA] == tags_of(registration, 1)
+        assert registration[dispatch_facts.DATA] == tags_of(registration, number)
         run = repo.workflow_runs[-1]
         assert started == {
             "run_id": run.id,
@@ -536,7 +498,7 @@ def test_a_dispatch_on_the_head_branch_of_the_task_s_pull_request(
         other = await r.run(sid, "github.workflow_dispatch", {**OWN, "ref": "topic"}, key="other-task")
         assert (refused(other), message(other)) == ("rights_denied", dispatch.NOT_OWN)
         # the pull request was closed: the device reports it no more, the hub refuses
-        repo.pulls[1].state = "closed"
+        repo.pulls[number].state = "closed"
         closed = await r.run(sid, "github.workflow_dispatch", OWN, key="closed")
         assert (refused(closed), message(closed)) == ("rights_denied", dispatch.NOT_OWN)
         assert r.ok.hub.requests[-1][dispatch_facts.DATA]["tags"] == []
@@ -554,9 +516,9 @@ def test_the_workflow_file_of_a_dispatch(
     repo = hello(github)
 
     async def body(r: R10) -> None:
-        links = hub_links(r, 1)
         sid = await r.session()
-        ok(await r.run(sid, "github.create_pull_request", PULL), "github.create_pull_request")
+        number = ok(await r.run(sid, "github.create_pull_request", PULL), "github.create_pull_request")["number"]
+        links = hub_links(r, number)
         # the trigger only in comments, a workflow that is not on the branch
         lint = await r.run(sid, "github.workflow_dispatch", {**OWN, "workflow": "lint.yml"})
         assert (refused(lint), message(lint)) == ("rights_denied", dispatch.NO_TRIGGER)
@@ -569,8 +531,8 @@ def test_the_workflow_file_of_a_dispatch(
         assert (refused(fresh), message(fresh)) == ("rights_denied", dispatch.NEW.format(base="main"))
         # a pull request stacked on `feature`: its base holds the same changed file, the default branch does not
         on_feature = {**PULL, "head": "stacked", "base": "feature", "title": "Stacked"}
-        ok(await r.run(sid, "github.create_pull_request", on_feature), "github.create_pull_request")
-        links.numbers.add(2)
+        on_it = ok(await r.run(sid, "github.create_pull_request", on_feature), "github.create_pull_request")
+        links.numbers.add(on_it["number"])
         stacked = await r.run(sid, "github.workflow_dispatch", {**OWN, "ref": "stacked", "workflow": "changed.yml"})
         assert (refused(stacked), message(stacked)) == ("rights_denied", dispatch.CHANGED.format(base="main"))
         # refused before the pre-check: a workflow outside the allowlist, a release branch
