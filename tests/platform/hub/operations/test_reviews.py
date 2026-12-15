@@ -286,7 +286,9 @@ def test_a_repetition_or_a_fact_that_was_not_read_is_rejected(ops: Ops, review_o
 def announce_review_once(ops: Ops) -> None:
     """The scene's device announces `review.once` (a runner of ADR-1145 or later)."""
     ops.desk.execute(
-        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", features.REVIEW_ONCE, ops.device.id
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s",
+        features.REVIEW_ONCE,
+        ops.device.id,
     )
 
 
