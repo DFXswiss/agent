@@ -35,6 +35,7 @@ the base of an image `image build` retired (`WorkVms._delete_orphans`, HOT-60).
 from __future__ import annotations
 
 import asyncio
+import functools
 import math
 import pwd
 import subprocess
@@ -724,6 +725,32 @@ def disk_room_of(
     return disk_room_gib_now
 
 
+async def room_mib(db: Any, config: Any, device_admission: admission.Admission, *, settled: bool) -> int:
+    """The RAM a new VM may take now (ADR-364), negative when the host is short: the memory the host really has free
+    beyond its base need, less the VMs of every kind still booting (`Admission.settling_mib`) and the pool entries that
+    boot (`records.settling_mib`; `vm.capacity.compute`, ADR-364 addendum of 2026-12-15; without a measurement the
+    bounded promise of the VMs of every kind counts), less a workgroup VM admitted and in flight
+    (`Deps.free_memory_mib`). `settled`: without the VMs still booting - the figure of the pressure pass (`Deps.real_free_memory_mib`,
+    `WorkVms.pressure_pass`), which stops idle VMs only while the memory really free is under the reserve."""
+    live = await records.live(db, *records.MEMORY_STATES)
+    pooled = await records.pool(db)
+    settling = 0
+    if not settled:
+        # a settling entry counts while its VM holds memory: the work VMs here, the workgroup VMs of the VM area
+        workgroup = {row.id for row in await vm_records.live(db, *VM_SLOT_STATES)}
+        alive = records.memory_keys(live, pooled) | workgroup
+        settling = records.settling_mib(pooled) + device_admission.settling_mib(alive)
+    found = compute(
+        physical_mib=int(physical_memory_mib()),
+        reserve_mib=config.memory_reserve_mib,
+        vm_memory_mib=config.vm_pool_memory_mib,
+        vms=await vm_records.slot_rows(db),
+        other=Usage(vms=len(live) + len(pooled), memory_mib=await records.memory_in_use(db), settling_mib=settling),
+        measured_used_mib=await asyncio.to_thread(measured_used_mib),
+    )
+    return found.balance_mib - device_admission.pending()
+
+
 def workvms_for(context: Any) -> WorkVms | None:
     """The daemon's work VMs; None on a device without slots or before enrollment."""
     found = existing(context)
@@ -752,36 +779,9 @@ def workvms_for(context: Any) -> WorkVms | None:
     wall = service.env.wall
     device_admission = admission.of(context)
 
-    async def free_memory_mib() -> int:
-        """The RAM a new VM may take now (ADR-364), negative when the host is short: the memory the host really has
-        free beyond its base need, less the VMs of every kind still settling (`Admission.settling_mib`) and the pool
-        entries that boot (`records.settling_mib`; `vm.capacity.compute`, ADR-364 addendum of 2026-12-15; without a
-        measurement the bounded promise of the VMs of every kind counts), less a workgroup VM admitted and in flight."""
-        return await room_mib(settled=False)
-
-    async def real_free_memory_mib() -> int:
-        """`free_memory_mib` without the VMs still settling: the figure of the pressure pass (`WorkVms.pressure_pass`),
-        which stops idle VMs only while the memory really free is under the reserve."""
-        return await room_mib(settled=True)
-
-    async def room_mib(*, settled: bool) -> int:
-        live = await records.live(db, *records.MEMORY_STATES)
-        pooled = await records.pool(db)
-        settling = 0
-        if not settled:
-            # a settling entry counts while its VM holds memory: the work VMs here, the workgroup VMs of the VM area
-            workgroup = {row.id for row in await vm_records.live(db, *VM_SLOT_STATES)}
-            alive = records.memory_keys(live, pooled) | workgroup
-            settling = records.settling_mib(pooled) + device_admission.settling_mib(alive)
-        found = compute(
-            physical_mib=int(physical_memory_mib()),
-            reserve_mib=config.memory_reserve_mib,
-            vm_memory_mib=config.vm_pool_memory_mib,
-            vms=await vm_records.slot_rows(db),
-            other=Usage(vms=len(live) + len(pooled), memory_mib=await records.memory_in_use(db), settling_mib=settling),
-            measured_used_mib=await asyncio.to_thread(measured_used_mib),
-        )
-        return found.balance_mib - device_admission.pending()
+    # `Deps.free_memory_mib` with the VMs still booting, `Deps.real_free_memory_mib` without them (`room_mib`)
+    free_memory_mib = functools.partial(room_mib, db, config, device_admission, settled=False)
+    real_free_memory_mib = functools.partial(room_mib, db, config, device_admission, settled=True)
 
     # the workgroup VMs' disk in flight counts as well (`Admission.disk_in_flight`: reads `pending_disk`, which the VM
     # manager sets later, at each call)
