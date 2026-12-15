@@ -122,8 +122,9 @@ _NEED_SHAPE: Mapping[str, Check] = {
 }
 OLD_SIZE: Check = _one_of(*vmsize.OLD_SIZES)
 """A size name of a record written before the VM packages (history only, `agent_platform.vmsize`)."""
-PACKAGE_CPUS: Check = _integer(vmsize.MIN_CPUS, vmsize.MAX_STORED_CPUS)
-"""The cores of a VM a record names: 1 to the largest size of any class (`agent_platform.vmsize`; 16 on class M5)."""
+PACKAGE_CPUS: Check = _one_of(*vmsize.STORED_SIZES)
+"""The cores of a VM a record names: a size of any class (`agent_platform.vmsize.STORED_SIZES`, the enum of
+`common.json#/$defs/vm_cpus`; 16 on class M5)."""
 _RESOURCES_SHAPE: Mapping[str, Check] = {
     "declared": lambda value: value is None or _matches(value, _NEED_SHAPE),
     "reason": _one_of("declared", "not_declared", "enlarged", "requested"),

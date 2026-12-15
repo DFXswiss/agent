@@ -1186,6 +1186,15 @@ def test_an_owner_without_a_record_gets_credential_missing(store_dsn: str, monke
     async def body(rig: Rig) -> None:
         request_id = await open_link(rig)
         assert await answered(rig, request_id) == [{"step": "failed", "code": "credential_missing"}]
+        # the hub double holds the answer before the handler's `finally` drops the link: wait for the flow's end (up
+        # to 5 s), then no link is left (a slow runner showed the link still open right after the answer)
+        service = service_for(rig.context)
+        assert service is not None
+        for _ in range(500):
+            if request_id not in service.flows:
+                break
+            await asyncio.sleep(0.01)
+        assert request_id not in service.flows
         assert linking.links(rig.context) == {}
 
     run(store_dsn, monkeypatch, body)

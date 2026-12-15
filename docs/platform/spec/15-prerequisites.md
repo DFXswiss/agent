@@ -1023,6 +1023,12 @@ packages that add them.
   - Why it is needed: the workgroup's VM would not start again and was set aside; no replacement could be made yet (HOT-34)
   - Handling: the step the platform starts (E-05): "Try again" makes the replacement again; the operator is alerted (`agent-runner-vm-broken`) and analyses the VM set aside
   - Started by: user, runner
+- Code: `vm_size_invalid`
+  - Where: request, operation
+  - Class: `input`
+  - Why it is needed: a VM is handed out only in a size of the table of its device class, and every request names its cores; a missing size, a number of cores not offered, RAM or disk that do not follow from the cores, or a former size name would hand out a size nobody ordered (ADR-1085 D1, D2, rule E-84)
+  - Handling: the step the platform starts (E-05): the answer is the fixed sentence of the catalogue with the offered sizes and one reason; the caller repeats the request with one of the listed numbers of cores (no rounding, no default)
+  - Started by: agent, person, client
 - Code: `wg_vm_limit`
   - Where: task wait
   - Class: `option`

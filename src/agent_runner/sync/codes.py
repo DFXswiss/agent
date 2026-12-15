@@ -107,6 +107,7 @@ HUB_ERROR_CODES = frozenset(
         "user_presence_missing",
         "user_verification_missing",
         "version_conflict",
+        "vm_size_invalid",
         "wrap_unauthorized",
     }
 )

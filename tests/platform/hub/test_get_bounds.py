@@ -115,6 +115,8 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
+    # SUB-LIMITS: at most refusals.PAGE limits a page, the older ones with `next_cursor`
+    "/v1/subscriptions/{id}/limits": "capped:50",
     "/v1/mailboxes/{id}": ONE,
     "/v1/personal-rules/{id}": ONE,
     "/v1/modes": "structural: the catalogue of working modes, fixed by the contract (at most 64 entries, ADR-098)",

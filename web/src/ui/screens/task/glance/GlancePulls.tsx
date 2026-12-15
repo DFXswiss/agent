@@ -1,18 +1,24 @@
 // The pull requests of the task at a glance (contracts/changes/TASK-GLANCE.md): how many there are – "none yet" as
-// well – and for each its repository and number (the link to GitHub), its title, its state (draft, open, merged,
-// closed), Review 1 and Review 2 on its current head, its CI and, while it is open, whether it merges without a
-// conflict. A merged pull request shows the stages of its repository's release flow as a stepper: each branch with
-// whether it contains the change, since when and how the hub knows it, an outstanding one with the open release pull
-// request into it, an unknown one with the hub's reason in plain words; a reverted one names the pull request that
-// took it back. Everything is shown as the hub answered it: the client derives no state of its own (CONTRIBUTING.md
-// "The frontend shows what the database holds"). At most `SHOWN` pull requests stand on the page (calm pages, C3); the
-// rest opens on request.
+// well – and for each its repository and number (the link to GitHub) with its title, its state (draft, open, merged,
+// closed), its author and branches, Review 1 and Review 2 on its current head, its CI and, while it is open, whether it
+// merges without a conflict and whether the hub counts it ready to merge. A merged pull request shows the stages of its
+// repository's release flow as a stepper: each branch with whether it contains the change, since when and how the hub
+// knows it, an outstanding one with the open release pull request into it, an unknown one with the hub's reason in
+// plain words; a reverted one names the pull request that took it back.
+// The head is the one place of the state word and the conflict state of the pull requests it lists (the owner's goal of
+// the task at a glance; Review 2 of #1245): while it is shown, the row of such a pull request on the tab "Pull requests"
+// leaves both out (`GlanceListed` of `context.ts`, `PullRow`) and keeps what is the tab's – the actions, the task's
+// review verdict, the migration check and the responsible person. Both render the identity through `PullName`.
+// Everything is shown as the hub answered it: the client derives no state of its own (CONTRIBUTING.md "The frontend
+// shows what the database holds"). At most `SHOWN` pull requests stand on the page (calm pages, C3); with more, "Show
+// all {n}" leads to the full list on the sub-page `/o/:org/t/:task/pulls` (C4, `GlancePullsScreen.tsx`).
 import { useId } from 'react';
 import { LINK_REL } from '../../../../core/chat/links';
 import { parseTime } from '../../../../core/encoding/time';
 import type { GlancePull, GlanceReview, GlanceStage } from '../../../../core/tasks/glance';
-import { Disclosure } from '../../../calm/Disclosure';
+import { Overview, OverviewList } from '../../../calm/Overview';
 import { TimeLabel } from '../../../calm/TimeLabel';
+import type { RowProps } from '../../../lists/WindowedList';
 import type { Tone } from '../../../calm/tone';
 import { useI18n } from '../../../i18n';
 import { PullName } from '../../../pulls/PullRow';
@@ -21,6 +27,10 @@ import { Icon, type IconName, Pill } from './marks';
 /** Pull requests on the page before "Show all" (06-web.md section 12.3c, C3). */
 export const SHOWN = 10;
 
+/** The address of the full list of a task's pull requests at a glance (C4). */
+export const glancePullsPath = (org: string, task: string): string =>
+  `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}/pulls`;
+
 const PULL_MARK: Readonly<Record<GlancePull['state'], readonly [Tone, IconName]>> = {
   draft: ['neutral', 'draft'],
   open: ['busy', 'pull'],
@@ -28,17 +38,17 @@ const PULL_MARK: Readonly<Record<GlancePull['state'], readonly [Tone, IconName]>
   closed: ['bad', 'closed'],
 };
 
+const MERGE_MARK: Readonly<Record<GlancePull['mergeable'], readonly [Tone, IconName]>> = {
+  clean: ['good', 'check'],
+  conflict: ['bad', 'alert'],
+  unknown: ['neutral', 'question'],
+};
+
 const CI_MARK: Readonly<Record<GlancePull['ci'], readonly [Tone, IconName]>> = {
   success: ['good', 'check'],
   failure: ['bad', 'cross'],
   pending: ['busy', 'clock'],
   none: ['neutral', 'minus'],
-};
-
-const MERGE_MARK: Readonly<Record<GlancePull['mergeable'], readonly [Tone, IconName]>> = {
-  clean: ['good', 'check'],
-  conflict: ['bad', 'alert'],
-  unknown: ['neutral', 'question'],
 };
 
 type ReviewWord = 'done' | 'defects' | 'invalid' | 'old' | 'waiting' | 'none';
@@ -190,8 +200,8 @@ function Stages({ pull }: { readonly pull: GlancePull }) {
 /** One pull request (module comment). */
 export function PullCard({ pull }: { readonly pull: GlancePull }) {
   const { t } = useI18n();
-  const [tone, icon] = PULL_MARK[pull.state];
   const [ciTone, ciIcon] = CI_MARK[pull.ci];
+  const [tone, icon] = PULL_MARK[pull.state];
   const [mergeTone, mergeIcon] = MERGE_MARK[pull.mergeable];
   const open = pull.state === 'open' || pull.state === 'draft';
   const headingId = useId();
@@ -273,20 +283,25 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
   );
 }
 
-function PullList({ pulls }: { readonly pulls: readonly GlancePull[] }) {
-  return (
-    <ul className="flex flex-col gap-3">
-      {pulls.map((pull) => (
-        <li key={`${pull.repo}#${pull.number}`}>
-          <PullCard pull={pull} />
-        </li>
-      ))}
-    </ul>
-  );
+const keyOf = (pull: GlancePull): string => `${pull.repo}#${pull.number}`;
+
+/** One row of the overview list: the card of the pull request. */
+function CardRow({ item }: RowProps<GlancePull>) {
+  return <PullCard pull={item} />;
 }
 
-/** The section "Pull requests" (module comment). */
-export function GlancePulls({ pulls, total }: { readonly pulls: readonly GlancePull[]; readonly total: number }) {
+/** The section "Pull requests" (module comment): the first `SHOWN`, and "Show all {n}" to the full list. */
+export function GlancePulls({
+  org,
+  task,
+  pulls,
+  total,
+}: {
+  readonly org: string;
+  readonly task: string;
+  readonly pulls: readonly GlancePull[];
+  readonly total: number;
+}) {
   const { t } = useI18n();
   const count =
     total === 0
@@ -318,17 +333,17 @@ export function GlancePulls({ pulls, total }: { readonly pulls: readonly GlanceP
         </p>
       ) : (
         <>
-          <PullList pulls={pulls.slice(0, SHOWN)} />
-          {pulls.length > SHOWN && (
-            <Disclosure summary={t('glance.pulls.more', { count: pulls.length })} testId="glance.pulls.more">
-              <PullList pulls={pulls.slice(SHOWN)} />
-            </Disclosure>
-          )}
-          {total > pulls.length && (
-            <p className="text-sm text-gray-600" data-testid="glance.pulls.cut">
-              {t('glance.pulls.cut', { shown: pulls.length, total })}
-            </p>
-          )}
+          {/* the calm overview (ADR-796): the first `SHOWN` and "Show all {n}" to the sub-page */}
+          <Overview total={total} limit={SHOWN} allTo={glancePullsPath(org, task)} testId="glance.pulls.overview">
+            <OverviewList
+              items={pulls}
+              getKey={keyOf}
+              Row={CardRow}
+              label={t('glance.pulls.heading')}
+              limit={SHOWN}
+              testId="glance.pulls.list"
+            />
+          </Overview>
           {merged && <p className="text-xs text-gray-600">{t('glance.stage.note')}</p>}
         </>
       )}
