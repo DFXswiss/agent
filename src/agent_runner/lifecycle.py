@@ -120,8 +120,8 @@ def _announce(config: Config, announce: Callable[[str, dict[str, str | int]], No
         value = config.workvm_max_cpus if name == "WORKVM_MAX_SIZE" else config.vm_pool_cpus
         announce("config_translated", {"name": name, "to": target, "cpus": value})
     for name in config.size_replaced:
-        # ADR-1085 D6: a former size that is no size of any class table never stops the start; the pool takes the
-        # fallback size until the device configuration names `VM_POOL_CPUS`
+        # ADR-1085 D6: a pool size that is no size of any class table, or none of the device's class, never stops the
+        # start; the pool takes the fallback size until the device configuration names a size of its class
         announce("config_size_replaced", {"name": name, "to": "VM_POOL_CPUS", "cpus": config.vm_pool_cpus})
 
 

@@ -21,6 +21,10 @@ export const KINDS = [
   'kas',
   'cloudflare_pages',
   'telegram_bot',
+  // the second agent program's API key and subscription login, records under `CK` like the first program's (the owner
+  // decision of 2026-12-14, ADR-1027)
+  'openai_api_key',
+  'openai_subscription',
 ];
 /** No own limit in the specification; bounded by the signed request body limit of 03-api.md section 1. */
 export const MAX_CT_BYTES = 1024 * 1024;

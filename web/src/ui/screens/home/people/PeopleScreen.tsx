@@ -1,21 +1,28 @@
 // Every person with open main agents (the sub-page `/o/:org/people`, right `org:member`; 06-web.md section 4.0a,
 // calm pages ADR-796 C4): the full list the start page shows the first ten rows of ("By person"), in the sub-page
-// shell – the way back to the start page by person, a search over the names (sealed, so the browser searches the
+// shell – the way back to the start page by person (to the tasks while the start page of net free is on, ADR-1189,
+// `useSituationBack`), a search over the names (sealed, so the browser searches the
 // loaded rows; `#q=`), the order (the user first and the others by name, or the people with the most open agents
 // first; `?sort=`) and the shared windowed list (`home.people`), whose "Load more" reads the hub's next page on
-// request. A row is the row of the start page (`PersonRow`): it opens the person's agents.
+// request. A row is the row of the start page (`PersonRow`): it opens the person's agents. While the start page of net
+// free is on its introduction names the other organizations with open tasks, as the start page's view by person did
+// (`PeopleElsewhere`), each a link to this sub-page there.
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { loadPeople } from '../../../../core/agents/people';
 import { STEP, WINDOW } from '../../../../core/attention/view';
 import type { OrgState } from '../../../../core/log/state';
 import type { Directory } from '../../../../core/tasks/directory';
+import { startNetFreeOn } from '../../../../core/work/features';
 import { FullListPage, type SortDef } from '../../../calm/FullListPage';
 import { useNow } from '../../../countdown/useNow';
+import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
 import { useDirectory, useOrgView } from '../../tasks/hooks';
+import { useSituationBack } from '../hooks';
+import { ElsewhereList, useAcross } from '../Overview';
 import { PeopleError, PeopleWaiting, PersonRow, type PersonRowProps, usePeople } from './PeopleView';
 import '../../../../core/i18n/lazy/mainagent';
 
@@ -35,6 +42,20 @@ const byPlace = (a: Entry, b: Entry): number => a.place - b.place;
 /** The people with the most open main agents first (the hub's number), equal ones in the page's order. */
 const byAgents = (a: Entry, b: Entry): number => b.person.agents - a.person.agents || byPlace(a, b);
 
+/** The other organizations with open tasks and the hub's number of each (`open_total`, as the start page's view by
+ *  person named them: `ElsewhereList` with the same counters, `useAcross`), each a link to this sub-page there. */
+function PeopleElsewhere({ org }: { readonly org: string }) {
+  const across = useAcross();
+  return (
+    <ElsewhereList
+      org={org}
+      across={across}
+      count={(summary) => summary.open_total}
+      to={(other) => `/o/${encodeURIComponent(other)}/people`}
+    />
+  );
+}
+
 function People(props: {
   readonly org: string;
   readonly state: OrgState;
@@ -46,6 +67,8 @@ function People(props: {
   const { t } = useI18n();
   const now = useNow(true, 30_000);
   const { people, order, nameOf } = usePeople(org, userId, directory);
+  const back = useSituationBack(org, '?by=person');
+  const netFree = useStore(startNetFreeOn, app.store);
   const items = useMemo(
     (): readonly Entry[] =>
       order.map((owner, place) => ({
@@ -70,11 +93,20 @@ function People(props: {
   return (
     <FullListPage<Entry>
       title={t('mainagent.people.title')}
-      back={{ to: `/o/${encodeURIComponent(org)}?by=person`, label: t('home.nav') }}
+      back={back}
       testId="home.people"
       searchLabel={t('mainagent.people.search')}
-      // a failed read is said above the list: the loaded rows stay, "Try again" reads the page again
-      {...(people.code !== null && { intro: <PeopleError org={org} code={people.code} more={order.length > 0} /> })}
+      // the other organizations with open tasks, which the start page named beside its view by person: here while the
+      // start page of net free is on (ADR-1189), whose page names them nowhere; and a failed read is said above the
+      // list: the loaded rows stay, "Try again" reads the page again
+      {...((netFree || people.code !== null) && {
+        intro: (
+          <>
+            {netFree && <PeopleElsewhere org={org} />}
+            {people.code !== null && <PeopleError org={org} code={people.code} more={order.length > 0} />}
+          </>
+        ),
+      })}
       listId="home.people"
       items={items}
       getKey={entryKey}

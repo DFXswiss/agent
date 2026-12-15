@@ -133,6 +133,35 @@ def test_every_event_of_the_reader_is_subscribed_and_queues_its_read(watch: Watc
     assert stored(watch)[0][1:6] == ("pull_request_review_comment", "created", "invented-org/core", HEAD, 12)
 
 
+def test_a_delivery_whose_hand_off_fails_is_stored_and_counted(
+    watch: Watch, queue: DirtyQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1168: a lone surrogate in a title, or any error of the hand-off, never answers 500 nor loses the
+    delivery."""
+    repo_id = core(watch)
+    secret = secret_of(create(admin(watch), owner="Invented-Org", watch=watch))
+    payload = gh.pull_request(repo(), pull(), "opened", 1000)
+    payload["pull_request"]["title"] = "\ud800"
+    answer = send(watch, gh.deliver("pull_request", payload, secret))
+    assert (answer.status_code, answer.json()["status"]) == (200, "stored")
+    assert state(watch) == []
+    assert waiting(queue) == [(Key.pull(repo_id, 12), frozenset({"pull_request"}))]
+
+    def broken(hand: handoff.Hand) -> list[handoff.Read]:
+        raise ValueError("a defect of the hand-off")
+
+    monkeypatch.setitem(handoff.HANDLERS, "issues", broken)
+    answer = send(watch, gh.deliver("issues", gh.issues(repo(), 3, "opened", 1000), secret))
+    assert (answer.status_code, answer.json()["status"]) == (200, "stored")
+    assert [item[1] for item in stored(watch)] == ["pull_request", "issues"]
+    counted = watch.desk.rows("SELECT outcome, reason, count FROM hub.github_delivery_count ORDER BY outcome, reason")
+    assert [tuple(item) for item in counted] == [
+        ("handoff_failed", "issues", 1),
+        ("received", "issues", 1),
+        ("received", "pull_request", 1),
+    ]
+
+
 def test_a_repository_that_is_no_core_repository_changes_nothing(watch: Watch, queue: DirtyQueue) -> None:
     core(watch)
     secret = secret_of(create(admin(watch), owner="Invented-Org", watch=watch))

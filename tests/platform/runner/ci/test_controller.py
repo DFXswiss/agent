@@ -13,6 +13,7 @@ import json
 import os
 import re
 import signal
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_runner import vm_size
 from agent_runner.ci import aggregate
 from agent_runner.ci import controller as controller_module
 from agent_runner.ci.area import NOT_READY, TARGET, TIME
@@ -122,6 +124,12 @@ class FakeLink:
         self.fail: dict[str, list[Exception]] = {}
         self.results: dict[str, dict[str, Any]] = {}
         self.next_check = 0
+        self.vm_class = vm_size.M6
+        """The class of the runner's device: a former size name is read by it (`ci.area.cpus_in`)."""
+
+    def cores(self, body: Mapping[str, Any]) -> int:
+        """The cores the runner gives a body that names `cpus` or a former `size`."""
+        return int(body["cpus"]) if "cpus" in body else vm_size.from_old_name(str(body["size"]), self.vm_class)
 
     async def call(self, op: str, **body: Any) -> dict[str, Any]:
         self.calls.append((op, body))
@@ -132,14 +140,14 @@ class FakeLink:
             owner = self.pulls.get(body["number"])
             return {"owner": None if owner is None else owner.body()}
         if op == "capacity":
-            return {"fits": self.fits.get(body["cpus"], True)}
+            return {"fits": self.fits.get(self.cores(body), True)}
         if op == "review":
             return {"first": self.first.get(body["sha"], True)}
         if op == "check":
             self.next_check += 1
             check_id = f"ck-{self.next_check:012x}"
             self.results[check_id] = {"state": "running"}
-            return {"check_id": check_id}
+            return {"check_id": check_id, "cpus": self.cores(body["check"])}
         if op == "result":
             return dict(self.results[body["check_id"]])
         if op == "audit":
@@ -738,7 +746,7 @@ def test_a_former_size_name_is_handed_to_the_runner_with_a_deprecation_notice(tm
 
 def test_a_check_of_16_cores_is_handed_to_the_runner(tmp_path: Path) -> None:
     """Review 2 of 856ae74 (ADR-1085 D10): the controller reads `.agent/ci.json` for no particular device, so a check of
-    16 cores (a size of M5, `platform` of #1173) is no invalid definition; the runner, which knows its device's class,
+    16 cores (a size of M5 only) is no invalid definition; the runner, which knows its device's class,
     decides whether its table offers it (`ci.area.cpus_in`)."""
     control, link, github, _clock, logs = _controller(tmp_path)
     github.files["develop"] = json.dumps(
@@ -749,6 +757,25 @@ def test_a_check_of_16_cores_is_handed_to_the_runner(tmp_path: Path) -> None:
     assert not [line for line in logs if line.startswith("ci.definition_invalid")]
     assert [body.get("cpus") for body in link.ops("capacity")] == [16]
     assert [body["check"].get("cpus") for body in link.ops("check")] == [16]
+
+
+def test_the_ended_audit_row_records_the_cores_the_runner_started(tmp_path: Path) -> None:
+    """Review 1 of #1085 (ADR-1085 D4, D10): a check that still names the former size `xlarge` is read by the class
+    sold as 12 cores, but the runner of an M5 device starts it with 16; the `ended` audit row records the cores the
+    runner reported, and so does an answer of a runner that names none: the definition's reading."""
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    link.vm_class = vm_size.M5
+    github.files["develop"] = json.dumps(
+        {"checks": [{"name": "platform", "kind": "light", "command": "make test", "size": "xlarge"}]}
+    ).encode()
+    _tick(control)
+    [check_id] = [f"ck-{n:012x}" for n in range(1, link.next_check + 1)]
+    link.finish(check_id)
+    _tick(control, poll=False)
+    (ended,) = [audit for audit in link.audits if audit["detail"]["stage"] == "ended"]
+    assert ended["detail"]["cpus"] == 16
+    assert controller_module._reported_cpus({"check_id": check_id}) is None  # an older runner: the definition's
+    assert controller_module._reported_cpus({"cpus": True}) is None
 
 
 def test_without_capacity_a_check_waits(tmp_path: Path) -> None:

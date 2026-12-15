@@ -280,7 +280,8 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
 
 def test_a_subscription_the_provider_refused_is_named_apart_in_the_preview(keys: Keys) -> None:
     """ADR-091 section 3d as of 2026-12-12: a subscription with a block of the hub (`hub.access_limit` of kind
-    `blocked`, a `401`/`403`: it needs a new login) does not recover by a reset. It counts at now as on the page and is
+    `blocked`, a `401`/`403`: it needs a new login, or for a record a reading or an answered request that shows its
+    current version works) does not recover by a reset. It counts at now as on the page and is
     left out of the preview after it, named per line (`held`), so the line reaches 100 % - before, it stayed at 0 % for
     ever and the line stopped below 100 %."""
     meter = keys.bill.meter
@@ -364,10 +365,11 @@ def _held(actor: Actor, query: dict[str, str]) -> list[Json]:
 
 def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) -> None:
     """A record the provider refused (a `blocked` limit of the hub, a `401`/`403`, ADR-818 section 6) is usable again
-    only after a new login. `GET /v1/me/subscriptions` names that need (cause `provider_refused`, blocker `manual`,
-    since the first block that holds) - a further record by its ID, the primary record by its owner's key - unless the
-    measuring device stored a need of its own; it is never stored and ends with the block. The tile "Needs a decision"
-    counts it, and the summary names the record behind `held`."""
+    only after a new login or, for a further record whose block is not confirmed, once a reading or an answered request
+    shows its current version works after the block. `GET /v1/me/subscriptions` names that need (cause
+    `provider_refused`, blocker `manual`, since the first block that holds) - a further record by its ID, the primary
+    record by its owner's key - unless the measuring device stored a need of its own; it is never stored and ends with
+    the block. The tile "Needs a decision" counts it, and the summary names the record behind `held`."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     query = _scene(keys)
@@ -414,6 +416,27 @@ def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) ->
     assert _needs(writer)[PRIMARY] is None
     assert (_requests(writer), _held(writer, query)) == (1, [])
     assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(0,)]
+
+
+def test_the_need_of_a_refused_record_ends_when_a_reading_ends_its_block(keys: Keys) -> None:
+    """The need `provider_refused` is derived from the blocks that hold (`limits.active`): when a readable reading of
+    the record's current version taken after the block ends it (`ended_at`, `ended_by` `reading`, ADR-818 section
+    6), the record needs nothing any more, the tile no longer counts it and the preview no longer holds it."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    query = _scene(keys)
+    keys.hub.clock.advance(60)  # the block comes after the record's version was written
+    blocked = meter.hub.clock()
+    _limit(keys, POOL, "blocked", blocked, identity="1")
+    assert _needs(writer)[POOL] == {"cause": "provider_refused", "blocker": "manual", "since": format_time(blocked)}
+    assert _requests(writer) == 1
+    keys.hub.clock.advance(60)
+    later = format_time(meter.hub.clock() + timedelta(hours=2))
+    meter.desk.online(meter.low)
+    _reading(meter, writer, POOL, meter.time(-1), window("five_hour", 20, later))
+    assert meter.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s", POOL) == [("reading",)]
+    assert _needs(writer)[POOL] is None
+    assert (_requests(writer), _held(writer, query)) == (0, [])
 
 
 def test_an_unreadable_token_file_asks_the_operator_in_the_decision_tile(keys: Keys) -> None:

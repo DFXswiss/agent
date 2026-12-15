@@ -105,6 +105,10 @@ registration runs in one transaction:
    task's model above: while the requesting device has not announced `model.access_order` it is `denied` with
    `model_not_allowed`, no child is created, and a child placed elsewhere goes only to a device that announced it
    (`agent_hub.operations.children.child_device`, ADR-1032 section 6).
+   The answer of an accepted `subagent.request` names the size of a new VM of the child as `child_vm_cpus` - the
+   `session_vm_cpus` of its workgroup, which every entry of the device state names as `vm_cpus` (ADR-1085) - only to a
+   device whose runner announced `vm.cpus` (the parser of an older runner refuses unknown fields of this answer): the
+   child starts before the next device state lists it, and the runner never guesses a size for it.
 
 5a. A `test.run` runs on the session's device: the hub hands no run to another device and takes no copy of a
    workspace (ADR-631, addendum of 2026-12-12); a registration that names `workspace_copy` (a runner before it) is
@@ -142,7 +146,7 @@ from agent_hub.auth.fields import B64u32, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
-from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS, announced
+from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS, VM_CPUS, announced
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.features import OFF, Switches
@@ -323,6 +327,7 @@ def _answer(
     with_access: bool = False,
     lookups: bool = False,
     tools: bool = False,
+    with_cpus: bool = False,
 ) -> dict[str, Any]:
     """The response body of a decision; `child_profile` (the child's effective profile) only for a registration that
     named one (an older runner never does and would not know the field), as the device gets it
@@ -330,7 +335,9 @@ def _answer(
     `tools`, whether it announced `profile.tools`, rule E-76 - a runner stores this answer and starts the child with it
     before the next desired state), `child_access` (the child's access
     order, null without a decision) and `child_model` (the model that order was decided for and whether it is required,
-    `access.model_of`) only with `with_access`: for a device whose runner obeys the orders."""
+    `access.model_of`) only with `with_access`: for a device whose runner obeys the orders; `child_vm_cpus` (the size of
+    a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose
+    runner announced `vm.cpus`."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
         body["error_code"] = error_code
@@ -356,7 +363,21 @@ def _answer(
             body["child_access"] = access.orders(connection, [child]).get(str(child))
             # the model that order was decided for: the child starts on it, required where the hub says so
             body["child_model"] = access.model_of(connection, child)
+        if with_cpus:
+            body["child_vm_cpus"] = _child_vm_cpus(connection, child)
     return body
+
+
+def _child_vm_cpus(connection: Connection, child: UUID) -> int:
+    """The `session_vm_cpus` of the child's workgroup (`hub.wg`, NOT NULL): the `vm_cpus` the device state names for
+    every session of that workgroup (`agent_hub.sessions.device_state`); the child was created in this transaction."""
+    row = cast(
+        tuple[int],
+        connection.execute(
+            "SELECT w.session_vm_cpus FROM hub.session s JOIN hub.wg w ON w.id = s.wg_id WHERE s.id = %s", (child,)
+        ).fetchone(),
+    )
+    return int(row[0])
 
 
 def _requested(connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest) -> dict[str, Any]:
@@ -467,6 +488,7 @@ def _replay(
         with_access=announced(connection, row[11], MODEL_ACCESS_ORDER),
         lookups=announced(connection, row[11], ORCHESTRATOR_LOOKUPS),
         tools=announced(connection, row[11], PROFILE_TOOLS),
+        with_cpus=announced(connection, row[11], VM_CPUS),
     )
     captured = requests.request_task(connection, operation)
     if captured is not None:
@@ -1050,6 +1072,7 @@ def register(
         with_access=announced(connection, device, MODEL_ACCESS_ORDER),
         lookups=announced(connection, device, ORCHESTRATOR_LOOKUPS),
         tools=announced(connection, device, PROFILE_TOOLS),
+        with_cpus=announced(connection, device, VM_CPUS),
     )
     _announce_executor(outcome, executor)
     _answer_work(

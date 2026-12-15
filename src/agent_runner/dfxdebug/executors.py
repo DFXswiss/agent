@@ -47,7 +47,13 @@ OFF = (
     "The DFX debug endpoint is switched off (process SupportDebug); nothing was read. It stays off until the DFX API"
     " admins switch it on again."
 )
-ROLE = "The DFX API refused the debug query for this sign-in; the wallet needs the Debug role."
+ROLE = (
+    "The DFX API refused the debug query for this sign-in; the wallet needs the Debug role. A wallet that"
+    " holds a staff role (Support, Compliance, Admin, SuperAdmin) needs a hardware key: while the DFX API requires"
+    " a YubiKey proof for staff roles (hardwareKeyLogin), its signature gives only an Account token, and the platform"
+    " holds no YubiKey. The task owner stores the signature of a wallet with the Debug role with agent-platform"
+    " credentials set-dfx-debug."
+)
 SIGN_IN = (
     "The DFX API refused the debug sign-in; the task owner renews the signature with"
     " agent-platform credentials set-dfx-debug."
