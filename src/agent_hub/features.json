@@ -92,8 +92,8 @@
     "start_net_free": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -106,6 +106,14 @@
       }
     },
     "vm_classes": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "device_capacity_charts": {
       "environments": {
         "dev": true,
         "stg": false,

@@ -424,6 +424,15 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
   These spans bound what the charts load, not what is stored (rule [E-66](../KONZEPT.md#e-66),
   [ADR-111](../adr/111-bounded-hub-storage.md) §7): older raw samples move into `metric_sample_removed`, older rollups
   into `metric_rollup_removed` (`02-data-model.md` §2.10), which no API reads.
+- The same pass sums the 5-minute rollups of devices, sessions and work VMs into two-hour buckets, `metric_rollup_2h`
+  (`02-data-model.md` §2.8, migration `20261214200254_metric_rollup_2h`), which the long ranges of §6.3 read.
+  In the transaction of the rollups it recomputes every two-hour bucket a sample received since its cursor touches (`rollup.COARSE_FILL`).
+  It back-fills the history before the table in steps of two days of 5-minute rollups per pass, backwards from the bucket of its first run (`rollup.backfill_coarse`).
+  The bound `metric_rollup_cursor.coarse_before` moves in the transaction of the rows it covers, so a pass that fails leaves it where it was and the next pass does the same step again.
+  A reader uses the two-hour rows only from that bound on; no job deletes one.
+- The same pass keeps, per device and step of 300, 1800, 7200 and 21600 s, the device's averaged CPU and memory over the step, `device_capacity_step` (`02-data-model.md` §2.8, migration `20261214230136_device_capacity_step`), which the free capacity of §6.3 reads.
+  It computes a step by the chart's own expression over the device's 5-minute rollups of the step, recomputes every step a received sample touches (`rollup.STEP_FILL`) and back-fills the history the same way as the two-hour rollups, with its own bound `metric_rollup_cursor.steps_before` (`rollup.backfill_steps`).
+  No job deletes such a row.
 - The same pass folds the rollups of sessions and work VMs that became final into `metric_total` (CPU and memory per
   entity, kept after the rollups) and adds their network egress to `reservation_counter`; raw samples leave the live
   table only up to what was folded, none before the first fold (ADR-477 §2 and §7).
@@ -845,6 +854,54 @@ Names of orgs, workgroups and members are end-to-end
 encrypted; the web shows one only where the admin decrypts it itself (`06-web.md` §7.6).
 The screen reads the
 overview again every 15 s while it is visible (the sampling interval); ages count every second as in §6.
+
+### 6.3 Device capacity charts (feature `device_capacity_charts`)
+
+The monitoring page of an organization shows two charts in the form of the page "My subscriptions": the free device capacity over time ("Netto frei im Verlauf") and who used how much runner capacity ("Wer hat wie viel genutzt").
+Both belong to the hub switch `device_capacity_charts` of `src/agent_hub/features.json` (ADR-906 §11).
+While it is off, the hub is built without their two routes, which then answer like any unknown path (`404 not_found`), and the web client, which reads the switch in `features` of `GET /v1/config`, shows neither chart.
+The hub computes every figure; the web client only formats it (percent, core hours, times).
+API: `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-usage` (`03-api.md` §4.11).
+
+**Ranges.**
+Both routes take `range`, one of `1h`, `5h`, `24h`, `7d`, `30d`, `90d`, with the steps of the chart of "My subscriptions": 300 s for `1h`, `5h` and `24h`, 1800 s for `7d`, 7200 s for `30d` and 21600 s for `90d` (`agent_hub.monitoring.capacity.RANGES`).
+The hub answers the window of the range that ends with the step holding its clock, `[to - length, to)`, as `GET /v1/monitoring/series` does with its ranges (`range_window`).
+A window that starts within the raw retention (7 h: `1h`, `5h`) is read from the raw samples, every longer one from the rollups (`rollup` of the answer, `agent_hub.monitoring.read.rolled_up`); a rollup bucket exists once the rollup job's pass after it ran (§4), so the newest five to ten minutes of a rolled-up window may still be empty.
+Every step is a whole number of 5-minute buckets, and the steps of `30d` and `90d` are whole two-hour buckets.
+The free capacity of `24h`, `7d`, `30d` and `90d` is read from the device steps `device_capacity_step` (§4) from where their back-fill reached on, one stored row per device and step (`agent_hub.monitoring.capacity.device_plan`).
+Before that bound, and for `30d`, it is read from the two-hour rollups `metric_rollup_2h` (§4) where the steps are whole two-hour buckets and their back-fill reached, else from the 5-minute rollups.
+A step read from the device steps, from the two-hour rollups or from the 5-minute rollups is the same figure, bit for bit: a device step is computed by the expression a step summed from the 5-minute rollups uses.
+The runner usage reads the raw samples after the bucket the rollup pass reached, before it the two-hour rollups for the whole two-hour buckets from that back-fill bound on and the 5-minute rollups for the rest (`usage_plan`).
+A two-hour row holds sums, never averages, in `numeric`: per gauge the samples that measured it and the sum of each 5-minute average times its samples, so a step summed from either table gives exactly the same figure.
+Both routes answer every range within the bound of 50 ms per request at the hub (CONTRIBUTING.md, "Every page within 100 ms"), measured as the median of 15 requests through the hub on synthetic data of 90 days with 10 and with 50 devices, 5000 sessions and 2000 work VMs.
+The slowest were the free capacity of `90d` with 50 devices (45 ms) and the runner usage of `90d` (43 to 48 ms), whose cost grows with the number of sessions and work VMs in the window.
+There is no forecast part.
+
+**Free device capacity (chart 1).**
+The devices are those of the monitoring overview (§6): the active device members of the organization, its own devices and the platform devices assigned to its workgroups, without the retired ones, at most the cap of the device list (`devices_truncated`).
+Per device and step the hub reads the device's own samples (entity `device`): the CPU in use, `cpu_ratio` (1.0 = one core), and the memory in use, `mem_used_bytes` against `mem_limit_bytes` (the RAM of the whole device), each averaged over the step as `GET /v1/monitoring/series` averages a gauge (the rollups weighted by their sample count).
+The CPU utilisation is the averaged `cpu_ratio` over the device's CPUs (`cpus` of its reported capacity, the CPU share of the platform overview, §6.2); the RAM utilisation is the averaged used memory over the averaged present memory.
+Both are shares 0..1 by the one rule `agent_hub.monitoring.read.share` (null without both values, without a positive whole or when the used value exceeds it).
+The owner's formula (2026-12-14), in one pure function each (`agent_hub.monitoring.capacity.device_free` and `total_free`), so it changes in one place:
+- free CPU share = 1 - CPU utilisation, free RAM share = 1 - RAM utilisation;
+- device free = free CPU share x free RAM share, so a device whose CPU or RAM is at 100 % is 0;
+- total free = the product of the device-free values of every device available in the step, shown in percent 0..100.
+A device is available in a step when it sent a device sample in that step: its runner was up and measuring then.
+The hub keeps no history of the presence itself (`hub.device_presence` holds only the newest heartbeat), and a runner samples its device every 15 s while it runs, so the samples are the stored record of when a device was there.
+A device without a sample in a step is not available in it and is left out of that step's product.
+Gaps: a step in which no device is available is null; a step in which an available device has no figure (its sample measured no CPU or no memory, its capacity names no `cpus`, or a share is null by the rule above) is null as a whole, never 0 and never 100, because the product without that device would claim it free.
+The answer also names, per device, its own device-free value per step (null where it was not available or had no figure), and per step how many devices were available.
+
+**Runner capacity per person (chart 2).**
+The measured CPU of the sessions and work VMs (test runs included) of the organization in the window, per person: CPU core-seconds, the CPU in cores (`cpu_ratio`) integrated over the time its samples cover.
+The integral is the rule of a task's consumption (ADR-477 §2, `agent_hub.monitoring.rollup.FIGURES`): each raw sample covers 15 s, each rollup bucket its samples' 15 s each, at most 300 s.
+A session counts for its owner (`hub.session.owner_id`), a work VM for the owner of its session (`agent_hub.monitoring.rollup.owners`: the session of its newest raw sample, else the one its totals were folded for).
+The samples of a work VM that did not run are left out (`RAN`, §4).
+A session counts by its lifetime, as the window takes it: a part of the window read from one table that starts more than one 5-minute bucket after the session ended is not read for it (`SESSION_GRACE`, a runner clock ahead of the hub's), which spares the long ranges a lookup per ended session.
+A workgroup VM is no person's: the sessions in it are counted by their own measurement (the session's cgroup), the VM's host cost is not split.
+Only sessions of workgroups the caller reads (`wg:read`) count, as in the overview's session list; their work VMs follow their session.
+The per-person sums are one pure function (`agent_hub.monitoring.capacity.people_of`): the persons with any measured CPU in the window, each with its core-seconds, the seconds measured, the core-seconds of its sessions and of its work VMs, the number of its sessions and work VMs, its mean cores over the window and its share of everybody's core-seconds.
+Nothing measured is null, never 0: a person without a measured CPU value is not listed, and the total's core-seconds are null when nobody has one.
 
 ## 7. Tests
 

@@ -1,0 +1,552 @@
+"""U-HUB-monitoring (device capacity charts, 08-monitoring.md section 6.3): `GET /v1/monitoring/capacity` and
+`GET /v1/monitoring/runner-usage` through the hub with real PostgreSQL - the free device capacity per step from raw
+samples and from rollups, its gaps, the devices of the overview, the runner usage per person with the rights of the
+workgroups, the errors and the switch `device_capacity_charts` (03-api.md section 4.11)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.monitoring import capacity
+from agent_hub.monitoring.rollup import NEVER, backfill_coarse, backfill_steps, bucket_start, roll_up
+from agent_hub.workgroups import read as workgroups_read
+from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.monitoring.support import Watch, insert_sample
+from tests.platform.hub.tasks.support import CAPACITY
+
+PATHS = ("/v1/monitoring/capacity", "/v1/monitoring/runner-usage")
+
+
+def get(actor: Any, path: str, **params: str) -> Any:
+    return actor.browser.get(path, params=params)
+
+
+def answer(actor: Any, path: str, org: str, range_id: str) -> dict[str, Any]:
+    response = get(actor, path, org=org, range=range_id)
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def window(watch: Watch, range_id: str) -> capacity.Window:
+    return capacity.parse_window(range_id, watch.now())
+
+
+def device_sample(watch: Watch, device: Any, at: datetime, cpu: float | None, used: int | None) -> None:
+    """A device sample with `cpu` cores and `used` of 4000 bytes of memory in use."""
+    insert_sample(
+        watch.hub, "device", device.id, at, device.id, cpu_ratio=cpu, mem_used_bytes=used, mem_limit_bytes=4000
+    )
+
+
+def cpus(watch: Watch, device: Any, count: int | None) -> None:
+    watch.desk.set_capacity(device, {**CAPACITY, **({} if count is None else {"cpus": count})})
+
+
+def values(points: list[list[Any]]) -> list[Any]:
+    return [value for _, value in points]
+
+
+# --- GET /v1/monitoring/capacity ---
+
+
+def test_free_capacity_from_raw_samples_with_its_gaps(watch: Watch) -> None:
+    """Range `1h`: per step the product of the device-free values of the devices that sent a sample in it."""
+    cpus(watch, watch.own, 8)
+    cpus(watch, watch.shared, 4)
+    watch.desk.execute("UPDATE hub.device SET name_hint = 'Mac mini M6' WHERE id = %s", watch.own.id)
+    found = window(watch, "1h")
+    at = [found.start + timedelta(seconds=300 * index) for index in range(found.points)]
+    own, shared = watch.own, watch.shared
+    # step 0: own 4.0 of 8 cores (avg of 2.0 and 6.0) and 2000 of 4000 bytes -> 0.5 x 0.5; shared 1 of 4 cores, no
+    # memory used -> 0.75 x 1.0; total 0.25 x 0.75 = 18.75 %
+    device_sample(watch, own, at[0], 2.0, 1000)
+    device_sample(watch, own, at[0] + timedelta(seconds=15), 6.0, 3000)
+    device_sample(watch, shared, at[0] + timedelta(seconds=30), 1.0, 0)
+    # step 1: only own, at its full CPU -> 0
+    device_sample(watch, own, at[1], 8.0, 1000)
+    # step 2: only own, at its full RAM -> 0
+    device_sample(watch, own, at[2], 0.0, 4000)
+    # step 3: own free, but shared measured no CPU -> the whole step is a gap
+    device_sample(watch, own, at[3], 0.0, 0)
+    device_sample(watch, shared, at[3], None, 1000)
+    # step 4: no device sent a sample -> gap, none available
+    # step 5: own above its CPUs (the values do not fit together) -> gap
+    device_sample(watch, own, at[5], 9.0, 1000)
+    # a sample before the window and one at its end count nowhere
+    device_sample(watch, own, found.start - timedelta(seconds=1), 0.0, 0)
+    device_sample(watch, own, found.end, 0.0, 0)
+
+    body = answer(watch.member, PATHS[0], watch.mine.id, "1h")
+
+    assert {key: body[key] for key in ("step", "rollup", "devices_truncated")} == {
+        "step": 300,
+        "rollup": False,
+        "devices_truncated": False,
+    }
+    assert body["from"] == found.json()["from"]
+    assert body["to"] == found.json()["to"]
+    assert [moment for moment, _ in body["points"]] == found.moments()
+    rest = [None] * (found.points - 6)
+    assert values(body["points"]) == [18.75, 0.0, 0.0, None, None, None, *rest]
+    assert values(body["available"]) == [2, 1, 1, 2, 0, 1, *([0] * (found.points - 6))]
+    devices = {device["device_id"]: device for device in body["devices"]}
+    assert set(devices) == {own.id, shared.id}
+    assert devices[own.id]["name_hint"] == "Mac mini M6"
+    assert "name_hint" not in devices[shared.id]
+    assert (devices[own.id]["cpus"], devices[shared.id]["cpus"]) == (8, 4)
+    assert values(devices[own.id]["points"]) == [25.0, 0.0, 0.0, 100.0, None, None, *rest]
+    assert values(devices[shared.id]["points"]) == [75.0, None, None, None, None, None, *rest]
+    # the order of the overview's devices
+    overview = watch.member.browser.get("/v1/monitoring/overview", params={"org": watch.mine.id}).json()
+    assert [device["device_id"] for device in body["devices"]] == [
+        device["device_id"] for device in overview["devices"]
+    ]
+
+
+def test_a_device_without_cpus_has_no_figure(watch: Watch) -> None:
+    cpus(watch, watch.own, None)
+    found = window(watch, "5h")
+    device_sample(watch, watch.own, found.start, 1.0, 1000)
+    body = answer(watch.admin, PATHS[0], watch.mine.id, "5h")
+    own = next(device for device in body["devices"] if device["device_id"] == watch.own.id)
+    assert own["cpus"] is None
+    assert values(own["points"])[0] is None
+    assert (values(body["points"])[0], values(body["available"])[0]) == (None, 1)
+    assert (body["step"], body["rollup"], len(body["points"])) == (300, False, 60)
+
+
+def test_free_capacity_from_rollups_weighted_by_their_samples(watch: Watch) -> None:
+    """Range `7d`: steps of 1800 s from the 5-minute rollups, each averaged over its samples."""
+    cpus(watch, watch.own, 8)
+    found = window(watch, "7d")
+    step = found.start + timedelta(seconds=1800 * 10)
+    # rollup bucket 1: two samples (CPU 2.0 and 4.0); bucket 2: one sample (CPU 6.0) -> (3.0 x 2 + 6.0) / 3 = 4.0 cores;
+    # memory (1000 x 2 + 4000) / 3 = 2000 of 4000 -> 0.5 x 0.5
+    device_sample(watch, watch.own, step, 2.0, 1000)
+    device_sample(watch, watch.own, step + timedelta(seconds=15), 4.0, 1000)
+    device_sample(watch, watch.own, step + timedelta(seconds=300), 6.0, 4000)
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())
+    body = answer(watch.admin, PATHS[0], watch.mine.id, "7d")
+    assert (body["step"], body["rollup"], len(body["points"])) == (1800, True, 336)
+    assert values(body["points"])[9:12] == [None, 25.0, None]
+    assert values(body["available"])[9:12] == [0, 1, 0]
+
+
+@pytest.mark.parametrize(
+    ("range_id", "step", "points", "rollup"),
+    [
+        ("1h", 300, 12, False),
+        ("5h", 300, 60, False),
+        ("24h", 300, 288, True),
+        ("7d", 1800, 336, True),
+        ("30d", 7200, 360, True),
+        ("90d", 21_600, 360, True),
+    ],
+)
+def test_every_range_answers_its_window(watch: Watch, range_id: str, step: int, points: int, rollup: bool) -> None:
+    for path in PATHS:
+        body = answer(watch.member, path, watch.mine.id, range_id)
+        assert (body["step"], body["rollup"]) == (step, rollup)
+        assert body["from"] == window(watch, range_id).json()["from"]
+    body = answer(watch.member, PATHS[0], watch.mine.id, range_id)
+    assert len(body["points"]) == len(body["available"]) == points
+    assert all(len(device["points"]) == points for device in body["devices"])
+
+
+def test_retired_devices_are_left_out_and_the_cap_is_said(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    watch.desk.execute(
+        "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'gone'"
+        " WHERE id = %s",
+        watch.now(),
+        watch.admin.id,
+        watch.shared.id,
+    )
+    body = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
+    assert [device["device_id"] for device in body["devices"]] == [watch.own.id]
+    assert body["devices_truncated"] is False
+    monkeypatch.setattr(workgroups_read, "DEVICES_MAX", 1)
+    capped = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
+    assert capped["devices_truncated"] is True
+
+
+def test_an_org_without_devices_has_only_gaps(watch: Watch) -> None:
+    lonely = watch.world.private_org()
+    body = answer(lonely.founder, PATHS[0], lonely.id, "24h")
+    assert body["devices"] == []
+    assert set(values(body["points"])) == {None}
+    assert set(values(body["available"])) == {0}
+
+
+# --- GET /v1/monitoring/runner-usage ---
+
+
+def session_sample(watch: Watch, kind: str, entity: str, at: datetime, cpu: float | None, **options: Any) -> None:
+    insert_sample(watch.hub, kind, entity, at, watch.own.id, cpu_ratio=cpu, **options)
+
+
+def owner(watch: Watch, session: str, user: str) -> None:
+    watch.desk.execute("UPDATE hub.session SET owner_id = %s WHERE id = %s", user, session)
+
+
+def test_runner_usage_from_raw_samples_per_person_and_readable_workgroup(watch: Watch) -> None:
+    """Range `1h`: 15 s per raw sample; a work VM counts for its session's owner; a stopped work VM's samples, samples
+    without a CPU value and samples outside the window count nothing; a hidden workgroup counts only for its
+    readers."""
+    found = window(watch, "1h")
+    at = found.start + timedelta(minutes=5)
+    default, hidden = watch.mine.default_wg, watch.hidden
+    _, mine = watch.session(watch.own, default)  # the admin's
+    _, members = watch.session(watch.own, default)
+    owner(watch, members, watch.member.id)
+    _, hidden_session = watch.session(watch.own, hidden)
+    owner(watch, hidden_session, watch.member.id)
+    _, unmeasured = watch.session(watch.own, default)
+    _, ended = watch.session(watch.own, default, state="stopped")
+    watch.desk.execute("UPDATE hub.session SET ended_at = %s WHERE id = %s", found.start - timedelta(hours=2), ended)
+    _, foreign = watch.session(watch.shared, watch.other.default_wg, watch.other)
+    for index in range(4):
+        session_sample(watch, "session", mine, at + timedelta(seconds=15 * index), 1.0)
+    session_sample(watch, "session", mine, at + timedelta(seconds=60), None)
+    session_sample(watch, "session", mine, found.start - timedelta(seconds=1), 7.0)
+    session_sample(watch, "session", mine, found.end, 7.0)
+    for index in range(3):
+        session_sample(watch, "workvm", "wvm-0a0a0a0a", at + timedelta(seconds=15 * index), 2.0, session_id=mine)
+    session_sample(watch, "workvm", "wvm-0a0a0a0a", at + timedelta(seconds=45), 5.0, session_id=mine, state="stopped")
+    # a work VM of a session that ended before the window still counts for that session's owner
+    session_sample(watch, "workvm", "wvm-0b0b0b0b", at, 4.0, session_id=ended)
+    for index in range(2):
+        session_sample(watch, "session", members, at + timedelta(seconds=15 * index), 0.5)
+        session_sample(watch, "session", hidden_session, at + timedelta(seconds=15 * index), 1.0)
+    session_sample(watch, "session", unmeasured, at, None)
+    session_sample(watch, "session", foreign, at, 3.0)
+    session_sample(watch, "workvm", "wvm-0c0c0c0c", at, 3.0, session_id=foreign)
+
+    body = answer(watch.admin, PATHS[1], watch.mine.id, "1h")
+
+    assert (body["step"], body["rollup"], body["from"], body["to"]) == (
+        300,
+        False,
+        found.json()["from"],
+        found.json()["to"],
+    )
+    admin = {
+        "user_id": watch.admin.id,
+        "core_seconds": 60.0 + 90.0 + 60.0,
+        "measured_seconds": 60 + 45 + 15,
+        "session_core_seconds": 60.0,
+        "workvm_core_seconds": 150.0,
+        "sessions": 1,
+        "workvms": 2,
+        "mean_cores": pytest.approx(210.0 / 3600),
+        "share": pytest.approx(210.0 / 255.0),
+    }
+    member = {
+        "user_id": watch.member.id,
+        "core_seconds": 15.0 + 30.0,
+        "measured_seconds": 60,
+        "session_core_seconds": 45.0,
+        "workvm_core_seconds": None,
+        "sessions": 2,
+        "workvms": 0,
+        "mean_cores": pytest.approx(45.0 / 3600),
+        "share": pytest.approx(45.0 / 255.0),
+    }
+    assert body["people"] == [admin, member]
+    assert body["total"] == {
+        "people": 2,
+        "core_seconds": 255.0,
+        "measured_seconds": 180,
+        "sessions": 3,
+        "workvms": 2,
+        "mean_cores": pytest.approx(255.0 / 3600),
+    }
+    # the member does not read the hidden workgroup: its session counts for nobody
+    seen = answer(watch.member, PATHS[1], watch.mine.id, "1h")
+    assert [(person["user_id"], person["core_seconds"]) for person in seen["people"]] == [
+        (watch.admin.id, 210.0),
+        (watch.member.id, 15.0),
+    ]
+    # the other org sees only its own session and work VM
+    other = answer(watch.other.founder, PATHS[1], watch.other.id, "1h")
+    assert [(person["user_id"], person["core_seconds"], person["workvms"]) for person in other["people"]] == [
+        (watch.other.founder.id, 90.0, 1)
+    ]
+
+
+def test_runner_usage_from_rollups_and_folded_totals(watch: Watch) -> None:
+    """Range `24h`: per rollup bucket 15 s per sample; a work VM whose raw samples were pruned after the fold is found
+    by its totals and counts for the session they were folded for; one with raw samples by those."""
+    found = window(watch, "24h")
+    old = watch.now() - timedelta(hours=20)
+    recent = watch.now() - timedelta(hours=2)
+    _, mine = watch.session(watch.own, watch.mine.default_wg)
+    _, members = watch.session(watch.own, watch.mine.default_wg)
+    owner(watch, members, watch.member.id)
+    session_sample(watch, "session", mine, old, 1.0)
+    session_sample(watch, "session", mine, old + timedelta(seconds=15), 3.0)
+    session_sample(watch, "workvm", "wvm-0d0d0d0d", old, 2.0, session_id=mine)
+    session_sample(watch, "workvm", "wvm-0e0e0e0e", recent, 1.0, session_id=members)
+    # before the window: neither its rollup nor its totals count
+    session_sample(watch, "session", members, found.start - timedelta(hours=1), 9.0)
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())
+        pruned = connection.execute(
+            "SELECT count(*) FROM hub.metric_sample WHERE entity_id = 'wvm-0d0d0d0d'"
+        ).fetchone()
+    assert pruned == (0,)
+
+    body = answer(watch.member, PATHS[1], watch.mine.id, "24h")
+
+    assert (body["step"], body["rollup"]) == (300, True)
+    # the admin's session: one bucket of 2 samples at 2.0 cores on average -> 2.0 x 30 s; its work VM 2.0 x 15 s
+    assert body["people"] == [
+        {
+            "user_id": watch.admin.id,
+            "core_seconds": 90.0,
+            "measured_seconds": 45,
+            "session_core_seconds": 60.0,
+            "workvm_core_seconds": 30.0,
+            "sessions": 1,
+            "workvms": 1,
+            "mean_cores": pytest.approx(90.0 / 86_400),
+            "share": pytest.approx(90.0 / 105.0),
+        },
+        {
+            "user_id": watch.member.id,
+            "core_seconds": 15.0,
+            "measured_seconds": 15,
+            "session_core_seconds": None,
+            "workvm_core_seconds": 15.0,
+            "sessions": 0,
+            "workvms": 1,
+            "mean_cores": pytest.approx(15.0 / 86_400),
+            "share": pytest.approx(15.0 / 105.0),
+        },
+    ]
+
+
+def test_a_session_counts_no_part_that_starts_after_its_end_and_grace(watch: Watch) -> None:
+    """Range `24h` with the rollup pass 10 minutes back: the 5-minute rollups before, the raw samples after. A session
+    that ended more than `SESSION_GRACE` before the raw part is not read there (a sample stamped that late counts
+    nothing); one that ended within the grace is."""
+    now = watch.now()
+    rolled = bucket_start(now) - timedelta(minutes=10)
+    _, late = watch.session(watch.own, watch.mine.default_wg)
+    _, gone = watch.session(watch.own, watch.mine.default_wg)
+    ended = {late: rolled - timedelta(seconds=capacity.SESSION_GRACE - 60), gone: rolled - timedelta(minutes=20)}
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", (rolled,))
+        for session, end in ended.items():
+            connection.execute(
+                "UPDATE hub.session SET created_at = %s, ended_at = %s WHERE id = %s",
+                (now - timedelta(hours=2), end, session),
+            )
+            # a 5-minute rollup before the session's end: 2 samples at 1.0 core -> 30 core-seconds
+            connection.execute(
+                "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg,"
+                " reachable, state) VALUES ('session', %s, %s, %s, 2, 1.0, true, 'working')",
+                (session, rolled - timedelta(minutes=30), watch.own.id),
+            )
+    for session in ended:
+        session_sample(watch, "session", session, rolled + timedelta(minutes=1), 2.0)
+    body = answer(watch.admin, PATHS[1], watch.mine.id, "24h")
+    assert (body["total"]["sessions"], body["total"]["core_seconds"], body["total"]["measured_seconds"]) == (
+        2,
+        30.0 + 30.0 + 30.0,
+        30 + 30 + 15,
+    )
+
+
+def test_runner_usage_with_nothing_measured(watch: Watch) -> None:
+    body = answer(watch.member, PATHS[1], watch.mine.id, "90d")
+    assert (body["people"], body["total"]) == (
+        [],
+        {"people": 0, "core_seconds": None, "measured_seconds": 0, "sessions": 0, "workvms": 0, "mean_cores": None},
+    )
+
+
+# --- the two-hour rollups give exactly what the 5-minute rollups give ---
+
+
+def fill_history(watch: Watch, entities: list[tuple[str, str]], days: int) -> None:
+    """5-minute rollups every 5 minutes for `days` days up to the hub clock, with uneven values: CPU averages that are
+    no round numbers, sample counts from 1 to 25 (above 20 the bucket covers only 300 s) and some gaps."""
+    now = watch.now()
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        for index, (kind, entity) in enumerate(entities):
+            connection.execute(
+                "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg,"
+                " mem_used_bytes_avg, mem_limit_bytes_avg, reachable, state)"
+                " SELECT %s, %s, to_timestamp(floor(extract(epoch FROM %s::timestamptz) / 300) * 300 - g * 300), %s,"
+                " 1 + (g + %s) %% 25,"
+                " CASE WHEN g %% 11 = 3 THEN NULL ELSE ((g * 0.137 + %s::numeric) %% 7.3)::real END,"
+                " CASE WHEN g %% 13 = 5 THEN NULL ELSE 1000 + (g %% 97) * 13 END, 4000 + g %% 5, true, 'running'"
+                " FROM generate_series(1, %s) g",
+                (kind, entity, now, watch.own.id, index, index * 0.29, days * 288),
+            )
+
+
+def back_fill(watch: Watch) -> int:
+    """Run the back-fill until it is done; its steps."""
+    steps = 0
+    with watch.hub.pool.connection() as connection:
+        while capacity.progress(connection)[1] != NEVER:
+            with connection.transaction():
+                backfill_coarse(connection, watch.now())
+            steps += 1
+    return steps
+
+
+def back_fill_steps(watch: Watch, limit: int | None = None) -> int:
+    """Run the back-fill of the device steps until it is done (or `limit` steps); its steps."""
+    steps = 0
+    with watch.hub.pool.connection() as connection:
+        while capacity.steps_progress(connection) != NEVER and (limit is None or steps < limit):
+            with connection.transaction():
+                backfill_steps(connection, watch.now())
+            steps += 1
+    return steps
+
+
+def test_the_device_steps_give_exactly_the_figures_of_the_5_minute_rollups(watch: Watch) -> None:
+    """`24h`, `7d`, `30d` and `90d` from `device_capacity_step` - complete, and partly back-filled with the rest from
+    the 5-minute and two-hour rollups - equal the same ranges computed from the 5-minute rollups."""
+    cpus(watch, watch.own, 8)
+    cpus(watch, watch.shared, 4)
+    fill_history(watch, [("device", watch.own.id), ("device", watch.shared.id)], 91)
+    ranges = ("24h", "7d", "30d", "90d")
+    fine = {name: answer(watch.admin, PATHS[0], watch.mine.id, name) for name in ranges}
+    back_fill(watch)
+    assert back_fill_steps(watch, limit=3) == 3
+    with watch.hub.pool.connection() as connection:
+        partial = capacity.device_plan(
+            window(watch, "90d"), capacity.progress(connection)[1], capacity.steps_progress(connection)
+        )
+    assert partial.steps is not None
+    assert partial.coarse is not None
+    assert {name: answer(watch.admin, PATHS[0], watch.mine.id, name) for name in ranges} == fine
+    assert back_fill_steps(watch) >= 40
+    with watch.hub.pool.connection() as connection:
+        whole = capacity.device_plan(
+            window(watch, "7d"), capacity.progress(connection)[1], capacity.steps_progress(connection)
+        )
+    assert whole == capacity.Plan(None, (), None, (window(watch, "7d").start, window(watch, "7d").end))
+    assert {name: answer(watch.admin, PATHS[0], watch.mine.id, name) for name in ranges} == fine
+    assert sum(1 for _, value in fine["7d"]["points"] if value is not None) > 150
+
+
+def test_the_two_hour_rollups_give_exactly_the_figures_of_the_5_minute_rollups(watch: Watch) -> None:
+    cpus(watch, watch.own, 8)
+    cpus(watch, watch.shared, 4)
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.desk.execute(
+        "UPDATE hub.session SET created_at = %s WHERE id = %s", watch.now() - timedelta(days=91), session
+    )
+    now = watch.now()
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        # the work VM's totals were folded for the session (its raw samples are pruned)
+        connection.execute(
+            "INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, samples, measured_seconds,"
+            " cpu_seconds, mem_seconds, first_at, last_at) SELECT 'workvm', 'wvm-0f0f0f0f', id, task_id, 1, 15, 15, 15,"
+            " %s, %s FROM hub.session WHERE id = %s",
+            (now - timedelta(days=90), now, session),
+        )
+        # the rollup pass reached the bucket before the clock's
+        connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", (now,))
+    fill_history(
+        watch,
+        [("device", watch.own.id), ("device", watch.shared.id), ("session", session), ("workvm", "wvm-0f0f0f0f")],
+        91,
+    )
+    ranges = (
+        ("capacity", "30d"),
+        ("capacity", "90d"),
+        *(("runner-usage", name) for name in ("24h", "7d", "30d", "90d")),
+    )
+    fine = {key: answer(watch.admin, f"/v1/monitoring/{key[0]}", watch.mine.id, key[1]) for key in ranges}
+    assert back_fill(watch) >= 45
+    with watch.hub.pool.connection() as connection:
+        assert capacity.device_plan(window(watch, "90d"), capacity.progress(connection)[1]).coarse is not None
+    coarse = {key: answer(watch.admin, f"/v1/monitoring/{key[0]}", watch.mine.id, key[1]) for key in ranges}
+    assert coarse == fine
+    # the figures are there: steps with a value, and both kinds of the runner usage
+    assert sum(1 for _, value in fine[("capacity", "90d")]["points"] if value is not None) > 200
+    assert [(person["sessions"], person["workvms"]) for person in fine[("runner-usage", "90d")]["people"]] == [(1, 1)]
+
+
+def test_a_step_read_as_one_row_equals_the_same_step_summed_from_parts(watch: Watch) -> None:
+    """Where one source holds the window in buckets of the step (`24h` from the 5-minute rollups, `30d` from the
+    two-hour rollups), every row is read as its step without a grouping; split into two parts, the same window is
+    grouped - both give exactly the same figures."""
+    fill_history(watch, [("device", watch.own.id), ("device", watch.shared.id)], 31)
+    back_fill(watch)
+    ids = [watch.own.id, watch.shared.id]
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        for range_id, source in (("24h", "fine"), ("30d", "coarse")):
+            found = window(watch, range_id)
+            whole = capacity.Plan((found.start, found.end), (), None)
+            middle = found.start + timedelta(seconds=found.step * 7)
+            split = capacity.Plan((found.start, middle), ((middle, found.end),), None)
+            if source == "fine":
+                whole = capacity.Plan(None, ((found.start, found.end),), None)
+                split = capacity.Plan(None, ((found.start, middle), (middle, found.end)), None)
+            one = capacity.device_steps(connection, ids, found, whole)
+            parts = capacity.device_steps(connection, ids, found, split)
+            assert one == parts
+            assert sum(len(steps) for steps in one.values()) > found.points
+
+
+# --- errors, rights and the switch ---
+
+
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize(
+    ("params", "pointer"),
+    [
+        ({"range": "1h"}, "/org"),
+        ({"org": "not-a-uuid", "range": "1h"}, "/org"),
+        ({"org": "01930014-0000-7000-8000-00000000001A", "range": "1h"}, "/org"),
+        ({"org": "ORG"}, "/org"),
+        ({"org": "MINE"}, "/range"),
+        ({"org": "MINE", "range": "6h"}, "/range"),
+        ({"org": "MINE", "range": ""}, "/range"),
+    ],
+)
+def test_a_malformed_query_is_refused_before_the_membership(
+    watch: Watch, path: str, params: dict[str, str], pointer: str
+) -> None:
+    sent = {key: watch.mine.id if value == "MINE" else value for key, value in params.items()}
+    for actor in (watch.member, watch.other.founder):
+        response = actor.browser.get(path, params=sent, extensions={"contract": False})
+        assert (response.status_code, response.json()) == (
+            400,
+            {"error": "request_invalid", "detail": {"pointers": [pointer]}},
+        )
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_an_org_the_caller_is_no_member_of_is_not_found(watch: Watch, path: str) -> None:
+    for org in (watch.mine.id, "01930014-0000-7000-8000-0000000000ff"):
+        response = get(watch.other.founder, path, org=org, range="1h")
+        assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_every_read_is_logged(watch: Watch, path: str) -> None:
+    answer(watch.member, path, watch.mine.id, "1h")
+    action = "read." + path.removeprefix("/v1/").replace("/", ".").replace("-", "_")
+    with watch.hub.pool.connection() as connection:
+        found = connection.execute("SELECT count(*) FROM hub.audit WHERE action = %s", (action,)).fetchone()
+    assert found == (1,)
+
+
+@switched_off
+def test_both_routes_do_not_exist_while_the_switch_is_off(watch: Watch) -> None:
+    for path in PATHS:
+        response = get(watch.member, path, org=watch.mine.id, range="1h")
+        assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+    assert watch.hub.anon.get("/v1/config").json()["features"]["device_capacity_charts"] is False

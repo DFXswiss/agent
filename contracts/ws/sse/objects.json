@@ -633,6 +633,9 @@
           "$ref": "#/$defs/frame_repo_overview"
         },
         {
+          "$ref": "#/$defs/frame_pulls"
+        },
+        {
           "$ref": "#/$defs/frame_pr_watch"
         },
         {
@@ -777,6 +780,36 @@
         },
         "data": {
           "$ref": "#/$defs/data_repo_overview"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_pulls": {
+      "type": "object",
+      "description": "the stored pull requests of the organization's core repositories changed (ADR-1137 section 7): the hub's reader wrote a change",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_pulls": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "pulls"
+        },
+        "data": {
+          "$ref": "#/$defs/data_pulls"
         }
       },
       "required": [

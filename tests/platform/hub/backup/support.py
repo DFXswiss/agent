@@ -244,9 +244,10 @@ class Estate:
         writer, device, wg, org = scene.writer, scene.device, scene.wg, scene.org
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
-        repo_watch, repo_item, core_repo = new_id(), new_id(), new_id()
+        repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
+        board, board_column = new_id(), new_id()
         milestone, mac_booking = new_id(), new_id()
         mac_end = now + timedelta(hours=24)
         credential_key = secrets.token_bytes(32)
@@ -371,6 +372,21 @@ class Estate:
                 " VALUES (%s, 1, %s, %s, %s, %s)",
                 (keyed_topic, self.task, org, now, now),
             ),
+            # a board of a topic with a column and the status it shows (ADR-906 section 3)
+            (
+                "INSERT INTO hub.board (id, org_id, topic_id, mode, swimlane, position, created_by, created_at,"
+                " updated_by, updated_at) VALUES (%s, %s, %s, 'kanban', 'none', 0, %s, %s, %s, %s)",
+                (board, org, keyed_topic, writer.id, now, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.board_column (id, board_id, org_id, position, wip_max) VALUES (%s, %s, %s, 0, 5)",
+                (board_column, board, org),
+            ),
+            (
+                "INSERT INTO hub.board_column_status (id, board_id, column_id, org_id, category, added_at)"
+                " VALUES (%s, %s, %s, %s, 'todo', %s)",
+                (new_id(), board, board_column, org, now),
+            ),
             (
                 # the writer's pin of the task (ADR-715)
                 "INSERT INTO hub.task_pin (id, user_id, task_id, org_id, pinned_at) VALUES (%s, %s, %s, %s, %s)",
@@ -416,7 +432,13 @@ class Estate:
                 " counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7, 'Fix a typo', 'someone',"
                 " false, '{bug,\"needs review\"}', 'open', 'develop', 'fix-typo', %s, %s, %s, 'REVIEW_REQUIRED',"
                 " 'clean', %s, 'waiting', true, false, false, %s, 'reconcile')",
-                (new_id(), org, core_repo, "b" * 40, now, now, "b" * 40, now),
+                (core_pull, org, core_repo, "b" * 40, now, now, "b" * 40, now),
+            ),
+            (
+                # the writer ignores that pull request in their own reads (ADR-1035 amendment 1)
+                "INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (new_id(), org, writer.id, core_pull, now),
             ),
             (
                 "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
@@ -791,6 +813,20 @@ class Estate:
                 " free_vm_slots_avg, reachable, state) VALUES ('device', %s, '2026-11-21T12:00:00Z', %s, 2, 0.25,"
                 " 1.5, true, 'active')",
                 (device.id, device.id),
+            ),
+            # its two-hour sums (migration 20261214200254_metric_rollup_2h): `numeric` written as exact digits
+            (
+                "INSERT INTO hub.metric_rollup_2h (entity_kind, entity_id, ts, device_id, samples, cpu_samples,"
+                " cpu_sum, mem_used_samples, mem_used_sum, mem_limit_samples, mem_limit_sum, cpu_seconds,"
+                " cpu_core_seconds)"
+                " VALUES ('device', %s, '2026-11-21T12:00:00Z', %s, 2, 2, 0.5, 0, NULL, 0, NULL, 30, 7.50)",
+                (device.id, device.id),
+            ),
+            # its averaged CPU and memory per chart step (migration 20261214230136_device_capacity_step)
+            (
+                "INSERT INTO hub.device_capacity_step (device_id, step, ts, cpu_ratio, mem_used_bytes, mem_limit_bytes)"
+                " VALUES (%s, 1800, '2026-11-21T12:00:00Z', 0.25, NULL, 4096.5)",
+                (device.id,),
             ),
             # the community (ADR-069): hub-wide, one row in every table
             (

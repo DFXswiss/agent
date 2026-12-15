@@ -211,6 +211,10 @@
           "type": "boolean",
           "description": "ADR-1085 D15 (contracts/changes/VM-PACKAGES.md): the hub places by device class - a device of a class not sold serves only its own organization, a session VM size only a device whose class offers it; absent from a hub older than the feature, which a client reads as off"
         },
+        "device_capacity_charts": {
+          "type": "boolean",
+          "description": "08-monitoring.md section 6.3 (contracts/changes/DEVICE-CAPACITY.md): the routes GET /v1/monitoring/capacity and GET /v1/monitoring/runner-usage exist and the monitoring page shows their two charts; absent from a hub older than the feature, which a client reads as off"
+        },
         "urgency_quota_pause": {
           "type": "boolean",
           "description": "ADR-1148 (contracts/changes/URGENCY-HOLD.md): the hub holds a task's main session by its urgency while its organization's free subscription quota is low, and names it in urgency_hold of GET /v1/tasks/{task} and urgency_holds of GET /v1/me/subscriptions/summary; absent from a hub older than the feature, which a client reads as off"

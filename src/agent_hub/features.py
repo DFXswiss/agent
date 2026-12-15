@@ -96,6 +96,10 @@ workgroups of the organization that owns it (`agent_hub.scheduler.load.class_all
 serves every workgroup assigned to it, as before the classes. Not behind it: the classes themselves - the class of a
 device, the sizes, RAM and disk, the device state, the prices - and the rule that a device's class must offer the
 session VM size (a device without a class takes nothing), which moves no organization."""
+DEVICE_CAPACITY_CHARTS = "device_capacity_charts"
+"""The two charts of the monitoring page (08-monitoring.md section 6.3): the routes `GET /v1/monitoring/capacity` and
+`GET /v1/monitoring/runner-usage` of `agent_hub.monitoring.capacity`. They only read the stored samples and rollups,
+so nothing is recorded behind the switch."""
 URGENCY_QUOTA_PAUSE = "urgency_quota_pause"
 """Tasks pause by their urgency while the free subscription quota of their organization is low (ADR-1148): the hold of
 `agent_hub.urgency.rule` over the access order, the hold of a task and the count of "My subscriptions". While it is off
@@ -115,6 +119,7 @@ FEATURES = (
     START_NET_FREE,
     TASK_GLANCE,
     VM_CLASSES,
+    DEVICE_CAPACITY_CHARTS,
     URGENCY_QUOTA_PAUSE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
@@ -125,6 +130,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "resolution.profile": WORK_MANAGEMENT,
         "type.profile": WORK_MANAGEMENT,
         "topic.key": WORK_MANAGEMENT,
+        "board.profile": WORK_MANAGEMENT,
         "milestone.profile": MILESTONES,
         "milestone.item": MILESTONES,
         "task.worklog": WORK_MANAGEMENT,

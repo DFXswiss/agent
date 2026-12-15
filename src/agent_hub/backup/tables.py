@@ -16,8 +16,9 @@ by every export as well.
 Values are written by their column type (`encode`/`decode`): `uuid` and text as JSON strings, integers and booleans as
 JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the stored precision), `date` as
 `YYYY-MM-DD`, `time` (without a zone) as `HH:MM:SS` (`.ffffff` only for a value with fractions), `bytea` as b64u,
-`jsonb` as its JSON value, `real` as a JSON number, `text[]` as a JSON array of strings. A column of any other type
-stops the export (`ValueUnwritable`), so a new type needs a new rule here.
+`jsonb` as its JSON value, `real` as a JSON number, `numeric` as a JSON string of its exact decimal digits
+(`-?[0-9]+(.[0-9]+)?`, never an exponent, so no digit is lost), `text[]` as a JSON array of strings. A column of any
+other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
+from decimal import Decimal
 from typing import Any, cast
 from uuid import UUID
 
@@ -252,6 +254,11 @@ RULES: tuple[TableRule, ...] = (
     # numbers, so each topic's counter continues
     TableRule("topic_key_counter", ORG_ROWS),
     TableRule("task_key", ORG_ROWS),
+    # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
+    # to the workflow's status
+    TableRule("board", ORG_ROWS),
+    TableRule("board_column", ORG_ROWS),
+    TableRule("board_column_status", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
     # the combination each task of the org was created with (ADR-1027): it stays the task's for its whole life
@@ -295,6 +302,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
+    # the core pull requests a member ignores in their own reads (ADR-1035 amendment 1), after the pull requests
+    TableRule("core_pull_ignore", ORG_ROWS),
     # the stages of a merged core pull request and its revert (TASK-GLANCE), after the repository (foreign key)
     TableRule("core_pull_stage", ORG_ROWS),
     TableRule("core_pull_revert", ORG_ROWS, append_only=True),
@@ -380,6 +389,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     TableRule("metric_sample", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
+    # the two-hour sums of the 5-minute rollups (migration 20261214200254_metric_rollup_2h), kept like them
+    TableRule("metric_rollup_2h", DEVICE_ROWS),
+    # the averaged CPU and memory of the org's devices per step of the capacity chart
+    # (migration 20261214230136_device_capacity_step)
+    TableRule("device_capacity_step", DEVICE_ROWS),
     TableRule("metric_sample_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
@@ -558,6 +572,7 @@ _TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _CLOCK_RE = re.compile(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{6})?")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_DECIMAL_RE = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 MAX_BIGINT = 2**63 - 1
 
 
@@ -666,6 +681,8 @@ _ENCODERS: Mapping[str, Encoder] = {
     "real": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
     # the folded CPU and memory integrals of `metric_total` (ADR-477)
     "double precision": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
+    # the exact sums of `metric_rollup_2h`: the digits as stored, never an exponent
+    "numeric": (lambda value: isinstance(value, Decimal) and value.is_finite(), lambda value: format(value, "f")),
     "ARRAY": (_is_texts, _same),
 }
 
@@ -738,6 +755,10 @@ def _real(value: object) -> float:
     return float(value)
 
 
+def _decimal(value: object) -> Decimal:
+    return Decimal(_matching(_DECIMAL_RE, value))
+
+
 def _texts(value: object) -> list[str]:
     if not _is_texts(value):
         raise _Invalid()
@@ -758,6 +779,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "jsonb": Jsonb,
     "real": _real,
     "double precision": _real,
+    "numeric": _decimal,
     "ARRAY": _texts,
 }
 
