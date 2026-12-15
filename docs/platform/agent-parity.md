@@ -689,6 +689,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/workgroups
   - Command: `wg vm-switch --wg --vm [--preview]`
   - State: done
+- Action: wg-mac-booking
+  - Screen: screens/wg-settings (the workgroup's booking of a whole Mac mini for at least 24 hours: shown, booked for an agent, given to another agent, ended, ADR-1106)
+  - Command: `wg mac-booking --wg --book --hours --assign --end`
+  - State: done
 - Action: devices-unassign
   - Screen: screens/devices
   - Command: `device unassign`
@@ -866,6 +870,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/pulls, screens/task (the auto-merge of a linked pull request: on, off or as the task, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10)
   - Command: `pr auto-merge --task --pr --approvals --check --quiet-minutes`, `pr show` (its links' field auto_merge)
   - State: done
+- Action: pr-assignee
+  - Screen: screens/pulls (the responsible person of a linked pull request, set by hand: a member of the organization, or "As the task", contracts/changes/PR-AGE-RESPONSIBLE.md)
+  - Command: `pr assign --task --pr --assignee|--as-task`
+  - State: done
 - Action: wg-auto-merge
   - Screen: screens/wg-settings (the workgroup's auto-merge switch and merge account, set by the admins of the organization, ADR-695 §10)
   - Command: `wg auto-merge --wg --on|--off --identity|--no-identity`
@@ -889,6 +897,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: monitoring
   - Screen: screens/devices (the one card of a device with its VMs, sessions and work VMs below it, ADR-760), screens/monitoring (warnings, the unassigned VMs and sessions)
   - Command: `monitoring --org --entity-kind --entity-id --metric --range`
+  - State: done
+- Action: device-capacity
+  - Screen: screens/monitoring (the chart of the free device capacity over time, in total and per device; feature `device_capacity_charts`)
+  - Command: `monitoring --org --capacity --range`
+  - State: done
+- Action: runner-usage
+  - Screen: screens/monitoring (who used how much runner capacity, core-seconds per person with the total; feature `device_capacity_charts`)
+  - Command: `monitoring --org --runner-usage --range`
   - State: done
 - Action: job-timeline
   - Screen: task-tabs/ci (the job of an ended check), chat cards `test.run` and `workvm.run` (the memory and CPU timeline of an ended job; JOB-TIMELINE)
@@ -1069,6 +1085,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: task-details
   - Screen: screens/task (tab "Details": the task as a ticket – number, title, workgroup, creator, created, last change, the state of its agent from the attention record, the costs total as a link to the tab "Costs", the ticket fields and the link to the tab "Pull requests"; 06-web.md §5.2b, ADR-642)
   - Command: `task show --task`, `task edit --task`, `task charges --task`, `pr list --task`
+  - State: done
+- Action: task-glance
+  - Screen: screens/task (the head of the task page with the task at a glance while the hub has the feature `task_glance` on: the state word with since when, the last step, what it waits for, the model, the subagents and the task's pull requests of the core repositories with their state, reviews on the head, CI, merge state, revert and stages; `GET /v1/tasks/{task}/glance`, TASK-GLANCE)
+  - Command: `task show --task` (its field glance)
   - State: done
 - Action: task-topics
   - Screen: screens/tasks (the topics of the organization, chosen or created while capturing; ADR-107 §3)
@@ -1312,6 +1332,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: subscriptions-workspace-hours
 - Route: `GET /v1/subscriptions/{id}`
   - Actions: subscriptions-list, subscriptions-edit, subscriptions-use, subscriptions-logout
+- Route: `GET /v1/subscriptions/{id}/limits`
+  - Actions: subscriptions-limits
 - Route: `PUT /v1/subscriptions/{id}`
   - Actions: subscriptions-edit, subscriptions-use, subscriptions-logout, subscriptions-add, subscriptions-add-many, subscriptions-mailbox
 - Route: `DELETE /v1/subscriptions/{id}`
@@ -1350,6 +1372,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: monitoring
 - Route: `GET /v1/monitoring/job`
   - Actions: test-runs, job-timeline
+- Route: `GET /v1/monitoring/capacity`
+  - Actions: device-capacity
+- Route: `GET /v1/monitoring/runner-usage`
+  - Actions: runner-usage
 - Route: `GET /v1/community`
   - Actions: community-read
 - Route: `POST /v1/community/join`
@@ -1580,6 +1606,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-charges, consumption-per-person, task-details
 - Route: `GET /v1/tasks/{task}/consumption`
   - Actions: task-consumption, task-details
+- Route: `GET /v1/tasks/{task}/glance`
+  - Actions: task-glance
 - Route: `POST /v1/tasks/{task}/close`
   - Actions: task-close
 - Route: `GET /v1/tasks/{task}/logs/{object}`
@@ -1632,6 +1660,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: prompt-attachments
 - Route: `POST /v1/workgroups/{wg}/vms/{vm}/switch`
   - Actions: wg-vm-switch
+- Route: `GET /v1/workgroups/{wg}/mac-booking`
+  - Actions: wg-mac-booking
+- Route: `POST /v1/workgroups/{wg}/mac-booking`
+  - Actions: wg-mac-booking
+- Route: `PUT /v1/workgroups/{wg}/mac-booking/holder`
+  - Actions: wg-mac-booking
+- Route: `POST /v1/workgroups/{wg}/mac-booking/end`
+  - Actions: wg-mac-booking
 - Route: `GET /v1/workgroups/{wg}/tasks`
   - Actions: tasks-list, tasks-overview, tasks-filters, tasks-dashboard, task-order-consumption
 - Route: `GET /v1/workgroups/{wg}/pr-links`
@@ -1644,6 +1680,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: pr-unlink
 - Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`
   - Actions: pr-auto-merge
+- Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`
+  - Actions: pr-assignee
 - Route: `GET /v1/workgroups/{wg}/auto-merge`
   - Actions: wg-auto-merge
 - Route: `PUT /v1/workgroups/{wg}/auto-merge`
