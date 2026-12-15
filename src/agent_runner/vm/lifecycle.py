@@ -164,7 +164,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import NoReturn
@@ -1443,17 +1443,23 @@ class VmManager:
         """Workgroup VMs that hold a slot (a pool entry is not active: it is speculative)."""
         return len(await records.live(self.env.db, "assigning", "running", "stopping"))
 
-    def _refuse(
-        self, wg_id: str | None, reason: str, *, lasting: bool = False, **numbers: float | int | str
-    ) -> NoReturn:
+    def _refuse(self, wg_id: str | None, reason: str, **numbers: float | int | str) -> NoReturn:
         """Refuse a slot with `capacity_exhausted` and the reason, and log the numbers the refusal was decided with
-        (`vm.slot_refused`; Release 44: three starts were refused with 337 GiB really free and no line said why).
-        `lasting`: a refusal that does not pass on its own within a minute although its reason is `PASSING`
-        (`LastingRefusal`)."""
+        (`vm.slot_refused`; Release 44: three starts were refused with 337 GiB really free and no line said why)."""
+        self._log_refusal(wg_id, reason, numbers)
+        raise RunnerError("capacity_exhausted", reason)
+
+    def _refuse_lasting(self, wg_id: str | None, reason: str, **numbers: float | int | str) -> NoReturn:
+        """`_refuse` for a refusal that does not pass on its own within a minute although its reason is `PASSING`: the
+        disk booking (`LastingRefusal`, not waited for by `ensure_vm`)."""
+        self._log_refusal(wg_id, reason, numbers)
+        raise LastingRefusal("capacity_exhausted", reason)
+
+    def _log_refusal(self, wg_id: str | None, reason: str, numbers: Mapping[str, float | int | str]) -> None:
+        """The line `vm.slot_refused` with the numbers a refusal was decided with."""
         fields: dict[str, str | int] = {"wg_id": wg_id or "none", "reason": reason}
         fields |= {key: f"{value:g}" if isinstance(value, float) else value for key, value in numbers.items()}
         self.env.log("vm.slot_refused", fields)
-        raise (LastingRefusal if lasting else RunnerError)("capacity_exhausted", reason)
 
     async def _take_slot(self, wg_id: str | None, memory_mib: int, disk_gib: int = 0) -> str | None:
         """The checks under the device's lock (store reads and the host's measurement, never a Lima call) for a VM of
@@ -1473,7 +1479,7 @@ class VmManager:
         if disk_gib:
             room = await self.pool.disk_room_gib()
             if room is not None and room < disk_gib:
-                self._refuse(wg_id, "disk", lasting=True, disk_room_gib=room, need_gib=disk_gib)
+                self._refuse_lasting(wg_id, "disk", disk_room_gib=room, need_gib=disk_gib)
         capacity = await self.capacity()
         numbers = self._numbers(capacity, need)
         # fewest active first: waiting requests of another kind that go first keep the RAM they need
