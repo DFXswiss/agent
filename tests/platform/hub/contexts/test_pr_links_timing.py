@@ -61,8 +61,31 @@ def seed(checkpoints: Checkpoints) -> int:
         " WHEN ascii(tag) %% 4 = 0 THEN 'conflict' ELSE 'clean' END AS state) s WHERE wg_id = %s",
         scene.wg,
     )
-    desk.execute("ANALYZE hub.pr_link")
-    desk.execute("ANALYZE hub.pr_link_watch")
+    # auto-merge at its most (review 1 of #1311): every task has the working mode `auto_merge` on, so every open link
+    # is wanted and the figure `waiting` has every open link to decide; a fifth of the open links carry a setting of
+    # their own (`on` or `off`) and a third a stored state `waiting`
+    desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, changed_by)"
+        " SELECT t, 'auto_merge', 1, 'on', %s, 'web', now(), %s FROM unnest(%s::uuid[]) t",
+        scene.writer.id,
+        scene.writer.id,
+        tasks,
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " SELECT wg_id, epoch, tag, CASE WHEN ascii(tag) %% 2 = 0 THEN 'on' ELSE 'off' END, '{}', %s, now()"
+        " FROM hub.pr_link WHERE wg_id = %s AND outcome IS NULL AND ascii(substr(tag, 2, 1)) %% 5 = 0",
+        scene.writer.id,
+        scene.wg,
+    )
+    desk.execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, refusals, updated_at)"
+        " SELECT wg_id, epoch, tag, 'waiting', 'checks', 0, now()"
+        " FROM hub.pr_link WHERE wg_id = %s AND outcome IS NULL AND ascii(substr(tag, 3, 1)) %% 3 = 0",
+        scene.wg,
+    )
+    for table in ("pr_link", "pr_link_watch", "task_mode", "pr_link_auto_merge", "auto_merge_state"):
+        desk.execute(f"ANALYZE hub.{table}")
     return LINKS // OPEN_EVERY
 
 
@@ -90,6 +113,12 @@ def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(checkp
     assert len(rows) == opened
     assert {row["outcome"] for row in rows} == {None}
     assert {row["watch"]["state"] for row in rows} == {"clean", "conflict"}
+    # the figures are measured with auto-merge at its most: most open links wait, those set `off` do not
+    first = scene.reader.browser.get(path, params={"state": "open", "limit": str(LIMIT)}, extensions=NOT_CONTRACT)
+    counts = first.json()["counts"]
+    assert counts["open"] == opened
+    assert 0 < counts["waiting"] < opened
+    assert counts["waiting"] == sum(1 for row in rows if row["auto_merge"]["state"] == "waiting")
     took = rounds_within(
         lambda: read_all(scene.reader.browser, path, {"state": "open"}), BUDGET_MS, warmup=WARMUP, runs=RUNS
     )

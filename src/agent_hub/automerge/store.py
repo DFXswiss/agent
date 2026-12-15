@@ -406,24 +406,43 @@ def views(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, s
     return {(epoch, tag): view(link) for (_wg, epoch, tag), link in found.items()}
 
 
-MAY_WAIT = (
-    "(EXISTS (SELECT 1 FROM hub.auto_merge_state a WHERE a.wg_id = {link}.wg_id AND a.epoch = {link}.epoch"
-    f" AND a.tag = {{link}}.tag AND a.state = '{WAITING}')"
-    " OR EXISTS (SELECT 1 FROM hub.pr_link_auto_merge s WHERE s.wg_id = {link}.wg_id AND s.epoch = {link}.epoch"
-    f" AND s.tag = {{link}}.tag AND s.setting = '{ON}')"
-    " OR EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = {link}.task_id"
-    f" AND m.mode = '{MODE}' AND m.state = 'on'))"
+WAITING_JOINS = (
+    " JOIN hub.task wt ON wt.id = {link}.task_id"
+    " LEFT JOIN hub.pr_link_auto_merge ws"
+    " ON ws.wg_id = {link}.wg_id AND ws.epoch = {link}.epoch AND ws.tag = {link}.tag"
+    " LEFT JOIN hub.auto_merge_state wa"
+    " ON wa.wg_id = {link}.wg_id AND wa.epoch = {link}.epoch AND wa.tag = {link}.tag"
+    " LEFT JOIN hub.auto_merge_release wr ON wr.wg_id = {link}.wg_id"
 )
-"""SQL that holds for every link of `hub.pr_link {link}` whose `view` can be `waiting`, and for few others: a stored
-state `waiting` (a candidate shows its stored state), or a link the setting or the task's mode may want (`Link.wanted`:
-a wanted candidate without a state, and a wanted link the workgroup holds, show `waiting`). A link only the classes make
-a candidate shows `waiting` only by its stored state (without one it is `hidden`), so a workgroup's figure of waiting
-links (`agent_hub.contexts.store.open_counts`) reads `view` of these links alone, never of every link."""
-
-
-def waiting(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, str]]) -> int:
-    """How many of the links `keys` of the workgroup `view` shows `waiting`: the one rule (`view`) over the links."""
-    return sum(1 for shown in views(connection, wg_id, keys).values() if shown["state"] == WAITING)
+"""The rows `WAITING` decides by, joined to the link `hub.pr_link {link}` as `_LINKS` joins them: its task `wt`, its
+setting `ws`, its stored state `wa` and the workgroup's release `wr`."""
+_SETTING = f"COALESCE(ws.setting, '{INHERIT}')"
+_MODE_ON = (
+    "EXISTS (SELECT 1 FROM hub.task_mode wm WHERE wm.task_id = {link}.task_id"
+    f" AND wm.mode = '{MODE}' AND wm.state = 'on')"
+)
+_ACCOUNT = (
+    "EXISTS (SELECT 1 FROM hub.credential c JOIN hub.github_enablement e ON e.identity_id = c.id"
+    " AND e.wg_id = {link}.wg_id WHERE c.id = wr.identity_id AND c.kind = 'github' AND c.owner_kind = 'org'"
+    " AND c.owner_id = wt.org_id)"
+)
+WAITING = (
+    "(wt.state <> 'closed' AND ("
+    # wanted (`Link.wanted`): `waiting` without a stored state, or with a stored `waiting` - a candidate shows it, and a
+    # link the workgroup holds (its switch or merge account, `Link.blocker`) shows `waiting` with the blocker
+    f"(({_SETTING} = '{ON}' OR ({_SETTING} = '{INHERIT}' AND {_MODE_ON}))"
+    f" AND (wa.state IS NULL OR wa.state = '{WAITING}'))"
+    # only the classes (`Link.by_class`): a candidate the classes decided (`classed`, read: not `hidden`) whose stored
+    # state is `waiting`; without a state, or held by the workgroup, nothing is shown
+    f" OR ({_SETTING} = '{INHERIT}' AND NOT {_MODE_ON} AND wa.state = '{WAITING}' AND wa.classed"
+    f" AND wa.reason IS DISTINCT FROM 'unread' AND COALESCE(wr.enabled, false) AND {_ACCOUNT})))"
+)
+"""SQL that holds exactly when `view` shows `waiting` for an open link of `hub.pr_link {link}` (no outcome and no kept
+watch state `merged`, so not `ended`) with `WAITING_JOINS`: the rule of `view` - the task open and the setting not
+`off` (not `gone`), then a wanted link waits unless its stored state is `merging` (`outcome_pending`) or ended
+(`done`), and a link only the classes make a candidate waits only as an unhidden candidate with a stored `waiting`.
+`agent_hub.contexts.store.open_counts` counts the open links of a workgroup by it in one aggregate (ADR-1191 section
+6), so the figure never reads `view` of every open link; a test compares it with `view` link by link."""
 
 
 def assignment(link: Link) -> dict[str, Any] | None:

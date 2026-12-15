@@ -790,7 +790,7 @@ def decode_cursor(text: str) -> tuple[datetime, int, str]:
 
 
 OPEN_FILTER = (
-    " AND outcome IS NULL AND NOT EXISTS (SELECT 1 FROM hub.pr_link_watch w WHERE w.wg_id = pr_link.wg_id"
+    " AND pr_link.outcome IS NULL AND NOT EXISTS (SELECT 1 FROM hub.pr_link_watch w WHERE w.wg_id = pr_link.wg_id"
     " AND w.epoch = pr_link.epoch AND w.tag = pr_link.tag AND w.state IN ('merged', 'closed'))"
 )
 """The links the hub keeps as open (`list_links` with `open_only`): no outcome and no kept state `merged` or `closed`
@@ -877,32 +877,29 @@ def _stale(row: Any, kept: dict[str, Any] | None, now: datetime) -> bool:
 
 
 _OPEN_COUNTS = (
-    "SELECT count(*), count(*) FILTER (WHERE k.state = 'conflict'), count(*) FILTER (WHERE pr_link.created_at <= %s)"
+    "SELECT count(*), count(*) FILTER (WHERE k.state = 'conflict'), count(*) FILTER (WHERE pr_link.created_at <= %s),"
+    f" count(*) FILTER (WHERE {automerge.WAITING})"
     " FROM hub.pr_link LEFT JOIN hub.pr_link_watch k"
-    " ON k.wg_id = pr_link.wg_id AND k.epoch = pr_link.epoch AND k.tag = pr_link.tag"
+    f" ON k.wg_id = pr_link.wg_id AND k.epoch = pr_link.epoch AND k.tag = pr_link.tag{automerge.WAITING_JOINS}"
     f" WHERE pr_link.wg_id = %s{OPEN_FILTER}"
-)
-"""`open`, `conflict` and `stale` of `counts` in one aggregate over the open links (`OPEN_FILTER`, the partial index
-`pr_link_open`): the kept watch state of an open link (no outcome) is its watch row's (`watch.watches`)."""
-_MAY_WAIT = f"SELECT epoch, tag FROM hub.pr_link WHERE wg_id = %s{OPEN_FILTER} AND {automerge.MAY_WAIT}".format(
-    link="pr_link"
-)
-"""The open links whose auto-merge can be `waiting` (`automerge.MAY_WAIT`)."""
+).format(link="pr_link")
+"""`open`, `conflict`, `stale` and `waiting` of `counts` in one aggregate over the open links (`OPEN_FILTER`, the
+partial index `pr_link_open`): the kept watch state of an open link (no outcome) is its watch row's (`watch.watches`);
+`waiting` is the rule of `automerge.view` in SQL (`automerge.WAITING`)."""
 
 
 def open_counts(connection: Connection, wg_id: UUID, *, now: datetime) -> dict[str, int]:
     """`counts` of a workgroup's open list (module docstring) over every link the hub keeps as open, by the rules of
-    the rows - `watch` (`conflict`), `untold` (`watch.untold_count`), auto-merge (`automerge.view` of the links that can
-    wait) and the age (`STALE_AFTER`, as `_stale`) - so a figure and the rows it leads to agree; each figure is an
-    aggregate or reads only the links it can count, never every open link's facts one by one (ADR-1191 section 6:
-    before, the first page read the watch, untold and auto-merge facts of every open link, 230-710 ms at 400)."""
-    found = cast(tuple[int, int, int], connection.execute(_OPEN_COUNTS, (now - STALE_AFTER, wg_id)).fetchone())
-    may_wait = [(row[0], row[1]) for row in connection.execute(_MAY_WAIT, (wg_id,)).fetchall()]
+    the rows - `watch` (`conflict`), `untold` (`watch.untold_count`), auto-merge (`automerge.WAITING`, the rule of
+    `automerge.view`) and the age (`STALE_AFTER`, as `_stale`) - so a figure and the rows it leads to agree; each figure
+    is an aggregate, never a read of every open link's facts one by one (ADR-1191 section 6: before, the first page
+    read the watch, untold and auto-merge facts of every open link, 230-710 ms at 400)."""
+    found = cast(tuple[int, int, int, int], connection.execute(_OPEN_COUNTS, (now - STALE_AFTER, wg_id)).fetchone())
     return {
         "open": found[0],
         "conflict": found[1],
         "untold": watch.untold_count(connection, wg_id, now=now),
-        "waiting": automerge.waiting(connection, wg_id, may_wait),
+        "waiting": found[3],
         "stale": found[2],
     }
 

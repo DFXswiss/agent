@@ -755,6 +755,14 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     # held by the workgroup - not the classes' link with a stored `waiting` (4), `off` (5) or `stopped` (9)
     assert read == {"open": 9, "conflict": 4, "untold": 5, "waiting": 3, "stale": 6}
     assert open_counts(owner, wg, now=now) == read
+    # `waiting` in SQL (`automerge.WAITING`) decides every open link as `view` does, not only the total
+    waits = (
+        f"SELECT pr_link.epoch, pr_link.tag FROM hub.pr_link{automerge.WAITING_JOINS}"
+        f" WHERE pr_link.wg_id = %s{OPEN_FILTER} AND {automerge.WAITING}"
+    ).format(link="pr_link")
+    assert {(row[0], row[1]) for row in owner.execute(waits, (wg,)).fetchall()} == {
+        key for key in every if merges[key]["state"] == "waiting"
+    }
 
 
 def assignee(checkpoints: Checkpoints, value: str | None, client: Any = None, tag: str = TAG) -> tuple[int, Any]:
