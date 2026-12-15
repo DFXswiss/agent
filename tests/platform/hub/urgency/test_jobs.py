@@ -3,16 +3,33 @@ sessions that ended in one transaction of its pass."""
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 
 import pytest
 
+from agent_hub.config import HubConfig, load_config
+from agent_hub.features import Switches
 from agent_hub.jobs import Job
 from agent_hub.jobs.runner import check_jobs
 from agent_hub.registry import JOBS, concat_sequences, discover
-from agent_hub.urgency import jobs
+from agent_hub.urgency import jobs, store
+from tests.platform.hub.conftest import HubDatabase, hub_environ, switched_off
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.urgency.support import holds, recorded, started, subject
+
+
+@pytest.fixture
+def hub_config(migrated_db: HubDatabase, start_credit: str, switches: Switches | None) -> HubConfig:
+    """The billing suites' hub configuration with the feature switches of the test (`switched_off`)."""
+    config = load_config(
+        hub_environ(
+            migrated_db,
+            AGENT_HUB_BILLING_START_CREDIT_USD=start_credit,
+            AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY="",
+        )
+    )
+    return config if switches is None else dataclasses.replace(config, features=switches)
 
 
 def test_the_job_is_registered() -> None:
@@ -33,3 +50,35 @@ def test_a_pass_ends_the_holds_of_ended_sessions(keys: Keys, caplog: pytest.LogC
         assert jobs.sweep(keys.hub) == 1
     assert "urgency.sweep ended=1" in caplog.text
     assert holds(keys, session)[0][6] == "ended"
+
+
+def test_a_pass_stores_the_figures_of_the_organizations_with_an_open_hold(keys: Keys) -> None:
+    """ADR-1148 section 7: the pass computes the figures of both variants of every organization with an open hold of
+    a live session and stores them, the reads of the task page and "My subscriptions" only read them."""
+    task, session = started(keys)
+    recorded(keys, subject(keys, session, task), 1.0)
+    keys.hub.clock.advance(60)
+    assert jobs.sweep(keys.hub) == 0
+    assert keys.rows("SELECT variant, computed_at FROM hub.urgency_figure ORDER BY variant") == [
+        ("fable", keys.hub.clock()),
+        ("general", keys.hub.clock()),
+    ]
+    assert jobs.figures(keys.hub) == 1
+
+
+@switched_off
+def test_switched_off_a_pass_computes_no_figure(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Section 7 point 6: with the switch off nothing is computed; the holds of ended sessions still end."""
+    task, session = started(keys)
+    recorded(keys, subject(keys, session, task), 1.0)
+    held = keys.rows("SELECT variant, computed_at FROM hub.urgency_figure")
+    keys.hub.clock.advance(60)
+
+    def computed(*_args: object) -> None:
+        raise AssertionError("a figure is computed while the switch is off")
+
+    monkeypatch.setattr(store, "keep_figures", computed)
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    assert jobs.sweep(keys.hub) == 1
+    assert jobs.figures(keys.hub) == 0
+    assert keys.rows("SELECT variant, computed_at FROM hub.urgency_figure") == held

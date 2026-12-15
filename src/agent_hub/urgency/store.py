@@ -1,7 +1,8 @@
 """What the hub keeps of the holds by urgency (ADR-1148 sections 6 to 8): `hub.urgency_hold`, migration
 `20261214121724_urgency_hold`.
 
-- `open_hold` reads the open hold of a session; `record` writes what a verdict of `agent_hub.urgency.rule.judge`
+- `open_hold` reads the open hold of a session, `held_sessions` which of several sessions have one (the attention
+  derivation); `record` writes what a verdict of `agent_hub.urgency.rule.judge`
   changes - a new row with the audit `session.urgency_held` and the log line `urgency.held`, or the end of the open row
   with the audit `session.urgency_released` and the log line `urgency.released` (actor `hub`, with the task and the
   session; logger `agent_hub.scheduler`, beside `access.chosen`). The caller holds the task's row lock and writes in
@@ -11,7 +12,10 @@
   textfile (`agent_hub_urgency_holds`, `agent_hub_urgency_holds_total`, section 8 point 3).
 - `task_hold` is the open hold of a task for `GET /v1/tasks/{task}` (section 7 point 2), `summary_holds` the line of
   "My subscriptions" (section 7 point 3): per organization of the caller the figure of each variant and how many tasks
-  are held now. Both read the figure where it is computed (`rule.org_figure`).
+  are held now. Both read the stored figure (`hub.urgency_figure`, migration `20261215092422_urgency_figure`) and
+  compute nothing (ADR-1191 section 4): `keep_figure` stores the figure a hold began at (`record`), `keep_figures` the
+  figures of both variants of every organization with an open hold, computed where the rule computes them
+  (`rule.org_figures`), every 60 seconds by the job `urgency.sweep` while the switch is on.
 
 The audit holds no fractions (`agent_hub.audit.chain`): a figure is written there as text with two decimals, cut off
 (`percent_text`), so a figure below its threshold never reads as the threshold. The rows are never deleted (E-66).
@@ -24,7 +28,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import psycopg
@@ -35,6 +39,9 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 from agent_hub.urgency import rule
+
+if TYPE_CHECKING:
+    from agent_hub.subscriptions.summary import OrgFigure
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
@@ -155,6 +162,8 @@ def record(connection: Connection, task: TaskRow, subject: rule.Subject, verdict
             subject.now,
         ),
     )
+    # the figure the hold began at is the organization's newest of its variant: shown at once, before the next sweep
+    keep_figure(connection, subject.org, verdict.variant, (verdict.free_percent, verdict.measured_at), subject.now)
     detail = {
         "urgency": verdict.urgency,
         "threshold": round(verdict.threshold),
@@ -220,29 +229,70 @@ def totals(connection: Connection) -> dict[str, int]:
     return _per_urgency(rows)
 
 
-def _figure_json(
-    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, fable: bool
-) -> dict[str, Any] | None:
-    found = rule.org_figure(connection, org, now, platform, fable)
-    if found is None:
-        return None
-    return {"free_percent": found.free_percent, "measured_at": format_time(found.measured_at)}
+KEEP_FIGURE = (
+    "INSERT INTO hub.urgency_figure (org_id, variant, free_percent, measured_at, computed_at)"
+    " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (org_id, variant) DO UPDATE SET free_percent = EXCLUDED.free_percent,"
+    " measured_at = EXCLUDED.measured_at, computed_at = EXCLUDED.computed_at"
+    " WHERE hub.urgency_figure.computed_at <= EXCLUDED.computed_at"
+)
+"""Store the figure of an organization in one variant; a computation older than the stored one changes nothing."""
+
+
+def keep_figure(
+    connection: Connection,
+    org: UUID,
+    variant: str,
+    found: tuple[float, datetime] | None,
+    computed_at: datetime,
+) -> None:
+    """Store the figure `found` (`(free_percent, measured_at)`; None: the organization has none) of `org` in `variant`
+    as computed at `computed_at` (`hub.urgency_figure`, migration `20261215092422_urgency_figure`)."""
+    free, measured = (None, None) if found is None else found
+    connection.execute(KEEP_FIGURE, (org, variant, free, measured, computed_at))
+
+
+def _pair(found: OrgFigure | None) -> tuple[float, datetime] | None:
+    return None if found is None else (found.free_percent, found.measured_at)
+
+
+HELD_ORGS = (
+    "SELECT DISTINCT h.org_id FROM hub.urgency_hold h JOIN hub.session s ON s.id = h.session_id"
+    " WHERE h.released_at IS NULL AND s.state <> ALL(%s) ORDER BY h.org_id"
+)
+"""The organizations with an open hold of a live session (the partial index `urgency_hold_org`)."""
+
+
+def keep_figures(connection: Connection, now: datetime, platform: PlatformState | None) -> int:
+    """Compute and store the figures of both variants of every organization with an open hold of a live session, with
+    the one computation of `agent_hub.subscriptions.summary` (`rule.org_figures`, its rows read once per
+    organization); how many organizations. The job `urgency.sweep` calls it every 60 seconds while the switch is on,
+    so a stored figure a read shows is at most one pass old."""
+    orgs = [UUID(str(row[0])) for row in connection.execute(HELD_ORGS, (list(ENDED_STATES),)).fetchall()]
+    for org in orgs:
+        general, fable = rule.org_figures(connection, org, now, platform)
+        keep_figure(connection, org, rule.GENERAL, _pair(general), now)
+        keep_figure(connection, org, rule.FABLE, _pair(fable), now)
+    return len(orgs)
 
 
 TASK_OPEN = (
-    f"SELECT {', '.join(f'h.{name.strip()}' for name in COLUMNS.split(','))}, t.urgency FROM hub.urgency_hold h"
-    " JOIN hub.session s ON s.id = h.session_id JOIN hub.task t ON t.id = h.task_id"
+    f"SELECT {', '.join(f'h.{name.strip()}' for name in COLUMNS.split(','))}, t.urgency, f.free_percent,"
+    " f.measured_at FROM hub.urgency_hold h JOIN hub.session s ON s.id = h.session_id"
+    " JOIN hub.task t ON t.id = h.task_id"
+    " LEFT JOIN hub.urgency_figure f ON f.org_id = h.org_id AND f.variant = h.variant"
     " WHERE h.task_id = %s AND h.released_at IS NULL AND s.state <> ALL(%s)"
     " ORDER BY h.held_at DESC, h.id DESC LIMIT 1"
 )
+"""The newest open hold of a live session of a task (the index `urgency_hold_task`) with the stored figure of its
+organization in the hold's variant (the primary key of `hub.urgency_figure`)."""
 
 
-def task_hold(
-    connection: Connection, task: UUID | str, now: datetime, platform: PlatformState | None
-) -> dict[str, Any] | None:
+def task_hold(connection: Connection, task: UUID | str) -> dict[str, Any] | None:
     """The open hold of a live session of the task (`urgency_hold` of `GET /v1/tasks/{task}`, section 7 point 2):
-    `{session_id, urgency, threshold, variant, held_since, figure}`, `figure` the organization's figure of the hold's
-    variant now (`{free_percent, measured_at}`, null without one); None without an open hold.
+    `{session_id, urgency, threshold, variant, held_since, figure}`, `figure` the stored figure of the organization in
+    the hold's variant (`{free_percent, measured_at}`, `keep_figure`: computed at the hold's start and then by every
+    pass of `urgency.sweep`, at most about a minute old; null when the organization has no figure); None without an
+    open hold. One statement; nothing is computed at the request (ADR-1191 section 4).
 
     `urgency` and `threshold` are those of the task's current urgency, the threshold that decides the release
     (`rule.judge`, section 3 points 2 and 4); the urgency and the threshold the session was held at stay in the row and
@@ -251,7 +301,7 @@ def task_hold(
     row = connection.execute(TASK_OPEN, (task, list(ENDED_STATES))).fetchone()
     if row is None:
         return None
-    opened, urgency = _hold(row[:-1]), str(row[-1])
+    opened, urgency, free, measured = _hold(row[:-3]), str(row[-3]), row[-2], row[-1]
     threshold = rule.THRESHOLDS.get(urgency)
     if threshold is None:
         return None
@@ -261,47 +311,48 @@ def task_hold(
         "threshold": threshold,
         "variant": opened.variant,
         "held_since": format_time(opened.held_at),
-        "figure": _figure_json(connection, opened.org_id, now, platform, opened.variant == rule.FABLE),
+        "figure": None if free is None else {"free_percent": float(free), "measured_at": format_time(measured)},
     }
 
 
-ORG_HELD = (
-    "SELECT count(DISTINCT h.task_id) FROM hub.urgency_hold h JOIN hub.session s ON s.id = h.session_id"
-    " JOIN hub.task t ON t.id = h.task_id"
-    " WHERE h.org_id = %s AND h.released_at IS NULL AND s.state <> ALL(%s) AND t.wg_id = ANY(%s)"
+ORGS_OPEN = "SELECT DISTINCT org_id FROM hub.urgency_hold WHERE org_id = ANY(%s) AND released_at IS NULL"
+"""Which of the given organizations have an open hold at all (the partial index `urgency_hold_org`)."""
+ORGS_HELD = (
+    "SELECT h.org_id, count(DISTINCT h.task_id), max(f.free_percent) FILTER (WHERE f.variant = 'general'),"
+    " max(f.free_percent) FILTER (WHERE f.variant = 'fable') FROM hub.urgency_hold h"
+    " JOIN hub.session s ON s.id = h.session_id JOIN hub.task t ON t.id = h.task_id"
+    " LEFT JOIN hub.urgency_figure f ON f.org_id = h.org_id"
+    " WHERE h.org_id = ANY(%s) AND h.released_at IS NULL AND s.state <> ALL(%s) AND t.wg_id = ANY(%s)"
+    " GROUP BY h.org_id"
 )
-"""The held tasks of an organization in the given workgroups (live sessions with an open hold)."""
+"""Per organization of the given ones the held tasks in the given workgroups (live sessions with an open hold) and its
+stored figure of each variant: one statement for all of them."""
 
 
-def summary_holds(
-    connection: Connection, user: UUID | str, now: datetime, platform: PlatformState | None
-) -> dict[str, Any]:
+def summary_holds(connection: Connection, user: UUID | str) -> dict[str, Any]:
     """The holds of "My subscriptions" (`urgency_holds` of `GET /v1/me/subscriptions/summary`, section 7 point 3):
     the thresholds and, per organization the user is an active member of (by ID) that holds at least one task now in
-    the workgroups the user reads, how many of those tasks are held (`held`) and its figure of each variant
-    (`general`, `fable`: percent, null without one); the most held first, then by ID. The workgroups are those of
-    every task count of the start page (`agent_hub.attention.read.readable_workgroups`, the rule of `wg:read`; an
-    organization admin reads only the workgroups granted to them), so the count matches the list it links to and names
-    nothing of a workgroup the user cannot read. An organization without such a held task is left out, so the line
-    stays short (calm pages) and no figure of it is read."""
+    the workgroups the user reads, how many of those tasks are held (`held`) and its stored figure of each variant
+    (`general`, `fable`: percent, null without one; `keep_figure`, at most about a minute old); the most held first,
+    then by ID. The workgroups are those of every task count of the start page
+    (`agent_hub.attention.read.readable_workgroups`, the rule of `wg:read`; an organization admin reads only the
+    workgroups granted to them), so the count matches the list it links to and names nothing of a workgroup the user
+    cannot read. An organization without such a held task is left out, so the line stays short (calm pages). The
+    workgroups are read only for the organizations with an open hold (`ORGS_OPEN`), the counts and the figures of all
+    of them in one statement (`ORGS_HELD`); nothing is computed at the request (ADR-1191 section 4)."""
     from agent_hub.attention.read import readable_workgroups  # noqa: PLC0415 - the attention area reads the holds
 
-    counted: list[tuple[UUID, int]] = []
-    for org in member_orgs(connection, user):
-        readable = readable_workgroups(connection, org.id, UUID(str(user)))
-        held = connection.execute(ORG_HELD, (org.id, list(ENDED_STATES), readable)).fetchone()
-        assert held is not None  # a count always answers
-        if held[0] > 0:
-            counted.append((org.id, int(held[0])))
-    orgs = []
-    for org_id, held_now in sorted(counted, key=lambda entry: (-entry[1], str(entry[0]))):
-        general, fable = rule.org_figures(connection, org_id, now, platform)
-        orgs.append(
-            {
-                "org_id": str(org_id),
-                "held": held_now,
-                "general": None if general is None else general.free_percent,
-                "fable": None if fable is None else fable.free_percent,
-            }
-        )
+    members = [org.id for org in member_orgs(connection, user)]
+    holding = [row[0] for row in connection.execute(ORGS_OPEN, (members,)).fetchall()] if members else []
+    readable = [wg for org in holding for wg in readable_workgroups(connection, org, UUID(str(user)))]
+    found = connection.execute(ORGS_HELD, (holding, list(ENDED_STATES), readable)).fetchall() if readable else []
+    orgs = [
+        {
+            "org_id": str(org_id),
+            "held": int(held),
+            "general": None if general is None else float(general),
+            "fable": None if fable is None else float(fable),
+        }
+        for org_id, held, general, fable in sorted(found, key=lambda row: (-int(row[1]), str(row[0])))
+    ]
     return {"thresholds": dict(rule.THRESHOLDS), "orgs": orgs}

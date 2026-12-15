@@ -23,7 +23,7 @@ from agent_hub.features import Switches
 from agent_hub.sessions.effects import Effects
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
-from agent_hub.urgency import rule
+from agent_hub.urgency import jobs, rule
 from agent_hub.urgency import store as urgency
 from tests.platform.hub.conftest import HubDatabase, hub_environ, switched_off
 from tests.platform.hub.models.support import Keys
@@ -195,6 +195,10 @@ def test_the_task_answer_names_the_threshold_of_the_current_urgency(keys: Keys) 
         [MODEL_ACCESS_ORDER],
         session,
     )
+    # the shown figure is the one the hub stored: the hold's own (5 percent) until the next pass of the sweep computes
+    # the organization's figure (2 percent)
+    assert _task(keys, task)["urgency_hold"]["figure"]["free_percent"] == pytest.approx(5.0)
+    jobs.sweep(keys.hub)
     for changed, threshold in (("low", 10.0), ("high", 3.0)):
         _put(keys, task, urgency=changed)
         found = _task(keys, task)["urgency_hold"]
@@ -207,8 +211,9 @@ def test_the_task_answer_names_the_threshold_of_the_current_urgency(keys: Keys) 
 
 
 def test_my_subscriptions_name_the_holds_per_organization(keys: Keys) -> None:
-    """Section 7 point 3: per organization of the caller how many tasks are held now and the figure of each variant,
-    with the thresholds; read from the database at the request (a new hold is counted at once)."""
+    """Section 7 point 3: per organization of the caller how many tasks are held now and the stored figure of each
+    variant, with the thresholds; read from the database at the request (a new hold is counted at once, the figure of
+    the other variant once the sweep stored it)."""
     _further(keys, keys.bill.scene.writer.id, 95.0)
     first = _summary(keys)["urgency_holds"]
     assert first["thresholds"] == {"low": 10.0, "normal": 6.0, "high": 3.0}
@@ -216,7 +221,10 @@ def test_my_subscriptions_name_the_holds_per_organization(keys: Keys) -> None:
     _held(keys)
     task, session = _held(keys)
     [org] = _summary(keys)["urgency_holds"]["orgs"]
-    assert org["held"] == 2
+    assert (org["held"], org["fable"]) == (2, None)
+    assert org["general"] == pytest.approx(5.0)
+    jobs.sweep(keys.hub)
+    [org] = _summary(keys)["urgency_holds"]["orgs"]
     assert org["general"] == pytest.approx(5.0)
     assert org["fable"] == pytest.approx(5.0)
     keys.hub.clock.advance(rule.HOLD_MIN.total_seconds())
@@ -229,7 +237,8 @@ def test_my_subscriptions_count_only_the_held_tasks_in_the_workgroups_the_caller
 ) -> None:
     """Section 7 point 3: `held` counts only the tasks of the workgroups the caller reads (the rule of every task count
     of the start page, `readable_workgroups`), so it names nothing of a workgroup the caller cannot read and matches
-    the list it links to; an organization without such a held task is left out, and its figure is not read."""
+    the list it links to; an organization without such a held task is left out. No figure is computed at the request:
+    the summary reads the stored one."""
     _further(keys, keys.bill.scene.writer.id, 95.0)
     readable, _session = _held(keys)
     hidden, _other = _held(keys)
@@ -237,29 +246,24 @@ def test_my_subscriptions_count_only_the_held_tasks_in_the_workgroups_the_caller
     closed = str(uuid7())
     keys.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", closed, keys.org)
     keys.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", closed, hidden)
-    asked: list[Any] = []
-    figures = rule.org_figures
 
-    def counted(*args: Any) -> Any:
-        asked.append(args[1])
-        return figures(*args)
+    def computed(*_args: Any) -> None:
+        raise AssertionError("the summary computes the figure at the request")
 
-    monkeypatch.setattr(rule, "org_figures", counted)
+    monkeypatch.setattr(rule, "org_figures", computed)
+    monkeypatch.setattr(rule, "org_figure", computed)
     # one held task in a workgroup the writer reads, one in a workgroup the writer does not read
     [org] = _summary(keys)["urgency_holds"]["orgs"]
     assert (org["org_id"], org["held"]) == (keys.org, 1)
-    # both in the closed workgroup: the organization is left out and its figure is not read
+    # both in the closed workgroup: the organization is left out
     keys.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", closed, readable)
-    asked.clear()
     assert _summary(keys)["urgency_holds"]["orgs"] == []
-    assert asked == []
     # a member who reads every workgroup of the organization sees both
     keys.execute(
         "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'read', 0)", closed, writer
     )
     [org] = _summary(keys)["urgency_holds"]["orgs"]
     assert org["held"] == 2
-    assert [str(found) for found in asked] == [keys.org]
     # a revoked access reads nothing again
     keys.execute("UPDATE hub.wg_access SET revoked_seq = 1 WHERE wg_id = %s AND user_id = %s", closed, writer)
     assert _summary(keys)["urgency_holds"]["orgs"] == []

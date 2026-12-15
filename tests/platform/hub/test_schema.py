@@ -872,6 +872,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("release_cause", T),
         ("release_percent", R),
     ],
+    # the figure of an organization per variant as the hub last computed it for the holds (ADR-1148 section 7,
+    # migration 20261215092422_urgency_figure): an ID, a code, a figure and times
+    "urgency_figure": [
+        ("org_id", U),
+        ("variant", T),
+        ("free_percent", R),
+        ("measured_at", TS),
+        ("computed_at", TS),
+    ],
     "vm": [
         ("id", T),
         ("device_id", U),
@@ -3374,6 +3383,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "session_access",
             "access_limit",
             "urgency_hold",
+            "urgency_figure",
             "vault_item",
             "vault_send",
             "mailbox_write",
@@ -3426,7 +3436,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
-            # a hold by urgency is ended by a mark, never deleted (ADR-1148, migration 20261214121724_urgency_hold);
+            # a hold by urgency is ended by a mark, never deleted (ADR-1148, migration 20261214121724_urgency_hold),
+            # and the figure kept for it is overwritten by a newer one (migration 20261215092422_urgency_figure);
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
             # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
             # a mailbox's writing settings are replaced, never deleted (ADR-904 S2a, migration

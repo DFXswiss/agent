@@ -62,7 +62,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import publish_rows
 from agent_hub.orgs import rights
-from agent_hub.orgs.logs import member_orgs, platform_state
+from agent_hub.orgs.logs import member_orgs
 from agent_hub.placement.service import AUTOMATIC, Requested
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
@@ -699,8 +699,7 @@ def _task(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
         if context.config.features.enabled(WORK_MANAGEMENT):
             body["reader"] = reader.readers(connection, user, [task])[0]
         if context.config.features.enabled(URGENCY_QUOTA_PAUSE):
-            platform = platform_state(connection, context.config.platform_root_key)
-            body["urgency_hold"] = read.urgency_hold(connection, task, context.clock(), platform)
+            body["urgency_hold"] = read.urgency_hold(connection, task)
         return body
 
 

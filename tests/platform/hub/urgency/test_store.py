@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -18,14 +19,12 @@ from agent_hub.audit.details import detail_violation
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.sessions.taskstate import lock_task
-from agent_hub.subscriptions.summary import OrgFigure
 from agent_hub.urgency import rule, store
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further
 from tests.platform.hub.urgency.support import (
     Figures,
     audits,
-    figure_at,
     holds,
     no_platform,
     now,
@@ -258,77 +257,88 @@ def test_the_counts_per_urgency(keys: Keys) -> None:
         assert store.totals(connection) == {"low": 1, "normal": 2, "high": 1}
 
 
+def _computing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail on any computation of a figure: the reads only read the stored one (ADR-1191 section 4)."""
+
+    def computed(*_args: Any) -> None:
+        raise AssertionError("a read computes the figure")
+
+    monkeypatch.setattr(rule, "org_figure", computed)
+    monkeypatch.setattr(rule, "org_figures", computed)
+
+
+def _keep(keys: Keys, variant: str, found: tuple[float, Any] | None, at: Any) -> None:
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        store.keep_figure(connection, UUID(keys.org), variant, found, at)
+
+
 def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    asked: list[tuple[UUID, bool]] = []
-    figure: list[OrgFigure | None] = [None]
-    state: Any = object()
-
-    def org_figure(_connection: Any, org: UUID, _now: Any, platform: Any, fable: bool) -> OrgFigure | None:
-        assert platform is state
-        asked.append((org, fable))
-        return figure[0]
-
-    monkeypatch.setattr(rule, "org_figure", org_figure)
     task, session = started(keys)
+    _computing(monkeypatch)
     with keys.hub.pool.connection() as connection:
-        assert store.task_hold(connection, task, now(keys), state) is None
+        assert store.task_hold(connection, task) is None
     held = subject(keys, session, task, fable=True)
     recorded(keys, held, 5.0)
-    at = now(keys)
     with keys.hub.pool.connection() as connection:
-        found = store.task_hold(connection, task, at, state)
-        assert found == {
-            "session_id": session,
-            "urgency": "normal",
-            "threshold": 6.0,
-            "variant": "fable",
-            "held_since": format_time(held.now),
-            "figure": None,
-        }
-        figure[0] = figure_at(4.5, held.now)
-        again = store.task_hold(connection, task, at, state)
-        assert again is not None
-        assert again["figure"] == {"free_percent": 4.5, "measured_at": format_time(held.now)}
-    assert asked == [(UUID(keys.org), True), (UUID(keys.org), True)]
+        found = store.task_hold(connection, task)
+    # the figure the hold began at is stored with it and shown at once
+    assert found == {
+        "session_id": session,
+        "urgency": "normal",
+        "threshold": 6.0,
+        "variant": "fable",
+        "held_since": format_time(held.now),
+        "figure": {"free_percent": 5.0, "measured_at": format_time(held.now)},
+    }
+    later = held.now + timedelta(minutes=1)
+    # the other variant's figure is not the hold's; a newer computation without a figure shows none
+    _keep(keys, rule.GENERAL, (1.0, later), later)
+    _keep(keys, rule.FABLE, None, later)
+    with keys.hub.pool.connection() as connection:
+        assert store.task_hold(connection, task)["figure"] is None  # type: ignore[index]
+    # an older computation changes nothing, a newer one replaces the stored figure
+    _keep(keys, rule.FABLE, (9.0, held.now), held.now)
+    _keep(keys, rule.FABLE, (4.5, later), later)
+    with keys.hub.pool.connection() as connection:
+        again = store.task_hold(connection, task)
+    assert again is not None
+    assert again["figure"] == {"free_percent": 4.5, "measured_at": format_time(later)}
+    assert keys.rows("SELECT count(*) FROM hub.urgency_figure") == [(2,)]
     # the urgency and the threshold of the task's current urgency, the one that decides the release; the row keeps the
-    # urgency it was held at, and a task that is `urgent` now names no hold (and reads no figure)
+    # urgency it was held at, and a task that is `urgent` now names no hold
     for urgency, threshold in (("low", 10.0), ("high", 3.0), ("urgent", None)):
         keys.execute("UPDATE hub.task SET urgency = %s WHERE id = %s", urgency, task)
         with keys.hub.pool.connection() as connection:
-            shown = store.task_hold(connection, task, at, state)
+            shown = store.task_hold(connection, task)
         if threshold is None:
             assert shown is None
         else:
             assert shown is not None
             assert (shown["urgency"], shown["threshold"]) == (urgency, threshold)
             assert shown["held_since"] == format_time(held.now)
-    assert len(asked) == 4
     assert [row[:2] for row in holds(keys, session)] == [("normal", 6.0)]
     keys.execute("UPDATE hub.task SET urgency = 'normal' WHERE id = %s", task)
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     with keys.hub.pool.connection() as connection:
-        assert store.task_hold(connection, task, at, state) is None
+        assert store.task_hold(connection, task) is None
 
 
 def test_the_holds_of_my_subscriptions(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    asked: list[UUID] = []
-
-    def org_figures(_connection: Any, org: UUID, _now: Any, _platform: Any) -> tuple[OrgFigure | None, None]:
-        asked.append(org)
-        return figure_at(5.5, now(keys)), None
-
-    monkeypatch.setattr(rule, "org_figures", org_figures)
+    _computing(monkeypatch)
     writer = keys.bill.scene.writer.id
     with keys.hub.pool.connection() as connection:
-        empty = store.summary_holds(connection, writer, now(keys), None)
-    # an organization that holds no task is left out, and no figure of it is read
+        empty = store.summary_holds(connection, writer)
+    # an organization that holds no task is left out
     assert empty == {"thresholds": {"low": 10.0, "normal": 6.0, "high": 3.0}, "orgs": []}
-    assert asked == []
     _hold_of(keys)
     with keys.hub.pool.connection() as connection:
-        one = store.summary_holds(connection, writer, now(keys), None)
-    assert one["orgs"] == [{"org_id": keys.org, "held": 1, "general": 5.5, "fable": None}]
-    assert asked == [UUID(keys.org)]
+        one = store.summary_holds(connection, writer)
+    # the figure the hold began at (general); the other variant has none stored yet
+    assert one["orgs"] == [{"org_id": keys.org, "held": 1, "general": 5.0, "fable": None}]
+    _keep(keys, rule.FABLE, (5.5, now(keys)), now(keys))
+    with keys.hub.pool.connection() as connection:
+        both = store.summary_holds(connection, writer)
+    assert both["orgs"] == [{"org_id": keys.org, "held": 1, "general": 5.0, "fable": 5.5}]
     task, first = _hold_of(keys)
     # a second held session of the same task counts the task once
     second = str(uuid7())
@@ -343,15 +353,25 @@ def test_the_holds_of_my_subscriptions(keys: Keys, monkeypatch: pytest.MonkeyPat
     _ended_task, ended = _hold_of(keys)
     keys.execute("UPDATE hub.session SET state = 'failed' WHERE id = %s", ended)
     with keys.hub.pool.connection() as connection:
-        assert store.summary_holds(connection, writer, now(keys), None)["orgs"][0]["held"] == 2
+        assert store.summary_holds(connection, writer)["orgs"][0]["held"] == 2
         # a user of no organization
-        assert store.summary_holds(connection, uuid7(), now(keys), None)["orgs"] == []
+        assert store.summary_holds(connection, uuid7())["orgs"] == []
 
 
 def test_my_subscriptions_name_the_most_held_organizations_first(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """Only organizations that hold a task, the most held first, then by ID (the line of "My subscriptions" is
-    bounded, section 7 point 3)."""
-    monkeypatch.setattr(rule, "org_figures", lambda *_args: (None, None))
+    bounded, section 7 point 3); the workgroups are read only for an organization with an open hold."""
+    _computing(monkeypatch)
+    read_for: list[UUID] = []
+    from agent_hub.attention import read  # noqa: PLC0415 - the function the store imports at its call
+
+    readable_workgroups = read.readable_workgroups
+
+    def counted(connection: Any, org: UUID, user: UUID) -> list[UUID]:
+        read_for.append(org)
+        return readable_workgroups(connection, org, user)
+
+    monkeypatch.setattr(read, "readable_workgroups", counted)
     scene = UUID(keys.org)
     # three more organizations of the user: two hold one task each (ordered by ID), one holds none
     first, second, idle = sorted((UUID(uuid7()), UUID(uuid7()), UUID(uuid7())), key=str)
@@ -393,27 +413,51 @@ def test_my_subscriptions_name_the_most_held_organizations_first(keys: Keys, mon
                 keys.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", readable[org], task)
             assert recorded(keys, subject(keys, session, task, org=org), 5.0).hold
     with keys.hub.pool.connection() as connection:
-        orgs = store.summary_holds(connection, writer, now(keys), None)["orgs"]
+        orgs = store.summary_holds(connection, writer)["orgs"]
     assert [(entry["org_id"], entry["held"]) for entry in orgs] == [
         (str(scene), 2),
         (str(first), 1),
         (str(second), 1),
     ]
+    assert sorted(read_for, key=str) == sorted([scene, first, second], key=str)
 
 
-def test_the_reads_through_the_real_figure(keys: Keys) -> None:
-    """Without a stand-in: the task page and "My subscriptions" name the organization's figure of the summary."""
+def test_the_figures_are_computed_for_the_organizations_with_an_open_hold(keys: Keys) -> None:
+    """`keep_figures` (the sweep): both variants of every organization with an open hold of a live session, with the
+    one computation of the summary; the reads then name them."""
     _further(keys, keys.bill.scene.writer.id, 95.0)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert store.keep_figures(connection, now(keys), None) == 0
+    assert keys.rows("SELECT count(*) FROM hub.urgency_figure") == [(0,)]
     task, session = _hold_of(keys)
+    keys.execute("UPDATE hub.urgency_figure SET free_percent = 1, measured_at = %s", now(keys))
+    later = now(keys) + timedelta(seconds=60)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert store.keep_figures(connection, later, None) == 1
+    assert keys.rows("SELECT variant, computed_at FROM hub.urgency_figure ORDER BY variant") == [
+        ("fable", later),
+        ("general", later),
+    ]
     with keys.hub.pool.connection() as connection:
-        found = store.task_hold(connection, task, now(keys), None)
-        mine = store.summary_holds(connection, keys.bill.scene.writer.id, now(keys), None)
+        found = store.task_hold(connection, task)
+        mine = store.summary_holds(connection, keys.bill.scene.writer.id)
     assert found is not None
     assert found["session_id"] == session
     assert found["figure"]["free_percent"] == pytest.approx(5.0)
     [org] = mine["orgs"]
     assert (org["org_id"], org["held"]) == (keys.org, 1)
     assert org["general"] == org["fable"] == pytest.approx(5.0)
+    # an organization without any subscription figure: both variants stored as none
+    keys.execute("UPDATE hub.urgency_hold SET org_id = %s", uuid7())
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert store.keep_figures(connection, later, None) == 1
+    assert keys.rows("SELECT count(*) FROM hub.urgency_figure WHERE free_percent IS NULL AND measured_at IS NULL") == [
+        (2,)
+    ]
+    # the hold of a session that ended counts no more
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert store.keep_figures(connection, later, None) == 0
 
 
 def test_a_hold_is_written_under_the_task_lock_in_the_callers_transaction(keys: Keys) -> None:

@@ -352,6 +352,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("access_limit", ORG_ROWS),
     # the holds of the org's main sessions by their task's urgency (ADR-1148 section 6): ended by a mark, never deleted
     TableRule("urgency_hold", ORG_ROWS),
+    # the figure of the org per variant as the hub last computed it for those holds (ADR-1148 section 7): overwritten
+    # by a newer computation, never deleted
+    TableRule("urgency_figure", ORG_ROWS),
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),
     TableRule("operation", ORG_ROWS),
     TableRule("operation_transition", OPERATION_ROWS, append_only=True),
