@@ -211,7 +211,9 @@ The hub is operated as exactly one process
     The figures are those of the price list in force when it names `per_package_hour` (`charged` true, `price_list_valid_from` its start), else those of the price list of 2026-12-14 (`12-billing.md` §2; `charged` false and `price_list_valid_from` null while billing is off).
     The Mac hour is `mac_packages` × `per_package_hour` and its minimum charge `mac_minimum_hours` × that hour, both derived; a VM is charged by its held milliseconds (`vm_billing_granularity`).
     `mac_booking` is whether the hub switch `mac_booking` is on (rule E-86, ADR-1106): only then a Mac is booked by the workgroup and moves between its agents; while it is off a Mac is held by a task or session (ADR-325).
-    Either way the hub charges `mac_minimum_hours` once per assignment (`12-billing.md` §2, `agent_hub.billing.outbox.mac_minimum`), so the public page shows the minimum whenever `mac_minimum_hours` is above 0.
+    While it is on, `mac_minimum_hours` is the minimum of one booking, which the hub charges once when the booking starts: the price list's `mac_minimum_hours`, never fewer than the 24 hours of the macOS licence, also while the list names none (`12-billing.md` §4, `agent_hub.billing.mac.minimum_hours`).
+    While it is off, `mac_minimum_hours` is the price list's (0 when it names none), which the hub charges once per assignment (`12-billing.md` §2, `agent_hub.billing.outbox.mac_minimum`).
+    The public page shows the minimum whenever `mac_minimum_hours` is above 0.
     The estimate of the calculator, not a request, puts each agent in a VM of its own: `requested_packages` is the smallest N with 2N GiB ≥ `agent_ram_gib` (1 to 24), `packages_per_agent` the next offered size of at least N (`rounded_up` when larger).
     It names that VM's cores, RAM and disk and counts `agents` (1 to 1000) of them per hour, day (24 h) and month (730 h).
     One parameter without the other or a value outside its range is `400 request_invalid` with the pointer of the parameter.

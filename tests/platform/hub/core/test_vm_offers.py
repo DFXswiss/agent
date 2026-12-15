@@ -16,7 +16,7 @@ import pytest
 from agent_hub.billing import prices
 from agent_hub.crypto.encoding import format_time
 from agent_hub.offers import routes as offers
-from tests.platform.hub.conftest import HubHarness, switched_off
+from tests.platform.hub.conftest import SWITCHED_OFF, HubHarness, switched_off
 from tests.platform.hub.device.support import CAPACITY, Fleet
 from tests.platform.hub.orgs.support import World
 
@@ -107,11 +107,28 @@ def test_the_offers_are_the_five_offered_sizes_of_class_m6_only(hub: HubHarness)
 @switched_off
 def test_mac_booking_follows_the_hub_switch(hub: HubHarness) -> None:
     """Rule E-86 lives behind the hub switch `mac_booking` (`src/agent_hub/features.json`): while it is off the route
-    says so; the figures of the Mac stay those of the price list, its minimum included, because the hub charges the
-    minimum once per assignment whatever the switch (`agent_hub.billing.outbox.mac_minimum`)."""
+    says so; the figures of the Mac stay those of the price list, its minimum included, because while it is off the hub
+    charges the list's minimum once per assignment (`agent_hub.billing.outbox.mac_minimum`)."""
     body = _get(hub, agent_ram_gib="8", agents="1").json()
     assert body["mac_booking"] is False
     assert (body["mac_per_hour_usd"], body["mac_minimum_hours"], body["mac_minimum_charge_usd"]) == (0.864, 24, 20.736)
+
+
+@pytest.mark.parametrize("switches", [None, SWITCHED_OFF], ids=["switched-on", "switched-off"])
+@pytest.mark.parametrize("hours", [0, 12])
+def test_the_mac_minimum_is_the_one_the_hub_charges(hub: HubHarness, switches: object, hours: int) -> None:
+    """While `mac_booking` is on, a Mac is charged the minimum of its booking, never fewer than the 24 hours of the
+    macOS licence (`agent_hub.billing.mac.minimum_hours`), so the route answers 24 hours under a list of 0 or 12; while
+    it is off the hub charges the list's own minimum once per assignment (`agent_hub.billing.outbox.mac_minimum`), so
+    the route answers the list's figure."""
+    document = json.loads(PRICE_LIST.read_text(encoding="utf-8"))
+    runtime = {"per_package_hour": 0.072, "mac_packages": 12, "mac_minimum_hours": hours}
+    _store(hub, 1, {**document, "runtime": runtime}, hub.clock() - timedelta(days=1))
+    body = _get(hub).json()
+    booking = switches is None  # the test hub's own state: every switch on
+    expected = 24 if booking else hours
+    assert (body["mac_booking"], body["charged"], body["mac_per_hour_usd"]) == (booking, True, 0.864)
+    assert (body["mac_minimum_hours"], body["mac_minimum_charge_usd"]) == (expected, round(expected * 0.864, 6))
 
 
 def test_the_prices_are_those_of_the_list_of_2026_12_14() -> None:
@@ -203,5 +220,6 @@ def test_charged_only_under_a_list_of_packages_in_force(hub: HubHarness) -> None
     body = _get(hub, agent_ram_gib="4", agents="2").json()
     assert (body["charged"], body["price_list_valid_from"]) == (True, format_time(since))
     assert (body["per_package_hour_usd"], body["offers"][-1]["price_per_hour_usd"]) == (0.1, 1.2)
-    assert (body["mac_per_hour_usd"], body["mac_minimum_hours"], body["mac_minimum_charge_usd"]) == (1.0, 2, 2.0)
+    # the test hub has `mac_booking` on: a booking costs at least the 24 hours of the macOS licence, not the list's 2
+    assert (body["mac_per_hour_usd"], body["mac_minimum_hours"], body["mac_minimum_charge_usd"]) == (1.0, 24, 24.0)
     assert (body["estimate"]["packages_total"], body["estimate"]["cost_per_hour_usd"]) == (4, 0.4)

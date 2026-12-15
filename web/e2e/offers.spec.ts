@@ -45,7 +45,8 @@ test('the offers, the Mac and the calculator show the route', async ({ page }) =
   await expect(page.getByTestId('offers.mac.price')).toContainText('$0.8640');
   await expect(page.getByTestId('offers.mac.price')).toContainText('as much as an Ubuntu VM with 12 CPU cores');
   // the Mac follows the test hub's switch `mac_booking` (`GET /v1/config`): on, the workgroup booking; off, the Mac of
-  // a task or session; its minimum shows either way, because the hub charges it once per assignment
+  // a task or session; its minimum shows either way: on, the 24 hours of a booking (the macOS licence), off, those of
+  // an assignment under the price list of 2026-12-14
   const config = (await (await page.request.get('/v1/config')).json()) as { features?: Record<string, boolean> };
   if (config.features?.mac_booking === true) {
     await expect(page.getByTestId('offers.mac.booking')).toBeVisible();

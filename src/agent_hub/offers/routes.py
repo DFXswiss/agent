@@ -14,8 +14,11 @@ none (rule E-58):
 - the package price, the hour of a dedicated Mac (`mac_packages` packages, derived), its minimum hours and the
   minimum charge (derived), and `mac_booking`: whether the hub switch `mac_booking` is on (`agent_hub.features`,
   rule E-86, ADR-1106) - only then a Mac is booked by the workgroup; while it is off a Mac is held by a task or session
-  (ADR-325). Either way the minimum hours are charged once per assignment (`agent_hub.billing.outbox.mac_minimum`), so
-  the page shows the minimum whenever they are above 0;
+  (ADR-325). The minimum hours are those the hub charges: while the switch is on, those of one booking, charged once
+  when it starts - the list's, never fewer than the 24 hours of the macOS licence, also while the list names none
+  (`agent_hub.billing.mac.minimum_hours`); while it is off, the list's `mac_minimum_hours` (0 when it names none),
+  charged once per assignment (`agent_hub.billing.outbox.mac_minimum`). The page shows the minimum whenever they are
+  above 0;
 - `charged`: whether a price list that names `per_package_hour` is in force now, with its `valid_from`; while none is
   (billing is off) the figures are those of the price list `docs/platform/billing/price-list-2026-12-14.json`
   (ADR-1085 D11), kept here as `PER_PACKAGE_HOUR`, `MAC_PACKAGES` and `MAC_MINIMUM_HOURS` (the docs directory is not
@@ -38,6 +41,7 @@ from decimal import Decimal
 from typing import Any
 
 from agent_hub import vm_size
+from agent_hub.billing import mac as booked_mac
 from agent_hub.billing import prices
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -134,6 +138,8 @@ def offers(terms_: Terms, memory: int | None, agents: int | None, *, mac_booking
         raise HubError("request_invalid", detail={"pointers": [f"/{missing}"]})
     price = terms_.per_package_hour
     mac = terms_.mac_packages * price
+    # the minimum the hub charges (module docstring): of a booking while the switch is on, of an assignment while off
+    minimum = booked_mac.minimum_hours(terms_) if mac_booking else terms_.mac_minimum_hours
     answer: dict[str, Any] = {
         "vm_class": vm_size.SOLD,
         "currency": prices.CURRENCY,
@@ -142,8 +148,8 @@ def offers(terms_: Terms, memory: int | None, agents: int | None, *, mac_booking
         "charged": terms_.valid_from is not None,
         "price_list_valid_from": None if terms_.valid_from is None else format_time(terms_.valid_from),
         "mac_per_hour_usd": _usd(mac),
-        "mac_minimum_hours": terms_.mac_minimum_hours,
-        "mac_minimum_charge_usd": _usd(terms_.mac_minimum_hours * mac),
+        "mac_minimum_hours": minimum,
+        "mac_minimum_charge_usd": _usd(minimum * mac),
         "mac_booking": mac_booking,
         "offers": [
             {

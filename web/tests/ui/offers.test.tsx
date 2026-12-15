@@ -1,6 +1,6 @@
 // U-WEB-ui-offers: the public page of the offers and prices at `/offers` (06-web.md section 2.4b, KONZEPT E-84 points 8
-// and 10, E-86): visible without sign-in, what an agent gets, the offers, the Mac and the calculator from the public hub
-// route (simulated here with the answer shape of ADR-1085 D14 and the switch `mac_booking`), in both languages.
+// and 10, E-86): visible without sign-in, what an agent gets, the offers, the Mac and the calculator from the public
+// hub route (simulated here with the answer shape of ADR-1085 D14 and the switch `mac_booking`), in both languages.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { formatMoney } from '../../src/core/i18n/format';
@@ -18,7 +18,9 @@ const PER_PACKAGE = 0.072;
 /** An amount as the page shows it, with the spaces the text matcher compares (`Intl` writes a no-break space). */
 const money = (usd: number, locale: 'de' | 'en'): string => formatMoney(usd, locale).replace(/\s/g, ' ');
 
-/** The Mac mini of the simulated route: the hour of 12 packages and the 24-hour minimum of a booking (0.864, 20.736). */
+/**
+ * The Mac mini of the simulated route: the hour of 12 packages and the 24-hour minimum of a booking (0.864, 20.736).
+ */
 const MAC = { hour: 12 * PER_PACKAGE, hours: 24, charge: 24 * 12 * PER_PACKAGE };
 
 /** The start of a price list in force, as the hub formats it (a test value). */
@@ -173,7 +175,8 @@ describe('the page of the offers and prices', () => {
       expect(within(section).getByTestId('offers.billing')).toHaveTextContent(billing);
       // billing is off on the route (charged false): the page says so instead of implying a charge
       expect(within(section).getByTestId('offers.not-charged')).toHaveTextContent(notCharged);
-      // calm pages C3: the five sizes stand in the one calm table of the app, no list of the page has more than ten rows
+      // calm pages C3: the five sizes stand in the one calm table of the app, no list of the page has more than
+      // ten rows
       const table = within(section).getByTestId('offers.table');
       expect(table.tagName).toBe('TABLE');
       expect(table).toHaveAttribute('aria-label', sizes);
@@ -227,11 +230,13 @@ describe('the page of the offers and prices', () => {
     expect(within(macOffer).getByTestId('offers.mac.price')).toHaveTextContent(money(MAC.hour, row.locale));
   });
 
-  it.each([true, false])('shows no minimum while the hub names no minimum hours (mac_booking %s)', async (booking) => {
-    await openOffers(['en-US'], { mac_booking: booking, mac_minimum_hours: 0, mac_minimum_charge_usd: 0 });
+  it('shows no minimum while the hub names no minimum hours (mac_booking false)', async () => {
+    // only with the switch off: a booking costs at least the 24 hours of the macOS licence, so while the switch is on
+    // the hub never names 0 hours (`agent_hub.billing.mac.minimum_hours`)
+    await openOffers(['en-US'], { mac_booking: false, mac_minimum_hours: 0, mac_minimum_charge_usd: 0 });
     const macOffer = await screen.findByTestId('offers.mac');
     expect(within(macOffer).queryByTestId('offers.mac.minimum')).toBeNull();
-    expect(within(macOffer).getByTestId(booking ? 'offers.mac.booking' : 'offers.mac.task')).toBeInTheDocument();
+    expect(within(macOffer).getByTestId('offers.mac.task')).toBeInTheDocument();
   });
 
   it.each([

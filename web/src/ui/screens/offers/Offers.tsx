@@ -1,6 +1,6 @@
 // The prices of the page `/offers` (KONZEPT E-84 point 8, ADR-1085 D14): the price message, the sizes of a VM the
 // route offers with their price per hour (`ResponsiveTable`, at most ten rows), the whole Mac mini with its hour
-// (E-84 point 10), its minimum of one assignment whenever the hub names minimum hours, and, only while the hub switch
+// (E-84 point 10), its minimum whenever the hub names minimum hours, and, only while the hub switch
 // `mac_booking` is on, the booking by the workgroup (E-86), otherwise the Mac of a task or session (ADR-325) - and
 // the calculator for a number of autonomous agents, whose need the route rounds up to the next size offered: its
 // heading open, its fields and result closed until they are asked for (`Disclosure`, calm pages C2), the result as the
@@ -247,8 +247,9 @@ function Sizes({ offers }: { readonly offers: Offers }) {
  * The whole Mac mini: its hour, as the hub names it - "as much as an Ubuntu VM with N cores" (E-84 point 10: the hour
  * of the largest VM) only while the hub names the same price for both, a comparison of two figures of the answer -
  * and how it is held: while the hub switch `mac_booking` is on, booked by the workgroup and shared by its agents
- * (E-86); otherwise held by one task or session (ADR-325). The minimum of one booking or assignment shows whenever the
- * hub names minimum hours: the hub charges them once per assignment whatever the switch (12-billing.md section 2).
+ * (E-86); otherwise held by one task or session (ADR-325). The minimum shows whenever the hub names minimum hours,
+ * as the hub charges them: while the switch is on once per booking, at least 24 hours (12-billing.md section 4), while
+ * it is off once per assignment (12-billing.md section 2).
  */
 function MacOfferLine({ mac, largest }: { readonly mac: MacOffer; readonly largest: VmOffer }) {
   const { t, locale } = useI18n();

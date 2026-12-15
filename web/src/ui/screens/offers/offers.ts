@@ -53,8 +53,9 @@ export interface VmEstimate {
 }
 
 /**
- * A whole Mac mini (the dedicated Mac, ADR-325): its hour and the minimum of one assignment (the macOS licence), which
- * the hub charges once per assignment whatever the switch (`agent_hub.billing.outbox.mac_minimum`).
+ * A whole Mac mini (the dedicated Mac, ADR-325): its hour and its minimum (the macOS licence) as the hub charges it:
+ * once per booking while the switch `mac_booking` is on (`agent_hub.billing.mac.minimum_hours`, at least 24 hours),
+ * once per assignment while it is off (`agent_hub.billing.outbox.mac_minimum`).
  */
 export interface MacOffer {
   readonly perHourUsd: number;
