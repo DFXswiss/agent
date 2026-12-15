@@ -140,7 +140,8 @@ def test_reviews_of_an_older_head_do_not_count(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Both reviews name the old head; a code change came after it (#947, #1137). A later change of `.md` files only
-    keeps a review, as the A38 rule says (CONTRIBUTING.md "Ready for review" point 2)."""
+    keeps Review 1, as the A38 rule says (CONTRIBUTING.md "Ready for review" point 2); Review 2 must name exactly the
+    merged head, the one rule of `github.merge` and auto-merge (#1228)."""
     policy(tmp_path, monkeypatch)
     github = start_github()
     old = head_of(github)
@@ -157,8 +158,35 @@ def test_reviews_of_an_older_head_do_not_count(
         assert refusal_code(op) == "review_head_mismatch"  # Review 2 still names the old head
         post(github, SECOND_RUN, head)
         docs = push(github, {"docs/notes.md": "notes\n"})
-        done = await r.run(sid, "github.merge", merge(docs), key="docs")
+        op = await r.run(sid, "github.merge", merge(docs), key="docs")
+        assert refusal_code(op) == "review_head_mismatch"  # Review 2 of the head before the `.md` change
+        assert repo(github).pulls[1].state == "open"
+        post(github, SECOND_RUN, docs)
+        done = await r.run(sid, "github.merge", merge(docs), key="docs-reviewed")
         assert done.state == "succeeded", done.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_review_2_whose_defects_are_false_is_no_review_2(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1228: `defects: false` is no count of defects (`false == 0` in Python): `github.merge` refuses it as it refuses
+    a missing Review 2, the same rule auto-merge applies (`review_rule._counted`)."""
+    policy(tmp_path, monkeypatch)
+    github = start_github()
+    head = head_of(github)
+    post(github, FIRST_RUN, head)
+    github.double.world.add_comment(
+        repo(github), 1, example(SECOND_RUN, head).replace('"defects":0', '"defects":false'), "octo-user"
+    )
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        op = await r.run(sid, "github.merge", merge(head))
+        assert refusal_code(op) == "review2_missing"
+        assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
 

@@ -1198,6 +1198,7 @@ agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
+agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it shown: the platform's own fix order (persons only)
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
 agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <user_id>   # or me; --as-task: the task's person again
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
@@ -1231,9 +1232,11 @@ agent-platform repo ignore list --org <org_id>                       # your igno
 once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
 approval gate's `agent/approval`, a second review without defects, the checks, no
 conflict, the merge criteria).
-It is never on by default and only a person switches it on: for a task with the working
-mode `auto_merge` (`task create --auto-merge`, short for `--mode auto_merge`), or for one pull request with `pr
-auto-merge ... on` (`off` stops it, `inherit` follows the task; the pull request wins).
+Since the owner decision of 2026-12-14 it is on by default: the hub merges every finished pull request into `develop`
+by itself (Review 1 and Review 2 without defects on the head, the checks green, no conflict, a valid pull request
+text), with the method the base allows, and tells the task's session when it merged and why a finished one cannot be
+merged; a person keeps one pull request out with `pr auto-merge ... off` (`inherit` and `on` take it back; the
+working mode `auto_merge`, `task create --auto-merge`, adds nothing more).
 Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).
@@ -1307,6 +1310,31 @@ it with `task follow`.
 The command refuses a pull request without a conflict (`pr_no_conflict` with the `reason`:
 `checking`, `clean`, `closed`, `merged`, `fork` for a branch in another repository) unless `--anyway`; a pull request
 linked to no task needs `--task`, one linked to several tasks as well.
+The instruction is version 2 (`instruction_version: 2`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews the repository requires for the merge commit and then goes back to its work.
+
+**Auto-fix of conflicts** (ADR-1088, while the hub has `auto_fix_conflicts` on): the hub keeps the current state of every pull request of the core repositories and reads GitHub itself.
+When a linked pull request turns conflicting there, the platform sends the same instruction to the responsible task as priority 1, once per pull request, head and base.
+The responsible task is the task with the role `created` if it is open, else the task that pushed last (`pushed`, `rebased` or `resolved_conflicts`) if it is open, else no task.
+With no task, the report goes to the assignee, else the owner, of the task of the newest `created` link, also when that task is closed.
+Without a `created` link it goes to the assignee, else the owner, of the task of the newest `pushed`, `rebased` or `resolved_conflicts` link.
+With neither link nobody is notified, and the platform audits that once per pull request and head.
+The instruction then comes ahead of every waiting prompt, after the step the session is in, and a task without a running session is started for it.
+`pr show` and `pr list` ask the platform for the auto-fix of the linked pull requests by repository and number, and carry on each link its pull request's `auto_fix` as the hub decided it (null for a pull request the platform keeps no state of).
+`pr show` carries the same fields for the pull request itself.
+`auto_fix` has `setting` (`on` unless a person switched it off), `effective`, `state` (`idle`, `ordered`, `handed`, `taken`, `blocked`), `reason` of a blocked one, `last_ordered_at`, the newest `order` and the hub's `step`.
+`auto_fix_line` says it in one line (`Auto-fix: on - last sent 2026-12-14 10:02 UTC`).
+An `auto_fix` the hub sent in another form is null, and `auto_fix_unverified` counts such pull requests.
+When that read fails, the links are still listed with null fields and `auto_fix_error` names the code.
+`auto_fix_step` names the step that unblocks a blocked state: its `reason`, the `text` for it and the hub's `url` (for a fork the GitHub App's install link), shown as the hub sends it.
+The reasons are `fork_unwritable` (install the platform's GitHub App on the fork's owner), `branch_protected`, `repo_not_allowed`, `identity`, `not_connected`, `merge_unsupported`, `no_task` (no open task to send it to), `wake_failed` and `undelivered`.
+Your user is told once per head and reason.
+`pr auto-fix <pull> off` stops it for that pull request (an instruction already handed runs to its end), and `on` switches it on again.
+Only a person may switch it, a session is refused (`forbidden`), so use it only when your user asks.
+The setting is one per pull request: the tool names it by repository and number in each organization of its links (`pulls`), and `links` lists the links it found.
+Without `on` or `off` it shows the setting.
+A pull request the platform keeps no state of in the organization (not in a core repository) ends as `hub_refused` `auto_fix_not_kept`; one no task is linked to yet is kept, and an admin of the organization may switch it.
+`task follow` shows each hand-over as an event `pr.fix_instruction` with its `line` ("agent.dfx.swiss sent the instruction 'fix merge conflicts' (priority 1) for owner/name#n: head ..., base develop at ...").
+While the hub has the feature off, `pr auto-fix` ends as `hub_refused` `auto_fix_conflicts_off`, and a link carries no `auto_fix`.
 
 Several members may instruct one task.
 `task queue` lists the prompts that wait for the session in the order they
@@ -2222,6 +2250,12 @@ agent-platform costs person --org <org_id> --user <user_id> --period 30d   # one
 agent-platform costs person --org <org_id> --user <user_id> --before <next_before>   # the next page
 agent-platform costs overview --org <org_id> --period 30d --all-people --people-sort real_desc --all-tasks --tasks-sort number_asc
 agent-platform costs person --org <org_id> --user <user_id> --sort number_desc --models-sort tokens_desc   # the hub orders
+agent-platform costs value --org <org_id> --period 30d           # AI value: API value and subscription value, factor
+agent-platform costs value --org <org_id> --period range --from 2026-12-01T00:00:00Z --to 2026-12-08T00:00:00Z --bucket day --all-tasks --tasks-sort subscription_desc
+agent-platform costs value --org <org_id> --all-people --people-sort tokens_desc --models-sort api_asc
+agent-platform costs value-settings --org <org_id>               # admins: the stored prices per tier and tiers
+agent-platform costs value-settings --org <org_id> --price max_20x=200 --price pro=none   # admins: monthly USD per tier
+agent-platform costs value-settings --org <org_id> --tier <subscription_id>=max_20x   # admins: the tier of a subscription
 agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform monitoring --org <org_id> --capacity --range 24h      # free device capacity over time, per device
@@ -2253,6 +2287,12 @@ second since the sample before, null without one or after a restart), `mem_share
 the sample), each session its `vm_id` and `context_share`, the overview a `summary` (devices with low capacity, VMs
 with a fresh memory alarm, entries assigned to no device or VM), and a series of `--range` (`15m`, `1h`, `6h`, `24h`,
 `7d`, `30d`, `90d`) the window the hub chose (`from`, `to`, `step`, `rollup`).
+The two charts of the monitoring page take the ranges `1h`, `5h`, `24h`, `7d`, `30d` and `90d` (default `24h`) while
+the hub has them switched on: `monitoring --capacity` gives the free device capacity in percent per step (`points`),
+the devices counted per step (`available`) and per device its own free percent (`devices`, `devices_truncated` when the
+hub cut its device list, `device_points` false when more devices are listed than the chart draws lines for, each
+device's `points` then empty); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
+work VMs with the mean cores and the share (`people`, most first) and the `total`, null where nothing was measured.
 `platform fleet` gives each VM its
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
 since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole
@@ -2419,6 +2459,28 @@ search by name or title on the hub (it reads neither): filter the printed rows.
 Hours before `recorded_since` are an even spread of earlier totals; egress after `egress_through` is not in yet.
 While
 the hub has the feature off the commands end with `hub_refused`, `reason` `cost_monitoring_off`.
+
+`costs value` is the AI value overview of an organization (ADR-1164), for every member: the tokens of a period valued twice.
+The **API value** (`api`) is what the tokens cost at API list prices (the computed token costs of `costs overview`, without any work-VM compute).
+The **subscription value** (`subscription`) is the subscription cost of the period (per counted subscription its tier's monthly price for the days it was active, a month being 30 days), spread over every token of the period at one price per token.
+Both are comparison values: nothing is charged, and they are never added.
+`labels` names both, `headline` shows both as USD text (display only); every amount, share and order is the hub's, in micro-USD, so the tool shows the same figures as the web page.
+The answer has `totals` (`tokens`, `spread_tokens`, `tasks`, `people`), `api` and `subscription` (each with `value_micro_usd` and `per_million_micro_usd`) and `factor` (the API value divided by the subscription cost; null without tokens or subscription cost).
+`factor_reason` is null when there is a factor, else the hub's code of why there is none, the first that applies: `no_subscriptions` (no subscription counted), `no_priced_subscription` (none has a tier with a price in force while it was active), `subscription_cost_zero` (the priced ones cost 0), `no_tokens` (the period has no tokens).
+`tiers` lists per tier its subscriptions, active days, the monthly price in force at the end of the period and its cost; `unassigned` counts the subscriptions without a tier, left out of the cost.
+A subscription whose tier had no price at any time it was active is left out of the cost too (`tiers_without_price`); a price cleared within the period still counts for the days before.
+Then come `series`, `tasks`, `people` (each with the `name` of the member list), `models`, `limits` (the caps the lists were cut at) and `assumptions` (codes of what the figures assume or leave out).
+`subscriptions` (each counted subscription with its `label`, tier, cost, `owner_id` with the member's `owner_name`, null when the owner is no active member, and `pool`) is in the answer of an admin only.
+A subscription counts when the rule of the shared subscriptions releases it for the organization (a further record whose use names the organization while its owner is an active member of it, or one the operator's pool reaches the organization through), or when it served one of the organization's sessions in the period (`counted_by` `use`, `served` or `both`).
+A use that names the organization while its owner is no active member of it adds nothing: such a record counts only for a period in which it served one of the organization's sessions, and only then can an admin give it a tier.
+A subscription a member may only look at (not released for the organization, never serving one of its sessions) is not counted (`view_only_not_counted`).
+The period options are those of `costs overview`; `--tasks-sort`, `--people-sort` and `--models-sort` take `api`, `subscription` or `tokens` (tasks also `number`, people also `tasks`), each `_desc` or `_asc`, default `api_desc`.
+The sums over all tasks of an organization come from `costs value` and `costs overview`, not from `task list`, which reads per workgroup and stays bound to the workgroups you read; a task you cannot read is listed with `readable: false` and its figures only.
+`costs value-settings` (admins) without options shows the stored settings: the newest price of every tier that has one and the newest tier of every subscription that has one (with `owner_name`).
+With options it sets the monthly price of a tier (`--price TIER=USD`, at most six decimals, `none` for no price from now on) and the tier of a subscription (`--tier SUBSCRIPTION=TIER` or `none`), each repeatable; the tiers are `pro`, `max_5x`, `max_20x`, `team_standard`, `team_premium` and `enterprise`.
+Every change is kept with its time and applies from then on; only a tier's first price also values the days before it, so it counts for the whole period.
+An entry out of form is `invalid_argument`, `reason` `ai_value_setting_invalid`; one the hub refuses is `hub_refused`, `reason` `ai_value_setting_refused`, with the `options` it names; a member who is no admin gets `not_admin` (a write also anyone else of a known organization); reading the settings of an organization you are no member of gets `not_found`.
+While the hub has the AI value off (its own switch, independent of cost monitoring) both commands end with `hub_refused`, `reason` `ai_value_off`.
 
 A used-up subscription is passed over: the next subscription of the organization, then DFX access over OpenRouter
 (`--fallback-platform`, on by default).

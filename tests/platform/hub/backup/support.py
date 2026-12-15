@@ -1277,6 +1277,17 @@ class Estate:
                 " booked_at, updated_at) VALUES (%s, %s, %s, 1000, 3, 1, %s, %s)",
                 (org, "B" * 21 + "Q", date(2026, 11, 20), now, now),
             ),
+            # the AI value settings (ADR-1164): a monthly price of a tier and the tier of a subscription
+            (
+                "INSERT INTO hub.subscription_tier_price (org_id, tier, valid_from, monthly_price_micro_usd, set_by)"
+                " VALUES (%s, 'max_20x', %s, 200000000, %s)",
+                (org, now, writer.id),
+            ),
+            (
+                "INSERT INTO hub.subscription_tier_assignment (org_id, credential_id, set_at, tier, set_by)"
+                " VALUES (%s, %s, %s, 'max_20x', %s)",
+                (org, new_id(), now, writer.id),
+            ),
             # the consumption per person and a withdrawn prompt (KOR-46)
             (
                 "INSERT INTO hub.charge_person_daily (org_id, day, user_id, kind, amount_micro_usd, quantity)"
@@ -1335,6 +1346,24 @@ class Estate:
                 "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt,"
                 " refusals, updated_at) VALUES (%s, 1, 'tag', 'merging', NULL, %s, %s, %s, 1, %s)",
                 (wg, "H" * 42 + "A", "F" * 42 + "Q", "01930033-0000-7000-8000-0000000006b0", now),
+            ),
+            # auto-fix of a pull request of the hub's central state: its setting, an order and its decision row
+            # (ADR-1088, migration 20261214082911_pr_auto_fix)
+            (
+                "INSERT INTO hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at)"
+                " VALUES ('01930033-0000-7000-8000-000000001088', %s, 'off', %s, %s)",
+                (org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, text,"
+                " session_id, ordered_at, handed_at) VALUES ('01930033-0000-7000-8000-000000001089',"
+                " '01930033-0000-7000-8000-000000001088', %s, %s, %s, %s, 'develop', 'handed', 'fix it', %s, %s, %s)",
+                (org, self.task, "1" * 40, "a" * 40, self.session, now, now),
+            ),
+            (
+                "INSERT INTO hub.pr_fix_state (pull_id, org_id, version, decided_at)"
+                " VALUES ('01930033-0000-7000-8000-000000001088', %s, 3, %s)",
+                (org, now),
             ),
             # who took part in it (ADR-650)
             (

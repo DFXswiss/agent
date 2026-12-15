@@ -116,6 +116,13 @@ itself. It decides centrally **who** watches what and keeps the result:
   main session, a session on no device or on a device that is not online, a session that ended while the conflict
   waits - then the device's; the job
   `contexts.pr_watch_untold` audits it on the task once per reason (`untold_pass`), also when no device reports at all.
+- **Auto-fix** (ADR-1088, feature `auto_fix_conflicts`): the decision is the hub's own on its central pull request state
+  (`agent_hub.autofix`). While the switch is on, an item carries `auto_fix {open, fixing}`: whether the link's watching
+  task has an order that is open, or taken while its turn runs, and the pull requests (`owner/name#n`) of those orders
+  (`autofix.store.fixing`); the device hands no conflict notice of its own only for a link whose pull request it opened
+  an open order's `chat {repo, number}` names, and reports that link told by the session that took the order
+  (`told_session_id`). A session auto-fix started
+  (`prompts.CONFLICT_FIX_REASON`) is never followed by a start of this watch (`_may_restart`).
 - **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended): an
   item may carry `text`, the codes of the rules the pull request's title and text break under the binding rule of its
   repository as the watching device judged them (`TEXT_CODES`; empty: they keep it) - also a text changed on GitHub
@@ -128,7 +135,7 @@ itself. It decides centrally **who** watches what and keeps the result:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast, get_args
@@ -142,6 +149,7 @@ from agent_hub.automerge import store as automerge
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
+from agent_hub.features import Switches
 from agent_hub.scheduler import load
 from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.derive import ENDING, STOPPING
@@ -278,6 +286,9 @@ def watched_for(link: str) -> str:
 
 
 _TASK = "COALESCE(i.task_id, l.task_id)"
+WATCHER, WATCHING_TASK = _WATCHER, _TASK
+"""`_WATCHER` and the watching task `_TASK`, imported by auto-fix (`agent_hub.autofix.store.fixing`, ADR-1088 section
+6), so an item names the pull requests the orders of the task this watch watches the link for fix."""
 _OPEN = "(t.state <> 'closed' OR i.task_id IS NOT NULL)"
 _TOLD = f"CASE WHEN ts.task_id = {_TASK} THEN w.told_key END"
 """The conflict a session of the watching task was told of: a key a session of another task took (the closed task
@@ -373,10 +384,13 @@ def _tell(row: tuple[Any, ...], now: datetime) -> bool:
     return bool(noticed) or cast(datetime, since) <= now - timedelta(seconds=TELL_AFTER_S)
 
 
-def assigned(connection: Connection, view: DeviceView, device: UUID, *, now: datetime) -> dict[str, Any]:
+def assigned(
+    connection: Connection, view: DeviceView, device: UUID, *, now: datetime, switches: Switches | None = None
+) -> dict[str, Any]:
     """`{items, notices}` of `GET /v1/device/pr-watch` (module docstring, "Assignment"); the item of a candidate for
     auto-merge carries `auto_merge` (`agent_hub.automerge.store.assignments`, ADR-695 section 10 point 2); every item
-    carries `tell` (`_tell`, module docstring, "Bound")."""
+    carries `tell` (`_tell`, module docstring, "Bound"), and `auto_fix {open, fixing}` while auto-fix is on (`switches`,
+    module docstring "Auto-fix")."""
     wgs = [UUID(wg) for _org, wg in view.assigned()]
     rows = connection.execute(_ASSIGNED, (wgs, device, ASSIGNED_MAX)).fetchall()
     candidates = automerge.assignments(connection, ((str(row[0]), row[1], row[2]) for row in rows))
@@ -401,6 +415,13 @@ def assigned(connection: Connection, view: DeviceView, device: UUID, *, now: dat
         candidate = candidates.get((item["wg_id"], item["epoch"], item["tag"]))
         if candidate is not None:
             item["auto_merge"] = candidate
+    if autofix_on(switches):
+        from agent_hub.autofix import store as autofix  # noqa: PLC0415 - auto-fix imports this module
+
+        fixing = autofix.fixing(connection, [(UUID(i["wg_id"]), i["epoch"], i["tag"]) for i in items])
+        for item in items:
+            named = fixing[(UUID(item["wg_id"]), item["epoch"], item["tag"])]
+            item["auto_fix"] = {"open": bool(named), "fixing": named}
     found = connection.execute(_NOTICES, (wgs, device, list(ENDING), NOTICES_MAX)).fetchall()
     notices = [
         {
@@ -591,7 +612,7 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
         " AND a.at >= s.created_at) FROM hub.session s WHERE s.id = %s",
         (session,),
     ).fetchone()
-    if row is None or row[2] == WAKE_REASON or row[3]:
+    if row is None or row[2] in (WAKE_REASON, prompts.CONFLICT_FIX_REASON) or row[3]:
         # a session the watch started, or one the closing of the task ended (a reopened task waits for a person)
         return False
     if row[0] != "failed":
@@ -600,10 +621,22 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
     return applies and recovery.attempt_number(connection, task.id) <= recovery.MAX_ATTEMPTS
 
 
-def _start(connection: Connection, task: TaskRow, *, now: datetime, online_seconds: int, effects: Effects) -> str:
-    """A new main session of the task for the notice, created at least one tick after the task's newest main session
+def _start(
+    connection: Connection,
+    task: TaskRow,
+    *,
+    now: datetime,
+    online_seconds: int,
+    effects: Effects,
+    reason: str = WAKE_REASON,
+    placed: Callable[[], None] | None = None,
+) -> str:
+    """A new main session of the task for the notice (or, `reason` `platform_conflict_fix`, for an order of auto-fix,
+    ADR-1088 section 6a), created at least one tick after the task's newest main session
     (as `agent_hub.tasks.service._prompt_time`: the order of the sessions never depends on a clock read before the
-    locks were taken)."""
+    locks were taken). `placed` runs after the placement is decided and before the session is created and audited: the
+    sweep of auto-fix takes the audit lock there (`autofix.wake`), so the placement's reads run without it; it may
+    raise to give the start up."""
     from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
 
     newest = connection.execute(
@@ -620,8 +653,10 @@ def _start(connection: Connection, task: TaskRow, *, now: datetime, online_secon
         task=task.id,
         model=load.task_model(connection, task.id),
     )
+    if placed is not None:
+        placed()
     created = UUID(uuid7(int(at.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`
-    create_main_session(connection, task, created, decision, at, actor=HUB, effects=effects, reason=WAKE_REASON)
+    create_main_session(connection, task, created, decision, at, actor=HUB, effects=effects, reason=reason)
     return "started"
 
 
@@ -822,6 +857,13 @@ def _shown_anew(previous: tuple[Any, ...] | None, item: Item, now: datetime) -> 
 def _untold_of(connection: Connection, wg_id: str, key: tuple[int, str], now: datetime, online: int) -> Any:
     """`untold` of one link as the list serves it (`untold`), None within the bound."""
     return untold(connection, UUID(wg_id), [key], now=now, online_seconds=online).get(key)
+
+
+def autofix_on(switches: Switches | None) -> bool:
+    """Whether auto-fix is on for the hub of `switches` (ADR-1088; None: a caller without switches, off)."""
+    from agent_hub.autofix import store as autofix  # noqa: PLC0415 - auto-fix imports this module
+
+    return autofix.enabled(switches)
 
 
 def link_frame(

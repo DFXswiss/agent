@@ -48,7 +48,7 @@ def test_the_operation_answer_of_an_older_guest_names_params_invalid(monkeypatch
 def test_every_gate_of_an_answer_has_its_older_form() -> None:
     """`answer_for` applies the older form of every gate in one table (`older_forms`), the size codes among them."""
     gates = [feature for feature, _form in guest_features.older_forms()]
-    assert len(gates) == len(set(map(repr, gates))) == 13
+    assert len(gates) == len(set(map(repr, gates))) == 14
     assert (guest_features.VM_CPUS, guest_features.without_size_codes) in guest_features.older_forms()
 
 

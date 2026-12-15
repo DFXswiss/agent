@@ -1,0 +1,76 @@
+"""The wake of a task whose newest main session ended while its order waits (ADR-1088 section 6a, decision 5).
+
+An order `ordered` (never handed, or ordered again after `lost`) of an open task whose newest main session ended
+(`failed`, `stopped`; not `stopping`) starts a new main session like a person's prompt would start it, also after a
+person's stop and after a failure HOT-51 would not retry: `contexts.watch._start` with the reason
+`prompts.CONFLICT_FIX_REASON`, which takes over the prompts its predecessor did not deliver. At most once per pull
+request and head (`hub.pr_fix.started_session_id`): when a session was started for an order of the same pull request and
+head already, the order ends `blocked/wake_failed` and a person is told once, so a failing task never loops. A closed
+task is never woken. An order of a pull request no longer in effect (the setting `off`, or the feature off;
+`store.in_effect`) is not woken: it ends `outdated` (section 7), also when a device reports a handed one `lost` after
+`off`. The task's prompt lock and its row are only tried (`_prompt_lock`, `contexts.watch._task_free`),
+never waited for; when another writer holds one of them, the next pass wakes it. The sweep (`detect.sweep_pass`) is the
+only caller: a device's `lost` re-opens the order and the next pass wakes the task (ADR-1191 section 4). The global
+audit lock is tried only after the new session's placement is decided, right before the session is created and
+audited (`watch._start`'s `placed`), so the sweep holds it from there to its commit.
+"""
+
+from __future__ import annotations
+
+from typing import cast
+
+from agent_hub.sessions.derive import ENDING, STOPPING
+from agent_hub.sessions.prompts import CONFLICT_FIX_REASON
+from agent_hub.sessions.taskstate import TaskRow, lock_task
+
+from . import store
+
+
+def _prompt_lock(connection: store.Connection, task_id: object) -> bool:
+    """The task's prompt lock (`tasks.service.PROMPT_LOCK`), tried and never waited for: a person's follow-up written at
+    the same moment is received after the new session, and a wake never waits for one."""
+    from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415 - the tasks area imports the contexts area
+
+    row = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
+    return bool(cast(tuple[bool], row.fetchone())[0])
+
+
+def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -> None:
+    """Wake the task of an `ordered` order whose newest main session ended (module docstring)."""
+    from agent_hub.contexts import watch  # noqa: PLC0415 - the watch imports this package for its assignment
+
+    connection = decision.connection
+    if order.state == store.ORDERED and not store.in_effect(connection, decision.switches, order.pull_id):
+        # switched off (or the feature is off): the order ends instead of waking a session (ADR-1088 section 7)
+        store.end(decision, [order], (store.ORDERED,), store.OUTDATED)
+        return
+    newest = store.newest_session(connection, order.task)
+    if order.state != store.ORDERED or newest is None or newest[1] not in ENDING or newest[1] == STOPPING:
+        return
+    started = connection.execute(
+        "SELECT 1 FROM hub.pr_fix WHERE pull_id = %s AND head_sha = %s AND started_session_id IS NOT NULL",
+        (order.pull_id, order.head_sha),
+    ).fetchone()
+    if started is not None:
+        blocked = store.set_row(connection, order, state=store.BLOCKED, reason=store.WAKE_FAILED, ended_at=decision.now)
+        decision.audit(blocked, store.BLOCKED)
+        store.notify(decision, blocked)
+        return
+    if not _prompt_lock(connection, order.task) or not watch._task_free(connection, order.task, "UPDATE"):
+        return  # a person's prompt or another writer holds the task: the next pass wakes it
+    task = cast(TaskRow, lock_task(connection, order.task))
+    if task.state == "closed":
+        return
+    watch._start(
+        connection,
+        task,
+        now=decision.now,
+        online_seconds=online_seconds,
+        effects=decision.effects,
+        reason=CONFLICT_FIX_REASON,
+        # the session's own audit rows are appended as it is created: the sweep tries the audit lock only there, after
+        # the placement's reads, and gives the step up when another transaction holds it (`store.AuditHeld`)
+        placed=(lambda: store.try_audit_lock(connection)) if decision.try_lock else None,
+    )
+    session = cast(tuple[object, str, object], store.newest_session(connection, order.task))
+    decision.audit(store.set_row(connection, order, started_session_id=session[0]), "started")

@@ -1590,10 +1590,10 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the session's guest makes the hold of `workvm_exec` and `test.run` and hands the runner the refusal code, and the central executor gives the CI controller its answer
 - ID: E-60
   - Ref: [E-60](../KONZEPT.md#e-60)
-  - Rule (short): Auto-merge is set per task (working mode `auto_merge`) and per pull request (on, off, as the task; the pull request wins), switched on only by a person (a session may switch it off); a platform driver, not a model, merges a pull request with auto-merge into an allowed base such as `develop` once every condition holds on exactly its current head;
+  - Rule (short): Auto-merge is on by default since the owner decision of 2026-12-14 (ADR-695, merge by default): a person may set a pull request `off` (the opt-out) or stop the workgroup's switch, and a session may switch it off; a platform driver, not a model, merges every other linked pull request into an allowed base such as `develop` once every condition holds on exactly its current head;
     never into a release branch (`staging`, `main`) and never a change of the merge gate itself; people watch the releases and merge the release pull requests by hand.
-  - Status: offen
-  - Where: concept only, not ordered: [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (proposed; owner decisions §9)
+  - Status: teils
+  - Where: [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (accepted; built as §10 and the addendum "Owner decision of 2026-12-14: merge by default" say; still open there under "Not built"), runbook [auto-merge](../runbooks/auto-merge.md)
 - ID: E-61
   - Ref: [E-61](../KONZEPT.md#e-61)
   - Rule (short): Hard rule: every view of a thing in the web app (an overview, a list, a figure, a form) exists in exactly one place; elsewhere at most a link to it ("Go to your AI subscriptions"), never a second rendering.

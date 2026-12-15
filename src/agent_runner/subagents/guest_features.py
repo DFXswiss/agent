@@ -48,6 +48,8 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   it. As for every gate, a session whose VM or golden the store does not know, or whose guest version does not read,
   counts as such an older guest on purpose: it gets `params_invalid`, which every guest accepts, instead of a refusal
   it may not be able to read; a session without a VM yet (`vm_id` None) counts as current.
+- A guest without `RELEASES` knows no operation error code `merge_release_base` (`github.merge` of a release):
+  `without_release_codes(answer)` and `code_for` name it `rights_denied` with the same message (`RELEASE_CODES`).
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
@@ -173,8 +175,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
     `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
-    without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_app_logins` before `APP_LOGINS`, `task_scope`
-    before `MAC_BOOKING`), in the order of `older_forms`."""
+    without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_release_codes` without `RELEASES`,
+    `without_app_logins` before `APP_LOGINS`, `task_scope` before `MAC_BOOKING`), in the order of `older_forms`."""
     out = dict(answer)
     for feature, form in older_forms():
         if not await current_guest(db_or_conn, vm_id, feature):
@@ -192,6 +194,7 @@ def older_forms() -> tuple[tuple[Feature, Callable[[Mapping[str, Any]], dict[str
         (LABELS, without_label_codes),
         (REVIEWS, without_review_codes),
         (VM_CPUS, without_size_codes),
+        (RELEASES, without_release_codes),
         (RESOURCES, without_resources),
         (RELEASE_IN_USE, without_in_use),
         (WAITING, without_waiting),
@@ -284,16 +287,18 @@ def code_for(
     labels: bool = True,
     reviews: bool = True,
     sizes: bool = True,
+    releases: bool = True,
 ) -> Any:
     """An operation error code in the form a guest accepts: `older_code` before `FORKS`, `move_code` without
     `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS`, `review_code` without `REVIEWS`, `size_code`
-    without `VM_CPUS` (`list_operations`, `list_workgroup_operations`)."""
+    without `VM_CPUS`, `release_code` without `RELEASES` (`list_operations`, `list_workgroup_operations`)."""
     found = code if forks else older_code(code)
     found = found if moves else move_code(found)
     found = found if hosts else host_code(found)
     found = found if labels else label_code(found)
     found = found if sizes else size_code(found)
-    return found if reviews else review_code(found)
+    found = found if reviews else review_code(found)
+    return found if releases else release_code(found)
 
 
 VM_CPUS = Change("ADR-1085-vm-cpus")
@@ -315,6 +320,28 @@ def without_size_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
     error = out.get("error")
     if isinstance(error, dict):
         out["error"] = {**error, "code": size_code(error.get("code"))}
+    return out
+
+
+RELEASES = Change("MERGE-RELEASE-BASE")
+"""The guest change that knows the operation error code `merge_release_base` (`github.merge` of a release, which a
+person merges)."""
+RELEASE_CODES = {"merge_release_base": "rights_denied"}
+"""The operation error code of `RELEASES` -> the code a guest without it knows (the message stays)."""
+
+
+def release_code(code: Any) -> Any:
+    """The code a guest without `RELEASES` knows; any other value as it is."""
+    return RELEASE_CODES.get(code, code) if isinstance(code, str) else code
+
+
+def without_release_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `RELEASES` accepts: `merge_release_base` named
+    `rights_denied`, with its message."""
+    out = dict(answer)
+    error = out.get("error")
+    if isinstance(error, dict):
+        out["error"] = {**error, "code": release_code(error.get("code"))}
     return out
 
 

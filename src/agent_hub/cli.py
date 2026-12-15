@@ -82,7 +82,7 @@ def log_config() -> dict[str, Any]:
 
 def build_server(config: HubConfig) -> uvicorn.Server:
     """The uvicorn server of the hub app."""
-    app = create_app(config)
+    app = create_app(config, freeze_heap=True)
     settings = uvicorn.Config(
         app,
         host=config.bind_host,

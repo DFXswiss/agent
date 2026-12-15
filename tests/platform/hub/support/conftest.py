@@ -16,7 +16,6 @@ from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.keys import ed25519_public_raw
 from agent_hub.log.entries import entry_hash, sign_platform_entry
 from agent_hub.orgs import logs
-from agent_hub.platform import log as platform_log
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import HubHarness, root_private_key
 from tests.platform.hub.orgs.support import Actor, World
@@ -72,7 +71,7 @@ class Roots:
 
 @pytest.fixture(autouse=True)
 def fresh_state() -> Iterator[None]:
-    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS, platform_log.CACHE):
+    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS):
         cache.clear()
     signals.configure()
     yield

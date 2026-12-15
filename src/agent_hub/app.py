@@ -10,7 +10,8 @@ notification kinds of work management (`<area>/notification_kinds.py:KINDS`). Th
 middleware stack is `SecurityHeaders` → `HubPipeline` → routes. Only `/v1/…` (API), `/assets/…` and the SPA routes
 exist; none of the legacy routes (`/api/…`, `/sync/…`, `/auth/…`, `/pair…`, `/health`).
 
-The lifespan opens the writer pool (unless one is given), starts the read-log writer, the live service of the process
+The lifespan opens the writer pool (unless one is given), verifies the stored platform log once
+(`agent_hub.orgs.logs.warm_platform_state`), starts the read-log writer, the live service of the process
 (`agent_hub.stream.service`, `app.state.stream`: browser streams, device sockets, the LISTEN/NOTIFY bus) and the job
 runner, and on shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
 pool it opened.
@@ -19,6 +20,7 @@ pool it opened.
 from __future__ import annotations
 
 import asyncio
+import gc
 import re
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -45,6 +47,7 @@ from agent_hub.http.routing import HubRouter, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
+from agent_hub.orgs import logs as org_logs
 from agent_hub.registry import JOBS, KEY_RESOLVERS, ROUTERS, RegistryError, concat_sequences, discover, merge_mappings
 from agent_hub.scheduler import load as scheduler_load
 from agent_hub.sessions import rows as session_rows
@@ -106,6 +109,18 @@ def _configure_registries(config: HubConfig) -> None:
     event_store.configure(config.features.off_kinds())
 
 
+def freeze_start_heap() -> None:
+    """Collect once, then move every object the start built into the permanent generation (`gc.freeze`), right before
+    the hub serves (ADR-1300).
+
+    Those objects - modules, the routes, the models and their validators, the registries - live as long as the process.
+    Each full collection of the collector walks every object of the oldest generation, so these alone made each one
+    take tens of milliseconds, and it runs inside whichever request allocated at that moment. Frozen, they are no
+    longer walked; what the hub allocates while it serves is collected as before."""
+    gc.collect()
+    gc.freeze()
+
+
 def create_app(
     config: HubConfig,
     *,
@@ -116,8 +131,10 @@ def create_app(
     jobs: Iterable[Job] | None = None,
     run_jobs: bool = True,
     read_log_window: float = READ_WINDOW_SECONDS,
+    freeze_heap: bool = False,
 ) -> FastAPI:
-    """The hub app; the defaults discover every extension point (tests pass their own)."""
+    """The hub app; the defaults discover every extension point (tests pass their own). With `freeze_heap` (the
+    served hub, `agent_hub.cli.build_server`) the start ends with `freeze_start_heap`."""
     key_resolvers = dict(merge_mappings(KEY_RESOLVERS) if resolvers is None else resolvers)
     check_resolvers(key_resolvers)
     job_list = check_jobs(concat_sequences(JOBS) if jobs is None else jobs)
@@ -147,6 +164,8 @@ def create_app(
         app.state.hub = context
         runner = JobRunner(job_list, context)
         try:
+            # the whole platform log is verified here, before the hub serves, not in the first request (ADR-1300)
+            await asyncio.to_thread(org_logs.warm_platform_state, active, config.platform_root_key)
             await runner.prepare()
         except BaseException:  # also a cancelled start closes the own pool
             if own_pool:
@@ -158,6 +177,8 @@ def create_app(
         await stream.start()
         if run_jobs:
             runner.start()
+        if freeze_heap:
+            freeze_start_heap()
         try:
             yield
         finally:

@@ -112,6 +112,10 @@ only when no person stopped the session and the closing of the task did not end 
 attempt."""
 MOVE_REASON = "device_short"
 """The reason with which a device ends a session it released so that its task moves (ADR-631 section 3)."""
+CONFLICT_FIX_REASON = "platform_conflict_fix"
+"""The reason of the first transition of the session auto-fix starts for an order of a task whose newest main session
+ended (`agent_hub.autofix.store.wake`, ADR-1088 section 6a): like a person's prompt, also after a person's stop or a
+failure HOT-51 would not retry, at most once per pull request and head; it takes over like HOT-51's attempt."""
 HELD_FOR_MOVE = "(release_requested_at IS NOT NULL AND release_closed_at IS NULL)"
 """SQL over a `hub.session` row that has not begun to end: its mark `release_requested` is open, so the hub holds its
 prompts back (`agent_hub.capacity.marks`, ADR-631 section 3 step 1)."""
@@ -140,13 +144,14 @@ RETRY_REASONS = (
     RECOVERY_REASON,
     BRANCH_REASON,
     MOVE_REASON,
+    CONFLICT_FIX_REASON,
 )
 """First-transition reasons of a main session that takes over the undelivered prompts of the one before it, also when
 that one `failed`: the hub's attempts, the successor after a device failure (ADR-087 section 3) and the successor of a
 start the hub ended on a device without the task's chosen model (`model_outdated`, ADR-641 section 2 as amended,
 `agent_hub.models.choice.replace_outdated`), the conflict watch's
-start (ADR-608; `agent_hub.sessions.recovery.attempt_number` counts on across it) and the next session of a task that
-moved off a device short of room (ADR-631 section 3 step 4)."""
+start (ADR-608; `agent_hub.sessions.recovery.attempt_number` counts on across it), the next session of a task that
+moved off a device short of room (ADR-631 section 3 step 4) and auto-fix's start for an order (ADR-1088 section 6a)."""
 
 
 @dataclass(frozen=True)

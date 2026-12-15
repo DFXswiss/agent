@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-costs-value-settings.request.json",
+  "title": "GET /v1/orgs/{org}/costs/value/settings request",
+  "description": "query parameters: none (ADR-1164 section 4)",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

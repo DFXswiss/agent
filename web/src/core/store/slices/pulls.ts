@@ -12,12 +12,18 @@
 //   checked `pull_state` and the local time of the read, or `failed` with the code of the whole request. A status that
 //   is not `ready` keeps the last checked state (`last`), so what was learnt from it (the head branch of the fix
 //   feedback) survives a new read.
+// - `autoFix`: per organization and pull request (`autoFixKey`: the organization and `pullKey`, the repository in lower
+//   case), the hub's `auto_fix` (ADR-1088 sections 10 and 13) as its last read by repository and number answered it:
+//   the value, or null when the hub's central state does not hold the pull request. A pull request without an entry
+//   was not read (or its read failed) and shows nothing of auto-fix. The link rows and the `pr_watch` frame carry
+//   nothing of it (contracts/changes/PR-AUTO-FIX.md).
 // - the live frame `pr_watch` (PR-LIST-OPEN) sets the kept state (`watch`) and the `untold` of ADR-608 of a link the
 //   browser holds, or clears either when the frame carries none, so its row changes as a device's watch report or the
 //   hub's pass over the bound arrives (`frames`); a kept state newer than a device answer wins over it (`supersede`).
 //
 // The action functions and selectors live in `core/pulls/state.ts`: slices load with the first screen, the pull-request
 // code only when it is shown (06-web.md section 12.2).
+import { parseTime } from '../../encoding/time';
 import { type PullRef, pullKey } from '../../pulls/address';
 import type { PullState } from '../../pulls/checks';
 import { isRecord } from '../../registry';
@@ -93,6 +99,134 @@ export interface PullCounts {
   readonly stale: number;
 }
 
+/** The setting of a pull request's automatic conflict resolution (ADR-1088 section 7): one without a record is `on`. */
+export type AutoFixSetting = 'on' | 'off';
+
+/** `state` of `auto_fix` (`pr_link_auto_fix`): idle, or that of the newest open or blocked order. */
+export const AUTO_FIX_STATES = ['idle', 'ordered', 'handed', 'taken', 'blocked'] as const;
+
+/** `reason` of a blocked state (`enums/auto-fix-reasons.json`, ADR-1088 section 8). */
+export const AUTO_FIX_REASONS = [
+  'fork_unwritable',
+  'branch_protected',
+  'repo_not_allowed',
+  'identity',
+  'not_connected',
+  'merge_unsupported',
+  'no_task',
+  'wake_failed',
+  'undelivered',
+] as const;
+
+/** The states of an order of the hub (`enums/auto-fix-states.json`, ADR-1088 section 13). */
+export const AUTO_FIX_ORDER_STATES = [
+  'ordered',
+  'handed',
+  'taken',
+  'outdated',
+  'superseded',
+  'lost',
+  'blocked',
+] as const;
+
+export type AutoFixReason = (typeof AUTO_FIX_REASONS)[number];
+
+/** The step that unblocks a blocked state, as the hub names it (ADR-1088 section 8): its reason and, for an unwritable
+ *  fork, the install link of the platform's GitHub App on the fork's owner (null for every other reason). */
+export interface AutoFixStep {
+  readonly reason: AutoFixReason;
+  readonly url: string | null;
+}
+
+/** `auto_fix` (`pr_link_auto_fix` of contracts/api/objects.json) as a row shows it; the client decides none of it
+ *  (E-58). */
+export interface AutoFix {
+  readonly setting: AutoFixSetting;
+  /** The hub's decision whether auto-fix is in effect for the pull request. */
+  readonly effective: boolean;
+  readonly state: (typeof AUTO_FIX_STATES)[number];
+  /** The reason of a blocked state, else null. */
+  readonly reason: AutoFixReason | null;
+  /** When the hub last ordered a fix of the pull request; null when never. */
+  readonly lastOrderedAt: string | null;
+  /** The newest order, null when there is none. */
+  readonly order: {
+    readonly id: string;
+    readonly state: (typeof AUTO_FIX_ORDER_STATES)[number];
+    readonly at: string;
+  } | null;
+  /** The step that unblocks a blocked state, null otherwise. */
+  readonly step: AutoFixStep | null;
+}
+
+const AUTO_FIX_KEYS = ['setting', 'effective', 'state', 'reason', 'last_ordered_at', 'order', 'step'];
+const ORDER_KEYS = ['id', 'state', 'at'];
+const STEP_KEYS = ['reason', 'url'];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+const isReason = (value: unknown): value is AutoFixReason => (AUTO_FIX_REASONS as readonly unknown[]).includes(value);
+
+function isTime(value: unknown): value is string {
+  try {
+    parseTime(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const exactKeys = (value: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean =>
+  Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+
+function parseOrder(value: unknown): AutoFix['order'] | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || !exactKeys(value, ORDER_KEYS)) return undefined;
+  const { id, state, at } = value;
+  if (typeof id !== 'string' || !UUID.test(id) || !isTime(at)) return undefined;
+  if (!(AUTO_FIX_ORDER_STATES as readonly unknown[]).includes(state)) return undefined;
+  return { id, state: state as (typeof AUTO_FIX_ORDER_STATES)[number], at };
+}
+
+/** `step` of `auto_fix`: null, or `{reason, url}` with a reason of the closed list and the hub's link or null; the
+ *  link is kept as the hub sent it, the view shows it only as an `https:` link (`ui/pulls/AutoFix.tsx`). */
+function parseStep(value: unknown): AutoFixStep | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || !exactKeys(value, STEP_KEYS)) return undefined;
+  const { reason, url } = value;
+  if (!isReason(reason) || !(url === null || typeof url === 'string')) return undefined;
+  return { reason, url };
+}
+
+/** The hub's `auto_fix` of an item of the read by repository and number or the answer of the setting (ADR-1088
+ *  section 13): null when absent or null, the value when it is of the contract's form, undefined for any other form. */
+export function parseAutoFix(value: unknown): AutoFix | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value) || !exactKeys(value, AUTO_FIX_KEYS)) return undefined;
+  const { setting, effective, state, reason, last_ordered_at: lastOrderedAt } = value;
+  const order = parseOrder(value.order);
+  const step = parseStep(value.step);
+  if (
+    (setting !== 'on' && setting !== 'off') ||
+    typeof effective !== 'boolean' ||
+    !(AUTO_FIX_STATES as readonly unknown[]).includes(state) ||
+    !(reason === null || isReason(reason)) ||
+    !(lastOrderedAt === null || isTime(lastOrderedAt)) ||
+    order === undefined ||
+    step === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    setting,
+    effective,
+    state: state as AutoFix['state'],
+    reason,
+    lastOrderedAt: lastOrderedAt as string | null,
+    order,
+    step,
+  };
+}
+
 /** `pr_untold` of contracts/api/objects.json as a row shows it: the hub's time it counts from, what that time is
  *  (`basis`: the conflict's first report, the last read, or the link's creation) and its reason (one of
  *  `UNTOLD_REASONS`, shown in the catalog's words). The client decides none of it (E-58). */
@@ -154,7 +288,7 @@ export interface PullWatch {
   readonly current: boolean;
 }
 
-/** The auto-merge setting of a link: on, off, or as the task's working mode (`inherit`, the default). */
+/** The auto-merge setting of a link: on, off, or the default (`inherit`: the hub merges it once it is finished). */
 export type AutoMergeSetting = 'on' | 'off' | 'inherit';
 
 /** The extra conditions of a link (ADR-695 D1), each optional. */
@@ -209,6 +343,8 @@ export interface PullsState {
   readonly links: Readonly<Record<string, PullLink>>;
   readonly lists: Readonly<Record<string, LinkList>>;
   readonly status: Readonly<Record<string, PullStatus>>;
+  /** The hub's auto-fix per organization and pull request (`autoFixKey`, module comment); null: the hub holds none. */
+  readonly autoFix: Readonly<Record<string, AutoFix | null>>;
 }
 
 declare module '../store' {
@@ -217,7 +353,10 @@ declare module '../store' {
   }
 }
 
-export const slice: Slice<'pulls'> = { name: 'pulls', initial: () => ({ links: {}, lists: {}, status: {} }) };
+export const slice: Slice<'pulls'> = {
+  name: 'pulls',
+  initial: () => ({ links: {}, lists: {}, status: {}, autoFix: {} }),
+};
 
 const WATCH_STATES: readonly unknown[] = ['clean', 'conflict', 'checking', 'merged', 'closed'];
 
@@ -237,8 +376,8 @@ function watchOf(value: unknown): PullWatch | null | undefined {
 }
 
 /**
- * The frame `pr_watch` `{wg_id, epoch, tag, watch, untold}` (PR-LIST-OPEN, ADR-608): a device's watch report or the
- * hub's pass over the bound changed the kept state of a link or its `untold`; a link the browser holds takes both at
+ * The frame `pr_watch` `{wg_id, epoch, tag, watch, untold}` (PR-LIST-OPEN, ADR-608): a device's
+ * watch report or the hub's pass over the bound changed the kept state of a link or its `untold`; a link the browser holds takes both at
  * once - an absent or null `untold` clears the one it held, so the line never mixes a new state with an old reason -
  * and its row shows them live (`core/pulls/view.ts`, `ui/screens/home/PullLine.tsx`). The
  * key is `linkId` of `core/pulls/state.ts` (kept out of this module: slices load with the first screen). A frame of

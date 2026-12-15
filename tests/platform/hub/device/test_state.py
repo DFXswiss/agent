@@ -38,11 +38,16 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "failover_seconds": 300,  # ADR-087
     "failovers": [],
     "limits": {
-        "api": 3,  # ADR-983: the hub takes `label_ci` in a registration; ADR-1145: and `review_once`
+        # ADR-983: the hub takes `label_ci` in a registration (2); ADR-1145: and `review_once` (3); ADR-1259:
+        # `dispatch_pull` (4); ADR-695 addendum of 2026-12-14: it names the release branches and takes
+        # `merge_release` (5)
+        "api": 5,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
         "subagent_max_runtime_seconds": 0,
+        "release_bases": ["staging", "main"],
+        "release_heads": ["develop", "staging", "main"],
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
@@ -108,11 +113,13 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 3,
+        "api": 5,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
         "subagent_max_runtime_seconds": 3600,
+        "release_bases": ["staging", "main"],
+        "release_heads": ["develop", "staging", "main"],
     }
 
 

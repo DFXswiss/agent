@@ -104,6 +104,7 @@ SPEC_OPERATION_ERRORS = (
     " label_forbidden"  # ADR-983 (contracts/changes/ADR-983.md)
     " review_duplicate"  # ADR-1145 (contracts/changes/ADR-1145.md)
     " vm_size_invalid"  # 13-work-vm.md section 2 (contracts/changes/VM-PACKAGES.md)
+    " merge_release_base"  # ADR-695 addendum of 2026-12-14 (contracts/changes/MERGE-RELEASE-BASE.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -321,6 +322,9 @@ access."""
 ADR695_AUDIT = "workgroup.auto_merge pr.auto_merge_setting pr.auto_merge"
 """ADR-695 section 10 (contracts/changes/ADR-695.md): an admin switched auto-merge of a workgroup, a person set it on a
 pull-request link, the hub ordered a merge or an attempt ended; the read comes from INDEX.json."""
+ADR1088_AUDIT = "pr.auto_fix_setting pr.auto_fix"
+"""ADR-1088 sections 7 and 10 (contracts/changes/PR-AUTO-FIX.md): a person set auto-fix of a pull request, or an order
+to fix a conflict changed its state; the device's read of its orders comes from INDEX.json."""
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
@@ -467,6 +471,7 @@ SPEC_EVENT_MATRIX = [
     # ADR-325, 17-dedicated-mac.md section 8
     ("mac.state", "wg", "device", "device_assigned_wg_session"),
     ("ci.check", "wg", "device", "device_ci_run"),  # ADR-691 (contracts/changes/CI-03.md)
+    ("pr.fix_instruction", "wg", "device", "device_assigned_wg_session"),  # ADR-1088 section 10
 ]
 # 03-api.md section 10 (event bodies): every kind.
 SPEC_EVENT_KINDS = (
@@ -486,6 +491,7 @@ SPEC_EVENT_KINDS = (
     " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
     " type.profile topic.key"  # ADR-906 section 2 (contracts/changes/WM-03.md)
     " board.profile"  # ADR-906 section 3 (contracts/changes/WM-05.md)
+    " pr.fix_instruction"  # ADR-1088 section 10 (contracts/changes/PR-AUTO-FIX.md)
     " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
 )
@@ -571,6 +577,8 @@ ADR1027_AUDIT = "workgroup.agent_default"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
 ADR1012_AUDIT = "task.handling org.task_handling"
 """ADR-1012 (contracts/changes/ADR-1012.md): a task's handling and the organization's setting changed."""
+ADR1164_AUDIT = "org.ai_value_settings"
+"""ADR-1164 (contracts/changes/AI-VALUE.md): the prices per subscription tier or the tiers of subscriptions changed."""
 REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
 """ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
 PULL_IGNORE_AUDIT = "pull_ignore.add pull_ignore.remove"
@@ -766,6 +774,8 @@ def test_enum_files_are_described() -> None:
     assert names == [
         "attention.json",
         "audit-actions.json",
+        "auto-fix-reasons.json",
+        "auto-fix-states.json",
         "auto-merge-reasons.json",
         "error-codes.json",
         "event-kinds.json",
@@ -783,9 +793,9 @@ def test_enum_files_are_described() -> None:
 
 
 SPEC_AUTO_MERGE_REASONS = (
-    "workgroup_off no_merge_account unread closed draft fork release_base base_not_allowed draft_hold guard review2"
-    " checks migrations not_mergeable changes_requested merge_criteria protected_path approvals named_checks quiet_time"
-    " refused outdated stopped"
+    "workgroup_off no_merge_account unread closed draft fork release_base base_not_allowed draft_hold guard review1"
+    " review2 checks migrations not_mergeable changes_requested pr_text merge_criteria protected_path merge_method"
+    " approvals named_checks quiet_time refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons": the conditions in the order the hub checks them, then the outcomes."""
 

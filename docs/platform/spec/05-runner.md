@@ -4538,8 +4538,14 @@ on the default branch (default `develop`), the hub's `release_bases`, the defaul
 the release rule in the shipped approval policy; the guard's status `A38 / report (<base>)` from the guard's accounts - for a repository in `a38.guard_removed` of the
 shipped approval policy instead the gate's verdict, the newest check run `agent/approval` on the head from the App
 `check_app_id` (ADR-871, second addendum of 2026-12-11);
-the newest second-run review comment the guard counts on the head (`clean` only with defects 0, `waived` for an opener
-in `one_review_authors` without a second run); the checks of the head and of GitHub's merge commit as Ready reads them;
+the newest second-run review comment the guard counts on the head (`clean` only when its block names exactly the head
+and reports the integer defects 0, else `defects` or `missing`, also for an opener in `one_review_authors` without a
+second run), and with `finished` the first run the same way (`review1`); the checks of the head and of GitHub's merge
+commit, `success` only when every one ran and concluded `success` (skipped, neutral and cancelled are `failure`; left
+out are only the runs of the workflows the trusted file lists in `lifecycle.ignored_workflows`, matched by check suite
+whatever their conclusion, for a run without a check suite the cancellers' skipped `nothing to run` job, and the
+unexpanded matrix placeholder; a head with nothing but such runs and the verdicts is `none`; workflow runs that do not
+read keep `failure`; ADR-695 addendum of 2026-12-15);
 `agent/migrations` (`undeclared` without `.agent/migrations.json` on the base); `mergeable` with `mergeable_state`
 `clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
 merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a
@@ -4562,6 +4568,43 @@ The
 outcome goes with the link's next report until the hub's answer names the item, or until the hub answers that it no
 longer awaits the attempt; an attempt the daemon stopped in during the merge call is settled by the pull request
 (`merged` when GitHub reports it merged, else `outdated`).
+
+**Auto-fix: the hub's orders "fix merge conflicts"** (`github.autofix`, ADR-1088 section 6): the hub decides from its
+central pull request state; the device reads nothing of GitHub for it and only hands over (ADR-820).
+The daemon task `github_fix_orders` fetches `GET /v1/device/fix-orders` with every hint `fix_order_now {}` and, for a
+lost hint, with the branch keeper's tick.
+The answer is `{orders: [{id, task_id, session_id, priority, prompt_id, text, chat, rehand_after_s, hold_s}]}`: `text`
+the instruction the hub built (v2 with its reason line), handed unchanged; `prompt_id` the hub's prompt ID of the order
+for that session; `chat` `{repo, number, head_sha, base_ref, base_sha}` for the chat event; `rehand_after_s` and
+`hold_s` whole seconds (1 to 86400) the hub sets.
+An order that is malformed, has another priority than 1, or names a session this device does not run as the task's
+main session hands nothing; a hub without the route (an older one, or the feature `auto_fix_conflicts` off) is logged
+once.
+A `working` session or one in a start state after the agent came up, and an `idle` or `suspended` one (resumed), get the
+text at once with `first` (guest change `ADR-1088-first`): the guest queues it behind the prompt in delivery and ahead
+of every other waiting one; the device waits for the deliverer's lock instead of yielding to a person's waiting prompt.
+Its row in `runner.platform_prompt` carries the cause `fix_order`, no person, `priority` 1, `handed_at` and
+`hold_until`, now plus the order's `hold_s` (runner migration `20261214083159_conflict_fix_priority`): while it is not
+accepted and its hold has not ended, the deliverer hands no person's prompt that was not handed yet to the session.
+An order handed to an `idle` or `suspended` session that is still not accepted `rehand_after_s` after its `handed_at`
+(the guest withdrew it) is handed again under the same prompt ID; a working session's guest keeps it.
+A credit or model pause holds the hand-over like a person's prompt, and the start states before the agent came up wait.
+With the first hand-over that reaches the guest the device writes the sealed task event `pr.fix_instruction`
+`{order_id, repo, number, head_sha, base_ref, base_sha, instruction_version, priority, session_id}` from the order.
+Each outcome goes once to `POST /v1/device/fix-orders/{id}` as `{outcome, session_id, code}`: `handed`, `taken` (its
+platform prompt was accepted), `lost` (the session is `stopping`, `stopped` or `failed` and its agent did not take it,
+also when it was never handed: the hub wakes the task) or `refused` with the guest's code - `guest_unsupported` for an
+older guest that refuses `first` (the order is never handed without its priority, and its row holds no person's
+prompt), `prompt_id_reused` when another session of the device holds the prompt ID; a refused order is not handed again
+while the hub lists it.
+While the feature is on, every item of the conflict watch's assignment carries `auto_fix {open, fixing}` for the link's
+watching task, not for the link: `open` whether the task has such an order open or running, `fixing` the pull requests
+(`<owner>/<name>#<number>`, possibly none) those orders fix.
+The hub cannot read a sealed link, so the watch matches itself: it holds back only a link whose own pull request,
+opened on the device, is in `fixing` (the repository compared without case; an entry of another form names none).
+That link's conflict is read and reported with the reason `handed`, and the watch, a relayed notice and the keeper hand
+no conflict notice of it (the link is no candidate of the keeper), so a conflict gets one prompt; every other conflicting
+pull request of the task is told as before.
 
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
@@ -4806,7 +4849,8 @@ Pipeline for every `request_operation`:
    `github.get_pull_request`, the default, also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
    `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
-   pull requests, the re-run); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
+   pull requests, the re-run); `github.workflow_dispatch` `actions` write, `contents` read and `pull_requests` read
+   (the task's pull requests, the workflow file on the head, the dispatch; ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
    its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and the
    central conflict watch of every linked pull request (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
@@ -4966,6 +5010,16 @@ Pipeline for every `request_operation`:
 - Type: `github.rerun` (ADR-552)
   - Steps: pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's;
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
+- Type: `github.workflow_dispatch` (ADR-1259)
+  - Steps: formal checks: the form (`checks.TYPES`), then the operation's contract itself - the allowlist of workflows, the hard deny and no release branch, `refs/`, `heads/`, `tags/` or `remotes/` name or SHA as `ref` (`contracts/workflow-dispatch.json`, the runner's byte copy and the guest's validator, `operations.contract`; `params_invalid`; rule E-76) ·
+    pre-check: `GET /repos/{r}` → `GET /pulls?head=<owner>:<ref>&state=open` (the open ones with head repository `r` and head branch `ref`; none: `GET /git/ref/heads/{ref}` for the dedupe head, `404` → `not_found`, and nothing more is read) →
+    `GET /contents/.github/workflows/{workflow}?ref=<head sha>` (`404` → `not_found`; the trigger `workflow_dispatch` outside a comment, else `rights_denied`) →
+    `GET /contents/.github/workflows/{workflow}?ref=refs/heads/<default branch of GET /repos/{r}>` (the fact `workflow`: the same blob SHA `same`, another `changed`, none `new`; never the pull request's base; the device refuses nothing by it);
+    the head commit is a dedupe field · registration: their link tags and the fact `workflow` as `dispatch_pull` (towards a hub with `limits.api` 4);
+    the hub decides (H4c, rule E-76): a `changed` or `new` workflow, or no link of the task among the tags, is `rights_denied` with its reason (`dispatch_pull:{refused}`, whose sentence the pipeline names), else it answers the tag it matched, which the pipeline keeps with the checks ·
+    executor: the hub's tag is one of the registration's (else `upstream_error`, `decision_missing`, nothing read or started) →
+    `GET /git/ref/heads/{ref}` (a tip other than the checked head → `rights_denied`) → `POST /actions/workflows/{workflow}/dispatches` with `ref` as `refs/heads/<ref>` (a bare name GitHub may resolve to a tag), `inputs` and `return_run_details: true` (`204` → `run_id` null with `note`); `403` without an access step, `409`, `422` → `rights_denied` →
+    with a run ID `GET /actions/runs/{id}`: a run of another head (or an unreadable one) → `POST /actions/runs/{id}/cancel` and `rights_denied` naming the run
 - Type: `subagent.request`
   - Steps: hub returns `child_session_id`; runner starts the child (§13)
 - Type: `task.set_title`

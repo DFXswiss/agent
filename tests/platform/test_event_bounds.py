@@ -38,6 +38,7 @@ EVENT_BOUNDS = {
         "one per change of a CI check's shown state (held, queued, running, running with its start, its end): at most"
         " five per check of a head, at most 20 checks per head (ADR-691)"
     ),
+    "pr.fix_instruction": "one per order of the hub to fix a conflict that the device handed (ADR-1088 section 10)",
 }
 ITEM_BOUNDS = {
     "event": "EVENT_BOUNDS",
