@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Literal, get_args
 from uuid import UUID
@@ -576,9 +576,35 @@ def check(prices: Sequence[tuple[str, int | None]], assignments: Sequence[tuple[
     _duplicates([sub for sub, _tier in assignments], "/assignments/{index}/subscription_id")
 
 
-def _next_time(newest: datetime | None, now: datetime) -> datetime:
-    """`now`, or one microsecond past `newest` when the clock has not passed it (the key stays unique)."""
-    return now if newest is None or newest < now else newest + timedelta(microseconds=1)
+_NEXT_TIME = (
+    "CASE WHEN n.at IS NULL OR n.at < %(now)s THEN %(now)s::timestamptz ELSE n.at + interval '1 microsecond' END"
+)
+"""SQL over the newest row `n` of an entry: the hub's clock, or one microsecond past `n.at` when the clock has not
+passed it (the key stays unique)."""
+_WRITE_PRICES = (
+    "INSERT INTO hub.subscription_tier_price (org_id, tier, valid_from, monthly_price_micro_usd, set_by)"
+    f" SELECT %(org)s, w.tier, {_NEXT_TIME}, w.price, %(user)s"
+    " FROM unnest(%(tiers)s::text[], %(prices)s::bigint[]) AS w(tier, price)"
+    " LEFT JOIN LATERAL (SELECT p.monthly_price_micro_usd AS value, p.valid_from AS at"
+    " FROM hub.subscription_tier_price p WHERE p.org_id = %(org)s AND p.tier = w.tier"
+    " ORDER BY p.valid_from DESC LIMIT 1) n ON true"
+    " WHERE n.at IS NULL OR n.value IS DISTINCT FROM w.price"
+    " RETURNING tier"
+)
+"""One row for every named tier whose newest price differs from the one asked for, or that has no price row yet (a
+first price of none is a row too), in one statement: the newest row of each tier through the primary key."""
+_WRITE_ASSIGNMENTS = (
+    "INSERT INTO hub.subscription_tier_assignment (org_id, credential_id, set_at, tier, set_by)"
+    f" SELECT %(org)s, w.id, {_NEXT_TIME}, w.tier, %(user)s"
+    " FROM unnest(%(ids)s::uuid[], %(tiers)s::text[]) AS w(id, tier)"
+    " LEFT JOIN LATERAL (SELECT a.tier AS value, a.set_at AS at"
+    " FROM hub.subscription_tier_assignment a WHERE a.org_id = %(org)s AND a.credential_id = w.id"
+    " ORDER BY a.set_at DESC LIMIT 1) n ON true"
+    " WHERE n.value IS DISTINCT FROM w.tier"
+    " RETURNING credential_id"
+)
+"""One row for every named subscription whose newest tier differs from the one asked for, in one statement: no row and
+no tier asked for is no change (the missing row reads as no tier). The newest row of each through the primary key."""
 
 
 def put_settings(
@@ -593,44 +619,31 @@ def put_settings(
 ) -> dict[str, Any]:
     """`PUT /v1/orgs/{org}/costs/value/settings` in the caller's transaction, after the caller checked the admin right
     and `check`: refuses a subscription the organization does not count (`_COUNTED_EVER`), adds a row for every entry
-    that changes the newest stored value, audits the write when it added one."""
-    released = _released(connection, org, root_key)["released"]
-    params = {"org": org, "ids": [sub for sub, _tier in assignments], "released": released}
-    known = {row[0] for row in connection.execute(_COUNTED_EVER, params).fetchall()}
-    for index, (sub, _tier) in enumerate(assignments):
-        if sub not in known:
-            raise HubError("request_invalid", detail={"pointers": [f"/assignments/{index}/subscription_id"]})
+    that changes the newest stored value, audits the write when it added one. A fixed number of statements whatever
+    the number of entries (ADR-1191 section 4): one check of the subscriptions, one write per table."""
+    ids = [sub for sub, _tier in assignments]
+    if assignments:
+        released = _released(connection, org, root_key)["released"]
+        params = {"org": org, "ids": ids, "released": released}
+        known = {row[0] for row in connection.execute(_COUNTED_EVER, params).fetchall()}
+        for index, sub in enumerate(ids):
+            if sub not in known:
+                raise HubError("request_invalid", detail={"pointers": [f"/assignments/{index}/subscription_id"]})
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # the audit lock before the rows
-    changed_tiers = []
-    for tier, price in prices:
-        newest = connection.execute(
-            "SELECT monthly_price_micro_usd, valid_from FROM hub.subscription_tier_price"
-            " WHERE org_id = %s AND tier = %s ORDER BY valid_from DESC LIMIT 1",
-            (org, tier),
-        ).fetchone()
-        if newest is not None and newest[0] == price:
-            continue
-        connection.execute(
-            "INSERT INTO hub.subscription_tier_price (org_id, tier, valid_from, monthly_price_micro_usd, set_by)"
-            " VALUES (%s, %s, %s, %s, %s)",
-            (org, tier, _next_time(None if newest is None else newest[1], now), price, user),
+    stamp: dict[str, Any] = {"org": org, "user": user, "now": now}
+    changed_tiers: list[str] = []
+    if prices:
+        tiers = [tier for tier, _price in prices]
+        found = connection.execute(
+            _WRITE_PRICES, stamp | {"tiers": tiers, "prices": [price for _tier, price in prices]}
         )
-        changed_tiers.append(tier)
+        changed_tiers = [row[0] for row in found.fetchall()]
     written_assignments = 0
-    for sub, wanted in assignments:
-        newest = connection.execute(
-            "SELECT tier, set_at FROM hub.subscription_tier_assignment WHERE org_id = %s AND credential_id = %s"
-            " ORDER BY set_at DESC LIMIT 1",
-            (org, sub),
-        ).fetchone()
-        if (newest is None and wanted is None) or (newest is not None and newest[0] == wanted):
-            continue
-        connection.execute(
-            "INSERT INTO hub.subscription_tier_assignment (org_id, credential_id, set_at, tier, set_by)"
-            " VALUES (%s, %s, %s, %s, %s)",
-            (org, sub, _next_time(None if newest is None else newest[1], now), wanted, user),
+    if assignments:
+        found = connection.execute(
+            _WRITE_ASSIGNMENTS, stamp | {"ids": ids, "tiers": [tier for _sub, tier in assignments]}
         )
-        written_assignments += 1
+        written_assignments = len(found.fetchall())
     if changed_tiers or written_assignments:
         detail: dict[str, Any] = {"prices": len(changed_tiers), "assignments": written_assignments}
         if changed_tiers:

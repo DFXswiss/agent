@@ -18,6 +18,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.costs import routes, value
 from agent_hub.crypto.encoding import format_time
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.costs.support import Costs
@@ -115,6 +116,92 @@ def test_the_settings_keep_their_history(ai: Value, records: tuple[str, str, str
     assert rows[0][0] == 3
     with pytest.raises(psycopg.Error):
         ai.costs.execute("DELETE FROM hub.subscription_tier_price WHERE org_id = %s", ai.org)
+
+
+def _records(ai: Value, count: int, created: Any) -> list[str]:
+    """`count` further records of `writer` whose use mirror names the organization, written in one statement each."""
+    ids = [new_id() for _ in range(count)]
+    ai.costs.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) SELECT id, %s, 'claude_subscription', 1, 1, 'h', decode(repeat('00', 32), 'hex'),"
+        " decode(repeat('00', 64), 'hex'), %s, %s, false FROM unnest(%s::uuid[]) AS id",
+        ai.scene.writer.id,
+        created,
+        created,
+        ids,
+    )
+    ai.costs.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+        " SELECT id, owner_id, false, %s::jsonb, updated_at FROM hub.credential WHERE id = ANY(%s::uuid[])",
+        f'["{ai.org}"]',
+        ids,
+    )
+    return ids
+
+
+def test_a_write_at_the_cap_writes_only_what_changes(ai: Value) -> None:
+    """The largest body the contract allows (every tier, `ASSIGNMENTS_MAX` assignments), mixed changed and unchanged
+    entries: one row per change, nothing for the rest; one entry more is refused by the form."""
+    now = ai.costs.now()
+    before = now - H
+    subs = _records(ai, routes.ASSIGNMENTS_MAX, now - 10 * H)
+    ai.price("pro", 20_000_000, before)
+    for index, sub in enumerate(subs):
+        if index % 4 == 0:
+            ai.assign(sub, "pro", before)
+        elif index % 4 == 1:
+            ai.assign(sub, None, before)
+    # a newest row ahead of the hub's clock: the new row goes one microsecond past it
+    ai.assign(subs[3], "max_20x", now + H)
+    wanted = {
+        # unchanged: the same tier, no tier again, no row and no tier asked for; changed: a tier where another or none
+        sub: ("enterprise" if index % 8 == 4 else "pro")
+        if index % 4 == 0
+        else (None if index % 4 in (1, 2) else "max_5x")
+        for index, sub in enumerate(subs)
+    }
+    prices: list[dict[str, Any]] = [
+        {"tier": "pro", "monthly_price_micro_usd": 20_000_000},  # unchanged
+        {"tier": "max_5x", "monthly_price_micro_usd": None},  # a first price of none is a row
+        {"tier": "max_20x", "monthly_price_micro_usd": 200_000_000},
+        {"tier": "team_standard", "monthly_price_micro_usd": 30_000_000},
+        {"tier": "team_premium", "monthly_price_micro_usd": 150_000_000},
+        {"tier": "enterprise", "monthly_price_micro_usd": routes.PRICE_MAX},
+    ]
+    assert len(prices) == len(value.TIERS)
+    changed = [sub for index, sub in enumerate(subs) if index % 4 == 3 or index % 8 == 4]
+    body = ai.settings(
+        {"prices": prices, "assignments": [{"subscription_id": sub, "tier": tier} for sub, tier in wanted.items()]}
+    )
+    assert body["written"] == {"prices": 5, "assignments": len(changed)}
+    assert _audit(ai) == [
+        {"prices": 5, "assignments": len(changed), "tiers": "max_5x,max_20x,team_standard,team_premium,enterprise"}
+    ]
+    stored = {row["subscription_id"]: row for row in body["assignments"]}
+    assert len(stored) == routes.ASSIGNMENTS_MAX - routes.ASSIGNMENTS_MAX // 4  # the subscriptions with a row
+    for sub, tier in wanted.items():
+        assert stored.get(sub, {"tier": None})["tier"] == tier
+    assert stored[subs[3]]["set_at"] == format_time(now + H + timedelta(microseconds=1))
+    assert {stored[sub]["set_at"] for sub in changed if sub != subs[3]} == {format_time(now)}
+    assert {stored[sub]["set_at"] for sub in subs[:2]} == {format_time(before)}
+    written = ai.costs.rows(
+        "SELECT count(*) FILTER (WHERE set_at >= %s), count(*) FROM hub.subscription_tier_assignment WHERE org_id = %s",
+        now,
+        ai.org,
+    )
+    assert written == [(len(changed) + 1, routes.ASSIGNMENTS_MAX // 2 + len(changed) + 1)]
+    assert [(row["tier"], row["monthly_price_micro_usd"]) for row in body["prices"]] == [
+        (entry["tier"], entry["monthly_price_micro_usd"]) for entry in prices
+    ]
+    # the same body again changes nothing
+    assert ai.settings(
+        {"prices": prices, "assignments": [{"subscription_id": s, "tier": t} for s, t in wanted.items()]}
+    )["written"] == {"prices": 0, "assignments": 0}
+    assert len(_audit(ai)) == 1
+    # one entry above the cap is refused by the form of the body
+    over = [{"subscription_id": new_id(), "tier": "pro"} for _ in range(routes.ASSIGNMENTS_MAX + 1)]
+    response = ai.put({"assignments": over}, contract=False)
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 
 def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str, str, str]) -> None:
