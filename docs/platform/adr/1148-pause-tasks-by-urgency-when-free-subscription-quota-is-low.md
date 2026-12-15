@@ -67,7 +67,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    - in the decision made for a change of its task's urgency (the trigger `urgency` of §4 point 3), when that change raised the urgency above the one before it and the figure is at the threshold of the new urgency or above (cause `urgency`);
    - its task's urgency is `urgent`, at any decision (cause `urgency`): the hold ends without a figure being read, because a task that is `urgent` is never held;
    - the organization has no figure (cause `no_figure`);
-   - the switch is off (cause `switch_off`);
+   - the switch is off (cause `switch_off`): the job `urgency.sweep` ends every open hold of a live session within 60 s and decides again for its session, and a decision that meets an order still held ends its hold (§9 point 2);
    - the session is no longer one of §2 point 1 for any reason - the walk gives it another access than the organization's subscriptions or none, or it is a hosted orchestrator, a subagent or on a runner that does not carry out orders (cause `access`);
    - the walk gives it a wait of its own, a used-up access of ADR-081 §4 point 3 (cause `quota_wait`).
 4. The immediate release of a raise belongs to the change of the urgency itself: only the decision made for that change knows the urgency before it (`previous` of the extension point `agent_hub.tasks.fields.TASK_AFTER`, carried as `raised_from` through `access.decide_again` to `agent_hub.urgency.rule.judge`).
@@ -173,13 +173,18 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 6. While the switch `urgency_quota_pause` is off (`src/agent_hub/features.json`), the hub holds nothing and names nothing new: `urgency_hold` and `urgency_holds` are absent from the answers, the attention record does not read a hold, the sweep computes no figure, and the textfile has no line of the rule.
 7. The calls of this section and the calls that decide accesses are measured by `tests/platform/hub/urgency/test_timing.py` (marked `timing`, ADR-1191) at a volume like production's, each request on its own; the tables are in the text of pull request #1148, section "E-87 figures", measured back to back on one machine against the base's own code.
    Every figure of this point was measured on the head `50c652aa`/`2195c03f`; nothing later is measured.
-   Two later changes are not measured: an order held by the rule no longer asks for the outage of its organization (`access._outage`, §4), and the summary counts the held tasks by the workgroup of the session instead of joining the task (`urgency.store.ORGS_HELD`).
-   Both take a read away from a decision or from the summary; how much they change the figures below is not known until the next measurement.
+   Three later changes are not measured: an order held by the rule no longer asks for the outage of its organization (`access._outage`, §4), the summary counts the held tasks by the workgroup of the session instead of joining the task (`urgency.store.ORGS_HELD`), and the decision's reads of the rule below.
+   All three take reads away from a decision or from the summary; how much they change the figures below is not known until the next measurement.
+   What the rule adds to a decision now, by the code: with the switch off nothing - no statement of the rule and no read of a rights profile (§9 point 2), except for an order still held, whose open hold is read once and ended.
+   With the switch on and nothing near a hold (the steady case): no statement per session; per pass one statement for the open holds of all the sessions the pass decides for (`urgency.store.Holds` in `access.Pass`) and one read of the kept figure per organization (`urgency.rule.Kept`).
+   The effective rights profile (`access._orchestrator`, `profiles.store.effective`, a recursive lookup) is read only for a session the rule would otherwise hold or keeps holding: its organization's kept figure exists, is fresh and is below the threshold of its task's urgency, or an open hold of it stands.
+   Where a hold begins or ends, the decision writes its row and its audit (§6 point 4, §8) and changes the order, as an order change of the base does.
+   The figures below were measured before these changes; they name a look at the open hold per session and a profile read per order on the organization's subscriptions, which the rule no longer makes.
    The reads of points 2 and 3 compute nothing and answer within 100 ms: `GET /v1/tasks/{task}` about 12 to 15 ms median (base 14 ms), the summary about 26 to 34 ms median against 17 to 24 ms on the base, the difference being the statement of the holds (`urgency.store.summary_holds`, about 10 ms).
    The attention derivation reads the open holds of all its tasks in one statement on the partial index of the open hold (`urgency.store.held_sessions`, under 1 ms).
    `PUT /v1/tasks/{task}/fields` answers without deciding (about 13 to 19 ms median, base 17 to 23 ms); the decision of §4 point 3 runs right after the answer, about 77 to 104 ms median for five sessions on that machine.
-   What the rule adds to the hub calls that decide accesses, per decided session: one indexed look at its open hold (`urgency.store.open_hold`, the unique partial index of the open hold).
-   For an order on the organization's subscriptions also the look at the hosted orchestrator (`access._orchestrator`, which reads the task's effective rights profile through `profiles.store.effective`, a recursive lookup).
+   At the measured head the rule added to the hub calls that decide accesses, per decided session, one indexed look at its open hold (`urgency.store.open_hold`), also with the switch off.
+   For an order on the organization's subscriptions it also read the effective rights profile (`access._orchestrator`), whatever the switch said; both are gone as described above.
    Per pass: one indexed read of the kept figure per organization (`urgency.rule.Kept`, under 1 ms); no figure is computed in a call any more, and the platform state is read only where a decision needed it before this decision (a platform device, the notice of an outage).
    Where a hold begins or ends, the decision writes its row and its audit (§6 point 4, §8): a placement that holds took about 16 to 24 ms median against 15 to 17 ms on the base.
    The calls that decide for several live sessions of one owner are slower with the rule, by its look per session and, where a hold begins or ends, its row and audit; in the test the readings flip the holds of all sessions, the worst case.
@@ -202,7 +207,10 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 
 1. `urgency_quota_pause` in `src/agent_hub/features.json` and `agent_hub.features.FEATURES`; `GET /v1/config` publishes it (`features.urgency_quota_pause`).
 2. The rule reads it from the bound hub configuration (`agent_hub.scheduler.settings.AccessSettings.features`).
-   Switched off, the next look of the hub (within 60 s) releases every open hold with the cause `switch_off`.
+   Switched off, the rule adds no work to a decision: no statement of the rule, no read of a rights profile, no verdict (`access._over`).
+   Only a decision whose current order is still held (its reason `urgency_hold`) reads that session's open hold and ends it with the cause `switch_off`.
+   Every other open hold of a live session is ended by the job `urgency.sweep` within 60 s, which runs whatever the switch says: it ends each hold with one `UPDATE ... RETURNING` under the task's row lock, audited as every release (`urgency.store.end_switched_off`, as `end_ended`).
+   The job then decides again for those sessions (`occasions.reported`), so the decision gives the walk's order, clears the session's wait and derives the task again, as every release does.
 
 ### 10. Known limits
 

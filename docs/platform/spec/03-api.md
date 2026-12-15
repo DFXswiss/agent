@@ -4449,6 +4449,7 @@ runner's).
 The hub also writes the audit rows of the urgency rule itself (ADR-1148 §8; actor `hub`, with the task and the session, no outbox item).
 `session.urgency_held` `{urgency, threshold, variant, free_percent}` is written when it holds a main session, `session.urgency_released` `{cause, free_percent, held_seconds}` when it releases one (`cause`: `figure`, `urgency`, `no_figure`, `switch_off`, `access`, `quota_wait`, `ended`).
 `figure` is the figure at the threshold of the task's current urgency after the minimum hold; `urgency` is a raise whose threshold the figure reaches, in the decision made for that change, or a task that is `urgent` (ADR-1148 §3).
+`switch_off` is written by the job `urgency.sweep` for every open hold of a live session while the switch `urgency_quota_pause` is off, or by a decision that meets an order still held then (ADR-1148 §9).
 The audit chain holds no fractions: `threshold` is an integer, `free_percent` is text with two decimals, cut off (`"5.99"` for 5.999, so a figure below its threshold never reads as the threshold), null in a release where the hub read no figure, and `held_seconds` an integer.
 No figure is read for the causes `no_figure`, `switch_off`, `access`, `quota_wait` and `ended`, and for `urgency` of a task that is `urgent` now; a raise to `low`, `normal` or `high` carries the figure, as `figure` does.
 The continued turn after a release keeps the runner's audit `session.continued` with the cause `model`.
