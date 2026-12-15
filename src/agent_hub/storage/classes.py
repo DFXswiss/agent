@@ -7,13 +7,13 @@ empty (idempotent), and it never touches a row outside its predicate.
 
 **The archive classes follow the owner's decision of 2026-12-14** (it replaces the earlier one that dropped the
 archives with migration `20261214104832_drop_unneeded_archives`; task 01a2739a retired that drop and restored the
-archives with pull request #1182, and writes the narrower rule for new rows in a later pull request). Delete:
-checkpoint chunks superseded within the same session, outbox receipts including `dfx_key_state`, request nonces,
-metric samples that have a rollup. Keep: the last checkpoint of each session, attachments, rollups, metric samples
-without a rollup for 90 days. These classes clean the rows that already sit in the archives `hub.<table>_removed`; no
-class deletes attachments or rollups. An archive class works on whichever schema the hub has: when a table it reads is
-missing (a hub on which the drop ran before #1182 restored it), it finds and removes nothing and says why
-(`blocked`).
+archives with pull request #1182; migration `20261214164822_narrow_archives` narrows the copy triggers to the same
+rule for the rows removed from then on). Delete: checkpoint chunks superseded within the same session,
+outbox receipts including `dfx_key_state`, request nonces, metric samples that have a rollup. Keep: the last
+checkpoint of each session, attachments, rollups, metric samples without a rollup for 90 days. These classes clean the
+rows that already sit in the archives `hub.<table>_removed`; no class deletes attachments or rollups. An archive class
+works on whichever schema the hub has: when a table it reads is missing (a hub on which the drop ran before #1182
+restored it), it finds and removes nothing and says why (`blocked`).
 
 The archives and `hub.row_history` (migrations `20261210092541_removed_archives`, `20261210092540_row_history`) are
 append-only tables whose trigger `<table>_no_change` refuses every UPDATE and DELETE, for every role (ENABLE ALWAYS).
@@ -42,11 +42,18 @@ The classes, in the order a run takes them:
   resume under a new ID within the session) and also when it was sealed before 2026-12-12. The object's row stays.
 - `receipt-archive`: every archived outbox receipt (`outbox_receipt_removed`), `dfx_key_state` included.
 - `nonce-archive`: every archived request nonce (`request_nonce_removed`); the replay check reads the live table only.
-- `sample-archive`: archived raw samples (`metric_sample_removed`) that a rollup of their 5-minute bucket (live or
-  archived) took in: samples that count for a rollup (`agent_hub.monitoring.rollup.RAN`) and arrived while the rollup of
-  their bucket was still recomputed (`FOLDED_WITHIN_SECONDS` after the bucket's start).
-- `sample-unrolled-expired`: archived raw samples no rollup took in, taken more than `UNROLLED_KEEP` (90 days) ago. The
-  owner's "metric samples without a rollup for 90 days" is read as a retention: they are kept 90 days, then they go.
+- `sample-archive`: archived raw samples (`metric_sample_removed`) that the rollup of their 5-minute bucket live when
+  they were pruned took in (the first one archived at or after the sample, else the live one; `folded`): samples that
+  count for a rollup (`agent_hub.monitoring.rollup.RAN`) and were received no later than that rollup's
+  `received_through`, the newest `received_at` the rollup pass took in (migration `20261214164822_narrow_archives`).
+  A rollup whose `received_through` is later than the sample's `removed_at` less `LATE_COMMIT_SECONDS` was built after
+  the sample was pruned and never takes it in.
+  A sample received after its bucket's rollup became final (also after a stalled pass) is not taken in. A rollup
+  written before that column has none: whether it took a sample in is not known, so its samples are not in this class.
+- `sample-unrolled-expired`: archived raw samples no rollup took in as `sample-archive` knows it, taken more than
+  `UNROLLED_KEEP` (90 days) ago - also those of a rollup without `received_through`, so archived samples whose rollup
+  predates that column stay up to 90 days. The owner's "metric samples without a rollup for 90 days" is read as a
+  retention: they are kept 90 days, then they go.
 - `history-queue-jitter`: versions of `device_vm_queue` in `row_history` that changed nothing but the entries' `since`
   by less than `SINCE_JITTER` (the lag of a runner before task 01a2699c, `agent_hub.outbox.handlers_metrics`).
 - `history-capacity-measured`: versions of `device` in `row_history` whose `capacity` differs from the next kept version
@@ -80,7 +87,7 @@ from psycopg import sql
 from psycopg_pool import ConnectionPool
 
 from agent_hub.capacity.room import _readable_time
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, ran
+from agent_hub.monitoring.rollup import BUCKET_SECONDS, LATE_COMMIT_SECONDS, ran
 from agent_hub.outbox.handlers_metrics import SINCE_JITTER
 from agent_hub.storage import terminal
 from agent_hub.storage.counts import Pruned
@@ -88,10 +95,6 @@ from agent_hub.storage.counts import Pruned
 Connection = psycopg.Connection[Any]
 Pool = ConnectionPool[psycopg.Connection[Any]]
 DEFAULT_LOCK_TIMEOUT_MS = 2000
-FOLDED_WITHIN_SECONDS = 6 * 3600
-"""A raw sample counts as taken into its bucket's rollup when it arrived within this time after the bucket's start: the
-rollup pass recomputes a bucket while it starts within the raw retention (7 h, `agent_hub.monitoring.rollup`), and the
-pass runs every 5 minutes - an hour of margin."""
 UNROLLED_KEEP = timedelta(days=90)
 """How long an archived raw sample no rollup took in is kept (the owner's decision of 2026-12-14, read as a
 retention)."""
@@ -446,32 +449,57 @@ class EventClass(Class):
 _SAME_SESSION = " n.session_id = r.session_id AND n.kind = 'context' AND n.state = 'complete' AND n.id > r.id"
 SUPERSEDED = (
     "EXISTS (SELECT 1 FROM hub.context_object_removed r WHERE r.id = t.object_id AND r.kind = 'context'"
-    " AND r.state = 'complete' AND r.session_id IS NOT NULL"
+    " AND r.state = 'complete'"
     " AND NOT EXISTS (SELECT 1 FROM hub.context_object o WHERE o.id = r.id)"
-    f" AND (EXISTS (SELECT 1 FROM hub.context_object n WHERE{_SAME_SESSION})"
+    f" AND (EXISTS (SELECT 1 FROM hub.context_object n WHERE n.task_id = r.task_id AND{_SAME_SESSION})"
     f" OR EXISTS (SELECT 1 FROM hub.context_object_removed n WHERE{_SAME_SESSION})))"
 )
+"""The archived chunk `t` belongs to a checkpoint superseded within its session (module docstring); the same predicate
+as the chunk trigger of migration `20261214164822_narrow_archives`, there inverted. A live successor is looked up by
+task, session and ID (index `context_object_task`): a session's objects all carry the session's one task."""
 BUCKET = f"to_timestamp(floor(extract(epoch FROM t.ts) / {BUCKET_SECONDS}) * {BUCKET_SECONDS})"
 
 
-def _rollup(table: str) -> str:
-    return (
-        f"EXISTS (SELECT 1 FROM hub.{table} r WHERE r.entity_kind = t.entity_kind AND r.entity_id = t.entity_id"
-        f" AND r.ts = {BUCKET})"
-    )
+_SAME_BUCKET = f"r.entity_kind = t.entity_kind AND r.entity_id = t.entity_id AND r.ts = {BUCKET}"
+_BUILT_BEFORE = f"r.received_through <= t.removed_at - make_interval(secs => {LATE_COMMIT_SECONDS})"
+"""The rollup `r` took in nothing received after the sample `t` was pruned, less the late-commit bound: a rollup built
+after the prune took in a sample committed after it, received after `t.removed_at - LATE_COMMIT_SECONDS` (the pass
+assumes every transaction started before that bound has committed), and its `received_through` is at least the earlier
+of that receipt and its pass's start minus `LATE_COMMIT_SECONDS`, both later than the bound. A rollup the pass wrote
+before the prune ends at that earlier pass's start minus `LATE_COMMIT_SECONDS` at the latest."""
+_LIVE_TOOK_IN = (
+    f"EXISTS (SELECT 1 FROM hub.metric_rollup r WHERE {_SAME_BUCKET}"
+    f" AND r.received_through IS NOT NULL AND t.received_at <= r.received_through AND {_BUILT_BEFORE})"
+)
+_PRUNED_WITH = (
+    f"(SELECT COALESCE(t.received_at <= r.received_through AND {_BUILT_BEFORE}, false)"
+    f" FROM hub.metric_rollup_removed r WHERE {_SAME_BUCKET} AND r.removed_at >= t.removed_at"
+    " ORDER BY r.removed_at, r.removed_seq LIMIT 1)"
+)
+"""Whether the rollup that was live when the archived sample `t` was pruned took it in: the first rollup of its bucket
+removed at or after the sample (NULL when none is archived yet); False for a rollup without `received_through` and for
+one built after the prune (`_BUILT_BEFORE`: then no rollup of the bucket was live at the prune)."""
 
 
 def folded(rollups: tuple[str, ...]) -> str:
-    """The raw sample `t` was taken into the rollup of its bucket: it counts for a rollup, arrived while the rollup was
-    recomputed, and a rollup of its bucket exists in one of `rollups`."""
-    any_rollup = " OR ".join(_rollup(table) for table in rollups)
-    return (
-        f"(t.received_at < {BUCKET} + make_interval(secs => {FOLDED_WITHIN_SECONDS}) AND {ran('t')} AND ({any_rollup}))"
-    )
+    """The archived raw sample `t` was taken into the rollup of its bucket: it counts for a rollup (`rollup.ran`), and
+    a rollup `r` of its bucket has `t.received_at <= r.received_through <= t.removed_at - LATE_COMMIT_SECONDS`
+    (`_BUILT_BEFORE`), where `r` is the first rollup of the bucket archived at or after `t` (`_PRUNED_WITH`, with the
+    archive of rollups in `rollups`) and, when none is archived, the live one (`_LIVE_TOOK_IN`).
+    A bucket can have a second rollup over its life (the pass prunes rollups after 90 days, and builds a rollup for a
+    later sample of a bucket that had none or whose rollup was pruned, whose `ts` the device chooses); such a rollup was
+    built after `t` was pruned and fails the upper bound, so it never makes `t` taken in.
+    The trigger of migration `20261214164822_narrow_archives` judges the same sample at its delete against the rollup
+    live then. A rollup without `received_through` (written before that column) counts as not known: its samples are
+    not taken here, `unrolled_expired` takes them."""
+    if "metric_rollup_removed" not in rollups:
+        return f"({ran('t')} AND {_LIVE_TOOK_IN})"
+    return f"({ran('t')} AND COALESCE({_PRUNED_WITH}, {_LIVE_TOOK_IN}))"
 
 
 def unrolled_expired(rollups: tuple[str, ...]) -> str:
-    """The raw sample `t` was taken into no rollup and was taken more than `UNROLLED_KEEP` before the hub clock."""
+    """The raw sample `t` was taken into no rollup as `folded` knows it (also: its rollup has no `received_through`) and
+    was taken more than `UNROLLED_KEEP` before the hub clock."""
     days = UNROLLED_KEEP.days
     return f"t.ts < %(now)s - make_interval(days => {days}) AND NOT COALESCE({folded(rollups)}, false)"
 

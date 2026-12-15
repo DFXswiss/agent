@@ -19,6 +19,11 @@
   `stale_at`, and the hub's `summary`); with
   `--entity-kind/--entity-id/--metric` one series of a range (`GET /v1/monitoring/series?range=`: the hub answers the
   window - `from`, `to`, `step`, `rollup` - which is printed as it came, with the points).
+- `monitoring --org --capacity|--runner-usage --range`: the device capacity charts of the monitoring page (feature
+  `device_capacity_charts`, twin of `monitoring/capacity.ts`): `GET /v1/monitoring/capacity?org=&range=` (the free
+  device capacity over time, in total and per device) or `GET /v1/monitoring/runner-usage?org=&range=` (the runner
+  capacity per person in core-seconds with the total); the hub computes every figure, the tool prints its answer as it
+  came. An answer without its lists is `response_invalid`.
 - `audit`: the account audit (`GET /v1/me/audit`) or with `--org` the org audit with the hub's filters
   (`GET /v1/orgs/{org}/audit`); `--verify` asks the hub to verify the org's audit chain
   (`GET /v1/orgs/{org}/audit/verify`, org admins). Malformed rows are left out. `--from`/`--to` (ISO-8601 with a time
@@ -83,6 +88,8 @@ DEFAULT_RANGE = "1h"
 WINDOW_FIELDS = ("from", "to", "step", "rollup")
 ENTITY_KINDS = ("device", "vm", "session", "workvm")
 ENTITY_ID_RES = {"vm": re.compile(r"vm-[0-9a-f]{8}"), "workvm": re.compile(r"wvm-[0-9a-f]{8}")}
+CAPACITY_LISTS = {"capacity": ("points", "available", "devices"), "runner-usage": ("people",)}
+"""The lists every answer of `GET /v1/monitoring/capacity` and `/runner-usage` carries (`monitoring/capacity.ts`)."""
 AGENT_ACTORS = ("main_agent", "subagent")
 # `api/objects.json#/$defs/audit_agent`: the hub's handles of an agent actor
 HANDLE_RE = re.compile(r"#[1-9][0-9]{0,15}(\.[1-9][0-9]{0,8})*")
@@ -217,6 +224,16 @@ def monitoring(account: Account, org: str, series: tuple[str, str, str] | None, 
     ):
         raise unverified("response_invalid")
     return {"org_id": org, "entity_kind": kind, "entity_id": entity, "metric": metric, **window, "points": points}
+
+
+def capacity(account: Account, org: str, view: str, range_id: str) -> dict[str, Any]:
+    """The free device capacity (`view` `capacity`) or the runner capacity per person (`runner-usage`) of `org` over
+    `range_id`, as the hub answered it."""
+    query = urlencode({"org": uuid_argument(org), "range": range_id})
+    answer = account.call("GET", f"/v1/monitoring/{view}?{query}")
+    if not all(isinstance(answer.get(key), list) for key in CAPACITY_LISTS[view]):
+        raise unverified("response_invalid")
+    return {"org_id": org, **answer}
 
 
 def rows_of_points(answer: dict[str, Any]) -> list[list[Any]]:
@@ -372,6 +389,10 @@ def _monitoring(account: Account, args: Any, context: Context) -> dict[str, Any]
     named = (args.entity_kind, args.entity_id, args.metric)
     if any(value is not None for value in named) and not all(value is not None for value in named):
         raise PlatformError("invalid_argument")
+    if args.capacity or args.runner_usage:
+        if (args.capacity and args.runner_usage) or args.entity_kind is not None:
+            raise PlatformError("invalid_argument")
+        return capacity(account, args.org, "capacity" if args.capacity else "runner-usage", args.range)
     series = (args.entity_kind, args.entity_id, args.metric) if args.entity_kind is not None else None
     return monitoring(account, args.org, series, args.range)
 
@@ -435,14 +456,14 @@ def register(tree: Tree) -> None:
         ),
     )
     sub.add_argument("--org", help="the model access and quotas of this org (ADR-081)")
-    text = "devices, VMs, sessions and work VMs of an org, or a series"
+    text = "devices, VMs, sessions and work VMs of an org, a series, or the device and runner capacity over time"
     sub = tree.command(
         tree.commands,
         "monitoring",
         _monitoring,
         text,
         example="agent-platform monitoring --org <org_id>",
-        words="auslastung überwachung metriken zustand speicher metrics load health",
+        words="auslastung überwachung metriken zustand speicher kapazität metrics load health capacity runner",
         trim="first",
     )
     sub.add_argument("--org", required=True)
@@ -450,6 +471,8 @@ def register(tree: Tree) -> None:
     sub.add_argument("--entity-id")
     sub.add_argument("--metric", choices=list(METRICS))
     sub.add_argument("--range", default=DEFAULT_RANGE, help="a range of the hub's charts, for example 1h or 7d")
+    sub.add_argument("--capacity", action="store_true", help="the free device capacity over the range, per device")
+    sub.add_argument("--runner-usage", action="store_true", help="the runner capacity per person over the range")
     sub = tree.command(
         tree.commands,
         "audit",

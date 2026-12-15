@@ -201,7 +201,7 @@
         },
         "start_net_free": {
           "type": "boolean",
-          "description": "contracts/changes/START-NET-FREE.md: the start page of the web client shows the net free figure of the subscription DFX Workspace and its course instead of the situation view; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "contracts/changes/START-NET-FREE.md: the start page of the web client shows the net free figure of the subscription DFX Workspace, its course and the hub's numbers per situation without a single task instead of the situation view; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "task_glance": {
           "type": "boolean",

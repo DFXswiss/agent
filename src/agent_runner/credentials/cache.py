@@ -394,6 +394,40 @@ async def _open(context: Any, owner: str, kind: str, record: object) -> dict[str
     return body
 
 
+async def open_record(context: Any, owner: str, kind: str, record: object) -> dict[str, Any]:
+    """The decrypted body of a given record of the owner (verified first; a pending renewal's or the record it
+    replaces, `quota.program_renewal`); `CredentialUnavailable("invalid")` when it does not open."""
+    return await _open(context, owner, kind, record)
+
+
+async def put_renewal(
+    context: Any, owner: str, kind: str, record: Mapping[str, Any], expected_version: int
+) -> int | None:
+    """Write `record` - sealed by the caller as version `expected_version + 1` - as the renewal of the owner's
+    subscription login by the one renewing device, without a request: `PUT /v1/device/credentials/{owner}/{kind}`
+    with `{record, expected_version, renewal: true}` - the first program's renewal write on
+    `/v1/device/subscriptions/{id}` (`subscriptions._put` with `request_id` None) with the one field this endpoint
+    needs, since a write without a request was never valid on it (`contracts/api/device-credential-put.request.json`,
+    `contracts/changes/second-program-direct-access.md`). The stored version (cached at once), None after
+    `version_conflict` (the caller reads the current record and decides); any other refusal is
+    `CredentialUnavailable("refused", code)`, transport errors propagate."""
+    body_out = {"record": dict(record), "expected_version": expected_version, "renewal": True}
+    try:
+        answer = await _sync(context).client.request("PUT", _target(owner, kind), body_out)
+    except HubRefusal as refusal:
+        if refusal.code == "version_conflict":
+            return None
+        raise CredentialUnavailable("refused", refusal.code) from None
+    stored = answer.get("version")
+    if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
+        raise CredentialUnavailable("refused", "response_invalid")
+    async with session(context.pool) as conn:
+        await _store(conn, owner, kind, stored, record)
+    _line(context, f"stored owner={owner} kind={kind} version={stored} renewal=true")
+    await _stored(context, owner, kind)
+    return stored
+
+
 async def newest_epoch(context: Any, owner: str) -> int | None:
     """The newest `CK` epoch of the owner this device holds and may seal under (not one only a former agent of the
     owner wrapped, `orgs.keys.FORMER_AGENT`)."""

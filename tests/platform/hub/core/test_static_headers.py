@@ -252,7 +252,9 @@ def concrete(path: str) -> str:
         .replace("{session}", "s1")
         .replace("{subscription}", "0192f3a0-0000-7000-8000-000000000002")
         .replace("{device}", "0192f3a0-0000-7000-8000-000000000003")
-        .replace("{watch}", "0192f3a0-0000-7000-8000-000000000004")
+        .replace("{owner}", "dfxswiss")
+        .replace("{name}", "agent")
+        .replace("{former}", "manage")
         .replace("{member}", "0192f3a0-0000-7000-8000-000000000005")
     )
 
@@ -274,8 +276,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # (ADR-796): the full list of the people (ADR-103 section 7), the full list and one subscription of "Who used how
     # much", the full list of "Manage subscriptions", the full list of "My subscriptions", every device and one device
     # of the platform overview, and the full list of one collection of the agent vault (ADR-904 S1e); the repository
-    # overview (ADR-1035): its landing page, every repository, the watched list and one repository; the four sub-pages
-    # of the task pages (calm pages WP-1, ADR-796); the four pages of direct messages (ADR-1050): the conversations,
+    # overview (ADR-1035 section 7, ADR-1137 sections 7 and 9): its landing page, every repository, one repository and
+    # the addresses of before; the four sub-pages of the task pages (calm pages WP-1, ADR-796); the full list of a
+    # task's pull requests at a glance (TASK-GLANCE); the four pages of direct messages (ADR-1050): the conversations,
     # their full list, one conversation and its full list; the eight pages of milestones (ADR-1049 section 9: the
     # overview, the full list, new, one milestone, its edit and its three full lists); cost monitoring (ADR-1010,
     # 06-web.md section 9.3): its six routes; the organization's task handling (ADR-1012, 06-web.md section 8.6); the
@@ -285,11 +288,11 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # offers and prices (06-web.md section 2.4b, KONZEPT E-84 point 8); every responsible person of the old pull
     # requests of the default and of a workgroup (PR-STALE-BY-PERSON); and the merged pull requests with reviews or
     # fixes pending of the default and of a workgroup (ADR-1153 decision 8)
-    assert len(SPA_ROUTES) == 88
+    assert len(SPA_ROUTES) == 89
+    assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
     assert "/subscriptions/limits/{subscription}" in SPA_ROUTES
     assert "/offers" in SPA_ROUTES
-    assert "/o/{org}/repos/{watch}" in SPA_ROUTES
     assert {"/monitors", "/monitors/all"} <= set(SPA_ROUTES)
     assert "/o/{org}/settings/task-handling" in SPA_ROUTES
     assert {

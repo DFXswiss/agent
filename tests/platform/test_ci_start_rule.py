@@ -329,6 +329,8 @@ HEAVY_COMMAND = re.compile(
     r"|\bvitest\b"
 )
 """The commands of the heavy suites (`make PYTHON=python3 platform-lint platform-types` stays light, and so does
+`python3 -I scripts/light_consistency.py platform|web` of `platform-pr-check`, which runs only the fast consistency
+tests of tests/platform/light-consistency.json, pinned by tests/platform/test_light_consistency.py, and
 `make platform-web-check`, the release build checks of the web client in `platform-pr-check`: about a minute, no
 service, database, browser or Docker; `make platform-web` and `make platform-web-e2e` stay heavy)."""
 LABEL_LITERAL = re.compile(r"label\.name\s*[!=]=\s*'([^']*)'|labels\.\*\.name\s*,\s*'([^']*)'")
@@ -761,8 +763,9 @@ TESTING_SENTENCES = (
     "A fork's pull request gets no CI from the gate, and no workflow approves a held run of it.",
     "`platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the "
     "platform paths its script lists (a release pull request takes it from the push run of its head on every "
-    "commit), and `platform-pr-check`, one job of seconds, about a minute when it runs the release build checks of "
-    "the web client (`make platform-web-check`).",
+    "commit), and `platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of "
+    "`tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release "
+    "build checks of the web client (`make platform-web-check`).",
 )
 """Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
 TESTING_WRONG = (
@@ -1512,8 +1515,9 @@ SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9c
 SETUP_NODE_ACTION = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 LIGHT_ACTIONS: dict[str, frozenset[str]] = {
     "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
-    # setup-node v7.2.0 for the release build checks of the web client (its `runs`: `main` and `post`, no `pre`)
-    "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION, SETUP_NODE_ACTION}),
+    # setup-python v7.1.0 for the fast consistency tests of the platform, setup-node v7.2.0 for those of the web client
+    # and the release build checks of the web client (each one's `runs`: `main` and `post`, no `pre`)
+    "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
 }
 """The only actions each light job may use, by exact name and commit: the ones it uses today. None has a `pre`
 hook (their `runs` are `main` and `post`); any other `uses:` - another action or ref, a local `./` action, a
@@ -2507,9 +2511,9 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         for name, job in sorted(LIGHT_JOBS)
     ],
     (
-        "S7-setup-python-in-the-pr-check",
-        "platform-pr-check.yml",
-        lambda d: d["jobs"]["check"]["steps"].insert(1, {"uses": SETUP_PYTHON_ACTION}),
+        "S7-setup-node-in-the-static-check",
+        "platform-static.yml",
+        lambda d: d["jobs"]["static"]["steps"].insert(1, {"uses": SETUP_NODE_ACTION}),
         "not a pinned action",
     ),
     *[
@@ -4067,10 +4071,10 @@ ACTIONS_RULE = (
     "No action may run before it either: an action's `pre` hook (`runs.pre` of a JavaScript action, "
     "`pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` "
     "through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it "
-    "uses today, pinned by exact name and commit (`actions/checkout` in both, `actions/setup-python` in "
-    "`platform-static`, `actions/setup-node` in `platform-pr-check` for the release build checks of the web client; "
-    "none has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` "
-    "image or a called workflow - is refused."
+    "uses today, pinned by exact name and commit (`actions/checkout` in both, `actions/setup-python` in both and "
+    "`actions/setup-node` in `platform-pr-check`, which run its fast consistency tests and the release build checks "
+    "of the web client; none has a `pre` hook), and every other `uses:` - another action or ref, a local `./` "
+    "action, a `docker://` image or a called workflow - is refused."
 )
 
 
@@ -5871,7 +5875,8 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     condition and no `continue-on-error` that could skip or soften it."""
     guard = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
-    assert committed()["platform-pr-check.yml"]["jobs"]["check"]["timeout-minutes"] == 5
+    # 8: the job also runs the fast consistency tests (tests/platform/test_light_consistency.py)
+    assert committed()["platform-pr-check.yml"]["jobs"]["check"]["timeout-minutes"] == 8
     steps = _pr_check_steps()
     step = _web_check_step()
     index = steps.index(step)

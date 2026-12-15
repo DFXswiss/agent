@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/monitoring-capacity.response.json",
   "title": "GET /v1/monitoring/capacity response",
-  "description": "the free device capacity of an organization over time (08-monitoring.md section 6.3, agent_hub.monitoring.capacity): one point per step of the window [from, to), ts the step's start; free_percent (0..100) the product of the device-free values (1 - CPU utilisation) x (1 - RAM utilisation) of the devices available in the step, null without an available device or when an available device has no figure; available the number of devices that sent a sample in each step; devices each device of the monitoring overview with its own free percent per step (null where it was not available or had no figure). Every figure is the hub's. Only while the feature device_capacity_charts is on.",
+  "description": "the free device capacity of an organization over time (08-monitoring.md section 6.3, agent_hub.monitoring.capacity): one point per step of the window [from, to), ts the step's start; free_percent (0..100) the product of the device-free values (1 - CPU utilisation) x (1 - RAM utilisation) of the devices available in the step, null without an available device or when an available device has no figure; available the number of devices that sent a sample in each step; devices each device that was the organization's device in the window with its own free percent per step (null where it was not available or had no figure), only while at most DEVICE_LINES (3) devices are listed (device_points). Every figure is the hub's. Only while the feature device_capacity_charts is on.",
   "$defs": {
     "free_points": {
       "type": "array",
@@ -113,6 +113,10 @@
     },
     "devices_truncated": {
       "type": "boolean"
+    },
+    "device_points": {
+      "description": "true when every device carries its points; false when more devices are listed than the chart draws lines for (agent_hub.monitoring.capacity.DEVICE_LINES, 3): then every device's points is empty and the chart draws the total alone",
+      "type": "boolean"
     }
   },
   "required": [
@@ -123,7 +127,8 @@
     "points",
     "available",
     "devices",
-    "devices_truncated"
+    "devices_truncated",
+    "device_points"
   ],
   "additionalProperties": false
 }

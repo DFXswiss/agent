@@ -97,6 +97,7 @@ subscriptions of the operator, records measured by the central executor, and end
      the whole subscription with the highest use (a window whose reset has passed counts 0; the week on a tie; a week
      per model binds only its model); a subscription is exhausted until the latest reset of its full windows (or by
      its latest observed limit); an unreadable one counts as usable.
+     Amended 2026-12-15 (ADR-818 §6, "Amendment 2026-12-15"): a full window of the whole subscription without a known reset exhausts it too, for a time nobody knows (no release).
    - **Provider line** (the first level, below).
      The total of all its subscriptions, never its fullest one: "net x%
      free", the mean of the one figure of each subscription (below; 2026-11-27: "wenn ein abo im 5h limit aufgebraucht
@@ -539,6 +540,7 @@ subscriptions of the operator, records measured by the central executor, and end
    (Since [ADR-642](642-every-view-in-one-place.md), 2026-12-04: the card on the home page and in the
    settings is gone; the page `/subscriptions`, the overview of the category "AI subscriptions", is the one place, and
    the home page shows the link "Go to your AI subscriptions" instead.)
+   While the feature `start_net_free` is on, the home page shows no such link, and the navigation entry "My subscriptions" leads there ([ADR-1189](1189-start-page-net-free.md) §1).
 5. **Only the owner.**
    The data are the caller's own records; the token files only for the operator.
    Organizations,
