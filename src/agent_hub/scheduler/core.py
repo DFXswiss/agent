@@ -614,7 +614,8 @@ def room_key(item: Candidate, fit: Fit) -> tuple[int, int, int]:
     sessions nor a ready pool VM (`slots`), whether its really free or promisable RAM is short (`memory`), and how many
     work and CI VMs wait in its queue (`vms_queued`). `NOT_STRAINED` for a device that is not strained
     (`Capacity.strain` empty). So among devices that are all strained, a device with a free slot and RAM and a short
-    queue comes before a full one with a long queue, whatever their scores; the score orders only what this key leaves equal."""
+    queue comes before a full one with a long queue, whatever their scores; the score orders only what this key
+    leaves equal."""
     return strain_key(item.capacity, fit.slots_free)
 
 

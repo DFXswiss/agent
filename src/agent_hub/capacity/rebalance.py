@@ -268,9 +268,7 @@ def _movable(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
     return marks.bound_to_device(connection, task_id, session_id) is None and marks.busy(connection, task_id) is None
 
 
-def on_prompt(
-    connection: Connection, early: Early | None, task: TaskRow, session: Any, *, effects: Effects
-) -> bool:
+def on_prompt(connection: Connection, early: Early | None, task: TaskRow, session: Any, *, effects: Effects) -> bool:
     """After `lock_task` of a prompt to the task's live main session `session` (`SessionRow`): whether the hub holds
     the prompt back - the session is held already, or the prompt asks for its release now (module docstring)."""
     if marks.held(connection, [str(session.id)]):
