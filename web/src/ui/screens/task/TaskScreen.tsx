@@ -55,7 +55,8 @@ import { DeviceFailureNotice } from './DeviceFailureNotice';
 import { ModelSwitchLine } from './ModelSwitchLine';
 import { TaskMoveNote } from './TaskMoveNote';
 import { TaskAgent } from './TaskAgent';
-import { GlanceShown } from './glance/context';
+import { GlanceListed, GlanceShown, glancePullKey } from './glance/context';
+import { SHOWN } from './glance/GlancePulls';
 import { TaskGlance } from './glance/TaskGlance';
 import { useGlance } from './glance/useGlance';
 import { TaskFields } from './TaskFields';
@@ -256,6 +257,16 @@ function TaskView({ row }: { readonly row: TaskRow }) {
   const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
   // the task at a glance, read again on the task's frames (`glance/useGlance.ts`); without it the head is as before
   const glance = useGlance(row, record);
+  // the pull requests the head lists while it is the glance: its first `SHOWN` cards, in the hub's order (null: none,
+  // every row of the tab keeps its words; a pull request beyond them keeps its words on the tab as well)
+  const glancePulls = glance.read.status === 'ready' ? glance.read.glance.pulls : null;
+  const listed = useMemo(
+    () =>
+      glancePulls === null
+        ? null
+        : new Set(glancePulls.slice(0, SHOWN).map((pull) => glancePullKey(pull.repo, pull.number))),
+    [glancePulls],
+  );
   const now = useNow(false);
   // a task of another agent program than Claude Code has no Claude Code terminal: its sessions are followed in the
   // shared chat (ADR-1027), also when an address asks for the terminal
@@ -379,7 +390,10 @@ function TaskView({ row }: { readonly row: TaskRow }) {
         </>
       ) : (
         <Unlocking org={row.org_id} wg={row.wg_id}>
-          <active.Component orgId={row.org_id} taskId={row.task_id} />
+          {/* with the glance in the head the tab "Pull requests" leaves its state words to it (`glance/context.ts`) */}
+          <GlanceListed.Provider value={listed}>
+            <active.Component orgId={row.org_id} taskId={row.task_id} />
+          </GlanceListed.Provider>
         </Unlocking>
       )}
     </main>

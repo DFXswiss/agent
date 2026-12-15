@@ -30,7 +30,7 @@ import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import psycopg
 import pytest
@@ -564,6 +564,12 @@ def rollup(store: Store, kind: str, entity: str, bucket: datetime, received_thro
     )
 
 
+def device(name: str) -> str:
+    """The entity of a device's samples is the device's ID, a UUID the pass's `STEP_FILL` casts (#1234): a test that
+    runs `roll_up` names its device by `name` through a UUID of its own."""
+    return str(uuid5(NAMESPACE_URL, name))
+
+
 def archived_samples(store: Store) -> set[str]:
     return {row[0] for row in store.rows("SELECT entity_id FROM hub.metric_sample_removed")}
 
@@ -605,11 +611,12 @@ def test_the_pass_takes_in_up_to_its_newest_receipt(store: Store) -> None:
     bucket = store.now().replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
     first = bucket + timedelta(seconds=30)
     early, later = first + timedelta(seconds=5), first + timedelta(minutes=2)
-    insert_sample(store.hub, "device", "two", first, str(DEVICE), received_at=later)
-    insert_sample(store.hub, "device", "two", first + timedelta(seconds=15), str(DEVICE), received_at=early)
+    two = device("two")
+    insert_sample(store.hub, "device", two, first, str(DEVICE), received_at=later)
+    insert_sample(store.hub, "device", two, first + timedelta(seconds=15), str(DEVICE), received_at=early)
     with store.hub.pool.connection() as connection:
         roll_up(connection, bucket + timedelta(minutes=10))
-    rows = store.rows("SELECT samples, received_through FROM hub.metric_rollup WHERE entity_id = 'two'")
+    rows = store.rows("SELECT samples, received_through FROM hub.metric_rollup WHERE entity_id = %s", two)
     assert rows == [(2, later)]
     store.execute("DELETE FROM hub.metric_sample")
     assert store.count("metric_sample_removed") == 0
@@ -639,15 +646,16 @@ def test_a_recompute_raises_what_the_rollup_took_in(store: Store) -> None:
     to it, so deleting both samples copies neither."""
     bucket = store.now().replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
     first = bucket + timedelta(seconds=30)
-    insert_sample(store.hub, "device", "again", first, str(DEVICE), received_at=first + timedelta(seconds=5))
+    again = device("again")
+    insert_sample(store.hub, "device", again, first, str(DEVICE), received_at=first + timedelta(seconds=5))
     with store.hub.pool.connection() as connection:
         roll_up(connection, bucket + timedelta(minutes=10))
     second_received = bucket + timedelta(minutes=8)
-    insert_sample(store.hub, "device", "again", first + timedelta(seconds=15), str(DEVICE), received_at=second_received)
+    insert_sample(store.hub, "device", again, first + timedelta(seconds=15), str(DEVICE), received_at=second_received)
     store.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", bucket)
     with store.hub.pool.connection() as connection:
         roll_up(connection, bucket + timedelta(minutes=12))  # the bucket is not final yet: recomputed
-    rows = store.rows("SELECT samples, received_through FROM hub.metric_rollup WHERE entity_id = 'again'")
+    rows = store.rows("SELECT samples, received_through FROM hub.metric_rollup WHERE entity_id = %s", again)
     assert rows == [(2, second_received)]
     store.execute("DELETE FROM hub.metric_sample")
     assert store.count("metric_sample_removed") == 0
@@ -668,23 +676,22 @@ def test_a_sample_committed_after_the_pass_that_read_a_newer_one_is_archived(sto
     clock = database_clock(store)
     bucket = bucket_start(clock - timedelta(hours=6, minutes=55))
     s2_received, s_received = clock - timedelta(seconds=60), clock - timedelta(seconds=120)
+    late_commit = device("late-commit")
     insert_sample(
-        store.hub, "device", "late-commit", bucket + timedelta(seconds=30), str(DEVICE), received_at=s2_received
+        store.hub, "device", late_commit, bucket + timedelta(seconds=30), str(DEVICE), received_at=s2_received
     )
     with store.hub.pool.connection() as connection:
         roll_up(connection, clock)  # the bucket's last recompute: takes in S2
     [(samples, through)] = store.rows(
-        "SELECT samples, received_through FROM hub.metric_rollup WHERE entity_id = 'late-commit'"
+        "SELECT samples, received_through FROM hub.metric_rollup WHERE entity_id = %s", late_commit
     )
     assert samples == 1
     assert through <= clock - timedelta(seconds=LATE_COMMIT_SECONDS) + timedelta(seconds=5)
     # S commits now, with the `received_at` of its earlier start
-    insert_sample(
-        store.hub, "device", "late-commit", bucket + timedelta(seconds=45), str(DEVICE), received_at=s_received
-    )
+    insert_sample(store.hub, "device", late_commit, bucket + timedelta(seconds=45), str(DEVICE), received_at=s_received)
     with store.hub.pool.connection() as connection:
         roll_up(connection, clock + timedelta(minutes=15))  # the bucket is final: S is not taken in, both are pruned
-    assert store.rows("SELECT samples FROM hub.metric_rollup WHERE entity_id = 'late-commit'") == [(1,)]
+    assert store.rows("SELECT samples FROM hub.metric_rollup WHERE entity_id = %s", late_commit) == [(1,)]
     assert store.count("metric_sample") == 0
     assert s_received in {row[0] for row in store.rows("SELECT received_at FROM hub.metric_sample_removed")}
 
@@ -697,7 +704,8 @@ def test_a_later_rollup_of_the_bucket_does_not_make_an_archived_sample_taken_in(
     bucket = store.now().replace(minute=0, second=0, microsecond=0) - timedelta(days=200)
     first = bucket + timedelta(seconds=30)
     late = bucket + timedelta(hours=7)
-    insert_sample(store.hub, "device", "two-lives", first, str(DEVICE), received_at=first + timedelta(seconds=5))
+    two_lives = device("two-lives")
+    insert_sample(store.hub, "device", two_lives, first, str(DEVICE), received_at=first + timedelta(seconds=5))
 
     def roll(at: timedelta) -> None:
         store.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", bucket)
@@ -705,21 +713,21 @@ def test_a_later_rollup_of_the_bucket_does_not_make_an_archived_sample_taken_in(
             roll_up(connection, bucket + at)
 
     roll(timedelta(minutes=10))  # rollup X takes in the first sample
-    insert_sample(store.hub, "device", "two-lives", first + timedelta(seconds=15), str(DEVICE), received_at=late)
+    insert_sample(store.hub, "device", two_lives, first + timedelta(seconds=15), str(DEVICE), received_at=late)
     roll(timedelta(hours=8))  # the bucket is final: S is not taken in; both samples are pruned, S is copied
-    assert store.rows("SELECT received_at FROM hub.metric_sample_removed WHERE entity_id = 'two-lives'") == [(late,)]
+    assert store.rows("SELECT received_at FROM hub.metric_sample_removed WHERE entity_id = %s", two_lives) == [(late,)]
     roll(timedelta(days=91))  # X is pruned into its archive
     again = bucket + timedelta(days=91)
-    insert_sample(store.hub, "device", "two-lives", first + timedelta(seconds=45), str(DEVICE), received_at=again)
+    insert_sample(store.hub, "device", two_lives, first + timedelta(seconds=45), str(DEVICE), received_at=again)
     roll(timedelta(days=91, minutes=5))  # X' from S' alone, pruned with S' in the same pass
     rows = store.rows(
-        "SELECT samples, received_through FROM hub.metric_rollup_removed WHERE entity_id = 'two-lives'"
-        " ORDER BY removed_seq"
+        "SELECT samples, received_through FROM hub.metric_rollup_removed WHERE entity_id = %s ORDER BY removed_seq",
+        two_lives,
     )
     assert rows == [(1, first + timedelta(seconds=5)), (1, again)]
-    query = "SELECT t.received_at FROM hub.metric_sample_removed t WHERE t.entity_id = 'two-lives' AND "
-    assert store.rows(query + folded(ALL_ROLLUPS)) == []
-    assert store.rows(query + folded(LIVE_ROLLUPS)) == []
+    query = "SELECT t.received_at FROM hub.metric_sample_removed t WHERE t.entity_id = %s AND "
+    assert store.rows(query + folded(ALL_ROLLUPS), two_lives) == []
+    assert store.rows(query + folded(LIVE_ROLLUPS), two_lives) == []
 
 
 def test_a_sample_a_stalled_pass_never_took_in_is_archived(store: Store) -> None:
@@ -727,15 +735,16 @@ def test_a_sample_a_stalled_pass_never_took_in_is_archived(store: Store) -> None
     30 after it - the bucket's rollup is final and keeps it out (`ON CONFLICT ... WHERE ts >= complete`)."""
     bucket = store.now().replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
     first = bucket + timedelta(seconds=30)
-    insert_sample(store.hub, "device", "stalled", first, str(DEVICE), received_at=first + timedelta(seconds=5))
+    stalled = device("stalled")
+    insert_sample(store.hub, "device", stalled, first, str(DEVICE), received_at=first + timedelta(seconds=5))
     with store.hub.pool.connection() as connection:
         roll_up(connection, bucket + timedelta(minutes=10))
-    rows = store.rows("SELECT samples, received_through FROM hub.metric_rollup WHERE entity_id = 'stalled'")
+    rows = store.rows("SELECT samples, received_through FROM hub.metric_rollup WHERE entity_id = %s", stalled)
     assert rows == [(1, first + timedelta(seconds=5))]
     insert_sample(
         store.hub,
         "device",
-        "stalled",
+        stalled,
         first + timedelta(seconds=15),
         str(DEVICE),
         received_at=bucket + timedelta(hours=5, minutes=30),
@@ -743,7 +752,7 @@ def test_a_sample_a_stalled_pass_never_took_in_is_archived(store: Store) -> None
     store.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", bucket)
     with store.hub.pool.connection() as connection:
         roll_up(connection, bucket + timedelta(hours=7, minutes=30))  # recomputes, keeps the final rollup, prunes
-    assert store.rows("SELECT samples FROM hub.metric_rollup WHERE entity_id = 'stalled'") == [(1,)]
+    assert store.rows("SELECT samples FROM hub.metric_rollup WHERE entity_id = %s", stalled) == [(1,)]
     assert store.count("metric_sample") == 0
     assert store.rows("SELECT received_at FROM hub.metric_sample_removed") == [
         (bucket + timedelta(hours=5, minutes=30),)

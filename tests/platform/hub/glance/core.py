@@ -141,6 +141,19 @@ class Core:
             *values.values(),
         )
 
+    def change(self, repo_id: str, number: int, kind: str, at: datetime) -> None:
+        """One row of the change feed `hub.core_pull_change` as the hub writes it when it stores a change."""
+        self.desk.execute(
+            "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, cause)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 'reconcile')",
+            new_id(),
+            self.org,
+            repo_id,
+            number,
+            at,
+            kind,
+        )
+
     def revert(self, repo_id: str, number: int, by_number: int) -> None:
         self.desk.execute(
             "INSERT INTO hub.core_pull_revert (id, org_id, repo_id, number, by_number, found_at)"

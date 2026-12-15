@@ -572,10 +572,13 @@ def _entity_id(kind: str, text: str | None) -> str:
     raise _invalid("/entity_id")
 
 
-def range_window(range_id: str, now: datetime) -> tuple[datetime, datetime, int]:
-    """`(from, to, step)` of a range of `RANGES`: the window of its length that ends with the bucket holding `now`,
-    aligned to the step so that repeated requests ask for the same buckets."""
-    seconds, step = RANGES[range_id]
+def range_window(
+    range_id: str, now: datetime, ranges: Mapping[str, tuple[int, int]] = RANGES
+) -> tuple[datetime, datetime, int]:
+    """`(from, to, step)` of a range of `ranges` (`RANGES`, or those of the capacity charts,
+    `agent_hub.monitoring.capacity.RANGES`): the window of its length that ends with the bucket holding `now`, aligned
+    to the step so that repeated requests ask for the same buckets."""
+    seconds, step = ranges[range_id]
     end = datetime.fromtimestamp((math.floor(now.timestamp() / step) + 1) * step, now.tzinfo)
     return end - timedelta(seconds=seconds), end, step
 
@@ -730,7 +733,9 @@ def job_cores(points: list[Point]) -> list[float | None]:
     return found
 
 
-def _aggregate(metric: str, rollup: bool) -> str:
+def aggregate(metric: str, rollup: bool) -> str:
+    """The SQL value of `metric` over a bucket of raw samples or rollups (module docstring, "Series"): a gauge's
+    average (the rollups weighted by their sample count), else the newest value."""
     if metric in GAUGES:
         if rollup:
             return (
@@ -742,8 +747,14 @@ def _aggregate(metric: str, rollup: bool) -> str:
 
 
 def is_rollup(query: SeriesQuery, now: datetime) -> bool:
-    """The query starts before the raw retention: it is read from the rollups."""
-    return query.start < now - RAW_RETENTION
+    """The query starts before the raw retention: it is read from the rollups (`rolled_up`)."""
+    return rolled_up(query.start, now)
+
+
+def rolled_up(start: datetime, now: datetime) -> bool:
+    """A window that starts at `start` lies partly before the raw retention by the hub clock `now`: it is read from the
+    5-minute rollups (also `agent_hub.monitoring.capacity`)."""
+    return start < now - RAW_RETENTION
 
 
 def counter_rates(values: Mapping[int, Any], step: int) -> dict[int, float | None]:
@@ -763,7 +774,7 @@ def series(connection: Connection, query: SeriesQuery, now: datetime) -> dict[st
     rollup = is_rollup(query, now)
     table = "hub.metric_rollup" if rollup else "hub.metric_sample"
     counter = RATE_METRICS.get(query.metric)
-    value = _aggregate(counter or query.metric, rollup)
+    value = aggregate(counter or query.metric, rollup)
     rows = connection.execute(
         f"SELECT floor(extract(epoch FROM ts - %(start)s) / %(step)s)::bigint AS bucket, {value}"
         f" FROM {table} WHERE entity_kind = %(kind)s AND entity_id = %(id)s AND ts >= %(start)s AND ts < %(end)s"

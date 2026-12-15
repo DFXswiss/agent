@@ -16,7 +16,7 @@ from agent_runner.workvm import resources
 from agent_runner.workvm.resources import Choice, DeclarationError, Need, TooLarge
 
 SCRIPT = b"#!/bin/bash\n# agent-resources: cpus=8 memory=16GiB\nset -e\n"
-LARGE = Need(8, 16384, None, ("ci.sh:2",))
+LARGE = Need(8, 16384, None, ("ci.sh:2",), 16384)
 
 
 class Workspace:
@@ -35,9 +35,11 @@ def declared(command: str, files: Mapping[str, bytes], cwd: str = "/workspace") 
     return asyncio.run(resources.declared(command, cwd, Workspace(files).read))
 
 
-def need(cpus: int, *sources: str, disk: int | None = None) -> Need:
-    """The need of a declaration of `cpus` cores: its RAM is always twice the cores in GiB."""
-    return Need(cpus, 2048 * cpus, disk, tuple(sources))
+def need(cpus: int, *sources: str, disk: int | None = None, declared: bool = True) -> Need:
+    """The need of a declaration of `cpus` cores: its RAM is always twice the cores in GiB. `declared`: the declaration
+    names that RAM itself (`memory=`), which `Need.declared_memory_mib` keeps for `choose` (ADR-1085 D1); false for a
+    declaration that names only the cores."""
+    return Need(cpus, 2048 * cpus, disk, tuple(sources), 2048 * cpus if declared else None)
 
 
 # -- the format --------------------------------------------------------------------------------------------------------
@@ -47,8 +49,8 @@ def test_parse_reads_every_key_and_unit() -> None:
     assert resources.parse("cpus=8 memory=16GiB disk=120GiB", "a.sh", 3) == need(8, "a.sh:3", disk=120)
     assert resources.parse("  memory=2048MiB   cpus=1 ", "a.sh", 1) == need(1, "a.sh:1")
     # the RAM is optional: it follows the cores
-    assert resources.parse("cpus=12", "a.sh", 2) == need(12, "a.sh:2")
-    assert resources.parse("disk=180GiB cpus=12", "a.sh", 2) == need(12, "a.sh:2", disk=180)
+    assert resources.parse("cpus=12", "a.sh", 2) == need(12, "a.sh:2", declared=False)
+    assert resources.parse("disk=180GiB cpus=12", "a.sh", 2) == need(12, "a.sh:2", disk=180, declared=False)
 
 
 @pytest.mark.parametrize("cpus", vm_size.CLASSES[vm_size.M6].cpus)
@@ -56,7 +58,7 @@ def test_every_size_of_the_class_sold_is_accepted(cpus: int) -> None:
     declared = Need(cpus, 2048 * cpus, None, ("a.sh:1",), 2048 * cpus)
     assert resources.parse(f"cpus={cpus} memory={2 * cpus}GiB", "a.sh", 1) == declared
     assert resources.parse(f"cpus={cpus} memory={2048 * cpus}MiB", "a.sh", 1) == declared
-    assert resources.parse(f"cpus={cpus}", "a.sh", 1) == need(cpus, "a.sh:1")
+    assert resources.parse(f"cpus={cpus}", "a.sh", 1) == need(cpus, "a.sh:1", declared=False)
 
 
 @pytest.mark.parametrize(
@@ -183,7 +185,8 @@ def test_only_the_first_lines_are_read_and_two_declarations_are_an_error() -> No
     twice = b"# agent-resources: cpus=8 memory=16GiB\n# agent-resources: cpus=2 memory=4GiB\n"
     with pytest.raises(DeclarationError, match=r"x:2: a second declaration \(the first is line 1\)"):
         resources.header("x", twice)
-    assert resources.header("x", b"# agent-resources: cpus=8\n") == need(8, "x:1")  # the RAM follows the cores
+    # the RAM follows the cores
+    assert resources.header("x", b"# agent-resources: cpus=8\n") == need(8, "x:1", declared=False)
     with pytest.raises(DeclarationError, match=r"cores missing\. Resource declaration x:1\."):
         resources.header("x", b"# agent-resources: memory=16GiB\n")
 
@@ -410,11 +413,13 @@ def test_interpreters() -> None:
 
 
 def test_operators_cd_subshells_and_redirections() -> None:
-    files = {"repo/ci.sh": SCRIPT, "other/x.sh": b"# agent-resources: cpus=6 disk=90GiB\n"}
+    # x.sh: 4 cores (a size of every class) with their disk; merged with ci.sh's 8 cores the disk and the declared RAM
+    # are those of the 8 cores (`Need.merge`: they follow the cores)
+    files = {"repo/ci.sh": SCRIPT, "other/x.sh": b"# agent-resources: cpus=4 disk=60GiB\n"}
     assert declared("cd repo && bash ci.sh > out.log 2>&1", files) == need(8, "repo/ci.sh:2")
     assert declared("cd repo; ./ci.sh | tee log", files) == need(8, "repo/ci.sh:2")
     assert declared("(cd other && bash x.sh) && cd repo && bash ci.sh", files) == Need(
-        8, 16384, 90, ("other/x.sh:1", "repo/ci.sh:2")
+        8, 16384, None, ("other/x.sh:1", "repo/ci.sh:2"), 16384
     )
     assert declared("(cd other) && bash ci.sh", files, cwd="/workspace/repo") == need(8, "repo/ci.sh:2")
     assert declared("cd && bash repo/ci.sh", files) is None  # the home directory: unknown
@@ -425,9 +430,11 @@ def test_operators_cd_subshells_and_redirections() -> None:
     assert declared("bash /workspace/repo/ci.sh", files, cwd="/tmp") == need(8, "repo/ci.sh:2")
     assert declared("cd /workspace/repo && ./ci.sh", files, cwd="/tmp") == need(8, "repo/ci.sh:2")
     # popd and cd - go back
-    both = Need(8, 16384, 90, ("other/x.sh:1", "repo/ci.sh:2"))
+    both = Need(8, 16384, None, ("other/x.sh:1", "repo/ci.sh:2"), 16384)
     assert declared("pushd other; bash x.sh; popd; cd repo; bash ci.sh", files) == both
-    assert declared("cd other && cd repo && cd - && bash x.sh", files) == need(6, "other/x.sh:1", disk=90)
+    assert declared("cd other && cd repo && cd - && bash x.sh", files) == need(
+        4, "other/x.sh:1", disk=60, declared=False
+    )
     assert declared("popd; bash repo/ci.sh", files) is None  # an empty stack: unknown
     # a brace group and a compound command keep the directory of the shell
     assert declared("{ cd repo && bash ci.sh; }", files) == need(8, "repo/ci.sh:2")
@@ -751,7 +758,7 @@ def test_a_declaration_on_an_m5_device_is_shown_with_the_ram_of_m5() -> None:
     """Review 2 of 856ae74: a declaration that names only the cores stands for the RAM of its row in the device's
     class - `cpus=16` on M5 is 48 GiB, never the 32 GiB of 2 GiB per core; a declared RAM is echoed as it was
     written."""
-    choice = resources.choose(need(16, "big.sh:2"), None, max_cpus=16, vm_class=vm_size.M5)
+    choice = resources.choose(need(16, "big.sh:2", declared=False), None, max_cpus=16, vm_class=vm_size.M5)
     assert choice is not None
     assert (choice.cpus, choice.memory_mib) == (16, 49152)
     assert choice.need is not None
@@ -775,7 +782,7 @@ def test_a_job_on_a_vm_records_its_cores() -> None:
 
 def test_merge_text_and_messages() -> None:
     merged = need(2, "a:1", disk=10).merge(need(1, "b:1", "a:1"))
-    assert merged == Need(2, 4096, 10, ("a:1", "b:1"))
+    assert merged == Need(2, 4096, 10, ("a:1", "b:1"), 4096)
     assert need(1, "a:1").text() == "cpus=1 memory=2GiB"
     assert need(12, "a:1", disk=180).text() == "cpus=12 memory=24GiB disk=180GiB"
     many = need(1, *(f"s{index}:1" for index in range(20)))

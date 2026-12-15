@@ -328,7 +328,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "duration_ms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}, {"type": "null"}],
             "workvm_id": [{"type": "string", "pattern": "^wvm-[0-9a-f]{8}$"}, {"type": "null"}],
             "job_id": [{"type": "string", "pattern": "^j-[0-9a-f]{12}$"}, {"type": "null"}],
-            "cpus": [{"type": "integer", "minimum": 1, "maximum": 16}],
+            "cpus": [{"type": "integer", "enum": [1, 2, 4, 8, 12, 16]}],
         },
         "required": ["stage", "event", "basis", "reason", "result", "duration_ms", "workvm_id"],
     },
@@ -2391,6 +2391,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["stored", "ignored"],
     },
+    "pr.assignee": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "assignee_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["epoch", "assignee_id"],
+    },
     "pr.auto_merge": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -2530,19 +2540,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "role"],
     },
-    "pr.assignee": {
-        "properties": {
-            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "assignee_id": [
-                {
-                    "type": "string",
-                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-                },
-                {"type": "null"},
-            ],
-        },
-        "required": ["epoch", "assignee_id"],
-    },
     "pr.linked": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -2638,8 +2635,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.milestone": {"properties": {}, "required": []},
     "read.milestones": {"properties": {}, "required": []},
     "read.modes": {"properties": {}, "required": []},
+    "read.monitoring.capacity": {"properties": {}, "required": []},
     "read.monitoring.job": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
+    "read.monitoring.runner_usage": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.monitors": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
@@ -2911,6 +2910,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.stream": {"properties": {}, "required": []},
     "read.stream.terminal": {"properties": {}, "required": []},
     "read.subscription": {"properties": {}, "required": []},
+    "read.subscription.limits": {"properties": {}, "required": []},
     "read.support.releases": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
@@ -3831,8 +3831,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
             ],

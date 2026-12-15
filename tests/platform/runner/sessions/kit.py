@@ -148,6 +148,9 @@ def wire(item: Desired) -> dict[str, Any]:
         }
     if item.bound_family is not None:
         found["binding"] = {"family": item.bound_family, "model_id": item.bound_model_id}
+    # the hub names the class of the device with every session (ADR-1085 D15, required by the contract); the runner
+    # sizes the VM by its own device's class
+    found["vm_class"] = "M6"
     return found
 
 

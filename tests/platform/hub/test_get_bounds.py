@@ -113,6 +113,8 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
+    # SUB-LIMITS: at most refusals.PAGE limits a page, the older ones with `next_cursor`
+    "/v1/subscriptions/{id}/limits": "capped:50",
     "/v1/mailboxes/{id}": ONE,
     "/v1/personal-rules/{id}": ONE,
     "/v1/modes": "structural: the catalogue of working modes, fixed by the contract (at most 64 entries, ADR-098)",
@@ -193,6 +195,12 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/support": "structural: one release per workgroup at most, the support roster (administrative)",
     "/v1/monitoring/series": "capped:20000",
     "/v1/monitoring/job": "capped:4320",  # JOB-TIMELINE: the points of one job's timeline (folded by the helper)
+    # 08-monitoring.md section 6.3: the devices of the device list (DEVICES_MAX), each with at most 360 steps
+    "/v1/monitoring/capacity": "capped:10000",
+    "/v1/monitoring/runner-usage": (
+        "structural: one entry per person whose sessions of the organization measured CPU in the window (the people"
+        " behind the organization's sessions, complete by design)"
+    ),
     "/v1/monitors": "capped:100",  # agent_hub.monitor.routes.LIST_MAX, the answer says `truncated` (ADR-940)
     "/v1/tasks/{task}/monitor": ONE,  # the one monitor of a task (ADR-940)
     "/v1/tasks/{task}/glance": "capped:100",  # the task at a glance: at most 100 pull requests (TASK-GLANCE)

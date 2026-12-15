@@ -196,6 +196,7 @@ How it runs:
   Removing 45,000 superseded chunks (59 GB) took 247 s; a batch of 20 held the lock 48 ms on average (p99 170 ms, at
   most 1.3 s), and the writer waited 18 ms on average (p99 104 ms, at most 1.3 s).
   Every other class held it at most 12 ms on average a batch (p99 at most 36 ms).
+  The wait of the hub's writers for such a batch (up to 1.3 s above) is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 - Before a class removes anything it reads all of its keys once (one scan, about as long as its dry run: 11 s for
   the chunks above, 19 s for the queue versions); then only the deletes hold the lock.
 - Output, one JSON line each: `{"before": {database, tables, kinds}}`, then per class the dry run's
@@ -244,6 +245,7 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   browsers pauses.
   A table of a few GB pauses the hub for minutes; device pushes and checkpoint uploads are retried by
   the runner.
+  The wait of the hub's readers and writers for such a copy is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 - **`context_chunk` holds tens of GB** (43 GB of live chunks on 2026-12-08, ADR-111 addendum): its `VACUUM FULL`
   takes 40 minutes or more, in which the restore downloads wait too and the waiting requests can use up the pool and
   stall the whole hub.

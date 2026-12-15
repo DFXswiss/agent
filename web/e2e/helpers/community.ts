@@ -12,6 +12,7 @@ import { chromium, expect, type Page } from '@playwright/test';
 import { b64uDecode, b64uEncode } from '../../src/core/encoding/b64u';
 import * as C from '../../src/core/crypto/community';
 import { Secret } from '../../src/core/crypto/secret';
+import { switchedBrowser } from '../fixtures/switch.ts';
 import { addAuthenticator } from './authenticator.ts';
 import { navigateInApp, ORG_PATH } from './onboard.ts';
 import { platformInvite } from './platform.ts';
@@ -59,7 +60,9 @@ async function serve(user: PageUser, key: { epoch: number; secret: Secret }): Pr
 
 /** Onboards the keeper in its own browser and serves key requests until `stop()`. */
 export async function startKeeper(origin: string): Promise<{ stop: () => Promise<void> }> {
-  const browser = await chromium.launch();
+  // a browser of the global setup, outside every spec: the start page of net free off (ADR-1189), as for a spec that
+  // sets nothing
+  const browser = switchedBrowser(await chromium.launch(), () => false);
   try {
     const page = await (await browser.newContext({ baseURL: origin })).newPage();
     await addAuthenticator(page);

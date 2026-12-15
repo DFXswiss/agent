@@ -358,6 +358,93 @@ def test_an_unknown_stage_without_a_seen_head_waits_for_recheck(ops: Ops) -> Non
     assert _due_numbers(ops, FIXED_NOW + check.RECHECK) == [1]
 
 
+def test_a_release_the_hub_stores_as_merged_after_the_check_makes_the_outstanding_stage_due(
+    ops: Ops, published: MemoryPublisher, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1175, defect 1: the check ran after GitHub squash-merged the release pull request and moved
+    `staging`, but before the hub stored the release as merged; the branch does not move again, yet the stored merge
+    makes the stage due, and the next pass finds it reached by that release."""
+    task, core, repo_id = _scene(ops)
+    git = GitRepo(tmp_path / "repo")
+    merge = git.merge("develop", git.feature("feature"))
+    develop = git.head("develop")
+    squashed = git.squash("staging", "develop")
+    # the hub already knows staging's new head, but still holds the release pull request as open
+    core.branch(repo_id, "staging", squashed)
+    core.branch(repo_id, "main", git.head("main"))
+    core.pull(repo_id, 10, state="merged", merged_at=minutes(20), closed_at=minutes(20))
+    core.link(repo_id, 10, task)
+    release = {"release": True, "base": "staging", "head": "develop", "head_sha": develop, "class": "release"}
+    core.pull(repo_id, 11, state="open", **release)
+    source = GitSource(git, {10: merge, 11: squashed})
+    _use(monkeypatch, source)
+    clock = [FIXED_NOW]
+    context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: clock[0], config=ops.hub.app.state.hub.config)
+    assert check.run_pass(context, _App()) == framed(task)
+    rows = ops.desk.rows("SELECT branch, state, branch_sha FROM hub.core_pull_stage WHERE number = 10")
+    assert {tuple(row) for row in rows} == {
+        ("staging", "outstanding", squashed),
+        ("main", "outstanding", git.head("main")),
+    }
+    # no branch moved: not due again, however long ago the check was
+    clock[0] += 3 * check.RECHECK
+    asked = len(source.asked)
+    assert check.run_pass(context, _App()) == []
+    assert len(source.asked) == asked
+    # the hub stores the release as merged (merged on GitHub before the check), and nothing moves
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET state = 'merged', merged_at = %s, closed_at = %s WHERE number = 11",
+        minutes(30),
+        minutes(30),
+    )
+    clock[0] += timedelta(seconds=check.PASS_SECONDS)
+    core.change(repo_id, 11, "merged", clock[0])
+    assert _due_numbers(ops, clock[0]) == [10]
+    assert check.run_pass(context, _App()) == framed(task)
+    assert _stages(ops, repo_id, 10)["staging"] == ("reached", "release_pull", None, 11, squashed)
+    assert _stages(ops, repo_id, 10)["main"] == ("outstanding", None, None, None, None)
+    # staging is reached and the release went into staging, not main: not due again
+    clock[0] += timedelta(seconds=check.PASS_SECONDS)
+    assert _due_numbers(ops, clock[0]) == []
+
+
+def test_only_a_newer_stored_merge_of_a_release_into_the_stage_s_branch_makes_it_due(ops: Ops) -> None:
+    """Defect 1 of Review 2 of #1175: what of the change feed makes an outstanding stage due again."""
+    task, core, repo_id = _scene(ops)
+    core.branch(repo_id, "staging", SHA_C)
+    core.branch(repo_id, "main", SHA_C)
+    core.pull(repo_id, 10, state="merged", merged_at=minutes(20), closed_at=minutes(20))
+    core.link(repo_id, 10, task)
+    core.stage(repo_id, 10, "staging", "outstanding", checked_at=FIXED_NOW)
+    core.stage(repo_id, 10, "main", "reached")
+    release = {"state": "merged", "release": True, "head": "develop", "class": "release"}
+    after = FIXED_NOW + timedelta(seconds=1)
+    before = FIXED_NOW - check.STORE_SLACK - timedelta(seconds=1)
+    # a merged pull request that is no release, stored after the check
+    core.pull(repo_id, 11, state="merged", base="staging", merged_at=minutes(30), closed_at=minutes(30))
+    core.change(repo_id, 11, "merged", after)
+    # a release into another branch, stored after the check
+    core.pull(repo_id, 12, base="main", merged_at=minutes(30), closed_at=minutes(30), **release)
+    core.change(repo_id, 12, "merged", after)
+    # a release into staging merged before the pull request (it cannot carry it), stored after the check
+    core.pull(repo_id, 13, base="staging", merged_at=minutes(10), closed_at=minutes(10), **release)
+    core.change(repo_id, 13, "merged", after)
+    # a release into staging merged after the pull request, stored longer than STORE_SLACK before the check, and
+    # another change of it after
+    core.pull(repo_id, 14, base="staging", merged_at=minutes(30), closed_at=minutes(30), **release)
+    core.change(repo_id, 14, "merged", before)
+    core.change(repo_id, 14, "class", after)
+    assert _due_numbers(ops, FIXED_NOW + timedelta(minutes=1)) == []
+    # the same release with a store time within STORE_SLACK before the check: its hand-off may have committed after the
+    # check read the releases
+    core.change(repo_id, 14, "merged", FIXED_NOW - check.STORE_SLACK)
+    assert _due_numbers(ops, FIXED_NOW + timedelta(minutes=1)) == [10]
+    # a stage that is reached is never due for it
+    reached = "state = 'reached', via = 'ancestor', reached_at = %s, carrier_sha = %s"
+    ops.desk.execute(f"UPDATE hub.core_pull_stage SET {reached} WHERE number = 10", FIXED_NOW, SHA_C)
+    assert _due_numbers(ops, FIXED_NOW + timedelta(minutes=1)) == []
+
+
 def test_a_failed_check_after_a_branch_move_is_not_due_again_before_recheck(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:

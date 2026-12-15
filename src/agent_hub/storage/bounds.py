@@ -100,6 +100,18 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "5-minute rollups 90 days (monitoring rollup pass); live rows move to metric_rollup_removed",
         ),
+        "metric_rollup_2h": (
+            "record",
+            "one row per device, session or work VM and two-hour bucket, the sums of its 5-minute rollups (monitoring"
+            " rollup pass, 20261214200254_metric_rollup_2h): a 24th of their rows, kept by decision (E-66); every read"
+            " is bounded by its entities and a window of at most 90 days",
+        ),
+        "device_capacity_step": (
+            "record",
+            "one row per device, step length (300, 1800, 7200, 21600 s) and step: its averaged CPU and memory from its"
+            " 5-minute rollups (monitoring rollup pass, 20261214230136_device_capacity_step), kept by decision (E-66);"
+            " every read is bounded by the org's devices, one step length and a window of at most 90 days",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
