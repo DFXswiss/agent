@@ -27,7 +27,7 @@
   named twice is `failed org`, and without `--split` exactly one `--org` is named (`failed org`).
 - A database error during an export of either form (a lost connection, a statement the database refuses) is `failed
   database` (exit code 1), never its message; a table lock the export does not get within its lock timeout, or a
-  deadlock over one (`agent_hub.backup.export.LOCK_TIMEOUT_MS`), is `failed lock`. The partial file or directory is
+  deadlock over one (`agent_hub.db.migrate.LOCK_TIMEOUT_MS`), is `failed lock`. The partial file or directory is
   removed.
 - `agent-hub restore --in <file> [--in <file> ...]` (`agent_hub.backup.restore`) needs the hub configuration and
   `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`. The files are read line by line, never
@@ -373,7 +373,7 @@ def _export(config: HubConfig, args: argparse.Namespace) -> int:
         raise _Refused("failed write") from None
     except PoolTimeout:
         raise  # not reachable at all: exit code 3 (`export_command`)
-    except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):  # `export.LOCK_TIMEOUT_MS`
+    except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):  # `migrate.LOCK_TIMEOUT_MS`
         raise _Refused("failed lock") from None
     except psycopg.Error:  # a lost connection or another database error during the export: never its message
         raise _Refused("failed database") from None

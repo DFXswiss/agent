@@ -78,6 +78,7 @@ from agent_hub.backup.tables import (
     format_timestamp,
 )
 from agent_hub.db.blocks import blocks, size_sql
+from agent_hub.db.migrate import LOCK_TIMEOUT_MS
 
 Connection = psycopg.Connection[Any]
 FETCH_ROWS = 500
@@ -106,12 +107,11 @@ SPLIT_HEADER_ORDER = (*HEADER_ORDER, "hub_wide")
 """The header of an org file of the split form: the self-contained header and the reference to its hub-wide file."""
 HUB_WIDE_REF_ORDER = ("sha256", "rows")
 NIL = UUID(int=0)
-LOCK_TIMEOUT_MS = 60_000
-"""How long the export waits for each table lock of `_snapshot` before it gives up (`LockNotAvailable`): a nightly run
-waits out a short maintenance statement that holds an `ACCESS EXCLUSIVE` lock (a migration's `ALTER TABLE`, which
-itself waits at most the same 60 s, `agent_hub.db.migrate.LOCK_TIMEOUT_MS`), while a forgotten session or a long
-`VACUUM FULL` of `storage-reclaim` ends the backup with a refusal instead of an endless wait. The database counts it per
-lock, so a run that meets several busy tables waits that long for each."""
+# LOCK_TIMEOUT_MS (imported from `agent_hub.db.migrate`, the lock timeout of a migration and of the restore): how long
+# the export waits for each table lock of `_snapshot` before it gives up (`LockNotAvailable`). A nightly run so waits
+# out a short maintenance statement that holds an `ACCESS EXCLUSIVE` lock as long as a migration waits for its own
+# locks, while a forgotten session or a long `VACUUM FULL` of `storage-reclaim` ends the backup with a refusal instead
+# of an endless wait. The database counts it per lock, so a run that meets several busy tables waits that long for each.
 
 
 class OrgUnknown(LookupError):

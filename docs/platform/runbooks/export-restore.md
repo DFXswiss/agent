@@ -79,7 +79,7 @@ No insert, update or delete of the hub waits for these locks.
 A statement that needs an `ACCESS EXCLUSIVE` lock waits for the end of the export: `agent-hub migrate` waits at most its lock timeout of 60 s (`LOCK_TIMEOUT_MS` in `src/agent_hub/db/migrate.py`) and then fails with `failed lock`, and the hub's queries on that table queue behind the waiting statement meanwhile.
 So no release runs while an export runs; schedule releases outside the backup.
 The other direction: a statement that already holds an `ACCESS EXCLUSIVE` lock when the export starts (a migration, a `VACUUM FULL` of `agent-hub storage-reclaim`, a forgotten session) makes the export wait.
-The export waits at most 60 s for each such lock (`LOCK_TIMEOUT_MS` in `src/agent_hub/backup/export.py`, long enough to wait out a short maintenance statement), then it ends with `failed lock`, exit code 1 and nothing written, for both forms.
+The export waits at most 60 s for each such lock (the same `LOCK_TIMEOUT_MS` of `src/agent_hub/db/migrate.py`, long enough to wait out a short maintenance statement), then it ends with `failed lock`, exit code 1 and nothing written, for both forms.
 A migration that holds a table late in the export's lock order and then asks for one the waiting export already holds is a deadlock: PostgreSQL ends the side whose `deadlock_timeout` (1 s by default) runs out first, normally the export, which started waiting first (`failed lock` after about a second, not after 60 s); it can also end the migration (`failed migrate`, its transaction rolled back).
 Run the backup again after the maintenance statement, or the release again after the backup.
 Do not run `agent-hub storage-reclaim` during a backup: the backup holds `ACCESS SHARE` on every exported table for its whole run, so each `VACUUM FULL` waits its lock timeout (5 s) and skips the table, and the hub's queries on that table queue behind each wait ([hub-storage.md](hub-storage.md)).
@@ -90,7 +90,8 @@ Its memory is bounded as for one export (section 2: blocks of at most 500 rows a
 **A directory of that name is always a whole backup.**
 The files (mode 0600) are written into a private partial directory next to `<dir>` (`.<dir>.<random>.partial`, mode 0700), which is renamed to `<dir>` only when every file is complete.
 Each complete file and then the partial directory are written to the disk (`fsync`) before the rename, and the rename before the call ends, so a crash of the host never leaves `<dir>` with files whose data is not on the disk.
-Any failure removes the partial directory, and the call ends with `failed <step>` and exit code 1: a full disk is `failed write`, an unknown organization `failed org`, a lost database connection or another database error `failed database`, a table lock the export does not get `failed lock` (also for the self-contained form).
+Any refusal removes the partial directory and ends the call with `failed <step>` and exit code 1: a full disk is `failed write`, an unknown organization `failed org`, a lost database connection or another database error `failed database`, a table lock the export does not get `failed lock` (also for the self-contained form).
+A database that cannot be reached ends the call with exit code 3 and a configuration error with exit code 2, also with nothing left behind.
 A hub without any organization has no split backup (`failed org`, nothing written): the platform devices, the platform invitations and the hub's request nonces go only into org files, so a hub-wide file alone would be no whole backup, and the restore refuses one no org file names.
 A killed process leaves at most the hidden partial directory, never `<dir>`.
 One call per parent directory of `<dir>` runs at a time, for calls on one host and a local file system: a second backup into the same parent directory, also under another `<dir>` name, ends with `failed running <path>`.
@@ -158,6 +159,7 @@ restore.
 Restore matches the members of a row by column name, so an export restores into a database whose columns have
 another order.
 A scheduled backup passes `--clean-leftovers`, since otherwise one killed call makes every later call end with `failed leftover`.
+It treats every exit code other than 0 as a failed backup (1 refused, 2 configuration error, 3 database not reachable).
 
 **Where it runs.**
 Run `agent-hub export` and `agent-hub audit verify` in a **container of their own** (a one-off

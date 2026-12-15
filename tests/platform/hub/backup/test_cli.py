@@ -111,11 +111,17 @@ def test_export_refusals(
 
 
 def test_configuration_errors_exit_with_2(
-    estate: Estate, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    estate: Estate,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
     use(monkeypatch, hub_environ(migrated_db, AGENT_HUB_SIGNING_KEY=""))
-    for argv in (["export", "--org", estate.org], ["restore", "--in", "x"], ["rebuild-projections"]):
+    split = ["export", "--split", "--out-dir", str(tmp_path / "exports")]
+    for argv in (["export", "--org", estate.org], ["restore", "--in", "x"], ["rebuild-projections"], split):
         assert main_cli.main(argv) == cli.EXIT_CONFIG
+    assert list(tmp_path.iterdir()) == []  # the split form leaves nothing behind either
     assert "AGENT_HUB_SIGNING_KEY" in capsys.readouterr().err
     use(monkeypatch, hub_environ(migrated_db))
     assert main_cli.main(["restore", "--in", "x"]) == cli.EXIT_CONFIG
@@ -129,6 +135,10 @@ def test_an_unreachable_database_exits_with_3(
     use(monkeypatch, hub_environ(migrated_db, AGENT_HUB_DATABASE=unreachable(migrated_db)))
     assert main_cli.main(["export", "--org", estate.org]) == cli.EXIT_UNAVAILABLE
     assert main_cli.main(["rebuild-projections"]) == cli.EXIT_UNAVAILABLE
+    # both file forms leave nothing behind: no partial directory or file, no `<dir>`, no `--out` file
+    assert main_cli.main(["export", "--split", "--out-dir", str(tmp_path / "exports")]) == cli.EXIT_UNAVAILABLE
+    assert main_cli.main(["export", "--org", estate.org, "--out", str(tmp_path / "org.jsonl")]) == cli.EXIT_UNAVAILABLE
+    assert list(tmp_path.iterdir()) == []
     file = tmp_path / "f"
     file.write_bytes(b"x")
     owner = migrated_db.url(migrated_db.owner_role, migrated_db.owner_password)

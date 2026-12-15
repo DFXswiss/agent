@@ -45,6 +45,7 @@ from agent_hub.backup.export import (
 from agent_hub.backup.restore import SESSION_STATEMENTS, RestoreFailed, Source, restore
 from agent_hub.backup.tables import ALL_ROWS, HUB_WIDE, OWN_ORG_ROWS, RULES, TableRule, export_tables
 from agent_hub.config import load_config
+from agent_hub.db import migrate as migrate_module
 from agent_hub.db.migrate import OWNER_VARIABLE
 from tests.platform.hub.backup.support import Estate, Json, fresh_database, lines, resign, rows_of, table_rows
 from tests.platform.hub.conftest import HubDatabase, copy_template, hub_environ, migrated_template
@@ -415,7 +416,9 @@ def test_no_org_file_holds_a_row_of_another_org(
       which every org file carries by design);
     - every `device_response` answers a `device_request` of the same file.
 
-    So a rule of any of these tables that selected too much puts a row of the estate's org into the other org's file."""
+    So a rule of any of these tables that selected every row puts a row of the estate's org into the other org's file;
+    a narrower over-selection shows only in the columns above (a condition on another column, such as
+    `ceremony.invite_id`, is pinned by its own test)."""
     owners = owner_orgs(migrated_db)
     with migrated_db.admin() as admin:
         everyone = {str(row[0]) for row in admin.execute("SELECT id FROM hub.principal")}
@@ -1209,7 +1212,7 @@ def test_a_busy_table_ends_the_export_after_its_lock_timeout(
     holder lets go after 30 s, so an export without the timeout would complete instead): `failed lock` for both forms,
     nothing left behind. The export's transaction sets it, 60 s by default, and only the transaction: the connection
     has its former timeout afterwards."""
-    assert export_module.LOCK_TIMEOUT_MS == 60_000
+    assert vars(export_module)["LOCK_TIMEOUT_MS"] == migrate_module.LOCK_TIMEOUT_MS == 60_000  # the migration's
     seen: list[str] = []
     real = export_module.select
 
