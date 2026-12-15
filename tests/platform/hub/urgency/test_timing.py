@@ -30,8 +30,10 @@ measured; every request after it is measured exactly once. Marked `timing`: CI r
 from __future__ import annotations
 
 import dataclasses
+import secrets
 import time
 from collections.abc import Callable, Iterator
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -40,10 +42,12 @@ import pytest
 
 from agent_hub.attention import store as attention
 from agent_hub.config import HubConfig, load_config
+from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.features import Switches
-from agent_hub.models import access, occasions
+from agent_hub.models import access
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
@@ -53,7 +57,9 @@ from agent_hub.urgency import store as urgency
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import OPUS, _further
+from tests.platform.hub.orgs.support import REGISTERED, Actor
 from tests.platform.hub.urgency.support import now, recorded, started, subject
+from tests.platform.hub.usage.support import window
 
 SUBSCRIPTION = "claude_subscription"
 """The kind of a subscription record (the credential store's kind of `test_occasions`)."""
@@ -93,7 +99,9 @@ INSERT INTO hub.urgency_hold (id, session_id, task_id, org_id, urgency, threshol
 SELECT {V7}, id, task_id, %(org)s::uuid, 'normal', 6, 'general', 4.5, now() - make_interval(mins => 5),
   now() - make_interval(mins => 5)
 FROM volume_session WHERE s = 1 AND i <= {OPEN};
-ANALYZE hub.task, hub.session, hub.urgency_hold
+INSERT INTO hub.session_access (session_id, seq, kind, source, cause, applied, decided_at)
+SELECT id, 1, 'subscription', 'shared', '{{}}', true, now() - make_interval(hours => 100 - s) FROM volume_session;
+ANALYZE hub.task, hub.session, hub.session_access, hub.urgency_hold
 """
 """The history of `TASKS` further tasks of the workgroup (module docstring)."""
 
@@ -213,6 +221,62 @@ def _mains(keys: Keys, first: str) -> list[str]:
     return [first, *added]
 
 
+def _new_record(keys: Keys, writer: Actor, record_id: str) -> dict[str, Any]:
+    """The body of `PUT /v1/subscriptions/{id}` for a new subscription record of `writer`, sealed under the owner's
+    `CK` epoch 1 and signed by the owner's registered identity (as `tests.platform.hub.models.test_access._sealed`)."""
+    keys.execute(
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
+        " ON CONFLICT DO NOTHING",
+        writer.id,
+        keys.hub.clock(),
+    )
+    fields = credential_format.new_header(
+        id=record_id,
+        owner=writer.id,
+        kind=SUBSCRIPTION,
+        version=1,
+        epoch=1,
+        author=writer.id,
+        ts=format_time(keys.hub.clock()),
+    )
+    sealed = credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", REGISTERED[writer.id].sig)
+    return {"record": sealed, "expected_version": 0}
+
+
+def _pushes(keys: Keys, writer: Actor, sessions: list[str]) -> tuple[Callable[[], None], Callable[[], None]]:
+    """The two calls whose decisions run after their commit, through their routes: `POST /v1/device/outbox` with a
+    reading of the subscription the sessions run on (100 % and 99 % in turn, so the hub decides again for all of them)
+    and `PUT /v1/subscriptions/{id}` with a new record of the owner (the hub decides again for the owner's sessions)."""
+    [(record,)] = keys.rows("SELECT DISTINCT key FROM hub.session_access WHERE session_id = ANY(%s)", sessions)
+    meter = keys.bill.meter
+    used = iter([100.0, 99.0] * ROUNDS)
+
+    def push_reading() -> None:
+        meter.desk.online(meter.low)  # the polling device is online at its reading
+        resets = format_time(keys.hub.clock() + timedelta(hours=3))
+        at = format_time(keys.hub.clock())
+        body = meter.quota_body(writer.id, window("five_hour", next(used), resets), fetched=at)
+        assert meter.status("quota", {**body, "subscription_id": record}, meter.low) == ("ok", None)
+
+    def store_record() -> None:
+        record_id = str(uuid7())
+        _ok(writer.browser.put(f"/v1/subscriptions/{record_id}", json=_new_record(keys, writer, record_id)))
+
+    return push_reading, store_record
+
+
+def _job(keys: Keys) -> dict[str, list[float]]:
+    """The job's pass at the volume (no call, ADR-1191 section 3: reported, not bound): its statement of the
+    organizations to keep (`store.LIVE_ORGS`, over every session and its current order) and the whole pass."""
+    params = {"ended": list(urgency.ENDED_STATES), "pooled": sorted(rule.POOLED)}
+    with keys.hub.pool.connection() as connection:
+        found = {"urgency.store.LIVE_ORGS": measured(lambda: connection.execute(urgency.LIVE_ORGS, params).fetchall())}
+    found["urgency.sweep (figures, every organization with a live session on its subscriptions)"] = measured(
+        lambda: jobs.figures(keys.hub)
+    )
+    return found
+
+
 @pytest.fixture
 def bound(keys: Keys) -> Iterator[None]:
     """The hub's configuration bound for the decisions a test makes itself, unbound afterwards."""
@@ -225,9 +289,11 @@ def bound(keys: Keys) -> Iterator[None]:
 def test_every_decision_call_holds_the_bound(keys: Keys, owner: psycopg.Connection[Any]) -> None:
     """ADR-1148 section 4 under ADR-1191: the hub calls that decide a session's access, at production's volume, with
     `LIVE` + `MAINS` live sessions of one owner in one organization whose figure is below every threshold (each
-    session held by the rule), the figure over `SUBSCRIPTIONS` subscriptions. The after-commit decisions of a
-    credential store and of an outbox push are measured as the work they add to their request
-    (`occasions.credential_stored`, `occasions.reported`)."""
+    session held by the rule once the job kept the figure), the figure over `SUBSCRIPTIONS` subscriptions. The
+    credential store and the outbox push are measured through their routes, `PUT /v1/subscriptions/{id}` (a new
+    record of the owner: the hub decides again for every live session of the owner after the commit) and
+    `POST /v1/device/outbox` (a reading of the subscription the sessions run on, 100 % and 99 % in turn: the hub decides
+    again for every session on it after the commit of the push)."""
     writer = keys.bill.scene.writer
     for _ in range(SUBSCRIPTIONS):
         _further(keys, writer.id, 95.0)
@@ -248,6 +314,10 @@ def test_every_decision_call_holds_the_bound(keys: Keys, owner: psycopg.Connecti
     sessions = [*mains, *(_live(keys) for _ in range(LIVE))]
     with keys.hub.pool.connection() as connection, connection.transaction():
         access.decide_again(connection, sessions, keys.hub.clock(), trigger=access.TIMER, effects=Effects())  # type: ignore[arg-type]
+    assert jobs.figures(keys.hub) == 1  # urgency only: the job keeps the figure the decisions read
+    with keys.hub.pool.connection() as connection, connection.transaction():  # urgency only
+        access.decide_again(connection, sessions, keys.hub.clock(), trigger=access.TIMER, effects=Effects())  # type: ignore[arg-type]  # urgency only
+    push_reading, store_record = _pushes(keys, writer, sessions)
     browser = writer.browser
     fallbacks = iter([True, False] * ROUNDS)
     models = iter([OPUS, None] * ROUNDS)
@@ -267,12 +337,8 @@ def test_every_decision_call_holds_the_bound(keys: Keys, owner: psycopg.Connecti
         f"PUT /v1/tasks/{{task}}/fields (urgency, {MAINS} live sessions)": measured(
             lambda: _ok(browser.put(f"/v1/tasks/{task}/fields", json={"urgency": next(urgencies)}))
         ),
-        f"credential store, after-commit decision ({len(sessions)} live sessions)": measured(
-            lambda: occasions.credential_stored(keys.hub, UUID(writer.id), SUBSCRIPTION, keys.hub.clock())
-        ),
-        f"outbox push, after-commit decision ({len(sessions)} sessions)": measured(
-            lambda: occasions.reported(keys.hub, sessions, keys.hub.clock(), trigger=access.READING)  # type: ignore[arg-type]
-        ),
+        f"PUT /v1/subscriptions/{{id}} (credential store, {len(sessions)} live sessions)": measured(store_record),
+        f"POST /v1/device/outbox (reading, {len(sessions)} sessions on it)": measured(push_reading),
     }
     consents = iter([_live(keys) for _ in range(ROUNDS + 1)])
 
@@ -298,6 +364,7 @@ def test_every_decision_call_holds_the_bound(keys: Keys, owner: psycopg.Connecti
             lambda: urgency_signals.on_changed_work(UUID(str(task)), None)(keys.hub)
         )
     }
+    after.update(_job(keys))  # urgency only
     report = "\n".join(
         f"| `{name}` | {ROUNDS} | {sorted(times)[len(times) // 2]:.1f} | {max(times):.1f} |"
         for name, times in {**figures, **after}.items()
@@ -306,7 +373,7 @@ def test_every_decision_call_holds_the_bound(keys: Keys, owner: psycopg.Connecti
     bound_calls = {
         name: times
         for name, times in figures.items()
-        if name.startswith(("PUT /v1/tasks/{task}/fields", "POST", "placement"))
+        if name.startswith(("PUT /v1/tasks/{task}/fields", "POST /v1/tasks", "placement"))
     }
     # the other calls do not hold the bound on develop's own code either (the pull request text names the figures)
     assert all(max(times) < BOUND_MS for times in bound_calls.values()), report
