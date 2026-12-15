@@ -17,6 +17,7 @@ from psycopg_pool import ConnectionPool
 from agent_hub.config import HubConfig
 from agent_hub.crypto import invite as invite_format
 from agent_hub.crypto.encoding import b64u_encode, canonical
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.log import platform
 from agent_hub.log.entries import entry_hash
 from agent_hub.log.platform import PlatformState, verify_platform_log
@@ -185,10 +186,21 @@ def test_a_damaged_entry_after_the_kept_state_does_not_verify(world: World, dama
     stored(pool, invites(PlatformLog(), 1), now)
     assert state_of(pool, root_key) is not None
     damaged_row(pool, 2, DAMAGED[damage], now)
-    with pytest.raises(logs.StoredLogInvalid, match="does not verify"):
+    with pytest.raises(logs.StoredLogInvalid, match="does not verify") as refused:
         state_of(pool, root_key)
+    # the refusal carries nothing of the stored text (`agent_hub.crypto.errors.fail`)
+    assert (refused.value.__context__, refused.value.__cause__) == (None, None)
     response = world.org().create()
     assert (response.status_code, response.json()) == (503, {"error": "unavailable"})
+
+
+@pytest.mark.parametrize("text", ['{"body": {"type": "root", "secret": "x"', "[" * 100_000 + "]" * 100_000])
+def test_the_refusal_of_an_entry_that_cannot_be_decoded_carries_no_context(text: str) -> None:
+    """A decode error keeps the whole text it read; the refusal comes after it was left, so it holds none of it."""
+    with pytest.raises(CryptoError) as refused:
+        logs._stored_entry(text)
+    assert refused.value.code == "header_invalid"
+    assert (refused.value.__context__, refused.value.__cause__) == (None, None)
 
 
 @pytest.mark.parametrize("damage", list(DAMAGED))

@@ -25,6 +25,7 @@ such a log to the requests.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
@@ -234,10 +235,14 @@ def platform_state(connection: Connection, root_key: bytes) -> PlatformState | N
         if extended is not None and (extended.seq, extended.head) == (seq, entry_hash):
             PLATFORM_LOGS.put(extended)
             return extended
+    state: PlatformState | None = None
+    verified = True
     try:
         state = _verified_after(connection, None, root, seq)
-    except CryptoError:
-        raise StoredLogInvalid("the stored platform log does not verify") from None
+    except CryptoError:  # left before the refusal below, which so carries no context
+        verified = False
+    if not verified:
+        raise StoredLogInvalid("the stored platform log does not verify")
     if state is None or (state.seq, state.head) != (seq, entry_hash):
         raise StoredLogInvalid("the stored head of the platform log does not match its log")
     PLATFORM_LOGS.put(state)
@@ -261,11 +266,11 @@ def _verified_after(connection: Connection, base: PlatformState | None, root: st
 def _stored_entry(text: str) -> object:
     """A stored entry decoded; text that is no JSON (or nested deeper than the decoder goes) is refused like an entry
     that does not verify (`header_invalid`). A JSON value of another form reaches `apply_platform`, whose format check
-    refuses it the same way before anything else reads it."""
-    try:
+    refuses it the same way before anything else reads it. The refusal comes after the decode error was left, so it
+    carries no context that holds the stored text (`agent_hub.crypto.errors.fail`)."""
+    with contextlib.suppress(ValueError, RecursionError):
         return json.loads(text)
-    except (ValueError, RecursionError):
-        fail("header_invalid")
+    fail("header_invalid")
 
 
 def warm_platform_state(pool: Pool, root_key: bytes) -> None:
