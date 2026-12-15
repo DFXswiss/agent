@@ -5541,6 +5541,36 @@ The device decides nothing (rule E-76); the hub decides every use.
   after every attempt that passed the access check - never the token or the account (nor the branch: the audit chain
   takes no free text, the commit names the build).
 
+### 12.5 Operations handed to the central executor (ADR-538 §4b, step P4)
+
+The runner's part of the operation protocol of ADR-538 §4b; the formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16a and §8.3.
+It applies to a platform device only (devices of an organization: ADR-538 §6, D-538-1).
+It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold for every session.
+
+- **Which session.**
+  The runner hands a session's credential operations over only while its guest reported a boot key (`runner.session.boot_key`) and runs the guest change `ADR-538-P4-transfer`, and only towards a hub with `limits.api` 6, which it then announces `central.handover` to.
+  Every other session keeps the pipeline of §12 unchanged.
+  No session is handed over before the transport of large archives is built (open decision D-538-6 of ADR-538 §9).
+- **Keys for the guest.**
+  The runner hands the guest the device keys of the valid central executors - from the central certificates of the desired state, each checked against its own verified platform log - with a guest control route of the guest change, at the session's start and whenever the list changes.
+- **Pre-check.**
+  Step 3 of §12 keeps every check that needs no credential.
+  The checks that need one (the GitHub identity, the holds for a connection and for access, the facts of the registration) go to the central executor: the runner sends `POST /v1/device/central-checks` with the guest's `params` items and its own `gitstate` items, then takes the executor's answer (`kind` `check`) and opens it with its device key.
+  It holds, rejects or registers by that answer exactly as by its own checks today; an answer `executor_id` null sends the operation down the pipeline of §12 without hand-over.
+- **Registration.**
+  Step 5 of §12 with `handover: true`, the session's boot key and the `items`; the dedupe tag from the dedupe fields of the pre-check answer.
+- **Execution and result.**
+  The runner executes nothing of a handed-over operation.
+  When the section `central.routed` of its desired state shows it ended, it takes the result (`kind` `result`) and hands the sealed result to the guest, which opens it and answers the session; it writes the git metadata of the stored form (`runner.merge_prep`, `runner.workspace_state`, the base commit and the modes of a checkout) into its store as after its own execution.
+  A lost result (`result_lost`, also a seal the guest's current boot key cannot open) fails the operation retryable.
+- **Archives.**
+  The trees and bundles downwards and the commit snapshot upwards take the chunked form of 04-crypto.md §4.15f; the runner carries the parts and opens none, over the transport D-538-6 decides.
+- **Outcome reads.**
+  Once the hub names `pull_outcomes`, the runner hands every pull-request link it reads outcomes for (`contexts/outcomes.py`) sealed to the central executors (`POST /v1/device/pr-link-handovers`) and stops reading them itself.
+- **Branch keeper.**
+  For a handed-over session the hub times the round and the central executor reads, merges, signs and pushes; the runner only carries the sealed export and import.
+  The keeper of §12.1 runs as today for every other session.
+
 ## 13. Subagents (ADR-088, ADR-038)
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
