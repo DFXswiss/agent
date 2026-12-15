@@ -169,7 +169,9 @@ def test_without_a_cursor_row_the_first_pass_writes_it_and_an_unknown_org_is_ski
     rows = world.rows(SPANS)
     key = world.hub.config.platform_root_key
     with world.hub.pool.connection() as connection, connection.transaction():
-        fill_spans(connection, new_id(), key)
+        # an org that is not there is left alone: no row written, nothing raised
+        fill_spans(connection, UUID(new_id()), key)
+        assert connection.execute(SPANS).fetchall() == rows
         connection.execute("DELETE FROM hub.org_member_span_fill")
         # a step without the row does nothing
         assert jobs.fill_next(connection, key) is None
