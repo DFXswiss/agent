@@ -269,19 +269,22 @@ def test_without_a_relay_provisioning_both_routes_are_combination_unavailable_re
 def test_a_model_outside_the_provisioning_never_reaches_the_relay(
     api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    gateway(monkeypatch, provisioning(relayed.port, "openai-responses"))
+    found = gateway(monkeypatch, provisioning(relayed.port, "openai-responses"))
     status, raw = post(api_port, OPENAI, {**RESPONSES, "model": "gpt-other"})
     assert (status, error(raw)["code"]) == (400, "model_not_allowed")
     assert relayed.seen == []
+    assert found.journaled == []  # the relay form journals nothing: the relay reports (05-runner.md section 10.2a)
 
 
 def test_an_unreachable_relay_is_unavailable(api_port: int, session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     gone = Relayed()
     port = gone.port
     gone.close()
-    gateway(monkeypatch, provisioning(port, "openai-responses"))
+    found = gateway(monkeypatch, provisioning(port, "openai-responses"))
     status, raw = post(api_port, OPENAI, RESPONSES)
     assert (status, error(raw)["code"]) == (502, "unavailable")
+    assert error(raw)["message"] == "The central model relay could not be reached."
+    assert found.journaled == []
 
 
 def test_the_gateway_forwards_through_the_relay() -> None:
@@ -605,6 +608,9 @@ def test_the_usage_record_of_a_refused_or_unjournaled_answer(monkeypatch: pytest
     meter.finish()
     body = relay_gateway.usage_body(call, credential, 403, meter)  # type: ignore[arg-type]
     assert (body["refusal"], body["status"]) == ("model_not_in_plan", 403)
+    assert "gateway_refusal" not in body  # the provider's answer
+    own = relay_gateway.usage_body(call, credential, 403, meter, own=True)  # type: ignore[arg-type]
+    assert own == {**body, "request_id": own["request_id"], "gateway_refusal": True}
     assert "refusal" not in relay_gateway.usage_body(call, credential, 200, meter)  # type: ignore[arg-type]
     for wait, kept in (("30", 30), ("soon", None), ("1234567890", None)):
         upstream = SimpleNamespace(status=429, getheader=lambda _name, _wait=wait: _wait)
@@ -654,6 +660,8 @@ def test_the_direct_form_forwards_an_acting_request_only_in_a_confirmed_turn(
     assert found.journaled[0][1] == {"code": "turn_unconfirmed"}
     assert found.journaled[1][0] == "usage"
     assert found.journaled[1][1]["status"] == 403
+    assert found.journaled[1][1]["gateway_refusal"] is True  # the gateway's own answer, never the provider's
+    assert len(found.journaled) == 2
     assert post(api_port, OPENAI, {**ACTING, "tool_choice": "none", "tools": []}, SENT)[0] == 200  # cannot act
     found.confirmed = True
     assert post(api_port, OPENAI, ACTING, SENT)[0] == 200
@@ -683,6 +691,9 @@ def test_the_direct_form_refuses_a_spent_budget(
     assert (status, error(raw)["code"]) == (429, "budget_exceeded")
     assert relayed.seen == []
     assert found.slots.free == 4
+    [(kind, usage, sid)] = found.journaled
+    assert (kind, sid, usage["status"], usage["gateway_refusal"]) == ("usage", SESSION_ID, 429, True)
+    assert usage["response_bytes"] == len(raw)
 
 
 def test_the_direct_form_shares_the_vms_model_request_slots(
@@ -707,10 +718,31 @@ def test_a_direct_form_of_the_family_is_never_forwarded_on_another_wire(
 def test_a_model_outside_the_direct_provisioning_never_reaches_the_provider(
     api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    gateway(monkeypatch, direct(relayed.port, "subscription"))
+    found = gateway(monkeypatch, direct(relayed.port, "subscription"))
     status, raw = post(api_port, OPENAI, {**RESPONSES, "model": "gpt-other"})
     assert (status, error(raw)["code"]) == (400, "model_not_allowed")
     assert relayed.seen == []
+    # journaled as the gateway's own refusal, like the first program's `model_not_allowed` (`Gateway._admit`)
+    [(kind, usage, sid)] = found.journaled
+    assert (kind, sid, usage["model"], usage["status"]) == ("usage", SESSION_ID, "gpt-other", 400)
+    assert (usage["gateway_refusal"], usage["context_window_tokens"]) == (True, 0)
+
+
+def test_the_direct_form_journals_an_unreachable_provider_as_its_own_answer(
+    api_port: int, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Like the first program's gateway (``Gateway._send``): the ``502`` of a provider it could not reach is its own
+    answer, journaled with ``gateway_refusal`` - no answer of the provider about the access."""
+    gone = Relayed()
+    port = gone.port
+    gone.close()
+    found = gateway(monkeypatch, direct(port, "api_key"))
+    status, raw = post(api_port, OPENAI, RESPONSES, SENT)
+    assert (status, error(raw)["code"]) == (502, "unavailable")
+    [(kind, usage, sid)] = found.journaled
+    assert (kind, sid, usage["status"], usage["gateway_refusal"]) == ("usage", SESSION_ID, 502, True)
+    assert usage["response_bytes"] == len(raw)
+    assert found.slots.free == 4  # the slot came back
 
 
 @pytest.mark.parametrize(

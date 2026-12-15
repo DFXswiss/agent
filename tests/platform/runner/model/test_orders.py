@@ -1681,6 +1681,62 @@ def test_the_gateways_own_refusal_is_no_observation(
     case(store_dsn, tmp_path, body)
 
 
+def direct_path_refusals(model: str) -> list[dict[str, Any]]:
+    """The `usage` records the second program's direct path journals for the answers it gives itself
+    (`agent_guest.relay_gateway._own_refusal`: its `400 model_not_allowed`, `403 turn_unconfirmed`, `429
+    budget_exceeded` and `502 unavailable`)."""
+    from agent_guest import relay_gateway  # noqa: PLC0415
+    from agent_guest.gateway_credentials import parse_credential  # noqa: PLC0415
+
+    credential = parse_credential(
+        {
+            "upstream_base_url": "https://api.provider.example",
+            "auth_header": "authorization",
+            "auth_value": "Bearer sk-program-key",
+            "extra_headers": [],
+            "wire": "openai-responses",
+            "access": "api_key",
+            "models_allowed": [{"model_id": model, "context_window": 400000}],
+        }
+    )
+    journaled: list[dict[str, Any]] = []
+    gateway = SimpleNamespace(journal=lambda _kind, body, _sid: journaled.append(body))
+    call = SimpleNamespace(checked=SimpleNamespace(model=model), raw=b"{}", session_id="s")
+    for status, code in ((400, "model_not_allowed"), (403, "turn_unconfirmed"), (429, "budget_exceeded"), (502, "x")):
+        answer = relay_gateway.relay_error(status, code, "refused")
+        assert relay_gateway._own_refusal(gateway, call, credential, answer) is answer  # type: ignore[arg-type]
+    return journaled
+
+
+def test_the_direct_paths_own_refusal_is_no_observation(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second program's direct path journals its own answers as the first program's gateway does
+    (`gateway_refusal`): none goes to the hub as `access_observation`, none brings a quota read forward; the provider's
+    own `429` after them still does both."""
+    reads: list[object] = []
+    monkeypatch.setattr(after_limit, "observe", lambda env, status, key: reads.append(status))
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        own = direct_path_refusals(OPUS)
+        assert [(record["status"], record[orders.GATEWAY_REFUSAL]) for record in own] == [
+            (400, True),
+            (403, True),
+            (429, True),
+            (502, True),
+        ]
+        for record in own:
+            found.guest.emit(sid, "usage", record)
+        found.emit(429)  # the provider's own 429 is reported as before
+        await found.consume()
+        sent = await found.kit.of_kind("access_observation")
+        assert [(item["session_id"], item["status"]) for item in sent] == [(sid, "429")]
+        assert reads == [429]
+
+    case(store_dsn, tmp_path, body)
+
+
 # --- a child session ---
 
 

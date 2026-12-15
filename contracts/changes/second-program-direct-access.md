@@ -46,7 +46,7 @@ kept): the guest gateway injects it.
   Never the central store, which answers `404` for this kind.
   Any other body fails `upstream_error` before the program starts.
 - `model.login` is only the central executor's (`agent_runner.central_models.handlers`, the held relay-only family);
-  the runner's login area no longer registers it.
+  the runner's login area does not register it.
   No change of `requests/model.login.request.json` or its responses.
 
 ## Renewal of the subscription login (`api/device-credential-put.request.json`, `api/device-state.response.json`)

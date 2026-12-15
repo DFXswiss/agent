@@ -3419,6 +3419,11 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
   (`agent_guest.responses_usage`): `input_tokens` without the cached part, `cache_read_tokens`, `output_tokens`,
   `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`.
+  An answer the direct path gives itself - `400 model_not_allowed`, `403 turn_unconfirmed`, `429 budget_exceeded`,
+  `502 unavailable` for a provider it could not reach - is journaled with `gateway_refusal: true`
+  (`relay_gateway._own_refusal`), as the first program's gateway marks every answer it gives itself
+  (`gateway.Gateway._refuse`): the runner sends no `access_observation` for it and starts no quota read
+  (`model.orders.observation`, `model.usage.handle`).
   The relay form journals none: the relay reports.
 - **Renewal and withdrawal.**
   As for the first program (§2.6): a new record version is provisioned, a deleted record is
