@@ -32,7 +32,8 @@
 //   category "AI subscriptions" (rule E-61, ADR-642; until then the card "My subscriptions" repeated it here).
 // Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
 // While the hub has the start page of net free on (ADR-1189) the route shows `NetFreeScreen.tsx` instead (`routes.tsx`);
-// this page's sub-pages stay, linked from the landing page of the tasks then.
+// this page's sub-pages stay, the situations linked from the numbers of that page, every person from the landing page
+// of the tasks.
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { refreshAcross } from '../../../core/attention/load';
@@ -350,8 +351,8 @@ export function HomeSituationScreen() {
   const [search] = useSearchParams();
   const show = shownTile(search.get('show'));
   const sorts = useMemo(() => SITUATION_SORTS.map((id) => ({ id, label: t(`attention.sort.${id}`) })), [t]);
-  // back to the start page with this situation shown, or to the tasks while the start page of net free is on
-  const back = useSituationBack(org, `?show=${show}`);
+  // back to the start page with this situation shown, or to the start page of net free, whose numbers link it
+  const back = useSituationBack(org, `?show=${show}`, true);
   const { app } = useAppEnv();
   const netFree = useStore(startNetFreeOn, app.store);
   const loading = (

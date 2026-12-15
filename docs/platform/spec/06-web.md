@@ -1329,7 +1329,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   1. the heading "Home" for screen readers only (`sr-only`), the page's one heading of level 1;
   2. one compact row (`home.netfree.chart.head`, wrapping where the width ends): the summary `home.netfree.overview` in its inline form with one figure, "Net free (DFX Workspace)" (`home.netfree.overview.figure.free`), beside the range and "Preview" of the chart, whose controls keep their 44 px;
   3. the chart "Net free over time" (`home.netfree.chart`) with the legend, the (i) and the data table, as on "My subscriptions", in the general variant (no switch "Fable", no chart "Token use per hour") and in its compact form: no milestones "When free again – without further use", and the control "Data table" out of sight (`sr-only`) until it has the keyboard focus or the table is open;
-  4. the overview of the tasks (`home.netfree.tasks`): the heading "All tasks" with the hub's open total, the six situations that need a person as figures and the others with "Finished today" behind "More situations", each number a link to `/o/:org/situation?show=<tile>`; no task and no list.
+  4. the overview of the tasks (`home.netfree.tasks`): the heading "All tasks" with the hub's open total in its line, the first five situations that need a person as figures, "Result ready" first and the others with "Finished today" behind "More situations", each number a link to `/o/:org/situation?show=<tile>`; no task and no list.
+
+  So the page opens with six figures (C14): the figure of net free and five situations; the open total is the sentence beside the heading, as on the situation view, not a figure of the summary.
 
   The figure is the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %"), "–" while the hub names none.
   The page reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range), and the counters of the situation view (`GET /v1/me/attention/summary`), and nothing more.
@@ -1341,9 +1343,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   An address with both, `/o/:org?show=<tile>&by=person`, leads to `/o/:org/people`, as "By person" won on the situation view.
   `/o/:org?new=1` leads to "New task" of the workgroup the composer of the situation view preselected, `/o/:org/w/<wg>?new=1` (§5.1): the default workgroup, else the first one the user may write; a user who may write none stays on the page.
   What the situation view offered stays reachable (ADR-1189 §5):
-  - the situations with their numbers on the start page itself (above), and with "By person" on "Tasks" (§5.1a), their sub-pages with the way back "All tasks" to `/o/:org/tasks`;
+  - the situations with their numbers on the start page itself (above), their one place, each linking its sub-page, whose way back "Home" leads to `/o/:org`;
+  - "By person" on "Tasks" (§5.1a), its sub-page with the way back "All tasks" to `/o/:org/tasks`;
   - the link to "My subscriptions": its navigation entry;
-  - what each situation means (`attention.overview.hint.<tile>`), beside each situation link on "Tasks" (`tasks.situation.hint`, §5.1a) and below the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.hint`), through the component of the situation view (`TileHint`);
+  - what each situation means (`attention.overview.hint.<tile>`), beside each situation behind "More situations" of the start page and below the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.hint`), through the component of the situation view (`TileHint`);
   - the link to the task dashboard (`home.dashboard`): the navigation entry "Tasks" (`shell.nav.work`, `shell.bottom.tasks`), which opens the same page `/o/:org/tasks`;
   - the link to the open tasks by responsible person (`home.dashboard.people`, `/o/:org/tasks/all?group=person`): the full list `/o/:org/tasks/all` from the figure of all tasks on "Tasks" (`tasks.summary.link.total`), with the grouping by responsible person of its control "Group by" (`tasks.group.by`) while work management is on;
   - the name of the organization of the composer's context line (`home.org`): the organization switcher of the header (`org-switcher.current`);
@@ -1643,10 +1646,8 @@ older links keep working.
 **While the feature `start_net_free` is on** ([ADR-1189](../adr/1189-start-page-net-free.md) §5 and §6), whose start page lists no task, the landing page also holds what only the start page offered:
 
 - the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar, and none on "Home";
-- below the list, `tasks.start-views`: the closed control "By situation" (`tasks.situations`) with the hub's `open_total` over every organization of the user ("n open", `tasks.situations.total`, `data-count`) and one link per situation of §4.0 (`tasks.situation.link`, `data-tile`, `data-count`) to its sub-page `/o/:org/situation?show=<tile>`;
-- each such link names the number of its tile as the tiles of §4.0 count it: the hub's counter over every organization of the user, "Needs a decision" with the user's subscriptions that need their owner, "–" while the counters are unknown;
-- beside each such link, outside it, stands what the situation means, the text of §4.0 (`tasks.situation.hint`);
-- the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
+- below the list, `tasks.start-views`: the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
+- no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
 - for a user who may write a workgroup, the closed control "Process analysis" (`tasks.org-analysis`) with one sentence of what it is and "Optimize processes" of scope `org` (§4.0b);
 - for a user who may write no workgroup, in its place the note of the situation view (`home.read-only`);
 - in the empty state of the list, instead of the way to the start page, the sentence that a task is created with "New task" on the page of a workgroup and the link "Create a task in <workgroup>" (`tasks.overview.create`) to `/o/:org/w/<wg>?new=1`, which opens "New task" there (§5.1);
@@ -1798,7 +1799,7 @@ On the landing page and in the filter bar of the full list, "Situation" offers f
 The start page has no counters for them: its
 one overview (§4.0) lists a tile's tasks itself
 ("Finished today" there is the same list as here).
-While the feature `start_net_free` is on, the start page has no overview: the tiles' lists are the sub-pages `/o/:org/situation?show=<tile>`, linked from "By situation" on the landing page (ADR-1189 §5).
+While the feature `start_net_free` is on, the start page shows the tiles' numbers without their lists: the lists are the sub-pages `/o/:org/situation?show=<tile>`, linked from those numbers (ADR-1189 §9).
 Chosen, the list shows exactly the tasks of that situation: the
 hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
 today" with `since` = local midnight) with the entries, actions and paging of §4.0, and the other filters give way to

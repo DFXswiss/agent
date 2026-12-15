@@ -98,7 +98,7 @@ function TileCount({ name, count, pressed, onShow }: TileProps) {
 
 /** What a situation means (its hint): the one text of it wherever a situation is named – below the heading of the shown
  *  list and beside a situation behind "More situations", and while the start page of net free is on (ADR-1189) on the
- *  sub-page of a situation and beside its link on the landing page of the tasks. */
+ *  sub-page of a situation. */
 export const tileHint = (t: I18n['t'], name: Tile): string => t(`attention.overview.hint.${name}`);
 
 /**
@@ -142,13 +142,20 @@ export function TileHint({ name, testId }: { readonly name: Tile; readonly testI
   );
 }
 
-/** The situations behind "More situations" (`MORE_TILES`): per situation its number (`value`: the switch of its list
- *  here, the link to its sub-page on the start page of net free, ADR-1189 §9), its name and its hint, one line each. */
-export function MoreTiles({ value }: { readonly value: (name: Tile) => ReactNode }) {
+/** The situations behind "More situations" (`tiles`, here `MORE_TILES`; the start page of net free puts the one of the
+ *  summary it leaves out first, ADR-1189 §9): per situation its number (`value`: the switch of its list here, the link
+ *  to its sub-page on the start page of net free), its name and its hint, one line each. */
+export function MoreTiles({
+  value,
+  tiles = MORE_TILES,
+}: {
+  readonly value: (name: Tile) => ReactNode;
+  readonly tiles?: readonly Tile[];
+}) {
   const { t } = useI18n();
   return (
     <ul className="grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2" aria-label={t('attention.overview.more')}>
-      {MORE_TILES.map((name) => (
+      {tiles.map((name) => (
         <li key={name} className="flex min-w-0 flex-wrap items-center gap-x-3">
           <span className="text-xl font-semibold tabular-nums">{value(name)}</span>
           <span className="font-medium">{t(`attention.overview.${name}`)}</span>
@@ -177,7 +184,7 @@ export interface OverviewProps {
  * The hub's counters over every org of the user (`attention.across`), kept current: read when shown, after every batch
  * of `attention` frames of the shown org's live channel, after every reconnect and every `OTHER_ORGS_MS` for the other
  * orgs – at most once a second (`refreshAcross`). The overview reads them, and while the start page of net free is on
- * (ADR-1189) the situation links of the landing page of the tasks and the sub-page of a situation do.
+ * (ADR-1189) its overview of the tasks (`NetFreeTasks`) and the sub-page of a situation do.
  */
 export function useAcross(): AttentionAcross | null {
   const { app } = useAppEnv();

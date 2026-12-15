@@ -27,10 +27,12 @@ test.describe('with the switch on', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Home');
     await expect(page.getByRole('heading', { level: 1 })).toHaveClass(/\bsr-only\b/);
     await expect(start.locator('a[href="/subscriptions"]')).toHaveCount(0);
-    // the overview of the tasks: the hub's numbers of the six situations, each a link to its sub-page
+    // the overview of the tasks: the hub's numbers of five situations as figures (six with the figure of net free, which
+    // a user without a subscription does not see), each a link to its sub-page; "Result ready" behind "More situations"
     const tasks = page.getByTestId('home.netfree.tasks');
     await expect(tasks.getByTestId('home.netfree.tasks.total')).toHaveAttribute('data-count', /^\d+$/);
-    await expect(tasks.getByTestId('home.netfree.tasks.link')).toHaveCount(6);
+    await expect(tasks.getByTestId('home.netfree.tasks.link')).toHaveCount(5);
+    await expect(tasks.locator('[data-tile="result"]')).toHaveCount(0);
     // nothing of the situation view: no tiles, no "New task", no composer, no list
     for (const gone of ['overview', 'home.new.toggle', 'composer.prompt', 'attention.list', 'agents.switch'])
       await expect(page.getByTestId(gone)).toHaveCount(0);

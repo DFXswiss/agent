@@ -14,6 +14,7 @@ import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { START_NET_FREE } from '../../src/core/work/features';
 import { preloadScreens } from '../../src/ui/lazy/screen';
+import { START_MORE, START_TILES } from '../../src/ui/screens/home/NetFreeTasks';
 import { MORE_TILES, SUMMARY_TILES } from '../../src/ui/screens/home/Overview';
 import { StartScreen } from '../../src/ui/screens/home/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -219,10 +220,10 @@ describe('the start page of net free', () => {
     expect(screen.queryByTestId('subscriptions.rows')).toBeNull();
     for (const gone of ['overview', 'home.new', 'attention.compose', 'agents.switch', 'home.subscriptions'])
       expect(screen.queryByTestId(gone)).toBeNull();
-    // the links of the page: the numbers of the six situations of the summary, each to its sub-page, and nothing else
+    // the links of the page: the numbers of the five situations of the summary, each to its sub-page, and nothing else
     const links = [...page.querySelectorAll('a')];
     expect(links.map((link) => link.getAttribute('href'))).toEqual(
-      SUMMARY_TILES.map((tile) => `/o/${t.org}/situation?show=${tile}`),
+      SUMMARY_TILES.slice(0, 5).map((tile) => `/o/${t.org}/situation?show=${tile}`),
     );
     // "My subscriptions" shows the same text of the same answer
     const shown = free.textContent;
@@ -392,12 +393,20 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
         /^45 open – across all your organizations and workgroups$/,
       ),
     );
-    // the six situations that need a person, as the page of before had them, each the hub's number of its situation
+    // the first five situations that need a person, in the order of the page of before, each the hub's number of its
+    // situation: with the figure of net free the page opens with six figures (C14), "Result ready" is none of them
     const figures = screen.getByTestId('home.netfree.tasks.overview.figures');
     expect([...figures.children].map((found) => found.getAttribute('data-testid'))).toEqual(
-      SUMMARY_TILES.map((name) => `home.netfree.tasks.overview.figure.${name}`),
+      ['answer', 'person', 'merge', 'decision', 'stuck'].map((name) => `home.netfree.tasks.overview.figure.${name}`),
     );
-    for (const name of SUMMARY_TILES) {
+    const shownFigures = screen.getByTestId('home.netfree').querySelectorAll('dl > [data-testid*=".figure."]');
+    expect([...shownFigures].map((found) => found.getAttribute('data-testid'))).toEqual([
+      'home.netfree.overview.figure.free',
+      ...START_TILES.map((name) => `home.netfree.tasks.overview.figure.${name}`),
+    ]);
+    expect(screen.queryByTestId('home.netfree.tasks.overview.figure.result')).toBeNull();
+    expect(screen.getByTestId('home.netfree').querySelector('[data-tile="result"]')).toBeNull();
+    for (const name of START_TILES) {
       const link = within(screen.getByTestId(`home.netfree.tasks.overview.figure.${name}`)).getByRole('link');
       expect(link).toHaveTextContent(new RegExp(`^${SHOWN[name]}$`));
       expect(link).toHaveAttribute('href', `/o/${t.org}/situation?show=${name}`);
@@ -405,15 +414,20 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     // "Needs a decision" counts the hub's subscriptions that need their owner, as the tile of before did; a screen
     // reader hears the situation with its number
     expect(screen.getByRole('link', { name: 'Needs a decision: 6' })).toBeInTheDocument();
-    // the other situations and "Finished today" behind one closed control, as there
+    // "Result ready" first, then the other situations and "Finished today" behind one closed control, as there
     expect(screen.getByTestId('home.netfree.tasks.more')).toHaveAttribute('data-open', 'false');
     fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));
     const more = within(screen.getByTestId('home.netfree.tasks.more.panel')).getAllByTestId('home.netfree.tasks.link');
     expect(more.map((link) => [link.dataset.tile, link.textContent])).toEqual(
-      MORE_TILES.map((name) => [name, SHOWN[name]]),
+      ['result', ...MORE_TILES].map((name) => [name, SHOWN[name]]),
     );
+    expect(START_MORE).toEqual(['result', ...MORE_TILES]);
     expect(within(screen.getByTestId('home.netfree.tasks.more.panel')).getAllByRole('listitem')[0]).toHaveTextContent(
-      /^6Paused/,
+      /^7Result ready/,
+    );
+    expect(screen.getByRole('link', { name: 'Result ready: 7' })).toHaveAttribute(
+      'href',
+      `/o/${t.org}/situation?show=result`,
     );
     // no single task and no list of them: no entry, no list, no person, no composer
     for (const gone of ['attention.item', 'attention.list', 'agents.person', 'home.new', 'attention.compose'])
@@ -531,6 +545,11 @@ describe('the switch of the start page', () => {
     // subscriptions", and none of the start page of net free
     expect(await screen.findByTestId('overview')).toBeInTheDocument();
     expect(screen.getByTestId('overview.count.answer').tagName).toBe('BUTTON');
+    // its six tiles, "Result ready" among them
+    expect([...screen.getByTestId('overview.open.figures').children].map((found) => found.getAttribute('data-testid'))).toEqual(
+      SUMMARY_TILES.map((name) => `overview.open.figure.${name}`),
+    );
+    expect(screen.getByTestId('overview.count.result').tagName).toBe('BUTTON');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^All tasks$/);
     expect(screen.getByRole('heading', { level: 1 })).not.toHaveClass('sr-only');
     expect(screen.getByTestId('home.subscriptions')).toHaveAttribute('href', '/subscriptions');

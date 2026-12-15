@@ -12,16 +12,20 @@ import { useAppEnv } from '../../shell/context';
 
 /**
  * The way back of a sub-page of the situation view (`/o/:org/situation`, `/o/:org/people`): to the start page with
- * the view it came from (`query`), or – while the hub has the start page of net free on, which shows no task (ADR-1189)
- * – to the landing page of the tasks, which links these sub-pages then (`TasksLandingScreen`).
+ * the view it came from (`query`). While the hub has the start page of net free on (ADR-1189) the page that links the
+ * sub-page: the start page itself, without the view, for a situation (`linked`: its numbers link them there), else the
+ * landing page of the tasks, which links every person (`TasksLandingScreen`).
  */
-export function useSituationBack(org: string, query: string): { readonly to: string; readonly label: string } {
+export function useSituationBack(
+  org: string,
+  query: string,
+  linked = false,
+): { readonly to: string; readonly label: string } {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const base = `/o/${encodeURIComponent(org)}`;
-  return useStore(startNetFreeOn, app.store)
-    ? { to: `${base}/tasks`, label: t('shell.page.tasks') }
-    : { to: `${base}${query}`, label: t('home.nav') };
+  if (!useStore(startNetFreeOn, app.store)) return { to: `${base}${query}`, label: t('home.nav') };
+  return linked ? { to: base, label: t('home.nav') } : { to: `${base}/tasks`, label: t('shell.page.tasks') };
 }
 
 export function useSummary(org: string): AttentionSummary | null {

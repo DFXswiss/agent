@@ -56,6 +56,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
+  // the numbers of the situations while the start page of net free is on (ADR-1189 section 9): on that page only; the
+  // landing page of the tasks renders no second form of them (`LINKS` keeps it from linking their sub-pages)
+  NetFreeTasks: 'src/ui/screens/home/NetFreeScreen.tsx',
   // the user's Telegram bot (its state, the linked accounts, the link and the notice): the section "Telegram" on
   // "Connections" only; the chat shows at most the mark "via Telegram" of a prompt, no view of the bot
   TelegramView: 'src/ui/settings/sections/telegram/index.tsx',
@@ -481,14 +484,13 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
   // every task of one situation (the sub-page of the start page's situation view): "Show all {n}" of the start page's
   // list and the other organizations of its sub-page (`HomeScreen.tsx`); while the start page of net free is on
-  // (ADR-1189), whose page lists no task, the situation links of the landing page of the tasks, the start page's
-  // redirect of an address of before (`?show=`) and the numbers of its overview of the tasks (`NetFreeTasks`, ADR-1189
-  // addendum 2026-12-15)
+  // (ADR-1189), whose page lists no task, the start page's redirect of an address of before (`?show=`) and the numbers
+  // of its overview of the tasks (`NetFreeTasks`, ADR-1189 section 9) – the one place of these numbers, so the landing
+  // page of the tasks links no situation (rule E-61)
   '/o/:org/situation': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
     'src/ui/screens/home/NetFreeTasks.tsx',
-    'src/ui/screens/tasks/TasksLandingScreen.tsx',
   ],
   // every person with open main agents: "Show all {n}" of the start page's view "By person" (`HomeScreen.tsx`); while
   // the start page of net free is on (ADR-1189), the link "By person" of the landing page of the tasks and the start
@@ -583,8 +585,8 @@ const SUB_PAGES: Readonly<
   '/o/:org/situation': {
     landing: '/o/:org',
     // every task of one situation of the start page: the attention list with its window, searched and ordered. While
-    // the start page of net free is on (ADR-1189) its landing page shows no situation: the landing page of the tasks
-    // links it and its way back leads there (`useSituationBack`; `LINKS` names every place that links it)
+    // the start page of net free is on (ADR-1189) its landing page links it from the number of the situation and its
+    // way back leads there as well (`useSituationBack`; `LINKS` names every place that links it)
     module: 'src/ui/screens/home/HomeScreen.tsx',
   },
   '/o/:org/people': {

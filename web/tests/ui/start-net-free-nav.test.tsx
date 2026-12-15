@@ -1,9 +1,10 @@
 // U-WEB-ui-start-net-free (06-web.md section 4.0, ADR-1189): what moves while the hub has the switch `start_net_free`
-// on, whose start page shows only the figure of net free and its course – and stays as before while it is off. The
-// badge of the decisions waiting for the user stands on "Tasks" instead of Home (sidebar, icon rail and bottom bar,
-// never on both); the sub-pages of the situation view lead back to the tasks, whose landing page links them (each
-// situation, every person) and keeps "Process analysis" of the organization; its empty state leads to "New task" of
-// the default workgroup, whose composer shows the suggestions. The tests set the switch themselves.
+// on, whose start page shows the figure of net free, its course and the numbers of the situations – and stays as before
+// while it is off. The badge of the decisions waiting for the user stands on "Tasks" instead of Home (sidebar, icon
+// rail and bottom bar, never on both); the numbers of the situations have their one place on the start page, whose
+// links lead to their sub-pages and back; the landing page of the tasks links every person and keeps "Process
+// analysis" of the organization, but no situation; its empty state leads to "New task" of the default workgroup, whose
+// composer shows the suggestions. The tests set the switch themselves.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
@@ -20,6 +21,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
 import { HomeSituationScreen } from '../../src/ui/screens/home/HomeScreen';
 import { nav as homeNav } from '../../src/ui/screens/home/nav';
+import { MORE_TILES } from '../../src/ui/screens/home/Overview';
 import { HomePeopleScreen } from '../../src/ui/screens/home/people/PeopleScreen';
 import { StartScreen } from '../../src/ui/screens/home/routes';
 import { preloadScreens } from '../../src/ui/lazy/screen';
@@ -88,6 +90,21 @@ function mount(t: TaskWorld, path: string, locale: 'en' | 'de' = 'en') {
   );
   render(wrap(t, <RouterProvider router={router} />, locale));
   return router;
+}
+
+/** The start page of net free (a lazy screen) of an unlocked session; its overview of the tasks reads the counters. */
+async function start(t: TaskWorld, locale: 'en' | 'de' = 'en') {
+  await preloadScreens();
+  setPhase(t.store, 'unlocked');
+  const router = mount(t, `/o/${t.org}`, locale);
+  return { router, tasks: await screen.findByTestId('home.netfree.tasks') };
+}
+
+/** The link of the number of `tile` on the start page; "More situations" is opened for one behind it. */
+function tileLink(tile: string): HTMLElement {
+  const shown = () => screen.queryAllByTestId('home.netfree.tasks.link').find((node) => node.dataset.tile === tile);
+  if (shown() === undefined) fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));
+  return shown()!;
 }
 
 /** A world whose default workgroup is named and holds no task; the hub counts none. */
@@ -186,27 +203,33 @@ describe('the sub-pages of the situation view', () => {
     expect(people).toHaveTextContent('Home');
   });
 
-  it('lead back to the tasks while the switch is on, which link them', async () => {
+  it('lead back to the page that links them while the switch is on: the start page, the tasks for every person', async () => {
     const t = await world(true);
-    const router = mount(t, `/o/${t.org}/situation?show=done`);
+    const { router } = await start(t);
+    // the number of a situation on the start page leads to its sub-page, whose way back leads to the start page
+    fireEvent.click(tileLink('done'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/situation`));
+    expect(router.state.location.search).toBe('?show=done');
     const back = await screen.findByTestId('home.situation.back');
-    expect(back).toHaveAttribute('href', `/o/${t.org}/tasks`);
-    expect(back).toHaveTextContent('All tasks');
+    expect(back).toHaveAttribute('href', `/o/${t.org}`);
+    expect(back).toHaveTextContent(/^Home$/);
     fireEvent.click(back);
-    // the tasks link every situation and every person, the situations behind one closed control
+    expect(await screen.findByTestId('home.netfree.tasks')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('');
+    cleanup();
+    // the tasks link every person and no situation: the numbers of the situations stand on the start page, their one
+    // place (rule E-61)
+    const tasks = mount(t, `/o/${t.org}/tasks`);
     const views = await screen.findByTestId('tasks.start-views');
-    const situations = within(views).getByTestId('tasks.situations');
-    expect(situations).toHaveAttribute('data-open', 'false');
-    fireEvent.click(within(situations).getByTestId('tasks.situations.toggle'));
-    const links = within(situations).getAllByTestId('tasks.situation.link');
-    expect(links.map((link) => link.getAttribute('href'))).toEqual(
-      TILES.map((tile) => `/o/${t.org}/situation?show=${tile}`),
-    );
-    expect(links.map((link) => link.textContent)).toContain('Finished today: 7');
+    expect(within(views).queryByTestId('tasks.situations')).toBeNull();
+    expect(screen.queryAllByTestId('tasks.situation.link')).toHaveLength(0);
+    expect(document.querySelector('a[href*="/situation"]')).toBeNull();
+    expect(screen.queryByText('By situation')).toBeNull();
     fireEvent.click(within(views).getByTestId('tasks.people'));
-    expect(router.state.location.pathname).toBe(`/o/${t.org}/people`);
+    expect(tasks.state.location.pathname).toBe(`/o/${t.org}/people`);
     const people = await screen.findByTestId('home.people.back');
     expect(people).toHaveAttribute('href', `/o/${t.org}/tasks`);
+    expect(people).toHaveTextContent(/^All tasks$/);
   });
 });
 
@@ -220,29 +243,29 @@ describe('the numbers and the other organizations of the start page', () => {
       await held;
       return served(body, target);
     });
-    mount(t, `/o/${t.org}/tasks`, 'de');
-    const situations = await screen.findByTestId('tasks.situations');
-    fireEvent.click(within(situations).getByTestId('tasks.situations.toggle'));
+    const { tasks } = await start(t, 'de');
     // unknown counters: the scope, no number
-    expect(within(situations).getByTestId('tasks.situations.total')).toHaveTextContent(
+    expect(within(tasks).getByTestId('home.netfree.tasks.total')).toHaveTextContent(
       /^Über alle deine Organizations und Workgroups$/,
     );
-    const link = (tile: string) =>
-      within(situations)
-        .getAllByTestId('tasks.situation.link')
-        .find((node) => node.dataset.tile === tile)!;
-    expect(link('answer')).toHaveTextContent(/–$/);
+    expect(tileLink('answer')).toHaveTextContent(/^–$/);
     await act(async () => release());
     await waitFor(() =>
-      expect(within(situations).getByTestId('tasks.situations.total')).toHaveTextContent(
+      expect(within(tasks).getByTestId('home.netfree.tasks.total')).toHaveTextContent(
         /^9 offen – über alle deine Organizations und Workgroups$/,
       ),
     );
-    expect(link('answer')).toHaveTextContent(/: 1$/);
+    expect(tileLink('answer')).toHaveTextContent(/^1$/);
+    expect(tileLink('answer')).toHaveAccessibleName('Wartet auf Antwort: 1');
     // "Needs a decision" with the two subscriptions that need their owner, as its tile counts them
-    expect(link('decision')).toHaveAttribute('data-count', '6');
-    expect(link('done')).toHaveAttribute('data-count', '7');
-    expect(link('working')).toHaveAttribute('data-count', '0');
+    expect(tileLink('decision')).toHaveAttribute('data-count', '6');
+    // behind "More situations": every other situation, "Finished today" over every organization of the user
+    expect(tileLink('done')).toHaveAttribute('data-count', '7');
+    expect(tileLink('working')).toHaveAttribute('data-count', '0');
+    // every situation once: the five figures, then "Result ready" and the others behind "More situations"
+    const order = screen.getAllByTestId('home.netfree.tasks.link').map((node) => node.dataset.tile);
+    expect(order).toEqual(['answer', 'person', 'merge', 'decision', 'stuck', 'result', ...MORE_TILES]);
+    expect([...order].sort()).toEqual([...TILES].sort());
   });
 
   it('names the other organizations with tasks of the situation on its sub-page while the switch is on', async () => {
@@ -273,29 +296,30 @@ describe('the numbers and the other organizations of the start page', () => {
 });
 
 describe('what each situation means', () => {
-  it('stands beside each situation link of the tasks while the switch is on, outside the link, in German too', async () => {
+  it('stands beside each situation behind "More situations" of the start page, outside its link, in German too', async () => {
     const t = await world(true);
-    mount(t, `/o/${t.org}/tasks`);
-    const situations = await screen.findByTestId('tasks.situations');
-    fireEvent.click(within(situations).getByTestId('tasks.situations.toggle'));
-    const hints = within(situations).getAllByTestId('tasks.situation.hint');
-    // one per situation, the text of the start page's tiles (`attention.overview.hint.<tile>`)
-    expect(hints.map((hint) => hint.textContent)).toEqual(
-      TILES.map((tile) => createI18n('en').t(`attention.overview.hint.${tile}`)),
+    await start(t);
+    fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));
+    const items = within(screen.getByTestId('home.netfree.tasks.more.panel')).getAllByRole('listitem');
+    // one per situation, the text of the tiles of before (`attention.overview.hint.<tile>`), beside its number
+    const behind = ['result', ...MORE_TILES];
+    const en = createI18n('en').t;
+    expect(items.map((item) => item.lastElementChild!.textContent)).toEqual(
+      behind.map((tile) => en(`attention.overview.hint.${tile}`)),
     );
-    const links = within(situations).getAllByTestId('tasks.situation.link');
-    const decision = TILES.indexOf('decision');
-    expect(hints[decision]).toHaveTextContent(/^A connection, credit, a computer or model quota$/);
-    expect(links[decision]!.parentElement).toBe(hints[decision]!.parentElement);
-    expect(links[decision]).not.toContainElement(hints[decision]!);
-    await waitFor(() => expect(links[decision]).toHaveTextContent(/^Needs a decision: 6$/));
+    const link = tileLink('result');
+    expect(items[0]).toContainElement(link);
+    expect(link).not.toHaveTextContent(en('attention.overview.hint.result'));
+    // the five figures name no hint: what a situation means stands on its sub-page (`home.situation.hint`)
+    expect(screen.getByTestId('home.netfree.tasks.overview.figures')).not.toHaveTextContent(
+      en('attention.overview.hint.decision'),
+    );
     cleanup();
-    mount(t, `/o/${t.org}/tasks`, 'de');
-    const german = await screen.findByTestId('tasks.situations');
-    fireEvent.click(within(german).getByTestId('tasks.situations.toggle'));
-    expect(within(german).getAllByTestId('tasks.situation.hint')[decision]).toHaveTextContent(
-      /^Eine Verbindung, Guthaben, ein Rechner oder Modellkontingent$/,
-    );
+    await start(t, 'de');
+    fireEvent.click(screen.getByTestId('home.netfree.tasks.more.toggle'));
+    expect(
+      within(screen.getByTestId('home.netfree.tasks.more.panel')).getAllByRole('listitem').at(-1)!.lastElementChild,
+    ).toHaveTextContent(/^Seit Mitternacht – nicht bei den offenen$/);
   });
 
   it('stands below the heading of the sub-page of a situation while the switch is on, in German too', async () => {
@@ -328,7 +352,9 @@ describe('the landing page of the tasks', () => {
     const t = await world(true);
     const router = mount(t, `/o/${t.org}/tasks`, 'de');
     const views = await screen.findByTestId('tasks.start-views');
-    expect(within(views).getByTestId('tasks.situations.toggle')).toHaveTextContent('Nach Lage');
+    // "By person" and "Process analysis", no "By situation" (its numbers stand on the start page)
+    expect(within(views).queryByTestId('tasks.situations')).toBeNull();
+    expect(views).not.toHaveTextContent('Nach Lage');
     expect(within(views).getByTestId('tasks.people')).toHaveTextContent('Nach Person');
     const analysis = within(views).getByTestId('tasks.org-analysis');
     expect(analysis).toHaveAttribute('data-open', 'false');
@@ -473,14 +499,10 @@ describe('the numbers of a situation on its sub-page', () => {
     );
   });
 
-  it('account for the subscriptions that "Needs a decision" counts on the tasks with the link to them, in German too', async () => {
+  it('account for the subscriptions that "Needs a decision" counts on the start page with the link to them, in German too', async () => {
     const t = await world(true);
-    mount(t, `/o/${t.org}/tasks`);
-    const situations = await screen.findByTestId('tasks.situations');
-    fireEvent.click(within(situations).getByTestId('tasks.situations.toggle'));
-    const decision = within(situations)
-      .getAllByTestId('tasks.situation.link')
-      .find((node) => node.dataset.tile === 'decision')!;
+    await start(t);
+    const decision = tileLink('decision');
     await waitFor(() => expect(decision).toHaveAttribute('data-count', '6'));
     fireEvent.click(decision);
     // the four tasks here and the two subscriptions that need their owner: the six of the link
