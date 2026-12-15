@@ -951,15 +951,46 @@ def test_a_person_switches_auto_fix_of_a_pull_request_off_and_on(checkpoints: Ch
         {"pull_id": str(pull.id), "setting": "on"},
         {"pull_id": str(pull.id), "setting": "off"},
     ]
-    # a pull request of another organization, one the central state does not hold, one no task is linked to, a
-    # malformed address: not found
+    # a pull request of another organization, one the central state does not hold, a malformed address: not found
     assert setting(checkpoints, pulls.new(checkpoints.scene.org, desk.wg), "on", org=uuid7())[0] == 404
     assert setting(checkpoints, dataclasses.replace(pull, number=999), "on")[0] == 404
-    assert setting(checkpoints, pulls.new(checkpoints.scene.org, desk.wg, wg_id=None), "on")[0] == 404
     writer = checkpoints.scene.writer.browser
     for path in ("-x/agent/1", "dfxswiss/agent/0", "dfxswiss/agent/9999999999", "dfxswiss/a%20b/1"):
         found = writer.put(f"/v1/orgs/{checkpoints.scene.org}/pulls/{path}/auto-fix", json={"setting": "on"})
         assert found.status_code == 404, path
+
+
+def test_an_admin_opts_a_pull_request_out_before_any_task_is_linked(
+    checkpoints: Checkpoints, pulls: PullsDouble
+) -> None:
+    """Defect of Review 2 at 4b84b70 (section 7): the opt-out is stored before the first order exists - a pull request
+    the central state holds and no task is linked to is set by an admin of the organization, refused to a member who
+    is not one (also with `wg:write` on the workgroup), and audited without a workgroup; once a task is linked the
+    workgroup's write right applies as before, and no order is made while it stays `off`."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    pull = pulls.new(scene_.org, desk.wg, wg_id=None)
+    assert setting(checkpoints, pull, "off", scene_.writer.browser)[0] == 403
+    assert setting(checkpoints, pull, "off", scene_.reader.browser)[0] == 403
+    assert setting(checkpoints, pull, "off", scene_.stranger.browser)[0] == 403
+    assert desk.rows("SELECT count(*) FROM hub.pr_fix_setting") == [(0,)]
+    status, body = setting(checkpoints, pull, "off", scene_.admin.browser)
+    assert status == 200, body
+    contracts_registry().validate("api/org-pull-auto-fix-put.response.json", body)
+    assert (body["setting"], body["effective"], body["state"]) == ("off", False, "idle")
+    stored = desk.rows("SELECT setting, set_by::text FROM hub.pr_fix_setting WHERE pull_id = %s", pull.id)
+    assert stored == [("off", scene_.admin.id)]
+    [audited] = audit_rows(desk, store.AUDIT_SETTING)
+    assert audited[3] == {"pull_id": str(pull.id), "setting": "off"}
+    assert desk.rows("SELECT wg_id FROM hub.audit WHERE action = %s", store.AUDIT_SETTING) == [(None,)]
+    assert setting(checkpoints, pull, "off", scene_.admin.browser) == (200, body)
+    # a task is linked: the setting holds (no order), and the workgroup's write right applies as before
+    task, _session = scene(checkpoints)
+    linked_pull = pulls.put(pull, wg_id=UUID(str(desk.wg)))
+    pulls.task(linked_pull, task, "created")
+    assert decide(checkpoints, linked_pull) == []
+    assert rows(checkpoints) == []
+    assert setting(checkpoints, linked_pull, "on", scene_.reader.browser)[0] == 403
+    assert setting(checkpoints, linked_pull, "on", scene_.writer.browser)[1]["effective"] is True
 
 
 def test_off_and_on_again_orders_the_open_conflict_of_the_same_head_and_base(

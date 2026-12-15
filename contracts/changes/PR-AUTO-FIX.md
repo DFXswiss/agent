@@ -34,7 +34,8 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 - `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>#<number>` (`org:member`; `pull` 1 to 50 times, `#` sent as `%23`) answers `{items: [{pull, auto_fix}]}` (`org-pulls-auto-fix.response.json`) in the order asked: `pull` in lower case, `auto_fix` null for a pull request the hub's central state does not hold in the organization.
 - A missing, malformed or over-long `pull` list is `400 request_invalid` at `/pull`; audit `read.org.pulls_auto_fix`.
 - `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` `{setting: on|off}` (`wg:write` on the workgroup of the pull request's newest task link, persons only) answers the pull request's `auto_fix`.
-- A session's request is `403 forbidden`; a pull request the central state does not hold in the organization, or one no task is linked to, is `404 not_found`, and every request while the switch is off.
+- A pull request the central state holds and no task is linked to yet is set by an admin of the organization (`org:admin`), so the opt-out is stored before the first order exists.
+- A session's request and a person without the right are `403 forbidden`; a pull request the central state does not hold in the organization is `404 not_found`, and every request while the switch is off.
 - `off` outdates an order not handed yet (never sent, it uses up nothing); a handed one runs to its end.
 - `on` again: the hub's next decision orders a conflict that is still open, also on the same head and base, unless an order of that head and base was handed before.
 - Audit `pr.auto_fix_setting {pull_id, setting}`.
