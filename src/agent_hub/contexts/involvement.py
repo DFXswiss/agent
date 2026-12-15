@@ -62,6 +62,7 @@ from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.pulls import tasks
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import obligations
 
 Connection = psycopg.Connection[Any]
 INVOLVED = "pr.involved"
@@ -323,6 +324,7 @@ def read(
         link["watch"] = watch.watches(connection, wg_id, [key], now=now).get(key)
         link["untold"] = watch.untold(connection, wg_id, [key], now=now, online_seconds=online_seconds).get(key)
         link["auto_merge"] = automerge.views(connection, wg_id, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
+        link["obligation"] = obligations.views(connection, wg_id, [key])[key]  # ADR-1153 decision 8
     rows = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.pr_involvement WHERE wg_id = %s AND epoch = %s AND tag = %s"
         " ORDER BY at, id LIMIT %s",

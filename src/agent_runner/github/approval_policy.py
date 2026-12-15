@@ -4,14 +4,17 @@
 (`approval_gate`) serves, and per base branch which head branches may target it (the release rule `develop` ->
 `staging` -> `main`; a listed head must be a branch of the repository itself, never a fork's branch of the same name),
 which reviews it needs (`a38`: the A38 guard's Review 1 and Review 2 rule; `none`: a release pull request, whose commits
-were reviewed in their own pull requests) and who merges (`agent` or `human`); the checks every head needs besides the
-ruleset's (`required_checks`, `{base}` stands for the base branch); the release of held CI runs and the owner's Review 2
-waiver line; the App whose check run `check_name` is the verdict (`check_app_id`, the rulesets' `integration_id`, read
-by the auto-merge facts of a repository whose guard is removed). It also holds the feature switch per environment
-(`environments`: `dev`, `stg`, `prd`, ADR-758); an environment whose switch is off runs no gate at all.
+were reviewed in their own pull requests), optionally the model Review 2 must run with (`review2_model`, a model number;
+only with `a38`; read by the review rule of every merge, `review_rule`) and who merges (`agent` or `human`); the checks
+every head needs besides the ruleset's (`required_checks`, `{base}` stands for the base branch); the release of held CI
+runs and the owner's Review 2 waiver line; the App whose check run `check_name` is the verdict (`check_app_id`, the
+rulesets' `integration_id`, read by the auto-merge facts of a repository whose guard is removed). It also holds the
+feature switch per environment (`environments`: `dev`, `stg`, `prd`, ADR-758); an environment whose switch is off runs
+no gate at all.
 
 A repository may only **narrow** its rule in its trusted default branch's `.github/agent-approval.json` (`override`):
-fewer bases, fewer heads, reviews where none were asked, a person's merge where the agent merged, more required checks,
+fewer bases, fewer heads, reviews where none were asked, a person's merge where the agent merged, the same Review 2
+model where the central rule names one, more required checks,
 no release of held runs or more workflows it never releases, fewer waiver accounts. Anything wider is `PolicyInvalid`,
 so a change merged by an agent can never relax the gate that let it in. A pull request never changes its own rule,
 because only the default branch's file counts.
@@ -42,6 +45,9 @@ GUARD_CHECK = "A38 / report ({base})"
 """The guard's status in `required_checks`: not required of a repository whose guard is removed (`Policy.a38_for`)."""
 OVERRIDE_KEYS = frozenset({"schema"}) | RULE_KEYS
 BASE_KEYS = frozenset({"heads", "reviews", "merge"})
+MODEL_KEY = "review2_model"
+"""The optional key of a base that names the model Review 2 must run with (`BaseRule.review2_model`)."""
+MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 HELD_KEYS = frozenset({"enabled", "never"})
 WAIVER_KEYS = frozenset({"prefix", "accounts"})
 REVIEWS = frozenset({"a38", "none"})
@@ -67,6 +73,9 @@ class BaseRule:
     """The head branches that may target the base; None for `feature` (any branch that is no base of the policy)."""
     reviews: str
     merge: str
+    review2_model: str | None = None
+    """The model number Review 2 must name on every pass lane (`review2_model`, owner decision of 2026-12-14); None:
+    any model counts."""
 
 
 @dataclass(frozen=True)
@@ -171,14 +180,19 @@ def _bases(value: Any) -> dict[str, BaseRule]:
     for name, raw in value.items():
         if not BRANCH_RE.fullmatch(name):
             raise PolicyInvalid(f"bases: {name!r} is no branch name")
-        entry = _object(raw, BASE_KEYS, f"bases.{name}")
+        entry = _object(raw, BASE_KEYS | {MODEL_KEY}, f"bases.{name}", required=BASE_KEYS)
         heads = entry["heads"]
         allowed = None if heads == FEATURE else _strings(heads, BRANCH_RE, f"bases.{name}.heads", empty=False)
         if entry["reviews"] not in REVIEWS:
             raise PolicyInvalid(f"bases.{name}.reviews must be one of {', '.join(sorted(REVIEWS))}")
         if entry["merge"] not in MERGERS:
             raise PolicyInvalid(f"bases.{name}.merge must be one of {', '.join(sorted(MERGERS))}")
-        found[name] = BaseRule(allowed, entry["reviews"], entry["merge"])
+        model = entry.get(MODEL_KEY)
+        if model is not None and (not isinstance(model, str) or not MODEL_RE.fullmatch(model)):
+            raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} must be a model number")
+        if model is not None and entry["reviews"] != "a38":
+            raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} needs the reviews a38")
+        found[name] = BaseRule(allowed, entry["reviews"], entry["merge"], model)
     return found
 
 
@@ -232,10 +246,11 @@ def parse(data: Any) -> Policy:
     return Policy(check, environments, repositories, _rule(entry), inline, removed, frozenset(accounts), app_id)
 
 
-def load(path: Path = PATH) -> Policy:
-    """The central policy file (`PATH`); `PolicyInvalid` when it is missing, no JSON or out of form."""
+def load(path: Path | None = None) -> Policy:
+    """The central policy file (`path`, else `PATH` as it is at the call); `PolicyInvalid` when it is missing, no JSON
+    or out of form."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = (PATH if path is None else path).read_text(encoding="utf-8")
     except OSError as error:
         raise PolicyInvalid(f"policy unreadable: {type(error).__name__}") from None
     try:
@@ -254,6 +269,8 @@ def _narrower_base(name: str, central: BaseRule, found: BaseRule, branches: froz
         raise PolicyInvalid(f"override drops the reviews of {name}")
     if central.merge == "human" and found.merge != "human":
         raise PolicyInvalid(f"override gives the merge into {name} to the agent")
+    if central.review2_model is not None and found.review2_model != central.review2_model:
+        raise PolicyInvalid(f"override changes the Review 2 model of {name}")
 
 
 def override(rule: Rule, data: Any) -> Rule:
