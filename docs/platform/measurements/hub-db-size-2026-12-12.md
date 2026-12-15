@@ -12,8 +12,11 @@ The archives are dropped on develop since #1133 (merged 2026-12-14); in producti
 Merged since: #1128 (decision d), #1144 (follow-up of #1135), #1046 (no workspace or log objects at the hub) and #1133; #1129 (decision a) is closed as superseded.
 **Superseded on 2026-12-14 (later the same day):** the owner chose decision B, a narrower cleanup instead of the full drop of #1133 („der hub speichert alles was der hub bekommt, nicht was local passiert“, „diese Dinge löschen“).
 The drop is not retired: migration `20261214104832_drop_unneeded_archives` stays as merged and drops the archives wherever it runs, and `20261214151831_restore_archives` creates them again, empty, wherever they are missing ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
-The owner decided that production never runs the full drop: `agent-hub migrate` records the drop without running it wherever the restore is loaded as well (#1224), so the release needs no step by hand ([runbook hub storage](../runbooks/hub-storage.md) §8); a release from a commit with #1133 but without #1224 would run the full drop and lose about 49 GB of archive rows.
-The narrower cleanup follows in its own pull request.
+The owner then decided that production never runs the full drop, and #1224 made `agent-hub migrate` record the drop there without running it.
+The narrower cleanup follows in its own pull request (#1215).
+**Status of 2026-12-15:** the owner reversed that and decided that the rows of the six archives are deleted on production, verbatim: „löschen“ ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15).
+The production release runs the drop (#1224's mechanism is removed, no step by hand) and deletes about 54.7 GB of archive rows (`context_chunk_removed` 50 GB, `metric_sample_removed` 2.1 GB, `request_nonce_removed` 1.5 GB, `outbox_receipt_removed` 1.1 GB, the attachment chunk and rollup archives empty; measured).
+The restore creates the archives again empty ([runbook hub storage](../runbooks/hub-storage.md) §8); where sections below say the archives are dropped "in production from the release that carries #1133", that release is the one that carries this change.
 Dates in the notes are those of a decision or a merge, not of the effect in production.
 Sections 2.1, 2.4, 3, 4 and 6 carry notes "Update of 2026-12-14"; sections 1.1, 2.3, 4a and 5 were updated in place.
 

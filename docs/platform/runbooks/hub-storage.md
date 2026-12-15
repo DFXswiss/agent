@@ -101,13 +101,14 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-cleanup --apply --class nonce-arc
 5. Give the space back (section 4).
 
 The archive classes follow the owner's decision of 2026-12-14, which replaces the full drop of the archives by #1133
-(retired by #1182; section 8).
+(retired by #1182; on 2026-12-15 the owner decided that the production release runs it after all, section 8).
 Delete: checkpoint chunks superseded within the same session, outbox receipts including `dfx_key_state`, request
 nonces, metric samples that have a rollup.
 Keep: the last checkpoint of each session, attachments, rollups, metric samples without a rollup for 90 days.
 Pull request #1182 (task 01a2739a) retired the drop and restored the archives (`20261214151831_restore_archives`); a
 later pull request of that task writes the rule for the rows the hub archives from now on.
 The classes here clean the rows that already sit in the archives, by hand, after the owner's dry-run decision.
+On production the release that runs the drop deletes every row of the six archives (owner decision of 2026-12-15, section 8): the archive classes have nothing left to remove there afterwards; they stay for DEV, STG and the rows archived later.
 An archive class works on whichever schema the hub has: where a table it reads does not exist (a hub on which the
 drop ran before `20261214151831_restore_archives`), it reports 0 rows and its line names the missing table
 (`"blocked"`).
@@ -257,8 +258,8 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   Basis of the figure, measured on 2026-12-14 on a hub after `20261214104832_drop_unneeded_archives` (ADR-111 addendum
   2026-12-14): the database was about 61 GB (110 GB before; `context_chunk` 28 GB, `event` 21 GB, `audit` 9.3 GB, the
   live receipts, samples and rollups below 2 GB together).
-  Production keeps its archives (section 8); `20261214151831_restore_archives` of #1182 brings them back empty where
-  the drop ran.
+  The production release runs the drop too (owner decision of 2026-12-15, section 8);
+  `20261214151831_restore_archives` of #1182 brings the archives back empty wherever the drop ran.
   What still grows depends on whether the hub has the archives.
   Without them (a hub on which the drop ran, before the restore fills the archives again), it is what grows with use: `event` (the conversations), `audit`, `row_history` (a few MB per device and
   busy session and day; the jitter of the VM start queue ended with the hub of task 01a2699c,
@@ -354,31 +355,37 @@ Measure the real daily growth after a cleanup with the `growth` line of
   session and does not send its larger checkpoints again (log line `upload_skipped`) until it restarts: after raising
   the limit at the hub, restart the runners, or those sessions' larger checkpoints stay local.
 
-## 8. The drop of #1133 and production: no operator step
+## 8. The drop of #1133 and production: the release deletes the archive rows
 
-The owner decided that production never runs the full drop (R2, [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
-Migration `20261214104832_drop_unneeded_archives` (#1133) is on develop and stays as merged: it drops six archives with all their rows wherever its text runs.
-DEV and STG ran it.
-`agent-hub migrate` of every commit that carries #1224 never runs it where `20261214151831_restore_archives` is loaded as well (`agent_hub.db.migrate.RECORDED_ONLY`): it stores the drop's row with its version, name and checksum in the same transaction as the other pending migrations and runs nothing of it, so the restore changes nothing on production and every archive row stays.
-The release therefore needs no step by hand, also as the automatic production release, which has no place for one between stopping the hub and `agent-hub migrate`.
-A release from a commit with #1133 but without #1224 would still run the drop: release production only from a commit that carries #1224.
+The owner decided on 2026-12-15 that the rows of the six archives are deleted on production, verbatim: „löschen“ ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15); this reverses the decision R2 that production never runs the full drop.
+Migration `20261214104832_drop_unneeded_archives` (#1133) is on develop and stays as merged (checksum `0a120e49f47b8dee70c9eb9215d3998fc353982e069ce2aa96eba8710dd4969e`): it drops six archives with all their rows wherever its text runs.
+`agent-hub migrate` runs every pending migration; nothing is recorded without running (#1224's `RECORDED_ONLY` is removed).
+So the production release, in the one transaction of its `agent-hub migrate`, runs the drop and then `20261214151831_restore_archives`, which creates the six archives again empty with their copy triggers.
+The release needs no step by hand, also as the automatic production release; there is no operator step.
 
-Do not insert the row by hand before the release: the previous release knows no file of this version, so its `agent-hub migrate` (and `--plan`) refuses the database (`failed checksum`) while the row exists, and compose starts its hub only after that migrate.
-Then the way back of the automatic release (starting the previous release again) and every restart of the running hub, for example after a reboot, leave the hub down.
-A red `agent-hub migrate` rolls back the row of the drop with everything else, so the previous release accepts the database again.
+What the release deletes and frees (measured on production, the figures of the decision):
 
-The former operator step, kept for a release of a commit without #1224 only: as the owner role (`AGENT_HUB_OWNER_DATABASE`), after the previous hub stopped and right before `agent-hub migrate` of the new image; a duplicate key error of `schema_version_pkey` means the row is already there; never delete the row.
+- `context_chunk_removed` 50 GB, `metric_sample_removed` 2.1 GB, `request_nonce_removed` 1.5 GB, `outbox_receipt_removed` 1.1 GB, `attachment_chunk_removed` and `metric_rollup_removed` empty: about 54.7 GB of table data.
+- `DROP TABLE` gives the files of each archive back at the commit - the table, its TOAST table, the TOAST index and every index -, no `VACUUM FULL` or `storage-reclaim` is needed (verified on PostgreSQL 16 by `tests/platform/hub/storage/test_restored_archives.py`: the old files hold 0 bytes after the commit; the emptied first segment of each file goes at the next checkpoint).
+  A `DELETE` or `TRUNCATE` is no way to empty an archive: `hub.refuse_change()` refuses both, also for the owner.
+- `context_object_removed` and `attachment_object_removed` (the metadata of removed objects), every live table, `hub.audit`, the platform log, `hub.event` and `hub.row_history` keep every row; the audit chain is not touched and `agent-hub audit verify` stays green.
+- The rows cannot be brought back except from a backup taken before the release.
+  The release takes a `pg_dump` before `agent-hub migrate`, so that dump still holds them and has the full size of before (77.4 GB on 2026-12-14); the backup disk of 200 GiB must hold it beside the backups it keeps.
 
-```sql
-BEGIN;
-SELECT pg_catalog.pg_advisory_xact_lock(742180100);
-INSERT INTO hub.schema_version (version, name, checksum, applied_at)
-  VALUES (20261214104832, 'drop_unneeded_archives', '0a120e49f47b8dee70c9eb9215d3998fc353982e069ce2aa96eba8710dd4969e', pg_catalog.now());
-COMMIT;
-```
+Check before the release (read-only, with the new image):
 
-- `742180100` is the advisory lock of `agent-hub migrate` (`agent_hub.db.migrate.MIGRATE_LOCK`): no run migrates meanwhile.
-- `version` is the ID of the file name, `name` the part after it (as `agent-hub migrate` stores it), `checksum` the hex SHA-256 of the file's bytes on develop (`agent_hub.db.migration_files.read_file`; `sha256sum src/agent_hub/db/migrations/20261214104832_drop_unneeded_archives.sql`).
-- After the INSERT, `agent-hub migrate --plan --list` of the new image no longer lists `20261214104832` and lists every pending version below it with ` late`, which `agent-hub migrate` applies like any other (ADR-504 section 3).
+- `agent-hub migrate --plan --list` lists `20261214104832` and `20261214151831` as pending (` late`).
+- `SELECT version FROM hub.schema_version WHERE version = 20261214104832;` returns no row; if it returns one, the drop will not run, the rows stay, and the owner decides again.
+- Note the sizes: `SELECT pg_size_pretty(pg_total_relation_size('hub.context_chunk_removed'));`, the same for the other five archives, and `SELECT pg_database_size(current_database());`.
 
-Check after the release: `SELECT count(*) FROM hub.context_chunk_removed;` (and the other five archives) shows the rows of before, and `hub.schema_version` holds `20261214104832` with the checksum above; `tests/platform/hub/storage/test_restored_archives.py` runs the same paths.
+Check after the release: the six archives exist and `SELECT count(*)` of each gives 0 right after it; `hub.schema_version` holds `20261214104832` with the checksum above; `pg_database_size(current_database())` is about 54.7 GB smaller; `agent-hub audit verify` is green.
+
+Database states:
+
+- Production (drop and restore pending): as above.
+- DEV and STG (the drop ran before): nothing new is deleted; the restore ran there already or runs now.
+- A fresh database: `20261210092541_removed_archives` creates the archives, the drop drops them empty, the restore creates them again: the same end state.
+- A red `agent-hub migrate` rolls back the drop with everything else (one transaction): every archive row is still there, `hub.schema_version` holds no row of the drop, and the previous release, whose files know the drop and the restore, accepts the database and starts.
+
+After the release the restored archives fill again at the rate of before (about 8.8 GB a day, measured 2026-12-12 to 2026-12-14) unless the release also carries #1215, which narrows what they take (decision B of 2026-12-14).
+Release this change only together with #1215.

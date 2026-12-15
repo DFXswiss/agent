@@ -1,16 +1,18 @@
-"""U-HUB-storage: the six archives after the full drop of #1133 (owner's decision B of 2026-12-14, ADR-111 addendum
-2026-12-14; runbook hub-storage section 8).
+"""U-HUB-storage: the six archives and the full drop of #1133 (the owner's decision of 2026-12-15, „löschen“, ADR-111
+addendum 2026-12-15; runbook hub-storage section 8).
 
-- `20261214104832_drop_unneeded_archives` stays as merged and drops the six archives wherever it runs;
-  `ARCHIVES_RESTORED_BY` creates them again exactly as `20261210092541_removed_archives` did, wherever they are missing;
-- the plain path (DEV and STG, migrated with the drop before the restore existed): the drop runs, then the restore -
-  the archives exist empty and fill again; production must never take it (the owner's decision R2, about 49 GB of
-  archive rows);
-- the release to production: a database of the schema before #1133 with rows in every archive, migrated by the code
-  that carries both files, gets the row of the drop without the drop running (`migrate.RECORDED_ONLY`) - every archive
-  row stays, no archive is rewritten, and a new delete is copied; a run that fails leaves no row of the drop, so the
-  previous release still accepts the database;
-- the former operator step (the runbook's INSERT by hand) still ends in the same state;
+- `20261214104832_drop_unneeded_archives` stays as merged (its checksum unchanged) and drops the six archives with
+  their rows wherever it runs; `ARCHIVES_RESTORED_BY` creates them again exactly as `20261210092541_removed_archives`
+  did, wherever they are missing;
+- the release to production: a database of the schema before #1133 with rows in every archive (one chunk large enough
+  for TOAST), in both object archives and in a live table, migrated by the code that carries both files, runs the
+  drop and then the restore in one run - the six archives exist again, empty, with their catalog as before, and their
+  old files hold no byte after the commit; the object archives and every other table keep their rows and their files;
+  a second run changes nothing;
+- a run that fails after the drop rolls it back with everything else: every archive row is still there, no row of the
+  drop, and the previous release accepts the database;
+- DEV and STG (the drop ran before the restore existed) and a fresh database: the same end state, nothing new deleted;
+- the archives refuse DELETE and TRUNCATE (`hub.refuse_change()`, ENABLE ALWAYS), so only DROP TABLE removes them;
 - the restore migration runs twice without a change.
 """
 
@@ -36,11 +38,6 @@ RUNBOOK = Path(__file__).resolve().parents[4] / "docs" / "platform" / "runbooks"
 DROP = "20261214104832_drop_unneeded_archives"
 DROP_CHECKSUM = "0a120e49f47b8dee70c9eb9215d3998fc353982e069ce2aa96eba8710dd4969e"
 """The hex SHA-256 of the drop's bytes on develop, as `migration_files.read_file` computes it."""
-OPERATOR_INSERT = (
-    "INSERT INTO hub.schema_version (version, name, checksum, applied_at)\n"
-    f"  VALUES (20261214104832, 'drop_unneeded_archives', '{DROP_CHECKSUM}', pg_catalog.now());"
-)
-"""The operator step of the runbook hub-storage, section 8 (run with the advisory lock of `agent-hub migrate`)."""
 SIX = ("context_chunk", "attachment_chunk", "outbox_receipt", "metric_sample", "metric_rollup", "request_nonce")
 """The live tables whose archives the drop drops."""
 ARCHIVES = tuple(f"{table}_removed" for table in SIX)
@@ -122,11 +119,6 @@ def _counts(connection: Connection, tables: tuple[str, ...]) -> dict[str, int]:
     return found
 
 
-def _rows(connection: Connection, table: str) -> list[tuple[Any, ...]]:
-    query = sql.SQL("SELECT * FROM {} ORDER BY removed_seq").format(sql.Identifier("hub", table))
-    return connection.execute(query).fetchall()
-
-
 def _files(connection: Connection) -> dict[str, int]:
     """The file of every table of the schema `hub` (a rewrite gives a table a new one)."""
     rows = connection.execute(
@@ -170,75 +162,85 @@ def reference(tmp_path: Path) -> dict[str, list[tuple[Any, ...]]]:
     return found
 
 
-# --- the former operator step (no longer needed, still harmless) ------------------------------------------------------
+# --- the drop as merged, and no step by hand -------------------------------------------------------------------------
 
 
-def test_the_operator_step_names_the_drop_as_migrate_stores_it() -> None:
+def test_the_drop_keeps_its_merged_bytes_and_the_runbook_marks_it_applied_nowhere() -> None:
+    """The release runs the drop as merged (its checksum stays), and the runbook gives no step that would store the
+    drop's row by hand: such a row would make the release skip the drop and keep the rows the owner had deleted."""
     drop = next(item for item in load_migrations() if item.stem == DROP)
     raw = (MIGRATIONS / f"{DROP}.sql").read_bytes()
     assert (drop.version, drop.name, drop.checksum) == (20261214104832, "drop_unneeded_archives", DROP_CHECKSUM)
     assert hashlib.sha256(raw).hexdigest() == DROP_CHECKSUM
-    assert MIGRATE_LOCK == 742180100
+    assert not hasattr(migrate, "RECORDED_ONLY")
     text = RUNBOOK.read_text(encoding="utf-8")
-    assert OPERATOR_INSERT in text
-    assert "SELECT pg_catalog.pg_advisory_xact_lock(742180100);" in text
+    assert "INSERT INTO hub.schema_version" not in text
+    assert f"pg_advisory_xact_lock({MIGRATE_LOCK})" not in text
 
 
-def test_the_operator_step_keeps_every_archive_row_of_the_schema_before_1133(
-    hub_db: HubDatabase, reference: dict[str, list[tuple[Any, ...]]], tmp_path: Path
-) -> None:
-    before = _directory(tmp_path / "before", drop=False, restore=False)
-    assert run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {_count(before)}", 0)
-    kept = tuple(f"{table}_removed" for table in ARCHIVED)
-    assert set(ARCHIVES) <= set(kept)
-    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
-        assert catalog(owner, hub_db) == reference
-        for table in kept:  # a row in every archive
+def test_the_archives_refuse_delete_and_truncate_and_go_only_with_drop_table(migrated_db: HubDatabase) -> None:
+    """`hub.refuse_change()` guards each archive by a row trigger before DELETE and a statement trigger before
+    TRUNCATE, both ENABLE ALWAYS (also for the owner): neither empties an archive; DROP TABLE, which the drop runs,
+    does."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        for table in ARCHIVES:
             owner.execute(sql.SQL("INSERT INTO {} DEFAULT VALUES").format(sql.Identifier("hub", table)))
-    _a_nonce_moves(hub_db, "before-the-release")
-    with hub_db.connect(hub_db.owner_role) as owner:  # the operator step, as the runbook gives it
-        owner.execute("SELECT pg_catalog.pg_advisory_xact_lock(742180100)")
-        owner.execute(OPERATOR_INSERT)
-        owner.commit()
-    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
-        counts = _counts(owner, kept)
-        rows = {table: _rows(owner, table) for table in kept}
-        files = _files(owner)
-    assert counts["request_nonce_removed"] == 2
-    count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
-    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
-        assert _counts(owner, kept) == counts
-        for table in kept:
-            assert _rows(owner, table) == rows[table], table
-        assert {name: node for name, node in _files(owner).items() if name in files} == files  # nothing rewritten
-        assert catalog(owner, hub_db) == reference
-    _a_nonce_moves(hub_db, "after-the-release")
-    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
-        assert _counts(owner, ("request_nonce_removed",)) == {"request_nonce_removed": 3}
-    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
+        for statement in ("DELETE FROM {}", "TRUNCATE {}"):
+            for table in ARCHIVES:
+                with pytest.raises(psycopg.errors.RaiseException):
+                    owner.execute(sql.SQL(statement).format(sql.Identifier("hub", table)))
+        assert _counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 1)
+        owner.execute("DROP TABLE hub.request_nonce_removed")
+        assert "request_nonce_removed" not in _archives_present(owner)
 
 
-# --- the release to production without an operator step --------------------------------------------------------------
+# --- the release to production ----------------------------------------------------------------------------------------
+
+Production = tuple[tuple[str, ...], dict[str, int], dict[str, int], dict[str, list[str]]]
 
 
-def test_recorded_only_needs_the_merged_drop_and_the_restore(tmp_path: Path) -> None:
-    both = load_migrations()
-    assert migrate.recorded_only(both) == frozenset({20261214104832})
-    assert migrate.RECORDED_ONLY == ((DROP, DROP_CHECKSUM, ARCHIVES_RESTORED_BY),)
-    assert migrate.recorded_only(load_migrations(_directory(tmp_path / "dropped", drop=True, restore=False))) == set()
-    changed = _directory(tmp_path / "changed", drop=True, restore=True)
-    with (changed / f"{DROP}.sql").open("a", encoding="utf-8") as file:
-        file.write("-- other bytes\n")
-    assert migrate.recorded_only(load_migrations(changed)) == set()
+def _all_counts(connection: Connection) -> dict[str, int]:
+    """The rows of every table of the schema `hub`."""
+    names = [
+        str(row[0])
+        for row in connection.execute(
+            "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " WHERE n.nspname = 'hub' AND c.relkind = 'r' ORDER BY 1"
+        ).fetchall()
+    ]
+    return _counts(connection, tuple(names))
 
 
-Production = tuple[tuple[str, ...], dict[str, int], dict[str, Any], dict[str, int]]
+def _archive_files(connection: Connection) -> dict[str, list[str]]:
+    """Per archive the data files of the table, its TOAST table and every index (TOAST index included)."""
+    rows = connection.execute(
+        "SELECT t.relname::text, pg_relation_filepath(r.oid) FROM pg_class t"
+        " JOIN pg_namespace n ON n.oid = t.relnamespace AND n.nspname = 'hub'"
+        " JOIN pg_class r ON r.oid = t.oid OR r.oid = t.reltoastrelid"
+        " OR r.oid IN (SELECT i.indexrelid FROM pg_index i WHERE i.indrelid IN (t.oid, t.reltoastrelid))"
+        " WHERE t.relname = ANY(%s) ORDER BY 1, 2",
+        (list(ARCHIVES),),
+    ).fetchall()
+    found: dict[str, list[str]] = {}
+    for table, path in rows:
+        found.setdefault(str(table), []).append(str(path))
+    return found
+
+
+def _bytes_on_disk(db: HubDatabase, paths: list[str]) -> int:
+    """The bytes the files at `paths` (relative to the data directory) hold now; a missing file holds none."""
+    with db.admin() as admin:
+        total = 0
+        for path in paths:
+            row = admin.execute("SELECT (pg_stat_file(%s, true)).size", (path,)).fetchone()
+            total += int(row[0] or 0) if row else 0
+        return total
 
 
 def _production(db: HubDatabase, tmp_path: Path) -> Production:
-    """A database in the state of production before the release: the schema before #1133, a row in every archive and a
-    request nonce moved by its trigger; its archive counts, rows and table files."""
+    """A database in the state of production before the release: the schema before #1133, a row in every archive
+    (one chunk large enough for TOAST) and in both object archives, a request nonce moved by its trigger and a live
+    nonce; the archives' counts, the counts of every table and the archives' files."""
     before = _directory(tmp_path / "before", drop=False, restore=False)
     assert run_migrate(db.migrate_env(), directory=before) == (f"applied {_count(before)}", 0)
     kept = tuple(f"{table}_removed" for table in ARCHIVED)
@@ -246,31 +248,59 @@ def _production(db: HubDatabase, tmp_path: Path) -> Production:
     with db.connect(db.owner_role, autocommit=True) as owner:
         for table in kept:
             owner.execute(sql.SQL("INSERT INTO {} DEFAULT VALUES").format(sql.Identifier("hub", table)))
+        owner.execute(  # 64 KiB that do not compress: stored in the TOAST table of the chunk archive
+            "INSERT INTO hub.context_chunk_removed (ct) SELECT decode(string_agg(md5(random()::text), ''), 'hex')"
+            " FROM generate_series(1, 4096)"
+        )
     _a_nonce_moves(db, "before-the-release")
+    with db.connect(db.writer_role, autocommit=True) as writer:
+        writer.execute("INSERT INTO hub.request_nonce (key_id, nonce, seen_at) VALUES ('platform-root', 'live', now())")
     with db.connect(db.owner_role, autocommit=True) as owner:
-        return kept, _counts(owner, kept), {table: _rows(owner, table) for table in kept}, _files(owner)
+        return kept, _counts(owner, kept), _all_counts(owner), _archive_files(owner)
 
 
-def test_the_release_records_the_drop_and_keeps_every_archive_row(
+def _kept_tables(found: dict[str, int]) -> dict[str, int]:
+    """Every table but the six archives and the migrations' own record."""
+    return {table: rows for table, rows in found.items() if table not in (*ARCHIVES, "schema_version")}
+
+
+def test_the_release_drops_the_archive_rows_and_restores_the_archives_empty(
     hub_db: HubDatabase, reference: dict[str, list[tuple[Any, ...]]], tmp_path: Path
 ) -> None:
-    kept, counts, rows, files = _production(hub_db, tmp_path)
+    """The owner's decision of 2026-12-15: the release runs the drop, then the restore, in one run. The six archives
+    exist again, empty, as `20261210092541_removed_archives` made them; their old files (table, TOAST, indexes) hold no
+    byte any more at the commit, without `VACUUM FULL`; the object archives and every other table keep their rows."""
+    kept, counts, every, files = _production(hub_db, tmp_path)
     assert counts["request_nonce_removed"] == 2
+    assert counts["context_chunk_removed"] == 2
+    assert {table: counts[table] for table in kept if table not in ARCHIVES} == {
+        "context_object_removed": 1,
+        "attachment_object_removed": 1,
+    }
+    assert every["request_nonce"] == 1
+    old = [path for table in ARCHIVES for path in files[table]]
+    assert len(files["context_chunk_removed"]) >= 3  # the table, its TOAST table and TOAST index, its indexes
+    assert _bytes_on_disk(hub_db, files["context_chunk_removed"]) > 64 * 1024
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        tables = {name: node for name, node in _files(owner).items() if name not in ARCHIVES}
     count = len(load_migrations())
     assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
-        assert _counts(owner, kept) == counts
-        for table in kept:
-            assert _rows(owner, table) == rows[table], table
-        assert {name: node for name, node in _files(owner).items() if name in files} == files  # nothing rewritten
         assert catalog(owner, hub_db) == reference
+        assert _counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
+        assert {name: node for name, node in _files(owner).items() if name in tables} == tables  # nothing rewritten
+        after = _all_counts(owner)
+        assert _kept_tables(after) == _kept_tables(every)  # object archives, live tables, audit: every row stays
+        assert after["schema_version"] == every["schema_version"] + count - _count(tmp_path / "before")
         applied = owner.execute(
             "SELECT name, checksum FROM hub.schema_version WHERE version = 20261214104832"
         ).fetchall()
         assert applied == [("drop_unneeded_archives", DROP_CHECKSUM)]
+        assert set(old).isdisjoint(path for paths in _archive_files(owner).values() for path in paths)
+    assert _bytes_on_disk(hub_db, old) == 0
     _a_nonce_moves(hub_db, "after-the-release")
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
-        assert _counts(owner, ("request_nonce_removed",)) == {"request_nonce_removed": 3}
+        assert _counts(owner, ("request_nonce_removed",)) == {"request_nonce_removed": 1}
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
 
 
@@ -278,8 +308,9 @@ def test_a_failed_release_leaves_no_row_of_the_drop_and_the_previous_code_accept
     hub_db: HubDatabase, tmp_path: Path
 ) -> None:
     """The way back of a release (the previous image's `agent-hub migrate` before its hub starts) needs a database that
-    holds only versions the previous code knows: a red run rolls back the row of the drop with everything else."""
-    kept, counts, _rows_before, _files_before = _production(hub_db, tmp_path)
+    holds only versions the previous code knows: a red run rolls back the drop - its row, its DROP TABLEs - with
+    everything else in the one transaction of `agent-hub migrate`, so every archive row is still there."""
+    kept, counts, _every, _files = _production(hub_db, tmp_path)
     failing = _directory(tmp_path / "failing", drop=True, restore=True)
     (failing / "29991231235959_fails.sql").write_text(
         "-- 29991231235959_fails: a migration that fails after the drop and the restore\nSELECT 1 / 0;\n",
