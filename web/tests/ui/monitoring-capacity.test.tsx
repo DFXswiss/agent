@@ -2,7 +2,7 @@
 // monitoring page - only while the hub has `device_capacity_charts` on, each closed until asked for -: "Net free over
 // time" with the range switch, its legend labels and data table, gaps, the note of a cut or long device list; "Who used
 // how much" with the hub's figures, the ten people who used most and "Show all"; the full list on its sub-page with the
-// range kept, search and order; loading, failure with "Load again", empty answers, a new read per range and the
+// range kept, search and order; loading, failure with its reason and "Reload", empty answers, a new read per range and the
 // refresh - in jsdom over a fake hub (phone layout: sparklines; the uPlot chart itself is covered in the browser).
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -20,7 +20,14 @@ import { RunnerUsageScreen } from '../../src/ui/screens/monitoring/RunnerUsageSc
 import { POLL_MS } from '../../src/ui/screens/monitoring/view';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { CONFIG } from '../core/account/hub';
-import { CAPACITY, ORG, RUNNER_USAGE, USER_A, USER_B } from '../core/monitoring/capacity-fixtures';
+import {
+  CAPACITY,
+  capacityWithoutDevicePoints,
+  ORG,
+  RUNNER_USAGE,
+  USER_A,
+  USER_B,
+} from '../core/monitoring/capacity-fixtures';
 
 const OVERVIEW = {
   devices: [],
@@ -188,10 +195,10 @@ describe('Net free over time', () => {
   });
 
   it('draws the total alone for more devices and says when the hub cut them', async () => {
-    const devices = ['a', 'b', 'c', 'd'].map((name) => ({ ...CAPACITY.devices[0], device_id: name }));
+    // the hub's answer above the device lines: every device without points (`device_points` false)
     open(
       `${MONITORING}?capacity=1`,
-      hub(() => ({ ...CAPACITY, devices, devices_truncated: true })),
+      hub(() => capacityWithoutDevicePoints(4, true)),
     );
     expect(await screen.findByTestId('monitoring.capacity.devices-hidden')).toHaveTextContent(
       'With more than 3 devices the chart shows the total line only',
@@ -209,7 +216,7 @@ describe('Net free over time', () => {
     expect(await screen.findByTestId('monitoring.chart.empty')).toBeInTheDocument();
   });
 
-  it('names a failed read with its code, reads again on "Load again" and forgets it for another range', async () => {
+  it('names a failed read with its reason, reads again on "Reload" and forgets it for another range', async () => {
     let fail = true;
     const t = open(
       `${MONITORING}?capacity=1`,
@@ -218,10 +225,14 @@ describe('Net free over time', () => {
         return CAPACITY;
       }),
     );
-    const error = await screen.findByTestId('monitoring.capacity.error');
-    expect(error).toHaveTextContent('The free device capacity could not be loaded (forbidden).');
+    const error = await screen.findByTestId('monitoring.capacity.failed');
+    expect(error).toHaveAttribute('data-code', 'forbidden');
+    // the reason in words (never the raw code) and the shared "Reload"
+    expect(error.textContent).toMatch(/^The free device capacity could not be read: \S.* Reload$/);
+    expect(error).not.toHaveTextContent('(forbidden)');
+    expect(screen.getByTestId('monitoring.capacity.reload')).toHaveTextContent(/^Reload$/);
     fail = false;
-    fireEvent.click(screen.getByTestId('monitoring.capacity.retry'));
+    fireEvent.click(screen.getByTestId('monitoring.capacity.reload'));
     expect(await screen.findByTestId('monitoring.chart')).toBeInTheDocument();
     expect(t.reads('capacity')).toHaveLength(2);
     fail = true;
@@ -230,12 +241,12 @@ describe('Net free over time', () => {
     fireEvent.click(screen.getByTestId('monitoring.capacity.range.1h'));
     expect(await screen.findByTestId('monitoring.capacity.loading')).toBeInTheDocument();
     await act(async () => later.reject(new HubError('unavailable', 503)));
-    expect(await screen.findByTestId('monitoring.capacity.error')).toHaveTextContent('(unavailable)');
+    expect(await screen.findByTestId('monitoring.capacity.failed')).toHaveAttribute('data-code', 'unavailable');
     // the failure belongs to its range: another range starts with "loading"
     t.request.mockImplementationOnce(() => deferred().promise);
     fireEvent.click(screen.getByTestId('monitoring.capacity.range.5h'));
     expect(await screen.findByTestId('monitoring.capacity.loading')).toBeInTheDocument();
-    expect(screen.queryByTestId('monitoring.capacity.error')).toBeNull();
+    expect(screen.queryByTestId('monitoring.capacity.failed')).toBeNull();
   });
 
   it('reads the open chart again every poll and drops an answer that arrives after it was closed', async () => {
@@ -268,7 +279,7 @@ describe('Net free over time', () => {
       failed.reject(new HubError('unavailable', 503));
     });
     expect(screen.getByTestId('monitoring.capacity.disclosure')).toHaveAttribute('data-open', 'false');
-    expect(screen.queryByTestId('monitoring.capacity.error')).toBeNull();
+    expect(screen.queryByTestId('monitoring.capacity.failed')).toBeNull();
   });
 
   it('speaks German like the page', async () => {
@@ -376,9 +387,23 @@ describe('Who used how much', () => {
         throw new HubError('forbidden', 403);
       }),
     );
-    expect(await screen.findByTestId('monitoring.runners.error')).toHaveTextContent(
-      'The use of the runner capacity could not be loaded (forbidden).',
+    const error = await screen.findByTestId('monitoring.runners.failed');
+    expect(error).toHaveAttribute('data-code', 'forbidden');
+    expect(error.textContent).toMatch(/^The use of the runner capacity could not be read: \S.* Reload$/);
+    expect(error).not.toHaveTextContent('(forbidden)');
+  });
+
+  it('says a failed read in German with "Neu laden"', async () => {
+    open(
+      `${MONITORING}?runners=1`,
+      hub(undefined, () => {
+        throw new HubError('forbidden', 403);
+      }),
+      { locale: 'de' },
     );
+    const error = await screen.findByTestId('monitoring.runners.failed');
+    expect(error.textContent).toMatch(/^Die Nutzung der Runner-Kapazität konnte nicht gelesen werden: \S.* Neu laden$/);
+    expect(screen.getByTestId('monitoring.runners.reload')).toHaveTextContent(/^Neu laden$/);
   });
 });
 
@@ -426,14 +451,72 @@ describe('the full list of the runner usage', () => {
     expect(await screen.findByTestId('monitoring.runners.loading')).toBeInTheDocument();
     expect(screen.getByTestId('monitoring.runners.page.back')).toHaveAttribute('href', `${MONITORING}?runners=1`);
     await act(async () => later.reject(new HubError('forbidden', 403)));
-    expect(await screen.findByTestId('monitoring.runners.error')).toHaveTextContent('(forbidden)');
+    expect(await screen.findByTestId('monitoring.runners.failed')).toHaveAttribute('data-code', 'forbidden');
     answer = () => ({
       ...RUNNER_USAGE,
       people: [],
       total: { people: 0, core_seconds: null, measured_seconds: 0, sessions: 0, workvms: 0, mean_cores: null },
     });
-    fireEvent.click(screen.getByTestId('monitoring.runners.retry'));
+    fireEvent.click(screen.getByTestId('monitoring.runners.reload'));
     expect(await screen.findByTestId('monitoring.runners.empty')).toBeInTheDocument();
     expect(t.reads('runner-usage')).toHaveLength(2);
+  });
+
+  it('says a failed re-read above the kept rows with its reason and "Reload"', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    const t = open(
+      FULL,
+      hub(undefined, () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return RUNNER_USAGE;
+      }),
+    );
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(2));
+    expect(screen.queryByTestId('monitoring.runners.failed')).toBeNull();
+    fail = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    const error = await screen.findByTestId('monitoring.runners.failed');
+    expect(error).toHaveAttribute('data-code', 'unavailable');
+    expect(error.textContent).toMatch(/^The use of the runner capacity could not be read: \S.* Reload$/);
+    // the rows of the last answer stay, below the failure
+    expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(2);
+    expect(screen.queryByTestId('monitoring.runners.loading')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByTestId('monitoring.runners.reload'));
+    await waitFor(() => expect(screen.queryByTestId('monitoring.runners.failed')).toBeNull());
+    expect(t.reads('runner-usage')).toHaveLength(3);
+    expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(2);
+  });
+});
+
+describe('a failed re-read of the open charts', () => {
+  it('names the failure above the kept chart and the kept list of people, each with "Reload"', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    const refuse = (body: unknown) => () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return body;
+    };
+    const t = open(`${MONITORING}?capacity=1&runners=1`, hub(refuse(CAPACITY), refuse(RUNNER_USAGE)));
+    await screen.findByTestId('monitoring.chart');
+    await screen.findByTestId('monitoring.runners.overview');
+    fail = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(await screen.findByTestId('monitoring.capacity.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(await screen.findByTestId('monitoring.runners.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('monitoring.chart')).toBeInTheDocument();
+    expect(screen.getByTestId('monitoring.runners.overview')).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByTestId('monitoring.capacity.reload'));
+    fireEvent.click(screen.getByTestId('monitoring.runners.reload'));
+    await waitFor(() => expect(screen.queryByTestId('monitoring.capacity.failed')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('monitoring.runners.failed')).toBeNull());
+    expect(t.reads('capacity')).toHaveLength(3);
+    expect(t.reads('runner-usage')).toHaveLength(3);
   });
 });

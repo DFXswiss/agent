@@ -5,5 +5,6 @@
   "rollup": false,
   "points": [["2026-12-14T11:00:00.000Z", null]],
   "devices": [],
-  "devices_truncated": false
+  "devices_truncated": false,
+  "device_points": true
 }

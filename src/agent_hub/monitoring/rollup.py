@@ -163,6 +163,21 @@ def ran(sample: str) -> str:
 
 RAN = ran("s")
 
+
+def raw_buckets(gauges: tuple[str, ...], where: str) -> str:
+    """The 5-minute rollup rows `ROLLUP` writes for the raw samples `s` that match `where`, before a pass wrote them:
+    `entity_kind, entity_id, ts` (the bucket), `samples` and `<gauge>_avg` of each of `gauges`, by the same expressions
+    and stored as the same types - a reader of the newest buckets gets exactly what it reads once they are rolled up."""
+    averages = "".join(
+        f", {_average(name)}{'::real' if name in _REAL_AVERAGES - _ROUNDED_AVERAGES else ''} AS {name}_avg"
+        for name in gauges
+    )
+    return (
+        "SELECT s.entity_kind, s.entity_id, to_timestamp(floor(extract(epoch FROM s.ts) / 300) * 300) AS ts,"
+        f" count(*) AS samples{averages} FROM hub.metric_sample s WHERE {where} AND {RAN} GROUP BY 1, 2, 3"
+    )
+
+
 _COLUMNS, _VALUES = _aggregates()
 _UPDATED = ("device_id", "samples", *_COLUMNS, "reachable", "state", "received_through")
 """`received_through` is the newest `received_at` of the raw samples the rollup took in, under the pass's late-commit
@@ -418,6 +433,127 @@ STEP_RANGE = (
 back-fill."""
 
 
+_LAST_DAY = "(last_at AT TIME ZONE 'UTC')::date"
+_USAGE_ENTITY = (
+    "WITH m AS ({rows}), e AS (SELECT m.entity_kind, m.entity_id, min(m.ts) AS first_at, max(m.ts) AS last_at FROM m"
+    " GROUP BY m.entity_kind, m.entity_id),"
+    " n AS (SELECT e.entity_kind, e.entity_id, s.id AS session_id, s.owner_id, s.wg_id, e.first_at, e.last_at FROM e"
+    " JOIN ({owners}) w ON w.entity_kind = e.entity_kind AND w.entity_id = e.entity_id"
+    " JOIN hub.session s ON s.id = w.session_id),"
+    # the rows as they were (every part of the statement sees the table before it) and as they are written
+    " prior AS (SELECT u.wg_id, u.owner_id, u.entity_kind, u.last_at FROM hub.runner_usage_entity u JOIN n"
+    " ON n.entity_kind = u.entity_kind AND n.entity_id = u.entity_id),"
+    " up AS (INSERT INTO hub.runner_usage_entity (entity_kind, entity_id, session_id, owner_id, wg_id, first_at,"
+    " last_at) SELECT entity_kind, entity_id, session_id, owner_id, wg_id, first_at, last_at FROM n"
+    " ON CONFLICT (entity_kind, entity_id) DO UPDATE SET session_id = EXCLUDED.session_id,"
+    " owner_id = EXCLUDED.owner_id, wg_id = EXCLUDED.wg_id,"
+    " first_at = least(hub.runner_usage_entity.first_at, EXCLUDED.first_at),"
+    " last_at = greatest(hub.runner_usage_entity.last_at, EXCLUDED.last_at)"
+    " RETURNING wg_id, owner_id, entity_kind, last_at),"
+    f" moved AS (SELECT wg_id, {_LAST_DAY} AS day, owner_id, entity_kind, 1 AS entities FROM up"
+    f" UNION ALL SELECT wg_id, {_LAST_DAY}, owner_id, entity_kind, -1 FROM prior)"
+    " INSERT INTO hub.runner_usage_last (wg_id, day, owner_id, entity_kind, entities)"
+    " SELECT wg_id, day, owner_id, entity_kind, sum(entities) FROM moved GROUP BY wg_id, day, owner_id, entity_kind"
+    " HAVING sum(entities) <> 0 ON CONFLICT (wg_id, day, owner_id, entity_kind)"
+    " DO UPDATE SET entities = hub.runner_usage_last.entities + EXCLUDED.entities"
+)
+"""Merge the 5-minute rollups `m` of sessions and work VMs that hold a CPU value into `runner_usage_entity`: per entity
+its first and last such bucket, and the session it counts for (`owners`, the rule of the totals) with that session's
+owner and workgroup; an entity without a session row counts for nobody and gets no row. The same statement moves each
+merged entity in `runner_usage_last` from the day of its last bucket before to the day after (a new one is added),
+so a day row counts the entities whose last measured bucket lies on it."""
+_MEASURED = "r.entity_kind = ANY(%(kinds)s) AND r.cpu_ratio_avg IS NOT NULL"
+USAGE_ENTITY_FILL = _USAGE_ENTITY.format(
+    rows="SELECT DISTINCT r.entity_kind, r.entity_id, r.ts FROM (SELECT DISTINCT entity_kind, entity_id,"
+    " to_timestamp(floor(extract(epoch FROM ts) / 300) * 300) AS bucket FROM hub.metric_sample"
+    " WHERE entity_kind = ANY(%(kinds)s) AND received_at > (SELECT received_through FROM hub.metric_rollup_cursor"
+    " WHERE id = 1) - make_interval(secs => %(late)s)) t JOIN hub.metric_rollup r ON r.entity_kind = t.entity_kind"
+    f" AND r.entity_id = t.entity_id AND r.ts = t.bucket WHERE {_MEASURED}",
+    owners=owners("e"),
+)
+"""`_USAGE_ENTITY` for the buckets touched by the samples received since the cursor (the rule of `ROLLUP`)."""
+USAGE_ENTITY_RANGE = _USAGE_ENTITY.format(
+    rows=f"SELECT r.entity_kind, r.entity_id, r.ts FROM hub.metric_rollup r WHERE {_MEASURED}"
+    " AND r.ts >= %(since)s AND r.ts < %(before)s",
+    owners=owners("e"),
+)
+"""`_USAGE_ENTITY` for the 5-minute rollups of `[since, before)`: the back-fill."""
+_USAGE_SUMS = (
+    "INSERT INTO hub.runner_usage_2h (wg_id, ts, owner_id, entity_kind, core_seconds, cpu_seconds)"
+    " SELECT u.wg_id, r.ts, u.owner_id, r.entity_kind, sum(r.cpu_core_seconds), sum(r.cpu_seconds)"
+    " FROM hub.metric_rollup_2h r JOIN hub.runner_usage_entity u ON u.entity_kind = r.entity_kind"
+    " AND u.entity_id = r.entity_id WHERE r.entity_kind = ANY(%(kinds)s) AND {where}"
+    " GROUP BY u.wg_id, r.ts, u.owner_id, r.entity_kind"
+    " ON CONFLICT (wg_id, ts, owner_id, entity_kind) DO UPDATE SET core_seconds = EXCLUDED.core_seconds,"
+    " cpu_seconds = EXCLUDED.cpu_seconds"
+)
+USAGE_FILL = (
+    _USAGE_SUMS.format(
+        where="r.ts IN (SELECT DISTINCT "
+        + _COARSE_BUCKET.format(ts="ts")
+        + " FROM hub.metric_sample WHERE entity_kind = ANY(%(kinds)s) AND received_at >"
+        " (SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1) - make_interval(secs => %(late)s))"
+    )
+    + " WHERE hub.runner_usage_2h.ts >= %(kept)s"
+)
+"""Recompute per workgroup, owner and kind the sums of the two-hour buckets touched by the samples received since the
+cursor, from every session and work VM of `metric_rollup_2h` in them (a row older than the rollup retention keeps its
+sums, as `COARSE_FILL` keeps its rows)."""
+USAGE_RANGE = _USAGE_SUMS.format(where="r.ts >= %(since)s AND r.ts < %(before)s")
+"""Recompute the sums of the two-hour buckets of `[since, before)`: the back-fill."""
+_DAY_START = "date_trunc('day', {ts} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
+_USAGE_DAYS = (
+    "INSERT INTO hub.runner_usage_day (wg_id, day, owner_id, entity_kind, core_seconds, cpu_seconds)"
+    " SELECT r.wg_id, (r.ts AT TIME ZONE 'UTC')::date, r.owner_id, r.entity_kind, sum(r.core_seconds),"
+    " sum(r.cpu_seconds) FROM {days} JOIN hub.runner_usage_2h r ON r.ts >= t.day AND r.ts < t.day + interval '1 day'"
+    " GROUP BY r.wg_id, 2, r.owner_id, r.entity_kind ON CONFLICT (wg_id, day, owner_id, entity_kind)"
+    " DO UPDATE SET core_seconds = EXCLUDED.core_seconds, cpu_seconds = EXCLUDED.cpu_seconds"
+)
+USAGE_DAYS_FILL = _USAGE_DAYS.format(
+    days="(SELECT DISTINCT "
+    + _DAY_START.format(ts="ts")
+    + " AS day FROM hub.metric_sample WHERE entity_kind = ANY(%(kinds)s) AND received_at >"
+    " (SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1) - make_interval(secs => %(late)s)) t"
+)
+"""Recompute `runner_usage_day` for the UTC days of the samples received since the cursor, from all two-hour sums of
+each such day (after `USAGE_FILL`)."""
+USAGE_DAYS_RANGE = _USAGE_DAYS.format(
+    days="generate_series("
+    + _DAY_START.format(ts="%(since)s::timestamptz")
+    + ", %(before)s::timestamptz - interval '1 microsecond', interval '1 day') t(day)"
+)
+"""Recompute `runner_usage_day` for the UTC days that `[since, before)` touches: the back-fill (a day partly before
+`since` is recomputed again by the next step)."""
+
+
+def backfill_usage(connection: Connection, now: datetime) -> int:
+    """One back-fill step of `runner_usage_entity` and `runner_usage_2h` (the caller holds the cursor row), as
+    `backfill_coarse` and behind it: the two-hour buckets of `COARSE_BACKFILL` before `usage_before` (at first the end
+    of the bucket holding `now`), down to the oldest 5-minute rollup of a session or work VM, never below the bound the
+    two-hour rollups are complete from (it waits for them there); how many rows it wrote."""
+    found = connection.execute(
+        "SELECT usage_before, coarse_before FROM hub.metric_rollup_cursor WHERE id = 1"
+    ).fetchone()
+    stored, complete = cast(tuple[datetime | None, datetime | None], found)
+    before = stored or coarse_start(now) + timedelta(seconds=COARSE_SECONDS)
+    if before <= NEVER or complete is None or complete >= before:
+        return 0
+    kinds = list(TOTAL_KINDS)
+    oldest = connection.execute(
+        "SELECT min(ts) FROM hub.metric_rollup WHERE entity_kind = ANY(%s) AND ts < %s", (kinds, before)
+    ).fetchone()
+    written = 0
+    since = NEVER
+    if cast(tuple[datetime | None], oldest)[0] is not None:
+        since = max(before - COARSE_BACKFILL, coarse_start(cast(tuple[datetime], oldest)[0]), complete)
+        params = {"kinds": kinds, "since": since, "before": before}
+        written = connection.execute(USAGE_ENTITY_RANGE, params).rowcount
+        written += connection.execute(USAGE_RANGE, params).rowcount
+        written += connection.execute(USAGE_DAYS_RANGE, params).rowcount
+    connection.execute("UPDATE hub.metric_rollup_cursor SET usage_before = %s WHERE id = 1", (since,))
+    return int(written)
+
+
 def steps_start(moment: datetime) -> datetime:
     """The start of the longest device step that holds `moment` (UTC)."""
     seconds = int(moment.timestamp() // STEPS_SECONDS) * STEPS_SECONDS
@@ -485,6 +621,8 @@ class RollupPass:
     backfilled: int = 0
     steps: int = 0
     steps_backfilled: int = 0
+    usage: int = 0
+    usage_backfilled: int = 0
 
 
 def fold(connection: Connection, through: datetime) -> int:
@@ -546,6 +684,15 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
             {"late": LATE_COMMIT_SECONDS, "steps": list(DEVICE_STEPS), "kept": now - ROLLUP_RETENTION},
         ).rowcount
         steps_backfilled = backfill_steps(connection, now)
+        # the runner usage: the entities before their sums, which take each entity's person and workgroup from them
+        usage = connection.execute(
+            USAGE_ENTITY_FILL, {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS)}
+        ).rowcount
+        usage += connection.execute(
+            USAGE_FILL, {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS), "kept": now - ROLLUP_RETENTION}
+        ).rowcount
+        usage += connection.execute(USAGE_DAYS_FILL, {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS)}).rowcount
+        usage_backfilled = backfill_usage(connection, now)
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", started)
         # the totals take the final buckets; the prune keeps the raw samples of every bucket not yet folded, which
         # name a work VM's session
@@ -562,4 +709,6 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         backfilled=backfilled,
         steps=int(steps),
         steps_backfilled=steps_backfilled,
+        usage=int(usage),
+        usage_backfilled=usage_backfilled,
     )

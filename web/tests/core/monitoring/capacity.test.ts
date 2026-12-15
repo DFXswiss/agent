@@ -18,7 +18,18 @@ import {
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { RequestsContext } from '../../../src/core/requests/client';
 import { HISTORY_RANGES } from '../../../src/core/subscriptions/summary';
-import { CAPACITY, DEV_A, DEV_B, ORG, RUNNER_USAGE, T1, T2, USER_A, USER_B } from './capacity-fixtures';
+import {
+  CAPACITY,
+  capacityWithoutDevicePoints,
+  DEV_A,
+  DEV_B,
+  ORG,
+  RUNNER_USAGE,
+  T1,
+  T2,
+  USER_A,
+  USER_B,
+} from './capacity-fixtures';
 
 const unavailable = (run: () => unknown) => expect(run).toThrow(new HubError('unavailable', 200));
 
@@ -99,6 +110,14 @@ describe('capacityChartData', () => {
     expect(capacityChartData(parseCapacity({ ...CAPACITY, devices })).series.map((item) => item.metric)).toEqual([
       TOTAL_LINE,
     ]);
+  });
+
+  it('reads the answer without device points (device_points false) as devices without points', () => {
+    const capacity = parseCapacity(capacityWithoutDevicePoints(DEVICE_LINES + 1));
+    expect(capacity.devices).toHaveLength(DEVICE_LINES + 1);
+    expect(capacity.devices.every((device) => device.points.length === 0)).toBe(true);
+    expect(capacity.points).toEqual(parseCapacity(CAPACITY).points);
+    expect(capacityChartData(capacity).series).toEqual([{ metric: TOTAL_LINE, values: [41.3, null] }]);
   });
 });
 

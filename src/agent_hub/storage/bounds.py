@@ -131,6 +131,30 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 5-minute rollups (monitoring rollup pass, 20261214230136_device_capacity_step), kept by decision (E-66);"
             " every read is bounded by the org's devices, one step length and a window of at most 90 days",
         ),
+        "runner_usage_entity": (
+            "entity",
+            "one row per session or work VM that measured CPU (monitoring rollup pass, 20261215032233_runner_usage),"
+            " kept by decision (E-66); a read takes the rows of the caller's workgroups measured since the window's"
+            " start (index runner_usage_entity_window)",
+        ),
+        "runner_usage_last": (
+            "record",
+            "one row per workgroup, UTC day, person and kind: how many sessions and work VMs have their last measured"
+            " bucket on that day (monitoring rollup pass, 20261215032233_runner_usage), kept by decision (E-66); every"
+            " read is bounded by the caller's workgroups and a window of at most 90 days",
+        ),
+        "runner_usage_day": (
+            "record",
+            "one row per workgroup, UTC day, person and kind: the sums of their two-hour rows (monitoring rollup pass,"
+            " 20261215032233_runner_usage), kept by decision (E-66); every read is bounded by the caller's workgroups"
+            " and a window of at most 90 days",
+        ),
+        "runner_usage_2h": (
+            "record",
+            "one row per workgroup, two-hour bucket, person and kind: the sums of their two-hour rollups (monitoring"
+            " rollup pass, 20261215032233_runner_usage), kept by decision (E-66); every read is bounded by the caller's"
+            " workgroups and a window of at most 90 days",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
@@ -189,6 +213,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("latest", "one row per applied migration"),
         "metric_rollup_cursor": ("latest", "one row: how far the rollup looked"),
         "prompt_steps_by_time": ("latest", "one row: since when steps are matched to prompts by time"),
+        "org_member_span_fill": (
+            "latest",
+            "one row: how far the one-time fill of the membership spans reached, and the orgs it could not fill yet"
+            " (at most the orgs of the hub)",
+        ),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),
@@ -278,6 +307,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "invite": ("entity", "one per invitation"),
         "org": ("entity", "one per organization"),
         "org_member": ("entity", "one per member of an org"),
+        "org_member_span": ("entity", "one per membership of a member of an org (a rejoin adds one)"),
         "org_device": ("entity", "one per device given to an org"),
         "wg": ("entity", "one per workgroup"),
         "wg_access": ("entity", "one per member of a workgroup"),

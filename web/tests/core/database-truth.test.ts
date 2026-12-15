@@ -34,7 +34,7 @@ const ACCEPTED: Readonly<Record<string, string>> = {
   'core/tasks/list.ts:rowsCache': 'a memo keyed by the immutable list and rows objects of the store',
   'core/tasks/list.ts:titleQueues': 'a queue of title reads per store; their results go into the store',
   'core/store/slices/monitoring.ts:reads': 'the sequence of the newest read per key: only the newest read applies',
-  'core/store/slices/monitoring.ts:loading': 'shares one running read per key',
+  'core/monitoring/charts.ts:loading': 'shares one running read per key; it holds promises, no hub answer',
   'core/jobs/self-wraps.ts:queues': 'a work queue of self-wraps per store; holds no answer',
   'core/jobs/log-verify.ts:platformLocks': 'serialises the verification of the platform log per store',
   'core/net/old-pages.ts:heads': 'compatibility with an older hub: the page heads of one paging',

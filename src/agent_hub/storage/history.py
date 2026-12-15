@@ -622,8 +622,30 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "a device's averaged CPU and memory per chart step, replaced only by their recomputation; the rollups are"
             " in metric_rollup and metric_rollup_removed (monitoring.rollup.STEP_FILL)",
         ),
+        "runner_usage_entity": (
+            "3c",
+            "a session's or work VM's first and last measured 5-minute bucket and its person, widened only by the"
+            " rollup pass; the rollups are in metric_rollup and metric_rollup_removed"
+            " (monitoring.rollup.USAGE_ENTITY_FILL)",
+        ),
+        "runner_usage_last": (
+            "3c",
+            "how many entities of runner_usage_entity have their last measured bucket on a day, moved with them by the"
+            " rollup pass (monitoring.rollup.USAGE_ENTITY_FILL)",
+        ),
+        "runner_usage_day": (
+            "3c",
+            "the sums of runner_usage_2h per UTC day, replaced only by their recomputation"
+            " (monitoring.rollup.USAGE_DAYS_FILL)",
+        ),
+        "runner_usage_2h": (
+            "3c",
+            "the sums of the two-hour rollups per workgroup, person and kind, replaced only by their recomputation; the"
+            " rollups are in metric_rollup_2h (monitoring.rollup.USAGE_FILL)",
+        ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
+        "org_member_span": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_device": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "wg": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "wg_access": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
@@ -635,6 +657,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "whiteboard_entry": ("projection", "rebuilt from the whiteboard events (whiteboards/projection.py)"),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),
+        "org_member_span_fill": (
+            "cursor",
+            "one row, the cursor of the one-time fill of the membership spans, written by the job's first pass and"
+            " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
+            " starts without a row and the hub's first start fills again",
+        ),
         "market_price": ("seeded", "append-only by grant; restore replaces the seeded rows"),
         "event_audit_cover": ("cursor", "how far the audit job summarised a scope"),
         "scope_head": ("cursor", "the newest seq of a scope"),
