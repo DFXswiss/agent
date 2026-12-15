@@ -54,7 +54,6 @@ from typing import Any
 
 from agent_runner import spawner
 from agent_runner.metrics.parsers import ProbeError, parse_vm_stat
-from agent_runner.vm.guest_stand import allocated_bytes
 
 # VM states that occupy a slot (05 section 3.4).
 SLOT_STATES = frozenset({"pool", "assigning", "running", "stopping"})
@@ -328,9 +327,33 @@ def booked_disk_gib(state: str, nominal_gib: int, allocated: int | None) -> int:
     return max(min(allocated, nominal_gib), 0)
 
 
+BLOCK_BYTES = 512
+"""`st_blocks` counts 512-byte units (POSIX)."""
+
+
+def allocated_bytes(path: Path) -> int | None:
+    """The allocated size of everything below `path` (links not followed); None when `path` is no directory or a part
+    of it cannot be read. Here, not in `guest_stand` (which uses it from here): this module stays free of the store's
+    driver, so the agent tool's import closure does not reach `psycopg` (#1283)."""
+    if not path.is_dir() or path.is_symlink():
+        return None
+    total = 0
+    try:
+        for directory, dirnames, filenames in os.walk(path, onerror=_raise):
+            for name in [*dirnames, *filenames]:
+                total += os.lstat(os.path.join(directory, name)).st_blocks * BLOCK_BYTES
+    except OSError:
+        return None
+    return total
+
+
+def _raise(error: OSError) -> None:
+    raise error
+
+
 def allocated_gib(home: str | os.PathLike[str], lima_name: str) -> int | None:
     """The GiB the instance directory of `lima_name` below the Lima home `home` really has allocated, rounded up
-    (`guest_stand.allocated_bytes`: the blocks of its sparse disk, not its size); None when it cannot be read."""
+    (`allocated_bytes`: the blocks of its sparse disk, not its size); None when it cannot be read."""
     found = allocated_bytes(Path(home) / lima_name)
     return None if found is None else -(-found // GIB)
 

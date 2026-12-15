@@ -282,6 +282,11 @@ class Admission:
         self.store: Any = None
         """The store for the mirror of the waiting requests (set by the VM area); None: no mirror."""
 
+    def disk_in_flight(self) -> int:
+        """`pending_disk` now: a bound method another area keeps (`workvm.service.disk_room_of`), so the provider the
+        VM manager sets after it was handed over still counts."""
+        return self.pending_disk()
+
     # -- the waiting requests --------------------------------------------------------------------------------------
 
     def live(self) -> list[Ticket]:

@@ -698,9 +698,10 @@ def workvms_for(context: Any) -> WorkVms | None:
         )
         return found.balance_mib - device_admission.pending()
 
-    # the workgroup VMs' disk in flight counts as well (`Admission.pending_disk`, set by the VM manager)
+    # the workgroup VMs' disk in flight counts as well (`Admission.disk_in_flight`: reads `pending_disk`, which the VM
+    # manager sets later, at each call)
     device_disk_room_gib = disk_room_of(
-        config.vm_class, db, lambda: str(lima_home(context.host.env)), lambda: device_admission.pending_disk()
+        config.vm_class, db, lambda: str(lima_home(context.host.env)), device_admission.disk_in_flight
     )
 
     def shell_for(vm: WorkVm) -> VmShell:

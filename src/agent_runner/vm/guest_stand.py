@@ -25,20 +25,19 @@ not `building` and named by no VM.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from agent_runner.subagents import guest_features
+# `allocated_bytes` lives in `vm.capacity`, which stays free of the store's driver (the agent tool's imports, #1283)
+from agent_runner.vm.capacity import allocated_bytes
 from agent_runner.vm.lima import SHARED_PREFIX
 
 MIN_GUEST = guest_features.CURRENT
 """The oldest guest version this runner supports (module docstring)."""
 MIN_GUEST_TEXT = ".".join(str(part) for part in MIN_GUEST)
-BLOCK_BYTES = 512
-"""`st_blocks` counts 512-byte units (POSIX)."""
 
 _GOLDENS = "SELECT version, guest_version, state, lima_name, built_at FROM runner.golden"
 _READY = "SELECT version FROM runner.golden WHERE state = 'ready' ORDER BY built_at DESC, version DESC LIMIT 1"
@@ -126,24 +125,6 @@ class GoldenUse:
             return "previous"
         return "unused" if self.unused else "kept"
 
-
-def allocated_bytes(path: Path) -> int | None:
-    """The allocated size of everything below `path` (links not followed); None when `path` is no directory or a part
-    of it cannot be read."""
-    if not path.is_dir() or path.is_symlink():
-        return None
-    total = 0
-    try:
-        for directory, dirnames, filenames in os.walk(path, onerror=_raise):
-            for name in [*dirnames, *filenames]:
-                total += os.lstat(os.path.join(directory, name)).st_blocks * BLOCK_BYTES
-    except OSError:
-        return None
-    return total
-
-
-def _raise(error: OSError) -> None:
-    raise error
 
 
 def newest_first(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
