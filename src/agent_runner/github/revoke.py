@@ -54,7 +54,9 @@ async def _operator_token(context: Any) -> str | None:
         return None
 
 
-def _digest(token: str) -> str:
+def digest(token: str) -> str:
+    """The SHA-256 of a token as `runner.github_minted` keeps it (also how a central executor finds a handed token's
+    record, `agent_runner.central.minted`)."""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
@@ -63,7 +65,7 @@ async def remember(context: Any, owner: str, token: str) -> None:
     async with session(context.pool) as conn:
         await conn.execute(
             "INSERT INTO runner.github_minted (owner_id, token_sha256) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-            (owner, _digest(token)),
+            (owner, digest(token)),
         )
 
 
@@ -102,7 +104,7 @@ async def _forget(context: Any, owner: str, token: str) -> bool:
     """Forget a minted token; True when this device had minted it."""
     async with session(context.pool) as conn:
         cur = await conn.execute(
-            "DELETE FROM runner.github_minted WHERE owner_id = %s AND token_sha256 = %s", (owner, _digest(token))
+            "DELETE FROM runner.github_minted WHERE owner_id = %s AND token_sha256 = %s", (owner, digest(token))
         )
     return cur.rowcount > 0
 

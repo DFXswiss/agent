@@ -158,7 +158,7 @@ of every executor is refused does the sender drop its row
 **A minted token that waits.**
 `runner.central minted_waiting … reason=no_executor` or `minted_failed` on a runner device: as for a renewal above; the row stays, and the device still revokes the token itself on a disconnect.
 `minted_take_waiting` on the executor resolves with its next reconcile; `minted_take_refused` closes only that executor's copy, and the runner device drops its row only once one executor kept it.
-`minted_take_waiting … reason=record_unread` on the executor: it could not read the owner's GitHub record into its cache (a refusal or transport error of the hub, a record that does not verify); it keeps the copy open, so the runner device keeps its row, and tries again with each reconcile.
+`minted_take_waiting … reason=record_unread` on the executor: no record in its cache opens to the handed token yet - a read failed (a refusal or transport error of the hub, a record that does not verify or open), or only other records of the owner or an older version with another token are cached; it keeps the copy open, so the runner device keeps its row, and tries again with each reconcile.
 If it stays, check the executor's `runner.credentials` lines (`refresh_failed`, `identity_list_failed`, `identity_refresh_failed`).
 `runner.central minted_refused` on a runner device: the newest copy of every executor was refused; the device keeps the row and revokes the token itself, and `hardware_only` keeps naming `store:github_minted`, so the strip waits - report such a case, it is not expected.
 

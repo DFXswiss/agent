@@ -365,6 +365,85 @@ def test_a_legacy_record_the_refresh_did_not_cache_is_read_once_more(store_dsn: 
     run(store_dsn, body)
 
 
+OTHER_TOKEN = "minted-double-other-0456"
+"""Another account's token of the same owner (no real token form)."""
+
+
+def test_another_cached_record_of_the_owner_is_no_answer(store_dsn: str) -> None:
+    """Review 1 of #1321 at 9cfb413: the owner has two identity records; the other one is cached, the token's own
+    record answers 503. Nothing is confirmed until the token's record is read; then it is kept, and a disconnect of
+    that account revokes the token here."""
+
+    async def body(rig: Rig) -> None:
+        env, context = rig.env, rig.env.context
+        await env.add_ck()
+        rig.identities.add(identity_body(token=OTHER_TOKEN), owner=ALICE)
+        own = rig.identities.add(identity_body(token=TOKEN), owner=ALICE)
+        rig.identities.refusals[own] = UNAVAILABLE
+        item = entry()
+        desired = revocation(env, DEVICE, minted=[item])
+        await handed.take(context, desired)
+        await handed.take(context, desired)
+        assert rig.hub.confirms == []
+        waiting = f"runner.central minted_take_waiting handover={item['handover_id']} reason=record_unread"
+        assert rig.lines()[-2:] == [waiting, waiting]
+        del rig.identities.refusals[own]
+        revoke.subscribe(context)
+        await handed.take(context, desired)
+        assert rig.hub.confirms == [{"handover_id": item["handover_id"], "outcome": "kept"}]
+        del rig.identities.served[own]
+        assert await identities.sync_owner(context, ALICE) is True
+        assert [json.loads(request.content) for request in rig.github.requests] == [{"credentials": [TOKEN]}]
+
+    run(store_dsn, body)
+
+
+def test_an_outdated_cached_version_with_another_token_is_no_answer(store_dsn: str) -> None:
+    """The cached legacy record is an older version with another token, and its newer version (the handed token)
+    cannot be read: nothing is confirmed; once the hub names only a record with yet another token, still nothing (the
+    token's record is not there to revoke from); the newer version read at last is kept."""
+
+    async def body(rig: Rig) -> None:
+        env, context = rig.env, rig.env.context
+        await env.add_ck()
+        env.hub.records[(ALICE, "github")] = make_record(github_body(token=OTHER_TOKEN))
+        await cache.fetch(context, ALICE, "github")
+        env.hub.records[(ALICE, "github")] = make_record(github_body(token=TOKEN), version=2)
+        item = entry()
+        desired = revocation(env, DEVICE, minted=[item])
+        env.hub.get_refusals = [UNAVAILABLE] * (len(cache.KINDS) + 1)  # the refresh and the check's own read
+        await handed.take(context, desired)
+        assert rig.hub.confirms == []
+        # the hub serves a third version, again with another token: read, but it does not hold the handed token
+        env.hub.records[(ALICE, "github")] = make_record(github_body(token=OTHER_TOKEN), version=3)
+        await handed.take(context, desired)
+        assert rig.hub.confirms == []
+        waiting = f"runner.central minted_take_waiting handover={item['handover_id']} reason=record_unread"
+        assert rig.lines()[-1] == waiting
+        env.hub.records[(ALICE, "github")] = make_record(github_body(token=TOKEN), version=4)
+        await handed.take(context, desired)
+        assert rig.hub.confirms == [{"handover_id": item["handover_id"], "outcome": "kept"}]
+
+    run(store_dsn, body)
+
+
+def test_a_cached_record_that_does_not_open_here_is_no_answer(store_dsn: str) -> None:
+    """Without the owner's key a cached record does not open: the token cannot be checked, so nothing is confirmed -
+    for a user's legacy record and for an organization's identity record."""
+
+    async def body(rig: Rig) -> None:
+        env, context = rig.env, rig.env.context
+        env.hub.records[(ALICE, "github")] = make_record(github_body(token=TOKEN))
+        rig.identities.add(identity_body(token=TOKEN), owner=ORG_A, kind="org")
+        user = entry()
+        org = entry(owner=ORG_A, handover="01930000-0000-7000-8000-0000000000a2")
+        await handed.take(context, revocation(env, DEVICE, minted=[user, org]))
+        assert rig.hub.confirms == []
+        assert [line.rsplit(" ", 1)[-1] for line in rig.lines()[-2:]] == ["reason=record_unread"] * 2
+
+    run(store_dsn, body)
+
+
 def test_an_owner_without_any_github_record_is_kept_on_the_hubs_answer(store_dsn: str) -> None:
     """The hub answered `404` for the user's legacy kind and an empty list: nothing to cache, the copy is kept; for an
     organization of this device only the list counts (it has no legacy records)."""
