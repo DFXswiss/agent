@@ -198,6 +198,33 @@ def joined_seq(watch: Watch, device: Any) -> int:
     return int(rows[0][0])
 
 
+def remove(watch: Watch, device: Any, seq: int) -> None:
+    """The device's current membership of `mine` ended at the entry `seq`, as the projection writes it."""
+    for table in ("org_member", "org_member_span"):
+        watch.desk.execute(
+            f"UPDATE hub.{table} SET removed_seq = %s WHERE org_id = %s AND principal_id = %s AND removed_seq IS NULL",
+            seq,
+            watch.mine.id,
+            device.id,
+        )
+
+
+def rejoin(watch: Watch, device: Any, seq: int) -> None:
+    """The device joined `mine` again at the entry `seq`, as the projection writes it."""
+    watch.desk.execute(
+        "UPDATE hub.org_member SET joined_seq = %s, removed_seq = NULL WHERE org_id = %s AND principal_id = %s",
+        seq,
+        watch.mine.id,
+        device.id,
+    )
+    watch.desk.execute(
+        "INSERT INTO hub.org_member_span (org_id, principal_id, kind, joined_seq) VALUES (%s, %s, 'device', %s)",
+        watch.mine.id,
+        device.id,
+        seq,
+    )
+
+
 def test_a_device_counts_in_the_steps_it_was_the_orgs_device(watch: Watch, migrated_db: HubDatabase) -> None:
     """A device counts only in the steps that lie wholly within its membership and start before it was retired: the
     past steps stay as they were when it leaves, and nothing it measured while it was no device of the org shows."""
@@ -213,12 +240,7 @@ def test_a_device_counts_in_the_steps_it_was_the_orgs_device(watch: Watch, migra
     retire(watch, watch.own, at[6] + timedelta(seconds=100))
     # shared removed from the org within step 3: steps 0-2, though it goes on sending for another org
     removal = joined_seq(watch, late) - 1
-    watch.desk.execute(
-        "UPDATE hub.org_member SET removed_seq = %s WHERE org_id = %s AND principal_id = %s",
-        removal,
-        watch.mine.id,
-        watch.shared.id,
-    )
+    remove(watch, watch.shared, removal)
     stamp(migrated_db, watch.mine.id, removal, at[3] + timedelta(seconds=100))
     # late joined within step 8: from step 9 on
     stamp(migrated_db, watch.mine.id, joined_seq(watch, late), at[8] + timedelta(seconds=10))
@@ -230,6 +252,22 @@ def test_a_device_counts_in_the_steps_it_was_the_orgs_device(watch: Watch, migra
     assert devices[watch.own.id] == [*[87.5 * 0.75] * 7, *[None] * 5]
     assert devices[watch.shared.id] == [*[75.0 * 0.75] * 3, *[None] * 9]
     assert devices[late.id] == [*[None] * 9, *[50.0 * 0.75] * 3]
+    # shared joined again with late (step 8): both of its memberships count, the gap between them does not
+    rejoin(watch, watch.shared, joined_seq(watch, late))
+    again = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
+    assert values(again["available"]) == [2, 2, 2, 1, 1, 1, 1, 0, 0, 2, 2, 2]
+    shared = next(device for device in again["devices"] if device["device_id"] == watch.shared.id)
+    assert values(shared["points"]) == [*[75.0 * 0.75] * 3, *[None] * 6, *[75.0 * 0.75] * 3]
+    # a removal whose log entry is missing is never taken for none: that membership is left out, the other stays
+    watch.desk.execute(
+        "UPDATE hub.org_member_span SET removed_seq = 9999 WHERE org_id = %s AND principal_id = %s AND joined_seq = %s",
+        watch.mine.id,
+        watch.shared.id,
+        joined_seq(watch, late),
+    )
+    lost = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
+    shared = next(device for device in lost["devices"] if device["device_id"] == watch.shared.id)
+    assert values(shared["points"]) == [*[75.0 * 0.75] * 3, *[None] * 9]
     # a device removed or retired before the window is not listed at all
     stamp(migrated_db, watch.mine.id, removal, found.start)
     retire(watch, late, found.start - timedelta(seconds=1))
@@ -244,16 +282,31 @@ def test_a_device_counts_in_the_steps_it_was_the_orgs_device(watch: Watch, migra
 def test_the_steps_of_a_member(watch: Watch) -> None:
     found = window(watch, "1h")
     step = timedelta(seconds=300)
-    member = capacity.Member("d", None, 8, found.start - step)
-    assert member.steps(found) == range(12)
-    assert capacity.Member("d", None, 8, found.start + step / 2).steps(found) == range(1, 12)
-    assert capacity.Member("d", None, 8, found.start + step).steps(found) == range(1, 12)
+
+    def steps(*spans: tuple[datetime, datetime | None], retired: datetime | None = None) -> tuple[range, ...]:
+        return capacity.Member("d", None, 8, spans, retired).steps(found)
+
+    assert steps((found.start - step, None)) == (range(12),)
+    assert steps((found.start + step / 2, None)) == (range(1, 12),)
+    assert steps((found.start + step, None)) == (range(1, 12),)
     # removed at a step's end: that step counts; retired at a step's start: it does not
-    assert capacity.Member("d", None, 8, found.start, found.start + 3 * step).steps(found) == range(3)
-    assert capacity.Member("d", None, 8, found.start, None, found.start + 3 * step).steps(found) == range(3)
-    assert capacity.Member("d", None, 8, found.start, None, found.end + step).steps(found) == range(12)
+    assert steps((found.start, found.start + 3 * step)) == (range(3),)
+    assert steps((found.start, None), retired=found.start + 3 * step) == (range(3),)
+    assert steps((found.start, None), retired=found.end + step) == (range(12),)
     # a membership shorter than a step: none
-    assert capacity.Member("d", None, 8, found.start + step / 4, found.start + step / 2).steps(found) == range(1, 1)
+    assert steps((found.start + step / 4, found.start + step / 2)) == ()
+    # left and joined again: both memberships, not the gap; retired inside the second one
+    assert steps((found.start, found.start + 3 * step), (found.start + 5 * step + step / 2, None)) == (
+        range(3),
+        range(6, 12),
+    )
+    assert steps(
+        (found.start, found.start + 3 * step), (found.start + 5 * step, None), retired=found.start + 8 * step
+    ) == (range(3), range(5, 8))
+    # retired inside the first membership: the second one (a device cannot come back after) counts nothing
+    assert steps((found.start, found.start + 3 * step), (found.start + 5 * step, None), retired=found.start + step) == (
+        range(1),
+    )
 
 
 def test_above_the_device_lines_the_devices_carry_no_points(watch: Watch, migrated_db: HubDatabase) -> None:
@@ -292,7 +345,7 @@ def test_the_free_values_from_the_database_equal_the_loop_over_the_device_steps(
 ) -> None:
     """Above the device lines the database computes each device's free value per step (`device_frees`): the same
     values in the same order as the loop over `device_steps`, so the same totals bit for bit - every range, raw and
-    rolled up, with a device that joined within the window and one without CPUs."""
+    rolled up, with a device that joined within the window, one that left and came back and one without CPUs."""
     devices = [watch.own, watch.shared]
     for _ in range(3):
         added = watch.world.device()
@@ -304,6 +357,21 @@ def test_the_free_values_from_the_database_equal_the_loop_over_the_device_steps(
         watch.now() - timedelta(days=1),
     )
     stamp(migrated_db, watch.mine.id, joined_seq(watch, devices[-1]), watch.now() - timedelta(days=3, minutes=7))
+    # the third device left 20 days ago and came back 2 days ago (the entries of two invitations after its join)
+    free = [
+        int(row[0])
+        for row in watch.desk.rows(
+            "SELECT seq FROM hub.membership_entry WHERE org_id = %s AND seq > %s AND seq NOT IN"
+            " (SELECT joined_seq FROM hub.org_member_span WHERE org_id = %s) ORDER BY seq",
+            watch.mine.id,
+            joined_seq(watch, devices[2]),
+            watch.mine.id,
+        )
+    ]
+    remove(watch, devices[2], free[0])
+    rejoin(watch, devices[2], free[1])
+    stamp(migrated_db, watch.mine.id, free[0], watch.now() - timedelta(days=20, minutes=3))
+    stamp(migrated_db, watch.mine.id, free[1], watch.now() - timedelta(days=2, minutes=11))
     for count, device in zip((8, 4, 16, 2, None), devices, strict=True):
         cpus(watch, device, count)
     rolled_to(watch, watch.now())
@@ -322,7 +390,7 @@ def test_the_free_values_from_the_database_equal_the_loop_over_the_device_steps(
             loop: dict[int, list[float | None]] = {}
             for member in listed:
                 for index, values in steps.get(member.device_id, {}).items():
-                    if index in member.steps(found):
+                    if any(index in counted for counted in member.steps(found)):
                         loop.setdefault(index, []).append(capacity.device_free(values[0], member.cpus, *values[1:]))
             frees = capacity.device_frees(connection, listed, found, plan)
             assert frees == loop, range_id

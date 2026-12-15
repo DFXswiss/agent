@@ -244,6 +244,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("removed_seq", INT),
         ("consented", BOOL),
     ],
+    # every membership of a member, one row per join (a projection of the log, the device capacity chart)
+    "org_member_span": [
+        ("org_id", U),
+        ("principal_id", U),
+        ("kind", T),
+        ("joined_seq", INT),
+        ("removed_seq", INT),
+    ],
     # `session_vm_cpus`: the cores of the workgroup's session VM (ADR-1085 D5, migration 20261214082227_session_vm_cpus)
     "wg": [
         ("id", U),
@@ -2430,6 +2438,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "request_nonce": ("key_id", "nonce"),
     "membership_entry": ("org_id", "seq"),
     "org_member": ("org_id", "principal_id"),
+    "org_member_span": ("org_id", "principal_id", "joined_seq"),
     "wg_access": ("wg_id", "user_id"),
     "wg_device": ("wg_id", "device_id"),
     "org_device": ("org_id", "device_id"),

@@ -209,6 +209,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("membership_entry", ORG_ROWS, append_only=True),
     TableRule("platform_entry", ALL_ROWS, append_only=True),
     TableRule("org_member", ORG_ROWS),
+    # every membership of a member, one row per join (migration of `org_member_span`, a projection of the log)
+    TableRule("org_member_span", ORG_ROWS),
     TableRule("wg", ORG_ROWS),
     TableRule("wg_access", WG_ROWS),
     TableRule("wg_device", WG_ROWS),

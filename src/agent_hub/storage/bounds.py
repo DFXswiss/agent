@@ -264,6 +264,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "invite": ("entity", "one per invitation"),
         "org": ("entity", "one per organization"),
         "org_member": ("entity", "one per member of an org"),
+        "org_member_span": ("entity", "one per membership of a member of an org (a rejoin adds one)"),
         "org_device": ("entity", "one per device given to an org"),
         "wg": ("entity", "one per workgroup"),
         "wg_access": ("entity", "one per member of a workgroup"),

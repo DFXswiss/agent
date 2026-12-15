@@ -6,6 +6,9 @@
   `joined_seq`, no `removed_seq` and `consented` (False after `admit`, ADR-060); `remove` sets `removed_seq`; `role`
   changes the role. Users and devices only: an agent (a sub-principal of its user, ADR-082) never gets a row, so it
   never holds a route right of its own - its requests are authorised as its user's;
+- `org_member_span`: every membership of a user or device, one row per join (`joined_seq`) with the `removed_seq`
+  that ended it - `org_member` keeps only the newest, so a rejoin would lose when the earlier membership ran (the
+  device capacity chart counts a device in the steps of each of its memberships, 08-monitoring.md section 6.3);
 - `wg`: `created_seq` at genesis/`wg_create`, `archived_seq` at `wg_archive`;
 - `wg_access`: the **effective** access of every active user (explicit access plus `write` on the default workgroup for
   every member, ADR-024 addendum: not reducible, plus `read` on every other workgroup for every admin without explicit
@@ -96,9 +99,20 @@ def _members(connection: Connection, org: UUID, before: OrgState | None, after: 
                 " consented = EXCLUDED.consented",
                 (org, principal.id, principal.kind, principal.role, seq, principal.consented),
             )
+            # every membership keeps its own span: a rejoin opens a new one, the earlier ones stay
+            connection.execute(
+                "INSERT INTO hub.org_member_span (org_id, principal_id, kind, joined_seq, removed_seq)"
+                " VALUES (%s, %s, %s, %s, NULL)",
+                (org, principal.id, principal.kind, seq),
+            )
         elif old is not None and old.active and not principal.active:
             connection.execute(
                 "UPDATE hub.org_member SET removed_seq = %s WHERE org_id = %s AND principal_id = %s",
+                (seq, org, principal.id),
+            )
+            connection.execute(
+                "UPDATE hub.org_member_span SET removed_seq = %s"
+                " WHERE org_id = %s AND principal_id = %s AND removed_seq IS NULL",
                 (seq, org, principal.id),
             )
         elif old is not None and old.role != principal.role:
@@ -254,6 +268,7 @@ def clear_org(connection: Connection, org: UUID, wgs: Iterable[str] = ()) -> Non
     connection.execute("DELETE FROM hub.org_device WHERE org_id = %s", (org,))
     connection.execute("DELETE FROM hub.wg WHERE org_id = %s OR id = ANY(%s::uuid[])", (org, ids))
     connection.execute("DELETE FROM hub.org_member WHERE org_id = %s", (org,))
+    connection.execute("DELETE FROM hub.org_member_span WHERE org_id = %s", (org,))
     support.clear_releases(connection, org)
 
 

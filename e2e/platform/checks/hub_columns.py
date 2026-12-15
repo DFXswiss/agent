@@ -226,6 +226,7 @@ org: logs | id:uuid@ids private:flag platform_access:flag default_wg:uuid create
 org_device: logs | org_id:uuid device_id:uuid assigned_seq:number unassigned_seq:number
 org_member: logs | org_id:uuid principal_id:uuid kind:code role:code joined_seq:number removed_seq:number
   consented:flag
+org_member_span: logs | org_id:uuid principal_id:uuid kind:code joined_seq:number removed_seq:number
 outbox_receipt: events | device_id:uuid origin_seq:number item_kind:code item_sha256:bytes status:code error:code
   received_at:time
 passkey: auth | credential_id:bytes user_id:uuid@ids public_key:bytes sign_count:number transports:codes

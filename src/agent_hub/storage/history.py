@@ -579,6 +579,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
+        "org_member_span": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_device": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "wg": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "wg_access": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
