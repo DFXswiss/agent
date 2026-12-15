@@ -6,8 +6,8 @@
 // heading open, its fields and result closed until they are asked for (`Disclosure`, calm pages C2), the result as the
 // figures of an `Overview`, its breakdown closed again until it is asked for. "Billed to the second" is said of the
 // Ubuntu VMs only, never of the Mac, and only while the route names a unit of a second or finer. Every figure is the
-// answer of the public hub route (`offers.ts`); the page formats it and computes nothing (rule E-58). While the route does not
-// answer, or answers something else, the section shows a neutral notice instead of any figure.
+// answer of the public hub route (`offers.ts`); the page formats it and computes nothing (rule E-58). While the route
+// does not answer, or answers something else, the section shows a neutral notice instead of any figure.
 import { type FormEvent, useEffect, useId, useState } from 'react';
 import { formatMoney, formatNumber } from '../../../core/i18n/format';
 import { Disclosure } from '../../calm/Disclosure';
