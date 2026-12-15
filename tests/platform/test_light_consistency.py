@@ -1,7 +1,8 @@
 """The fast consistency tests run in the light check `platform-pr-check` (CONTRIBUTING.md "Heavy test suites").
 
-A test that reads repository files only and needs no service, database, browser, Docker or network runs in the job
-`check` of `platform-pr-check.yml`, the required check of every pull request: every test of
+A test file that checks repository files - alone, together with the code they describe or through a double on the
+loopback interface - needs no PostgreSQL, browser, Docker or internet and passes in at most 30 s in one process runs in
+the job `check` of `platform-pr-check.yml`, the required check of every pull request: every test of
 `tests/platform/light-consistency.json` through `scripts/light_consistency.py`. These tests keep the list, the script
 and the job in step: the list is exactly `LISTED` (a test leaves the light job only together with a change of this
 file), every listed test exists, the job runs both suites after its fail-closed first step, and the script runs exactly
@@ -54,23 +55,32 @@ LISTED = {
         "tests/platform/doubles/github/test_packaged.py",
         "tests/platform/doubles/login_cli/test_packaged.py",
         "tests/platform/doubles/mail/test_packaged.py",
+        "tests/platform/doubles/model/test_packaged.py",
+        "tests/platform/guest/test_schema.py",
+        "tests/platform/hub/outbox/test_cut_bodies.py",
+        "tests/platform/hub/outbox/test_cut_transition_schema.py",
         "tests/platform/hub/pulls/test_core_repos_doc.py",
         "tests/platform/hub/telemetry/test_views.py",
         "tests/platform/images/test_files.py",
         "tests/platform/images/test_harness_rules.py",
+        "tests/platform/images/test_no_auto_updates.py",
         "tests/platform/images/test_provisioning.py",
         "tests/platform/images/test_workvm_attribution.py",
         "tests/platform/migrations/test_positions.py",
         "tests/platform/migrations/test_released.py",
         "tests/platform/monitoring/test_assets.py",
+        "tests/platform/monitoring/test_ci_queue.py",
         "tests/platform/probes/test_m0_document.py",
+        "tests/platform/release/test_components.py",
         "tests/platform/runner/crypto/test_copy.py",
         "tests/platform/runner/github/test_pull_text_lines.py",
         "tests/platform/runner/github/test_pull_text_rule.py",
         "tests/platform/runner/github/test_text_rules.py",
+        "tests/platform/runner/model/test_catalog.py",
         "tests/platform/runner/operations/test_rules.py",
         "tests/platform/runner/queries/test_wiring.py",
         "tests/platform/runner/requests/test_shape.py",
+        "tests/platform/runner/test_model_credentials_never.py",
         "tests/platform/test_agent_ci_check.py",
         "tests/platform/test_agent_parity.py",
         "tests/platform/test_agent_person_parity.py",
@@ -80,6 +90,7 @@ LISTED = {
         "tests/platform/test_docs.py",
         "tests/platform/test_environment_twin.py",
         "tests/platform/test_event_bounds.py",
+        "tests/platform/test_feature_switch_pins.py",
         "tests/platform/test_fixed_limits.py",
         "tests/platform/test_guide_source.py",
         "tests/platform/test_hygiene.py",
@@ -101,8 +112,10 @@ LISTED = {
         "tests/platform/test_runner_only_hosts_vms.py",
         "tests/platform/test_skeleton.py",
         "tests/platform/test_text_only.py",
+        "tests/platform/test_threadcheck.py",
         "tests/platform/test_without_person.py",
         "tests/platform/tool/test_modes.py",
+        "tests/platform/tool/test_telegram_body.py",
     ],
     "web": [
         "tests/build/agents-guide.test.ts",
@@ -130,6 +143,7 @@ LISTED = {
         "tests/scripts/calm-allow.test.ts",
         "tests/scripts/calm-c2.test.ts",
         "tests/scripts/list-markup.test.ts",
+        "tests/scripts/page-budget.test.ts",
         "tests/scripts/volume-completeness.test.ts",
     ],
 }

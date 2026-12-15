@@ -4,8 +4,8 @@
 # repository's JSON configuration files parse and that every tracked Markdown file keeps one sentence per line, no line
 # over 400 characters and no prose in table cells (scripts/check_markdown.py, ADR-1040, also for a pull request that
 # changes only Markdown), runs the fast consistency tests of the platform and the web client
-# (tests/platform/light-consistency.json: tests that read repository files only and need no service, database, browser,
-# Docker or network) and the release build checks of the web client (`npm --prefix web run build:check`: reproducible
+# (tests/platform/light-consistency.json: test files that check repository files and need no PostgreSQL, browser,
+# Docker or internet) and the release build checks of the web client (`npm --prefix web run build:check`: reproducible
 # build, CSP/SRI, manifest, guide bytes, initial JavaScript budget), in about four minutes; lint, format and types are
 # platform-static.yml (its paths). The
 # heavy suites (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an explicit manual
@@ -103,8 +103,8 @@ jobs:
           exit "$status"
       - name: The Markdown files keep one sentence per line (ADR-1040)
         run: python3 -I scripts/check_markdown.py
-      # The fast consistency tests (tests/platform/light-consistency.json, scripts/light_consistency.py): they read
-      # repository files only and need no service, database, browser, Docker or network. The platform tests run before
+      # The fast consistency tests (tests/platform/light-consistency.json, scripts/light_consistency.py): they check
+      # repository files and need no PostgreSQL, browser, Docker or internet. The platform tests run before
       # `npm ci`, whose node_modules the hygiene scan would walk.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
