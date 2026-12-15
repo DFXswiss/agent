@@ -53,6 +53,7 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "github.list_commits": READ,
         "github.get_job_logs": READ,
         "github.rerun": WRITE,
+        "github.workflow_dispatch": WRITE,
         "github.merge": MERGE,
         "github.list_issues": READ,
         "github.list_pull_requests": READ,
@@ -186,7 +187,8 @@ COORDINATION_WRITES = frozenset(
 """The types of the classes `write` and `run` an orchestrator session keeps (ADR-1012 section 2): comments, issues, the
 text and draft state of a pull request, a re-run of checks, its task's title and modes, and the browser to read pages.
 Every other type of these classes - commit, push, rebase, merge base, branch, pull request, test run, work VM, Mac,
-`web.request`, `telegram.send` and every new one until it is named here - writes or runs code and stays refused, and so
+`web.request`, `telegram.send`, the start of a workflow (`github.workflow_dispatch`, ADR-1259 section 5) and every new
+one until it is named here - writes or runs code and stays refused, and so
 does the right `browser.input`."""
 
 DEPLOYS = frozenset({"cloudflare.pages_deploy", "cloudflare.pages_rollback"})

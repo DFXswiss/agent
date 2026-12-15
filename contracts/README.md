@@ -62,6 +62,9 @@ they differ (CON-04).
 - Path: `ops/INDEX.json`, `ops/dedupe-fields.json`, `ops/rules.json`
   - Content: operation types; dedupe fields and windows; formal rules a schema cannot state (branch, path, secret patterns, limits) with examples
   - Owner: CTR-02
+- Path: `workflow-dispatch.json`
+  - Content: the allowlist, the hard deny and the ref rules of `github.workflow_dispatch` (ADR-1259, rule E-76), applied by `ops/objects.json#/$defs/params_github_workflow_dispatch`; the runner ships a byte copy (`src/agent_runner/operations/contracts/workflow-dispatch.json`); an entry is a reviewed change of this file (`docs/platform/runbooks/operator-github.md` section 5)
+  - Owner: ADR-1259
 - Path: `audit/<action>.json`
   - Content: `detail` of the audit rows of each action of `enums/audit-actions.json` (flat metadata)
   - Owner: CTR-02
@@ -188,6 +191,8 @@ Assertions and applicators:
 - `$defs`
 - `oneOf`
 - `anyOf`
+- `not` (one schema object; ADR-1259: the hard deny and the ref rules of `workflow-dispatch.json`, which no other
+  part of a schema can lift)
 
 Annotations:
 

@@ -4843,7 +4843,8 @@ Pipeline for every `request_operation`:
    `github.get_pull_request`, the default, also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
    `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
-   pull requests, the re-run); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
+   pull requests, the re-run); `github.workflow_dispatch` `actions` write, `contents` read and `pull_requests` read
+   (the task's pull requests, the workflow file on the head, the dispatch; ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
    its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and the
    central conflict watch of every linked pull request (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
@@ -5003,6 +5004,16 @@ Pipeline for every `request_operation`:
 - Type: `github.rerun` (ADR-552)
   - Steps: pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's;
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
+- Type: `github.workflow_dispatch` (ADR-1259)
+  - Steps: formal checks: the form (`checks.TYPES`), then the operation's contract itself - the allowlist of workflows, the hard deny and no release branch, `refs/`, `heads/`, `tags/` or `remotes/` name or SHA as `ref` (`contracts/workflow-dispatch.json`, the runner's byte copy and the guest's validator, `operations.contract`; `params_invalid`; rule E-76) ·
+    pre-check: `GET /repos/{r}` → `GET /pulls?head=<owner>:<ref>&state=open` (the open ones with head repository `r` and head branch `ref`; none: `GET /git/ref/heads/{ref}` for the dedupe head, `404` → `not_found`, and nothing more is read) →
+    `GET /contents/.github/workflows/{workflow}?ref=<head sha>` (`404` → `not_found`; the trigger `workflow_dispatch` outside a comment, else `rights_denied`) →
+    `GET /contents/.github/workflows/{workflow}?ref=refs/heads/<default branch of GET /repos/{r}>` (the fact `workflow`: the same blob SHA `same`, another `changed`, none `new`; never the pull request's base; the device refuses nothing by it);
+    the head commit is a dedupe field · registration: their link tags and the fact `workflow` as `dispatch_pull` (towards a hub with `limits.api` 4);
+    the hub decides (H4c, rule E-76): a `changed` or `new` workflow, or no link of the task among the tags, is `rights_denied` with its reason (`dispatch_pull:{refused}`, whose sentence the pipeline names), else it answers the tag it matched, which the pipeline keeps with the checks ·
+    executor: the hub's tag is one of the registration's (else `upstream_error`, `decision_missing`, nothing read or started) →
+    `GET /git/ref/heads/{ref}` (a tip other than the checked head → `rights_denied`) → `POST /actions/workflows/{workflow}/dispatches` with `ref` as `refs/heads/<ref>` (a bare name GitHub may resolve to a tag), `inputs` and `return_run_details: true` (`204` → `run_id` null with `note`); `403` without an access step, `409`, `422` → `rights_denied` →
+    with a run ID `GET /actions/runs/{id}`: a run of another head (or an unreadable one) → `POST /actions/runs/{id}/cancel` and `rights_denied` naming the run
 - Type: `subagent.request`
   - Steps: hub returns `child_session_id`; runner starts the child (§13)
 - Type: `task.set_title`

@@ -60,6 +60,7 @@ ASSERTION_KEYWORDS = frozenset(
         "$defs",
         "oneOf",
         "anyOf",
+        "not",
     }
 )
 ANNOTATION_KEYWORDS = frozenset({"$schema", "$id", "title", "description", "$comment"})
@@ -110,7 +111,7 @@ def subschemas(schema: object, pointer: str = "") -> Iterator[tuple[str, Schema]
         if isinstance(children, dict):
             for name, child in children.items():
                 yield from subschemas(child, f"{pointer}/{key}/{name}")
-    for key in ("items", "additionalProperties", "propertyNames"):
+    for key in ("items", "additionalProperties", "propertyNames", "not"):
         yield from subschemas(schema.get(key), f"{pointer}/{key}")
     for key in ("oneOf", "anyOf"):
         for index, child in enumerate(schema.get(key) or []):
