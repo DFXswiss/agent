@@ -36,7 +36,11 @@ interface PersonEntry {
 function PersonRow({ item }: RowProps<PersonEntry>) {
   const { locale } = useI18n();
   return (
-    <div className="flex min-w-0 items-center justify-between gap-3" data-testid="pulls.people.row" data-person={item.person}>
+    <div
+      className="flex min-w-0 items-center justify-between gap-3"
+      data-testid="pulls.people.row"
+      data-person={item.person}
+    >
       <Link className={`${PERSON_LINK} min-w-0 [overflow-wrap:anywhere]`} to={item.to} data-testid="pulls.people.link">
         {item.name}
       </Link>
@@ -61,13 +65,11 @@ function People({ scope }: { readonly scope: PullsScope }) {
   const all = scope.path(wg, true);
   const entries = useMemo(
     () =>
-      (list.stalePeople ?? []).map(
-        (entry): PersonEntry => ({
-          ...entry,
-          name: personName(t, directory, entry.person),
-          to: staleOf(all, entry.person),
-        }),
-      ),
+      (list.stalePeople ?? []).map((entry): PersonEntry => ({
+        ...entry,
+        name: personName(t, directory, entry.person),
+        to: staleOf(all, entry.person),
+      })),
     [list.stalePeople, t, directory, all],
   );
   const sorts = useMemo(

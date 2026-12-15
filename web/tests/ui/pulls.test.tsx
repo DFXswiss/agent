@@ -1900,8 +1900,11 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       { person_id: SOMEONE, count: 3 },
       { person_id: t.me.id, count: 1 },
     ];
-    let answer: Record<string, unknown> = { items, next_cursor: null, counts, stale_people: twoPeople };
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => answer);
+    let answer: Record<string, unknown> | Error = { items, next_cursor: null, counts, stale_people: twoPeople };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => {
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
     const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
     const block = await screen.findByTestId('pulls.stale.people');
     // closed until asked for (C6); the address opens it, so a link leads to it
@@ -1971,6 +1974,12 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     await act(() => router.navigate(`/o/${t.org}/pulls`));
     await act(() => router.navigate(`/o/${t.org}/pulls/people`));
     expect(await screen.findByTestId('pulls.people.empty')).toHaveTextContent('No person has an open pull request');
+    // a failed read is said with "Try again", never as "no person"
+    answer = new HubError('unavailable', 503);
+    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/pulls/people`));
+    expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('pulls.people.empty')).toBeNull();
     // none older than 24 hours, or a hub with the feature off: no table, the page as before
     const reopen = async (next: Record<string, unknown>) => {
       answer = next;
@@ -2210,6 +2219,13 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(screen.getByTestId('unlocking')).toBeInTheDocument();
     expect(screen.queryByTestId('pulls.all.count')).toBeNull();
     expect(screen.queryByTestId('pulls.item')).toBeNull();
+    // and so does the sub-page of every person of the old ones (PR-STALE-BY-PERSON)
+    act(() => void router.navigate(`/o/${t.org}/pulls/people`));
+    expect(await screen.findByTestId('pulls.people.title')).toBeInTheDocument();
+    expect(screen.getByTestId('unlocking')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.people.count')).toBeNull();
+    act(() => void router.navigate(`/o/${t.org}/pulls/all`));
+    expect(await screen.findByTestId('pulls.all.title')).toBeInTheDocument();
     // nothing is read without the key: no body could be opened (Review 2, defect 1)
     expect(reads()).toBe(0);
     // with the key the list is read, its rows open, and the control comes

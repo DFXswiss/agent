@@ -602,6 +602,12 @@ const SUB_PAGES: Readonly<
   // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters
   '/o/:org/pulls/all': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
   '/o/:org/w/:wg/pulls/all': { landing: '/o/:org/w/:wg/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  // every responsible person of the open pull requests older than 24 hours (PR-STALE-BY-PERSON)
+  '/o/:org/pulls/people': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsPeopleScreen.tsx' },
+  '/o/:org/w/:wg/pulls/people': {
+    landing: '/o/:org/w/:wg/pulls',
+    module: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
+  },
   // milestones (ADR-1049 section 9): every milestone, and the three lists of one milestone
   '/o/:org/milestones/all': {
     landing: '/o/:org/milestones',

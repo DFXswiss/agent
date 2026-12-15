@@ -148,8 +148,8 @@ def test_the_old_open_pull_requests_per_responsible_person(checkpoints: Checkpoi
 
 
 def test_the_breakdown_orders_by_number_then_by_person() -> None:
-    """`stale_people` of the rows of every open link (`list_links`): the most first, a tie by the person's ID; exactly 24 hours old is
-    old (the line of `open_counts`), a second younger is not."""
+    """`stale_people` of the rows of every open link (`list_links`): the most first, a tie by the person's ID; exactly
+    24 hours old is old (the line of `open_counts`), a second younger is not."""
     now = datetime(2026, 12, 15, 12, tzinfo=UTC)
     a, b, c = (f"01930033-0000-7000-8000-00000000000{digit}" for digit in (1, 2, 3))
 
