@@ -400,8 +400,7 @@ def test_another_cached_record_of_the_owner_is_no_answer(store_dsn: str) -> None
 
 def test_an_outdated_cached_version_with_another_token_is_no_answer(store_dsn: str) -> None:
     """The cached legacy record is an older version with another token, and its newer version (the handed token)
-    cannot be read: nothing is confirmed; once the hub names only a record with yet another token, still nothing (the
-    token's record is not there to revoke from); the newer version read at last is kept."""
+    cannot be read: nothing is confirmed; the newer version read at last is kept."""
 
     async def body(rig: Rig) -> None:
         env, context = rig.env, rig.env.context
@@ -414,15 +413,57 @@ def test_an_outdated_cached_version_with_another_token_is_no_answer(store_dsn: s
         env.hub.get_refusals = [UNAVAILABLE] * (len(cache.KINDS) + 1)  # the refresh and the check's own read
         await handed.take(context, desired)
         assert rig.hub.confirms == []
-        # the hub serves a third version, again with another token: read, but it does not hold the handed token
-        env.hub.records[(ALICE, "github")] = make_record(github_body(token=OTHER_TOKEN), version=3)
-        await handed.take(context, desired)
-        assert rig.hub.confirms == []
         waiting = f"runner.central minted_take_waiting handover={item['handover_id']} reason=record_unread"
         assert rig.lines()[-1] == waiting
-        env.hub.records[(ALICE, "github")] = make_record(github_body(token=TOKEN), version=4)
         await handed.take(context, desired)
         assert rig.hub.confirms == [{"handover_id": item["handover_id"], "outcome": "kept"}]
+
+    run(store_dsn, body)
+
+
+def test_a_replaced_token_is_settled_once_every_record_was_read(store_dsn: str) -> None:
+    """Review 1 of #1321 at 7a22904: a reconnect wrote the new token as the next version of the same record, so no
+    record holds the handed token any more. While a listed identity record is outdated here (its newer version does
+    not come), the copy waits; once every record the hub names is read completely, the copy is kept - the sender drops
+    its row, and the hash kept here is harmless."""
+
+    async def body(rig: Rig) -> None:
+        env, context = rig.env, rig.env.context
+        await env.add_ck()
+        env.hub.records[(ALICE, "github")] = make_record(github_body(token=OTHER_TOKEN), version=2)
+        record = rig.identities.add(identity_body(token=OTHER_TOKEN), owner=ALICE)
+        await identities.fetch(context, record)
+        rig.identities.add(identity_body(token=OTHER_TOKEN), owner=ALICE, identity_id=record, version=2)
+        rig.identities.refusals[record] = UNAVAILABLE  # the newer version is listed, but cannot be fetched
+        item = entry()
+        desired = revocation(env, DEVICE, minted=[item])
+        await handed.take(context, desired)
+        assert rig.hub.confirms == []
+        del rig.identities.refusals[record]
+        await handed.take(context, desired)
+        assert rig.hub.confirms == [{"handover_id": item["handover_id"], "outcome": "kept"}]
+        assert f"runner.central minted_taken handover={item['handover_id']} owner={ALICE} ref={REF}" in rig.lines()
+
+    run(store_dsn, body)
+
+
+def test_more_than_a_page_of_replaced_tokens_all_settle(store_dsn: str) -> None:
+    """Nine hand-overs of tokens no record holds any more (one more than the hub lists at once): every one is kept, so
+    none of them stays open and holds the executor's page."""
+
+    async def body(rig: Rig) -> None:
+        env, context = rig.env, rig.env.context
+        await env.add_ck()
+        env.hub.records[(ALICE, "github")] = make_record(github_body(token=OTHER_TOKEN))
+        digests = [hashlib.sha256(f"replaced-token-{number}".encode()).hexdigest() for number in range(9)]
+        items = [
+            entry(digest, handover=f"01930000-0000-7000-8000-0000000003{number:02d}")
+            for number, digest in enumerate(digests)
+        ]
+        await handed.take(context, revocation(env, DEVICE, minted=items[:8]))
+        await handed.take(context, revocation(env, DEVICE, minted=items[8:]))
+        assert rig.hub.confirms == [{"handover_id": item["handover_id"], "outcome": "kept"} for item in items]
+        assert await rig.rows() == sorted((ALICE, digest) for digest in digests)
 
     run(store_dsn, body)
 

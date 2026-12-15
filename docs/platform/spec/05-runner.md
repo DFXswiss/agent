@@ -3653,8 +3653,9 @@ Until the row is deleted the device still revokes the token itself on a disconne
 
 **A central executor keeps them** (`central.minted.take`, only while a valid certificate names the installation): for each entry of `central.minted` it checks the sender's signature with the sender's key from its own verified platform log, opens the seal with its device key and checks that the hash yields the entry's `ref`.
 It then notes the hash in its own `runner.github_minted` (`github.revoke.keep_digest`), reads the owner's GitHub records into its credential cache (`credentials.identities.refresh`) and confirms its copy `kept` (`POST /v1/device/minted-handovers/confirm`).
-It confirms only once a cached `github` record of the owner (the legacy kind or an identity record) opens to a token whose SHA-256 is the handed hash, or the hub verifiably names no `github` record of the owner at all (`404` for a user's legacy kind and an empty list of identity records).
-Otherwise - a read failed, or only other records of the owner or an older version with another token are cached - the copy stays open (`minted_take_waiting … reason=record_unread`) and is tried again with the next reconcile.
+It confirms only once a cached `github` record of the owner (the legacy kind or an identity record) opens to a token whose SHA-256 is the handed hash, or every record the hub names for the owner was read completely and none holds it.
+Read completely means: the legacy kind of a user was read (a record that opens, or `404`), and every identity record of the owner's list is cached at its listed version and opens; then a reconnect replaced the token or the owner has none, and keeping its hash is harmless.
+While a read failed or a listed record is missing, outdated or does not open, the copy stays open (`minted_take_waiting … reason=record_unread`) and is tried again with the next reconcile, so no copy stays open once the records are readable.
 A disconnect of the owner then revokes the token there exactly as `github.revoke` does on the minting device.
 An entry that does not open, names another hash or fields it cannot bind is confirmed `refused`; the platform log decides a wait (`sender_unknown`, `log_behind`) as for a renewal.
 Log: `runner.central minted_taken`, `minted_confirmed`, `minted_take_refused`, `minted_take_waiting`, `minted_confirm_failed`.

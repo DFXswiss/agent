@@ -32,15 +32,16 @@ reference. It then notes the hash as a token of its own (`github.revoke.keep_dig
 into its credential cache (`credentials.identities.refresh`) - the revocation gets the token from the cached record
 before it is purged -, and confirms its copy `kept` only once the token's own record is read (`_record_read`): a
 cached `github` record of the owner (the legacy kind or an identity record) opens to a token whose SHA-256 is the
-handed hash, or the hub verifiably names no `github` record of the owner at all (`404` for the legacy kind of a user
-and an empty list of identity records). Otherwise - a read failed (a refusal, a transport error, a record that does
-not verify or open), or only other records or an older version with another token are cached - the copy stays open
-(`minted_take_waiting ... reason=record_unread`) and is tried again with the next reconcile, so the sender keeps its
-row meanwhile. A disconnect of the owner then
-revokes the token here exactly as `github.revoke` does on the device that minted it. A hand-over that does not
-verify, does not open or names another hash is confirmed `refused`. It waits for the log instead while this device's
-platform log does not know the sender yet (`sender_unknown`) or is behind the hub's head when the sender's
-certification it knows does not confirm the hand-over (`log_behind`), as `central.renewals` does.
+handed hash, or every `github` record the hub names for the owner was read completely - the legacy kind of a user
+read (a record that opens, or `404`) and every identity record of the owner's list cached at its listed version and
+opening - and none of them holds the token: a reconnect replaced it, or the owner has none; keeping its hash is
+harmless, and the sender drops its row. While a read failed (a refusal, a transport error, a record that does not
+verify) or a listed record is missing, outdated or does not open, the copy stays open (`minted_take_waiting ...
+reason=record_unread`) and is tried again with the next reconcile, so the sender keeps its row meanwhile. A
+disconnect of the owner then revokes the token here exactly as `github.revoke` does on the device that minted it. A
+hand-over that does not verify, does not open or names another hash is confirmed `refused`. It waits for the log
+instead while this device's platform log does not know the sender yet (`sender_unknown`) or is behind the hub's head
+when the sender's certification it knows does not confirm the hand-over (`log_behind`), as `central.renewals` does.
 
 Only IDs, references and codes are logged, never a hash or a token.
 """
@@ -274,23 +275,55 @@ async def _token_cached(context: Any, owner: str, digest: str) -> bool:
     return False
 
 
-async def _record_read(context: Any, owner: str, digest: str) -> bool:
-    """The token's own record is read into the cache (module docstring): the revocation opens the token from the cached
-    record before it is purged. True when a cached `github` record of the owner opens to the token of `digest` after
-    the refresh, or the hub verifiably names no `github` record of the owner at all (`404` for a user's legacy kind - an
-    organization of this device has none - and an empty list of identity records); False otherwise - a read failed,
-    or the hub names records of which none cached here holds the token - so the copy is not confirmed yet."""
-    await identities.refresh(context, owner)  # every kind of the owner, as on a credential change
-    if await _token_cached(context, owner, digest):
-        return True
+async def _opens(context: Any, owner: str, record: Mapping[str, Any]) -> bool:
+    """The cached legacy record of the owner opens here (its body is cleared at once)."""
+    try:
+        body = await cache.open_record(context, owner, identities.KIND, record)
+    except cache.CredentialUnavailable:
+        return False
+    body.clear()
+    return True
+
+
+async def _read_completely(context: Any, owner: str) -> bool:
+    """Every `github` record the hub names for the owner is in this device's cache and opens: the legacy kind of a user
+    was read (a record that opens, or `404`; an organization of this device has none) and every identity record of the
+    owner's list is cached at its listed version and opens. False while a read failed or a listed record is missing,
+    outdated or does not open."""
     if owner not in book_for(context).acting_orgs():
         try:
             legacy = await cache.fetch(context, owner, identities.KIND)
         except Exception:  # a refusal, a transport error or a record that does not verify: not read
             return False
-        if legacy is not None:
-            return await _token_cached(context, owner, digest)
-    return await identities.listing(context, owner) == {}
+        if legacy is not None and not await _opens(context, owner, legacy):
+            return False
+    listed = await identities.listing(context, owner)
+    if listed is None:
+        return False
+    async with session(context.pool) as conn:
+        held = {found.id: found for found in await identities.cached_of(conn, owner)}
+    for identity_id, version in sorted(listed.items()):
+        found = held.get(identity_id)
+        if found is None or found.version != version:
+            return False
+        try:
+            async with identities.opened(context, found):
+                pass
+        except cache.CredentialUnavailable:
+            return False
+    return True
+
+
+async def _record_read(context: Any, owner: str, digest: str) -> bool:
+    """The token's record is settled (module docstring): the revocation opens the token from the cached record before it
+    is purged. True when a cached `github` record of the owner opens to the token of `digest` after the refresh, or when
+    every record the hub names for the owner was read completely (`_read_completely`) - then none of them holds the
+    token any more (a reconnect replaced it, or the owner has none), and keeping its hash is harmless; False while a
+    read failed or a listed record is missing, outdated or does not open, so the copy is not confirmed yet."""
+    await identities.refresh(context, owner)  # every kind of the owner, as on a credential change
+    if await _token_cached(context, owner, digest):
+        return True
+    return await _read_completely(context, owner)
 
 
 async def _take_one(context: Any, memory: Memory, found: Handed, late: bool) -> None:
