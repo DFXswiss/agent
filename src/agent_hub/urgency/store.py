@@ -2,11 +2,12 @@
 `20261214121724_urgency_hold`.
 
 - `open_hold` reads the open hold of a session, `held_sessions` which of several sessions have one (the attention
-  derivation), `Holds` the open holds of the sessions of one pass of decisions in one statement; `record` writes what a verdict of `agent_hub.urgency.rule.judge`
-  changes - a new row with the audit `session.urgency_held` and the log line `urgency.held`, or the end of the open row
-  with the audit `session.urgency_released` and the log line `urgency.released` (actor `hub`, with the task and the
-  session; logger `agent_hub.scheduler`, beside `access.chosen`). The caller holds the task's row lock and writes in
-  the transaction that records the order (`agent_hub.models.access.decide`, section 6 point 4).
+  derivation), `Holds` the open holds of the sessions of one pass of decisions in one statement; `record` writes what
+  a verdict of `agent_hub.urgency.rule.judge` changes - a new row with the audit `session.urgency_held` and the log
+  line `urgency.held`, or the end of the open row with the audit `session.urgency_released` and the log line
+  `urgency.released` (actor `hub`, with the task and the session; logger `agent_hub.scheduler`, beside
+  `access.chosen`). The caller holds the task's row lock and writes in the transaction that records the order
+  (`agent_hub.models.access.decide`, section 6 point 4).
 - `end_ended` ends the open holds of sessions that ended (cause `ended`; the job `urgency.sweep`), one task per short
   transaction (`holds_by_task`, `end_task`); the same job ends those of live sessions while the switch is off (cause
   `switch_off`, `agent_hub.urgency.jobs.switched_off`).
