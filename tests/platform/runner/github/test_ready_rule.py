@@ -476,7 +476,8 @@ READY_HIDDEN = 'mutation { # "\n markPullRequestReadyForReview(input: {pullReque
 
 
 def test_the_ids_of_a_graphql_ready_request() -> None:
-    """Every text of the variables at any depth - also inside lists and tuples - and every string literal of the query."""
+    """Every text of the variables at any depth - also inside lists and tuples - and every string literal of the
+    query."""
     body = {"query": INLINE, "variables": {"a": ["PR_2", ("PR_3", {"b": "PR_4"})], "n": 1}}
     found = ready_shapes.shape("POST", "/graphql", body)
     assert found == ready_shapes.Shape("graphql", frozenset({"PR_1", "PR_2", "PR_3", "PR_4"}))

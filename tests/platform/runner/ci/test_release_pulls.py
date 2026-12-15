@@ -290,3 +290,17 @@ def test_the_app_calls_answer_what_github_answers(tmp_path: Path) -> None:
     for body in (b"", b"{}", b'{"title": "t", "head": "develop", "base": 1}'):
         status, _headers, answer = setup.double.handle("POST", PULLS, token, body=body)
         assert (status, b"missing_field" in answer) == (422, True)
+    # and a branch that does not exist or a pair without a commit to release, as GitHub does (the controller's own calls
+    # no longer reach the double with such a pair: no release permit, ADR-1298)
+    for pair, refusal in (
+        (b'"head": "nowhere", "base": "staging"', b'"field": "head"'),
+        (b'"head": "develop", "base": "nowhere"', b'"field": "base"'),
+        (b'"head": "main", "base": "staging"', b"No commits between staging and main"),
+    ):
+        status, _headers, answer = setup.double.handle("POST", PULLS, token, body=b'{"title": "t", ' + pair + b"}")
+        assert (status, refusal in answer) == (422, True), answer
+    # the double opens a draft when asked for one, as GitHub does
+    status, _headers, answer = setup.double.handle(
+        "POST", PULLS, token, body=b'{"title": "t", "head": "develop", "base": "main", "draft": true}'
+    )
+    assert (status, setup.double.pulls[REPO][-1]["draft"]) == (201, True), answer
