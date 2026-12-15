@@ -180,29 +180,37 @@ def public(row: Json) -> Json:
 
 
 def listed(row: Json) -> Json:
-    """A row of the list and of the single read: with `watch`, the merge state the platform keeps (ADR-608; null
-    before a device reported one), `untold` once a test set it (ADR-608 amendment of 2026-12-12: past the bound, with
-    the hub's reason; absent like from a hub before it), and `auto_merge` once a test or the route below set one
-    (ADR-695; absent like from a hub before it)."""
+    """A row of the list, of the single read and the `link` of the involvement read: with `watch`, the merge state the
+    platform keeps (ADR-608; null before a device reported one), `untold` once a test set it (ADR-608 amendment of
+    2026-12-12: past the bound, with the hub's reason; absent like from a hub before it), and `auto_merge` once a test
+    or the route below set one (ADR-695; absent like from a hub before it), and `obligation` once a test set it
+    (ADR-1153: what the merge left open, as the hub serves it in all three reads; absent like from a hub before
+    it)."""
     merge = {"auto_merge": row["auto_merge"]} if "auto_merge" in row else {}
     untold = {"untold": row["untold"]} if "untold" in row else {}
-    return {**public(row), "watch": row.get("watch"), **untold, **merge}
+    owed = {"obligation": row["obligation"]} if "obligation" in row else {}
+    return {**public(row), "watch": row.get("watch"), **untold, **merge, **owed}
 
 
 def selected(found: Index, query: dict[str, str], wg: str) -> list[Json] | tuple[int, Json]:
-    """The rows of a list read newest first (`state=open`: the links the hub keeps as open, PR-LIST-OPEN), or the
-    refusal of a malformed query (`Index.older_list`: `state` is unknown, as to a hub before PR-LIST-OPEN)."""
+    """The rows of a list read newest first (`state=open`: the links the hub keeps as open, PR-LIST-OPEN;
+    `state=obligation`: the links whose merge obligation is open, ADR-1153 - as the hub, never a link without an
+    outcome), or the refusal of a malformed query (`Index.older_list`: `state` is unknown, as to a hub before
+    PR-LIST-OPEN)."""
     limit = int(query.get("limit", "100"))
     known = {"limit", "task", "cursor"} if found.older_list else {"limit", "task", "cursor", "state"}
     if not 1 <= limit <= 200 or set(query) - known:
         return 400, {"error": "request_invalid"}
-    if query.get("state", "open") != "open":
+    state = query.get("state")
+    if state not in (None, "open", "obligation"):
         return 400, {"error": "request_invalid", "detail": {"pointers": ["/state"]}}
     task = query.get("task")
     rows = [r for r in reversed(found.rows) if r["wg"] == wg and (task is None or r["task_id"] == task)]
-    if "state" in query:
+    if state == "open":
         ended = ("merged", "closed")
         rows = [r for r in rows if r["outcome"] is None and (r.get("watch") or {}).get("state") not in ended]
+    if state == "obligation":
+        rows = [r for r in rows if (r.get("obligation") or {}).get("state") in ("review", "fix")]
     return rows
 
 

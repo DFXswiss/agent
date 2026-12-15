@@ -193,6 +193,40 @@ def test_the_policy_must_be_an_object() -> None:
         policy.parse([])
 
 
+FABLE = "claude-fable-5-2"
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ({"review2_model": 5}, "must be a model number"),
+        ({"review2_model": "Claude Fable 5.2"}, "must be a model number"),
+        ({"review2_model": FABLE, "reviews": "none"}, "needs the reviews a38"),
+        ({"model": FABLE}, "unknown keys: model"),
+    ],
+)
+def test_the_review_2_model_of_a_base_is_a_model_number_of_a_base_with_a38_reviews(
+    entry: dict[str, Any], message: str
+) -> None:
+    """ADR-1153: a base may name the model Review 2 must run with, only beside the reviews `a38`."""
+    data = shipped()
+    data["bases"]["develop"] = {"heads": "feature", "reviews": "a38", "merge": "agent", **entry}
+    with pytest.raises(policy.PolicyInvalid, match=message):
+        policy.parse(data)
+    data["bases"]["develop"] = {"heads": "feature", "reviews": "a38", "merge": "agent"}
+    assert policy.parse(data).rule.base("develop") == policy.BaseRule(None, "a38", "agent", None)
+
+
+def test_the_policy_is_read_from_the_path_at_the_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`load` reads `PATH` as it is when it is called, so the review rule's tests serve their own policy."""
+    data = shipped()
+    data["repositories"] = ["octo-org/*"]
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(data), "utf-8")
+    monkeypatch.setattr(policy, "PATH", path)
+    assert policy.load().serves("octo-org/hello")
+
+
 CENTRAL = replace(
     policy.load().rule,
     release_held_runs=True,
@@ -208,8 +242,8 @@ def test_an_override_narrows_and_keeps_the_rest() -> None:
         {
             "schema": policy.SCHEMA,
             "bases": {
-                "develop": {"heads": ["feature-a"], "reviews": "a38", "merge": "human"},
-                "staging": {"heads": ["develop"], "reviews": "a38", "merge": "agent"},
+                "develop": {"heads": ["feature-a"], "reviews": "a38", "merge": "human", "review2_model": FABLE},
+                "staging": {"heads": ["develop"], "reviews": "a38", "merge": "agent", "review2_model": "model-b"},
             },
             "required_checks": ["A38 / report ({base})", "build"],
             "release_held_runs": {
@@ -220,6 +254,8 @@ def test_an_override_narrows_and_keeps_the_rest() -> None:
         },
     )
     assert set(narrowed.bases) == {"develop", "staging"}
+    # the central model stays; a base the center names none for may name one (narrower)
+    assert (narrowed.bases["develop"].review2_model, narrowed.bases["staging"].review2_model) == (FABLE, "model-b")
     assert narrowed.head_allowed("develop", "feature-a", same_repo=True)
     assert not narrowed.head_allowed("develop", "feature-b", same_repo=True)
     assert narrowed.checks_for("develop") == ("A38 / report (develop)", "build")
@@ -241,6 +277,14 @@ def test_an_override_narrows_and_keeps_the_rest() -> None:
         ({"bases": {"develop": {"heads": "feature", "reviews": "none", "merge": "agent"}}}, "drops the reviews"),
         ({"bases": {"develop": {"heads": ["staging"], "reviews": "a38", "merge": "agent"}}}, "lets a base branch"),
         ({"bases": {"main": {"heads": ["staging"], "reviews": "none", "merge": "agent"}}}, "gives the merge"),
+        (
+            {"bases": {"develop": {"heads": "feature", "reviews": "a38", "merge": "agent"}}},
+            "changes the Review 2 model",
+        ),
+        (
+            {"bases": {"develop": {"heads": "feature", "reviews": "a38", "merge": "agent", "review2_model": "other"}}},
+            "changes the Review 2 model",
+        ),
         ({"required_checks": []}, "drops a required check"),
         ({"release_held_runs": {"enabled": True, "never": []}}, "widens the release"),
         ({"review2_waiver": {"prefix": "skip:", "accounts": []}}, "widens the Review 2 waiver"),
@@ -254,7 +298,7 @@ def test_an_override_out_of_form_or_wider_fails_closed(data: dict[str, Any], mes
 
 
 def test_an_override_that_leaves_out_bases_keeps_them_no_feature_heads() -> None:
-    feature = {"heads": "feature", "reviews": "a38", "merge": "agent"}
+    feature = {"heads": "feature", "reviews": "a38", "merge": "agent", "review2_model": FABLE}
     only = policy.override(CENTRAL, {"schema": policy.SCHEMA, "bases": {"develop": feature}})
     assert set(only.bases) == {"develop"}
     assert not only.head_allowed("develop", "main", same_repo=True)

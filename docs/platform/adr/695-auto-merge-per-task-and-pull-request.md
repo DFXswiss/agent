@@ -100,6 +100,7 @@ All of them are read fresh right before the merge call; the driver passes `head_
    counted on this head, a Review 2 comment without blocking defects (one review for an opener in
    `one_review_authors`), the local CI report started after Review 1 or its waiver, and the policy and migration
    checks.
+   Auto-merge no longer accepts the one review of such an opener (addendum of 2026-12-14 below, ADR-1153).
    For a repository in `a38.guard_removed` of the approval policy (today `DFXswiss/agent`), which runs no guard,
    the condition is the gate's verdict instead: the newest check run `agent/approval` on the head from the App
    `check_app_id` is `success` (ADR-871, second addendum of 2026-12-11).
@@ -109,6 +110,7 @@ All of them are read fresh right before the merge call; the driver passes `head_
    person looks at such defects before the merge.
    For an opener in `one_review_authors` without a second run this
    condition is empty.
+   Since ADR-1153 it is not empty for such an opener either (addendum of 2026-12-14 below).
 4. Every required check of the head and of the merge commit `success`, read as Ready reads it
    (`docs/pull-request-lifecycle.md` point 3), and `agent/migrations` `success`.
 5. GitHub `mergeable` true and `mergeable_state` `clean`; no review `CHANGES_REQUESTED` that is still current.
@@ -301,6 +303,7 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    current `CHANGES_REQUESTED`; whether the workgroup's merge criteria and separate duties of ADR-094 hold for the merge
    account; whether a changed path matches the hub's protected paths or the repository's `auto_merge.protected_paths`;
    the GitHub approvals of the head, the state of the named checks and the time of the head's commit.
+   Since ADR-1153 the fact `review2` is `clean` only with the model the approval policy names, and `missing` instead of `waived` for an opener in `one_review_authors` without a second run (addendum of 2026-12-14 below).
    Every fact is a
    flag, a count, a state word or a time - no name, path or text of the repository reaches the hub - and the head and
    the facts reach it only as opaque keys (`head_key`, `facts_key`, like the conflict key of ADR-608).
@@ -389,6 +392,14 @@ The conditions are exactly those of §3: the classes add no gate and remove none
    Every `pr.auto_merge` row of such a link carries `change_class`, so the task's audit names the class of the merge;
    after the merge the device posts one comment on the pull request with the merge account that names the class and
    the head.
+
+## Addendum of 2026-12-14: no merge without Review 2
+
+[ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (decision of the owner of 2026-12-14) changes points 2 and 3 of section 3 and the fact `review2` of section 10.
+`one_review_authors` of `.github/pr-guard.json` waives no Review 2 for a merge: for such an opener without a second run the fact `review2` is `missing`, and auto-merge does not merge.
+Where the approval policy names `review2_model` for the base, a Review 2 of another model is `missing` too.
+Right before the merge call the attempt applies the review rule of every merge (`agent_runner.github.review_rule`) and refuses with `rights_denied` and `review_rule=<code>`.
+The word `waived` of an older runner no longer lets a head merge.
 
 ## Consequences
 
