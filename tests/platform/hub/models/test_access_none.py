@@ -5,6 +5,7 @@ the organization is used up as a whole (`access.org_outage`) - tells the organiz
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -533,6 +534,35 @@ def test_an_outage_seen_only_later_is_told_by_the_periodic_job(keys: Keys) -> No
         occasions.review(keys.hub)
         keys.hub.clock.advance(60)
     assert _current(keys, session)[0] == seq  # the order stays as it is
+    assert _notices(keys) == [(admin, keys.org, format_time(release)) for admin in _admins(keys)]
+
+
+def test_a_decision_and_the_periodic_check_side_by_side_tell_once(keys: Keys) -> None:
+    """Review 1 at 1e4377c: a decision that writes the notice and the periodic job's check run in two transactions at
+    once - the check waits for the decision's lock of the organization (`rules.NOTICE_LOCK`) and then finds its row:
+    one row per admin."""
+    _platform(keys)
+    release = keys.hub.clock() + timedelta(hours=1)
+    _used_up(keys, release)
+    assert _decide(keys, _session(keys, keys.device), keys.hub.clock(), applied=True) is not None
+    keys.execute("DELETE FROM hub.notification WHERE kind = 'model.access_none'")  # test setup only: a new outage
+    org = UUID(keys.org)
+    verified = access.platform_once(keys.hub.config.platform_root_key)
+    second: list[list[Notification]] = []
+    with keys.hub.pool.connection() as first, first.transaction():
+        assert rules.no_access_rule(first, org, release, keys.hub.clock())
+
+        def check() -> None:
+            with keys.hub.pool.connection() as other, other.transaction():
+                second.append(occasions.outages(other, keys.hub.clock(), verified))
+
+        racing = threading.Thread(target=check)
+        racing.start()
+        racing.join(timeout=1.0)
+        assert racing.is_alive()  # it waits for the lock of the organization
+    racing.join(timeout=10.0)
+    assert not racing.is_alive()
+    assert second == [[]]
     assert _notices(keys) == [(admin, keys.org, format_time(release)) for admin in _admins(keys)]
 
 

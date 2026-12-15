@@ -378,6 +378,8 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   The release the order names for the access it leaves (`cause.former`) stays the true one.
   When a session waits while every subscription of its organization is used up as a whole or exhausted or blocked by a limit the hub keeps, every admin of the organization gets the notification `model.access_none` once per outage, with the earliest true release or none (`agent_hub.models.access.org_outage`, `agent_hub.notifications.rules.no_access_rule`).
   The hub asks it with every decision that waits and, once per organization with a waiting session, in every pass of the periodic job (`agent_hub.models.occasions.outages`), so an outage that shows only after the orders were made is told within a minute.
+  The job asks the session's own organization; a waiting session of the hosted orchestrator, whose decision asks the organization it uses, adds nothing there, so an outage of that organization that shows later is told with the next decision of one of its own waiting sessions.
+  Two writers of one organization's notice take the lock of that organization in turn (`agent_hub.notifications.rules.NOTICE_LOCK`), so a decision and the job never write it twice.
 - **When the hub decides again.**
   On a new reading, on an observation or a refusal of the runner, when a release
   changes (ADR-788 §4), when a setting, a consent or a credential changes, and from a periodic job (release times

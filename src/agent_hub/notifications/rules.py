@@ -533,6 +533,8 @@ def written_row(connection: Connection, notification_id: UUID) -> list[Notificat
 
 
 MODEL_ACCESS_NONE = "model.access_none"
+NOTICE_LOCK = 742180112
+"""The class of the advisory lock per organization around writing its notice of an outage (`no_access_rule`)."""
 _ADMINS = (
     "SELECT principal_id FROM hub.org_member WHERE org_id = %s AND kind = 'user' AND role = 'admin'"
     " AND removed_seq IS NULL ORDER BY principal_id"
@@ -564,6 +566,9 @@ def no_access_rule(connection: Connection, org_id: UUID, until: datetime | None,
     `ref` the true release `until`, none while nobody knows it."""
     written: list[Notification] = []
     ref = None if until is None else format_time(until)
+    # one writer of the organization's notice at a time (a decision and the periodic job's check run side by side):
+    # the second sees the first's row once it commits (`_TOLD`); the last lock either takes, so no wait can cross
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (NOTICE_LOCK, str(org_id)))
     served = connection.execute(_SERVED, (org_id,)).fetchone()
     # read once for all admins; never served: every earlier notice belongs to this outage
     since = datetime.min.replace(tzinfo=UTC) if served is None else served[0]
