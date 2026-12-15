@@ -280,8 +280,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # overview, the full list, new, one milestone, its edit and its three full lists); cost monitoring (ADR-1010,
     # 06-web.md section 9.3): its six routes; the organization's task handling (ADR-1012, 06-web.md section 8.6); the
     # full lists of the pull requests of the default and of a workgroup (calm pages WP-6); and the page "Monitors" and
-    # its full list (ADR-940, 06-web.md section 5.1d)
-    assert len(SPA_ROUTES) == 81
+    # its full list (ADR-940, 06-web.md section 5.1d); the refusals and limits of one own subscription (SUB-LIMITS)
+    assert len(SPA_ROUTES) == 82
+    assert "/subscriptions/limits/{subscription}" in SPA_ROUTES
     assert "/o/{org}/repos/{watch}" in SPA_ROUTES
     assert {"/monitors", "/monitors/all"} <= set(SPA_ROUTES)
     assert "/o/{org}/settings/task-handling" in SPA_ROUTES

@@ -379,6 +379,9 @@ The sub-pages built here:
   - Sub-page: `/subscriptions/all`
   - What it is: every subscription in its category on three levels (the presentation of ADR-091 §3) as the body of the sub-page shell, with "Fable", the order "Sort by" and a search over the names of the subscriptions; its levels are closed when it opens and stand open while a search is set, which narrows the lines of the subscriptions and never a total;
     the subscriptions of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l), are a windowed list per group inside their category (`subscriptions.shared`), so the landing page stays at its ten rows however many are shared
+- Landing page: `/subscriptions`
+  - Sub-page: `/subscriptions/limits/:subscription`
+  - What it is: the refusals and limits of one own subscription, newest first, with what ended each (SUB-LIMITS); reached from the subscription's third level on the full list, so the landing page stays as it is
 - Landing page: `/subscriptions/usage`
   - Sub-page: `/subscriptions/usage/people`
   - What it is: the full list of the people of the period (search, order); since the owner's decision of 2026-12-11 the landing page lists people, the subscriptions are a detail ([ADR-103](103-subscription-usage-per-person.md) §7)
