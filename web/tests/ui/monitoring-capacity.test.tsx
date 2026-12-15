@@ -20,7 +20,14 @@ import { RunnerUsageScreen } from '../../src/ui/screens/monitoring/RunnerUsageSc
 import { POLL_MS } from '../../src/ui/screens/monitoring/view';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { CONFIG } from '../core/account/hub';
-import { CAPACITY, ORG, RUNNER_USAGE, USER_A, USER_B } from '../core/monitoring/capacity-fixtures';
+import {
+  CAPACITY,
+  capacityWithoutDevicePoints,
+  ORG,
+  RUNNER_USAGE,
+  USER_A,
+  USER_B,
+} from '../core/monitoring/capacity-fixtures';
 
 const OVERVIEW = {
   devices: [],
@@ -188,10 +195,10 @@ describe('Net free over time', () => {
   });
 
   it('draws the total alone for more devices and says when the hub cut them', async () => {
-    const devices = ['a', 'b', 'c', 'd'].map((name) => ({ ...CAPACITY.devices[0], device_id: name }));
+    // the hub's answer above the device lines: every device without points (`device_points` false)
     open(
       `${MONITORING}?capacity=1`,
-      hub(() => ({ ...CAPACITY, devices, devices_truncated: true })),
+      hub(() => capacityWithoutDevicePoints(4, true)),
     );
     expect(await screen.findByTestId('monitoring.capacity.devices-hidden')).toHaveTextContent(
       'With more than 3 devices the chart shows the total line only',
