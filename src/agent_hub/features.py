@@ -108,6 +108,10 @@ hub's responsible person on every row of a workgroup's link list (`person_id`), 
 of a workgroup's open list (`agent_hub.contexts.store`), which the page "Pull requests" shows at its figure "Older than
 24 h" and `agent-platform pr list --by-person` prints. Off, the hub answers as before; nothing is recorded behind the
 switch."""
+AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
+"""The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
+`agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
+ADR-608 works as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -125,6 +129,7 @@ FEATURES = (
     VM_CLASSES,
     DEVICE_CAPACITY_CHARTS,
     PULLS_STALE_BY_PERSON,
+    AUTO_FIX_CONFLICTS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -138,6 +143,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "milestone.profile": MILESTONES,
         "milestone.item": MILESTONES,
         "task.worklog": WORK_MANAGEMENT,
+        "pr.fix_instruction": AUTO_FIX_CONFLICTS,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

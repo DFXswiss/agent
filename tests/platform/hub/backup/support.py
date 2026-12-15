@@ -1336,6 +1336,24 @@ class Estate:
                 " refusals, updated_at) VALUES (%s, 1, 'tag', 'merging', NULL, %s, %s, %s, 1, %s)",
                 (wg, "H" * 42 + "A", "F" * 42 + "Q", "01930033-0000-7000-8000-0000000006b0", now),
             ),
+            # auto-fix of a pull request of the hub's central state: its setting, an order and its decision row
+            # (ADR-1088, migration 20261214082911_pr_auto_fix)
+            (
+                "INSERT INTO hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at)"
+                " VALUES ('01930033-0000-7000-8000-000000001088', %s, 'off', %s, %s)",
+                (org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, text,"
+                " session_id, ordered_at, handed_at) VALUES ('01930033-0000-7000-8000-000000001089',"
+                " '01930033-0000-7000-8000-000000001088', %s, %s, %s, %s, 'develop', 'handed', 'fix it', %s, %s, %s)",
+                (org, self.task, "1" * 40, "a" * 40, self.session, now, now),
+            ),
+            (
+                "INSERT INTO hub.pr_fix_state (pull_id, org_id, version, decided_at)"
+                " VALUES ('01930033-0000-7000-8000-000000001088', %s, 3, %s)",
+                (org, now),
+            ),
             # who took part in it (ADR-650)
             (
                 "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at,"

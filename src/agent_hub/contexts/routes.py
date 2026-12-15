@@ -369,11 +369,11 @@ async def get_device_pr_link(
 
 @router.get("/v1/device/pr-watch", auth="device", right="device:wg", read_resource="device.pr_watch")
 async def get_pr_watch(context: Context, principal: ActiveDevice) -> dict[str, Any]:
-    now = context.clock()
+    now, switches = context.clock(), context.config.features
     return await _device_work(
         context,
         principal,
-        lambda connection, view, device: watch.assigned(connection, view, device, now=now),
+        lambda connection, view, device: watch.assigned(connection, view, device, now=now, switches=switches),
         read=True,
     )
 

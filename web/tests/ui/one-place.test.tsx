@@ -77,6 +77,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   // (its line and settings, a part of the one row of a link)
   AutoMergeSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   AutoMergeBlock: 'src/ui/pulls/PullRow.tsx',
+  // ADR-1088: the automatic conflict resolution of one linked pull request (its line and its opt-out), a part of the
+  // one row of a link
+  AutoFixBlock: 'src/ui/pulls/PullRow.tsx',
   // the responsible person of a pull-request link by hand (PR-AGE-RESPONSIBLE), in the details of its one row
   PersonChange: 'src/ui/pulls/PullRow.tsx',
   // PR-STALE-BY-PERSON: the open pull requests older than 24 hours per responsible person, at the figure "Older than

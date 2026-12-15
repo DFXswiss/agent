@@ -401,6 +401,9 @@
         },
         {
           "$ref": "#/$defs/hint_repo_overview"
+        },
+        {
+          "$ref": "#/$defs/hint_fix_order_now"
         }
       ]
     },
@@ -481,6 +484,20 @@
         "type": {
           "type": "string",
           "const": "repo_overview"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "hint_fix_order_now": {
+      "type": "object",
+      "description": "The hub made or re-opened an order to fix a conflict of a task this device runs: read GET /v1/device/fix-orders now (ADR-1088 section 6, contracts/changes/PR-AUTO-FIX.md; only while the feature auto_fix_conflicts is on)",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "fix_order_now"
         }
       },
       "required": [

@@ -129,8 +129,16 @@ differently on the same tip was never told.
    longer awaits - it took their outcomes although the report's answer was lost, or no link waits for them any more,
    so no report would ever carry them again - are marked reported (`automerge.settle`), and the wipe of a closed task
    is held by them no more (`taskwipe.wipe`, gate `auto_merge`).
+9. **Auto-fix** (ADR-1088 section 6): every assignment item carries `auto_fix {open, fixing}` while the hub's feature
+   is on: whether the link's watching task has an open order "fix merge conflicts" (the device hands it by itself,
+   `github.autofix`, no GitHub read), and `fixing`, the pull requests (`<owner>/<name>#<number>`) those orders fix. The
+   hub cannot read a sealed link, so it names no link: a link is `fixing` only while its own pull request, opened here,
+   is in `fixing` (`_fixing`, the repository compared without case). Such a link's conflict is read and reported as
+   before, with `handed`, but neither the watch, a relayed notice nor the keeper hands a notice of it, and nothing is
+   sealed for a start (`extra` takes the link out of the keeper's candidates): one prompt per conflict. Another
+   conflicting pull request of the same task is told as before, and so is an item without `auto_fix`.
 
-9. **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended;
+10. **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended;
    `_text_round`): the round judges the title and text of every open pull request it read under the binding rule of
    its repository (`pull_text`, exactly as `github.merge` judges them) - again only when the head, the base branch, the
    title, the text or the rule's content changed (`Memory.texts`, `_text_key`), so a text edited on GitHub outside the
@@ -254,6 +262,9 @@ class Link:
     tell: bool = False
     """The hub orders this link's conflict told by the watch itself (`tell` of the assignment item, ADR-608 amendment
     2026-12-12): also an idle or suspended session gets the round's notice, not only the keeper's (step 4)."""
+    fixing: bool = False
+    """The hub's open order "fix merge conflicts" is for this link's pull request (it is in the item's
+    `auto_fix.fixing`, `_fixing`), so its conflict gets no notice of the watch, a relay or the keeper (step 9)."""
 
     @property
     def candidate_key(self) -> tuple[str, str, int]:
@@ -340,9 +351,13 @@ def _line(env: Any, text: str) -> None:
 
 def extra(context: Any, local: list[keeper.Candidate]) -> list[keeper.Candidate]:
     """The assigned links the keeper's own query does not name, as its candidates (step 1); never a pull request a task
-    only continues (step 1a), whose branch the keeper must not merge into."""
-    known = {item.key() for item in local}
+    only continues (step 1a), whose branch the keeper must not merge into. A link with an open order of the hub (step
+    9) is no candidate of the keeper at all: it is also taken out of `local`, the keeper's own candidates, so the keeper
+    hands no conflict notice beside the order."""
     kept = memory(context)
+    fixing = {link.candidate_key for link in kept.links if link.fixing and not link.local_only}
+    local[:] = [item for item in local if item.key() not in fixing]
+    known = {item.key() for item in local} | fixing
     found: list[keeper.Candidate] = []
     for link in kept.links:
         if link.local_only or link.candidate_key in known:
@@ -407,7 +422,20 @@ async def _open(env: SessionEnv, item: dict[str, Any]) -> Link | None:
         auto_merge=item.get("auto_merge"),
         merge_keys=automerge.keys_of(workgroup_key) if merging else None,
         tell=item.get("tell") is True,
+        fixing=(repo.lower(), number) in _fixing(item),
     )
+
+
+def _fixing(item: dict[str, Any]) -> frozenset[tuple[str, int]]:
+    """The pull requests of the item's `auto_fix.fixing` (`<owner>/<name>#<number>`, the repository in lower case):
+    those the open orders of the link's watching task fix (step 9); an entry of another form names none."""
+    named = _field(item.get("auto_fix"), "fixing")
+    found: set[tuple[str, int]] = set()
+    for entry in named if isinstance(named, list) else []:
+        repo, mark, number = entry.rpartition("#") if isinstance(entry, str) else ("", "", "")
+        if mark and "/" in repo and number.isascii() and number.isdigit() and int(number) > 0:
+            found.add((repo.lower(), int(number)))
+    return frozenset(found)
 
 
 def _time(value: object) -> datetime | None:
@@ -945,6 +973,17 @@ def _lost(session: LocalSession, notified_at: datetime) -> bool:
     return session.state in keeper.ACTIVE and (datetime.now(UTC) - notified_at).total_seconds() > REHAND_S
 
 
+def _untold(link: Link, found: Found) -> None:
+    """A conflict the round tells nothing of: the hub's open order is its prompt (step 9, reported `handed`), or there
+    is nothing to tell yet (`_conflict_row`: `checking` with `pending`, reported once there is)."""
+    if link.fixing:
+        found.handed, found.reason = True, REASON_HANDED
+        return
+    found.state = CHECKING
+    found.conflict_key = None
+    found.reason = REASON_PENDING
+
+
 async def _deliver(
     deliverer: Any,
     *,
@@ -975,11 +1014,16 @@ async def _deliver(
     found.conflict_key = prnotice.conflict_key(link.mac, base_sha=base_sha, head_sha=head["sha"], tag=link.tag)
     acts = await _acting(env, session.id, relay_actor)
     tells = _watch_tells(link, session) or (keeper_skips and session.state in keeper.ACTIVE)
-    row = await _conflict_row(env, client, item, base_sha, head["sha"], keeper_tells=not tells, clean_since=clean_since)
+    # the hub's open order is the one prompt of the conflict (step 9): no row to tell, no notice, no relay, no seal
+    row = (
+        None
+        if link.fixing
+        else await _conflict_row(
+            env, client, item, base_sha, head["sha"], keeper_tells=not tells, clean_since=clean_since
+        )
+    )
     if row is None:
-        found.state = CHECKING  # nothing to tell yet (`_conflict_row`): reported once there is
-        found.conflict_key = None
-        found.reason = REASON_PENDING
+        _untold(link, found)
         return
     _outcome, _head, paths, created, notified = row  # `_conflict_row` answers the row of this head
     notice = keeper.prompt_id(item, base_sha, created)

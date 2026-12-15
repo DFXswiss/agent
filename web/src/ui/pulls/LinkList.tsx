@@ -1,10 +1,13 @@
 // The linked pull requests of a workgroup or of one task (KOR-48): loaded newest first (`core/pulls/links.ts`) by
-// `useLinks`, which the workgroup's landing page, its full list (calm pages WP-6) and the task's tab share, and shown by
+// `useLinks` (each page followed by the hub's conflict auto-fix of its pull requests, ADR-1088,
+// `core/pulls/autoFix.ts`), which the workgroup's landing page, its full list (calm pages WP-6) and the task's tab
+// share, and shown by
 // `LinkList` in the task's tab: one `PullRow` each, the load state (`LinkState`: the load error with "Try again", the
 // loading and the empty text), and "Load more" while the hub has further pages. The rows are a `WindowedList` (ADR-086
 // section 1, list `task.pulls`): at most `MAX_ROWS` rendered – and only the rendered rows read their state from the
 // device – over the hub's cursor pages.
 import { useCallback, useEffect, useMemo } from 'react';
+import { autoFixOn } from '../../core/work/features';
 import { loadLinks } from '../../core/pulls/links';
 import {
   type LinkList as LinkListState,
@@ -19,9 +22,9 @@ import { useI18n } from '../i18n';
 import { WindowedList } from '../lists/WindowedList';
 import { MAX_ROWS, PAGE, sameValue } from '../screens/members/lists';
 import { useAppEnv } from '../shell/context';
+import { BUTTON } from './look';
 import { PullRow } from './PullRow';
 
-const BUTTON = 'min-h-11 self-start rounded border border-gray-300 px-4';
 const ROW = 'min-w-0 px-3 py-2 [&:has([role=menu])]:[content-visibility:visible]';
 
 /** The links of a list in its order (the same array while neither the list nor the links changed). */
@@ -59,17 +62,20 @@ export function useLinks(org: string, wg: string, task: string | null, read = tr
   const list = useStore((state) => linkList(state.pulls, key), app.store);
   const select = useMemo(() => selectLinks(key), [key]);
   const items = useStore(select, app.store);
+  // the rows show their pull requests' conflict auto-fix: each load reads it from the hub (ADR-1088), and the list is
+  // read anew when the hub switches the feature on
+  const fixOn = useStore(autoFixOn, app.store);
   const more = useCallback(
-    () => void loadLinks(app.tasks, org, wg, task, true, obligations),
+    () => void loadLinks(app.tasks, org, wg, task, true, { autoFix: true, obligations }),
     [app, org, wg, task, obligations],
   );
   const reload = useCallback(
-    () => void loadLinks(app.tasks, org, wg, task, false, obligations),
+    () => void loadLinks(app.tasks, org, wg, task, false, { autoFix: true, obligations }),
     [app, org, wg, task, obligations],
   );
   useEffect(() => {
     if (read) reload();
-  }, [reload, read]);
+  }, [reload, read, fixOn]);
   return { list, items, more, reload };
 }
 

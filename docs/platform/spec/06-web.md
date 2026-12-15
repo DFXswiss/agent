@@ -3059,8 +3059,9 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   also over an older device answer: a kept state of another `checked_at`, from the frame or a reloaded list, wins
   over the answer (`supersede`), and the row reads anew only as above.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
-  instruction v1 (`core/pulls/instruction.ts`, equal to `agent_platform/pulls.py`) as an ordinary prompt to the
-  linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072).
+  instruction v2 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's
+  `agent_hub/autofix/instruction.py` and the tool's `agent_runner/github/fix_instruction.py`, kept equal by
+  `tests/platform/test_fix_instruction_twins.py`) as an ordinary prompt to the linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072).
   After the send it
   records the person's request as the task's `asked` involvement (`POST /v1/workgroups/{wg}/pr-involvement`, ADR-650);
   a refusal of that record never fails the send.
@@ -3096,6 +3097,23 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   (E-58); the agent tool's `pr auto-merge` and `pr show` set and show the same.
   The working mode itself is chosen in
   the task form's field "Working modes" like every mode of the catalogue (never preselected).
+- **Conflict auto-fix** (ADR-1088 §§7, 8, 10 and 13, `ui/pulls/AutoFix.tsx`, `core/pulls/autoFix.ts`): shown only while
+  the hub publishes the feature `auto_fix_conflicts` (`GET /v1/config`).
+  The link rows carry nothing of it: after the list opens its links, every load of the list (and a pull request a
+  person links) reads the auto-fix of their pull requests by repository and number,
+  `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>%23<n>` with up to 50 pull requests per request, and holds no
+  cache of its own.
+  The hub answers in the order asked, `auto_fix` null for a pull request its central state does not hold; such a pull
+  request, and one whose read failed, shows nothing of auto-fix.
+  The row's second line shows one short state "Conflict auto-fix: <state>" exactly as the hub decided it (off, on and
+  not in effect, instruction ordered, handed to the session, taken by the session, or blocked) and when it last fired.
+  Behind "Details" (C6) a blocked state shows its reason and the step that unblocks it in the user's language, with the
+  hub's install link of the platform's GitHub App on the fork's owner as a link only when it is `https:`.
+  Writers of the workgroup get the switch on/off in "Details" of an open link whose pull request the hub answered for;
+  it sends `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix {setting}` and the row shows the hub's answer, a
+  refusal in words.
+  The browser computes neither `effective` nor the state (E-58); the agent tool's `pr auto-fix` and `pr show` set and
+  show the same.
 - **Feedback.**
   "Conflicts fixed, branch updated (merge commit …)" once the task's verified operation events hold a
   succeeded `github.push` to the pull request's head branch of a commit made by `github.commit` with `merge: true`
