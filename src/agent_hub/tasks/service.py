@@ -997,13 +997,15 @@ def stop_sessions_all(
     effects: Effects,
     *,
     audits: list[AuditRow] | None = None,
+    derive: bool = True,
 ) -> None:
     """Every live session of locked, closed tasks (each once) as `stop_sessions` stops those of one, with the session
     rows locked in one statement (by task in the order given, then by ID) and the transitions to `stopping` stored
     together (`transitions.record_all`, ADR-1191: the tasks one report of their pull requests completes). A session
     without a device ends (`stopped`), which may change the task's attention record (its active subagents): a task with
     such a session stops its sessions one by one in their order, as before. `audits` takes the audit rows instead of
-    appending them."""
+    appending them; `derive` False leaves the attention records of the tasks whose sessions stop together to the caller
+    (`record_all`), which refreshes every closed task once after the stop (`completion._close_all`)."""
     ids = [task.id for task in tasks]
     found = connection.execute(
         "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = ANY(%s::uuid[])"
@@ -1025,7 +1027,7 @@ def stop_sessions_all(
                     _stop_hint(session, effects)
             continue
         steps += [Step(task, session, STOPPING, None, now, now) for session in sessions if allowed(session, STOPPING)]
-    record_all(connection, steps, actor=actor, effects=effects, audits=audits)
+    record_all(connection, steps, actor=actor, effects=effects, derive=derive, audits=audits)
     for each in steps:
         _stop_hint(each.session, effects)
 
