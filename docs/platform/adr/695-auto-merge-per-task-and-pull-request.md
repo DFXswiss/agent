@@ -473,7 +473,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
 ### Not built
 
 - A workgroup without a merge account is shown `no_merge_account` on its links, but no task is told: without the merge account no device reads the facts that would show a pull request finished.
-- An answer that orders the start of the light checks and is lost is not repeated for the same head; a new head, a person's `/agent-ci run <head sha>`, or the gate started by hand goes on.
+- An answer that orders the start of the light checks and is lost is not repeated for the same head; a new head, or a person who starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), goes on.
 - The hub orders the Ready step and the start of the light checks once per head and never again for the same head, also when the device's call failed; the task is told the failure (`not_ready`, `dispatch_failed`, `no_workflow`), and a new head, a person who marks the draft ready, or a start of the gate by hand goes on.
 - When a link moves to another device while its attempt's outcome is pending, the new device records the attempt `outdated`, and the hub's `settled` then answers the old device that it no longer awaits the attempt.
   A merge the old device carried out for that attempt therefore gets no `pr.auto_merge` row `merged`.
