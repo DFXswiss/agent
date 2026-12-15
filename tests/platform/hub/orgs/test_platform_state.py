@@ -161,6 +161,56 @@ def test_the_hub_verifies_the_stored_log_before_it_serves(
         assert state_of(hub_pool, hub_config.platform_root_key) is kept
 
 
+DAMAGED = {
+    "no JSON": "not json",
+    "nested deeper than the decoder goes": "[" * 100_000 + "]" * 100_000,
+    "a JSON value of another form": "[1]",
+    "an entry without its body": '{"sig": "x"}',
+}
+
+
+def damaged_row(pool: Pool, seq: int, text: str, now: datetime) -> None:
+    """A row of `platform_entry` whose text is damaged, written by the hub's writer role."""
+    with pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.platform_entry (seq, entry_text, entry_hash, type, subject_id, received_at)"
+            " VALUES (%s, %s, %s, 'device_invite', NULL, %s)",
+            (seq, text, f"damaged-{seq}", now),
+        )
+
+
+@pytest.mark.parametrize("damage", list(DAMAGED))
+def test_a_damaged_entry_after_the_kept_state_does_not_verify(world: World, damage: str) -> None:
+    pool, now, root_key = world.hub.pool, world.hub.clock(), world.hub.config.platform_root_key
+    stored(pool, invites(PlatformLog(), 1), now)
+    assert state_of(pool, root_key) is not None
+    damaged_row(pool, 2, DAMAGED[damage], now)
+    with pytest.raises(logs.StoredLogInvalid, match="does not verify"):
+        state_of(pool, root_key)
+    response = world.org().create()
+    assert (response.status_code, response.json()) == (503, {"error": "unavailable"})
+
+
+@pytest.mark.parametrize("damage", list(DAMAGED))
+def test_the_hub_starts_over_a_damaged_entry_and_leaves_it_to_the_requests(
+    hub_config: HubConfig, hub_pool: Pool, clock: FixedClock, damage: str
+) -> None:
+    """As before ADR-1300: the hub starts, its health answers, and a request that needs the platform state answers
+    `503 unavailable`."""
+    damaged_row(hub_pool, 0, DAMAGED[damage], clock())
+    with contextlib.contextmanager(start_hub)(hub_config, hub_pool, clock) as harness:
+        assert logs.PLATFORM_LOGS.before(b64u_encode(hub_config.platform_root_key), 1) is None
+        assert harness.anon.get("/v1/health").status_code == 200
+        response = World(harness).org().create()
+        assert (response.status_code, response.json()) == (503, {"error": "unavailable"})
+
+
+def test_a_start_that_cannot_read_the_log_still_starts(hub_config: HubConfig, caplog: pytest.LogCaptureFixture) -> None:
+    closed: Pool = ConnectionPool("", open=False)  # every connection is refused
+    logs.warm_platform_state(closed, hub_config.platform_root_key)
+    assert "not verified before the hub serves" in caplog.text
+
+
 def test_the_start_leaves_a_log_that_does_not_verify_to_the_requests(world: World) -> None:
     pool, now, root_key = world.hub.pool, world.hub.clock(), world.hub.config.platform_root_key
     logs.warm_platform_state(pool, root_key)  # an empty log: nothing to verify

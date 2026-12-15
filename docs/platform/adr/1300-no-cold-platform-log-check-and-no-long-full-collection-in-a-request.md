@@ -31,7 +31,10 @@ Each full collection took 25 to 55 ms and ran inside whichever request allocated
    A request whose stored head is further on reads only the stored entries after the newest kept state before it and verifies each on top of the state before it with `agent_hub.log.platform.apply_platform`: P1 to P4 and every type rule, the same checks the whole verification makes.
    The first of them must name the kept head as `prev`, so the hash chain fixes the verified prefix, and the result is the state of the stored log.
    When the entries do not extend a kept state (another database, a rolled-back append) or the result does not end at the stored head, the whole stored log is verified as before, and a log or head that does not verify raises `StoredLogInvalid` (`503 unavailable`) as before.
-2. The lifespan of the hub verifies the stored platform log once before the hub serves (`warm_platform_state`); a log that does not verify is left to the requests, which answer `503 unavailable` as before.
+   A stored entry whose text is no JSON, or nested deeper than the decoder goes, does not verify (`header_invalid`), in both paths; a JSON value that is no well-formed entry is refused by the format check of `apply_platform` before anything else reads it.
+2. The lifespan of the hub verifies the stored platform log once before the hub serves (`warm_platform_state`).
+   A log that does not verify, an entry that cannot be decoded included, is left to the requests, which answer `503 unavailable` as before.
+   Any other error of this step (a database that cannot be read at that moment) is logged and never stops the start; the first request that needs the state then verifies the log, as before this step existed.
 3. `POST /v1/platform/log` verifies its batch on top of the same kept state, and keeps the state after the batch once its transaction committed.
    The second cache of the platform log (`agent_hub.platform.log.CACHE`, `load` and `state`) is removed; its two other readers use `platform_state`.
 4. The served hub (`agent_hub.cli.build_server`, `create_app(freeze_heap=True)`) collects once and freezes every object of its start right before it serves (`agent_hub.app.freeze_start_heap`).

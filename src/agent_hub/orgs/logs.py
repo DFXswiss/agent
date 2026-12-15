@@ -18,13 +18,15 @@ verified once its transaction committed, so neither the first request after a st
 verifies the whole log.
 
 A stored log that does not verify (tampered tables) raises `StoredLogInvalid`; the request then fails with
-`503 unavailable` and never acts on it.
+`503 unavailable` and never acts on it. A stored platform entry whose text is no JSON, or whose JSON is no
+well-formed entry, does not verify either, in the incremental path as in the whole one; the start of the hub leaves
+such a log to the requests.
 """
 
 from __future__ import annotations
 
-import contextlib
 import json
+import logging
 import threading
 from collections import OrderedDict
 from collections.abc import Hashable, Sequence
@@ -37,12 +39,13 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from agent_hub.crypto.encoding import b64u_encode
-from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.errors import CryptoError, fail
 from agent_hub.log.platform import PlatformState, apply_platform
 from agent_hub.log.verify import VerifiedLog, verify_log
 
 Connection = psycopg.Connection[Any]
 Pool = ConnectionPool[Connection]
+LOG = logging.getLogger("agent_hub.orgs")
 CACHE_SIZE = 256
 PLATFORM_KEPT = 4
 """Verified platform states kept per process: the newest heads, so that a request that read the head before an append
@@ -251,16 +254,33 @@ def _verified_after(connection: Connection, base: PlatformState | None, root: st
         "SELECT entry_text FROM hub.platform_entry WHERE seq > %s AND seq <= %s ORDER BY seq", (after, seq)
     )
     for row in rows:
-        state = apply_platform(state, json.loads(row[0]), root)
+        state = apply_platform(state, _stored_entry(row[0]), root)
     return state
+
+
+def _stored_entry(text: str) -> object:
+    """A stored entry decoded; text that is no JSON (or nested deeper than the decoder goes) is refused like an entry
+    that does not verify (`header_invalid`). A JSON value of another form reaches `apply_platform`, whose format check
+    refuses it the same way before anything else reads it."""
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):
+        fail("header_invalid")
 
 
 def warm_platform_state(pool: Pool, root_key: bytes) -> None:
     """Verify the stored platform log once before the hub serves, so that no request verifies the whole log (the
-    lifespan of `agent_hub.app`); a log that does not verify is left to the requests, which answer `503 unavailable`
-    as before."""
-    with pool.connection() as connection, contextlib.suppress(StoredLogInvalid):
-        platform_state(connection, root_key)
+    lifespan of `agent_hub.app`); a log that does not verify, an entry that cannot be decoded included, is left to the
+    requests, which answer `503 unavailable` as before. Any other error (a database that cannot be read at this moment)
+    never stops the start either: it is logged, and the first request that needs the state verifies the log, as before
+    this step existed."""
+    try:
+        with pool.connection() as connection:
+            platform_state(connection, root_key)
+    except StoredLogInvalid:
+        return
+    except Exception:
+        LOG.warning("platform log: not verified before the hub serves; the first request verifies it", exc_info=True)
 
 
 def entries(connection: Connection, org_id: UUID, after: int = -1, limit: int | None = None) -> list[dict[str, Any]]:
