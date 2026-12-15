@@ -50,6 +50,7 @@ ADR-538 moves `dfx.debug` to the central executor (P4), a host of its own that i
     Effect: every person's Debug wallet needs a YubiKey from the deploy on, and the write routes stay reachable.
   - Recommendation: (a), because it implements the owner's decision ("read access", "own real YubiKey") without residual write access and without changing persons' logins.
     Each option is a new backend rule, not a bug fix, so the owner orders it; until it is deployed the platform account must not be used, and the `check` of section 4 refuses a token issued without a key.
+  - Decided 2026-12-15 (order of the owner of 2026-12-14, passed on by the orchestrator): option (a), built in DFXswiss/backend#6933 behind the service switch `debugReaderRole` (on in Develop, off in Staging and Production); its activation in Production is a one-line pull request of its own that the owner orders.
 - The wallet is a fresh EVM key generated offline by the owner for this purpose only; the platform stores only its sign-in signature (the first factor), as a platform secret record sealed to the central executor (ADR-538 section 5), never a person's record and never in a repository.
   The private key of the wallet stays offline with the owner and is needed only to renew the signature.
 - Staff KYC clearance (`STAFF_KYC_REQUIRED`): the clearance is a non-empty `verifiedName` that only an identity-verified path or a reviewed migration sets; for a service account the code foresees "a non-personal designation" (`staff-kyc-clearance.ts`).
@@ -94,17 +95,21 @@ ADR-538 moves `dfx.debug` to the central executor (P4), a host of its own that i
 
 ### 4. What the owner does by hand
 
-1. Buy two YubiKey 5 series keys with firmware 5.7.0 or newer (`ykman info` shows the firmware), one for the host and one as the offline spare.
-2. On an offline machine, for each key, set a random PIN, PUK and management key (`ykman piv access change-pin`, `change-puk`, `change-management-key --generate --protect`).
+Status of the steps (2026-12-15): D-1252-1 is decided and built in DFXswiss/backend#6933 (switch `debugReaderRole`, off in Production); the host (D-538-2) is not named; P4 is not built.
+
+1. Name the central executor's host (D-538-2): a machine of its own, neither the hub host `dfxstuff` nor a runner device, always on, with a free USB port and a Linux whose OpenSSH is 10.1 or newer.
+2. Buy two YubiKey 5 series keys with firmware 5.7.0 or newer (`ykman info` shows the firmware), one for the host and one as the offline spare.
+3. On an offline machine, for each key, set a random PIN, PUK and management key (`ykman piv access change-pin`, `change-puk`, `change-management-key --generate --protect`).
    Then generate the slot 9a key on the key with `ykman piv keys generate --algorithm ED25519 --pin-policy ONCE --touch-policy NEVER 9a 9a.pub.pem` and give it a certificate with `ykman piv certificates generate --subject "CN=DFX agent platform dfx.debug" 9a 9a.pub.pem`.
-3. Generate the platform wallet offline and sign its sign-in message (`curl -s "https://api.dfx.swiss/v1/auth/signMessage?address=<address>"`), then sign up with it.
-   Order the backend change of D-1252-1 and the migration with the KYC designation of section 1; after their deploy, ask an API admin to set the role on that user (`PUT /v1/user/:id`).
-4. Plug the host key into the central executor's host (D-538-2); install `yubikey-manager`, `ykcs11` and OpenSSH 10.1 or newer (`ssh -V` must show `OpenSSH_10.1` or later).
+4. Generate the platform wallet offline and sign its sign-in message (`curl -s "https://api.dfx.swiss/v1/auth/signMessage?address=<address>"`), then sign up with it and note the account id it gets.
+   Order the backend migration that gives that account the KYC designation of section 1, and, once DFXswiss/backend#6933 is in Production, the one-line pull request that switches `debugReaderRole` on in `stg.ts` and `prd.ts`.
+   After both are deployed, ask an API admin to set the role `DebugReader` on that user (`PUT /v1/user/:id`).
+5. Plug the host key into the central executor's host; install `yubikey-manager`, `ykcs11` and OpenSSH 10.1 or newer (`ssh -V` must show `OpenSSH_10.1` or later).
    As the executor's service user, start the agent and load the key: `ssh-agent -a "$HOME/.dfx-hk/agent.sock"` and `SSH_AUTH_SOCK="$HOME/.dfx-hk/agent.sock" ssh-add -s /usr/lib/x86_64-linux-gnu/libykcs11.so` (it asks for the PIN); `ssh-add -L` must list one `ssh-ed25519` key.
-5. Register the key for the platform account, on that host and as that user, with the signature on standard input: `printf '%s\n' "$SIGNATURE" | python -m agent_runner.dfxdebug.key_check enroll --api-url https://api.dfx.swiss/v1 --address <address> --sock "$HOME/.dfx-hk/agent.sock"`.
+6. Register the key for the platform account, on that host and as that user, with the signature on standard input: `printf '%s\n' "$SIGNATURE" | python -m agent_runner.dfxdebug.key_check enroll --api-url https://api.dfx.swiss/v1 --address <address> --sock "$HOME/.dfx-hk/agent.sock"`.
    Repeat with the spare key plugged in instead (`ssh-add -e` and `-s` of the provider), then put the spare away offline.
-6. Store the signature and the PIN as platform secret records of the central executor (the command of P4; until P4 is built, the platform keeps no production read access).
-7. Check that it works: `printf '%s\n' "$SIGNATURE" | python -m agent_runner.dfxdebug.key_check check --api-url https://api.dfx.swiss/v1 --address <address> --sock "$HOME/.dfx-hk/agent.sock"` must print `role=DebugReader hardwareKey=<id> expires=<time>` and `debug query ok: asset count=<n>`.
+7. Store the signature and the PIN as platform secret records of the central executor (the command of P4; until P4 is built, the platform keeps no production read access).
+8. Check that it works: `printf '%s\n' "$SIGNATURE" | python -m agent_runner.dfxdebug.key_check check --api-url https://api.dfx.swiss/v1 --address <address> --sock "$HOME/.dfx-hk/agent.sock"` must print `role=DebugReader hardwareKey=<id> expires=<time>` and `debug query ok: asset count=<n>`.
    Unplug the key and run it again: it must fail with "The YubiKey did not sign (unplugged, or the agent must load the key again)"; plug it in, load the provider again (`ssh-add -e`, then `-s`) and the check passes again.
 
 ### 5. Threats
@@ -135,5 +140,5 @@ Mitigations on the platform side: the key only on the hardened central executor'
 
 ## Open decisions
 
-- **D-1252-1** The backend change of section 1: (a) a read-only role `DebugReader` with a mandatory key (recommended), (b) a per-account key flag with the role Debug, or (c) Debug in `HardwareKeyRoles`.
+- **D-1252-1** The backend change of section 1: decided 2026-12-15, option (a), DFXswiss/backend#6933.
 - **D-538-2 (naming)** Which machine is the central executor's host: the key goes there.
