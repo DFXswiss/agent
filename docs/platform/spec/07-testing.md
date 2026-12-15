@@ -307,6 +307,7 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): Two turns of a session; between them the guest's API process is restarted; a refused settings write from the page
   - Asserted outcomes: `request.refused` of the write after the rollback; the second turn shows `session.error credential_missing` in the chat and its answer; `event.append_batch` rows and no `event.append` of the session kinds; task and session runtime and the device reachable in the web
+  - Addendum of 2026-12-15 (ADR-063 section 4): no `event.append` of the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result` either; they are counted in `event.append_batch` rows
 - ID: E2E-48
   - Name: Work VM on request (KOR-29, ADR-059)
   - Topology: T1
@@ -1013,7 +1014,10 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `platform-runner.yml`
   - Trigger: manual on any branch only (ADR-863)
   - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432,
-    `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`;
+    `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`,
+    every test but those marked `linux`, `live` or `timing`, uploads `.coverage.*`;
+    `timing`: the tests marked `timing` in three parts (`PYTEST_SHARD=<part>/3`, 9 minutes each), one at a time (`-n 0`) on a runner of their own with the setup and service of a shard,
+    under `coverage run` with the calls untraced (`tests/platform/conftest.py`), so no other worker's load decides a wall-clock bound (run 49555973701), a part without such a test passes, uploads `.coverage.*`;
     `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads all coverage artefacts, combines with path mapping, checks that every module of the gate is in the data (`scripts/ci_plan.py measured`) and enforces 100 % over everything. macOS is not needed:
     the macOS code paths run on Linux with injected tools
 - Workflow: `platform-guest-linux.yml`

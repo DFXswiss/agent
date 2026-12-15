@@ -86,6 +86,8 @@ Each of these is a defect:
   The check lists every view with its one place and every allowed link.
 
 Exception by the owner's order of 2026-12-14 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 7): while the feature switch `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page `/o/:org`, from the same components; that is no defect.
+Exception by the owner's order of 2026-12-15 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6): while the feature switch `start_device_capacity` is on, the device charts of the monitoring page also stand on that start page.
+These are the chart "Net free over time" of the devices and the hourly charts of the used device capacity, from the same components; that is no defect.
 
 A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 
@@ -121,6 +123,8 @@ For a change of the web client each of these is a defect:
   Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`)
   the two charts stand open at the top and the list is closed instead (ADR-796 section 8); that is no defect.
   The same exception holds for the chart "Net free over time" on the start page `/o/:org` while the feature switch `start_net_free` is on, by the owner's order of 2026-12-14 ([ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 1, ADR-796 section 9; the exception is recorded at [KONZEPT E-61](docs/platform/KONZEPT.md#e-61)); that is no defect.
+  The same holds, by the owner's order of 2026-12-15, for the device charts on that start page while the feature switch `start_device_capacity` is on ([ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6, ADR-796 section 9).
+  These are the chart "Net free over time" of the devices and the two hourly charts of the used device capacity below it, open, and that page may be higher than C2 allows; that is no defect.
 - A time for people shows milliseconds outside an opened technical detail, or a list shows only an absolute time, or
   the exact time is reachable by hover only (C7).
 - A raw state, type or action code is visible text (`running`, `pending`, an operation type, an audit action) instead
@@ -292,16 +296,21 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   end with it (A25).
 - A change offers a VM size other than the sizes of the class table (class M6, the class sold: 1, 2, 4, 8 or 12 CPU cores,
   2 GiB RAM per core and all the device's VM memory at 12; class M5: 1, 2, 4, 8 or 16), keeps a list of sizes outside `contracts/vm/packages.json`, takes
-  a size input other than the number of cores (a size name, a free RAM or disk value, a rounding, fallback or default
-  for a request), gives a VM a disk other than 15 GiB per core or hands out more disk than a device of class M6 has, lowers how many VMs the operator's own devices of class M5 hold at once (ADR-1085 D15), treats one kind of VM or a CI run differently in this, offers a VM larger than fits on an M6 Mac mini with
+  a size input other than the number of cores (a size name, a free RAM or disk value, a rounding or fallback for a
+  request, or a default other than 1 core), gives a VM a disk other than 15 GiB per core or hands out more disk than a device of class M6 has, lowers how many VMs the operator's own devices of class M5 hold at once (ADR-1085 D15), treats one kind of VM or a CI run differently in this, offers a VM larger than fits on an M6 Mac mini with
   32 GB of RAM, or lets a customer choose the hardware (E-84 and E-79, [KONZEPT](docs/platform/KONZEPT.md#e-84),
   [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085
   names.
+  Not a defect either, the default of E-84 point 2 (owner decision of 2026-12-15): default = 1 core when no size is
+  given - a VM request that names no cores and no resource declaration gets 1 core, for every guest, named by the hub
+  and only applied by the device; an invalid size is still refused at once.
 - A change records an exception to E-62, E-76, E-78, E-79 or E-84, weakens their text, adds an entry to `SERVICES` or
   `DEVIATIONS` of `tests/platform/test_runner_only_hosts_vms.py` or removes one from its `RULE_TEXTS`.
   Only the owner
   changes these rules.
+  The default of 1 core of E-84 point 2 (2026-12-15) above is the owner's own change, recorded in KONZEPT E-84 and
+  CONTRIBUTING.md.
   Not a defect: a row in part D and its `DEVIATIONS` entry for a contradiction that already exists
   on the base branch, when the pull request names the base commit and the place.
   A row about a runner device that does
@@ -338,6 +347,19 @@ Each of these is a defect:
 
 Not a defect: measuring and reporting the device's own state; carrying out a value the hub sent; the work packages of
 the inventory, which move a decision to the hub and shrink the allow-list.
+
+## Hub work runs only on the hub (E-88)
+
+This is a rule of the owner ([KONZEPT E-88](docs/platform/KONZEPT.md#e-88), [ADR-1316](docs/platform/adr/1316-hub-work-runs-only-on-the-hub.md)), in the owner's words: "Hub work happens on the hub and nowhere else."
+A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs, plus only what these strictly need; everything else is coordination and runs on the hub only.
+Each of these is a defect:
+
+- A change adds coordination to `src/agent_runner` or `src/agent_guest`, also when the guard does not find it: a GitHub read or write for coordination, a notice to a session that is not the answer of its own operation, a schedule, a cleanup job, an audit, or any periodic or background job that does not execute a task.
+  GitHub coordination is the pull request state, a watch, auto-merge facts or the merge, ready marking, a gate dispatch and conflict detection.
+- A change adds an entry to a work package's file in `tests/platform/runner_coordination/`, raises the `ceiling` of such a file, moves an entry of a coordination item to `execution.json` while the coordination stays on the device, or lists a new entry in `execution.json` that is coordination.
+- A change lets a device carry out coordination when the hub cannot (a device fallback), or shows a coordination state without the cause of a failed read (GitHub's error and the account's quota).
+
+Not a defect: running a CI job, a session, its operations or a VM; the work packages P1 to P12 of [runner-coordination-inventory.md](docs/platform/runner-coordination-inventory.md), which move coordination to the hub and shrink the allow-list.
 
 ## Switching a feature on or off is a one-line change
 

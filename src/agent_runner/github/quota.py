@@ -129,6 +129,7 @@ WRITE_KINDS = frozenset(
         "github.rerun",
         "github.update_issue",
         "github.update_pull_request",
+        "github.workflow_dispatch",
     }
 )
 """Operation types that write to GitHub (ADR-1051 section 3): every request of theirs is in the write lane from the

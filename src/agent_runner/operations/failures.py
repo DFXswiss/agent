@@ -53,6 +53,7 @@ OPERATION_ERROR_CODES = frozenset(
         "label_forbidden",
         "review_duplicate",
         "vm_size_invalid",
+        "merge_release_base",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""
@@ -106,6 +107,25 @@ def message_text(message: object) -> str | None:
     return None
 
 
+MESSAGE_MAX = 1024
+"""The longest message of an operation error (`contracts/ops/objects.json#/$defs/error`)."""
+
+
+def conforming_message(message: object, code: str, *, refused: bool = True) -> str:
+    """The message of an error object as the contract allows it (printable ASCII, 1-1024 characters): every refusal
+    names its reason (the production incident of 2026-12-15: a refusal whose message was dropped answered a bare code).
+    A text message keeps its words - every character outside printable ASCII becomes `?`, and a text longer than
+    `MESSAGE_MAX` is cut with `...`; no message, or one with nothing left, names the code (`refused`: the operation was
+    refused before anything was done, else it failed)."""
+    if isinstance(message, str):
+        text = "".join(char if " " <= char <= "~" else "?" for char in message.strip())
+        if text:
+            return text if len(text) <= MESSAGE_MAX else text[: MESSAGE_MAX - 3] + "..."
+    if refused:
+        return f"The operation was refused with the code {code}; nothing was done."
+    return f"The operation failed with the code {code}."
+
+
 class CheckFailed(Exception):
     """A formal check or pre-check refused the operation: `code` of `operation-error-codes.json`, JSON `pointers`
     (`params_invalid`), an optional English sentence and, of a GitHub access refusal, the one next step for the owner
@@ -127,11 +147,10 @@ class CheckFailed(Exception):
         self.next_step = next_step
 
     def error(self) -> dict[str, Any]:
-        """The operation error object (`ops/objects.json#/$defs/error`)."""
-        found: dict[str, Any] = {"code": known_code(self.code)}
-        message = message_text(self.message)
-        if message:
-            found["message"] = message
+        """The operation error object (`ops/objects.json#/$defs/error`), always with a message: the refusal's own
+        sentence made conforming, or one that names the code (`conforming_message`)."""
+        code = known_code(self.code)
+        found: dict[str, Any] = {"code": code, "message": conforming_message(self.message, code)}
         if self.pointers:
             found["pointers"] = self.pointers[:32]
         return found
@@ -158,3 +177,23 @@ class OperationFailed(Exception):
         self.retry_after = retry_after
         self.message = message
         self.cause = cause
+
+
+POINTER_MAX = 256
+"""The longest JSON pointer of an operation error (`contracts/ops/objects.json#/$defs/error`)."""
+POINTERS_MAX = 32
+"""The most JSON pointers of an operation error (the same definition)."""
+
+
+def contract_pointers(pointers: object) -> dict[str, list[str]]:
+    """`{"pointers": [...]}` with the JSON pointers of a refusal the contract allows (a text that is empty or starts
+    with `/`, at most `POINTER_MAX` characters, the first `POINTERS_MAX` of them), else nothing: a pointer outside the
+    contract is left out, never the whole error object, so the reason still reaches the session."""
+    if not isinstance(pointers, list):
+        return {}
+    found = [
+        item
+        for item in pointers
+        if isinstance(item, str) and len(item) <= POINTER_MAX and (item == "" or item.startswith("/"))
+    ]
+    return {"pointers": found[:POINTERS_MAX]} if found else {}

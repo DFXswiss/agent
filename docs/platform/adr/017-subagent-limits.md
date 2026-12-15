@@ -1,6 +1,7 @@
 # ADR-017: Limits for controlled subagents (KONZEPT §13)
 
 Status: Superseded by ADR-088 (2026-11-25; accepted 2026-11-21)
+Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the hub switch `AGENT_HUB_CAPACITY_MOVE` named below is removed; a child is always placed by ADR-631 §7.
 
 - [KONZEPT](../KONZEPT.md): §13
 - Deviates from DESIGN.md: no

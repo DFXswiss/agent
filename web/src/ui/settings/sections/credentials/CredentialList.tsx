@@ -32,7 +32,10 @@ function useDetail(): (summary: Summary) => string | null {
       case 'github':
         return t('credentials.list.github', { login: summary.login });
       case 'claude_subscription':
-        return summary.email === null ? null : t('credentials.list.email', { email: summary.email });
+        // never without the account: a record whose origin names no address (a setup token) says so
+        return summary.email === null
+          ? t('credentials.list.email.unknown')
+          : t('credentials.list.email', { email: summary.email });
       case 'mailbox':
         return t('credentials.list.mailbox', { email: summary.email, host: summary.host });
       case 'dfx_debug':

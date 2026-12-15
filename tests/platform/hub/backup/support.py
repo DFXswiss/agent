@@ -1007,8 +1007,30 @@ class Estate:
                 # the capacity a VM reserved for the session at the market price of the migration, and the session's
                 # egress (ADR-477 section 7)
                 "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
-                " VALUES (%s, 'vm-0000abcd', 'session', 'vcpu', 1, 120000), (%s, %s, 'session', 'egress', 4, 4096)",
-                (self.session, self.session, str(self.session)),
+                " VALUES (%s, 'vm-0000abcd', 'session', 'vcpu', 1, 120000), (%s, %s, 'session', 'egress', 4, 4096),"
+                " (%s, 'wvm-0000c1c1', 'ci', 'vcpu', 1, 60000)",
+                (self.session, self.session, str(self.session), self.session),
+            ),
+            # the hours of the runner usage and a CI VM the session reserved (migration
+            # 20261215132200_runner_usage_hour)
+            (
+                "INSERT INTO hub.runner_usage_hour (wg_id, ts, owner_id, kind, core_seconds)"
+                " SELECT wg_id, '2026-11-21T12:00:00Z', owner_id, 'ci', 12.25 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.runner_usage_hour_kind (wg_id, ts, kind, core_seconds)"
+                " SELECT wg_id, '2026-11-21T12:00:00Z', 'ci', 12.25 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.runner_usage_person_day (wg_id, day, owner_id, core_seconds)"
+                " SELECT wg_id, '2026-11-21', owner_id, 12.25 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.ci_vm (vm_id, session_id, recorded_at) VALUES ('wvm-0000c1c1', %s, %s)",
+                (self.session, now),
             ),
             (
                 # the computed costs of the session per UTC hour (ADR-1010 section 4)
@@ -1276,6 +1298,17 @@ class Estate:
                 "INSERT INTO hub.referral_earning (org_id, invite_id, day, earning_micro_usd, sources, booked_entry_n,"
                 " booked_at, updated_at) VALUES (%s, %s, %s, 1000, 3, 1, %s, %s)",
                 (org, "B" * 21 + "Q", date(2026, 11, 20), now, now),
+            ),
+            # the AI value settings (ADR-1164): a monthly price of a tier and the tier of a subscription
+            (
+                "INSERT INTO hub.subscription_tier_price (org_id, tier, valid_from, monthly_price_micro_usd, set_by)"
+                " VALUES (%s, 'max_20x', %s, 200000000, %s)",
+                (org, now, writer.id),
+            ),
+            (
+                "INSERT INTO hub.subscription_tier_assignment (org_id, credential_id, set_at, tier, set_by)"
+                " VALUES (%s, %s, %s, 'max_20x', %s)",
+                (org, new_id(), now, writer.id),
             ),
             # the consumption per person and a withdrawn prompt (KOR-46)
             (

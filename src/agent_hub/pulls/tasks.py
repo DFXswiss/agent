@@ -176,13 +176,39 @@ def link_title(connection: Connection, *, org_id: UUID, pull: Pull, title: str, 
 
 
 _WORKING = ", ".join(f"'{role}'" for role in WORKING_ROLES)
+_KINDS = {
+    "tc": "x.source = 'operation' AND x.role = 'created'",
+    # the conflict watch's rule for the links of a closed task (`watch.WORKING_ROLES`, `watch._WATCHER`): the newest
+    # row in a working role of a task that is not closed
+    "tw": f"x.source = 'operation' AND x.role IN ({_WORKING}) AND xt.state <> 'closed'",
+    "tr": "x.source = 'title'",
+}
+"""The rows of a pull request each rule takes its newest of (over `x` and its task `xt`): `tc` the `created` rows, `tw`
+the working rows of an open task, `tr` the title rows."""
+
+
+def _newest(name: str, value: str) -> str:
+    """The value `value` of the newest row of the kind `name` (`_KINDS`), by `at` then ID, null without one."""
+    return f"(array_agg({value} ORDER BY x.at DESC, x.id DESC) FILTER (WHERE {_KINDS[name]}))[1]"
+
+
+_VALUES = (("task_id", "x.task_id"), ("role", "x.role"), ("at", "x.at"), ("open", "xt.state <> 'closed'"))
+"""The values of a rule's newest row, as the three probes of one rule each answered them before."""
 _NEWEST = (
-    "LEFT JOIN LATERAL (SELECT x.task_id, x.role, x.at, xt.state <> 'closed' AS open FROM hub.core_pull_task x"
-    " JOIN hub.task xt ON xt.id = x.task_id"
-    " WHERE x.repo_id = {repo} AND x.number = {number} AND x.org_id = %(org)s AND {where}"
-    " ORDER BY x.at DESC, x.id DESC LIMIT 1) {name} ON true"
+    "LEFT JOIN LATERAL (SELECT "
+    + ", ".join(f"{_newest(name, value)} AS {name}_{column}" for name in _KINDS for column, value in _VALUES)
+    + " FROM hub.core_pull_task x JOIN hub.task xt ON xt.id = x.task_id"
+    " WHERE x.repo_id = {repo} AND x.number = {number} AND x.org_id = %(org)s) tn ON true"
+    + "".join(
+        f" CROSS JOIN LATERAL (SELECT tn.{name}_task_id AS task_id, tn.{name}_role AS role, tn.{name}_at AS at,"
+        f" tn.{name}_open AS open) {name}"
+        for name in _KINDS
+    )
 )
-"""The newest row of a pull request that `where` holds for (over `x` and its task `xt`), as `name`."""
+"""The newest row of each rule (`tc`, `tw`, `tr`, `_KINDS`) of a pull request from one read of its rows (one probe of
+the index `core_pull_task_pull`, each row's task once by the primary key of `hub.task`): a row whose task no longer
+exists is skipped, as it was by the three probes of one rule each before (ADR-1191 section 6: a page of 1,000 pull
+requests read their rows three times since #1167, 123-158 ms)."""
 
 
 def responsible_join(*, repo: str, number: str, title: str) -> LiteralString:
@@ -190,10 +216,10 @@ def responsible_join(*, repo: str, number: str, title: str) -> LiteralString:
     query, whose stored title is `title` (SQL expressions; the title may be null), under the named parameter
     `%(org)s`: `tk` the first rule that applies - `tc` the newest `created` row (open, then closed), `tw` the newest
     working row of an open task, `tr` the newest title row -, else `tm` the title match, and `t` the task
-    (`hub.task`). `RESPONSIBLE_COLUMNS` reads them. Every lateral is one probe of the index `core_pull_task_pull` (the
-    title match one of the primary key of `hub.task`), so a statement that joins it stays one indexed statement - the
-    read routes of ADR-1137 section 7 join it (`agent_hub.pulls.read`), `responsible` too."""
-    where = {"repo": repo, "number": number}
+    (`hub.task`). `RESPONSIBLE_COLUMNS` reads them. The rows of the pull request are read once for all three rules
+    (`_NEWEST`: one probe of the index `core_pull_task_pull`) and the title match is one probe of the primary key of
+    `hub.task`, so a statement that joins it stays one indexed statement - the read routes of ADR-1137 section 7 join
+    it (`agent_hub.pulls.read`), `responsible` too."""
 
     def bound(rest: str) -> str:
         return (
@@ -203,15 +229,7 @@ def responsible_join(*, repo: str, number: str, title: str) -> LiteralString:
 
     return (
         " "
-        + _NEWEST.format(name="tc", where="x.source = 'operation' AND x.role = 'created'", **where)
-        + " "
-        # the conflict watch's rule for the links of a closed task (`watch.WORKING_ROLES`, `watch._WATCHER`): the
-        # newest row in a working role of a task that is not closed
-        + _NEWEST.format(
-            name="tw", where=f"x.source = 'operation' AND x.role IN ({_WORKING}) AND xt.state <> 'closed'", **where
-        )
-        + " "
-        + _NEWEST.format(name="tr", where="x.source = 'title'", **where)
+        + _NEWEST.format(repo=repo, number=number)
         + " LEFT JOIN LATERAL (SELECT z.task_id, z.via, z.role, z.at FROM (VALUES"
         " (1, CASE WHEN tc.open THEN tc.task_id END, 'created', tc.role, tc.at),"
         " (2, tw.task_id, 'working', tw.role, tw.at),"

@@ -19,9 +19,13 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`; `params_invalid`; the contract leaves
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
    `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves); `github.get_job_logs` names
-   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); `loki.query`: the rules between the
-   fields of its time range (`loki.window.check`, `params_invalid` with pointers, ADR-775 section 4); `web.request`:
-   the address and the rules between its fields (`vaultuse.web.check`, `params_invalid` with pointers, ADR-904 S1b);
+   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); a type whose contract holds rules that
+   admit or refuse (`github.workflow_dispatch`: its allowlist, its hard deny and its ref rules, ADR-1259) is validated
+   with that contract part itself (`contract.check`, a byte copy of `contracts/workflow-dispatch.json`,
+   `params_invalid` with pointers; rule E-76: no rule of the runner admits a workflow); `loki.query`: the rules
+   between the fields of its time range (`loki.window.check`, `params_invalid` with pointers, ADR-775 section 4);
+   `web.request`: the address and the rules between its fields (`vaultuse.web.check`, `params_invalid` with
+   pointers, ADR-904 S1b);
    `mail.draft`, `mail.send`: at most 50 recipients together; `mail.label`: at least one of `add`, `remove`, `move`
    (`mail.rules`, `params_invalid` with pointers, ADR-904 S2a);
    `telegram.find`: `query` and `before_id` only with `chat`, no control character in `query`; `telegram.send`: a
@@ -32,8 +36,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    names: `repo` of every type with it, so not `github.list_repositories` and `github.request_connection`, and the
    `upstream` of `github.rebase`, whose default - the fork's parent - its pre-check checks; without a list every
    repository passes, KOR-30);
-4. protected branches (`branch_protected`): the branch of `create_branch`, `commit`, `push` and the head of a pull
-   request;
+4. protected branches (`branch_protected`): the branch of `create_branch`, `commit`, `push`, the head of a pull
+   request and the `ref` of `workflow_dispatch`;
 5. a GitHub identity may be available for the task (`github_not_connected`, every `github.*` type but
    `github.list_identities`; `credentials.acting`: the task owner's records, ADR-636; which identity, and whether the
    task may use it, the pre-check decides, KOR-47);
@@ -65,7 +69,7 @@ from agent_runner.loki import window
 from agent_runner.mail import rules as mail_rules
 from agent_runner.model.catalog import ACCESS_KINDS
 from agent_runner.model.selection import Catalog
-from agent_runner.operations import rules
+from agent_runner.operations import contract, rules
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.profiles.model import NAME_RE as PROFILE_NAME_RE
@@ -103,6 +107,13 @@ EVIDENCE_ITEMS = 50
 EVIDENCE_REF_LENGTH = 1000
 CHOICES = ("head", "base", "deleted", "edited")
 ISSUE_TITLE_MAX = 256
+WORKFLOW_FILE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,94}\.ya?ml")
+"""`contracts/ops/objects.json#/$defs/workflow_file`: a workflow's file name below `.github/workflows/` (ADR-1259)."""
+INPUT_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}")
+MAX_INPUTS = 10
+MAX_INPUT_LENGTH = 1000
+"""`inputs` of `github.workflow_dispatch`: at most `MAX_INPUTS` names, each with a text of at most `MAX_INPUT_LENGTH`
+characters (`contracts/ops/objects.json#/$defs/params_github_workflow_dispatch`)."""
 UPDATE_FIELDS = ("state", "title", "body", "labels")
 PULL_UPDATE_FIELDS = ("title", "body", "draft", "labels")
 
@@ -171,6 +182,25 @@ def _labels(value: object) -> bool:
         isinstance(value, list)
         and len(value) <= MAX_LABELS
         and all(isinstance(item, str) and LABEL_RE.fullmatch(item) is not None for item in value)
+    )
+
+
+def _workflow_file(value: object) -> bool:
+    return isinstance(value, str) and WORKFLOW_FILE_RE.fullmatch(value) is not None
+
+
+def _inputs(value: object) -> bool:
+    """`inputs` of `github.workflow_dispatch` (`MAX_INPUTS`, `INPUT_NAME_RE`, `MAX_INPUT_LENGTH`)."""
+    return (
+        isinstance(value, dict)
+        and len(value) <= MAX_INPUTS
+        and all(
+            isinstance(name, str)
+            and INPUT_NAME_RE.fullmatch(name) is not None
+            and isinstance(text, str)
+            and len(text) <= MAX_INPUT_LENGTH
+            for name, text in value.items()
+        )
     )
 
 
@@ -374,6 +404,17 @@ TYPES: Mapping[str, TypeRules] = {
     ),
     "github.rerun": TypeRules(
         {"repo": REPO, "run_id": _github_id, "failed_only": BOOL, "github_identity": UUID}, ("repo", "run_id")
+    ),
+    # ADR-1259: the form; its allowlist, hard deny and ref rules are its contract's (`contract.check`)
+    "github.workflow_dispatch": TypeRules(
+        {
+            "repo": REPO,
+            "workflow": _workflow_file,
+            "ref": BRANCH,
+            "inputs": _inputs,
+            "github_identity": UUID,
+        },
+        ("repo", "workflow", "ref"),
     ),
     "github.merge": TypeRules(
         {
@@ -800,6 +841,7 @@ BRANCH_FIELDS: Mapping[str, tuple[str, ...]] = {
     "github.rebase": ("branch", "onto"),
     "github.create_pull_request": ("head", "base"),
     "github.list_pull_requests": ("base",),
+    "github.workflow_dispatch": ("ref",),
 }
 PROTECTED_FIELD: Mapping[str, str] = {
     "github.create_branch": "branch",
@@ -807,6 +849,7 @@ PROTECTED_FIELD: Mapping[str, str] = {
     "github.push": "branch",
     "github.rebase": "branch",
     "github.create_pull_request": "head",
+    "github.workflow_dispatch": "ref",
 }
 
 
@@ -851,7 +894,8 @@ def _size_check(params: Mapping[str, Any]) -> None:
     """A size name (`size`) or cores (`cpus`) that are no size of a class table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16
     on M5) are `vm_size_invalid` with the fixed sentence of `vm_size` and the reason, before every other check (the
     device's class decides when the VM is sized). A request that names no `cpus` passes here: its command's
-    resource declaration may name them, and the executor refuses it when none does (`vm_size_invalid`)."""
+    resource declaration may name them, and without both the executor takes the default the hub names (`default_cpus`,
+    1 core, KONZEPT E-84 point 2)."""
     try:
         vm_size.requested(params)
     except vm_size.VmSizeInvalid as error:
@@ -976,6 +1020,7 @@ def check(request: CheckRequest) -> dict[str, Any]:
     if op_type in SIZED:
         _size_check(params)
     _schema(op_type, params)
+    contract.check(op_type, params)
     if op_type == "github.commit":
         _commit_check(params)
         _paths_check(params)

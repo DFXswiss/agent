@@ -257,6 +257,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/pulls/all` and `/o/:org/w/:wg/pulls/all`
   - Screen: its full list: every open pull request of the workgroup with search, the filters age, responsible person, state and auto-merge and three orders (§5.6)
   - Right: wg:read (link, fix: wg:write)
+- Route: `/o/:org/pulls/people` and `/o/:org/w/:wg/pulls/people`
+  - Screen: every responsible person of the open pull requests older than 24 hours of the workgroup with the hub's numbers, search and two orders (§5.6, PR-STALE-BY-PERSON)
+  - Right: wg:read
 - Route: `/o/:org/pulls/obligations` and `/o/:org/w/:wg/pulls/obligations`
   - Screen: the merged pull requests of the workgroup whose reviews or fixes are pending, with search (§5.6, ADR-1153 decision 8)
   - Right: wg:read (fix: wg:write)
@@ -1348,6 +1351,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The chart stands in its compact form: no milestones "When free again – without further use", and the control "Data table" out of sight (`sr-only`) until it has the keyboard focus or the table is open.
   So the page opens with six figures (C14): the figure of net free and five situations; the open total is the sentence beside the heading, as on the situation view, not a figure of the summary.
 
+  While the feature `start_device_capacity` is on as well (and `device_capacity_charts`, [ADR-1291](../adr/1291-device-capacity-on-the-start-page.md); the owner, 2026-12-15: „das sind die 2 wichtigsten Kernmarken“), the page names its two parts by headings of level 2 and shows the devices between the chart and the overview of the tasks.
+  The heading "Subscriptions: net free" (`home.netfree.heading`) stands above item 2.
+  After item 3 stands the part `home.devices`: the heading "Devices: net free" (`home.devices.heading`) with the link "Open monitoring" to `/o/:org/monitoring` (`home.devices.link`), the chart "Net free over time" of the devices and below it the two hourly charts of the used device capacity.
+  Each is the component of the monitoring page (§9.1) with its read, its range switch and its range in the address, open.
+  The part belongs to the lazily loaded chunk of the screens like the start page (§12.2), and its chart code loads on first use; it reads `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-hours` with the rights of the monitoring page, and shows nothing while the organization's log is not verified for the user.
+
   The page reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range), and the counters of the situation view (`GET /v1/me/attention/summary`), and nothing more.
   The components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", and nothing is computed in the browser.
   The numbers of the tasks are those of the tiles of the situation view (`useAcross`, `tileCount`).
@@ -2155,8 +2164,7 @@ The Sessions tab marks a session `stopped` with `device_failed` "Cancelled becau
 Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation
 error code).
 
-**A move off a device short of room** (ADR-631 §9; the hub asks for a move only with `AGENT_HUB_CAPACITY_MOVE=1`,
-or without it for a task whose work VM start is stuck (ADR-953 decision 4), and writes the row at its end, also for a session released before the gate went off).
+**A move off a device short of room** (ADR-631 §9, and for a task whose work VM start is stuck ADR-953 decision 4; always, no gate since ADR-1284; the hub writes the row at the move's end).
 No step before a move: the person is not asked.
 Afterwards `TaskMoveNote`, below the device failure notice, shows the
 newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from
@@ -3078,13 +3086,13 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - **Auto-merge** (ADR-695 §10, `ui/pulls/AutoMerge.tsx`, `core/pulls/autoMerge.ts`): a row whose link carries the
   hub's `auto_merge` (`pr_link_auto_merge`; a hub before it sends none, a malformed one refuses the row) shows the line
   "Auto-merge: <state> – <reason>" exactly as the hub decided it - the state (waiting, merging, merged automatically,
-  stopped) or, without one, the setting (on, off, as the task), the reason of the closed list
+  stopped) or, without one, the setting (on, off, by default), the reason of the closed list
   `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
   "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
-  The line
-  is left out for a link that only follows its task (`inherit`) while the hub has it not in effect and gives no state.
+  `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, with or without the task's working mode `auto_merge`.
+  The line is left out for a link with the setting `inherit` only while the hub has it not in effect and gives no state (for example its task is closed or its pull request ended without the hub's merge); an open link the hub decides on always shows its state.
   Writers of the workgroup get "Auto-merge settings" in the row of an open link, closed until asked for (C6): on,
-  off or as the task (the working mode `auto_merge`), the optional extra conditions (GitHub approvals of the head 0-10,
+  off or by default (the hub merges once the pull request is finished), the optional extra conditions (GitHub approvals of the head 0-10,
   at most 20 named checks one per line, a quiet time after the last push of 0-1440 minutes; an out-of-range field is
   named and nothing is sent), and the sentence that the platform never merges into staging or main nor a change of a
   protected path.
@@ -3160,6 +3168,12 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The last one says "should be 0" and is in the bad tone while any (contracts/changes/PR-AGE-RESPONSIBLE.md).
   The figures are the hub's `counts` over every open link (the first page of `GET …/pr-links?state=open`), each a link to the full list with that filter set (`?age=stale` for the last).
   The client counts nothing itself (rule E-58): from a hub before `counts` the figures are "–".
+  While the hub sends `stale_people` (the feature `pulls_stale_by_person`, contracts/changes/PR-STALE-BY-PERSON.md) and any pull request is older than 24 hours, "By responsible person" stands directly below the figures, closed until asked for (C6; `?people=1` opens it, `ui/screens/pulls/StalePeople.tsx`).
+  Opened, it is a compact table of the first ten persons with the number of their open pull requests older than 24 hours, in the hub's order (the most first); the numbers of all persons add up to the figure.
+  When there are more than ten persons, "Show all {n}" leads to the sub-page `.../pulls/people` (`PullsPeopleScreen`, C3/C4).
+  A person is named as the rows name them, never by an ID, and leads to the full list filtered to their pull requests older than 24 hours (`?age=stale&person=<user>`).
+  The sub-page `.../pulls/people` is the sub-page shell (`FullListPage`, list `pulls.people`) with every person of the hub's `stale_people` as sent, a search over the names and the orders "Most first" (the hub's order) and "By name" (`?sort=name`).
+  An empty `stale_people` makes it say that no person has an open pull request older than 24 hours; without `stale_people` (the feature off, an older hub) it says that the breakdown is not available and leads back to the pull requests, and states nothing about the persons.
   While the hub has a further page the way on is "Show all pull requests" without a number.
   The rows stand in the order "needs action first": a kept conflict, then past the bound, a stopped auto-merge, a link without a known state, the clean ones and the ended ones, the hub's order (newest first) within each; the order reads only the hub's fields, so it never moves while the rows read their state.
   "Merged, reviews or fixes pending" stands below the list and leads to the sub-page `.../pulls/obligations` (ADR-1153 decision 8): a merged pull request is no open one, so the open list never holds it, and that sub-page reads the hub's own list of the links whose merge obligation is open (`GET …/pr-links?state=obligation`).
@@ -3174,7 +3188,12 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   After a link or an unlink on the page it reads the hub's figures anew (the first page of one row); the client computes no figure.
   Every pull request has one responsible person, the same concept as a task's (`core/pulls/person.ts`, `core/tasks/people.ts`).
   It is the person a member set for the link by hand (`assignee_id`), else the task's `assignee_id`, else the signed opener of the task; "nobody" only when it can never be known.
-  While "Responsible" is set the page reads the task rows and openers of every loaded link, so the filter takes every loaded row.
+  The hub's rule, while it sends the person of each row, takes the task's `owner_id` (an agent read as its user) in place of the signed opener and always names a person.
+  While the hub sends the person of each row (`person_id`, PR-STALE-BY-PERSON) the row shows that person and "Responsible" filters by it, so a row, the filter and the table of the landing page agree; the client then applies no rule of its own to the row.
+  While the hub has the feature `pulls_stale_by_person` on every row has a person, so "Responsible" offers no "nobody".
+  Such a row shows the hub's person as of the read of its list; a change of the person of its task shows there only when the list is read again, while a change of the link's own person on the page takes the answer's `person_id` at once.
+  While "Responsible" is set the page reads the task rows and openers of every loaded link without such a person, so the filter takes every loaded row.
+  While the hub sends `stale_people`, the page reads the hub's figures anew after a change of the person by hand (`refreshCounts`); without them it reads nothing more, because the counts do not change with a person.
   A row is two short lines: the state in words with its tone, the conflict state, `owner/name#n` as the link to GitHub, the title and the actions.
   The second line holds the task, the responsible person, the age, the migration check in one sentence, the review verdict, the auto-merge line and "Details".
   The age reads "Opened …" for a pull request a session opened and "Linked …" for one a person linked, with "Older than 24 h" in the warning tone where the hub says so.
@@ -3197,7 +3216,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   `pulls.link.close`, `pulls.link.task.search`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
   `.rows`); PR-AGE-RESPONSIBLE: `pulls.age` (`data-at`, `data-stale`; `.time`, `.stale`), `pulls.person`
   (`data-person`: a user, `pending` or `unresolvable`; `data-own`), `pulls.person.change`, `pulls.person.select`,
-  `pulls.person.saved`, `pulls.person.error`; ADR-650:
+  `pulls.person.saved`, `pulls.person.error`; PR-STALE-BY-PERSON: `pulls.stale.people`
+  (`.toggle`, `.panel`, `.overview` with `.show-all`, `.table`, `.link` with `data-person`), `pulls.people` (`.title`, `.back`, `.count`,
+  `.sort`, `.rows`, `.row` with `data-person`, `.link`, `.number`, `.none`, `.empty`, `.unavailable` with `.back`);
+  ADR-650:
   `pulls.involved.open`, `pulls.involved` (`pulls.involved.task` with `data-task`, `pulls.involved.own`,
   `pulls.involved.task-link`, `pulls.involved.line`, `pulls.involved.none` with `data-older`,
   `pulls.involved.truncated`, `pulls.involved.unverified`), `pulls.involved.loading`, `pulls.involved.error`,
@@ -4339,6 +4361,10 @@ the client shows nothing of this section and sends no `handling`.
   "Show all n" leads to the full list `/o/:org/monitoring/runner-usage` (windowed list `monitoring.runners`, search by name, order "used most" or by name, the range kept in the address, a link back to the opened chart).
   View type of the UI health report: `monitoring.runners`.
   The client computes no figure: core hours are the hub's core-seconds shown in hours.
+- Used device capacity per hour (`08-monitoring.md` §6.3a, feature `start_device_capacity`, ADR-1291): while the switch is on, the page shows below the two charts "Used device capacity per hour", closed until asked for like them (`hours`, its range `hours_range`).
+  Opened, one range switch (as above) and two stacked bar charts of `GET /v1/monitoring/runner-hours`, one bar per UTC hour in core hours: "Per hour by person" (each person named by the member list, "you" for oneself; beyond four people the three who used most and "n further people") and "Per hour by kind" ("Claude sessions", "Ubuntu VMs", "CI").
+  No figure of their own stands above them (C14); the tooltip and the data table name each part and the hub's total of the hour; an hour the hub has not computed yet is a gap, and one sentence names from when the hours are complete.
+  The same component stands open on the start page of net free (§4.0, ADR-1291).
 
 ### 9.2 Audit
 
@@ -4348,6 +4374,10 @@ the client shows nothing of this section and sends no `handling`.
   name, action, result, target names (decrypted where available), link to the referenced event.
   Admin: "Verify chain"
   (`GET /v1/orgs/{org}/audit/verify`) with result.
+  The result shows what the hub's job `audit.verify` stored (ADR-1191), from the answer's fields only.
+  Its statement is the hub's `state`, each with its catalog text and colour: `intact` (the chain is intact), `pending` (no broken row found so far, not every row verified yet), `broken` (the chain is broken) and `broken_row` (broken at the row of `broken_seq`).
+  An answer without `state` (an older hub) shows what `ok` says, as before.
+  Below that it shows the last verified row with the time of `verified.at`, the number of rows not verified yet, and the newest complete re-check from row 1 (`swept`) or that there was none yet.
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
   "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the
@@ -4509,6 +4539,82 @@ task by its number and, where the caller reads it, its title.
   (100 rows at first, 50 per move, at most 200 rendered).
   View types of the UI health report: `costs`,
   `costs.people`, `costs.person`, `costs.tasks`, `costs.models`, `costs.person-models`.
+
+### 9.3a AI value overview (`/o/:org/costs/value`)
+
+**(new, [ADR-1164](../adr/1164-ai-value-overview.md); feature `ai_value`.)**
+What the tokens of the organization are worth, valued twice: as the subscription value and as the API value.
+Both are comparison values: nothing is charged, and every page of the overview says so in one line below its title ("Both are comparison values: nothing is charged.").
+Every figure, share, count and order is the hub's (`GET /v1/orgs/{org}/costs/value`, 03-api.md §4.11b); the client sums, divides and orders nothing.
+The answer carries both views at once; the view switch only chooses which of the hub's figures and which of the hub's orders a page shows.
+The pages read their answer as the pages of the cost monitoring do (`useReads` of `web/src/ui/screens/costs/useCosts.ts`, `useFreshReload`): on every visit and change, then again as every page that reads once on mount, an answer only for the request it was read for, nothing kept between two visits.
+The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`, its texts the lazily loaded area `value` (`web/src/core/i18n/lazy/value.*.json`, German and English).
+
+- **Feature switch.**
+  The six routes (`/o/:org/costs/value`, `/o/:org/costs/value/tasks`, `/o/:org/costs/value/people`, `/o/:org/costs/value/models`, `/o/:org/costs/value/assumptions`, `/o/:org/costs/value/subscriptions`) stand in `web/src/ui/screens/costs/routes.tsx` with `handle: { feature: 'ai_value' }` (`AI_VALUE_ROUTE` of `web/src/core/work/features.ts`).
+  The router leaves them out while the hub has the feature off.
+  They do not depend on `cost_monitoring`: either feature is served alone.
+- **Navigation.**
+  An entry of its own, "AI value" ("KI-Gegenwert"), in the category "Monitoring and audit" right after "Costs", hidden while the hub has the feature off (`web/src/ui/screens/costs/nav.ts`).
+  It is no link of the costs pages, because the costs pages are gone while `cost_monitoring` is off and the overview must still be reachable.
+  It is the current page on its own sub-pages; "Costs" names its own sub-pages one by one (`also`) instead of every page below its path, so it is not the current page on the AI value overview.
+- **View.**
+  The shared range switch of the charts (`RangeSwitch`) with "Subscription value" (the default) and "API value".
+  The view is part of the address (`?view=api`; the default view leaves the address as it is), kept beside the period of §9.3, so a link and a reload open the same view and every sub-page keeps both.
+- **Period.**
+  The period switch, its address, its refusals and the spread line are those of §9.3 (`PeriodBar`, `useCostPeriod`).
+- **Overview** (`/o/:org/costs/value`, a calm landing page of §12.3c):
+  1. Four headline figures of the chosen view (`Overview` figures): the value in the period, the price per million tokens ("none" while the period has no tokens), the tokens consumed and the number of tasks.
+  2. One line that says what the chosen view's value is.
+  3. One line that compares both prices per million tokens, shown while the hub names both.
+  4. One line with the hub's `factor` ("The API value is {factor} times the subscription value."); while it is null the line says the hub's reason `factor_reason` (`no_subscriptions`, `no_priced_subscription`, `subscription_cost_zero`, `no_tokens`), a code the client has no sentence for, or a missing reason, as "No factor for this period."; the client works out no reason of its own.
+  5. The spread line ("Before {time} the tokens are spread evenly over each session's lifetime.") while the hub names `recorded_since` and the code `spread_before_recorded_since`, the time in the answer's time zone.
+  6. Side by side where there is room: the people and the tasks with the highest value of the chosen view, the first five rows of the hub's lists (ordered by the view: `people_sort` and `tasks_sort` `subscription_desc`, the API view the hub's default), each with "Show all {n}" (n = `totals.people`, `totals.tasks`) to its full list.
+  7. A person row names the person by the member list (`NameWithId`), the number of tasks, the chosen view's value, the tokens and the hub's share as a `UsageBar` (`api_share` in the API view, `tokens_share` in the subscription view, which is the share of the subscription value).
+  8. A task row names the task with the costs pages' own `TaskName` (its number and, where readable, its title with the link to its tab Consumption; "Task #N · not readable for you" otherwise), its responsible person, the chosen view's value and the tokens.
+  9. Closed until asked for (C6): "By model" (`?models=1`; the first five of the hub's `models`, "Show all {n}" with n = `models_count`) and "Course" (`?course=1`; one bar chart of the chosen view's `series` over the hub's buckets, in a chart series token of §12.3a).
+  10. One line that the subscription value rests on the tiers, their prices and further assumptions, with the link "Every assumption and the prices per tier" to the assumptions page, the one place of the tiers and the assumptions of the period (the overview shows neither).
+- **Full lists** (`/o/:org/costs/value/tasks` with `?tasks=all`, `/o/:org/costs/value/people` with `?people=all`, `/o/:org/costs/value/models`; `FullListPage`, list ids `value.tasks`, `value.people`, `value.models`).
+  The rows as on the overview, the period and the view switch above them.
+  The order control (`?sort=`) offers the hub's orders of the chosen view, its default first: the view's value descending and ascending, in the API view also the tokens, for tasks also the task's number, for people also the number of tasks.
+  The subscription view offers no order by tokens, because the hub's subscription value gives the same order.
+  The search filters the rows the page holds (tasks by "Task #N" and the responsible person, people by name, models by name).
+  A list the hub cut says so in the line of §9.3 with the hub's cap (`limits`).
+- **Assumptions and prices** (`/o/:org/costs/value/assumptions`, a calm landing page).
+  The subscription cost of the period ("{cost}, from {priced} of {count} counted subscriptions"), then the hub's `tiers` in a `ResponsiveTable`: tier, subscriptions, active days, the monthly price in force at the end of the period ("No price" while null, with "{n} other prices in the period" while `price_changes` is above 0), the cost and the hub's share as a `UsageBar`.
+  One line names the counted subscriptions without a tier (`unassigned`) while there are some.
+  The tiers are the closed list of the contract, translated by the client ("Pro", "Max 5x", "Max 20x", "Team Standard", "Team Premium", "Enterprise").
+  "What applies to this period" lists every code of `assumptions` that is not one of the method as a sentence; "How the values are computed" (`?method=1`, closed by default) lists the eleven codes of the method.
+  Every one of the 18 codes has a sentence in German and English, `view_only_not_counted` among them (a subscription only shared to look at - not assigned to the organization by an active member or through the operator pool, and not serving one of its sessions in the period - is not counted).
+- **Stored settings.**
+  For an organization admin (the organization's log) the assumptions page and the subscriptions page read the stored settings (`GET /v1/orgs/{org}/costs/value/settings`): the newest price of every tier and the newest tier of every subscription.
+  They read them on every visit and again after every save, keeping the settings shown until the new ones are read; until they are read the page says so, and a failed read names its reason with "Reload".
+  A member who is no admin never asks for them (the hub refuses them with `403 forbidden`, and anyone who is no member of the organization with `404 not_found`).
+- **Prices per tier.**
+  An admin gets one field per tier in US dollars, prefilled with the stored price, not with the price of a period (an empty field: no price).
+  "Save prices" sends the tiers whose field changed (`PUT /v1/orgs/{org}/costs/value/settings`, `prices`), says "Saved" or "Saved: nothing changed" from the hub's `written`, and reads the stored settings and the answer again; the page shows no figure computed from the change.
+  A field that holds no price is marked and stops the save; a refused save names its reason.
+  Every other member reads the prices in the table of the tiers and one line says that an admin sets them.
+- **Counted subscriptions** (`/o/:org/costs/value/subscriptions`, `FullListPage`, list id `value.subscriptions`).
+  The hub's `subscriptions` (an admin's answer only), each named by its owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "No active member of the organization" while it has neither (`owner_id` null and `pool` false: its owner is no active member, also an operator whose pool no longer reaches the organization).
+  No part of its ID is shown (C9 of §12.3c): the row's tier and the creation of its record tell two records of one owner apart, and the copy control of `NameWithId` gives the ID on request.
+  Each row also shows its stored tier, when its record was created, its active days, its cost and why it is counted.
+  The search filters by that name.
+  An admin chooses the tier in a select, which waits until the stored settings are read; the choice is saved at once (`assignments`) and the page reads the stored settings and the answer again.
+  The client suggests no tier: the plan of a subscription is sealed in its record, and the client does not read it for this page.
+  A member is told that only an admin sees the single subscriptions.
+- **Overlap with the cost monitoring.**
+  The headline API value repeats the computed token costs of `/o/:org/costs`, and `/o/:org/costs/value/models` in the API view shows the per-model token value and tokens of `/o/:org/costs/models`.
+  The AI value pages keep both figures: the owner's order of 2026-12-14 for this overview asks for the API value under one view switch with the subscription value, applied to every figure, the chart, the ranking and the breakdown by model, and the pages must work while `cost_monitoring` is off.
+  The overlap is a kept one of [ADR-642](../adr/642-every-view-in-one-place.md) §6 ("Kept, with the reason"), which quotes the order; `KEPT` of `web/tests/ui/one-place.test.tsx` points there (`ValueHeadline`, `ValueModelsScreen`).
+  While the hub has `cost_monitoring` on, the overview links below its headline to `/o/:org/costs` and the models page to `/o/:org/costs/models`, each with the period kept.
+- **Who sees it.**
+  Every active member of the organization; for anyone else, and while the feature is off, the hub answers `404 not_found` and the page shows "not found" like any unknown address.
+- **Empty, loading, failure.**
+  Each page shows every state of its read as the pages of §9.3 do, with their `ReadState` and `StaleFailure` in the words of the area `value` (the stored settings in those of `value.settings`): "Loading" until the first answer, a failure with its reason and "Reload" while nothing was read, and a failed re-read with its reason beside the figures or rows it keeps.
+  A period without tokens says "No tokens in this period." and shows the figures at 0.
+- Volume: the lists of the overview are bounded by the hub (10 rows, five shown); the full lists are windowed (`e2e/volume/value.spec.ts`).
+  View types of the UI health report: `costs.value`, `costs.value-tasks`, `costs.value-people`, `costs.value-models`, `costs.value-assumptions`, `costs.value-subscriptions`.
 
 ## 10. Build, reproducibility, CSP, SRI, security page
 

@@ -8,10 +8,12 @@ the watch reports the facts of the pull request's current head (`item`) and carr
 with no other identity.
 
 **Order** (`order_of`): the item's `auto_merge` as the contract gives it - `identity_id`, `protected_paths`,
-`release_bases`, `checks` and `attempt` (null or `{id, head_key, facts_key}`). An order that misses a field or holds
-one out of form is no order: its facts are reported null (ADR-820 section 4, `decision_missing`), never filled with a
-default of the device's own, and its attempt is not carried out. An `identity_id` null, which the hub sends only for a
-link whose attempt's outcome it has not taken while the workgroup holds the link (switch off, no valid merge account),
+`release_bases`, `checks` and `attempt` (null or `{id, head_key, facts_key, merge_method}`; an attempt without a
+method of `ORDERED_METHODS` is out of form), and the flags `by_class` and `finished` (true or absent). An order that
+misses a field or holds one out of form is no order: its facts are reported null (ADR-820 section 4,
+`decision_missing`), never filled with a default of the device's own, and its attempt is not carried out. An
+`identity_id` null, which the hub sends only for a link whose attempt's outcome it has not taken while the workgroup
+holds the link (switch off, no valid merge account),
 names no account: the device reads nothing and carries nothing out (with an `attempt` such an order is out of form).
 
 **Pending attempt** (`pending_attempt`, `unbegun`): for a link whose outcome is pending and that may not carry it out
@@ -59,17 +61,26 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   carried over a head that only merged the base counts for Ready only, never for a merge, ADR-1153 - judged as the
   review rule of every merge judges it, `review_rule.review2_of`): `clean`
   with defects 0 and, where the central approval policy names a Review 2 model for the base
-  (`review_rule.central_model`), that model on every pass lane; `defects` with any (also a blocking one), else
-  `missing` - also for a run of another model, for an opener in `one_review_authors` of the trusted file (it waives no
-  Review 2 for a merge, ADR-1153) and when it cannot be read;
-- `checks`: the check runs and statuses of the head together with those of GitHub's merge commit (`merge_commit_sha`)
-  as Ready reads them (`merge.checks_state` over both lists): `failure`, `pending`, `success`, `none`; a list read only
-  in part, or not at all, `failure`. Stricter for what the trusted file's `lifecycle` requires (`required_lifecycle`:
-  `required_workflows`, the `conditional_workflows` the base or a label of the pull request selects, and the
-  `required_checks` of those workflows, matched as `agent_cli.pr_lifecycle.required_check_matches` does): every
-  required workflow needs its deciding run on the head or the merge commit (`GET /actions/runs`, `workflows_state`) and
-  every required check a run or status on them (`required_state`), each `success` only - a skipped, neutral, cancelled
-  or other conclusion is `failure`, one that is missing or still runs `pending`;
+  (`review_rule.central_model`), that model on every pass lane, and only when its block names exactly the head and
+  reports the integer defects 0 (`judged`: a second run of an older head the guard lets cover the head is `missing`);
+  `defects` with any (also a blocking one), else `missing` - also for a run of another model, for an opener in
+  `one_review_authors` of the trusted file (it waives no Review 2 for a merge, ADR-1153) and when it cannot be read;
+- `checks`: the check runs and statuses of the head together with those of GitHub's merge commit (`merge_commit_sha`),
+  each of which must have run and passed (`ran_state` over both lists, stricter than Ready's `merge.checks_state`): a
+  run `success` only - skipped, neutral, cancelled and every other conclusion `failure` -, a status `success` only.
+  Left out are only the documented skips (`documented_skip`): the runs of the workflows the trusted file lists in
+  `lifecycle.ignored_workflows`, matched by their check suite whatever their conclusion (`ignored_suites`), and, for a
+  run without a check suite, the cancellers' skipped `nothing to run` job of ADR-957 (`CANCELLER_JOB`), plus the
+  placeholder of a matrix job that never expanded (`placeholder`). `none` when no check ran (none at all, nothing but
+  such runs, or only the verdicts on the pull request - the guard's status, the gate's check run, `agent/migrations` -,
+  which test nothing), which never passes; a list read only in part, or not at all, and workflow runs that do not read
+  while the lifecycle names ignored workflows, `failure`. Stricter still for what the trusted file's `lifecycle`
+  requires (`required_lifecycle`: `required_workflows`, the `conditional_workflows` the base or a label of the pull
+  request selects, and the `required_checks` of those workflows, matched as
+  `agent_cli.pr_lifecycle.required_check_matches` does): every required workflow needs its deciding run on the head or
+  the merge commit (`GET /actions/runs`, `workflows_state`) and every required check a run or status on them
+  (`required_state`), each `success` only - a skipped, neutral, cancelled or other conclusion is `failure`, one that is
+  missing or still runs `pending`;
 - `migrations`: `undeclared` when the base declares no `.agent/migrations.json`, else the head's status
   `agent/migrations` (`success`, `failure` also for `error`, `pending`, `missing`); unread `failure`;
 - `changes_requested`: a review `CHANGES_REQUESTED` that is the newest approving, requesting or dismissed review of its
@@ -98,19 +109,63 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   the time of the read a quiet time never passes (fail closed), without a quiet time the merge goes on.
 
 **Classes** (ADR-695 addendum of 2026-12-14; `classes_of`, `change_class`). An order with `by_class` true is a link
-only the classes of its repository make a candidate; for it the facts carry `change_class` too (no other order does,
-so an older hub never gets the field). The class is decided from the trusted `.github/auto-merge.json` of the default
-branch's tip (`CLASSES_PATH`; schema `auto-merge/v1`: `classes.markdown` and `classes.tests`, each `paths` - 1-64
-`gitignore`-like globs, `matches` - and optional `except`) and the pull request's full list of changed paths at the
-head (`changed_paths`: every file, both paths of a rename; a deletion is a change of its path): `markdown` when every
-path is a `.md` file that the class's `paths` match and its `except` does not, else `tests` likewise without the `.md`
-rule, else `none` - also for an empty list, a list GitHub may have cut or that does not read, a missing file, a file
-out of form (an unknown key, a pattern out of form) or a class the file does not name. A head in no class needs no
-other fact: its facts are reported at once with every other fact at its failing value (`unclassed`), so a link in no
-class costs the trusted file and the file list, not the guard's reads. The patterns are the repository's, never the
-device's: a repository without the file has no class. After an attempt of such an order merged, the device posts one
-comment on the pull request with the merge account naming the class and the head (`report_merge`; a comment that
-fails changes nothing of the outcome).
+whose setting is `inherit` while its task's mode is off; for it the facts carry `change_class` too (no other order
+does, so an older hub never gets the field). Since the owner decision of 2026-12-14 such a link is a candidate on
+every head, so all its facts are read and the class is reported for the audit only. The class is decided from the
+trusted `.github/auto-merge.json` of the default branch's tip (`CLASSES_PATH`; schema `auto-merge/v1`:
+`classes.markdown` and `classes.tests`, each `paths` - 1-64 `gitignore`-like globs, `matches` - and optional `except`)
+and the pull request's full list of changed paths at the head (`changed_paths`: every file, both paths of a rename; a
+deletion is a change of its path): `markdown` when every path is a `.md` file that the class's `paths` match and its
+`except` does not, else `tests` likewise without the `.md` rule, else `none` - also for an empty list, a list GitHub
+may have cut or that does not read, a missing file, a file out of form (an unknown key, a pattern out of form) or a
+class the file does not name. The patterns are the repository's, never the device's: a repository without the file
+has no class. After an attempt of a head in a class merged, the device posts one comment on the pull request with the
+merge account naming the class and the head (`report_merge`; a comment that fails changes nothing of the outcome);
+every merge of the hub is told to the task ("Told").
+
+**Finished** (owner decision of 2026-12-14: "du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es
+machen musst ist es ein bug!"). An order with `finished` true comes from a hub that merges every finished pull
+request by default; its facts carry eight more, each measured and never judged here (no other order carries them,
+so an older hub, whose contract forbids an unknown fact, never gets one):
+
+- `head_release`: the head is a branch of the same repository named in the hub's `limits.release_heads`, without
+  case (`merge_release.release_facts`); true when the hub names none or the head's repository does not read;
+- `review1`: the first run the guard counts on the head (`select_review_comment`, `review1_of`): `clean` with defects
+  0, `defects` with any, `missing` without one or when the review's facts do not read;
+- `guard_source`: `approval` where the shipped approval policy removed the repository's guard (the fact `guard` is
+  then the check run `agent/approval`), else `status` (`guard_of`);
+- `migration_files`: a changed path is a `.sql` file directly in a series directory the base declares
+  (`migration_files`); true when that does not read;
+- `wording`: the title and text keep the repository's rule (`text_keeps`; also folded into `criteria` as before);
+- `merge_methods`: the methods GitHub allows on the base (`merge_methods`: the repository's `allow_*` settings and the
+  `allowed_merge_methods` of every `pull_request` rule active on the base; none when nothing names them or a read
+  fails);
+- `light_missing`: a workflow the trusted lifecycle requires has no run at all on the head or the merge commit
+  (`lifecycle_of`); false when it requires none or the runs do not read;
+- `red_checks`: a check run or status of the head or the merge commit failed (`merge.checks_state`) other than the
+  verdicts on A38 themselves - the gate's check run `agent/approval` and the guard's status `A38 / report (<base>)`,
+  which stay red while the light checks are missing (`own_verdicts`); true when the lists do not read whole. Unlike
+  `checks` it leaves out agent CI's merge gate as well, which holds a head whose light checks never ran.
+
+**Dispatch** (`dispatch`): the hub's answer may order the start of the CI gate of ADR-902 for a head without light
+checks (`{head_key, workflow}`); the device starts it with the merge account (`DISPATCH_TYPE`, `actions: write`) by
+`workflow_dispatch` on the default branch with the input `pr`, only while the head is still the ordered one, and
+never twice for one order. A repository without that workflow (GitHub's `404` of the start) is told to the task
+(`NO_WORKFLOW`), since nothing else would show why the light checks never start; any other failed call is told as
+well, with its code (`NOT_DISPATCHED`, `failure_code`), because the hub does not order the start again for that head.
+
+**Ready** (`ready`): the hub's answer may order a finished draft marked ready for review (`{head_key}`); the device
+marks it with the merge account (`READY_TYPE`, the GraphQL mutation of `pull_update.TO_READY`) only while the head is
+still the ordered one and the pull request still a draft, and never twice for one order. Its light checks are then
+started by a later `dispatch`, as for any pull request that is no draft. The hub's `readied` notice is handed only
+when the mutation went through; a failed call is told instead, with its code (`NOT_READY`): the pull request is still a
+draft and the hub does not order it again for that head.
+
+**Told** (`tell_text`): the answer's `tell` (merged, refused, stopped, readied, or the reason that holds a finished
+head) is
+written as a notice here, with the repository, the number and the head the device read (`TELL_TEXTS`; a head it did not
+read as `UNKNOWN_HEAD`) and a red guard in the words of its source (`GUARD_TEXTS`: the guard's status or the gate's
+check run `agent/approval`), and the watch hands it to the link's session; the hub never sees the text.
 
 **The checks of `github.merge` in the facts.** Three checks of `github.merge` that no fact of the contract names are
 reported as the failing value of the nearest fact, so the hub never orders a merge `github.merge` would refuse (the
@@ -137,13 +192,20 @@ its light checks (`checks_rule.refusal`) - and the migration check against the c
 (`merge.migration_refusal`).
 A protected base or a rule or gate that does not hold is `refused` `rights_denied`, a migration refusal `refused`
 `merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the device
-call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`, with the merge account
-(`MERGE_TYPE` scope); GitHub's `405` is `refused` `rights_denied`, `409` `refused` `merge_outdated`, any other failure
-`refused` `upstream_error` (`github_not_connected` when the account cannot be opened). Any failure before the call -
-the lock's bounded wait ran out, the base or a check did not read - is `outdated` and nothing is called (no refusal of
-the head). The outcome is kept until the hub took the
+call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and the `merge_method` the hub ordered, with the
+merge account (`MERGE_TYPE` scope); GitHub's `405` is `refused` `rights_denied`, `409` `refused` `merge_outdated`, any
+other failure `refused` `upstream_error` (`github_not_connected` when the account cannot be opened). A failure that may
+have lost GitHub's answer (a timeout, a `5xx`, an answer out of form) is never `refused` on the first read: when GitHub
+then reports the pull request merged at the ordered head it is `merged`, else the row keeps no outcome (`UNSETTLED`) and
+is settled like a row the daemon stopped in, on a later round and never in the round of the call - GitHub may complete
+the merge moments later; whether it did is decided by the hub's next order and the pull request, never by a timer of
+the device (ADR-820). Settled without a merge of the ordered head it is `outdated` with the code `upstream_error`, which
+the hub counts against the head like a refusal (three stop the link). Any failure before
+the call - the lock's bounded wait ran out, the base or a check did not read - is `outdated` and nothing is called (no
+refusal of the head). The outcome is kept until the hub took the
 report that carried it (`outcome_of`, `acknowledge`); a row the daemon stopped in during the merge call is settled by
-the pull request itself, read with the merge account: `merged` when GitHub reports it merged, else `outdated` - so
+the pull request itself, read with the merge account: `merged` when GitHub reports it merged - at exactly the ordered
+head while the order still names the attempt (`merged_now`) -, else `outdated` - so
 while the order names no merge account (`identity_id` null), or the device cannot open the link, it is reported only
 once the account is valid again and the link opens, and nothing merges meanwhile - unless the hub answers that it no
 longer awaits it ("Settled"). The wipe of a closed task keeps the task's rows until each is reported
@@ -176,9 +238,11 @@ from agent_runner.github import (
     checks_rule,
     keeper,
     merge,
+    merge_release,
     migration_numbers,
     ops,
     pull_text,
+    pull_update,
     review_rule,
 )
 from agent_runner.github.a38 import Transient
@@ -202,8 +266,23 @@ MAX_CLASS_PATTERNS = 64
 CLASS_PATTERN_RE = re.compile(r"^[ -~]{1,255}$")
 DEFAULT_BASES = ("develop",)
 MIGRATIONS = "agent/migrations"
-MERGE_TYPE = "github.merge"
-"""The scope of the merge call's client (`app.WANTED`: `contents: write`)."""
+MERGE_TYPE = merge_release.TYPE
+"""The scope of the merge call's client (`app.WANTED`: `contents: write`): the type of `github.merge`."""
+ORDERED_METHODS = ("merge", "squash")
+"""The merge methods an attempt may name (the hub's choice, `auto_merge_order.merge_method`)."""
+DISPATCH_TYPE = "github.ci_dispatch"
+"""The scope of the client that starts the CI gate (`app.WANTED`: `actions: write`, `dispatch`)."""
+NO_WORKFLOW = "no_workflow"
+"""The device's own notice of a `dispatch` GitHub answered `404`: the repository has no such workflow (`dispatch`)."""
+NOT_DISPATCHED = "dispatch_failed"
+"""The device's own notice of a `dispatch` whose call failed otherwise, with the failure's code (`dispatch`)."""
+NOT_READY = "not_ready"
+"""The device's own notice of a `ready` whose call failed, with the failure's code: the pull request is still a draft
+(`ready`)."""
+READY_TYPE = "github.ci_ready"
+"""The scope of the client that marks a draft ready for review (`app.WANTED`: `pull_requests` and `contents` write,
+`ready`)."""
+WORKFLOW_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}\.ya?ml$")
 READS = ("pull_requests", "issues", "checks", "statuses", "actions")
 """What the facts' client reads beyond `contents` (`app.reading`): the pull request, its files, reviews, comments,
 commits and timeline, the head's check runs, statuses and workflow runs (the repository activity is `contents`)."""
@@ -219,9 +298,20 @@ MAX_APPROVALS = 100
 MAX_COMMITS = 250
 """GitHub lists at most this many commits of a pull request: a list that long may be cut (`criteria` false)."""
 MERGED, REFUSED, OUTDATED = "merged", "refused", "outdated"
-REFUSALS: Mapping[int | None, str] = {405: "rights_denied", 409: "merge_outdated"}
-"""GitHub's refusals of the merge call as `github.merge` passes them on (`merge._put`); any other is
-`upstream_error`."""
+UNSETTLED = "unsettled"
+"""What `carry_out` answers for an attempt whose merge call's answer was lost and that GitHub does not report merged
+at the ordered head yet: its row keeps no outcome, and `outcome_of` settles it on a later round, never this one."""
+REFUSALS: Mapping[int | None, str] = {
+    403: "rights_denied",
+    405: "rights_denied",
+    409: "merge_outdated",
+    422: "rights_denied",
+}
+"""GitHub's clear refusals of the merge call: `405` (not mergeable by its rules) and `409` (the head moved) as
+`github.merge` passes them on (`merge._put`), and `403` (the merge account may not merge) and `422` (GitHub refuses the
+request, for example a merge method the base does not allow) as `rights_denied` - each `refused`, counted against the
+head. Any other failure - a timeout, a `5xx`, an answer out of form - is `upstream_error`, whose outcome stays unsettled
+until GitHub tells whether it merged (`carry_out`)."""
 CHECK_REFUSALS: Mapping[str, str] = {"branch_protected": "rights_denied", "rights_denied": "rights_denied"}
 """The refusals of `github.merge`'s own checks (`merge._decide`) that refuse the attempt, by the code it reports (the
 contract's codes: a protected base is `rights_denied`); its other refusals - not open or a draft, another head - mean
@@ -250,6 +340,9 @@ class Attempt:
     id: str
     head_key: str
     facts_key: str
+    merge_method: str = "merge"
+    """The method of the merge call the hub chose (module docstring, "Attempt"); an order without it is out of
+    form."""
 
 
 @dataclass(frozen=True)
@@ -264,7 +357,9 @@ class Order:
     pending: str | None = None
     """The ID of `pending_attempt`: reported, never carried out (module docstring, "Pending attempt")."""
     by_class: bool = False
-    """Only the classes of the repository make the link a candidate (module docstring, "Classes")."""
+    """Neither the setting nor the mode wants the link: its head's class is reported (module docstring, "Classes")."""
+    finished: bool = False
+    """The hub decides the owner's rule of 2026-12-14: the facts of it are reported (module docstring, "Finished")."""
 
 
 @dataclass(frozen=True)
@@ -315,15 +410,17 @@ def _names(value: object, low: int, high: int) -> tuple[str, ...] | None:
 
 
 def attempt_of(value: object) -> Attempt | None:
-    """An attempt `{id, head_key, facts_key}` in its form, else None."""
+    """An attempt `{id, head_key, facts_key, merge_method}` in its form, else None (also without a method of
+    `ORDERED_METHODS`: the device chooses none of its own)."""
     if not isinstance(value, Mapping):
         return None
     ident, head, facts = value.get("id"), value.get("head_key"), value.get("facts_key")
-    if not isinstance(ident, str) or not UUID_RE.fullmatch(ident):
+    method = value.get("merge_method")
+    if not isinstance(ident, str) or not UUID_RE.fullmatch(ident) or method not in ORDERED_METHODS:
         return None
     if not isinstance(head, str) or not KEY_RE.fullmatch(head) or not isinstance(facts, str):
         return None
-    return Attempt(ident, head, facts) if KEY_RE.fullmatch(facts) else None
+    return Attempt(ident, head, facts, str(method)) if KEY_RE.fullmatch(facts) else None
 
 
 def pending_of(value: object) -> str | None:
@@ -345,9 +442,9 @@ def order_of(value: object) -> Order | None:
     checks = _names(value.get("checks"), 0, 20)
     if identity is not None and (not isinstance(identity, str) or not UUID_RE.fullmatch(identity)):
         return None
-    # the contract knows only `by_class: true` (absent otherwise)
-    by_class_out_of_form = "by_class" in value and value["by_class"] is not True
-    if attempt is ... or paths is None or bases is None or checks is None or by_class_out_of_form:
+    # the contract knows only `by_class: true` and `finished: true` (absent otherwise)
+    flags_out_of_form = any(name in value and value[name] is not True for name in ("by_class", "finished"))
+    if attempt is ... or paths is None or bases is None or checks is None or flags_out_of_form:
         return None
     ordered = attempt_of(attempt)
     if attempt is not None and (ordered is None or identity is None):
@@ -357,7 +454,7 @@ def order_of(value: object) -> Order | None:
         pending = pending_of(value["pending_attempt"])
         if pending is None or ordered is not None:
             return None
-    return Order(identity, paths, frozenset(bases), checks, ordered, pending, "by_class" in value)
+    return Order(identity, paths, frozenset(bases), checks, ordered, pending, "by_class" in value, "finished" in value)
 
 
 # -- the facts -------------------------------------------------------------------------------------------------------
@@ -526,30 +623,34 @@ async def approval_state(client: GitHubClient, repo: str, head: str, policy: app
     return "success" if newest.get("conclusion") == "success" else "failure"
 
 
-async def guard_state(client: GitHubClient, repo: str, head: str, base_ref: str) -> str:
-    """The guard's status on the head, or the gate's verdict where the policy removed the guard (module docstring)."""
+async def guard_of(client: GitHubClient, repo: str, head: str, base_ref: str) -> tuple[str, str]:
+    """`guard` and `guard_source` (module docstring): the gate's verdict (`approval`) where the shipped policy removed
+    the repository's guard, else the guard's commit status (`status`, also when the policy does not load)."""
     name = approval_policy.GUARD_CHECK.replace(approval_policy.BASE_TOKEN, base_ref)
     try:
         policy = approval_policy.load()
+    except approval_policy.PolicyInvalid:
+        return "failure", "status"
+    try:
         if policy.a38_for(repo)[1]:
-            return await approval_state(client, repo, head, policy)
+            return await approval_state(client, repo, head, policy), "approval"
         found = await approval_gate.trusted_states(client, repo, head, (name,), policy.a38_accounts)
-    except (GitHubError, approval_policy.PolicyInvalid):
-        return "failure"
+    except GitHubError:
+        return "failure", "approval" if policy.a38_for(repo)[1] else "status"
     state = found.get(name)
     if state is None:
-        return "missing"
-    return {"success": "success", "pending": "pending"}.get(state, "failure")
+        return "missing", "status"
+    return {"success": "success", "pending": "pending"}.get(state, "failure"), "status"
 
 
 Lists = tuple[list[dict[str, Any]], list[dict[str, Any]]]
 
 
 async def _lists(client: GitHubClient, repo: str, sha: str) -> Lists | None:
-    """The check runs and statuses of a commit (`merge.checks_of`), None when they were read only in part or not at
-    all."""
+    """The check runs and statuses of a commit (`merge.checks_of`, each run with its check suite), None when they were
+    read only in part or not at all."""
     try:
-        found = await merge.checks_of(client, repo, sha)
+        found = await merge.checks_of(client, repo, sha, suites=True)
     except GitHubError:
         return None
     if found["truncated"] is True:
@@ -629,12 +730,57 @@ def required_state(names: tuple[str, ...], runs: list[dict[str, Any]], statuses:
         found = [
             str(run["conclusion"]) if run["status"] == "completed" else "pending"
             for run in runs
-            if check_matches(run["name"], required)
-            and not (run["conclusion"] in {"skipped", "neutral"} and "${{" in run["name"])
+            if check_matches(run["name"], required) and not placeholder(run)
         ]
         found += [str(status["state"]) for status in statuses if check_matches(status["context"], required)]
         states += found or ["pending"]
     return _worst(states)
+
+
+def placeholder(run: Mapping[str, Any]) -> bool:
+    """A skipped or neutral run of a matrix job that never expanded (`${{` in its name): the guard documents it as no
+    result (`agent_cli.pr_lifecycle.is_unexpanded_github_expression`); one of the documented skips
+    (`documented_skip`)."""
+    return run["conclusion"] in {"skipped", "neutral"} and "${{" in str(run["name"])
+
+
+CANCELLER_JOB = "nothing to run"
+"""The one job of the canceller's called workflow (`ci-cancel-nothing.yml`, ADR-957 point 4): skipped by design, its
+check run is named `nothing to run` or `<calling job> / nothing to run`."""
+
+
+def documented_skip(run: Mapping[str, Any], ignored: frozenset[int]) -> bool:
+    """A check run that is no result of the head (`ran_state`): a placeholder (`placeholder`), a run of a workflow the
+    trusted lifecycle ignores (its check suite in `ignored`, `ignored_suites`), or - only for a run GitHub names no
+    check suite for, where the suite cannot decide - the skipped `nothing to run` job of a canceller (`CANCELLER_JOB`).
+    A run with a suite outside `ignored` is a result, whatever its name."""
+    suite = run.get("suite")
+    if placeholder(run) or (suite is not None and suite in ignored):
+        return True
+    name = str(run["name"])
+    canceller = name == CANCELLER_JOB or name.endswith(" / " + CANCELLER_JOB)
+    return suite is None and canceller and run["status"] == "completed" and run["conclusion"] == "skipped"
+
+
+def ran_state(
+    runs: list[dict[str, Any]],
+    statuses: list[dict[str, Any]],
+    verdicts: frozenset[str],
+    ignored: frozenset[int] = frozenset(),
+) -> str:
+    """The state of every check of the head and the merge commit for an automatic merge (module docstring, `checks`):
+    the documented skips are left out (`documented_skip`: placeholders, the runs of the lifecycle's ignored workflows
+    `ignored`, the cancellers' `nothing to run`); `none` when no check ran - none at all, only such skips, or only the
+    verdicts on the head (`verdicts`: the guard's status, the gate's check run and `agent/migrations`, which judge the
+    pull request and test nothing) -, else each run `success` only (a skipped, neutral, cancelled or other conclusion is
+    `failure`, one that still runs `pending`) and each status `success` only (`pending` while it waits, any other state
+    `failure`), the verdicts included. Stricter than Ready's `merge.checks_state`, which takes skipped and neutral as
+    passed: a head whose only check was skipped never merges by itself."""
+    kept = [run for run in runs if not documented_skip(run, ignored)]
+    ran = [run for run in kept if run["name"] not in verdicts]
+    if not ran and all(status["context"] in verdicts for status in statuses):
+        return "none"
+    return _worst([run_state(run) for run in kept] + [status_state(status) for status in statuses])
 
 
 def workflows_state(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> str:
@@ -683,16 +829,35 @@ async def _workflow_runs(client: GitHubClient, repo: str, sha: str, number: int)
         links = item.get("pull_requests")
         if isinstance(links, list) and links and not any(ops.obj(link).get("number") == number for link in links):
             continue
-        ident = item.get("id")
+        ident, suite = item.get("id"), item.get("check_suite_id")
         runs.append(
             {
                 "path": item.get("path"),
                 "status": item.get("status"),
                 "conclusion": item.get("conclusion"),
                 "order": (str(item.get("created_at") or ""), ident if type(ident) is int else 0),
+                "suite": suite if type(suite) is int else None,
             }
         )
     return runs
+
+
+async def ignored_suites(
+    client: GitHubClient, repo: str, number: int, config: Mapping[str, Any], shas: tuple[str, ...]
+) -> frozenset[int] | None:
+    """The check suites of the workflow runs of the head and the merge commit whose workflow the trusted file's
+    `lifecycle.ignored_workflows` names (as `agent_cli.pr_lifecycle` leaves them out of Ready's inventory: the
+    cancellers of ADR-957, the CI gate); their check runs are no result of the head (`ran_state`). Empty without a
+    lifecycle or ignored workflows, without a read; None when the workflow runs do not read (fail closed)."""
+    lifecycle = config.get("lifecycle")
+    ignored = set(lifecycle.get("ignored_workflows", [])) if isinstance(lifecycle, Mapping) else set()
+    if not ignored:
+        return frozenset()
+    try:
+        runs = [run for sha in shas for run in await _workflow_runs(client, repo, sha, number)]
+    except GitHubError:
+        return None
+    return frozenset(run["suite"] for run in runs if run["path"] in ignored and run["suite"] is not None)
 
 
 async def migrations_state(client: GitHubClient, repo: str, base_ref: str, statuses: list[dict[str, Any]]) -> str:
@@ -871,12 +1036,47 @@ def hold_state(status: str, hold: Any, *, draft: bool, head: str, first_head: st
     return "none" if released else "held"
 
 
-def review2_of(status: str, comment: Mapping[str, Any] | None, model: str | None = None) -> str:
-    """`review2` of the guard's selection of the newest second run (module docstring): the review rule of every merge
-    (`review_rule.review2_of`, no waiver) in the words of the contract - a stale run or one of another model than
-    `model` is `missing`."""
-    found = review_rule.review2_of(status, comment, model)
+def judged(comment: Mapping[str, Any] | None, head: str) -> str:
+    """A counted review comment judged for an automatic merge of `head`: `clean` when its block names exactly `head`
+    (without case) and reports the integer defects 0, `defects` when it names `head` and any other integer, `missing`
+    without a comment, for a block that does not parse, that names another head - an ancestor the guard lets the review
+    cover as well - or whose defects are no integer (a bool `false` is none)."""
+    from agent_cli.a38_review import ReviewError, parse_review_block  # noqa: PLC0415
+
+    if comment is None:
+        return "missing"
+    try:
+        payload = parse_review_block(str(comment.get("body") or ""))
+    except ReviewError:
+        return "missing"
+    named, defects = payload.get("head"), payload.get("defects")
+    if not isinstance(named, str) or named.lower() != head.lower() or type(defects) is not int:
+        return "missing"
+    return "clean" if defects == 0 else "defects"
+
+
+def review2_of(status: str, comment: Mapping[str, Any] | None, head: str, model: str | None = None) -> str:
+    """`review2` of the guard's selection of the newest second run (module docstring): the one review rule of every
+    merge (`review_rule.review2_of`, no waiver, exactly `head` with the integer defects 0, as `github.merge` applies
+    it) in the words of the contract - a stale run, one of an older head, one whose defects are no integer or one of
+    another model than `model` is `missing`."""
+    found = review_rule.review2_of(status, comment, model, head=head)
     return found if found in ("clean", "defects") else "missing"
+
+
+def review1_of(first: Mapping[str, Any] | None, head: str) -> str:
+    """`review1` of the guard's choice of the first run (`select_review_comment`, module docstring): its judgement on
+    exactly `head` (`judged`) - `clean` for a counted comment that names the head and reports defects 0, `defects` for
+    one with any, `missing` without one, for a block that does not parse or for one of another head.
+
+    It is not `label_ci.review1_head`, the rule of the CI gate `ci-after-review-1.yml`: the merge needs the Review 1 the
+    guard counts (the guard's own choice of comment, poster and head, `select_review_comment`: a comment of the pull
+    request's author), while the gate judges the poster by its author association or the platform App's allowlist. The
+    hub's start of the gate is a `workflow_dispatch`, whose script reads the block as strict JSON, so a spaced
+    `"defects": 0` starts the light checks as well; only the gate's `issue_comment` trigger asks for the compact text.
+    A clean comment of an author the gate does not count (another bot) is clean here but starts no light checks
+    (`docs/platform/runbooks/auto-merge.md`, "Missing light checks")."""
+    return judged(first, head)
 
 
 @dataclass(frozen=True)
@@ -891,6 +1091,8 @@ class Guarded:
     merger: int | None = None
     people: frozenset[int] | None = None
     merger_login: str | None = None
+    review1: str = "missing"
+    """`review1_of` the guard's choice of the first run; `missing` when the review's facts did not read."""
 
 
 def poster(comment: Mapping[str, Any]) -> int | None:
@@ -931,7 +1133,7 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
         raise
     except Exception:  # fail closed: the guard's code may raise anything on an answer it does not expect
         return Guarded("unavailable", "missing")
-    review2, first_head, first_created_at = "missing", "", ""
+    review1, review2, first_head, first_created_at = "missing", "missing", "", ""
     people: frozenset[int] | None = None
     try:
         comments = a38_guard.collect_comments(guard, repo, number)
@@ -955,8 +1157,9 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
                 "stale_heads": stale,
             }
             first, _reasons = a38_review.select_review_comment(comments, **args)
+            review1 = review1_of(first, head)
             status, second = a38_review._second_run_selection(comments, **args)
-            review2 = review2_of(status, second, review_rule.central_model(repo, snap.base_ref))
+            review2 = review2_of(status, second, head, review_rule.central_model(repo, snap.base_ref))
             people = people_of(snap.author_id, (first, second))
             if first is not None:
                 record: dict[str, Any] = {}
@@ -965,17 +1168,17 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
     except Transient:
         raise
     except Exception:  # the review's facts fail closed; the hold is still read
-        review2, people = "missing", None
+        review1, review2, people = "missing", "missing", None
     try:
         status, hold = a38_guard.load_draft_hold(guard, repo, number, guard_user_id=guard_id)
     except Transient:
         raise
     except Exception:
-        return Guarded("unavailable", review2, guard_id, people, guard_login)
+        return Guarded("unavailable", review2, guard_id, people, guard_login, review1)
     found = hold_state(
         status, hold, draft=snap.draft, head=head, first_head=first_head, first_created_at=first_created_at
     )
-    return Guarded(found, review2, guard_id, people, guard_login)
+    return Guarded(found, review2, guard_id, people, guard_login, review1)
 
 
 async def _branches(client: GitHubClient, repo: str, pull: Mapping[str, Any]) -> tuple[str, str]:
@@ -1004,7 +1207,7 @@ def _labels(pull: Mapping[str, Any]) -> frozenset[str]:
     return frozenset(name for name in (ops.obj(label).get("name") for label in found) if isinstance(name, str))
 
 
-async def lifecycle_state(
+async def lifecycle_of(
     client: GitHubClient,
     repo: str,
     number: int,
@@ -1014,18 +1217,40 @@ async def lifecycle_state(
     shas: tuple[str, ...],
     base_ref: str,
     lists: Lists,
-) -> str:
-    """What the trusted `lifecycle` requires (`required_lifecycle`) over the head and the merge commit: `success` also
-    when it requires nothing; the workflow runs are read only when it names a workflow (`failure` when they or the
-    labels do not read)."""
+) -> tuple[str, bool]:
+    """What the trusted `lifecycle` requires (`required_lifecycle`) over the head and the merge commit, and
+    `light_missing` (module docstring): the state is `success` also when it requires nothing, and the workflow runs are
+    read only when it names a workflow (`failure` when they or the labels do not read); `light_missing` is whether a
+    required workflow has no run at all on the head or the merge commit - false when the lifecycle requires none or the
+    runs do not read."""
     try:
         paths, names = required_lifecycle(config, base_ref, _labels(pull))
         if not paths:
-            return "success"
+            return "success", False
         runs = [run for sha in shas for run in await _workflow_runs(client, repo, sha, number)]
     except GitHubError:
-        return "failure"
-    return _worst((workflows_state(paths, runs), required_state(names, *lists)))
+        return "failure", False
+    missing = any(all(run["path"] != path for run in runs) for path in paths)
+    return _worst((workflows_state(paths, runs), required_state(names, *lists))), missing
+
+
+def own_verdicts(base_ref: str) -> frozenset[str]:
+    """The names of the verdicts on A38 themselves (module docstring, `red_checks`): the guard's status
+    `A38 / report (<base>)` and the gate's check run `check_name` of the shipped approval policy; only the guard's when
+    the policy does not load, so the gate's run then counts like any check (fail closed)."""
+    names = {approval_policy.GUARD_CHECK.replace(approval_policy.BASE_TOKEN, base_ref)}
+    with contextlib.suppress(approval_policy.PolicyInvalid):
+        names.add(approval_policy.load().check_name)
+    return frozenset(names)
+
+
+def red_checks(lists: Lists, base_ref: str) -> bool:
+    """`red_checks` (module docstring): a check run or status of the lists failed (`merge.checks_state`) other than the
+    verdicts on A38 (`own_verdicts`), which stay red while the light checks are missing."""
+    names = own_verdicts(base_ref)
+    runs = [run for run in lists[0] if run["name"] not in names]
+    statuses = [status for status in lists[1] if status["context"] not in names]
+    return merge.checks_state(runs, statuses) == "failure"
 
 
 def checks_with(state: str, required: str) -> str:
@@ -1058,13 +1283,19 @@ async def _check_facts(
         migrations = "failure" if head_lists is None else await migrations_state(client, repo, base_ref, head_lists[1])
     except GitHubError:
         migrations = "failure"
-    checks = "failure"
+    checks, light_missing = "failure", False
     if both is not None:
         shas = (head,) if other == head else (head, other)
-        required = await lifecycle_state(client, repo, number, pull, config, shas=shas, base_ref=base_ref, lists=both)
-        checks = checks_with(merge.checks_state(*both), required)
+        required, light_missing = await lifecycle_of(
+            client, repo, number, pull, config, shas=shas, base_ref=base_ref, lists=both
+        )
+        ignored = await ignored_suites(client, repo, number, config, shas)
+        if ignored is not None:  # workflow runs that do not read leave `checks` `failure` (fail closed)
+            checks = checks_with(ran_state(*both, own_verdicts(base_ref) | {MIGRATIONS}, ignored), required)
     return {
         "checks": checks,
+        "light_missing": light_missing,
+        "red_checks": True if both is None else red_checks(both, base_ref),
         "migrations": migrations,
         "named_checks": "none"
         if not order.checks
@@ -1219,43 +1450,51 @@ async def text_keeps(client: GitHubClient, repo: str, number: int, pull: Mapping
         return False
 
 
-UNCLASSED: Mapping[str, Any] = {
-    "open": False,
-    "draft": True,
-    "fork": True,
-    "draft_hold": "unavailable",
-    "base_listed": False,
-    "base_release": True,
-    "base_default": True,
-    "base_excluded": True,
-    "base_release_rule": True,
-    "guard": "missing",
-    "review2": "missing",
-    "checks": "failure",
-    "migrations": "failure",
-    "mergeable": False,
-    "changes_requested": True,
-    "criteria": False,
-    "protected": True,
-    "approvals": 0,
-}
-"""Every fact but the class at its failing value: the facts of a head in no class, which are not read (module
-docstring, "Classes")."""
+async def merge_methods(client: GitHubClient, repo: str, base_ref: str) -> list[str]:
+    """`merge_methods` (module docstring, owner decision of 2026-12-14): the methods GitHub allows on the base - a
+    repository setting that is `false` forbids its method, and every `pull_request` rule of the rulesets active on the
+    base (`GET /repos/{r}/rules/branches/{base}`) that names `allowed_merge_methods` allows only those. A setting GitHub
+    does not show to the account restricts nothing, but at least one source must name the methods: with neither a
+    setting nor such a rule, or with an answer that does not read, none (the hub then orders nothing).
+
+    The methods and their settings are `github.merge`'s (`merge.METHODS`, `merge.SETTING_OF`). The reading is not
+    `merge.base_rules`: that one only words a refusal after the fact, so it allows every method when nothing names one,
+    reads a missing ruleset list (`404`) or an `allowed_merge_methods` out of form as no limit and raises on any other
+    failure; the hub orders a merge on this fact, so it fails closed on each of them."""
+    try:
+        data = ops.obj((await client.request("GET", f"/repos/{repo}")).data)
+        params: dict[str, str | int] = {"per_page": 100}
+        rules = (await client.request("GET", f"/repos/{repo}/rules/branches/{base_ref}", params=params)).data
+        if not isinstance(rules, list):
+            raise ops.invalid()
+        flags = {method: data.get(flag) for method, flag in merge.SETTING_OF.items()}
+        allowed = {method for method, value in flags.items() if value is not False}
+        known = any(isinstance(value, bool) for value in flags.values())
+        for raw in rules:
+            rule = ops.obj(raw)
+            named = ops.obj(rule.get("parameters") or {}).get("allowed_merge_methods")
+            if rule.get("type") != "pull_request" or named is None:
+                continue
+            if not isinstance(named, list):
+                raise ops.invalid()
+            allowed &= set(named)
+            known = True
+    except GitHubError:
+        return []
+    return [method for method in merge.METHODS if method in allowed] if known else []
 
 
-def unclassed(target: Target, order: Order, head: str, base_ref: str) -> Read:
-    """The facts of a head in no class (`UNCLASSED`, `change_class` `none`, `head_at` the time of the read)."""
-    facts: dict[str, Any] = {
-        **UNCLASSED,
-        "named_checks": "failure" if order.checks else "none",
-        "head_at": _ms(datetime.now(UTC)),
-        "change_class": NO_CLASS,
-    }
-    keys = {
-        "head_key": prnotice.head_key(target.keys.head, head_sha=head, tag=target.tag),
-        "facts_key": prnotice.facts_key(target.keys.facts, facts=facts, head_sha=head, tag=target.tag),
-    }
-    return Read({**keys, **facts}, head, base_ref)
+async def migration_files(client: GitHubClient, repo: str, base_ref: str, paths: list[str] | None) -> bool:
+    """`migration_files` (module docstring): a changed path (or the old path of a rename) is a `.sql` file directly in
+    a series directory the base declares (`migration_numbers.relevant`); true when the declaration does not fit or does
+    not read, or the file list may be cut."""
+    if paths is None:
+        return True
+    try:
+        series = await migration_numbers.read_series(client, repo, base_ref)
+    except (migration_numbers.SeriesError, GitHubError):
+        return True
+    return migration_numbers.relevant(series, [migration_numbers.Change(path, "modified") for path in paths])
 
 
 async def read_facts(
@@ -1266,28 +1505,23 @@ async def read_facts(
     target: Target,
     order: Order,
     gate: merge.Gate | None = None,
+    names: tuple[frozenset[str], frozenset[str]] | None = None,
 ) -> Read:
     """The facts of the pull request's current head (module docstring); `GitHubError`, `Unread` or `Moved` when there
-    are none. `gate`: the merge gate of agent CI of a gated repository (`merge.gate_of`)."""
+    are none. `gate`: the merge gate of agent CI of a gated repository (`merge.gate_of`); `names`: the release branches
+    the hub sends (`merge_release.release_names`; None: `head_release` is true)."""
     repo, number = target.repo, target.number
     pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE)
     base_ref, default = await _branches(client, repo, pull)
-    found_class: str | None = None
-    paths: list[str] | None = None
-    if order.by_class:
-        # the class first (module docstring, "Classes"): a head in no class needs no other read
-        classes = await classes_of(client, repo, default)
-        paths = await _paths(client, repo, number, pull) if classes else None
-        found_class = change_class(paths, classes)
-        if found_class == NO_CLASS:
-            return unclassed(target, order, head, base_ref)
+    paths = await _paths(client, repo, number, pull)
     config = await trusted_config(client, repo, default)
     section = config.get("auto_merge")
     bases = _listed(section, "bases", DEFAULT_BASES)
     own_protected = _listed(section, "protected_paths", ())
     excluded = _listed(config.get("a38"), "exclude", ())
     rule_bases = release_rule_bases()
+    measured = None if names is None else merge_release.release_facts(merge_release.branches_of(pull, repo), names)
     facts: dict[str, Any] = {
         "open": pull.get("state") == "open" and pull.get("merged") is not True,
         "draft": pull.get("draft") is True,
@@ -1297,10 +1531,11 @@ async def read_facts(
         "base_default": base_ref == default,
         "base_excluded": base_ref in excluded,
         "base_release_rule": rule_bases is None or base_ref in rule_bases,
-        "guard": await guard_state(client, repo, head, base_ref),
         "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
     }
+    facts["guard"], guard_source = await guard_of(client, repo, head, base_ref)
     facts.update(await _check_facts(client, repo, number, pull, config, head=head, base_ref=base_ref, order=order))
+    light_missing, red = facts.pop("light_missing"), facts.pop("red_checks")
     if not await gate_passes(client, pool, settings, target=target, head=head, gate=gate):
         facts["checks"] = "failure"  # agent CI's merge gate holds the merge as `github.merge` would
     if not await light_passes(client, repo, number, head):
@@ -1316,14 +1551,26 @@ async def read_facts(
     )
     if protected(base_ref, settings.protected_branches):
         facts["criteria"] = False  # `github.merge` refuses a base the workgroup protects (`branch_protected`)
-    if not await text_keeps(client, repo, number, pull):
+    text = await text_keeps(client, repo, number, pull)
+    if not text:
         facts["criteria"] = False  # `github.merge` refuses a text that breaks the repository's rule (`text_refusal`)
-    if found_class is None:  # a head in a class has its full list already
-        paths = await _paths(client, repo, number, pull)
     facts["protected"] = paths is None or matches(paths, (*order.protected_paths, *own_protected))
     facts["head_at"] = await head_time(client, repo, head, ops.obj(pull.get("head")).get("ref"))
-    if found_class is not None:
-        facts["change_class"] = found_class
+    if order.by_class:  # the class of a link whose setting is `inherit`, for the audit (module docstring, "Classes")
+        facts["change_class"] = change_class(paths, await classes_of(client, repo, default))
+    if order.finished:  # the facts of the owner's rule of 2026-12-14 (module docstring, "Finished")
+        facts.update(
+            {
+                "head_release": measured is None or measured["head_release"] is not False,
+                "review1": guarded.review1,
+                "guard_source": guard_source,
+                "migration_files": await migration_files(client, repo, base_ref, paths),
+                "wording": text,
+                "merge_methods": await merge_methods(client, repo, base_ref),
+                "light_missing": light_missing,
+                "red_checks": red,
+            }
+        )
     again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     if ops.obj(again.get("head")).get("sha") != head:
         raise Moved
@@ -1337,7 +1584,7 @@ async def read_facts(
 # -- the device's records ----------------------------------------------------------------------------------------------
 
 BEGIN = (
-    "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag) VALUES (%s, %s, %s, %s, %s)"
+    "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag, head_key) VALUES (%s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (id) DO NOTHING RETURNING id"
 )
 UNBEGUN = (
@@ -1346,8 +1593,8 @@ UNBEGUN = (
 )
 FINISH = "UPDATE runner.auto_merge_attempt SET outcome = %s, code = %s, done_at = now() WHERE id = %s"
 UNREPORTED = (
-    "SELECT id::text, outcome, code FROM runner.auto_merge_attempt WHERE wg_id = %s AND epoch = %s AND tag = %s"
-    " AND reported_at IS NULL ORDER BY created_at, id LIMIT 1"
+    "SELECT id::text, outcome, code, head_key FROM runner.auto_merge_attempt WHERE wg_id = %s AND epoch = %s"
+    " AND tag = %s AND reported_at IS NULL ORDER BY created_at, id LIMIT 1"
 )
 ACKNOWLEDGE = (
     "UPDATE runner.auto_merge_attempt SET reported_at = now() WHERE id = ANY(%s::uuid[]) AND outcome IS NOT NULL"
@@ -1362,9 +1609,11 @@ SETTLE = "UPDATE runner.auto_merge_attempt SET reported_at = now() WHERE id = AN
 
 
 async def begin(env: SessionEnv, target: Target, attempt: Attempt) -> bool:
-    """Write the attempt's row; False when it has one already (carried out before: never again)."""
+    """Write the attempt's row with the head key it was ordered for (`outcome_of` settles a row without an outcome only
+    by a merge of exactly that head); False when it has one already (carried out before: never again)."""
+    row = (attempt.id, target.task_id, target.wg_id, target.epoch, target.tag, attempt.head_key)
     async with env.transaction() as conn:
-        cur = await conn.execute(BEGIN, (attempt.id, target.task_id, target.wg_id, target.epoch, target.tag))
+        cur = await conn.execute(BEGIN, row)
         return await cur.fetchone() is not None
 
 
@@ -1455,22 +1704,30 @@ async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None
         gate = merge.gate_of(env.context, target.repo)
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
             return await read_facts(
-                client, pool=env.context.pool, settings=settings, target=target, order=order, gate=gate
+                client,
+                pool=env.context.pool,
+                settings=settings,
+                target=target,
+                order=order,
+                gate=gate,
+                names=merge_release.release_names(env.desired),
             )
     except Exception as exc:  # no facts: the hub's reason is `unread`, nothing merges
         env.log(f"runner.github auto_merge unread session_id={target.session_id} error={type(exc).__name__}")
         return None
 
 
-async def merge_call(env: SessionEnv, target: Target, order: Order, head: str) -> tuple[str, str | None]:
-    """`PUT …/pulls/{n}/merge` at exactly `head` with method `merge`, with the merge account (module docstring). Its
-    client is opened with the reading scope reset (`merge._own_permissions`): the call runs inside the facts' client's
-    `app.reading` scope, and its token holds only the merge type's permissions."""
+async def merge_call(
+    env: SessionEnv, target: Target, order: Order, head: str, method: str = "merge"
+) -> tuple[str, str | None]:
+    """`PUT …/pulls/{n}/merge` at exactly `head` with the method the hub ordered (`method`), with the merge account
+    (module docstring). Its client is opened with the reading scope reset (`merge._own_permissions`): the call runs
+    inside the facts' client's `app.reading` scope, and its token holds only the merge type's permissions."""
     path = f"/repos/{target.repo}/pulls/{target.number}/merge"
     try:
         with merge._own_permissions():
             async with merger_client(env, target, order, MERGE_TYPE) as (client, _settings):
-                answer = await client.request("PUT", path, body={"sha": head, "merge_method": "merge"})
+                answer = await client.request("PUT", path, body={"sha": head, "merge_method": method})
     except ops.NotConnected:
         return REFUSED, "github_not_connected"
     except GitHubError as error:
@@ -1550,7 +1807,7 @@ async def _carried(
                 if refused is not None:
                     return refused
                 seen.append(found)
-                called.append(await merge_call(env, target, order, found.head_sha))
+                called.append(await merge_call(env, target, order, found.head_sha, attempt.merge_method))
     except Exception:
         if not called:
             raise
@@ -1566,7 +1823,9 @@ async def carry_out(
     read: Callable[[], Awaitable[Read | None]] | None = None,
 ) -> str | None:
     """Carry out the attempt the hub ordered (module docstring, "Attempt"); its outcome, None when this device carried
-    it out before. `read`: the facts' reader (`facts_of`)."""
+    it out before, `UNSETTLED` when the merge call's answer was lost and GitHub does not report the pull request merged
+    at the ordered head yet (the row then keeps no outcome until `outcome_of` settles it on a later round).
+    `read`: the facts' reader (`facts_of`)."""
     if not await begin(env, target, attempt):
         return None
     reader = read or (lambda: facts_of(env, target, order))
@@ -1580,6 +1839,22 @@ async def carry_out(
         # merge onto the base ran out (`merge.BUSY`, an `OperationFailed`), or the base or the checks did not read -
         # nothing was called and nothing about the head is refused, the hub decides again
         outcome, code = OUTDATED, None
+    lost = outcome == REFUSED and code == "upstream_error" and seen
+    merged = await merged_now(env, target, order, attempt.head_key) if lost else False
+    if lost and not merged:
+        # the merge call was made and its answer was lost or out of form, and GitHub does not report the pull request
+        # merged at the ordered head - or cannot be read - right now: GitHub may still complete the merge moments
+        # later, so this first read decides nothing. The row keeps no outcome, like a row the daemon stopped in, and
+        # `outcome_of` settles it from the pull request on a later round, when the hub's next order or the pull request
+        # itself decides: `merged` at the ordered head, else `outdated` with `upstream_error` - never `refused`, since a
+        # merge needs its `merged` row and GitHub refused nothing the device saw (the hub counts it like a refusal)
+        env.log(f"runner.github auto_merge session_id={target.session_id} outcome=unsettled code=-")
+        return UNSETTLED
+    if merged:
+        # the merge call was made, but its answer was lost or out of form while GitHub merged the pull request at
+        # exactly the ordered head: the outcome is the merge, so the hub writes its `merged` audit row (a merge without
+        # that row is a defect)
+        outcome, code = MERGED, None
     await finish(env, attempt.id, outcome, code)
     env.log(f"runner.github auto_merge session_id={target.session_id} outcome={outcome} code={code or '-'}")
     if outcome == MERGED and order.by_class and seen:
@@ -1591,7 +1866,8 @@ CLASS_TITLES: Mapping[str, str] = {"markdown": "Markdown-only", "tests": "tests-
 
 
 def merge_comment(change: str, head: str) -> str:
-    """The comment of a merge of the classes (module docstring, "Classes"): the class and the head, one sentence."""
+    """The comment of a merge of a head in a class (module docstring, "Classes"): the class and the head, one
+    sentence."""
     return (
         f"Merged automatically as a {CLASS_TITLES[change]} pull request (class `{change}` of the trusted"
         f" `{CLASSES_PATH}`) at head {head}, after every auto-merge condition of ADR-695 held on that head."
@@ -1614,49 +1890,277 @@ async def report_merge(env: SessionEnv, target: Target, order: Order, found: Rea
     return True
 
 
-async def merged_now(env: SessionEnv, target: Target, order: Order) -> bool | None:
-    """Whether GitHub reports the pull request merged; None when it cannot be read."""
+async def merged_now(env: SessionEnv, target: Target, order: Order, head_key: str | None) -> bool | None:
+    """Whether GitHub reports the pull request merged at exactly the head of `head_key`, the head the hub ordered the
+    attempt for (a merge of another head, a person's merge of a newer one, is no outcome of the attempt: False); None
+    when it cannot be read. Without a head key - a row written before the device recorded it - no merge can be the
+    attempt's: False (Review 2 of #1228 at 92738b7, fail closed)."""
     try:
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, _settings):
             pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
     except Exception:
         return None
-    return pull.get("merged") is True
+    if pull.get("merged") is not True or head_key is None:
+        return False
+    sha = ops.obj(pull.get("head")).get("sha")
+    if not isinstance(sha, str) or not ops.SHA_RE.fullmatch(sha):
+        return False
+    return prnotice.head_key(target.keys.head, head_sha=sha, tag=target.tag) == head_key
 
 
-async def outcome_of(env: SessionEnv, target: Target, order: Order | None) -> dict[str, Any] | None:
+async def outcome_of(
+    env: SessionEnv, target: Target, order: Order | None, *, unsettled: str | None = None
+) -> dict[str, Any] | None:
     """The oldest outcome of the link the hub has not taken yet, as the report carries it; a row without an outcome (the
-    daemon stopped during its merge call) is settled first by the pull request (`merged_now`) - None while that cannot
-    be read."""
+    daemon stopped during its merge call, or the call's answer was lost) is settled first by the pull request
+    (`merged_now`) - None while that cannot be read, and None for the attempt `unsettled`, whose answer was lost in this
+    very round: GitHub may still complete its merge, so the round after, on the hub's next order, settles it."""
     async with env.transaction() as conn:
         cur = await conn.execute(UNREPORTED, target.key)
         row = await cur.fetchone()
     if row is None:
         return None
-    ident, outcome, code = str(row[0]), row[1], row[2]
+    ident, outcome, code, recorded = str(row[0]), row[1], row[2], row[3]
+    if outcome is None and ident == unsettled:
+        return None
     if outcome is None:
-        merged = None if order is None else await merged_now(env, target, order)
+        # the head of the attempt - the order's when it still names it, else the one its row recorded (an attempt the
+        # order names only by its ID) - so only a merge of exactly that head is its outcome
+        ordered = order.attempt if order is not None and order.attempt is not None else None
+        head_key = ordered.head_key if ordered is not None and ordered.id == ident else recorded
+        merged = None if order is None else await merged_now(env, target, order, head_key)
         if merged is None:
             return None
-        outcome, code = (MERGED, None) if merged else (OUTDATED, None)
+        # not merged after a merge call without a clear answer: `outdated` with `upstream_error`, which the hub counts
+        # against the head like a refusal, so a GitHub that keeps failing stops the link (`agent_hub.automerge.store`)
+        outcome, code = (MERGED, None) if merged else (OUTDATED, "upstream_error")
         await finish(env, ident, outcome, code)
     return {"id": ident, "outcome": str(outcome), "code": code}
 
 
-async def item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any]:
+Head = tuple[str, str, str | None]
+"""What a round read of a link's head for the notices (`item`): its key, the head and the fact `guard_source` (None
+when the facts carry none)."""
+
+
+async def item(
+    env: SessionEnv, target: Target, raw: object, heads: dict[tuple[str, int, str], Head] | None = None
+) -> dict[str, Any]:
     """The `auto_merge` of the link's report item: an ordered attempt carried out first, then the facts of the head as
     it is now, and the outcome the hub has not taken yet (module docstring); for a pending attempt nothing is carried
-    out or read, an attempt without a row is recorded `outdated` (`unbegun`), and the outcome is reported."""
+    out or read, an attempt without a row is recorded `outdated` (`unbegun`), and the outcome is reported. `heads`
+    takes the head key, the head and the guard's source of the facts read, by link (`tell_text` names the head the
+    hub's `tell` means and the source of a red guard)."""
     order = order_of(raw)
     found = None
+    unsettled = None
     if order is not None:
         if order.pending is not None:
             await unbegun(env, target, order.pending)
-        elif order.attempt is not None:
-            await carry_out(env, target, order, order.attempt)
+        elif order.attempt is not None and await carry_out(env, target, order, order.attempt) == UNSETTLED:
+            unsettled = order.attempt.id  # settled on a later round only (`outcome_of`)
         if order.pending is None and order.identity_id is not None:
             found = await facts_of(env, target, order)
-    return {"facts": None if found is None else found.facts, "attempt": await outcome_of(env, target, order)}
+    if found is not None and heads is not None:
+        source = found.facts.get("guard_source")
+        heads[target.key] = (str(found.facts["head_key"]), found.head_sha, None if source is None else str(source))
+    attempt = await outcome_of(env, target, order, unsettled=unsettled)
+    return {"facts": None if found is None else found.facts, "attempt": attempt}
+
+
+# -- the orders of the answer: the light checks and the notice to the task ---------------------------------------------
+
+
+async def dispatch(
+    env: SessionEnv, target: Target, order: Order, wanted: object, told: list[dict[str, Any]] | None = None
+) -> bool:
+    """Start the CI gate the hub ordered in its answer (`dispatch {head_key, workflow}`, module docstring "Dispatch"):
+    with the merge account, only while the pull request's head is the one of `head_key` - `POST
+    /actions/workflows/{workflow}/dispatches` on the default branch with the input `pr`. The gate checks the Review 1
+    comment of the head itself and dispatches the light workflows for exactly that head. False when the order is out
+    of form, names no merge account, the head moved or any call failed (nothing is tried again: the hub orders once per
+    head). GitHub's `404` of the start itself means the repository has no such workflow: then a notice to the task
+    (`no_workflow`, `TELL_TEXTS`) is added to `told`, because nothing else would show why its checks never start; any
+    other failure of a call adds the notice `dispatch_failed` with its code (`failure_code`, for example GitHub's `403`
+    of a merge account without `actions: write`)."""
+    head_key, workflow = _field(wanted, "head_key"), _field(wanted, "workflow")
+    if order.identity_id is None or not isinstance(head_key, str) or not KEY_RE.fullmatch(head_key):
+        return False
+    if not isinstance(workflow, str) or not WORKFLOW_RE.fullmatch(workflow):
+        return False
+    started = False
+    try:
+        async with merger_client(env, target, order, DISPATCH_TYPE) as (client, _settings):
+            pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
+            head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE)
+            if prnotice.head_key(target.keys.head, head_sha=head, tag=target.tag) != head_key:
+                env.log(f"runner.github auto_merge dispatch_moved session_id={target.session_id}")
+                return False
+            _base, default = await _branches(client, target.repo, pull)
+            body = {"ref": default, "inputs": {"pr": str(target.number)}}
+            started = True
+            await client.request("POST", f"/repos/{target.repo}/actions/workflows/{workflow}/dispatches", body=body)
+    except Exception as exc:  # the order of one head only: the hub does not order it again for the same head
+        env.log(f"runner.github auto_merge dispatch_failed session_id={target.session_id} error={type(exc).__name__}")
+        if told is not None:
+            missing = started and isinstance(exc, GitHubError) and exc.status == 404
+            event = NO_WORKFLOW if missing else NOT_DISPATCHED
+            code = None if missing else failure_code(exc)
+            told.append({"event": event, "reason": None, "code": code, "head_key": head_key, "workflow": workflow})
+        return False
+    env.log(f"runner.github auto_merge dispatched session_id={target.session_id}")
+    return True
+
+
+async def ready(
+    env: SessionEnv, target: Target, order: Order, wanted: object, told: list[dict[str, Any]] | None = None
+) -> bool:
+    """Mark the draft ready for review as the hub ordered in its answer (`ready {head_key}`, module docstring "Ready"):
+    with the merge account, only while the pull request's head is the one of `head_key` and it is still a draft - the
+    GraphQL mutation `markPullRequestReadyForReview` with its node id (`pull_update.TO_READY`; the REST API cannot
+    change it). True only when the mutation went through. False when the order is out of form, names no merge account,
+    the head moved, the pull request is no draft any more or any call failed (nothing is tried again: the hub orders
+    once per head); a failed call adds the notice `not_ready` with its code (`failure_code`) to `told`, because the
+    task would otherwise wait for a draft nobody marks ready."""
+    head_key = _field(wanted, "head_key")
+    if order.identity_id is None or not isinstance(head_key, str) or not KEY_RE.fullmatch(head_key):
+        return False
+    try:
+        async with merger_client(env, target, order, READY_TYPE) as (client, _settings):
+            pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
+            head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE)
+            if prnotice.head_key(target.keys.head, head_sha=head, tag=target.tag) != head_key:
+                env.log(f"runner.github auto_merge ready_moved session_id={target.session_id}")
+                return False
+            if pull.get("draft") is not True:
+                return False  # a person marked it ready meanwhile: nothing to do
+            node = ops.text(pull.get("node_id"), pull_update.NODE_ID_RE)
+            await client.graphql(pull_update.TO_READY, {"id": node})
+    except Exception as exc:  # the order of one head only: the hub does not order it again for the same head
+        env.log(f"runner.github auto_merge ready_failed session_id={target.session_id} error={type(exc).__name__}")
+        if told is not None:
+            told.append({"event": NOT_READY, "reason": None, "code": failure_code(exc), "head_key": head_key})
+        return False
+    env.log(f"runner.github auto_merge readied session_id={target.session_id}")
+    return True
+
+
+def failure_code(exc: BaseException) -> str:
+    """The code of a failed `ready` or `dispatch` in its notice: GitHub's HTTP status (`GitHub 403`), else GitHub's
+    closed kind of the failure (`GitHub unreachable`), else the class name of the error (no message: it could carry a
+    repository or path)."""
+    if isinstance(exc, GitHubError):
+        return f"GitHub {exc.status}" if exc.status is not None else f"GitHub {exc.kind}"
+    return type(exc).__name__
+
+
+def _field(value: object, key: str) -> object:
+    return value.get(key) if isinstance(value, Mapping) else None
+
+
+TELL_TEXTS: Mapping[str, str] = {
+    "merged": (
+        "The hub merged pull request {repo}#{number} at head {head}: Review 1 and Review 2 were clean on exactly that"
+        " head and every auto-merge condition held (ADR-695, owner decision of 2026-12-14). Nothing is left to do for"
+        " its merge."
+    ),
+    "refused": (
+        "{refuser} refused the hub's merge of pull request {repo}#{number} at head {head} ({code}). The hub orders it"
+        " again on new facts of the head and stops after three refusals."
+    ),
+    "stopped": (
+        "The hub stopped merging pull request {repo}#{number} at head {head} after three refused merges ({code}); the"
+        " last refusal came from {refuser_lower}. A person decides now: once the cause is fixed, a person sets the pull"
+        " request's auto-merge again or merges it."
+    ),
+    "readied": (
+        "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), so the hub had the"
+        " draft marked ready for review; the hub merges it once every condition holds on that head, its light checks"
+        " among them."
+    ),
+    "waiting": (
+        "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), but the hub cannot"
+        " merge it: {reason}. Fix it with a new head, or ask a person; the hub merges by itself once it holds."
+    ),
+    NO_WORKFLOW: (
+        "The hub had the light checks of pull request {repo}#{number} at head {head} started, but the repository has"
+        " no workflow {workflow} on its default branch (GitHub answered 404), so they never start and the hub cannot"
+        " merge it. Ask a person to add the CI gate of ADR-902 or to start the checks by hand."
+    ),
+    NOT_DISPATCHED: (
+        "The hub had the light checks of pull request {repo}#{number} at head {head} started, but the start with the"
+        " workgroup's merge account failed ({code}), so they did not start and the hub does not start them again for"
+        " this head. Ask an admin of the organization to grant the merge account `Actions: write`, or push a new head"
+        " or start the checks by hand."
+    ),
+    NOT_READY: (
+        "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), but marking the draft"
+        " ready for review with the workgroup's merge account failed ({code}), so it is still a draft and the hub does"
+        " not try again for this head. Ask an admin of the organization to grant the merge account `Pull requests:"
+        " write` and `Contents: write`, or ask a person to mark it ready."
+    ),
+}
+"""The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""
+REASON_TEXTS: Mapping[str, str] = {
+    "guard": "the guard's verdict on the head is red",
+    "checks": "a check of the head is red",
+    "migrations": "the migration check agent/migrations is not green",
+    "not_mergeable": "GitHub cannot merge it cleanly (a conflict, or a merge state that is not clean)",
+    "changes_requested": "a review requests changes",
+    "pr_text": "the title or text breaks the rule of CONTRIBUTING.md, section Pull request text",
+    "merge_criteria": "the workgroup's merge criteria or separate duties do not hold for the merge account",
+    "protected_path": "it changes a protected path of ADR-695 section 4, so a person merges it",
+    "merge_method": "GitHub allows neither a merge commit nor a squash on its base",
+}
+"""The reasons of a `waiting` notice; `guard` names its source where the facts of the head named one
+(`GUARD_TEXTS`)."""
+GUARD_TEXTS: Mapping[str, str] = {
+    "status": "the guard's commit status A38 / report on the head is red",
+    "approval": "the approval gate's check run agent/approval is red",
+}
+"""The reason `guard` by the fact `guard_source` of the head (module docstring, "Finished")."""
+REFUSERS: Mapping[str, str] = {
+    "upstream_error": "GitHub",
+    "github_not_connected": "The device (the workgroup's merge account could not be opened)",
+    "rights_denied": (
+        "GitHub (its rules, or the merge account's rights) or the device's own check right before the merge call (a"
+        " protected base, the merge criteria, the text, the reviews or the light checks)"
+    ),
+    "merge_outdated": "GitHub (409, the head moved) or the device's own migration check against the base",
+}
+"""Who refused a merge, by the refusal code of the outcome (`REFUSALS`, `CHECK_REFUSALS`, `merge_checks`): a code
+both GitHub's answer and the device's own check give names both."""
+UNKNOWN_REFUSER = "GitHub or the device's own check right before the merge call"
+"""Who refused a merge whose code `REFUSERS` does not know."""
+UNKNOWN_HEAD = "the head the hub decided on (this device did not read it)"
+"""The head of a notice whose head this device did not read (`tell_text`): the notice is handed all the same."""
+
+
+def tell_text(tell: object, repo: str, number: int, head: str | None, guard_source: object = None) -> str | None:
+    """The notice of the hub's `tell` (`TELL_TEXTS`) for the head it names (`UNKNOWN_HEAD` when the device did not read
+    it), the reason `guard` in the words of its source (`GUARD_TEXTS`, `guard_source` of the head's facts); None for a
+    `tell` out of form or a waiting reason without a text."""
+    event, reason, code = _field(tell, "event"), _field(tell, "reason"), _field(tell, "code")
+    template = TELL_TEXTS.get(str(event))
+    if template is None or (event == "waiting" and str(reason) not in REASON_TEXTS):
+        return None
+    words = REASON_TEXTS.get(str(reason), "")
+    if reason == "guard":
+        words = GUARD_TEXTS.get(str(guard_source), words)
+    shown = UNKNOWN_HEAD if head is None else head
+    workflow = _field(tell, "workflow")
+    named = workflow if isinstance(workflow, str) and WORKFLOW_RE.fullmatch(workflow) else "of the CI gate"
+    refuser = REFUSERS.get(str(code), UNKNOWN_REFUSER)
+    return template.format(
+        repo=repo,
+        number=number,
+        head=shown,
+        code=code or "no code",
+        reason=words,
+        workflow=named,
+        refuser=refuser,
+        refuser_lower="the" + refuser[3:] if refuser.startswith("The ") else refuser,
+    )
 
 
 async def unopened_item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any] | None:

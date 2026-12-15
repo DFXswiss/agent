@@ -71,7 +71,9 @@ SPEC_ERRORS: dict[int, str] = {
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
-    503: "unavailable",
+    503: "unavailable"
+    # contracts/changes/HEALTH-BACKUP.md: the daily backup of the hub database is failed, stale or unknown
+    " backup_unhealthy",
 }
 SPEC_SIZE_EXCEEDED = [400, 413]  # listed under 400 and 413 in 03-api.md section 11
 SPEC_CLIENT_ONLY = "login_automation_failed prf_missing log_rollback log_fork platform_root_mismatch pairing_mismatch"
@@ -104,6 +106,7 @@ SPEC_OPERATION_ERRORS = (
     " label_forbidden"  # ADR-983 (contracts/changes/ADR-983.md)
     " review_duplicate"  # ADR-1145 (contracts/changes/ADR-1145.md)
     " vm_size_invalid"  # 13-work-vm.md section 2 (contracts/changes/VM-PACKAGES.md)
+    " merge_release_base"  # ADR-695 addendum of 2026-12-14 (contracts/changes/MERGE-RELEASE-BASE.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -576,6 +579,8 @@ ADR1027_AUDIT = "workgroup.agent_default"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
 ADR1012_AUDIT = "task.handling org.task_handling"
 """ADR-1012 (contracts/changes/ADR-1012.md): a task's handling and the organization's setting changed."""
+ADR1164_AUDIT = "org.ai_value_settings"
+"""ADR-1164 (contracts/changes/AI-VALUE.md): the prices per subscription tier or the tiers of subscriptions changed."""
 REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
 """ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
 PULL_IGNORE_AUDIT = "pull_ignore.add pull_ignore.remove"
@@ -790,9 +795,9 @@ def test_enum_files_are_described() -> None:
 
 
 SPEC_AUTO_MERGE_REASONS = (
-    "workgroup_off no_merge_account unread closed draft fork release_base base_not_allowed draft_hold guard review2"
-    " checks migrations not_mergeable changes_requested merge_criteria protected_path approvals named_checks quiet_time"
-    " refused outdated stopped"
+    "workgroup_off no_merge_account unread closed draft fork release_base base_not_allowed draft_hold guard review1"
+    " review2 checks migrations not_mergeable changes_requested pr_text merge_criteria protected_path merge_method"
+    " approvals named_checks quiet_time refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons": the conditions in the order the hub checks them, then the outcomes."""
 

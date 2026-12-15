@@ -162,6 +162,10 @@ def _unknown() -> int | None:
     return None
 
 
+def _not_measured(_lima_name: str) -> int | None:
+    return None
+
+
 def _no_load(_physical_mib: int, _used_mib: int | None) -> dict[str, int]:
     return {}
 
@@ -298,6 +302,10 @@ class VmEnv:
     disk_total_gib: Callable[[], int | None] = _unknown
     """The size of the VM volume in GiB (`capacity.disk_total_gib`; its APFS container): the bound of the disks the
     device hands out (`Pool.disk_room_gib`); None: unknown, no bound."""
+    allocated_gib: Callable[[str], int | None] = _not_measured
+    """The GiB the instance of a Lima name really allocated on the VM volume (`capacity.allocated_gib`): what a
+    stopped workgroup VM books in `Pool.disk_room_gib` (ADR-1085 D3, addendum of 2026-12-15); None: not measured, its
+    whole disk counts."""
     measured_used_mib: Callable[[], int | None] = _unknown
     """The memory the host really uses now (`capacity.measured_used_mib`, `vm_stat`); None: unknown, the promise counts
     (ADR-364)."""
@@ -692,8 +700,15 @@ class Pool:
         # one transaction (`Admission.lock`), so the work VMs never claim the same RAM meanwhile.
         self.slot_lock = env.admission.lock
         self.disk_reserved = 0
-        """GiB of the clones checked under `slot_lock` whose row does not exist yet (`VmManager._slot`): counted in
-        `disk_room_gib` until the row holds the disk."""
+        """GiB checked under `slot_lock` that the store's rows do not show yet (`VmManager._slot`): the disk of a clone
+        until its row holds it, the growth of a restart until it ends. Counted in `disk_room_gib` and, through
+        `Admission.pending_disk`, in the work VMs' disk room (`disk_in_flight`)."""
+
+    def disk_in_flight(self) -> int:
+        """GiB of workgroup VMs in flight that no row shows yet (`disk_reserved` and the pool VMs being filled): the
+        device's `Admission.pending_disk`, which every area's disk room counts (ADR-1085 D3; review 1 of #1306: a
+        restart's growth was invisible to the work VMs)."""
+        return self.disk_reserved + self.filling * self.env.settings.disk_gib
 
     async def disk_room_gib(self) -> int | None:
         """The disk a new workgroup VM may still be promised (`capacity.disk_room_gib`, ADR-1085 D3): the VM volume less
@@ -701,16 +716,21 @@ class Pool:
         other areas' VMs (`Usage.disk_gib`) - and of those in flight without a row (the clones of `disk_reserved`, the
         pool VMs being filled). None: no bound - a device of a class that is not sold (M5: the owner's rule that only
         the sold class never overbooks the disk, so such a device holds as many VMs as before) or a volume of unknown
-        size. Call it under `slot_lock`."""
+        size. A stopped workgroup VM books what it really allocated (`VmEnv.allocated_gib`,
+        `capacity.booked_disk_gib`): it cannot grow until its restart books the rest. Call it under `slot_lock`."""
         if vm_size.overcommit(self.env.settings.vm_class):
             return None
         total = self.env.disk_total_gib()
         if total is None:
             return None
-        rows = await records.disk_promised(self.env.db)
+
+        async def allocated(lima_name: str) -> int | None:
+            # a walk of one instance directory, never in the pool of `limactl` calls: a clone there may take minutes
+            return await asyncio.to_thread(self.env.allocated_gib, lima_name)
+
+        rows = await records.disk_promised(self.env.db, allocated)
         other = (await self.env.other_usage()).disk_gib
-        in_flight = self.disk_reserved + self.filling * self.env.settings.disk_gib
-        return disk_room_gib(total, rows + other + in_flight)
+        return disk_room_gib(total, rows + other + self.disk_in_flight())
 
     async def missing(self, golden: GoldenRef | None) -> int:
         """Clones to start now: up to POOL_SIZE, at most 2 in flight, only into free slots."""

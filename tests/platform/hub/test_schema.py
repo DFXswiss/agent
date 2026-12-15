@@ -1079,6 +1079,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("restarted", BOOL),  # 20261212055535_auto_merge_restarted
         ("classed", BOOL),  # 20261214104512_auto_merge_classed
+        ("dispatched", T),  # 20261214182732_auto_merge_finished
+        ("method", T),  # 20261214182732_auto_merge_finished
+        ("readied", T),  # 20261214182732_auto_merge_finished
+        ("told_key", T),  # 20261214182732_auto_merge_finished
+        ("ordered", U),  # 20261214182732_auto_merge_finished
     ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
@@ -1749,6 +1754,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # `coarse_before`: how far the back-fill of metric_rollup_2h reached (migration 20261214200254_metric_rollup_2h)
     # `steps_before`: how far the back-fill of device_capacity_step reached (20261214230136_device_capacity_step)
     # `usage_before`: how far the back-fill of the runner usage reached (20261215032233_runner_usage)
+    # `hours_before`: how far the back-fill of the hours of the runner usage reached (20261215132200_runner_usage_hour)
     "metric_rollup_cursor": [
         ("id", SI),
         ("received_through", TS),
@@ -1756,6 +1762,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("coarse_before", TS),
         ("steps_before", TS),
         ("usage_before", TS),
+        ("hours_before", TS),
     ],
     # per session and work VM that measured CPU: the session it counts for, its owner and workgroup, the first and the
     # last measured 5-minute bucket (20261215032233_runner_usage)
@@ -1794,6 +1801,35 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("entity_kind", T),
         ("core_seconds", N),
         ("cpu_seconds", BI),
+    ],
+    # per workgroup, UTC hour, owner and kind the core-seconds of the 5-minute rollups
+    # (20261215132200_runner_usage_hour)
+    "runner_usage_hour": [
+        ("wg_id", U),
+        ("ts", TS),
+        ("owner_id", U),
+        ("kind", T),
+        ("core_seconds", N),
+    ],
+    # the same sums per workgroup, UTC hour and kind (20261215132200_runner_usage_hour)
+    "runner_usage_hour_kind": [
+        ("wg_id", U),
+        ("ts", TS),
+        ("kind", T),
+        ("core_seconds", N),
+    ],
+    # the same sums per workgroup, UTC day and person (20261215132200_runner_usage_hour)
+    "runner_usage_person_day": [
+        ("wg_id", U),
+        ("day", "date"),
+        ("owner_id", U),
+        ("core_seconds", N),
+    ],
+    # the CI VMs the runtime items named (20261215132200_runner_usage_hour)
+    "ci_vm": [
+        ("vm_id", T),
+        ("session_id", U),
+        ("recorded_at", TS),
     ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
@@ -2290,6 +2326,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("uncovered_micro_usd", BI),
     ],
     "referral_paid": [("org_id", U), ("entry_n", INT), ("earning_micro_usd", BI), ("at", TS)],
+    # the AI value overview (ADR-1164, migration 20261214135959_ai_value_settings)
+    "subscription_tier_price": [
+        ("org_id", U),
+        ("tier", T),
+        ("valid_from", TS),
+        ("monthly_price_micro_usd", BI),
+        ("set_by", U),
+    ],
+    "subscription_tier_assignment": [("org_id", U), ("credential_id", U), ("set_at", TS), ("tier", T), ("set_by", U)],
     "referral_earning": [
         ("org_id", U),
         ("invite_id", T),
@@ -2479,6 +2524,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("published_at", TS),
         ("signature", B),
     ],
+    # the stored verification of the audit chain the job audit.verify moves (ADR-1191, migration
+    # 20261215151724_audit_verify)
+    "audit_verify": [
+        ("id", SI),
+        ("seq", BI),
+        ("hash", T),
+        ("broken_seq", BI),
+        ("checked_at", TS),
+        ("sweep_started_at", TS),
+        ("sweep_seq", BI),
+        ("sweep_hash", T),
+        ("sweep_broken_seq", BI),
+        ("swept_started_at", TS),
+        ("swept_seq", BI),
+    ],
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
@@ -2540,6 +2600,9 @@ APPEND_ONLY = (
     "referral",
     "charge_cover",
     "referral_paid",
+    # every change of the AI value settings of an organization (ADR-1164, migration 20261214135959_ai_value_settings)
+    "subscription_tier_price",
+    "subscription_tier_assignment",
     "device_load",  # the load measurements of the devices (ADR-819 section 3, E-66): one row per heartbeat, kept
     # every version of a monitor's sealed check and every telling of a hit by a wake (ADR-940, migration
     # 20261211141501_monitor)
@@ -2621,6 +2684,10 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "runner_usage_2h": ("wg_id", "ts", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
     "runner_usage_last": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
     "runner_usage_day": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
+    "runner_usage_hour": ("wg_id", "ts", "owner_id", "kind"),  # migration 20261215132200_runner_usage_hour
+    "runner_usage_hour_kind": ("wg_id", "ts", "kind"),  # migration 20261215132200_runner_usage_hour
+    "runner_usage_person_day": ("wg_id", "day", "owner_id"),  # migration 20261215132200_runner_usage_hour
+    "ci_vm": ("vm_id", "session_id"),  # migration 20261215132200_runner_usage_hour
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
@@ -2634,6 +2701,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "credit_entry": ("org_id", "n"),
     "referral_paid": ("org_id", "entry_n"),  # ADR-1104: a purchase earns once
     "referral_earning": ("org_id", "invite_id", "day"),  # ADR-1104: one row per referrer, invitation and day
+    "subscription_tier_price": ("org_id", "tier", "valid_from"),  # ADR-1164: a tier's prices in time
+    "subscription_tier_assignment": ("org_id", "credential_id", "set_at"),  # ADR-1164: a subscription's tiers in time
     "charge_daily": ("org_id", "day", "wg_id", "device_id", "kind"),
     "dfx_key_cost": ("device_id", "session_id"),
     "charge_person_daily": ("org_id", "day", "user_id", "kind"),
@@ -2651,6 +2720,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
     "audit_checkpoint": ("hub_key_id", "seq"),
+    "audit_verify": ("id",),
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
@@ -2740,26 +2810,68 @@ def test_tables_and_columns_equal_the_specification(owner: psycopg.Connection[An
         assert actual[table] == columns, table
 
 
-def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[Any]) -> None:
-    names = owner.execute(
-        "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'hub'"
-        " UNION ALL SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub'"
+COLUMN = "column"
+"""The kind `_hub_names` gives a column (a relation carries its `pg_class.relkind`)."""
+
+
+def _hub_names(connection: psycopg.Connection[Any]) -> list[tuple[str, str, str | None]]:
+    """Every relation of schema `hub` as `(name, relkind, indexed table)` (the table only for an index) and every
+    column as `(name, COLUMN, None)`."""
+    rows = connection.execute(
+        "SELECT c.relname, c.relkind::text, t.relname FROM pg_class c"
+        " JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " LEFT JOIN pg_index i ON i.indexrelid = c.oid LEFT JOIN pg_class t ON t.oid = i.indrelid"
+        " WHERE n.nspname = 'hub'"
+        " UNION ALL SELECT column_name, %s, NULL FROM information_schema.columns WHERE table_schema = 'hub'",
+        (COLUMN,),
     ).fetchall()
-    for (name,) in names:
+    return [(str(row[0]), str(row[1]), None if row[2] is None else str(row[2])) for row in rows]
+
+
+def _names_pull_request(name: str) -> bool:
+    """The name of a relation, index or column says it holds pull-request data (ADR-072 section 8), but for the
+    exceptions named below. No index has an exception of its own: the one index that had one, `audit_pr_outcome` on
+    `hub.audit` (#1327), is built as `audit_link_outcome` and dropped by migration
+    `20261215201500_audit_link_outcome`."""
+    if name.startswith(("pr_link", "pr_involvement", "milestone_pr")):
+        # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650; the link
+        # rows a milestone holds, ADR-1049)
+        return False
+    if name.startswith("core_pull"):
+        # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
+        # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
+        return False
+    if name.startswith("pr_fix") or name == "pull_id":
+        # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
+        # the core repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
+        return False
+    return re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name) is not None
+
+
+def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[Any]) -> None:
+    for name, kind, table in _hub_names(owner):
         assert "project" not in name
-        if name.startswith(("pr_link", "pr_involvement", "milestone_pr")):
-            # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650; the link
-            # rows a milestone holds, ADR-1049)
-            continue
-        if name.startswith("core_pull"):
-            # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
-            # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
-            continue
-        if name.startswith("pr_fix") or name == "pull_id":
-            # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
-            # the core repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
-            continue
-        assert not re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name), name
+        assert not _names_pull_request(name), (name, kind, table)
+
+
+def test_the_index_of_pull_request_outcomes_is_named_by_the_rule(owner: psycopg.Connection[Any]) -> None:
+    """The index of the audit rows `pr.outcome` is `audit_link_outcome` on `hub.audit`, and `audit_pr_outcome` is gone
+    (migration `20261215201500_audit_link_outcome`), so the rule keeps no exception for it: that name is refused as an
+    index, also on `hub.audit`, as a table or as a column, like any other `audit_pr_` name; and a real index, table and
+    column of such a name are found by the schema check."""
+    names = _hub_names(owner)
+    assert ("audit_link_outcome", "i", "audit") in names
+    assert [entry for entry in names if entry[0] == "audit_pr_outcome"] == []
+    assert not _names_pull_request("audit_link_outcome")
+    for refused in ("audit_pr_outcome", "audit_pr_other", "audit_pr_number"):
+        assert _names_pull_request(refused), refused
+    with owner.transaction(force_rollback=True):
+        owner.execute("CREATE TABLE hub.audit_pr_probe (audit_pr_note integer)")
+        owner.execute("CREATE INDEX audit_pr_outcome ON hub.audit (task_id, target_id) WHERE action = 'pr.outcome'")
+        found = [entry for entry in _hub_names(owner) if _names_pull_request(entry[0])]
+    assert ("audit_pr_probe", "r", None) in found
+    assert ("audit_pr_note", COLUMN, None) in found
+    assert ("audit_pr_outcome", "i", "audit") in found
 
 
 def test_no_column_names_confidential_plaintext(owner: psycopg.Connection[Any]) -> None:
@@ -2958,6 +3070,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("subscription_usage", "(session_id)"),  # ADR-103 section 5, migration 0078_subscription_usage_session
+        # the AI value overview (ADR-1164, migration 20261215104012_subscription_usage_org_credential)
+        ("subscription_usage", "(org_id, credential_id, slot)"),
+        # the responsible person's first task.meta (ADR-1164, migration 20261214162345_event_task_meta_scope)
+        ("event", "(task_id, scope_id, scope_seq) WHERE (kind = 'task.meta'::text)"),
         # SUB-HISTORY, migration 0062_subscription_history (ADR-091 section 3c)
         ("subscription_sample", "(owner_id, bucket)"),
         ("subscription_sample", "(bucket)"),
@@ -3415,6 +3531,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "runner_usage_2h",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "runner_usage_last",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "runner_usage_day",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
+            "runner_usage_hour",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "runner_usage_hour_kind",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "runner_usage_person_day",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "task_combination",
             "wg_agent_default",
             "host_bridge",
@@ -3543,8 +3663,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
-        elif table == "ci_handover":
-            # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs)
+        elif table in ("ci_handover", "audit_verify"):
+            # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs); the stored
+            # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
+            # 20261215151724_audit_verify)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table

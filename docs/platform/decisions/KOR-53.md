@@ -68,6 +68,7 @@ five low findings; all worked into the ADR or answered below).
     Migrations run in a transaction; appends to `hub.audit`, `hub.operation` and
     `hub.session` wait while the three indexes are built (seconds at the current volume, during the planned hub
     update).
+    Correction of 2026-12-14: a hub migration with the header `-- transaction: none` runs outside a transaction and may build an index with `CONCURRENTLY` (`agent_hub.db.migration_files`, migration `20261214164819_routing_indexes`).
 13. **Error codes.**
     The widening of an analysis profile is `403 forbidden` (a right the person does not have on this
     task) with `detail.reason` `analysis`, not a new code; the error detail's `reason` list gained `analysis`.

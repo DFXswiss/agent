@@ -40,6 +40,17 @@
           ],
           "description": "the class of this device (ADR-1085 D15): the size table of every new VM it creates (the catalogue vm/packages.json); the class a platform operator chose, else the class whose chips name the chip of the hardware name its runner reports; null for a device of a chip no class names, which gets no new VM; absent from an older hub"
         },
+        "default_cpus": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/vm_cpus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "rule E-84 point 2 (owner decision of 2026-12-15, ADR-1085 addendum): the cores the hub gives a workvm.request, a test.run or the implicit start of workvm_exec/workvm_browse that names no size (no cpus and no resource declaration), for every guest - 1 core; null for a device without a class; absent from an older hub, and then the runner refuses such a start visibly instead of choosing a size"
+        },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"
         },
@@ -988,7 +999,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
@@ -1001,6 +1012,30 @@
             },
             "subagent_max_runtime_seconds": {
               "$ref": "../common.json#/$defs/count"
+            },
+            "release_bases": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "minItems": 1,
+              "maxItems": 16,
+              "uniqueItems": true,
+              "description": "the bases of the release path (any case): the platform merges no pull request into them"
+            },
+            "release_heads": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "minItems": 1,
+              "maxItems": 16,
+              "uniqueItems": true,
+              "description": "the branches of the release path (any case): a pull request from one of them in the same repository is a release, whatever its base"
             }
           },
           "required": [
@@ -1428,7 +1463,7 @@
         },
         "outside_claims": {
           "type": "object",
-          "description": "ADR-775 section 3 (LOKI-02): sent while the hub may place sessions of one task on several devices (AGENT_HUB_CAPACITY_MOVE) and holds a login at the log store; the device then claims every start or resume of a session on a model access outside the permitted one at POST /v1/device/loki/claim before it makes it. Absent otherwise and from older hubs: the device claims nothing",
+          "description": "ADR-775 section 3 (LOKI-02): sent while the hub holds a login at the log store, to a device whose runner announced the feature capacity.move (it places sessions of one task on several such devices, ADR-631, always since ADR-1284, decision 6); the device then claims every start or resume of a session on a model access outside the permitted one at POST /v1/device/loki/claim before it makes it. Absent otherwise and from older hubs: the device claims nothing",
           "properties": {
             "api": {
               "type": "integer",
@@ -1443,7 +1478,7 @@
         },
         "capacity_move": {
           "type": "object",
-          "description": "ADR-631: sent while the hub runs with AGENT_HUB_CAPACITY_MOVE; the hub accepts the outbox items session_release and child_prompt, jobs of a session_transition and the reason device_short, and the runner sends them only to such a hub. Since the ADR-631 addendum of 2026-12-12 no test run and no CI check is handed to another device and the hub takes no copy of a workspace (no object kind workspace, no workspace_copy, no /v1/device/ci-handovers). Absent otherwise",
+          "description": "ADR-631: sent by every hub since ADR-1284 (the former switch AGENT_HUB_CAPACITY_MOVE is gone) to a device whose runner announced the feature capacity.move (ADR-1284 decision 6, protocol compatibility); the hub accepts the outbox items session_release and child_prompt, jobs of a session_transition and the reason device_short, and the runner sends them only to such a hub. Since the ADR-631 addendum of 2026-12-12 no test run and no CI check is handed to another device and the hub takes no copy of a workspace (no object kind workspace, no workspace_copy, no /v1/device/ci-handovers). Absent otherwise",
           "properties": {
             "api": {
               "type": "integer",
@@ -1458,7 +1493,7 @@
         },
         "queue_move": {
           "type": "object",
-          "description": "ADR-953: sent by a hub that moves a task whose work VM start is stuck (waited 600 s, before the runner's time-out of 900 s) on its device to a device with room, also without the gate AGENT_HUB_CAPACITY_MOVE. It accepts the outbox item session_release and the stop reason device_short, and lists the release request (sessions[].release) of such a move. A runner answers release requests when the hub sends queue_move or capacity_move; queue_move alone turns on nothing else of ADR-631 (no child_prompt, no handover, no workspace_copy). Absent from older hubs",
+          "description": "ADR-953: sent by a hub that moves a task whose work VM start is stuck (waited 600 s, before the runner's time-out of 900 s) on its device to a device with room (no gate since ADR-1284). It accepts the outbox item session_release and the stop reason device_short, and lists the release request (sessions[].release) of such a move. A runner answers release requests when the hub sends queue_move or capacity_move; queue_move alone turns on nothing else of ADR-631 (no child_prompt, no handover, no workspace_copy). Absent from older hubs",
           "properties": {
             "api": {
               "type": "integer",

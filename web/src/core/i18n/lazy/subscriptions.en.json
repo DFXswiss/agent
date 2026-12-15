@@ -87,6 +87,8 @@
   "resets": "resets {at} ({in})",
   "next-release": "next release {at} ({in})",
   "own": "own sessions",
+  "email.unknown": "e-mail unknown",
+  "name.email": "{name} ({email})",
   "fullest": "fullest window",
   "status.logged_in": "logged in",
   "status.not_logged_in": "not logged in",
@@ -196,5 +198,6 @@
   "mine.link": "Your use of it and your tasks on it: Who used how much",
   "shared.hint": "Subscriptions of the operator's pool or shared with your organizations: your sessions may use them, and they count in “net free” and “usable now”. One shared with an organization names its owner as the organization's member list does; one of the operator's pool names nobody. You cannot change them.",
   "shared.group.org": "Shared with the organization",
-  "shared.group.pool": "The operator's pool"
+  "shared.group.pool": "The operator's pool",
+  "start.heading": "Subscriptions: net free"
 }

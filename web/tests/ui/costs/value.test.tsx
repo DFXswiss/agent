@@ -1,0 +1,952 @@
+// U-WEB-ui-ai-value (ADR-1164 section 7, 06-web.md section 9.3a): the AI value overview `/o/:org/costs/value` - the
+// line that nothing is charged, the view switch "Subscription value" / "API value" in the address with the hub's figures
+// and orders of the chosen view, the comparison of both prices per million tokens and the factor (or the hub's reason
+// why there is none), the spread before the exact recording, the people and tasks with "Show all", the models and the
+// course on request, the way to the assumptions and, while the cost monitoring is on, to its page of the same figure;
+// the full lists of tasks, people and models with the hub's orders, search, cut and empty lines; the assumptions page
+// with the tiers and the prices per tier an admin saves (and the page reads again) and a member reads; the counted
+// subscriptions, named without any part of their ID, whose tier an admin chooses; loading, failure, refusal and the
+// German texts.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HubError } from '../../../src/core/net/signedFetch';
+import {
+  ADA,
+  answerOf,
+  costMonitoring,
+  fixtureOf,
+  hub,
+  open,
+  ORG,
+  paramsOf,
+  settingsOf,
+  writtenOf,
+} from './value-world';
+import { showPage } from './world';
+
+// the canvas chart is drawn in the browser specs; here it names its series and its value axis
+vi.mock('../../../src/ui/charts/UPlotChart', () => ({
+  default: (props: {
+    title: string;
+    labels: readonly string[];
+    formatAxis: (value: number) => string;
+    palette: readonly { name: string }[];
+  }) => (
+    <p data-testid="uplot" data-palette={props.palette.map((token) => token.name).join(' ')}>
+      {`${props.title}: ${props.labels.join(', ')}; axis ${props.formatAxis(1_200_000)}`}
+    </p>
+  ),
+}));
+
+vi.mock('../../../src/ui/pulls/hooks', () => ({
+  useTaskTitle: (task: string) =>
+    task === '01930000-0000-7000-8000-000000000003'
+      ? { status: 'verified', text: 'Value the tokens' }
+      : { status: 'missing' },
+}));
+
+const VALUE = `/o/${ORG}/costs/value`;
+const text = (id: string) => screen.getByTestId(id).textContent;
+const loaded = () => waitFor(() => expect(screen.getByTestId('value.headline')).toBeInTheDocument());
+/** A request that never answers. */
+const pending = () => new Promise<never>(() => undefined);
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  showPage('visible');
+});
+
+describe('the overview of the AI value', () => {
+  it('opens on the subscription value with its figures, the comparison and the factor, and says nothing is charged', async () => {
+    const { gets } = open(
+      VALUE,
+      hub(() => answerOf()),
+    );
+    await loaded();
+    expect(text('value.title')).toBe('AI value');
+    expect(text('value.note')).toBe('Both are comparison values: nothing is charged.');
+    expect(screen.getByTestId('value.view.subscription')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('value.figures.figure.value')).toHaveTextContent('Subscription value in the period');
+    expect(screen.getByTestId('value.figures.figure.value')).toHaveTextContent('$60.00');
+    expect(screen.getByTestId('value.figures.figure.per-million')).toHaveTextContent('$2.00');
+    expect(screen.getByTestId('value.figures.figure.tokens')).toHaveTextContent('30M');
+    expect(screen.getByTestId('value.figures.figure.tasks')).toHaveTextContent('2');
+    expect(text('value.compare')).toBe('One million tokens cost $3.00 at API prices and $2.00 on the subscriptions.');
+    expect(text('value.factor')).toBe('The API value is 1.5 times the subscription value.');
+    expect(text('value.formula')).toMatch(/^Subscription value: /);
+    expect(text('value.spread')).toMatch(/^Before Dec 12, 2026, 11:00 AM the tokens are spread evenly/);
+    // the hub orders every list by the subscription value
+    expect(paramsOf(gets()[0]!.target)).toMatchObject({
+      period: 'today',
+      tasks_sort: 'subscription_desc',
+      people_sort: 'subscription_desc',
+      models_sort: 'subscription_desc',
+    });
+    // the people and the tasks with the chosen view's value, the hub's order kept
+    const people = screen.getByTestId('value.people.list');
+    expect(
+      within(people)
+        .getAllByTestId('value.person.name.text')
+        .map((item) => item.textContent),
+    ).toEqual(['Ada Lovelace', 'Bob Builder']);
+    expect(within(people).getAllByTestId('value.row.amount')[0]).toHaveTextContent('Subscription value $40.00');
+    expect(within(people).getAllByTestId('value.person.tasks')[0]).toHaveTextContent('1 task');
+    // the task's name is the one of the costs pages (`TaskName`)
+    const tasks = screen.getByTestId('value.tasks.list');
+    expect(within(tasks).getByTestId('costs.task.link')).toHaveTextContent('Task #42: Value the tokens');
+    expect(within(tasks).getByTestId('costs.task.link')).toHaveAttribute(
+      'href',
+      `/o/${ORG}/t/01930000-0000-7000-8000-000000000003?tab=consumption`,
+    );
+    // a task of a workgroup the viewer does not read: its number, no link
+    expect(within(tasks).getByTestId('costs.task.hidden')).toHaveTextContent('Task #43not readable for you');
+    expect(
+      within(tasks)
+        .getAllByTestId('value.row.tokens')
+        .map((item) => item.textContent),
+    ).toEqual(['20M tokens', '10M tokens']);
+    // two rows each: no "Show all"
+    expect(screen.queryByTestId('value.tasks.overview.show-all')).toBeNull();
+    // the details stay closed until asked for
+    expect(screen.queryByTestId('value.course')).toBeNull();
+    // the subscription assumptions are the assumptions page's: here one line with the way there
+    expect(screen.queryByTestId('value.tiers')).toBeNull();
+    expect(screen.queryByTestId('value.assumptions.period')).toBeNull();
+    expect(screen.getByTestId('value.assumptions.way')).toHaveTextContent(
+      'The subscription value rests on the tiers, their monthly prices and further assumptions.',
+    );
+    expect(screen.getByTestId('value.assumptions.link')).toHaveAttribute('href', `${VALUE}/assumptions`);
+    // the cost monitoring is off: no way to its page
+    expect(screen.queryByTestId('value.costs.link')).toBeNull();
+  });
+
+  it('leads to the token costs of the cost monitoring while the hub has it on, with the period kept', async () => {
+    const { store } = open(
+      `${VALUE}?period=7d&view=api`,
+      hub(() => answerOf()),
+    );
+    await loaded();
+    expect(screen.queryByTestId('value.costs.link')).toBeNull();
+    act(() => costMonitoring(store));
+    expect(screen.getByTestId('value.costs.link')).toHaveAttribute('href', `/o/${ORG}/costs?period=7d`);
+    expect(text('value.costs.link')).toBe("The API value's token costs on the page Costs");
+  });
+
+  it('switches to the API value: the address, the hub default order and every figure of the view', async () => {
+    const { gets, address } = open(
+      VALUE,
+      hub(() => answerOf()),
+    );
+    await loaded();
+    fireEvent.click(screen.getByTestId('value.view.api'));
+    expect(address()).toBe(`${VALUE}?view=api`);
+    await waitFor(() => expect(screen.getByTestId('value.headline')).toHaveAttribute('data-view', 'api'));
+    const params = paramsOf(gets().at(-1)!.target);
+    expect(params.tasks_sort).toBeUndefined();
+    expect(screen.getByTestId('value.figures.figure.value')).toHaveTextContent('API value in the period$90.00');
+    expect(screen.getByTestId('value.figures.figure.per-million')).toHaveTextContent('$3.00');
+    expect(within(screen.getByTestId('value.tasks.list')).getAllByTestId('value.row.amount')[0]).toHaveTextContent(
+      'API value $70.00',
+    );
+    expect(screen.getByRole('heading', { name: 'Tasks with the highest API value' })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('value.view.subscription'));
+    expect(address()).toBe(VALUE);
+  });
+
+  it('names a readable task by its number until its title is read, and a person of several tasks', async () => {
+    const base = answerOf();
+    const tasks = (base.tasks as Record<string, unknown>[]).map((row) => ({ ...row, readable: true }));
+    const people = (base.people as Record<string, unknown>[]).map((row) => ({ ...row, tasks: 3 }));
+    open(
+      VALUE,
+      hub(() => answerOf({ tasks, people })),
+    );
+    await loaded();
+    expect(screen.getAllByTestId('costs.task.link').map((item) => item.textContent)).toEqual([
+      'Task #42: Value the tokens',
+      'Task #43',
+    ]);
+    expect(screen.getAllByTestId('value.person.tasks')[0]).toHaveTextContent('3 tasks');
+  });
+
+  it('reads an unknown view of the address as the default view', async () => {
+    open(
+      `${VALUE}?view=other`,
+      hub(() => answerOf()),
+    );
+    await loaded();
+    expect(screen.getByTestId('value.headline')).toHaveAttribute('data-view', 'subscription');
+  });
+
+  it('shows the models and the course on request', async () => {
+    open(
+      `${VALUE}?models=1&course=1`,
+      hub(() => answerOf()),
+    );
+    await loaded();
+    const models = screen.getByTestId('value.models.list');
+    expect(
+      within(models)
+        .getAllByTestId('value.model.name')
+        .map((item) => item.textContent),
+    ).toEqual(['claude-fable-5-2', 'Model not known']);
+    expect(within(models).getAllByTestId('value.models.list.item')[1]).toHaveAttribute('data-model', '');
+    expect(within(models).getAllByTestId('value.row.share')).toHaveLength(2);
+    expect(screen.getByTestId('uplot')).toHaveTextContent('Subscription value per day: Subscription value; axis 1.2');
+    expect(screen.getByTestId('uplot')).toHaveAttribute('data-palette', 'chart-series-2');
+    // the data table names every bucket in the answer's time zone
+    fireEvent.click(screen.getByTestId('monitoring.chart.table-toggle'));
+    expect(screen.getByTestId('value.course')).toHaveTextContent('Dec 7, 2026');
+  });
+
+  it('shows the course of the API value per hour', async () => {
+    open(
+      `${VALUE}?view=api&course=1`,
+      hub(() => answerOf({ bucket: 'hour' })),
+    );
+    await waitFor(() => expect(screen.getByTestId('uplot')).toBeInTheDocument());
+    expect(screen.getByTestId('uplot')).toHaveTextContent('API value per hour: API value');
+    expect(screen.getByTestId('uplot')).toHaveAttribute('data-palette', 'chart-series-1');
+    fireEvent.click(screen.getByTestId('monitoring.chart.table-toggle'));
+    // in the answer's time zone: 12:00 UTC is 1:00 PM in Zurich
+    expect(screen.getByTestId('value.course')).toHaveTextContent('Dec 7, 2026, 1:00 PM');
+  });
+
+  it('says a period without tokens: no price per million, no comparison, nobody listed', async () => {
+    open(
+      `${VALUE}?models=1`,
+      hub(() => fixtureOf('no-tokens.json')),
+    );
+    await loaded();
+    expect(text('value.empty')).toBe('No tokens in this period.');
+    expect(screen.getByTestId('value.figures.figure.per-million')).toHaveTextContent('none');
+    expect(screen.queryByTestId('value.compare')).toBeNull();
+    // no subscriptions and no tokens: the hub names the missing subscriptions (the codes of the period name both)
+    expect(screen.getByTestId('value.factor')).toHaveAttribute('data-reason', 'no_subscriptions');
+    expect(text('value.factor')).toBe('No factor: the organization counts no subscription in this period.');
+    expect(text('value.people.none')).toBe('Nobody consumed tokens in this period.');
+    expect(text('value.tasks.none')).toBe('No task consumed tokens in this period.');
+    expect(text('value.models.none')).toBe('No tokens in this period.');
+  });
+
+  it.each([
+    [
+      'no-priced-subscription.json',
+      'no_priced_subscription',
+      'No factor: no counted subscription had a tier with a price in this period.',
+    ],
+    ['subscription-cost-zero.json', 'subscription_cost_zero', 'No factor: the subscription cost of this period is 0.'],
+    [
+      'no-tokens-with-cost.json',
+      'no_tokens',
+      'No factor: the period has no tokens to spread the subscription cost over.',
+    ],
+  ])('says the hub reason of %s why there is no factor', async (name, shown, words) => {
+    // the codes of the period name subscriptions without a tier: the page says the hub's reason, not one of its own
+    open(
+      VALUE,
+      hub(() => fixtureOf(name)),
+    );
+    await loaded();
+    expect(text('value.factor')).toBe(words);
+    expect(screen.getByTestId('value.factor')).toHaveAttribute('data-reason', shown);
+  });
+
+  it.each([
+    // a code of a newer hub, and a null factor the hub gives no reason for: the generic sentence, never a guess
+    ['a_newer_code', 'No factor for this period.'],
+    [null, 'No factor for this period.'],
+  ])('says the generic sentence for the reason %j', async (reason, words) => {
+    open(
+      VALUE,
+      hub(() => answerOf({ factor: null, factor_reason: reason, assumptions: ['tiers_without_price'] })),
+    );
+    await loaded();
+    expect(text('value.factor')).toBe(words);
+    expect(screen.getByTestId('value.factor')).toHaveAttribute('data-reason', 'other');
+    expect(screen.queryByTestId('value.spread')).toBeNull();
+  });
+
+  it('says the German reason', async () => {
+    open(
+      VALUE,
+      hub(() => fixtureOf('no-tokens-with-cost.json')),
+      { locale: 'de' },
+    );
+    await loaded();
+    expect(text('value.factor')).toBe(
+      'Kein Faktor: Der Zeitraum hat keine Tokens, auf die sich die Abo-Kosten verteilen.',
+    );
+  });
+
+  it('names no spread without the time of the exact recording', async () => {
+    open(
+      VALUE,
+      hub(() => answerOf({ recorded_since: null })),
+    );
+    await loaded();
+    expect(screen.queryByTestId('value.spread')).toBeNull();
+  });
+
+  it('leads to every task, person and model with the period and the view kept', async () => {
+    const many = answerOf({ totals: { tokens: 1, spread_tokens: 0, tasks: 12, people: 11 }, models_count: 7 });
+    open(
+      `${VALUE}?period=7d&view=api&models=1`,
+      hub(() => many),
+    );
+    await loaded();
+    expect(screen.getByTestId('value.tasks.overview.show-all')).toHaveAttribute(
+      'href',
+      `${VALUE}/tasks?period=7d&view=api`,
+    );
+    expect(screen.getByTestId('value.tasks.overview.show-all')).toHaveTextContent('Show all 12');
+    expect(screen.getByTestId('value.people.overview.show-all')).toHaveAttribute(
+      'href',
+      `${VALUE}/people?period=7d&view=api`,
+    );
+    expect(screen.getByTestId('value.models.overview.show-all')).toHaveAttribute(
+      'href',
+      `${VALUE}/models?period=7d&view=api`,
+    );
+  });
+
+  it('says while it reads, and a failed read with its reason and "Reload"', async () => {
+    let fail = true;
+    const { gets } = open(
+      VALUE,
+      hub(() => {
+        if (fail) throw new HubError('unavailable', 503);
+        return answerOf();
+      }),
+    );
+    expect(text('value.loading')).toBe('Loading the AI value …');
+    await waitFor(() => expect(screen.getByTestId('value.failed')).toHaveAttribute('data-code', 'unavailable'));
+    expect(text('value.failed')).toMatch(/^The AI value could not be read: /);
+    fail = false;
+    fireEvent.click(screen.getByTestId('value.reload'));
+    await loaded();
+    expect(gets()).toHaveLength(2);
+    expect(screen.queryByTestId('value.failed')).toBeNull();
+  });
+
+  it('says a refused field of the period at that field, and asks nothing for a span that is none', async () => {
+    open(
+      `${VALUE}?period=range&from=2026-12-10T00:00&to=2026-12-01T00:00`,
+      hub(() => {
+        throw new HubError('request_invalid', 400, { pointers: ['/to'] });
+      }),
+    );
+    await waitFor(() => expect(screen.getByTestId('costs.refused.to')).toBeInTheDocument());
+    expect(screen.queryByTestId('value.failed')).toBeNull();
+    cleanup();
+    const { gets } = open(
+      `${VALUE}?period=range&from=nothing`,
+      hub(() => answerOf()),
+    );
+    expect(screen.getByTestId('costs.range-invalid')).toBeInTheDocument();
+    expect(screen.queryByTestId('value.loading')).toBeNull();
+    expect(gets()).toEqual([]);
+  });
+
+  it('speaks German', async () => {
+    open(
+      VALUE,
+      hub(() => answerOf()),
+      { locale: 'de' },
+    );
+    await loaded();
+    expect(text('value.title')).toBe('KI-Gegenwert');
+    expect(text('value.note')).toBe('Beides sind Vergleichswerte: Es wird nichts verrechnet.');
+    expect(text('value.view.subscription')).toBe('Abo-Gegenwert');
+    expect(text('value.view.api')).toBe('API-Gegenwert');
+    expect(text('value.factor')).toBe('Der API-Gegenwert ist 1,5-mal so hoch wie der Abo-Gegenwert.');
+  });
+});
+
+describe('the full lists', () => {
+  const PAGES = [
+    ['tasks', 'value.task.row', 'number_asc', 'Subscription value per task', 'Bob'],
+    ['people', 'value.person.row', 'tasks_desc', 'Subscription value per person', 'bob'],
+    ['models', 'value.model.row', 'subscription_asc', 'Subscription value per model', 'fable'],
+  ] as const;
+
+  it.each(PAGES)(
+    '%s: every row in the hub order, the order sent, a search, the way back',
+    async (list, row, sort, title, query) => {
+      const { gets, address } = open(
+        `${VALUE}/${list}?period=30d`,
+        hub(() => answerOf()),
+      );
+      await waitFor(() => expect(screen.getAllByTestId(row)).toHaveLength(2));
+      expect(text(`value.${list}.page.title`)).toBe(title);
+      expect(screen.getByTestId('value.note')).toBeInTheDocument();
+      const first = paramsOf(gets()[0]!.target);
+      expect(first[`${list}_sort`]).toBe('subscription_desc');
+      if (list !== 'models') expect(first[list]).toBe('all');
+      expect(screen.getByTestId(`value.${list}.page.back`)).toHaveAttribute('href', `${VALUE}?period=30d`);
+      fireEvent.change(screen.getByTestId(`value.${list}.page.sort`), { target: { value: sort } });
+      await waitFor(() => expect(paramsOf(gets().at(-1)!.target)[`${list}_sort`]).toBe(sort));
+      expect(address()).toBe(`${VALUE}/${list}?period=30d&sort=${sort}`);
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: query } });
+      await waitFor(() => expect(screen.getAllByTestId(row)).toHaveLength(1));
+    },
+  );
+
+  it.each(PAGES)('%s: the API view with its own orders', async (list, row) => {
+    const { gets } = open(
+      `${VALUE}/${list}`,
+      hub(() => answerOf()),
+    );
+    await waitFor(() => expect(screen.getAllByTestId(row)).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('value.view.api'));
+    await waitFor(() => expect(paramsOf(gets().at(-1)!.target)[`${list}_sort`]).toBeUndefined());
+    const options = within(screen.getByTestId(`value.${list}.page.sort`))
+      .getAllByRole('option')
+      .map((option) => (option as HTMLOptionElement).value);
+    expect(options.slice(0, 4)).toEqual(['api_desc', 'api_asc', 'tokens_desc', 'tokens_asc']);
+  });
+
+  it.each(PAGES)('%s: the line of a list the hub cut', async (list) => {
+    open(
+      `${VALUE}/${list}`,
+      hub(() => answerOf({ [`${list}_truncated`]: true })),
+    );
+    await waitFor(() => expect(screen.getByTestId(`value.${list}.truncated`)).toBeInTheDocument());
+    expect(text(`value.${list}.truncated`)).toMatch(/^The list shows the first (10|1,000) in this order\.$/);
+  });
+
+  it.each(PAGES)('%s: loading, then the line of a period without rows', async (list) => {
+    open(`${VALUE}/${list}`, hub(pending));
+    expect(screen.getByTestId('value.loading')).toBeInTheDocument();
+    cleanup();
+    open(
+      `${VALUE}/${list}`,
+      hub(() => answerOf({ [list]: [] })),
+    );
+    await waitFor(() => expect(screen.getByTestId(`value.${list}.empty`)).toBeInTheDocument());
+  });
+
+  it('leads from the models to the models of the cost monitoring while the hub has it on', async () => {
+    const { store } = open(
+      `${VALUE}/models?period=30d&view=api`,
+      hub(() => answerOf()),
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.model.row')).toHaveLength(2));
+    expect(screen.queryByTestId('value.costs.models')).toBeNull();
+    act(() => costMonitoring(store));
+    expect(screen.getByTestId('value.costs.models')).toHaveAttribute('href', `/o/${ORG}/costs/models?period=30d`);
+    expect(text('value.costs.models')).toBe('The token costs per model on the page Costs');
+    // the lists of tasks and people have no such page of the same figure
+    cleanup();
+    const other = open(
+      `${VALUE}/tasks`,
+      hub(() => answerOf()),
+    );
+    act(() => costMonitoring(other.store));
+    await waitFor(() => expect(screen.getAllByTestId('value.task.row')).toHaveLength(2));
+    expect(screen.queryByTestId('value.costs.models')).toBeNull();
+  });
+
+  it('keeps the rows with a failed re-read beside them', async () => {
+    let fail = false;
+    open(
+      `${VALUE}/tasks`,
+      hub(() => {
+        if (fail) throw new HubError('unavailable', 503);
+        return answerOf();
+      }),
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.task.row')).toHaveLength(2));
+    fail = true;
+    act(() => showPage('hidden'));
+    act(() => showPage('visible'));
+    await waitFor(() => expect(screen.getByTestId('value.failed')).toBeInTheDocument());
+    expect(screen.getAllByTestId('value.task.row')).toHaveLength(2);
+  });
+});
+
+describe('the assumptions and the prices per tier', () => {
+  const PAGE = `${VALUE}/assumptions`;
+  const tiersShown = () => waitFor(() => expect(screen.getByTestId('value.tiers')).toBeInTheDocument());
+
+  it('shows the subscription cost, the tiers and the assumptions of the period', async () => {
+    open(
+      PAGE,
+      hub(() => answerOf()),
+    );
+    await tiersShown();
+    expect(text('value.tiers.cost')).toBe(
+      'Subscription cost of the period: $60.00, from 2 of 3 counted subscriptions.',
+    );
+    const tiers = screen.getByTestId('value.tiers.table');
+    expect(within(tiers).getByText('Max 20x')).toBeInTheDocument();
+    expect(
+      within(tiers)
+        .getAllByTestId('value.tier.price')
+        .map((item) => item.textContent),
+    ).toEqual(['$200.00', 'No price']);
+    expect(text('value.unassigned')).toBe(
+      '1 counted subscription without a tier (7 days active) is left out of the subscription cost.',
+    );
+    expect(
+      within(screen.getByTestId('value.assumptions.period'))
+        .getAllByTestId('value.assumption')
+        .map((item) => item.dataset.code),
+    ).toEqual(['spread_before_recorded_since', 'subscriptions_without_tier']);
+  });
+
+  it('shows the tiers without rows, without subscriptions outside a tier and without assumptions of the period', async () => {
+    const method = (answerOf().assumptions as string[]).filter(
+      (code) => !['spread_before_recorded_since', 'subscriptions_without_tier'].includes(code),
+    );
+    open(
+      PAGE,
+      hub(() => answerOf({ tiers: [], unassigned: { subscriptions: 0, active_days: 0 }, assumptions: method })),
+    );
+    await tiersShown();
+    expect(text('value.tiers.none')).toBe('No subscription is counted and no tier has a price in this period.');
+    expect(screen.queryByTestId('value.unassigned')).toBeNull();
+    expect(text('value.assumptions.period.none')).toBe('Nothing beyond the method applies to this period.');
+  });
+
+  it('names the other prices of a tier in force in the period', async () => {
+    const tiers = (answerOf().tiers as Record<string, unknown>[]).map((row) => ({ ...row, price_changes: 2 }));
+    open(
+      PAGE,
+      hub(() => answerOf({ tiers })),
+    );
+    await tiersShown();
+    expect(screen.getAllByTestId('value.tier.changes')[0]).toHaveTextContent('2 other prices in the period');
+  });
+
+  /** The stored settings with the price of `tier` set to `micro`. */
+  const priced = (tier: string, micro: number | null) => {
+    const base = settingsOf();
+    const prices = (base.prices as Record<string, unknown>[]).filter((row) => row.tier !== tier);
+    const row = { tier, monthly_price_micro_usd: micro, valid_from: '2026-12-14T12:00:00.000Z', set_by: ADA };
+    return { ...base, prices: [...prices, row] };
+  };
+
+  it('lets an admin save a price: only the changed tier is sent, then the page reads the hub again', async () => {
+    let answer = answerOf();
+    // the stored price differs from the price the period's answer names: the editor shows the stored one
+    let stored = priced('max_20x', 250_000_000);
+    let release: (() => void) | null = null;
+    const { calls, gets, settingsGets } = open(
+      PAGE,
+      hub(
+        () => answer,
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve(writtenOf(1, 0));
+          }),
+        () => stored,
+      ),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.prices.form')).toBeInTheDocument());
+    expect(text('value.assumptions.title')).toBe('Assumptions and prices');
+    expect(screen.getByTestId('value.subscriptions.link')).toHaveAttribute('href', `${VALUE}/subscriptions`);
+    expect(screen.getByTestId('value.prices.max_20x')).toHaveValue('250');
+    expect(screen.getByTestId('value.prices.team_premium')).toHaveValue('');
+    expect(settingsGets()).toHaveLength(1);
+    expect(screen.getByTestId('value.prices.pro')).toHaveValue('');
+    // nothing changed: nothing to save
+    expect(screen.getByTestId('value.prices.save')).toBeDisabled();
+    fireEvent.change(screen.getByTestId('value.prices.pro'), { target: { value: '19,99' } });
+    expect(screen.getByTestId('value.prices.save')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('value.prices.save'));
+    // while it saves, the fields and the button wait
+    await waitFor(() => expect(screen.getByTestId('value.prices.save')).toBeDisabled());
+    expect(screen.getByTestId('value.prices.pro')).toBeDisabled();
+    const put = calls().find((call) => call.method === 'PUT')!;
+    expect(put.target).toBe(`/v1/orgs/${ORG}/costs/value/settings`);
+    expect(put.body).toEqual({ prices: [{ tier: 'pro', monthly_price_micro_usd: 19_990_000 }] });
+    const before = gets().length;
+    const tiers = [...(answer.tiers as object[]), { tier: 'pro', subscriptions: 0, active_days: 0, monthly_price_micro_usd: 19_990_000, price_valid_from: '2026-12-14T12:00:00.000Z', price_changes: 0, cost_micro_usd: 0, share: 0 }]; // prettier-ignore
+    answer = answerOf({ tiers });
+    stored = priced('pro', 19_990_000);
+    act(() => release!());
+    await waitFor(() => expect(text('value.prices.saved')).toBe('Saved. The figures are read again.'));
+    await waitFor(() => expect(gets()).toHaveLength(before + 1));
+    expect(settingsGets()).toHaveLength(2);
+    // the field shows the hub's stored price as read again
+    await waitFor(() => expect(screen.getByTestId('value.prices.pro')).toHaveValue('19.99'));
+    expect(screen.getByTestId('value.prices.max_20x')).toHaveValue('200');
+  });
+
+  it("says while the admin's stored settings are read, and a failed read with its reason and Reload", async () => {
+    let stored: () => unknown = pending;
+    open(
+      PAGE,
+      hub(
+        () => answerOf(),
+        undefined,
+        () => stored(),
+      ),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.settings.loading')).toBeInTheDocument());
+    cleanup();
+    let fail = true;
+    stored = () => {
+      if (fail) throw new HubError('forbidden', 403);
+      return settingsOf();
+    };
+    open(
+      PAGE,
+      hub(
+        () => answerOf(),
+        undefined,
+        () => stored(),
+      ),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.settings.failed')).toHaveAttribute('data-code', 'forbidden'));
+    expect(text('value.settings.failed')).toMatch(/^The stored prices and tiers could not be read: /);
+    fail = false;
+    fireEvent.click(screen.getByTestId('value.settings.reload'));
+    await waitFor(() => expect(screen.getByTestId('value.prices.form')).toBeInTheDocument());
+  });
+
+  it('names the refusal of the stored settings to one who is no longer a member', async () => {
+    open(
+      PAGE,
+      hub(
+        () => answerOf(),
+        undefined,
+        () => {
+          throw new HubError('not_found', 404);
+        },
+      ),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.settings.failed')).toHaveAttribute('data-code', 'not_found'));
+    expect(screen.queryByTestId('value.prices.form')).toBeNull();
+  });
+
+  it('says a save that changed nothing, refuses a price that is none and names a refused save', async () => {
+    let written = writtenOf(0, 0) as unknown;
+    open(
+      PAGE,
+      hub(
+        () => answerOf(),
+        () => {
+          if (written === null) throw new HubError('forbidden', 403);
+          return written;
+        },
+      ),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.prices.form')).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId('value.prices.max_20x'), { target: { value: 'twenty' } });
+    expect(text('value.prices.invalid')).toMatch(/^Enter a price in US dollars/);
+    expect(screen.getByTestId('value.prices.max_20x')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('value.prices.save')).toBeDisabled();
+    fireEvent.change(screen.getByTestId('value.prices.max_20x'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('value.prices.save'));
+    await waitFor(() => expect(text('value.prices.saved')).toBe('Saved: nothing changed.'));
+    written = null;
+    fireEvent.change(screen.getByTestId('value.prices.enterprise'), { target: { value: '60' } });
+    expect(screen.queryByTestId('value.prices.saved')).toBeNull();
+    fireEvent.submit(screen.getByTestId('value.prices.form'));
+    await waitFor(() => expect(screen.getByTestId('value.prices.failed')).toHaveAttribute('data-code', 'forbidden'));
+    expect(text('value.prices.failed')).toMatch(/^Could not be saved: /);
+  });
+
+  it('shows a member the prices read-only, without the single subscriptions and without the stored settings', async () => {
+    const { settingsGets } = open(
+      `${PAGE}?method=1`,
+      hub(() => fixtureOf('member-without-subscriptions.json')),
+    );
+    await waitFor(() => expect(screen.getByTestId('value.prices.readonly')).toBeInTheDocument());
+    expect(screen.queryByTestId('value.prices.form')).toBeNull();
+    expect(screen.queryByTestId('value.subscriptions.link')).toBeNull();
+    expect(settingsGets()).toEqual([]);
+    // the method's assumptions, opened by the address: every one of the eleven
+    const method = screen.getByTestId('value.assumptions.method');
+    const codes = within(method)
+      .getAllByTestId('value.assumption')
+      .map((item) => item.dataset.code);
+    expect(codes).toHaveLength(11);
+    expect(within(method).getByText(/is only shared to look at/)).toHaveAttribute('data-code', 'view_only_not_counted');
+    expect(screen.getByTestId('value.assumptions.back')).toHaveAttribute('href', VALUE);
+  });
+
+  it('is read-only while the signed-in person is not known yet', async () => {
+    open(
+      PAGE,
+      hub(() => answerOf()),
+      { role: 'anonymous' },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.prices.readonly')).toBeInTheDocument());
+  });
+
+  it('says while it reads, and a failed re-read beside the figures', async () => {
+    let answer: () => unknown = pending;
+    open(
+      PAGE,
+      hub(() => answer()),
+    );
+    expect(screen.getByTestId('value.loading')).toBeInTheDocument();
+    cleanup();
+    let fail = false;
+    answer = () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return answerOf();
+    };
+    open(
+      PAGE,
+      hub(() => answer()),
+    );
+    await waitFor(() => expect(screen.getByTestId('value.tiers')).toBeInTheDocument());
+    fail = true;
+    act(() => showPage('hidden'));
+    act(() => showPage('visible'));
+    await waitFor(() => expect(screen.getByTestId('value.failed')).toBeInTheDocument());
+    expect(screen.getByTestId('value.tiers')).toBeInTheDocument();
+  });
+});
+
+describe('the counted subscriptions and their tiers', () => {
+  const PAGE = `${VALUE}/subscriptions`;
+
+  it('lets an admin choose the tier of each subscription, saved at once and read again', async () => {
+    let fail = false;
+    let stored = settingsOf();
+    const { calls, gets, settingsGets } = open(
+      PAGE,
+      hub(
+        () => answerOf(),
+        () => {
+          if (fail) throw new HubError('request_invalid', 400);
+          return writtenOf(0, 1);
+        },
+        () => stored,
+      ),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+    expect(text('value.subscriptions.page.title')).toBe('Counted subscriptions');
+    // by the owner from the member list or the operator's pool; no part of an ID is shown (C9), the copy control hands
+    // it out
+    expect(screen.getAllByTestId('value.subscription.name.text').map((item) => item.textContent)).toEqual([
+      'Ada Lovelace',
+      'Operator pool',
+    ]);
+    expect(screen.getByTestId('value.subscriptions.page').textContent).not.toMatch(/shared-|0000000a|0000000b/);
+    expect(screen.getAllByTestId('calm.copy-id')).toHaveLength(2);
+    // the tier of each is the stored one
+    await waitFor(() =>
+      expect((screen.getAllByTestId('value.subscription.tier') as HTMLSelectElement[])[0]).toBeEnabled(),
+    );
+    const selects = screen.getAllByTestId('value.subscription.tier') as HTMLSelectElement[];
+    expect(selects.map((select) => select.value)).toEqual(['max_20x', '']);
+    stored = settingsOf({
+      assignments: [
+        ...(settingsOf().assignments as object[]),
+        { subscription_id: '01a26000-0000-7000-8000-00000000000b', tier: 'pro', set_at: '2026-12-14T12:00:00.000Z', set_by: ADA, owner_id: null }, // prettier-ignore
+      ],
+    });
+    expect(screen.getAllByTestId('value.subscription.counted').map((item) => item.textContent)).toEqual([
+      'Assigned and served its sessions',
+      'Served its sessions',
+    ]);
+    expect(screen.getAllByTestId('value.subscription.days')[0]).toHaveTextContent('7 days');
+    expect(screen.getAllByTestId('value.subscription.cost')[0]).toHaveTextContent('$46.67');
+    expect(screen.getAllByTestId('value.subscription.created')[0]).toHaveTextContent(/^Since /);
+    const before = gets().length;
+    fireEvent.change(selects[1]!, { target: { value: 'pro' } });
+    await waitFor(() => expect(text('value.subscriptions.saved')).toBe('Saved. The figures are read again.'));
+    expect(calls().find((call) => call.method === 'PUT')!.body).toEqual({
+      assignments: [{ subscription_id: '01a26000-0000-7000-8000-00000000000b', tier: 'pro' }],
+    });
+    await waitFor(() => expect(gets()).toHaveLength(before + 1));
+    expect(settingsGets()).toHaveLength(2);
+    await waitFor(() =>
+      expect((screen.getAllByTestId('value.subscription.tier') as HTMLSelectElement[])[1]).toHaveValue('pro'),
+    );
+    fail = true;
+    fireEvent.change(screen.getAllByTestId('value.subscription.tier')[0]!, { target: { value: '' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('value.subscriptions.failed')).toHaveAttribute('data-code', 'request_invalid'),
+    );
+    expect(calls().filter((call) => call.method === 'PUT')[1]!.body).toEqual({
+      assignments: [{ subscription_id: '01a26000-0000-7000-8000-00000000000a', tier: null }],
+    });
+    expect(screen.queryByTestId('value.subscriptions.saved')).toBeNull();
+    // the search by the name
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'pool' } });
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(1));
+    expect(screen.getByTestId('value.subscriptions.page.back')).toHaveAttribute('href', `${VALUE}/assumptions`);
+  });
+
+  it('names the cut of the hub and a period without subscriptions', async () => {
+    open(
+      PAGE,
+      hub(() => answerOf({ subscriptions_truncated: true })),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.subscriptions.truncated')).toBeInTheDocument());
+    cleanup();
+    open(
+      PAGE,
+      hub(() => answerOf({ subscriptions: [] })),
+      { role: 'admin' },
+    );
+    await waitFor(() =>
+      expect(text('value.subscriptions.none')).toBe('The organization counts no subscription in this period.'),
+    );
+  });
+
+  it('tells a member that only an admin sees the single subscriptions', async () => {
+    open(
+      PAGE,
+      hub(() => fixtureOf('member-without-subscriptions.json')),
+    );
+    await waitFor(() => expect(screen.getByTestId('value.subscriptions.none')).toBeInTheDocument());
+    expect(text('value.subscriptions.none')).toMatch(
+      /^The single subscriptions are shown to an organization admin only/,
+    );
+  });
+
+  it('says while it reads', () => {
+    open(PAGE, hub(pending));
+    expect(screen.getByTestId('value.loading')).toBeInTheDocument();
+  });
+
+  it('names a record whose owner is no active member plainly, and waits for the stored tiers', async () => {
+    // also a record that only served the organization's sessions, of an owner who is no active member and whose pool
+    // does not reach the organization now
+    const subscriptions = (answerOf().subscriptions as Record<string, unknown>[]).map((row) => ({
+      ...row,
+      counted_by: 'served',
+      owner_id: null,
+      pool: false,
+    }));
+    open(
+      PAGE,
+      hub(() => answerOf({ subscriptions }), undefined, pending),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+    expect(screen.getAllByTestId('value.subscription.name.text').map((item) => item.textContent)).toEqual([
+      'No active member of the organization',
+      'No active member of the organization',
+    ]);
+    expect(screen.getAllByTestId('value.subscription.counted').map((item) => item.textContent)).toEqual([
+      'Served its sessions',
+      'Served its sessions',
+    ]);
+    expect(screen.getByTestId('value.settings.loading')).toBeInTheDocument();
+    for (const select of screen.getAllByTestId('value.subscription.tier')) {
+      expect(select).toBeDisabled();
+      expect(select).toHaveValue('');
+    }
+  });
+
+  it('names such a record in German', async () => {
+    const [first, ...rest] = answerOf().subscriptions as Record<string, unknown>[];
+    const subscriptions = [{ ...first, counted_by: 'served', owner_id: null, pool: false }, ...rest];
+    open(
+      PAGE,
+      hub(() => answerOf({ subscriptions })),
+      { role: 'admin', locale: 'de' },
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+    expect(screen.getAllByTestId('value.subscription.name.text')[0]).toHaveTextContent(
+      /^Kein aktives Mitglied der Organisation$/,
+    );
+  });
+});
+
+describe('a count of one and a count of many', () => {
+  /** The answer with every counted figure at one (`one`) or above one. */
+  const counted = (one: boolean) => {
+    const base = answerOf();
+    const [tier, ...tiers] = base.tiers as Record<string, unknown>[];
+    const [task, ...tasks] = base.tasks as Record<string, unknown>[];
+    const [sub, ...subs] = base.subscriptions as Record<string, unknown>[];
+    return answerOf({
+      subscription: { ...(base.subscription as object), subscriptions: one ? 1 : 3, priced_subscriptions: 1 },
+      tiers: [{ ...tier, active_days: one ? 1 : 2.5, price_changes: one ? 1 : 2 }, ...tiers],
+      unassigned: { subscriptions: one ? 1 : 2, active_days: one ? 1 : 2.5 },
+      tasks: [{ ...task, tokens: one ? 1 : 2 }, ...tasks],
+      subscriptions: [{ ...sub, active_days: one ? 1 : 2.5 }, ...subs],
+    });
+  };
+  const CASES = [
+    {
+      locale: 'en',
+      one: true,
+      cost: /, from 1 of 1 counted subscription\.$/,
+      changes: '1 other price in the period',
+      unassigned: '1 counted subscription without a tier (1 day active) is left out of the subscription cost.',
+      days: '1 day',
+      tokens: '1 token',
+    },
+    {
+      locale: 'en',
+      one: false,
+      cost: /, from 1 of 3 counted subscriptions\.$/,
+      changes: '2 other prices in the period',
+      unassigned: '2 counted subscriptions without a tier (2.5 days active) are left out of the subscription cost.',
+      days: '2.5 days',
+      tokens: '2 tokens',
+    },
+    {
+      locale: 'de',
+      one: true,
+      cost: /, aus 1 von 1 gezählten Abo\.$/,
+      changes: '1 weiterer Preis im Zeitraum',
+      unassigned: '1 gezähltes Abo ohne Stufe (1 Tag aktiv) ist nicht in den Abo-Kosten enthalten.',
+      days: '1 Tag',
+      tokens: '1 Token',
+    },
+    {
+      locale: 'de',
+      one: false,
+      cost: /, aus 1 von 3 gezählten Abos\.$/,
+      changes: '2 weitere Preise im Zeitraum',
+      unassigned: '2 gezählte Abos ohne Stufe (2,5 Tage aktiv) sind nicht in den Abo-Kosten enthalten.',
+      days: '2,5 Tage',
+      tokens: '2 Tokens',
+    },
+  ] as const;
+
+  it.each(CASES)('$locale, one: $one - the tiers, their prices and the subscriptions without a tier', async (row) => {
+    open(
+      `${VALUE}/assumptions`,
+      hub(() => counted(row.one)),
+      { locale: row.locale },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.tiers')).toBeInTheDocument());
+    expect(text('value.tiers.cost')).toMatch(row.cost);
+    expect(screen.getAllByTestId('value.tier.changes')[0]).toHaveTextContent(row.changes);
+    expect(within(screen.getByTestId('value.tiers.table')).getAllByText(row.days).length).toBeGreaterThan(0);
+    expect(text('value.unassigned')).toBe(row.unassigned);
+  });
+
+  it.each(CASES)('$locale, one: $one - the tokens of a row', async (row) => {
+    open(
+      VALUE,
+      hub(() => counted(row.one)),
+      { locale: row.locale },
+    );
+    await loaded();
+    expect(within(screen.getAllByTestId('value.task.row')[0]!).getByTestId('value.row.tokens')).toHaveTextContent(
+      row.tokens,
+    );
+  });
+
+  it.each(CASES)('$locale, one: $one - the active days of a subscription', async (row) => {
+    open(
+      `${VALUE}/subscriptions`,
+      hub(() => counted(row.one)),
+      { role: 'admin', locale: row.locale },
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+    expect(screen.getAllByTestId('value.subscription.days')[0]).toHaveTextContent(new RegExp(`^${row.days}$`));
+  });
+});

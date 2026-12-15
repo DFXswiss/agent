@@ -82,6 +82,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   AutoFixBlock: 'src/ui/pulls/PullRow.tsx',
   // the responsible person of a pull-request link by hand (PR-AGE-RESPONSIBLE), in the details of its one row
   PersonChange: 'src/ui/pulls/PullRow.tsx',
+  // PR-STALE-BY-PERSON: the open pull requests older than 24 hours per responsible person, at the figure "Older than
+  // 24 h" of the landing page only (the first ten); every person is on its sub-page, whose rows are `StalePersonRow`
+  StalePeople: 'src/ui/screens/pulls/PullsScreen.tsx',
   // ADR-1106: the booking of a dedicated Mac by a workgroup (booked, given to an agent and ended by its writers)
   MacBookingSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   TaskBoard: 'src/ui/screens/tasks/TaskTable.tsx',
@@ -118,6 +121,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   TaskMonitor: 'src/ui/task-tabs/details/DetailsTab.tsx',
   MonitorsScreen: 'src/ui/screens/monitors/routes.tsx',
   MonitorsAllScreen: 'src/ui/screens/monitors/routes.tsx',
+  // ADR-1164: the subscription assumptions of the AI value overview (the tiers with their cost and the assumptions of
+  // the period) on its assumptions page only; the overview has one line with the link there
+  Tiers: 'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx',
+  PeriodAssumptions: 'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx',
   // TASK-GLANCE: the task at a glance, only in the head of the task page; its pull requests (`GlancePulls`, each a
   // `PullCard`, `SHARED` with their full list) are the hub's facts of the core pull requests that no other view shows
   // (branches, the A38 review comments on the head, CI, ready to merge, stages on the release branches, revert), around
@@ -132,6 +139,8 @@ const VIEWS: Readonly<Record<string, string>> = {
 /** Row components that a list renders through its `Row` prop, with the one module that passes them. */
 const ROWS: Readonly<Record<string, string>> = {
   MonitorRow: 'src/ui/screens/monitors/MonitorsScreen.tsx',
+  // every responsible person of the old pull requests of a workgroup (PR-STALE-BY-PERSON), one row each
+  StalePersonRow: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -193,15 +202,36 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     modules: [
       // the course of the cost monitoring (ADR-1010)
       'src/ui/screens/costs/parts.tsx',
+      // the course of the AI value overview (ADR-1164)
+      'src/ui/screens/costs/value/parts.tsx',
       // the free device capacity over time of the monitoring page (08-monitoring.md section 6.3)
       'src/ui/screens/monitoring/CapacityCharts.tsx',
       'src/ui/screens/monitoring/EntityCharts.tsx',
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
+      // the used device capacity per hour (ADR-1291)
+      'src/ui/screens/monitoring/RunnerHoursChart.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       'src/ui/subscriptions/HoursChart.tsx',
       'src/ui/subscriptions/WorkspaceHoursChart.tsx',
     ],
     reason: 'the chart building block (it shows the series it is given)',
+  },
+  // the device capacity on the start page (ADR-1291): by the owner's order of 2026-12-15 ("das sind die 2 wichtigsten
+  // Kernmarken") the devices' course of net free and the hourly charts of the used device capacity stand on the start
+  // page as well, from the same components, routes and range switch as on the monitoring page
+  CapacityChart: {
+    modules: ['src/ui/screens/monitoring/CapacityCharts.tsx', 'src/ui/screens/monitoring/StartDeviceCapacity.tsx'],
+    reason:
+      'the course of the free device capacity on the monitoring page (closed until asked for) and, by the ' +
+      "owner's order of 2026-12-15, open on the start page while the hub has `start_device_capacity` on (ADR-1291): " +
+      'one component with the same read of `GET /v1/monitoring/capacity` and the same range switch',
+  },
+  RunnerHoursChart: {
+    modules: ['src/ui/screens/monitoring/MonitoringScreen.tsx', 'src/ui/screens/monitoring/StartDeviceCapacity.tsx'],
+    reason:
+      'the used device capacity per hour by person and by kind on the monitoring page (closed until asked for) and, ' +
+      "by the owner's order of 2026-12-15, open on the start page below the devices' course of net free (ADR-1291): " +
+      'one component with the same read of `GET /v1/monitoring/runner-hours` and the same range switch',
   },
   NetFreeChart: {
     modules: ['src/ui/screens/home/NetFreeScreen.tsx', 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
@@ -364,6 +394,24 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       "composer (no task exists yet) and the card of an existing task's waiting or failed session in the head of its " +
       'page - the chat names that failure by its title only',
   },
+  // the AI value overview (ADR-1164, 06-web.md section 9.3a): its API value is the token value of the cost monitoring,
+  // kept by ADR-642 section 6 with the owner's order of 2026-12-14 for the overview as its reason
+  ValueHeadline: {
+    modules: ['src/ui/screens/costs/value/ValueScreen.tsx'],
+    reason:
+      'ADR-642 section 6 (added by ADR-1164): the headline API value of `/o/:org/costs/value` repeats the computed ' +
+      "token costs of `/o/:org/costs`; the owner's order of 2026-12-14 for the AI value overview asks for the API " +
+      'value under one view switch with the subscription value, applied to every figure, and the page must work ' +
+      'while `cost_monitoring` is off; while it is on, the page links to `/o/:org/costs`',
+  },
+  ValueModelsScreen: {
+    modules: ['src/ui/screens/costs/routes.tsx'],
+    reason:
+      'ADR-642 section 6 (added by ADR-1164): `/o/:org/costs/value/models` in the API view repeats the per-model ' +
+      "token value and tokens of `/o/:org/costs/models`; the owner's order of 2026-12-14 for the AI value overview " +
+      'asks for the breakdown by model under the same view switch, and the page must work while `cost_monitoring` ' +
+      'is off; while it is on, the page links to `/o/:org/costs/models`',
+  },
   // TASK-GLANCE: the identity of a pull request (`owner/name#n` as the link to GitHub and its title), one component
   PullName: {
     modules: ['src/ui/pulls/PullRow.tsx', 'src/ui/screens/task/glance/GlancePulls.tsx'],
@@ -449,6 +497,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
+  // the monitoring page: from the device capacity on the start page (ADR-1291), and the way back of its sub-page of
+  // the entries assigned to no device
+  '/o/:org/monitoring': [
+    'src/ui/screens/monitoring/StartDeviceCapacity.tsx',
+    'src/ui/screens/monitoring/UnassignedScreen.tsx',
+  ],
   '/o/:org/billing': [
     'src/ui/shell/header/billing.tsx',
     'src/ui/subscriptions/UsageOverview.tsx',
@@ -565,6 +619,14 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/costs',
     module: 'src/ui/screens/costs/CostsPersonModelsScreen.tsx',
   },
+  // the AI value overview (ADR-1164): every task, person and model of the period, and the counted subscriptions
+  '/o/:org/costs/value/tasks': { landing: '/o/:org/costs/value', module: 'src/ui/screens/costs/value/ValueLists.tsx' },
+  '/o/:org/costs/value/people': { landing: '/o/:org/costs/value', module: 'src/ui/screens/costs/value/ValueLists.tsx' },
+  '/o/:org/costs/value/models': { landing: '/o/:org/costs/value', module: 'src/ui/screens/costs/value/ValueLists.tsx' },
+  '/o/:org/costs/value/subscriptions': {
+    landing: '/o/:org/costs/value',
+    module: 'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx',
+  },
   // direct messages (ADR-1050): the conversations of an organization, and the messages of one conversation
   '/o/:org/messages/all': {
     landing: '/o/:org/messages',
@@ -619,6 +681,12 @@ const SUB_PAGES: Readonly<
   // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters
   '/o/:org/pulls/all': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
   '/o/:org/w/:wg/pulls/all': { landing: '/o/:org/w/:wg/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  // every responsible person of the open pull requests older than 24 hours (PR-STALE-BY-PERSON)
+  '/o/:org/pulls/people': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsPeopleScreen.tsx' },
+  '/o/:org/w/:wg/pulls/people': {
+    landing: '/o/:org/w/:wg/pulls',
+    module: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
+  },
   // the merged pull requests whose reviews or fixes are pending (ADR-1153), which the open list never holds
   '/o/:org/pulls/obligations': {
     landing: '/o/:org/pulls',

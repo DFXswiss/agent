@@ -70,13 +70,23 @@ production the operator decides the next attempt, and every attempt needs the tw
   - Step: stop the running hub (exactly one hub process per database)
   - Red means: the old hub keeps running: start nothing new
 - #: 5
-  - Step: `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files in one transaction
+  - Step: `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files except those with the header `-- transaction: none` in one transaction
+    Then, after its commit, each pending file whose header holds `-- transaction: none` outside a transaction, statement by statement (an index built concurrently, which blocks no writer of its table; under the advisory lock `OUTSIDE_LOCK`, `objid = 742180105`, which the run takes before its transaction and holds to its end, each statement with the 60 s lock timeout).
+    A second run started meanwhile waits for that lock up to the lock timeout (60 s), also while the first one builds its indexes, applies nothing in that time and then ends `failed lock`; run it again once no backend holds `OUTSIDE_LOCK` any more.
+    Migration `20261214164819_routing_indexes` builds five indexes this way, three of hub.audit and two of hub.session_transition.
+    In the measurement of its pull request (12 million audit rows, 10 GB; 5.4 million transitions, 402 MB; cold) the first four took 6.4 s, 6.4 s, 1.7 s and 0.8 s, and the file with them 10.5 s; each build of hub.audit reads the table about twice.
+    The fifth, `audit_task_action`, was added later and measured on another copy (12 million audit rows in 5.5 GB; cold): 3.4 s, where `audit_session_action` took 2.8 s, so expect about as long as each other build of hub.audit.
+    Migration `20261214231626_insert_vacuum_routing_tables` runs in the transaction of the other files: it sets storage parameters of hub.audit and hub.session_transition under a SHARE UPDATE EXCLUSIVE lock for the moment of the change, without a rewrite.
   - Red means: `failed <step>`; the commit is marked.
     Step 2 had nothing pending: the schema is the old one (at most the one-time widening of `hub.schema_version.version`, which the previous image accepts), start the previous image, no restore.
     Step 2 had a pending migration: start no image yet.
     Wait, at most two minutes, until no backend holds the advisory lock `MIGRATE_LOCK` of `agent_hub.db.migrate` in the hub's database (`pg_locks`: `locktype = 'advisory'`, `database` the hub database, `classid = 0`, `objid = 742180100`, `objsubid = 1`;
     the migrate transaction holds it until it has ended on the server, also after its client lost the connection), then run `migrate --plan --list` of the new image: the same pending versions as in step 2 - rolled back, start the previous image, no restore; nothing pending any more - the connection broke during the commit and the migration is applied, take the way back of step 6;
     anything else (the lock still held after two minutes, the lock check or the plan red, or other pending versions) - unknown whether it is applied: keep the hub stopped, alert that it is stopped, repeat until they answer; a fault that stays needs a person, and no newer head starts a release meanwhile
+    With a file of `-- transaction: none` among the pending versions, "the same pending versions" also means that its build did not finish: an invalid index, or a valid one whose version is not recorded, may remain; it is harmless to the previous image, and the next `agent-hub migrate` drops it and builds it again.
+    One case of "other pending versions" is decided: only versions of files with `-- transaction: none` are pending, the others are applied (the transaction committed and such a file stopped, for example at its lock timeout).
+    Then wait, at most two minutes, until no backend holds `OUTSIDE_LOCK` either (`objid = 742180105`), and run `agent-hub migrate` of the new image again: such a file drops what the stopped build left and builds it again.
+    `applied <n>`: go on with step 6; red again: take the way back of step 6.
 - #: 6
   - Step: start the hub of the new image and check it (`GET /v1/health` answers `200`, the checks of the stack; once the image build passes the commit, `commit` of the answer equals the release commit - `unknown` is no reason for red, §0.1)
   - Red means: the commit is marked.
@@ -258,9 +268,10 @@ daemon's settings name; an image built or activated by hand ([golden-image-relea
 the record wrong - remove its entry, and the next release builds it.
 After the images, `images` takes the host parts
 along (the release command calls it only on devices the plan changes, `all` the same; each part checks itself, so a
-call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them) (`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
+call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them)
+(`release.host workvm=<installed|current|quota_missing|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
 `workvm install --runner-account <account> --quota-gib <AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB>` as root with the
-daemon's settings and the command of `current`, when the daemon's settings carry that quota and the installation's
+daemon's settings and the command of `current`, when the device has work VMs (below) and the installation's
 own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.workvm-installed` (it keeps what exists
 and adds what the release needs; its pf reload
 pauses the work VMs' internet for seconds, work-vms.md §3), and `npm install -g @anthropic-ai/claude-code@<V>` as
@@ -268,6 +279,10 @@ the administrator the release command signs in as (`sudo` names them), into the 
 there is not the pin `<V>` of the release's `images/versions.json` or, on a device of the legacy path (its login
 browser `<runner home>/ms-playwright` exists), when there is none - the plan then says `host=do` for that device
 alone; a stripped device without it stays without (`claude=absent`, rule E-62).
+A host part that is red after a failed image build with exit 4 as well is named on its own line `release.host state=red reason=<reason>`, and the build's failure stays the red line.
+A host red with another exit code after a failed image build is the red line instead.
+A device has work VMs when the daemon's settings carry that quota or the volume of the slot homes is mounted at `/var/agent-workvm`; the release builds the work image on both.
+A device installed without the quota in its settings gets `workvm=quota_missing` and the red line `reason=workvm_quota_missing` (exit 4, after the other host parts): the release guesses no quota, so set it as [work-vms.md §3](work-vms.md#3-installation-root-runner-device) step 4 says and release again.
 Then, by the same rule as Claude Code (the second agent program's login runs only where the first program's login
 runs, decision A of the ADR-1027 amendment), that program's login program: on a stripped device without it nothing
 (`program=absent`, rule E-62; its doctor reports `program_login_cli` ok `stripped` there; a stripped device that
@@ -306,7 +321,7 @@ a POSIX shell reads the same way (no space around `=`, a value with spaces in do
 `IMAGES="golden workvm"`, no `$`, backquote, backslash, single quote, control character or trailing comment; anything
 else is `conf_invalid`): `RELEASE_BASE` (must match the plist), `PYTHON`, `EXTRAS`
 (default `platform,login`; `login` and its Chromium only on a device that still has its login browser `<runner home>/ms-playwright` - a device stripped per [ADR-538](../adr/538-a-runner-is-only-hardware.md) has none and gets neither back, rule [E-62](../KONZEPT.md#e-62)), `IMAGES` (default `golden workvm`; the work image only on a device with work VMs, whose daemon settings carry
-`AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`), `HEALTH_TIMEOUT_S` (600, the window of the own-device
+`AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB` or whose volume of the slot homes is mounted at `/var/agent-workvm`), `HEALTH_TIMEOUT_S` (600, the window of the own-device
 updater), `DRAIN_WAIT_S` (300, at most 900) and `REPO_URL`; `DRAIN_WAIT_S` + 30 s for the daemon's stop
 + 30 s for its PostgreSQL + `HEALTH_TIMEOUT_S` + 60 s stay below the 1200 s a drain holds (`conf_invalid` otherwise),
   and the health check of a switch ends at the latest 120 s before the drain would expire, so the way back stops an
@@ -462,4 +477,14 @@ The daily backup and the organization exports
   - Action: look at the device: `launchctl print system/swiss.dfx.agent-runner`, the links, the store (`pg.before-release` is the store before the switch), `/var/log/agent-runner-release.log`; a drain left behind ends with `operations resume` or after 20 minutes
 - Line: `reason=image_golden_failed` / `image_workvm_failed`
   - Meaning: a build failed
+    The lines `release.images.<golden|workvm>.output <line>` before it are the last 40 lines of the build's own output (stdout, then stderr, each line cut to 400 characters); they name the error also of a build refused before its first Lima step.
+    A line `release.host state=red reason=<reason>` before it names a host part that failed as well.
   - Action: the runner keeps the ready golden; `image.log`, [golden-image-release.md](golden-image-release.md)
+    Read the `output` lines first: `image.log` is written only for a failed Lima step.
+- Line: `reason=workvm_quota_missing` (exit 4)
+  - Meaning: the volume of the slot homes is mounted at `/var/agent-workvm`, but the daemon's settings lack `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`, so `workvm install` did not run; the work image was built
+  - Action: set the quota as [work-vms.md §3](work-vms.md#3-installation-root-runner-device) step 4 says (the quota of the existing volume), then release again.
+    In `all` the red skips `cleanup`, so the old release directories stay until the quota is set and a release runs again
+- Line: `reason=workvm_volume_unreadable` (exit 1)
+  - Meaning: the release script could not read whether the volume of the slot homes is mounted at `/var/agent-workvm`: `stat` of it or of `/var` failed with an error other than a missing path, which is never taken for a device without work VMs
+  - Action: find as root why `stat` of `/var/agent-workvm` fails (its rights, its volume, the disk), repair it and release again
