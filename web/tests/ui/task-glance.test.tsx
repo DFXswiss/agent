@@ -104,6 +104,8 @@ interface Options {
     readonly repo: string;
     readonly number: number;
     readonly outcome?: 'merged' | 'closed';
+    /** The merge state the platform keeps for the link (`pr_watch`). */
+    readonly watch?: 'conflict' | 'clean';
   }[];
 }
 
@@ -142,9 +144,10 @@ async function glancePage(options: Options = {}) {
   t.client.on(`GET /v1/tasks/${TASK}/charges`, () => ({ sessions: [], total_micro_usd: 1_234_567, next_before: null }));
   t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => consumptionBody(TASK));
   const links = await Promise.all(
-    (options.linked ?? []).map(({ outcome, ...ref }) =>
-      sealedRow(t, { task: TASK, ref, ...(outcome !== undefined && { outcome }) }),
-    ),
+    (options.linked ?? []).map(async ({ outcome, watch, ...ref }) => ({
+      ...(await sealedRow(t, { task: TASK, ref, ...(outcome !== undefined && { outcome }) })),
+      ...(watch !== undefined && { watch: { state: watch, checked_at: '2026-11-21T12:30:00.000Z', current: true } }),
+    })),
   );
   t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: links, next_cursor: null }));
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
@@ -471,6 +474,38 @@ describe('the pull requests', () => {
     // a pull request the head does not list keeps its state word on the tab
     expect(other).toHaveAttribute('data-glance', 'no');
     expect(within(other).getByTestId('pulls.state')).toHaveAttribute('data-state', 'closed');
+  });
+
+  it('trims only the rows of the pull requests the head shows, not those beyond its first ten', async () => {
+    // eleven pull requests in the hub's order: the head shows the first ten, the eleventh is only on the full list
+    const pulls = Array.from({ length: 11 }, (_, index) => ({
+      ...DRAFT,
+      state: 'open',
+      number: 200 + index,
+      url: `https://github.com/dfxswiss/agent/pull/${200 + index}`,
+    }));
+    await glancePage({
+      search: '?tab=pulls',
+      glance: (w, row) => base(w, row, { pulls, pulls_total: 11 }),
+      linked: [
+        { repo: 'dfxswiss/agent', number: 200, watch: 'conflict' },
+        { repo: 'dfxswiss/agent', number: 210, watch: 'conflict' },
+      ],
+    });
+    await shown();
+    expect(screen.getAllByTestId('glance.pull')).toHaveLength(10);
+    const rows = await screen.findAllByTestId('pulls.item');
+    await waitFor(() => expect(rows).toHaveLength(2));
+    const first = rows.find((row) => row.dataset.pull?.endsWith('#200'))!;
+    const eleventh = rows.find((row) => row.dataset.pull?.endsWith('#210'))!;
+    // on the head: the row leaves its state word and conflict state to the card
+    expect(first).toHaveAttribute('data-glance', 'yes');
+    expect(within(first).queryByTestId('pulls.state')).toBeNull();
+    expect(within(first).queryByTestId('pulls.conflict')).toBeNull();
+    // not on the head: no card shows them on this page, so the row keeps both
+    expect(eleventh).toHaveAttribute('data-glance', 'no');
+    expect(within(eleventh).getByTestId('pulls.state')).toHaveAttribute('data-state', 'open');
+    expect(within(eleventh).getByTestId('pulls.conflict')).toHaveAttribute('data-conflict', 'conflict');
   });
 
   it('leaves the rows of the tab as they are without a glance', async () => {
