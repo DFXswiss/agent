@@ -770,8 +770,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: task-removed-events
   - Screen: screens/task (chat and the tab "Claude Code": the placeholder „Eintrag entfernt (Aufräumen 2026-12)“ of an event the class `event-contents-2026-12` removed, owner decision of 2026-12-15, ADR-111 addendum 2026-12-15)
-  - Command: (a placeholder holds no content to read or act on, only that an event of before 2026-12-14 is gone; `task show` and `task follow` print the task's verified events, where a removed one is a gap, as a removed terminal recording is)
-  - State: n/a
+  - Command: `task show`, `task follow` (each prints the placeholders where their events stood, of kind event.removed with the line "Entry removed (cleanup 2026-12)")
+  - State: done
 - Action: task-prompt
   - Screen: screens/task (composer)
   - Command: `task prompt`
