@@ -46,7 +46,7 @@ from typing import Any
 from urllib.parse import quote
 
 from agent_runner.github import ops, reach
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
 
 READY_DELAYS = (1.0, 2.0, 4.0, 8.0)
@@ -295,7 +295,7 @@ async def ensure(client: GitHubClient, repo: str, routed: Mapping[str, Any]) -> 
     try:
         answer = await client.request("POST", f"/repos/{repo}/forks", body={"default_branch_only": False})
     except GitHubError as error:
-        if error.kind not in REFUSED or error.sso:
+        if refused_here(error) or error.kind not in REFUSED or error.sso:
             raise
         values = {"login": str(routed.get("owner")), "rights": str(routed.get("rights", "pull"))}
         raise OperationFailed("repo_read_only", message=read_only(client, repo, "fork_refused", **values)) from None
@@ -312,5 +312,5 @@ async def sync(client: GitHubClient, fork: str, branch: str) -> None:
     try:
         await client.request("POST", f"/repos/{fork}/merge-upstream", body={"branch": branch})
     except GitHubError as error:
-        if error.kind not in KEEP:
+        if refused_here(error) or error.kind not in KEEP:
             raise
