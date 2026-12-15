@@ -47,7 +47,7 @@ from typing import Any, cast
 import psycopg
 
 from agent_core.signing import HubSigner, b64url_decode, b64url_encode
-from agent_hub.audit.chain import ChainCheck, StoredAudit, _hash_or_none, to_millis, verify_rows
+from agent_hub.audit.chain import ChainCheck, StoredAudit, row_verifies, to_millis, verify_rows
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.keys import ed25519_verify
@@ -234,14 +234,19 @@ class _Sealed:
     last_hash: str | None = None
 
     def take(self, stored: StoredAudit) -> bool:
-        """Whether the kept row holds: its own hash, its link where its predecessor is kept, a gap only inside the
-        removed range."""
-        if stored.seq <= self.last_seq or _hash_or_none(stored) != stored.hash:
+        """Whether the kept row holds (`agent_hub.audit.chain.row_verifies`, the per-row check of every verification):
+        its own hash and its link where its predecessor is kept; after a gap, which may lie only inside the removed
+        range, its own hash against the link it names."""
+        if stored.seq <= self.last_seq:
             return False
         if stored.seq == self.last_seq + 1:
-            if stored.prev_hash != self.last_hash:
+            if not row_verifies(stored, stored.seq, self.last_hash):
                 return False
-        elif not (self.anchor.removed_first <= self.last_seq + 1 and stored.seq - 1 <= self.anchor.removed_last):
+        elif not (
+            self.anchor.removed_first <= self.last_seq + 1
+            and stored.seq - 1 <= self.anchor.removed_last
+            and row_verifies(stored, stored.seq, stored.prev_hash)
+        ):
             return False
         self.seal.add(stored)
         self.last_seq, self.last_hash = stored.seq, stored.hash

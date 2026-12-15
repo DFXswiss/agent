@@ -5,22 +5,25 @@
   the first and last `seq` and the stored bytes of the rows written before its cut-off, and the anchor when the audit
   has one already. It changes nothing.
 - `apply` (`--apply`, as the owner, `AGENT_HUB_OWNER_DATABASE`): one transaction under the advisory lock
-  `PRUNE_LOCK`. Without an anchor it reads the chain from `seq` 1 to the head it found (`read_audit`, in blocks bounded
-  by bytes) and verifies every hash and link while it reads (`verify_rows`): a chain that does not verify is refused
-  (`PruneRefused`) and nothing is removed. Every row the decision names (`anchor.removable`) below that head goes
-  through the database function `hub.prune_audit_reads` in batches of `batch` rows; every other row is added to the
-  digest of the kept rows (`anchor.KeptSeal`). At the end it signs the anchor with the hub key (`anchor.sign_anchor`) -
-  the head, the kept rows and their digest, the removed rows and their range, the cut-offs - and stores it in
-  `hub.audit_anchor`. The removal and the anchor commit together or not at all: a run that stops halfway leaves the
-  chain as it was.
+  `agent_hub.audit.verification.VERIFY_LOCK` of the job `audit.verify`, held to its end, so no step of that job runs
+  while rows go and no second run starts. Without an anchor it reads the chain from `seq` 1 to the head it found
+  (`read_audit`, in blocks bounded by bytes) and verifies every hash and link while it reads (`verify_rows`): a chain
+  that does not verify is refused (`PruneRefused`) and nothing is removed. Every row the decision names
+  (`anchor.removable`) below that head goes through the database function `hub.prune_audit_reads` in batches of
+  `batch` rows; every other row is added to the digest of the kept rows (`anchor.KeptSeal`). At the end it signs the
+  anchor with the hub key (`anchor.sign_anchor`) - the head, the kept rows and their digest, the removed rows and their
+  range, the cut-offs - and stores it in `hub.audit_anchor`. The removal and the anchor commit together or not at all:
+  a run that stops halfway leaves the chain as it was.
 - A second run finds the anchor and changes nothing (`Applied.created` False); a hub without such rows (a fresh one)
   gets no anchor.
 
 The transaction locks only the removed rows; the hub keeps appending above the head meanwhile (its rows link to the
 head, which stays). The removal and the anchor commit together, so every single statement of a reader sees the chain
-before or after them; the verification (`agent_hub.audit.query.verify`, behind `agent-hub audit verify` and
-`GET /v1/orgs/{org}/audit/verify`) reads head, anchor and chain in one `REPEATABLE READ` snapshot, so it checks either
-the chain before the removal or the chain after it with its anchor, never the gaps without the anchor. The export
+before or after them; the full verification (`agent_hub.audit.query.verify`, behind `agent-hub audit verify`) reads
+head, anchor and chain in one `REPEATABLE READ` snapshot, so it checks either the chain before the removal or the chain
+after it with its anchor, never the gaps without the anchor. The job behind `GET /v1/orgs/{org}/audit/verify` takes no
+step during the run (the lock) and, after it, moves a cursor that stood before the anchor to it
+(`agent_hub.audit.verification.from_anchor`). The export
 reads in one such snapshot as well, and the restore checks the rows of its files. The space goes back to the file
 system only with `agent-hub storage-reclaim --table audit` (runbook hub-storage section 9).
 """
@@ -47,11 +50,10 @@ from agent_hub.audit.anchor import (
     sign_anchor,
 )
 from agent_hub.audit.chain import StoredAudit, read_audit, verify_rows
+from agent_hub.audit.verification import VERIFY_LOCK
 
 Connection = psycopg.Connection[Any]
 
-PRUNE_LOCK = 742180105
-"""Advisory lock of a run of `apply` (next to the checkpoint and event-batch locks 742180103 and 742180104)."""
 BATCH = 5000
 """Rows removed per call of `hub.prune_audit_reads`."""
 
@@ -143,7 +145,7 @@ class _Run:
 def apply(connection: Connection, signer: HubSigner, now: datetime, batch: int = BATCH) -> Applied:
     """Remove the rows of the decision and write the signed anchor, in one transaction (module docstring)."""
     with connection.transaction():
-        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (PRUNE_LOCK,))
+        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (VERIFY_LOCK,))
         existing = read_anchor(connection)
         if existing is not None:
             return Applied(existing, created=False)

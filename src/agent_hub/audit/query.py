@@ -26,10 +26,10 @@ which a job prepares in bounded steps with the same per-row check (ADR-1191). `v
 `seq` 1 to the head (`agent_hub.audit.anchor.verify_anchored`) and checks the newest checkpoint of the hub key
 (`audit_checkpoint`, written hourly by `agent_hub.audit.jobs`): its signature verifies under the hub key and its hash
 equals the stored hash at its `seq`. Without an anchor every hash and link from `seq` 1 is checked; since the owner's
-decision of 2026-12-15 (ADR-063 §6) the audit may have a signed anchor (`agent_hub.audit.anchor`): then the chain is verified from
-the anchor on without a gap and before it as the anchor sealed it, the anchor's signature must verify under the hub
-key, and a checkpoint whose row the anchor's removal took verifies by its signature alone. `ok` is true when all of
-it holds (or no checkpoint exists yet). `proof` says which proof it is: `full` (every row from `seq` 1) or
+decision of 2026-12-15 (ADR-063 §6) the audit may have a signed anchor (`agent_hub.audit.anchor`): then the chain is
+verified from the anchor on without a gap and before it as the anchor sealed it, the anchor's signature must verify
+under the hub key, and a checkpoint whose row the anchor's removal took verifies by its signature alone. `ok` is true
+when all of it holds (or no checkpoint exists yet). `proof` says which proof it is: `full` (every row from `seq` 1) or
 `from_anchor` (provable only up to the anchor before it); `anchor` is the anchor, null without one. Head, anchor, chain
 and checkpoint are read in one `REPEATABLE READ, READ ONLY` snapshot, so a removal that commits meanwhile is seen
 completely or not at all. `head` is the stored head of that snapshot, which covers exactly the rows up to it (rows

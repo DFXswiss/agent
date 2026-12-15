@@ -203,7 +203,7 @@ Recorded as a residual risk.
   that row stays), the number of kept rows up to it and the SHA-256 digest of their `seq` and hash in order, the number
   and the first and last `seq` of the removed rows and the two cut-offs, signed with the hub key (text
   `agent-audit-anchor-v1`, `agent_hub.audit.anchor`).
-- **Verification** (`agent-hub audit verify`, `GET /v1/orgs/{org}/audit/verify`, the restore check): from the anchor on
+- **Verification** (the full check of `agent-hub audit verify` and the restore check): from the anchor on
   every hash and link is verified without a gap, starting at the anchor's hash, as before; any change fails.
   Up to the anchor every kept row carries its recomputed hash, links to its predecessor where that row is kept, a gap
   lies only in the removed range, and the kept rows are exactly those the anchor sealed (number, digest, the anchor's row
@@ -213,6 +213,16 @@ Recorded as a residual risk.
   the command) - neither a silent pass nor a failure.
   An anchor whose signature does not verify under the hub key fails the verification.
   A checkpoint whose row was removed verifies by its signature alone.
+- **The stored verification** (`GET /v1/orgs/{org}/audit/verify`, the job `audit.verify` of ADR-1191,
+  `agent_hub.audit.verification`): both cursors of the job start at the anchor's `seq` and hash, so the job verifies the
+  chain from the anchor on without a gap and never reaches a removed row; the rows up to the anchor are checked only by
+  the full check above.
+  A cursor that stood before the anchor when the removal committed starts again at it in the job's next step, with a
+  finding at or before the anchor cleared; the removal holds the job's lock `VERIFY_LOCK` for its whole transaction, so
+  no step runs while rows go.
+  The answer reads the anchor in the same snapshot as the stored state and names it (`proof` `from_anchor`, `anchor`);
+  `ok` needs its signature under the hub key, an anchor that does not verify makes `state` `broken`, and a newest
+  checkpoint whose row was removed holds by its signature alone.
 - The space returns to the file system with `agent-hub storage-reclaim --table audit`; runbook
   [hub-storage](../runbooks/hub-storage.md) section 9 is the operator's step.
 - No audit row records the run: the anchor itself is the signed record of it (like the other cleanups of ADR-111, which

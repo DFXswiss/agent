@@ -488,12 +488,14 @@ It runs once per hub, by hand, with a release that carries migration `2026121513
    One transaction: it reads and verifies the whole chain, removes the rows (batches of `--batch`, default 5000, through `hub.prune_audit_reads`) and writes the signed anchor; it runs about as long as `audit verify`.
    It locks only the removed rows, and the hub keeps appending meanwhile.
    The removal and the anchor commit together, so a single read of the hub sees the chain before or after them.
-   `audit verify` (command, API and restore check) reads the anchor and the whole chain in one snapshot (`REPEATABLE READ`, read only), so it too checks either the chain before the removal or the chain after it with its anchor, never a mix.
+   `agent-hub audit verify` (and the restore check) reads the anchor and the whole chain in one snapshot (`REPEATABLE READ`, read only), so it too checks either the chain before the removal or the chain after it with its anchor, never a mix.
+   The job `audit.verify` behind `GET /v1/orgs/{org}/audit/verify` takes no step while the removal runs (the removal holds the job's lock); in its next step a cursor that stood before the anchor starts again at it.
    A run that stops (killed, connection lost) changes nothing; run it again.
    Exit 1: the chain does not verify - nothing was removed; treat it as the incident of runbook [hub-operation](hub-operation.md) §5.
    A second run prints the existing anchor with `"created": false` and changes nothing.
 3. Check: `agent-hub audit verify` exits 0 with `"proof":"from_anchor"` and the anchor, and says on stderr that the chain is proven without a gap from the anchor on and only up to the anchor before it.
    `agent-hub audit prune-reads` (dry run) shows 0 rows per action and the anchor.
+   After the job's next pass the web's "Verify chain" (`GET /v1/orgs/{org}/audit/verify`) shows `"proof":"from_anchor"` with the anchor and no `broken_seq`.
    Keep the JSON line of the anchor with the release notes.
 4. Giving the space back (section 4): `AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --table audit`.
    `VACUUM FULL` of `hub.audit` holds its `ACCESS EXCLUSIVE` lock for the copy of the kept rows - about a minute per GB that remains (the audit was 9.3 GB on 2026-12-14) - and every request that writes an audit row waits: run it only in a maintenance window with the hub stopped.
@@ -501,4 +503,4 @@ It runs once per hub, by hand, with a release that carries migration `2026121513
    Then `pg_total_relation_size('hub.audit')` is about 3 GB smaller.
 
 The export of every organization carries the anchor (`audit_anchor`), and the restore verifies the chain from it ([export-restore.md](export-restore.md)); an export taken before step 2 restores the chain without gaps as it was.
-`tests/platform/hub/audit/test_anchor.py` and `test_cli.py` run these paths.
+`tests/platform/hub/audit/test_anchor.py`, `test_anchor_verification.py` and `test_cli.py` run these paths.

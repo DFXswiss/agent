@@ -60,14 +60,14 @@
       ]
     },
     "proof": {
-      "description": "full: every row from seq 1 is proven; from_anchor: the rows from the anchor on are proven without a gap, the rows before it only as the anchor sealed them (provable only up to the anchor; ADR-063 addendum of 2026-12-15). Sent by every hub since that addendum.",
+      "description": "full: the chain is verified from seq 1; from_anchor: the chain is verified from the signed anchor on without a gap, and before the anchor it is provable only up to the anchor (the operator's full check verifies the rows the anchor sealed; ADR-063 addendum of 2026-12-15). Sent by every hub since that addendum.",
       "enum": [
         "full",
         "from_anchor"
       ]
     },
     "anchor": {
-      "description": "the signed anchor of the chain after the removal of the legacy read rows (ADR-063 addendum of 2026-12-15); null without one. Sent by every hub since that addendum.",
+      "description": "the signed anchor of the chain after the removal of the legacy read rows (ADR-063 addendum of 2026-12-15); null without one. With an anchor, ok also needs its signature under the hub key, and state is broken when it does not verify. Sent by every hub since that addendum.",
       "anyOf": [
         {
           "type": "object",
@@ -140,7 +140,7 @@
       ]
     },
     "verified": {
-      "description": "the last row the hub job audit.verify verified (every row up to it verifies and links from seq 1) and the time of the job's newest step; seq 0 with the empty hash and at null before its first step (ADR-1191). Sent by every hub since that change.",
+      "description": "the last row the hub job audit.verify verified (every row up to it verifies and links from seq 1) and the time of the job's newest step; seq 0 with the empty hash and at null before its first step (ADR-1191). With a signed anchor (anchor) the job verifies from the anchor on instead of from seq 1 (ADR-063 addendum of 2026-12-15). Sent by every hub since that change.",
       "type": "object",
       "properties": {
         "seq": {
@@ -183,7 +183,7 @@
       ]
     },
     "swept": {
-      "description": "the newest complete verification of every row again from seq 1 up to the tail: its start and the row it reached; null before the first. Sent by every hub since that change.",
+      "description": "the newest complete verification of every row again from seq 1 up to the tail: its start and the row it reached; null before the first. With a signed anchor (anchor) a sweep starts at the anchor instead of seq 1. Sent by every hub since that change.",
       "anyOf": [
         {
           "type": "object",

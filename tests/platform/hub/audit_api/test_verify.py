@@ -178,19 +178,22 @@ def test_the_checkpoint_job_writes_one_per_hour(watch: Watch) -> None:
 
 
 def test_an_anchored_chain_verifies_from_its_anchor(watch: Watch, migrated_db: HubDatabase) -> None:
-    """ADR-063 addendum of 2026-12-15: after the legacy read rows went, the answer names the anchor and says that the
-    chain is proven only from it on (the contract checks the shape of the answer)."""
+    """ADR-063 section 6: the job verified the chain, then the legacy read rows went; the route answers what the job
+    stored after its next pass - from the anchor on, without a finding - names the anchor and says that the chain is
+    proven only from it on (the contract checks the shape of the answer)."""
     checkpoint_now(watch)
     with watch.hub.pool.connection() as connection:
         for action in ("read.device.pull", "read.device.pull", "read.me"):
             append_audit(connection, AuditRow(at=watch.now(), actor_kind="hub", action=action, result="ok"))
+    run_verify(watch.hub.app.state.hub)
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
         applied = prune.apply(owner, watch.hub.config.signer(), watch.now())
     assert applied.anchor is not None
+    run_verify(watch.hub.app.state.hub)
     body = verification(watch)
-    assert (body["ok"], body["proof"]) == (True, "from_anchor")
+    assert (body["ok"], body["state"], body["broken_seq"], body["proof"]) == (True, "intact", None, "from_anchor")
     assert body["anchor"] == anchor_json(applied.anchor)
-    assert body["head"]["seq"] >= applied.anchor.seq
+    assert body["verified"]["seq"] >= applied.anchor.seq
 
 
 def test_the_checkpoint_job_on_an_empty_audit(writer: psycopg.Connection[Any], hub_config: Any, clock: Any) -> None:
