@@ -10,6 +10,7 @@ import { selectUnread } from '../../../core/store/slices/notifications';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { ChunkBoundary } from '../../lazy/ChunkBoundary';
 import { appBadge } from '../../push/start';
 import { useAppEnv } from '../context';
 import { HEADER_ICON_BUTTON, ShellIcon } from '../icons';
@@ -52,10 +53,13 @@ export function Bell() {
           gap) but stays in the tree as the live region. */}
       <HeaderNotice>
         <ul aria-live="polite" className="flex w-full flex-col gap-2 empty:hidden" data-testid="bell.toasts">
+          {/* a toast chunk that cannot be loaded shows no toast instead of failing the page (ChunkBoundary) */}
           {toasts.length > 0 && (
-            <Suspense fallback={null}>
-              <Toasts rows={toasts} />
-            </Suspense>
+            <ChunkBoundary fallback={null}>
+              <Suspense fallback={null}>
+                <Toasts rows={toasts} />
+              </Suspense>
+            </ChunkBoundary>
           )}
         </ul>
       </HeaderNotice>
