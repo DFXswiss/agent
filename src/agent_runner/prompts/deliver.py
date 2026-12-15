@@ -21,7 +21,16 @@
   the device state's `failovers` (ADR-087 section 3.4, `queue.route`), and the instruction of a turn cut for a move,
   routed to the next session of an entry with `cut`, on this device or another (ADR-631 section 6 step 4) -; a write
   never reopens a final row (the
-  journal may end a row at any time).
+  journal may end a row at any time). While the hub's priority-1 order "fix merge conflicts" (ADR-1088 section 6,
+  `github.autofix`) is handed to a session's guest and not accepted, no prompt of a person that was not handed yet is
+  handed to that session (`PRIORITY_OPEN`): the fix goes first, the person's prompt follows its turn.
+- **Rounds** (`run_once`, `loop`): every wake-up and every `PERIOD_S` the loop gives each session with an open row a
+  delivery task of its own (`running`, at most one per session) and waits for them at most `PERIOD_S`; the idle
+  suspension leaves a session whose lock another holder has. A slow session - a resume that starts a VM or restores a
+  checkpoint (up to `guestlink.client.RESTORE_CREATE_TIMEOUT_S`), a lock a wake, a monitor run or the branch keeper
+  holds - therefore holds back only its own prompts. Before (2026-12-15) the round waited for every session's
+  `advance` and the next round began only after the slowest: prompts to idle sessions of other tasks on the same
+  device waited almost five minutes and looked lost (`task prompt` answered, `diagnose` said `task_running`).
 - **Queue of the hub** (ADR-083 section 3, `prompt_queue` of the device state, `hub_queue.py`): `via_agent` (also
   from the `prompt` hint) is kept with the routed rows in the routing's transaction (`queue.mark_via_agent`); every
   event of `withdrawn` is withdrawn (`withdraw`): a row still `pending` becomes `withdrawn`, a prompt without a row
@@ -131,6 +140,15 @@ ATTRIBUTE = "prompt_deliverer"
 PERIOD_S = 5.0
 TYPED_RETRY_S = 150.0
 """Longer than the guest's wait for a ready TUI (120 s) plus its acceptance window (10 s)."""
+PRIORITY_OPEN = (
+    "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE session_id = %s AND priority IS NOT NULL"
+    " AND accepted_at IS NULL AND hold_until > now())"
+)
+"""A priority-1 platform prompt of the session waits for its agent (`Deliverer._behind_fix`): a person's prompt not
+handed yet waits behind it, until the end of the hold the hub set on its order (`hold_until`, from the order's
+`hold_s`, `github.autofix`; the device sets no time of its own, E-76). A prompt the guest did not type by then
+(withdrawn, refused) holds nobody's prompt longer; one the guest holds for a working session keeps its place ahead of
+later prompts in the guest's own queue (`first`)."""
 HOLD_S = 60.0
 """How long a prompt waits for an earlier prompt of its task that is stored but not routed yet (a lost hint; the next
 reconcile, every 30 s, routes it) before it is delivered anyway."""
@@ -253,6 +271,9 @@ class Deliverer:
         """`(kind, event, session)` of the routings said once: `elsewhere` and `missing` (`_note`)."""
         self.interrupted: dict[str, float] = {}
         """Per session the device time of the last interrupt this daemon carried out (`control`, `interrupts`)."""
+        self.running: dict[str, asyncio.Task[None]] = {}
+        """Per session the delivery task of the loop (`run_once`, module docstring "Rounds"): at most one per session,
+        and one that is slow holds back no other session."""
 
     # -- small helpers -------------------------------------------------------------------------------------------
 
@@ -576,8 +597,24 @@ class Deliverer:
                     rows = await queue.open_rows(conn, session_id)
                 if session is None or session.depth != 0 or not rows or session.state in ENDED:
                     return
+                if rows[0].state == "pending" and await self._behind_fix(session_id, rows[0].event_id):
+                    return
                 if not await self._head(session, rows[0]):
                     return
+
+    async def _behind_fix(self, session_id: str, event_id: str) -> bool:
+        """A priority-1 platform prompt of the session (the hub's order "fix merge conflicts", ADR-1088 section 6) was
+        handed to its guest and not accepted yet, within the hold the hub set (`PRIORITY_OPEN`): a person's prompt not
+        handed yet waits, so the fix goes first; the session's next state wakes the delivery again (`observe`). Said
+        once per prompt (`_note`)."""
+        async with self.env.transaction() as conn:
+            cur = await conn.execute(PRIORITY_OPEN, (session_id,))
+            found = await cur.fetchone()
+        if not (found and found[0]):
+            return False
+        if self._note("priority", Routing("", session_id, "", 0, event_id)):
+            self.line(f"priority_held session_id={session_id} event_id={event_id}")
+        return True
 
     @contextlib.asynccontextmanager
     async def wanting(self, session_id: str) -> AsyncIterator[None]:
@@ -866,6 +903,10 @@ class Deliverer:
             since = self.idle_since.setdefault(session_id, now)
             if session_id in busy or now - since < self.idle_seconds:
                 continue
+            if self.lock(session_id).locked():
+                # another holder works on the session (a delivery, a wake, the branch keeper): the next round decides,
+                # the suspension never waits for the lock (module docstring, "Rounds")
+                continue
             await self._suspend(session)
 
     async def _suspend(self, session: LocalSession) -> bool:
@@ -984,13 +1025,43 @@ class Deliverer:
     # -- loop ----------------------------------------------------------------------------------------------------
 
     async def run_once(self) -> None:
+        """One round (module docstring, "Rounds"): every session with an open row gets a delivery task of its own unless
+        one still runs for it; the round waits for them at most `PERIOD_S`, then stops the sessions to stop and runs the
+        idle suspension."""
         async with self.env.transaction() as conn:
             sessions = await queue.sessions_with_open_rows(conn)
-        await asyncio.gather(*(self.advance(session_id) for session_id in sessions))
+        self._reap()
+        for session_id in sessions:
+            if session_id not in self.running:
+                self.running[session_id] = asyncio.create_task(self._deliver(session_id))
+        if self.running:
+            await asyncio.wait(list(self.running.values()), timeout=PERIOD_S)
+        self._reap()
         for session_id in sorted(self.stops):
             self.stops.discard(session_id)
             await stop_guest(self.env, session_id)
         await self.suspend_idle()
+
+    async def _deliver(self, session_id: str) -> None:
+        """The delivery task of one session (`run_once`): `advance`; a failure is logged and the next round tries
+        again, it never ends the task of another session."""
+        try:
+            await self.advance(session_id)
+        except Exception as exc:
+            self.line(f"advance_failed session_id={session_id} error={type(exc).__name__}")
+
+    def _reap(self) -> None:
+        """Forget the delivery tasks that ended (`_deliver` never raises; a cancelled one is gone too)."""
+        for session_id in [known for known, task in self.running.items() if task.done()]:
+            del self.running[session_id]
+
+    async def stop_running(self) -> None:
+        """Cancel the delivery tasks that still run and wait for their end (the loop ends with the daemon)."""
+        tasks = list(self.running.values())
+        self.running.clear()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def wait(self, seconds: float, stopping: asyncio.Event, sleep: Callable[[float], Any]) -> None:
         waiters = {
@@ -1006,14 +1077,18 @@ class Deliverer:
             await asyncio.gather(*waiters, return_exceptions=True)
 
     async def loop(self, stopping: asyncio.Event, sleep: Callable[[float], Any]) -> None:
-        """Deliver on every wake-up and every `PERIOD_S` until `stopping`; a failed round is logged and repeated."""
-        while not stopping.is_set():
-            self.trigger.clear()
-            try:
-                await self.run_once()
-            except Exception as exc:
-                self.line(f"round_failed error={type(exc).__name__}")
-            await self.wait(PERIOD_S, stopping, sleep)
+        """Deliver on every wake-up and every `PERIOD_S` until `stopping`; a failed round is logged and repeated. At the
+        end the delivery tasks that still run are cancelled (`stop_running`)."""
+        try:
+            while not stopping.is_set():
+                self.trigger.clear()
+                try:
+                    await self.run_once()
+                except Exception as exc:
+                    self.line(f"round_failed error={type(exc).__name__}")
+                await self.wait(PERIOD_S, stopping, sleep)
+        finally:
+            await self.stop_running()
 
 
 def _known(**fields: str | None) -> dict[str, str]:

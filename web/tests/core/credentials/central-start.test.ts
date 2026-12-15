@@ -29,7 +29,7 @@ describe('check and login', () => {
       id: 'r1',
       input: { device: 'central-1', kind: 'model.check', body: { kind: 'google_api_key' } },
     });
-    await startModelLogin(context, 'openai_subscription');
+    await startModelLogin(context, 'google_subscription');
     expect(calls.map((call) => (call as unknown[])[0])).toEqual([
       'devices',
       'prepare',
@@ -42,7 +42,7 @@ describe('check and login', () => {
     expect((calls[4] as [string, { kind: string; body: unknown }])[1]).toEqual({
       device: 'central-1',
       kind: 'model.login',
-      body: { kind: 'openai_subscription' },
+      body: { kind: 'google_subscription' },
     });
   });
 });

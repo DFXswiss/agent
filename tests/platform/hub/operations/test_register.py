@@ -430,27 +430,99 @@ def test_deadlock_victim_is_registered_once_more(ops: Ops, monkeypatch: pytest.M
     assert len(calls) == 2
 
 
-# --- ADR-014 ----------------------------------------------------------------------------------------------------------
+# --- ADR-014, ADR-1137 --------------------------------------------------------------------------------------------
+
+
+CORE_PULL_TABLES = (
+    # ADR-1137 section 4 (the owner's decision of 2026-12-14): the hub keeps the current pull request state of the
+    # core repositories of `docs/a38.md`, in the clear
+    "core_branch",
+    "core_check",
+    "core_pull",
+    "core_pull_change",
+    "core_pull_task",
+    "core_repo",
+    "core_review",
+    # TASK-GLANCE, the follow-up of ADR-1137 section 9 (migration `20261214173809_core_pull_stages`): the stages and
+    # reverts of a merged core pull request
+    "core_pull_revert",
+    "core_pull_stage",
+    # ADR-1035 amendment 1 (migration `20261214222314_core_pull_ignore`): the pull requests a person ignores, each by
+    # its row of `hub.core_pull` (bound to a listed core repository through that row)
+    "core_pull_ignore",
+)
+"""The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
+BOUND_BY_PULL = frozenset({"core_pull_ignore"})
+"""The tables of `CORE_PULL_TABLES` that reference `hub.core_pull` instead of `hub.core_repo`."""
+CORE_REPO_REFERRERS = (
+    # ADR-1153 (migration `20261214132141_merge_obligation`): the obligation a merge without complete and clean reviews
+    # opens names the core pull request `(repo_id, number)` it was opened for, bound to a listed core repository
+    "merge_obligation",
+)
+"""The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
+pull request only of a listed core repository of one organization (`org_id`)."""
 
 
 def test_no_pull_request_table(ops: Ops) -> None:
+    """ADR-014: no pull request table at the hub, except what later decisions name.
+
+    The owner's decision of 2026-12-14 (ADR-1137, amendment of ADR-014) supersedes ADR-014 for the pull requests of the
+    core repositories: exactly the `hub.core_*` tables of ADR-1137 and its follow-up are allowed, and each keeps state
+    only of a listed core repository (`repo_id` references `hub.core_repo`) of one organization (`org_id`). Everywhere
+    else ADR-014 still holds: no other pull request table, and the link tables of other repositories hold no plaintext
+    pull request data."""
     tables = ops.desk.rows(
         "SELECT table_name FROM information_schema.tables WHERE table_schema = 'hub'"
         " AND (table_name LIKE '%%pull%%' OR table_name LIKE 'pr\\_%%' OR table_name LIKE '%%\\_pr')"
+        " AND table_name NOT LIKE 'core\\_%%'"
     )
     # `pr_link` holds only an opaque HMAC tag of a pull request and its task (KOR-33, ADR-072 section 8); its watch
     # state and kept notice (ADR-608) only that tag, an HMAC conflict key and a sealed notice body;
     # `pr_involvement` the same tag with the task, session and role of an operation that touched it (ADR-650);
     # `pr_link_auto_merge` the same tag with the link's auto-merge setting and its extra conditions (ADR-695 section
-    # 10); `milestone_pr` names such link rows by their tag (ADR-1049)
+    # 10); `milestone_pr` names such link rows by their tag (ADR-1049); `pr_fix`, `pr_fix_setting` and `pr_fix_state`
+    # hold auto-fix of a conflict only for a pull request of ADR-1137's central state (`pull_id` of `hub.core_pull`,
+    # named without a foreign key, migration `20261214082911_pr_auto_fix`, ADR-1088), so of a core repository
     assert sorted(tables) == [
         ("milestone_pr",),
+        ("pr_fix",),
+        ("pr_fix_setting",),
+        ("pr_fix_state",),
         ("pr_involvement",),
         ("pr_link",),
         ("pr_link_auto_merge",),
         ("pr_link_notice",),
         ("pr_link_watch",),
     ]
+    # the core repositories' tables of ADR-1137, and no other `core_*` table
+    core = ops.desk.rows(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'hub' AND table_name LIKE 'core\\_%%'"
+    )
+    assert sorted(name for (name,) in core) == sorted(CORE_PULL_TABLES)
+    # each keeps state only of a listed core repository and names its organization
+    bound = ops.desk.rows(
+        "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
+        " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_repo'::regclass"
+    )
+    assert sorted(name for (name,) in bound) == sorted(
+        (set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL) | set(CORE_REPO_REFERRERS)
+    )
+    by_pull = ops.desk.rows(
+        "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
+        " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_pull'::regclass"
+    )
+    assert {name for (name,) in by_pull} >= BOUND_BY_PULL
+    owned = ops.desk.rows(
+        "SELECT table_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name LIKE 'core\\_%%'"
+        " AND column_name = 'org_id' AND is_nullable = 'NO'"
+    )
+    assert sorted(name for (name,) in owned) == sorted(CORE_PULL_TABLES)
+    referrers_owned = ops.desk.rows(
+        "SELECT table_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = ANY(%s)"
+        " AND column_name = 'org_id' AND is_nullable = 'NO'",
+        list(CORE_REPO_REFERRERS),
+    )
+    assert sorted(name for (name,) in referrers_owned) == sorted(CORE_REPO_REFERRERS)
     watched = ops.desk.rows(
         "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub'"
         " AND table_name IN ('pr_link_watch', 'pr_link_notice', 'pr_link_auto_merge')"

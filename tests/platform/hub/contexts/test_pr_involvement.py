@@ -15,11 +15,15 @@ from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import limits
 from tests.platform.hub.agents.support import agent_client
-from tests.platform.hub.contexts.support import NO_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.autofix.support import without_auto_fix
+from tests.platform.hub.contexts.support import DEFAULT_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
+
+pytestmark = without_auto_fix
+"""The conflict watch as ADR-608 specifies it: auto-fix off (ADR-1088 section 1; `tests.platform.hub.autofix`)."""
 
 REPO = "Example-Org/Example-Repo"
 TAG = context.pr_link_tag(context.pr_link_key(WK), REPO, 544)
@@ -147,7 +151,8 @@ def test_a_pull_request_leads_to_every_task_and_session(checkpoints: Checkpoints
         "created_at": found["link"]["created_at"],
         "watch": None,  # no report of the conflict watch yet (ADR-608)
         "untold": None,  # within the bound of ADR-608 (amendment of 2026-12-12)
-        "auto_merge": NO_AUTO_MERGE,  # nobody set auto-merge (ADR-695 section 10 point 7)
+        "auto_merge": DEFAULT_AUTO_MERGE,  # nobody set it: a candidate by default, held by the merge account
+        "obligation": None,  # not merged: no merge left anything open (ADR-1153 decision 8)
         "outcome": None,
         "outcome_at": None,
     }

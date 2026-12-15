@@ -83,7 +83,8 @@ CATEGORIES: dict[str, str] = {
 CONTENT: dict[str, frozenset[str]] = {
     "uuid": frozenset({"uuid"}),
     "time": frozenset({"timestamp with time zone", "date"}),
-    "number": frozenset({"integer", "bigint", "smallint", "real"}),
+    # `numeric`: the exact sums of `metric_rollup_2h`; `double precision`: the averages of `device_capacity_step`
+    "number": frozenset({"integer", "bigint", "smallint", "real", "numeric", "double precision"}),
     "flag": frozenset({"boolean"}),
     "bytes": frozenset({"bytea"}),  # public keys, signatures, hashes, challenges, ciphertext
     "code": frozenset({"text"}),  # one token: an ID, a kind, a state, a code, a hash, a version
@@ -113,6 +114,8 @@ agent: agents | id:uuid user_id:uuid kem_pub:bytes sig_pub:bytes state:code bund
   remote:flag nonce:bytes handover_ct:bytes@ciphertext own_identity:flag held_identity:flag gen:number cert:bytes
   user_ct:bytes@ciphertext session_id:uuid revoked_reason:code device_id:uuid device_sig:bytes handover_sig:bytes
 audit_checkpoint: audit | hub_key_id:code seq:number hash:code published_at:time signature:bytes
+audit_verify: audit | id:number seq:number hash:code broken_seq:number checked_at:time sweep_started_at:time
+  sweep_seq:number sweep_hash:code sweep_broken_seq:number swept_started_at:time swept_seq:number
 browser_session: auth | key_id:code user_id:uuid@ids credential_id:bytes public_key:bytes statement:lines
   created_at:time expires_at:time ended_at:time pairing_id:uuid@agents
 central_certificate: logs | device_id:uuid seq:number sig:bytes created_at:time
@@ -188,7 +191,22 @@ metric_rollup: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   swap_total_bytes_max:number mem_psi_some_avg10_avg:number mem_psi_some_avg10_max:number
   mem_psi_full_avg10_avg:number mem_psi_full_avg10_max:number mem_psi_some_avg60_avg:number
   mem_psi_some_avg60_max:number mem_psi_full_avg60_avg:number mem_psi_full_avg60_max:number oom_kills:number
-metric_rollup_cursor: metrics | id:number received_through:time folded_through:time
+metric_rollup_2h: metrics | entity_kind:code entity_id:code ts:time device_id:uuid samples:number cpu_samples:number
+  cpu_sum:number mem_used_samples:number mem_used_sum:number mem_limit_samples:number mem_limit_sum:number
+  cpu_seconds:number cpu_core_seconds:number
+metric_rollup_cursor: metrics | id:number received_through:time folded_through:time coarse_before:time
+  steps_before:time usage_before:time hours_before:time
+device_capacity_step: metrics | device_id:uuid step:number ts:time cpu_ratio:number mem_used_bytes:number
+  mem_limit_bytes:number
+runner_usage_entity: metrics | entity_kind:code entity_id:code session_id:uuid owner_id:uuid wg_id:uuid first_at:time
+  last_at:time
+runner_usage_last: metrics | wg_id:uuid day:time owner_id:uuid entity_kind:code entities:number
+runner_usage_day: metrics | wg_id:uuid day:time owner_id:uuid entity_kind:code core_seconds:number cpu_seconds:number
+runner_usage_2h: metrics | wg_id:uuid ts:time owner_id:uuid entity_kind:code core_seconds:number cpu_seconds:number
+runner_usage_hour: metrics | wg_id:uuid ts:time owner_id:uuid kind:code core_seconds:number
+runner_usage_hour_kind: metrics | wg_id:uuid ts:time kind:code core_seconds:number
+runner_usage_person_day: metrics | wg_id:uuid day:time owner_id:uuid core_seconds:number
+ci_vm: metrics | vm_id:code session_id:uuid recorded_at:time
 metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
   measured_seconds:number cpu_seconds:number cpu_core_seconds:number cpu_peak:number mem_seconds:number
   mem_byte_seconds:number mem_peak_bytes:number first_at:time last_at:time net_tx_last:number
@@ -214,6 +232,8 @@ org: logs | id:uuid@ids private:flag platform_access:flag default_wg:uuid create
 org_device: logs | org_id:uuid device_id:uuid assigned_seq:number unassigned_seq:number
 org_member: logs | org_id:uuid principal_id:uuid kind:code role:code joined_seq:number removed_seq:number
   consented:flag
+org_member_span: logs | org_id:uuid principal_id:uuid kind:code joined_seq:number removed_seq:number
+org_member_span_fill: logs | id:number after_org:uuid done:flag pending:uuids
 outbox_receipt: events | device_id:uuid origin_seq:number item_kind:code item_sha256:bytes status:code error:code
   received_at:time
 passkey: auth | credential_id:bytes user_id:uuid@ids public_key:bytes sign_count:number transports:codes
@@ -288,7 +308,7 @@ access_decision: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_i
 access_observation: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid access_key:code
   status:code model:code effect:code at:time received_at:time
 access_limit: tasks | id:uuid access_key:code kind:code model:code identity:code at:time until:time ended_at:time
-  org_id:uuid session_id:uuid device_id:uuid created_at:time reason:code
+  org_id:uuid session_id:uuid device_id:uuid created_at:time reason:code ended_by:code
 task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reason:code created_at:time
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
@@ -306,7 +326,7 @@ task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uu
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
-  wait_until:time
+  wait_until:time asked_since:time
 task_counter: mainagents | org_id:uuid last:number
 task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time by_id:uuid
 token_usage: metrics | slot:time session_id:uuid org_id:uuid user_id:uuid access:code model_id:code requests:number

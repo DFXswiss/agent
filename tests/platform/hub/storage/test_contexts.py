@@ -1,6 +1,7 @@
 """U-HUB-storage (checkpoints): the retention of closed tasks; the delete repeats its condition, so an object that no
-longer meets it between the selection and the delete stays (HOT-37, ADR-111 section 1); a removed object and its chunks
-move to their archives (rule E-66, migration 20261210092541_removed_archives)."""
+longer meets it between the selection and the delete stays (HOT-37, ADR-111 section 1); a removed object's metadata
+moves to its archive, its chunks only unless a newer complete checkpoint of its session supersedes it (rule E-66,
+decision B of 2026-12-14, migration 20261214164822_narrow_archives)."""
 
 from __future__ import annotations
 
@@ -35,8 +36,9 @@ def test_delete_counts_objects_and_bytes(store: Store) -> None:
     assert contexts.delete(store.hub.pool, rule, objects) == Pruned(2, 40)
     assert contexts.delete(store.hub.pool, rule, objects) == Pruned()  # gone meanwhile: nothing to count
     assert store.count("context_chunk") == 0
-    # rule E-66: both objects and their chunks (by cascade) moved to the archives, with their sealed bytes
-    assert archived(store) == (set(objects), 40)
+    # rule E-66: both objects moved to the archive; of their chunks (by cascade) only those of the last checkpoint of
+    # the session, as the newer one supersedes the older (decision B, migration 20261214164822_narrow_archives)
+    assert archived(store) == (set(objects), 30)
 
 
 def test_a_task_reopened_between_the_selection_and_the_delete_keeps_its_checkpoint(store: Store) -> None:

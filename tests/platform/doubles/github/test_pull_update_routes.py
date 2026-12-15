@@ -50,6 +50,33 @@ def test_update_pull_changes_title_body_and_state(start_github: Callable[..., An
     ]
 
 
+def test_add_labels_adds_new_labels_once_to_a_pull_request_and_an_issue(
+    start_github: Callable[..., Any], seed: Callable[[], Any]
+) -> None:
+    """`POST …/issues/{n}/labels` (ADR-1145, the label `ci` before the platform's Review 1): a new label is added, one
+    the item carries already is not repeated, the answer lists every label it carries then and `updated_at` moves; a
+    body without a `labels` array is refused (`422`) and changes nothing."""
+    gh = start_github(issue_seed(seed))
+    for number, before_labels in ((4, ["bug"]), (1, ["bug", "UI"])):
+        path = f"{REPO}/issues/{number}/labels"
+        before = gh.get(f"{REPO}/issues/{number}")
+        assert [label["name"] for label in before["labels"]] == before_labels
+        added = gh.api("POST", path, {"labels": ["ci", "bug"]})
+        assert added.status == 200, added.body
+        assert [label["name"] for label in added.json()] == [*before_labels, "ci"]
+        after = gh.get(f"{REPO}/issues/{number}")
+        assert [label["name"] for label in after["labels"]] == [*before_labels, "ci"]
+        assert after["updated_at"] > before["updated_at"]
+        again = gh.api("POST", path, {"labels": ["CI", "ci"]})
+        assert [label["name"] for label in again.json()] == [*before_labels, "ci"]  # matched without case, once
+        for body in ({}, {"labels": "ci"}, {"labels": None}, {"labels": [5]}):
+            refused = gh.api("POST", path, body)
+            assert refused.status == 422, (body, refused.body)
+        assert [label["name"] for label in gh.get(f"{REPO}/issues/{number}")["labels"]] == [*before_labels, "ci"]
+    assert gh.api("POST", f"{REPO}/issues/9/labels", {"labels": ["ci"]}).status == 404
+    assert gh.state()["ok"] is True
+
+
 def test_graphql_converts_to_draft_and_marks_ready(start_github: Callable[..., Any], seed: Callable[[], Any]) -> None:
     gh = start_github(issue_seed(seed))
     node = gh.get(f"{REPO}/pulls/4")["node_id"]

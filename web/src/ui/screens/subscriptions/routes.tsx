@@ -1,5 +1,6 @@
 // The category "AI subscriptions" ("KI-Abos", KOR-68, rule E-30, ADR-642): the overview "My subscriptions"
-// `/subscriptions`, the user's own, with its full list in categories `/subscriptions/all`, its page "Who used how
+// `/subscriptions`, the user's own, with its full list in categories `/subscriptions/all` and the page "Refusals and
+// limits" of one own subscription `/subscriptions/limits/:subscription` (SUB-LIMITS), its page "Who used how
 // much" (ADR-103), `/subscriptions/usage`, with its full
 // list `/subscriptions/usage/all` and the page of one subscription `/subscriptions/usage/:subscription` (calm pages,
 // ADR-796: a full list is a sub-page of its landing page), and the pages of the settings registry "Manage
@@ -20,6 +21,7 @@ const SubscriptionUsageDetailScreen = lazyScreen(
   () => import('./SubscriptionUsageScreen'),
   'SubscriptionUsageDetailScreen',
 );
+const SubscriptionLimitsScreen = lazyScreen(() => import('./SubscriptionLimitsScreen'), 'SubscriptionLimitsScreen');
 const ManagePage = lazyScreen(() => import('../../settings/SettingsScreen'), 'ManagePage');
 const SubscriptionManagerAll = lazyScreen(
   () => import('../../subscriptions/SubscriptionManager'),
@@ -30,6 +32,7 @@ const AccessPage = lazyScreen(() => import('../../settings/SettingsScreen'), 'Ac
 export const routes: RouteObject[] = [
   { path: '/subscriptions', element: <SubscriptionsScreen /> },
   { path: '/subscriptions/all', element: <SubscriptionsAllScreen /> },
+  { path: '/subscriptions/limits/:subscription', element: <SubscriptionLimitsScreen /> },
   { path: '/subscriptions/usage', element: <SubscriptionUsageScreen /> },
   { path: '/subscriptions/usage/people', element: <SubscriptionUsagePeopleScreen /> },
   { path: '/subscriptions/usage/all', element: <SubscriptionUsageAllScreen /> },

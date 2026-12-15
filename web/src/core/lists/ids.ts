@@ -24,21 +24,27 @@ export const LIST_IDS = [
   'workgroups',
   'platform-invites',
   'platform.fleet',
-  // every watched repository, the pull requests of one repository and the watched list of the manage page (ADR-1035)
+  // every core repository and the pull requests of one repository (ADR-1035 section 7, ADR-1137 section 7)
   'repos.all',
   'repos.pulls',
-  'repos.watches',
   // the VMs of one group of a device on its page (ADR-796)
   'platform.fleet.vms',
   'settings.agents.activity',
   'monitoring.tree',
+  // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
+  // section 6.3)
+  'monitoring.runners',
   'task.charges',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',
   'community.messages',
   'pulls',
+  // every responsible person of the open pull requests older than 24 hours of a workgroup (PR-STALE-BY-PERSON)
+  'pulls.people',
   'task.pulls',
+  // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
+  'task.glance.pulls',
   // the history of a task (ADR-455 section 1)
   'task.history',
   // the links of a task (ADR-455 section 4, at most 1000)
@@ -57,6 +63,8 @@ export const LIST_IDS = [
   'subscriptions.usage.sessions',
   // the full list of "Manage subscriptions" (KOR-69, ADR-796)
   'subscriptions.manage',
+  // the refusals and limits of one own subscription, newest first, 50 a page from the hub (SUB-LIMITS)
+  'subscriptions.limits',
   // the record of the production log queries of a workgroup (ADR-775 section 3)
   'wg-settings.logs',
   // who started whom (ADR-715): the start tree of the sessions of an organization
@@ -78,6 +86,12 @@ export const LIST_IDS = [
   // the models of the token costs of the period, and of one person (ADR-1010)
   'costs.models',
   'costs.person.models',
+  // the AI value overview (ADR-1164): every task, every person and every model of the period, and the counted
+  // subscriptions with their tiers
+  'value.tasks',
+  'value.people',
+  'value.models',
+  'value.subscriptions',
   // direct messages (ADR-1050): the full list of the conversations of an organization and of the messages of one
   'messages.conversations',
   'messages.thread',

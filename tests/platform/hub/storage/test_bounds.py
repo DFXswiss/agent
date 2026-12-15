@@ -11,7 +11,7 @@ import pytest
 
 from agent_hub.backup.tables import schema_tables
 from agent_hub.storage import bounds, jobs, textfile
-from agent_hub.storage.history import ARCHIVED, KEEP_TABLES
+from agent_hub.storage.history import ARCHIVED, KEEP_TABLES, NOT_ARCHIVED
 from agent_hub.storage.sizes import Sizes
 from tests.platform.hub.storage.support import Store
 
@@ -36,6 +36,35 @@ def test_the_keep_tables_are_records() -> None:
     for table in ARCHIVED:
         assert f"live rows move to {table}_removed" in bounds.BOUNDS[table][1]
     assert bounds.BOUNDS["ui_health_daily"][0] == bounds.BOUNDS["session_ping"][0] == "record"
+
+
+def test_each_archive_names_how_its_rows_go() -> None:
+    """The reason of every archive says how its rows really go: the classes of `agent-hub storage-cleanup` that remove
+    them (`agent_hub.storage.classes`) and the one emptying of six archives by `20261215011719_empty_six_archives`,
+    which does not touch the object archives."""
+    assert set(bounds._ARCHIVE_REMOVAL) == set(ARCHIVED)
+    assert set(bounds._ARCHIVE_CLASS) == set(NOT_ARCHIVED)
+    emptied = "once by 20261215011719_empty_six_archives"
+    expected = {
+        "context_object_removed": ["never removed"],
+        "attachment_object_removed": ["never removed"],
+        "context_chunk_removed": [
+            "the class checkpoint-superseded (#1127)",
+            "checkpoint-oversized-archive and log-archive",
+            emptied,
+        ],
+        "metric_sample_removed": ["the classes sample-archive and sample-unrolled-expired (#1127)", emptied],
+        "attachment_chunk_removed": [f"removed only {emptied}; no class removes them"],
+        "metric_rollup_removed": [f"removed only {emptied}; no class removes them"],
+        "outbox_receipt_removed": ["no new rows", "the class receipt-archive", emptied],
+        "request_nonce_removed": ["no new rows", "the class nonce-archive", emptied],
+    }
+    assert set(expected) == {f"{table}_removed" for table in (*ARCHIVED, *NOT_ARCHIVED)}
+    for table, parts in expected.items():
+        reason = bounds.BOUNDS[table][1]
+        assert all(part in reason for part in parts), (table, reason)
+    for table in ("context_object_removed", "attachment_object_removed"):
+        assert "empty_six_archives" not in bounds.BOUNDS[table][1]
 
 
 def test_the_textfile_names_the_size_per_active_task(store: Store, tmp_path: Path) -> None:

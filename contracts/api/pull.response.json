@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pull.response.json",
   "title": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} response",
-  "description": "body of GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} (03-api.md section 4.20, ADR-1137 section 7): one pull request of a listed core repository with every stored field, its task, the checks of its head and its A38 review comments",
+  "description": "body of GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} (03-api.md section 4.20, ADR-1137 section 7): one pull request of a listed core repository with every stored field, its task, the checks of its head and its A38 review comments; each pull request says whether the caller ignores it (ignored, ADR-1035 amendment 1)",
   "type": "object",
   "properties": {
     "id": {
@@ -406,8 +406,20 @@
                 }
               ]
             },
+            "last_activity_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
             "living": {
               "type": "boolean"
+            },
+            "via": {
+              "type": "string",
+              "enum": [
+                "created",
+                "working",
+                "created_closed",
+                "title"
+              ]
             },
             "source": {
               "type": "string",
@@ -432,7 +444,9 @@
             "id",
             "number",
             "state",
+            "last_activity_at",
             "living",
+            "via",
             "source",
             "role"
           ],
@@ -607,6 +621,9 @@
         ],
         "additionalProperties": false
       }
+    },
+    "ignored": {
+      "type": "boolean"
     }
   },
   "required": [
@@ -647,7 +664,8 @@
     "delivery_seq",
     "task",
     "checks",
-    "reviews"
+    "reviews",
+    "ignored"
   ],
   "additionalProperties": false
 }

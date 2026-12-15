@@ -72,9 +72,11 @@ The examples follow it, and an adopter installs them so:
   `DFXswiss/agent` itself goes one step further ([ADR-957](platform/adr/957-fewer-ci-runs-per-head.md)): its light workflows have no `pull_request` trigger at all, since a release pull request takes the results of the push run of its head's commit, and one canceller, `.github/workflows/ci-cancel.yml`, runs once per push with one job per target in that target's group,
   each job only calling `.github/workflows/ci-cancel-nothing.yml`, whose one job is skipped; the example keeps the release `pull_request` trigger of the light workflows.
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
-  If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again.
+  If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
+  The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
   Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
-  So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by hand or the Review 1 comment is posted again.
+  The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label (ADR-1145).
+  So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
   Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its run is in the group a newer commit's canceller joins.
   Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once, then Review 1 for the new head".
   There is no dispatch without inputs and no second try: any dispatch or read error fails the gate.
@@ -104,7 +106,7 @@ The examples follow it, and an adopter installs them so:
 - **Comments.**
   The gate's job runs only for a Review 1 comment of an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is no bot (`user.type` is not `Bot`), whose write access the gate then checks, or of an allowlisted platform App, and the guard's job for A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`) of the same posters,
   whose reviews the guard counts by user ID; both are part of the review process - they read the comment and the pull request through the API, check out no code of it and build or test nothing - and are no CI of the change.
-  The JSON of a Review 1 comment must be compact, as the review tools write it (`"defects":0`, no space): a spaced form (`"defects": 0`) does not start the gate, whose job condition looks for the compact text, while the CI controller, which uses the guard's parser, accepts it; post the comment again in the compact form.
+  The JSON of a Review 1 comment must be compact, as the review tools write it (`"defects":0`, no space): a spaced form (`"defects": 0`) does not start the gate, whose job condition looks for the compact text, while the CI controller, which uses the guard's parser, accepts it; the CI controller then starts the gate for that head, whose dispatch reads the comment with the guard's parser (ADR-1145).
   Organization members with a private membership appear as `CONTRIBUTOR`, so the gate's and the guard's comment condition accept the author associations `OWNER`, `MEMBER`, `COLLABORATOR` and `CONTRIBUTOR` only for a comment whose `user.type` is not `Bot`;
   before it dispatches, the gate checks the poster's permission (`GET /repos/{repo}/collaborators/{login}/permission`: its field `permission` is `write`, `maintain` or `admin`, so a custom role with write access counts), else it logs a notice and stops; the guard counts reviews by user ID itself.
   A bot or App account has an author association too: GitHub gives it `CONTRIBUTOR` once one of its commits is on the default branch, so `github-actions[bot]`, `renovate[bot]` or `dependabot[bot]` can comment as `CONTRIBUTOR`, and the association of a comment whose `user.type` is `Bot` therefore never counts.
@@ -903,9 +905,8 @@ The final pre-transition read uses the same wait when it is unknown.
 This feature changes readiness only; it creates no
 review approvals and never bypasses review requirements, branch protection or
 human merge.
-Auto-merge of agent.dfx.swiss (ADR-695) is no bypass either: it
-merges only what a person switched it on for, only on a head whose guard status
-is `success`, and never a release pull request or a protected path.
+Auto-merge of agent.dfx.swiss (ADR-695) is no bypass either: it merges by default (owner decision of 2026-12-14) every linked pull request no person set `off` (the opt-out), only on a head whose Review 1 and Review 2 are clean and whose A38 verdict is `success`, and never a release pull request or a protected path.
+In a repository whose guard is removed (`a38.guard_removed`) the A38 verdict is the gate's check run `agent/approval`: one that is posted must be `success`, and a missing one holds nothing there, because the hub checks Review 1 and Review 2 itself.
 
 The first successful approve of a current-head or merge-commit run in a guard invocation POSTs a new visible
 EN/DE comment (`PR-GUARD:CI-AUTH:v1`).
@@ -1061,6 +1062,7 @@ An `n_a` run names no model, and its title stays `Second review` / `Zweiter Revi
 With no defects the only sentence under each title is `No defects.` / `Keine Mängel.`, and `blocks_merge` is false with `defects` 0.
 `Nothing in this review blocks the merge.` and `Nichts aus diesem Review blockiert den Merge.` are not that text, including inside the details.
 Defects that do not block the merge use one sentence, `There are defects that do not block the merge.` / `Es gibt Mängel, die den Merge nicht blockieren.`, with `blocks_merge` false and `defects` an integer >= 1.
+Where [ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) applies, such defects still keep the pull request from merging: a merge needs a Review 2 of the merged head with `defects` 0; the sentence and `blocks_merge` keep their meaning for Draft and Ready only.
 Defects that must be fixed use one sentence, `There are defects that must be fixed.` / `Es gibt Mängel, die behoben werden müssen.`,
 with `blocks_merge` true and `defects` an integer >= 1.
 `blocks_merge` is a JSON boolean on schema `a38-review/v2` and only on the second run.
@@ -1271,7 +1273,7 @@ Policy-migration approval is bound to the current head only; a base-only move do
 
 After exercising missing, valid, failed, edited, deleted and stale reports, configure branch protection to require the enforced context for each target branch.
 The JSON verdict remains false for an invalid report even in advisory mode.
-This gate does not remove other required checks or human merge rules (where a person switched on the auto-merge of agent.dfx.swiss, ADR-695, the platform's merge under its §3 conditions takes the place of the human merge; release pull requests and protected paths stay with a person).
+This gate does not remove other required checks or human merge rules (where agent.dfx.swiss merges by default, ADR-695 with the owner decision of 2026-12-14 - a linked pull request no person set `off` -, the platform's merge under its §3 conditions takes the place of the human merge; release pull requests and protected paths stay with a person).
 
 The local-code-gate equivalence is a private-only opt-in: the target must actually be private and its trusted base must contain a valid A38 manifest.
 Public adopters and repositories without that private opt-in keep their existing cumulative GitHub CI expectations.
@@ -1285,7 +1287,7 @@ Repeat after changes to head, base, title, body, the latest author comment, or a
 
 In base `enforce` mode, the actual stable `A38 / report (<target-branch>)` context must be successful on the current head.
 The observe context is advisory, but the live-valid author report still supplies private code-gate equivalence.
-Neither mode removes independent review, human merge, required GitHub-only checks, or platform merge controls; under the auto-merge of agent.dfx.swiss (ADR-695) the human merge of an allowed base is the platform's merge, which requires the guard's status `success` on the current head.
+Neither mode removes independent review, human merge, required GitHub-only checks, or platform merge controls; under the auto-merge of agent.dfx.swiss (ADR-695, by default since 2026-12-14, `off` the opt-out) the human merge of an allowed base is the platform's merge, which requires the guard's status `success` on the current head.
 
 Supported events:
 

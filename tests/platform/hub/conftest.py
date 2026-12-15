@@ -58,6 +58,7 @@ from agent_hub.db.pool import open_pool
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
+from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from tests.platform.contracts.harness import CONTRACTS, Contracts
 
@@ -162,6 +163,14 @@ def unaudited_since(before: Counter[str]) -> dict[str, int]:
     """The successful writes without an audit row of their own since `before` (a copy of `UNAUDITED`); the routes the
     pipeline tests declare for themselves (`/v1/test/...`) are no product routes."""
     return {key: count for key, count in (UNAUDITED - before).items() if " /v1/test/" not in key}
+
+
+@pytest.fixture(autouse=True)
+def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub suites check a session's wait against the release it waits for: the offset that spreads the waits of
+    the sessions of one account past the release (`agent_hub.models.access.spread`, 2026-12-14) is 0 here. Its own
+    tests set the real bound again (`tests/platform/hub/models/test_access_none.py`)."""
+    monkeypatch.setattr(access, "SPREAD", timedelta(0))
 
 
 @pytest.fixture(autouse=True)

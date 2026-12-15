@@ -532,6 +532,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§6 b5](../KONZEPT.md#k-6-b5)
   - Requirement: Absolutely delay-free network synchronisation cannot be guaranteed.
   - Decision / interpretation: Expressed as a latency target: SSE p95 < 300 ms on LAN (the terminal target went with the terminal view, KONZEPT E-46).
+    The target is a percentile above 100 ms and is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
   - Comp: HUB, WEB
   - Spec: 03 §5
   - Tests: PERF-03, E2E-14
@@ -1589,10 +1590,10 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the session's guest makes the hold of `workvm_exec` and `test.run` and hands the runner the refusal code, and the central executor gives the CI controller its answer
 - ID: E-60
   - Ref: [E-60](../KONZEPT.md#e-60)
-  - Rule (short): Auto-merge is set per task (working mode `auto_merge`) and per pull request (on, off, as the task; the pull request wins), switched on only by a person (a session may switch it off); a platform driver, not a model, merges a pull request with auto-merge into an allowed base such as `develop` once every condition holds on exactly its current head;
+  - Rule (short): Auto-merge is on by default since the owner decision of 2026-12-14 (ADR-695, merge by default): a person may set a pull request `off` (the opt-out) or stop the workgroup's switch, and a session may switch it off; a platform driver, not a model, merges every other linked pull request into an allowed base such as `develop` once every condition holds on exactly its current head;
     never into a release branch (`staging`, `main`) and never a change of the merge gate itself; people watch the releases and merge the release pull requests by hand.
-  - Status: offen
-  - Where: concept only, not ordered: [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (proposed; owner decisions §9)
+  - Status: teils
+  - Where: [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (accepted; built as §10 and the addendum "Owner decision of 2026-12-14: merge by default" say; still open there under "Not built"), runbook [auto-merge](../runbooks/auto-merge.md)
 - ID: E-61
   - Ref: [E-61](../KONZEPT.md#e-61)
   - Rule (short): Hard rule: every view of a thing in the web app (an overview, a list, a figure, a form) exists in exactly one place; elsewhere at most a link to it ("Go to your AI subscriptions"), never a second rendering.
@@ -1635,12 +1636,14 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     All data the hub receives that is informative or useful in any way is under a complete deletion ban.
     A break of the rule is a review defect (`CONTRIBUTING.md`, `REVIEW.md`).
   - Status: teils
-  - Where: the last contact time of a device is kept (`device_presence.disconnected_at`, hub migration `0095_device_presence_kept`); the other places where the hub deletes are open deviations in [KONZEPT part D](../KONZEPT.md#d-offen), each for the owner's decision
+  - Where: the last contact time of a device is kept (`device_presence.disconnected_at`, hub migration `0095_device_presence_kept`); the other places where the hub deletes are open deviations in [KONZEPT part D](../KONZEPT.md#d-offen), each for the owner's decision.
+    The owner's decisions of 2026-12-14 and 2026-12-15 allow named deletions by hand with `agent-hub storage-cleanup` ([ADR-111](../adr/111-bounded-hub-storage.md), addenda 2026-12-14 and 2026-12-15), among them live checkpoints above 32 MiB sealed before 2026-12-11 and logs taken before 2026-12-13, both of tasks no session works on.
 - ID: E-67
   - Ref: [E-67](../KONZEPT.md#e-67)
   - Rule (short): The hub stores what it needs for its work and nothing it does not: nothing GitHub holds, nothing twice, no copies of code (owner decision of 2026-12-12: a checkpoint holds no workspace, the code comes back from git; before, no copies of files of the file history).
     A checkpoint is at most 32 MiB, a larger one stays on its runner device; logs keep their own limit.
     The hub deletes nothing: E-66 holds, nothing of E-66 is decided here.
+    The deletions by hand of the owner's decision of 2026-12-15 under E-66 may take stored checkpoints above 32 MiB sealed before 2026-12-11 and stored logs, both of tasks no session works on.
   - Status: gebaut
   - Where: [ADR-072](../adr/072-session-context-resume.md), addendum 2026-12-12: the guest exports no workspace, the runner strips every `work/` member and names the repositories by reference (`git.json` v2), the restore checks them out from git and names what git did not hold;
     [ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08: the guest no longer exports `file-history` and the runner leaves it out of an older guest's archive; `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` 32 MiB per checkpoint, a larger one is refused (`413 quota_exceeded`) and the refusal deletes nothing; `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bounds nothing (no log stored, ADR-080 addendum)
@@ -1792,6 +1795,16 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Status: teilweise
   - Where: [ADR-1106](../adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md): `agent_hub.macbooking`, `agent_hub.billing.mac`, `agent_hub.scheduler.load`, `agent_runner.mac.manager`, `web/src/ui/screens/wg-settings/MacBookingSection.tsx`, `agent-platform wg mac-booking`; behind the feature switch `mac_booking` (`src/agent_hub/features.json`).
     Open: conditions (i) and (iv) of the licence's section 3A in the platform's terms of service
+- ID: E-87
+  - Ref: [E-87](../KONZEPT.md#e-87)
+  - Rule (short): No API call of the hub takes longer than 100 ms at the hub, measured as ADR-1191 section 2 defines it, for every request of every route and every database statement behind it; work that needs longer is rebuilt, the bound is never raised, only the owner exempts a call, and a call over the bound is a bug fixed in its own pull request.
+  - Status: offen
+  - Where: [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (rule, measure, allowed rebuilds, requirements of the enforcement); the open calls and contradictions at the snapshot of ADR-1191 section 6 in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-88
+  - Ref: [E-88](../KONZEPT.md#e-88)
+  - Rule (short): A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs, plus only what these strictly need; every other activity is coordination and runs on the hub only, which decides and carries it out with its own GitHub credentials and rate-limit budget, shows every read failure with GitHub's error and the quota, and has no device fallback.
+  - Status: offen
+  - Where: [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (rule, boundary, open decisions D-1 to D-6); [runner-coordination-inventory.md](../runner-coordination-inventory.md) (jobs, modules, work packages P1 to P12); the guard `tests/platform/test_runner_coordination.py`
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

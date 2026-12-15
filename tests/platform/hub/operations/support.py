@@ -27,7 +27,19 @@ LABEL_TYPES = frozenset({"github.create_issue", "github.update_issue", "github.u
 NO_CI = {"requested": False, "present": None, "review1": None}
 """`label_ci` of a registration whose labels leave out `ci` (ADR-983)."""
 LABELS_UNTOUCHED = object()
-"""`request(label_ci=...)` not given: the facts a current runner names (`NO_CI` for a type that sets labels)."""
+"""`request(label_ci=...)` or `request(review_once=...)` not given: the facts a current runner names (`NO_CI` for a type
+that sets labels, `NO_REVIEW` for a type that can write a review comment)."""
+REVIEW_TYPES = frozenset({"github.comment", "web.request"})
+NO_REVIEW = {
+    "review": False,
+    "run": None,
+    "head": None,
+    "defects": None,
+    "blocks_merge": None,
+    "posted": None,
+    "pull": None,
+}
+"""`review_once` of a registration of a comment that is no review record (ADR-1145)."""
 
 
 def tag(name: str) -> str:
@@ -75,6 +87,8 @@ class Ops:
         operation: str | None = None,
         device: Actor | None = None,
         label_ci: Json | object | None = LABELS_UNTOUCHED,
+        review_once: Json | object | None = LABELS_UNTOUCHED,
+        merge_release: Json | object | None = LABELS_UNTOUCHED,
         **header: Any,
     ) -> Json:
         task, wg = self.scene.sessions[session]
@@ -99,6 +113,17 @@ class Ops:
             label_ci = dict(NO_CI) if op_type in LABEL_TYPES and local_check == "passed" else None
         if label_ci is not None:
             body["label_ci"] = label_ci
+        if review_once is LABELS_UNTOUCHED:
+            # a current runner names the facts of the review comments for every type that can write one (ADR-1145)
+            review_once = dict(NO_REVIEW) if op_type in REVIEW_TYPES and local_check == "passed" else None
+        if review_once is not None:
+            body["review_once"] = review_once
+        if merge_release is LABELS_UNTOUCHED:
+            # a current runner names the release facts of every `github.merge` (ADR-695 addendum of 2026-12-14)
+            no_release = {"base_release": False, "head_release": False}
+            merge_release = no_release if op_type == "github.merge" and local_check == "passed" else None
+        if merge_release is not None:
+            body["merge_release"] = merge_release
         return body
 
     def register(self, body: Json, device: Actor | None = None, **options: Any) -> httpx.Response:

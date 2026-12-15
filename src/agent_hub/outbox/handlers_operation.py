@@ -21,6 +21,14 @@ refresh of the
 task's attention record (`agent_hub.attention.store`, ADR-076)
 and the `operation` frame for the org's browsers after the commit. Pings to the
 requesting session and other reactions are added by later areas as handlers of the same kind (ADR-030).
+
+Lock order: the handler takes the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`) first, then the operation row
+(`FOR UPDATE`), then the dedupe slot - the order of a registration (`agent_hub.operations.register`: audit lock, then
+the slot) and of the expiry job (`agent_hub.operations.jobs`). The push cannot be relied on to hold the audit lock
+already: since the owner decision of 2026-12-15 (ADR-063 section 4) `append_events` writes no audit row for an
+`operation.result` (`agent_hub.audit.eventbatch.BATCHED_KINDS`), so a push of only that event and a `failed` or
+`expired` step would otherwise lock the row and the slot before it waits for the audit lock, the reverse of a
+registration.
 """
 
 from __future__ import annotations
@@ -31,9 +39,10 @@ from uuid import UUID
 
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.operations import reviews
 from agent_hub.operations.steps import identity_detail, on_behalf_of
 from agent_hub.outbox.base import Connection, ItemContext, moment
 from agent_hub.outbox.bodies import OperationTransitionBody
@@ -114,6 +123,8 @@ def _check_reporter(reporter: UUID, device: UUID, executor: UUID | None, state: 
 def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     """Apply the reported operation step (module docstring)."""
     connection = item.connection
+    # the audit lock before the operation row and its dedupe slot (lock order of the module docstring)
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     found = connection.execute(
         "SELECT o.id, o.org_id, o.wg_id, o.task_id, o.session_id, o.device_id, o.type, o.state, o.duplicate_of,"
         " o.github_identity, o.triggered_by, s.depth, o.executor_id FROM hub.operation o"
@@ -170,7 +181,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         (operation, operation, body.state, body.error_code, at, item.device),
     )
     if body.state in RELEASES_SLOT:
-        connection.execute("DELETE FROM hub.dedupe_slot WHERE operation_id = %s", (operation,))
+        reviews.release_ended(connection, operation, item.now)  # the slot, and the claim (ADR-1145)
     append_audit(
         connection,
         AuditRow(

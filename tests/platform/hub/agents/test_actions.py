@@ -28,7 +28,16 @@ from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.platform.conftest import Platform
 from tests.platform.hub.tasks.support import Desk as TaskDesk
 
-KINDS = ("anthropic_api_key", "claude_subscription", "github", "mailbox", "personal_rules")
+KINDS = (
+    "anthropic_api_key",
+    "claude_subscription",
+    "github",
+    "mailbox",
+    "openai_api_key",
+    "openai_subscription",
+    "personal_rules",
+)
+"""Sorted; the second agent program's records like the first program's (the owner decision of 2026-12-14)."""
 
 
 def account_agent(browser: FakeBrowser) -> tuple[Account, TestAgent]:
@@ -63,12 +72,18 @@ def test_the_agent_reads_and_changes_the_account_like_its_user(browser: FakeBrow
     assert client.get("/v1/me").json() == session.get("/v1/me").json()
     settings = {"model_access": "auto", "model_id": None, "locale": "de"}
     # `theme` and `work_notifications` (every preference on by default): the hub of the tests has work management
-    # switched on (WM-04, WM-16a)
+    # switched on (WM-04, WM-16a), and `conflict_fixes` with the feature `auto_fix_conflicts` (ADR-1088 section 8)
     stored = {
         **settings,
         "fallback": {"own_to_dfx": False, "operator_to_platform": True},
         "theme": "system",
-        "work_notifications": {"assigned": True, "changed": True, "mentioned": True, "status": True},
+        "work_notifications": {
+            "assigned": True,
+            "changed": True,
+            "conflict_fixes": True,
+            "mentioned": True,
+            "status": True,
+        },
     }
     assert client.put("/v1/me/settings", json=settings).json() == stored
     assert session.get("/v1/me").json()["settings"] == stored

@@ -148,6 +148,12 @@ packages that add them.
   - Why it is needed: the author may not write the scope; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
   - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
   - Started by: client
+- Code: `backup_unhealthy`
+  - Where: request (`GET /v1/health/backup`)
+  - Class: `technical`
+  - Why it is needed: the hub answers, but the backup of its database failed, is stale or its state cannot be read; an outside monitor must see that as an answer of its own and not as `unavailable`
+  - Handling: the step the platform starts (E-05): the monitor that asks alerts the operator, who reads the reasons of the answer and repairs the backup; the next read of the status file clears it
+  - Started by: client
 - Code: `branch_exists`
   - Where: operation
   - Class: `input`
@@ -726,8 +732,9 @@ packages that add them.
 - Code: `params_invalid`
   - Where: operation, request
   - Class: `input`
-  - Why it is needed: the parameters do not fit the contract; also the hub's refusal of a type that can set labels (`github.update_pull_request`, `github.update_issue`, `github.create_issue`, `web.request`) whose registration names no facts `label_ci` (fail closed, ADR-983 as amended 2026-12-14: a code a runner older than ADR-983 knows)
-  - Handling: the step the platform starts (E-05): the agent or client corrects the request; a runner that sends no facts `label_ci` is updated
+  - Why it is needed: the parameters do not fit the contract; also the hub's refusal of a type that can set labels (`github.update_pull_request`, `github.update_issue`, `github.create_issue`, `web.request`) whose registration names no facts `label_ci` (fail closed, ADR-983 as amended 2026-12-14: a code a runner older than ADR-983 knows).
+    The same holds for a type that can write a review comment (`github.comment`, `web.request`) whose registration names no facts `review_once` (fail closed, ADR-1145)
+  - Handling: the step the platform starts (E-05): the agent or client corrects the request; a runner that sends no facts `label_ci` or `review_once` is updated
   - Started by: agent, client, operator
 - Code: `path_invalid`
   - Where: operation
@@ -1023,6 +1030,12 @@ packages that add them.
   - Why it is needed: the workgroup's VM would not start again and was set aside; no replacement could be made yet (HOT-34)
   - Handling: the step the platform starts (E-05): "Try again" makes the replacement again; the operator is alerted (`agent-runner-vm-broken`) and analyses the VM set aside
   - Started by: user, runner
+- Code: `vm_size_invalid`
+  - Where: request, operation
+  - Class: `input`
+  - Why it is needed: a VM is handed out only in a size of the table of its device class, and every request names its cores; a missing size, a number of cores not offered, RAM or disk that do not follow from the cores, or a former size name would hand out a size nobody ordered (ADR-1085 D1, D2, rule E-84)
+  - Handling: the step the platform starts (E-05): the answer is the fixed sentence of the catalogue with the offered sizes and one reason; the caller repeats the request with one of the listed numbers of cores (no rounding, no default)
+  - Started by: agent, person, client
 - Code: `wg_vm_limit`
   - Where: task wait
   - Class: `option`
@@ -1123,6 +1136,13 @@ packages that add them.
   - Why it is needed: the operation would add the label `ci` (any case, trimmed) to a pull request without a defect-free Review 1 comment of its current head, or to an issue (ADR-983); a registration that names no facts `label_ci` is refused with `params_invalid` instead
   - Handling: the step the platform starts (E-05): the session posts Review 1 for the current head and sets `ci` only then, or leaves the label to a person on GitHub
   - Started by: agent, person
+- Code: `review_duplicate`
+  - Where: operation (`github.comment`, `web.request`; hub, check H3b)
+  - Class: `rights`
+  - Why it is needed: the pull request already holds a review comment of the same kind (Review 1 or Review 2) for the head the review's machine block names (else the pull request's current head) with the same result (the same number of defects, for Review 2 also the same `blocks_merge`), or the facts to rule out a repetition could not be read (ADR-1145);
+    a registration that names no facts `review_once` is refused with `params_invalid` instead
+  - Handling: the step the platform starts (E-05): the message names the existing comment; the session posts a new review only for a new head or with another result, and the label `ci` set after the comment starts the light checks without a second comment
+  - Started by: agent, person
 - Code: `device_failed`
   - Where: operation (hub, after a device failure)
   - Class: `technical`
@@ -1142,6 +1162,12 @@ packages that add them.
     the head is no longer `head_sha`, its base branch changed while the merge was prepared, or the pull request's migrations do not fit the current tip of its base - a number taken, used twice, a gap or a changed base migration, named with the number to take (ADR-855)
   - Handling: the step the platform starts (E-05): the agent calls `github.merge_base` again; for `github.merge` it reads the pull request again and decides on its head and base, and for a migration finding it renames its own new migrations as the message says, commits with `merge: true`, pushes and merges the new head
   - Started by: agent
+- Code: `merge_release_base`
+  - Where: operation (`github.merge`; hub, check H3c)
+  - Class: `rights`
+  - Why it is needed: the pull request is a release - its base is `staging` or `main`, or its head is the branch `develop`, `staging` or `main` of the same repository - or its base or head could not be read, and a person merges releases (ADR-695 addendum of 2026-12-14)
+  - Handling: the step the platform starts (E-05): nothing is merged; a person merges the release at GitHub
+  - Started by: person
 - Code: `merge_pending`
   - Where: operation (GitHub)
   - Class: `third_party`

@@ -140,11 +140,11 @@ from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import app as github_app
-from agent_runner.github import identity, label_ci, ops, quota, reach
+from agent_runner.github import dispatch_facts, identity, label_ci, merge_release, ops, quota, reach, review_once
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import orders, policy
-from agent_runner.operations import checks, contentfree, drain, records, register, results, rules
+from agent_runner.operations import checks, contentfree, drain, failures, records, register, results, rules
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
     NEEDS_PRECHECK,
@@ -161,6 +161,7 @@ from agent_runner.operations.extensions import (
     message_text,
     prechecks,
 )
+from agent_runner.operations.failures import hub_reason
 from agent_runner.operations.records import Operation
 from agent_runner.orgs.db import session as store_session
 from agent_runner.profiles import check as profile_check
@@ -204,6 +205,21 @@ def _connection_of(op: Operation) -> dict[str, str]:
     if user is None or acting.needs(op.type) is None:
         return {}
     return {"connection_of": user}
+
+
+def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
+    """What of an accepted answer the pipeline keeps with the checks for the executor: the hub's answer of a
+    `milestone.*` (ADR-1049 section 8, the executor returns it), its booking order of a dedicated Mac (ADR-1106) and the
+    tag of the task's pull request it matched for a `github.workflow_dispatch` (ADR-1259 section 3); the executor
+    carries each out."""
+    kept: dict[str, Any] = {}
+    if decision.milestone is not None:
+        kept[register.MILESTONE_ANSWER] = decision.milestone
+    if decision.mac_booking is not None and op.type in register.MAC_TYPES:
+        kept[register.MAC_BOOKING] = decision.mac_booking
+    if decision.dispatch_pull is not None and op.type == dispatch_facts.TYPE:
+        kept[dispatch_facts.DATA] = decision.dispatch_pull
+    return kept
 
 
 ATTRIBUTE = "operation_pipeline"
@@ -356,8 +372,7 @@ def clean_error(error: Mapping[str, Any]) -> dict[str, Any]:
     message, pointers, retryable = message_text(error.get("message")), error.get("pointers"), error.get("retryable")
     if message is not None:
         out["message"] = message
-    if isinstance(pointers, list) and pointers and all(isinstance(p, str) for p in pointers):
-        out["pointers"] = pointers[:32]
+    out.update(failures.contract_pointers(pointers))
     if isinstance(retryable, bool):
         out["retryable"] = retryable
     return out
@@ -928,6 +943,12 @@ class Pipeline:
 
     # -- registration --------------------------------------------------------------------------------------------
 
+    def _github_api_url(self) -> str | None:
+        """The GitHub API the runner's own client is configured for (`config.github_api_url`), whose host the review
+        facts of a `web.request` count as GitHub's (`review_once.github_hosts`); None for a context without one."""
+        found = getattr(getattr(self.env.context, "config", None), "github_api_url", None)
+        return found if isinstance(found, str) else None
+
     async def _prepare(
         self, op: Operation, deadline: float, error: dict[str, Any] | None, checked: dict[str, Any]
     ) -> Operation | None:
@@ -946,7 +967,11 @@ class Pipeline:
                         extra=checked.get("dedupe", {}),
                         attribution=checked.get("data", {}),
                         label_facts=label_ci.hub_takes_facts(self.env.desired),
+                        review_facts=review_once.hub_takes_facts(self.env.desired),
                         mac_facts=register.hub_books_macs(self.env.desired),
+                        release_names=merge_release.release_names(self.env.desired),
+                        github_api_url=self._github_api_url(),
+                        dispatch_facts=dispatch_facts.hub_takes_facts(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1078,13 +1103,9 @@ class Pipeline:
         if decision.state == "accepted":
             async with self.env.transaction() as conn:
                 await records.update(conn, op.id, state="accepted", child_session_id=decision.child_session_id)
-                if decision.milestone is not None:  # ADR-1049 section 8: the hub's answer, the executor returns it
-                    answered = {**(op.checked or {}), register.MILESTONE_ANSWER: decision.milestone}
-                    await records.update(conn, op.id, checked=answered)
-                if decision.mac_booking is not None and op.type in register.MAC_TYPES:
-                    # ADR-1106: the hub's booking order, which the executor carries out
-                    ordered = {**(op.checked or {}), register.MAC_BOOKING: decision.mac_booking}
-                    await records.update(conn, op.id, checked=ordered)
+                kept = _answered(op, decision)
+                if kept:
+                    await records.update(conn, op.id, checked={**(op.checked or {}), **kept})
                 if decision.child_session_id is not None and decision.child_profile_named:
                     await profile_state.remember_child(conn, decision.child_session_id, decision.child_profile)
                 if decision.child_session_id is not None and decision.child_elsewhere:
@@ -1113,13 +1134,30 @@ class Pipeline:
             answer = {"operation_id": op.id, "status": "failed", "error": error}
             return await self._final(op, "failed", answer, error_code=code, retryable=False, event=False)
         assert decision.error_code is not None
-        error = {"code": decision.error_code}
-        if decision.state == "rejected" and local is not None:
-            error = clean_error(local)
-        elif decision.error_code == "limit_exceeded" and op.type == subagent_store.OP_TYPE:
-            error["message"] = subagent_limits.denied_message(subagent_limits.of(self.env.desired))
+        local_rejection = decision.state == "rejected" and local is not None
+        error = clean_error(local) if local_rejection else self._refusal(op, decision)  # type: ignore[arg-type]
         answer = {"operation_id": op.id, "status": decision.state, "error": error}
         return await self._final(op, decision.state, answer, error_code=decision.error_code, retryable=None)
+
+    def _refusal(self, op: Operation, decision: register.Decision) -> dict[str, Any]:
+        """The error object of a refusal the hub decided, which it answers with its code only: every refusal names its
+        reason - from the facts of the pre-check where they tell it (the missing fact of the label `ci`, ADR-983; the
+        existing review comment, ADR-1145; the subagent limits), else the reason of the code (`failures.hub_reason`)."""
+        code = str(decision.error_code)
+        data = (op.checked or {}).get("data") or {}
+        repo, number = op.params.get("repo"), op.params.get("number")
+        if code == "limit_exceeded" and op.type == subagent_store.OP_TYPE:
+            text = subagent_limits.denied_message(subagent_limits.of(self.env.desired))
+        elif code == review_once.CODE:
+            text = review_once.message(data.get(review_once.DATA), repo, number)
+        elif code == label_ci.CODE:
+            text = label_ci.message(op.type, data.get(label_ci.DATA), data.get(label_ci.DETAIL), repo, number)
+        elif (decision.state, code, op.type) == ("rejected", "rights_denied", dispatch_facts.TYPE):
+            # the hub's check H4c (ADR-1259 section 3): its only rejection of this type with that code, by its reason
+            text = dispatch_facts.sentence(decision.dispatch_refused, data.get(dispatch_facts.BASE))
+        else:
+            text = hub_reason(op.type, decision.state, code)
+        return {"code": code, "message": text}
 
     async def _contradicted(self, op: Operation, decision: register.Decision, error: dict[str, Any]) -> Operation:
         """The hub accepted (or found a duplicate for) an operation registered as rejected: the hub is not trusted
@@ -1130,7 +1168,8 @@ class Pipeline:
         if decision.state == "duplicate":
             return await self._final(op, "rejected", answer, error_code=error["code"], retryable=None)
         transition = {"operation_id": op.id, "state": "failed", "error_code": error["code"], "retryable": False}
-        failed = {"code": error["code"], "retryable": False}
+        # the result event keeps the refusal's message and pointers: `task operations` shows the reason from it
+        failed = {**error, "retryable": False}
         result = {**answer, "status": "failed", "error": failed}
         op = await self._final(op, "failed", result, error_code=error["code"], retryable=False, transition=transition)
         key = await records.task_key(op.task_id)

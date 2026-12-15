@@ -85,6 +85,10 @@ Each of these is a defect:
   same change.
   The check lists every view with its one place and every allowed link.
 
+Exception by the owner's order of 2026-12-14 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 7): while the feature switch `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page `/o/:org`, from the same components; that is no defect.
+Exception by the owner's order of 2026-12-15 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6): while the feature switch `start_device_capacity` is on, the device charts of the monitoring page also stand on that start page.
+These are the chart "Net free over time" of the devices and the hourly charts of the used device capacity, from the same components; that is no defect.
+
 A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 
 ## Calm pages (E-70)
@@ -118,6 +122,9 @@ For a change of the web client each of these is a defect:
   opens its target (C6).
   Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`)
   the two charts stand open at the top and the list is closed instead (ADR-796 section 8); that is no defect.
+  The same exception holds for the chart "Net free over time" on the start page `/o/:org` while the feature switch `start_net_free` is on, by the owner's order of 2026-12-14 ([ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 1, ADR-796 section 9; the exception is recorded at [KONZEPT E-61](docs/platform/KONZEPT.md#e-61)); that is no defect.
+  The same holds, by the owner's order of 2026-12-15, for the device charts on that start page while the feature switch `start_device_capacity` is on ([ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6, ADR-796 section 9).
+  These are the chart "Net free over time" of the devices and the two hourly charts of the used device capacity below it, open, and that page may be higher than C2 allows; that is no defect.
 - A time for people shows milliseconds outside an opened technical detail, or a list shows only an absolute time, or
   the exact time is reachable by hover only (C7).
 - A raw state, type or action code is visible text (`running`, `pending`, an operation type, an audit action) instead
@@ -336,6 +343,19 @@ Each of these is a defect:
 Not a defect: measuring and reporting the device's own state; carrying out a value the hub sent; the work packages of
 the inventory, which move a decision to the hub and shrink the allow-list.
 
+## Hub work runs only on the hub (E-88)
+
+This is a rule of the owner ([KONZEPT E-88](docs/platform/KONZEPT.md#e-88), [ADR-1316](docs/platform/adr/1316-hub-work-runs-only-on-the-hub.md)), in the owner's words: "Hub work happens on the hub and nowhere else."
+A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs, plus only what these strictly need; everything else is coordination and runs on the hub only.
+Each of these is a defect:
+
+- A change adds coordination to `src/agent_runner` or `src/agent_guest`, also when the guard does not find it: a GitHub read or write for coordination, a notice to a session that is not the answer of its own operation, a schedule, a cleanup job, an audit, or any periodic or background job that does not execute a task.
+  GitHub coordination is the pull request state, a watch, auto-merge facts or the merge, ready marking, a gate dispatch and conflict detection.
+- A change adds an entry to a work package's file in `tests/platform/runner_coordination/`, raises the `ceiling` of such a file, moves an entry of a coordination item to `execution.json` while the coordination stays on the device, or lists a new entry in `execution.json` that is coordination.
+- A change lets a device carry out coordination when the hub cannot (a device fallback), or shows a coordination state without the cause of a failed read (GitHub's error and the account's quota).
+
+Not a defect: running a CI job, a session, its operations or a VM; the work packages P1 to P12 of [runner-coordination-inventory.md](docs/platform/runner-coordination-inventory.md), which move coordination to the hub and shrink the allow-list.
+
 ## Switching a feature on or off is a one-line change
 
 The rule of the same name in [CONTRIBUTING.md](CONTRIBUTING.md) and rule 6 of the [A38 pull request quality rules](docs/a38.md#pull-request-quality-rules) hold.
@@ -344,6 +364,26 @@ Each of these is a defect:
 - An activation or deactivation pull request changes more than the line of the switch in `src/agent_hub/features.json` for each environment it switches.
 - A test pins the shipped value of a real switch: it reads the shipped file outside the form test, or copies the position of a switch in an environment.
 - A document, comment or example the pull request adds or changes states which environment has a switch on or off.
+
+## Every hub call within 100 ms (E-87)
+
+This is a rule of the owner ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md), [CONTRIBUTING.md](CONTRIBUTING.md#every-hub-call-within-100-ms)): no API call of the hub takes longer than 100 ms, for every single request.
+The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or to the end of the hub's work when the client leaves first, receiving the body and every wait inside the hub included (ADR-1191 section 2).
+Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
+Each of these is a defect of a change:
+
+- The change adds or changes a hub route or a database statement without the figures ADR-1191 section 6 asks for, measured that way at a volume like production's.
+- The change adds or changes a route or a database statement so that the call or the statement takes longer than 100 ms, measured that way at a volume like production's; in an open call this counts for what the change adds or changes, and for the property for which ADR-1191 section 5 lists the call only where the change's topic is that call.
+- The change makes an open call slower, or its topic is an open call and it does not repair that call so that it holds the bound.
+- The change adds a call of a kind ADR-1191 section 5 names (a live channel, a held request or long poll, a large transfer, a call to another system inside the request) that the owner did not decide on, or adds an entry to ADR-1191 section 5 or 9 without a decision of the owner.
+- The change adds or changes a statement that reads a large table without an index that fits its filter and order, or that computes per request a figure that grows with the data.
+- The change makes a call wait for another system (GitHub, the log store, a mail server, any outside service) inside the request.
+- The change makes a call repeat per request work whose result is the same for every caller, or lets the same expensive work run several times side by side.
+- The change raises the bound, measures something narrower (only the handler, only the time to the first byte, a percentile), drops or stops storing data to be faster (E-66), or hides the repair behind a feature switch.
+- The change adds an exemption the owner did not decide: an entry of an exemption list, a route left out of a check, or a text that grants a call more time.
+- The change repairs a call over the bound without its figures before and after, or together with other work in the same pull request.
+
+Not a defect of a change: the property for which ADR-1191 section 5 lists an open call, when the change does not touch that call or touches it without making it slower and shows its figures before and after, and the change's topic is not that call.
 
 ## Test coverage
 

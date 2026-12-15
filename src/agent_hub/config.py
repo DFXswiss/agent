@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from agent_core.record.connection import ConnectionString, ConnectionStringError, parse_connection_string
@@ -27,6 +27,9 @@ from agent_hub import features as feature_file
 from agent_hub.http.forwarded import HEADERS as FORWARDING_HEADERS
 from agent_hub.http.forwarded import X_FORWARDED_FOR, Network
 from agent_hub.pulls import core_repos
+
+if TYPE_CHECKING:
+    from agent_hub.pulls.github_app import AppCredentials
 
 PREFIX = "AGENT_HUB_"
 PUBLIC_URL = "AGENT_HUB_PUBLIC_URL"
@@ -41,6 +44,7 @@ STATIC_DIR = "AGENT_HUB_STATIC_DIR"
 DOWNLOADS_DIR = "AGENT_HUB_DOWNLOADS_DIR"
 TEXTFILE_DIR = "AGENT_HUB_TEXTFILE_DIR"
 DATA_VOLUME_DIR = "AGENT_HUB_DATA_VOLUME_DIR"
+BACKUP_STATUS_DIR = "AGENT_HUB_BACKUP_STATUS_DIR"
 DEVICE_ONLINE_SECONDS = "AGENT_HUB_DEVICE_ONLINE_SECONDS"
 PLATFORM_BUDGET = "AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY"
 START_CREDIT = "AGENT_HUB_BILLING_START_CREDIT_USD"
@@ -92,6 +96,7 @@ KNOWN_VARIABLES = frozenset(
         DOWNLOADS_DIR,
         TEXTFILE_DIR,
         DATA_VOLUME_DIR,
+        BACKUP_STATUS_DIR,
         DEVICE_ONLINE_SECONDS,
         PLATFORM_BUDGET,
         START_CREDIT,
@@ -364,6 +369,10 @@ class HubConfig:
     data_volume_dir: Path | None = None
     """`AGENT_HUB_DATA_VOLUME_DIR`: a directory on the file system of the hub database (ADR-111 addendum 2026-12-07);
     `agent_hub.prom` then names that file system's size and free bytes. None = not measured."""
+    backup_status_dir: Path | None = None
+    """`AGENT_HUB_BACKUP_STATUS_DIR`: the directory, mounted read-only, in which the backup script of the hub host
+    writes `agent_hub_backup.prom`; the job `health.backup_state` reads it for `GET /v1/health/backup`
+    (`agent_hub.health.backup`). None = the job reads nothing and the route answers `404 not_found`."""
     capacity_refusals: int = DEFAULT_CAPACITY_REFUSALS
     refusal_hold_seconds: int = DEFAULT_REFUSAL_HOLD_SECONDS
     device_failover_seconds: int = DEFAULT_DEVICE_FAILOVER_SECONDS
@@ -408,6 +417,10 @@ class HubConfig:
     core_repo_aliases: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     """`AGENT_HUB_CORE_REPO_ALIASES`: alias -> `owner/name` in lower case, from `api=DFXswiss/<name>,internal=...`
     (ADR-1137 section 1); an alias of `core_repos.json` without a mapping is kept with `read_error` `alias_unmapped`."""
+    github_app: AppCredentials | None = field(default=None, repr=False)
+    """`AGENT_HUB_GITHUB_APP_ID`, `…_INSTALLATION_ID` and `…_KEY`: the hub's read-only GitHub App (ADR-1137 section 2),
+    checked at the start (`agent_hub.pulls.github_app.credentials`: all three or none, a malformed value stops the
+    start without naming it); None = the pull reader does not run and every repository says `not_configured`."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
@@ -896,6 +909,7 @@ def load_config(
         downloads_dir=_downloads_dir(environ),
         textfile_dir=_downloads_dir(environ, TEXTFILE_DIR),
         data_volume_dir=_downloads_dir(environ, DATA_VOLUME_DIR),
+        backup_status_dir=_downloads_dir(environ, BACKUP_STATUS_DIR),
         capacity_refusals=_bounded_int(
             environ, CAPACITY_REFUSALS, DEFAULT_CAPACITY_REFUSALS, _SECONDS_RE, MAX_CAPACITY_REFUSALS
         ),
@@ -926,4 +940,13 @@ def load_config(
         core_repo_aliases=parse_core_repo_aliases(
             _value(environ, CORE_REPO_ALIASES), _core_repo_names(core_repos_path)
         ),
+        github_app=_github_app(environ),
     )
+
+
+def _github_app(environ: Mapping[str, str]) -> AppCredentials | None:
+    """The App's credentials, checked at the start (ADR-1137 section 2). Imported here: the client module imports the
+    names and `ConfigError` of this module."""
+    from agent_hub.pulls.github_app import credentials  # noqa: PLC0415
+
+    return credentials(environ)

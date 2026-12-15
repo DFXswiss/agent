@@ -5,18 +5,33 @@
 // measured values, their VMs, sessions and work VMs and the charts of each, are shown once, on the page "Devices"
 // (`devices/DeviceCard.tsx`, ADR-760, ADR-642): this page repeats none of them. The numbers of the warnings and of the
 // link are the hub's (`summary` of the overview, counted before the session cap). Live values and reads: `view.tsx`.
+// Below, while the hub has the feature `device_capacity_charts` on, the two device capacity charts, each closed until
+// asked for (`CapacityCharts.tsx`, 08-monitoring.md section 6.3), and while it has `start_device_capacity` on the
+// hourly charts of the used device capacity, closed the same way (`RunnerHoursChart.tsx`, ADR-1291).
 import '../../../core/i18n/lazy/monitoring';
 import '../../../core/i18n/lazy/device-card';
 import '../../../core/i18n/lazy/vm-memory';
 import { Link } from 'react-router-dom';
+import { deviceCapacityChartsOn } from '../../../core/monitoring/capacity';
+import { startDeviceCapacityOn } from '../../../core/monitoring/start-switch';
 import { hostShort } from '../../../core/org/capacity';
+import { Disclosure } from '../../calm/Disclosure';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { useAppEnv } from '../../shell/context';
+import { CapacityCharts } from './CapacityCharts';
+import { RunnerHoursChart } from './RunnerHoursChart';
 import { useUnits } from './units';
 import { OverviewError, useOverview } from './view';
 
 export function MonitoringScreen() {
   const { t } = useI18n();
+  const { app } = useAppEnv();
   const units = useUnits();
+  // the device capacity charts only where the hub has them switched on (08-monitoring.md section 6.3)
+  const charts = useStore(deviceCapacityChartsOn, app.store);
+  // the hourly charts of the used device capacity, closed until asked for like the two above (ADR-1291)
+  const hours = useStore(startDeviceCapacityOn, app.store);
   // the overview alone: this page shows no session, so it reads no task titles (`useOverview`)
   const view = useOverview();
   const { org, overview, entry } = view;
@@ -82,6 +97,12 @@ export function MonitoringScreen() {
           {t('device-card.monitoring-link')}
         </Link>
       </p>
+      {charts && <CapacityCharts org={org} />}
+      {hours && (
+        <Disclosure summary={t('monitoring.hours.title')} urlKey="hours" testId="monitoring.hours.disclosure">
+          <RunnerHoursChart org={org} />
+        </Disclosure>
+      )}
     </section>
   );
 }

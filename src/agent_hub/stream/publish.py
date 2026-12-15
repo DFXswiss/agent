@@ -48,6 +48,7 @@ BROWSER_FRAMES = frozenset(
         "community",
         "attention",
         "repo_overview",
+        "pulls",
         "pr_watch",
         "direct_message",
         "resync",
@@ -82,6 +83,7 @@ DEVICE_HINTS = frozenset(
         "browser",
         "github_events",
         "repo_overview",
+        "fix_order_now",  # ADR-1088 section 6: read GET /v1/device/fix-orders now
     }
 )
 PUBLISHED_HINTS = DEVICE_HINTS - {"hello"}

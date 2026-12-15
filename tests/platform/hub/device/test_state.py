@@ -38,16 +38,21 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "failover_seconds": 300,  # ADR-087
     "failovers": [],
     "limits": {
-        "api": 2,  # ADR-983: the hub takes `label_ci` in a registration
+        # ADR-983: the hub takes `label_ci` in a registration (2); ADR-1145: and `review_once` (3); ADR-1259:
+        # `dispatch_pull` (4); ADR-695 addendum of 2026-12-14: it names the release branches and takes
+        # `merge_release` (5)
+        "api": 5,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
         "subagent_max_runtime_seconds": 0,
+        "release_bases": ["staging", "main"],
+        "release_heads": ["develop", "staging", "main"],
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
     # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8)
-    "subscriptions": {"api": 6, "shared": [], "duplicates": []},
+    "subscriptions": {"api": 7, "shared": [], "duplicates": []},
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,
@@ -107,11 +112,13 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 2,
+        "api": 5,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
         "subagent_max_runtime_seconds": 3600,
+        "release_bases": ["staging", "main"],
+        "release_heads": ["develop", "staging", "main"],
     }
 
 
@@ -152,7 +159,9 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "assigned": [],
         "rotation_pending": [],
         **EMPTY_SECTIONS,
-        "vm_class": "M6",  # the class of the device, also without sessions
+        # the class of the device, also without sessions: none for a device just enrolled, which has reported no
+        # hardware name yet (ADR-1085 D15, fail closed)
+        "vm_class": None,
         "hub_time": "2026-11-21T12:00:00.123Z",
     }
     fleet.execute("INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 41)", device.id)

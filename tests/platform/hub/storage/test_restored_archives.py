@@ -10,8 +10,13 @@
   that carries both files, gets the row of the drop without the drop running (`migrate.RECORDED_ONLY`) - every archive
   row stays, no archive is rewritten, and a new delete is copied; a run that fails leaves no row of the drop, so the
   previous release still accepts the database;
-- the former operator step (the runbook's INSERT by hand) still ends in the same state;
+- the former operator step (an INSERT by hand, no longer in the runbook) still ends in the same state;
 - the restore migration runs twice without a change.
+
+These paths end before `EMPTIED_BY`, which deletes the rows of the six archives (the owner's decision of 2026-12-15)
+and is tested in `test_emptied_archives.py`; a fresh database has the archives as the restore made them.
+They also end at the restore for the copy triggers: `NARROWED_BY` (decision B) changes them and is tested in
+`test_narrowed_archives.py`; a fresh database of the whole chain has the triggers `NARROWED_BY` leaves.
 """
 
 from __future__ import annotations
@@ -27,7 +32,7 @@ from psycopg import sql
 
 from agent_hub.db import migrate
 from agent_hub.db.migrate import MIGRATE_LOCK, compose, load_migrations, run_migrate
-from agent_hub.storage.history import ARCHIVED, ARCHIVES_RESTORED_BY
+from agent_hub.storage.history import ARCHIVED, ARCHIVES_RESTORED_BY, NARROWED_BY, NOT_ARCHIVED
 from tests.platform.hub.backup.support import fresh_database
 from tests.platform.hub.conftest import HubDatabase
 
@@ -40,20 +45,27 @@ OPERATOR_INSERT = (
     "INSERT INTO hub.schema_version (version, name, checksum, applied_at)\n"
     f"  VALUES (20261214104832, 'drop_unneeded_archives', '{DROP_CHECKSUM}', pg_catalog.now());"
 )
-"""The operator step of the runbook hub-storage, section 8 (run with the advisory lock of `agent-hub migrate`)."""
+"""The former operator step of the runbook hub-storage, section 8 (with the advisory lock of `agent-hub migrate`)."""
+EMPTIED_BY = "20261215011719_empty_six_archives"
+"""The migration after the restore that empties the six archives (`test_emptied_archives.py`)."""
 SIX = ("context_chunk", "attachment_chunk", "outbox_receipt", "metric_sample", "metric_rollup", "request_nonce")
 """The live tables whose archives the drop drops."""
 ARCHIVES = tuple(f"{table}_removed" for table in SIX)
 Connection = psycopg.Connection[Any]
 
 
-def _directory(target: Path, *, drop: bool, restore: bool) -> Path:
-    """The package migrations in `target`: the drop only with `drop`, `ARCHIVES_RESTORED_BY` only with `restore`."""
+def _directory(target: Path, *, drop: bool, restore: bool, without: tuple[str, ...] = ()) -> Path:
+    """The package migrations in `target`: the drop only with `drop`, `ARCHIVES_RESTORED_BY` only with `restore`, never
+    `EMPTIED_BY` and `NARROWED_BY` (the steps after the restore, module docstring), none of the stems `without`, and
+    never a migration that requires one left out."""
+    out = {EMPTIED_BY, NARROWED_BY, *without} | ({DROP} if not drop else set())
+    out |= {ARCHIVES_RESTORED_BY} if not restore else set()
+    while more := {item.stem for item in load_migrations() if out & set(item.requires)} - out:
+        out |= more
     target.mkdir()
     for path in MIGRATIONS.glob("*.sql"):
-        if (path.stem == DROP and not drop) or (path.stem == ARCHIVES_RESTORED_BY and not restore):
-            continue
-        shutil.copy(path, target / path.name)
+        if path.stem not in out:
+            shutil.copy(path, target / path.name)
     return target
 
 
@@ -179,17 +191,19 @@ def test_the_operator_step_names_the_drop_as_migrate_stores_it() -> None:
     assert (drop.version, drop.name, drop.checksum) == (20261214104832, "drop_unneeded_archives", DROP_CHECKSUM)
     assert hashlib.sha256(raw).hexdigest() == DROP_CHECKSUM
     assert MIGRATE_LOCK == 742180100
+    # the runbook gives the step no longer: since the owner's decision of 2026-12-15 the rows go with `EMPTIED_BY`
     text = RUNBOOK.read_text(encoding="utf-8")
-    assert OPERATOR_INSERT in text
-    assert "SELECT pg_catalog.pg_advisory_xact_lock(742180100);" in text
+    assert OPERATOR_INSERT not in text
+    assert "SELECT pg_catalog.pg_advisory_xact_lock(742180100);" not in text
 
 
 def test_the_operator_step_keeps_every_archive_row_of_the_schema_before_1133(
     hub_db: HubDatabase, reference: dict[str, list[tuple[Any, ...]]], tmp_path: Path
 ) -> None:
     before = _directory(tmp_path / "before", drop=False, restore=False)
+    release = _directory(tmp_path / "release", drop=True, restore=True)
     assert run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {_count(before)}", 0)
-    kept = tuple(f"{table}_removed" for table in ARCHIVED)
+    kept = tuple(f"{table}_removed" for table in (*ARCHIVED, *NOT_ARCHIVED))
     assert set(ARCHIVES) <= set(kept)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert catalog(owner, hub_db) == reference
@@ -205,8 +219,8 @@ def test_the_operator_step_keeps_every_archive_row_of_the_schema_before_1133(
         rows = {table: _rows(owner, table) for table in kept}
         files = _files(owner)
     assert counts["request_nonce_removed"] == 2
-    count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    count = _count(release)
+    assert run_migrate(hub_db.migrate_env(), directory=release) == (f"applied {count}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert _counts(owner, kept) == counts
         for table in kept:
@@ -216,7 +230,7 @@ def test_the_operator_step_keeps_every_archive_row_of_the_schema_before_1133(
     _a_nonce_moves(hub_db, "after-the-release")
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert _counts(owner, ("request_nonce_removed",)) == {"request_nonce_removed": 3}
-    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=release) == (f"unchanged {count}", 0)
 
 
 # --- the release to production without an operator step --------------------------------------------------------------
@@ -241,7 +255,7 @@ def _production(db: HubDatabase, tmp_path: Path) -> Production:
     request nonce moved by its trigger; its archive counts, rows and table files."""
     before = _directory(tmp_path / "before", drop=False, restore=False)
     assert run_migrate(db.migrate_env(), directory=before) == (f"applied {_count(before)}", 0)
-    kept = tuple(f"{table}_removed" for table in ARCHIVED)
+    kept = tuple(f"{table}_removed" for table in (*ARCHIVED, *NOT_ARCHIVED))
     assert set(ARCHIVES) <= set(kept)
     with db.connect(db.owner_role, autocommit=True) as owner:
         for table in kept:
@@ -256,8 +270,9 @@ def test_the_release_records_the_drop_and_keeps_every_archive_row(
 ) -> None:
     kept, counts, rows, files = _production(hub_db, tmp_path)
     assert counts["request_nonce_removed"] == 2
-    count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    release = _directory(tmp_path / "release", drop=True, restore=True)
+    count = _count(release)
+    assert run_migrate(hub_db.migrate_env(), directory=release) == (f"applied {count}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert _counts(owner, kept) == counts
         for table in kept:
@@ -271,7 +286,46 @@ def test_the_release_records_the_drop_and_keeps_every_archive_row(
     _a_nonce_moves(hub_db, "after-the-release")
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert _counts(owner, ("request_nonce_removed",)) == {"request_nonce_removed": 3}
-    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=release) == (f"unchanged {count}", 0)
+
+
+OUTSIDE = "20261214164819_routing_indexes"
+"""A migration outside a transaction (`-- transaction: none`, `agent_hub.db.migrate`), applied after the transaction
+of the other pending files."""
+
+
+def _drop_row(owner: Connection) -> list[tuple[Any, ...]]:
+    return owner.execute(
+        "SELECT version, name, checksum FROM hub.schema_version WHERE version = 20261214104832"
+    ).fetchall()
+
+
+def test_the_release_records_the_drop_while_a_migration_outside_a_transaction_is_pending(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    """The drop is recorded without running and a pending migration outside a transaction runs after the transaction:
+    every archive row stays, the indexes of that migration are built, the run prints `applied`."""
+    before = _directory(tmp_path / "before", drop=False, restore=False, without=(OUTSIDE,))
+    assert run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {_count(before)}", 0)
+    kept = tuple(f"{table}_removed" for table in ARCHIVED)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        for table in kept:
+            owner.execute(sql.SQL("INSERT INTO {} DEFAULT VALUES").format(sql.Identifier("hub", table)))
+        counts = _counts(owner, kept)
+    release = _directory(tmp_path / "release", drop=True, restore=True)
+    count = _count(release)
+    assert run_migrate(hub_db.migrate_env(), directory=release) == (f"applied {count}", 0)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert _counts(owner, kept) == counts
+        assert _drop_row(owner) == [(20261214104832, "drop_unneeded_archives", DROP_CHECKSUM)]
+        valid = owner.execute(
+            "SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid"
+            " WHERE c.relname = 'audit_session_action' AND i.indisvalid"
+        ).fetchone()
+        assert valid == (1,)
+        outside = owner.execute("SELECT count(*) FROM hub.schema_version WHERE version = 20261214164819").fetchone()
+        assert outside == (1,)
+    assert run_migrate(hub_db.migrate_env(), directory=release) == (f"unchanged {count}", 0)
 
 
 def test_a_failed_release_leaves_no_row_of_the_drop_and_the_previous_code_accepts_the_database(
@@ -309,30 +363,40 @@ def test_the_plain_path_drops_and_restores_empty_archives_that_fill_again(
     assert run_migrate(hub_db.migrate_env(), directory=dropped) == (f"applied {_count(dropped)}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert _archives_present(owner) == []
-    count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    release = _directory(tmp_path / "release", drop=True, restore=True)
+    count = _count(release)
+    assert run_migrate(hub_db.migrate_env(), directory=release) == (f"applied {count}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert catalog(owner, hub_db) == reference
         assert _counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
     _a_nonce_moves(hub_db, "after-the-restore")
-    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=release) == (f"unchanged {count}", 0)
 
 
 def test_a_fresh_database_runs_drop_and_restore_and_has_the_archives(
     migrated_db: HubDatabase, reference: dict[str, list[tuple[Any, ...]]]
 ) -> None:
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
-        assert catalog(owner, migrated_db) == reference
+        found = catalog(owner, migrated_db)
+        # the archives as the restore created them; their copy triggers are those `NARROWED_BY` leaves, which also
+        # adds `received_through` to the rollups and their archive
+        added = [row for row in found["columns"] if row[0] == "metric_rollup_removed" and row[2] == "received_through"]
+        assert len(added) == 1
+        assert [row for row in found["columns"] if row not in added] == reference["columns"]
+        for part in ("indexes", "rights"):
+            assert found[part] == reference[part], part
         applied = owner.execute("SELECT checksum FROM hub.schema_version WHERE version = 20261214104832").fetchone()
         assert applied == (DROP_CHECKSUM,)
-    _a_nonce_moves(migrated_db, "fresh")
 
 
 # --- the restore migration twice --------------------------------------------------------------------------------------
 
 
-def test_the_restore_migration_runs_twice_without_a_change(migrated_db: HubDatabase) -> None:
+def test_the_restore_migration_runs_twice_without_a_change(hub_db: HubDatabase, tmp_path: Path) -> None:
     restore = next(item for item in load_migrations() if item.stem == ARCHIVES_RESTORED_BY)
+    migrated_db = hub_db  # the release up to the restore
+    release = _directory(tmp_path / "release", drop=True, restore=True)
+    assert run_migrate(hub_db.migrate_env(), directory=release)[1] == 0
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
         for table in ARCHIVES:
             owner.execute(sql.SQL("INSERT INTO {} DEFAULT VALUES").format(sql.Identifier("hub", table)))
@@ -355,11 +419,11 @@ def test_the_catalog_check_sees_a_missing_trigger_or_a_disabled_guard(migrated_d
     """Mutation: a migration that forgot a trigger or left an append-only trigger on its default state fails above."""
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
         before = catalog(owner, migrated_db)
-        owner.execute("DROP TRIGGER outbox_receipt_removed ON hub.outbox_receipt")
+        owner.execute("DROP TRIGGER metric_rollup_removed ON hub.metric_rollup")
         owner.execute("ALTER TABLE hub.metric_sample_removed ENABLE TRIGGER metric_sample_removed_no_change")
         found = catalog(owner, migrated_db)
     missing = set(before["triggers"]) - set(found["triggers"])
     assert {(row[0], row[1]) for row in missing} == {
-        ("outbox_receipt", "outbox_receipt_removed"),
+        ("metric_rollup", "metric_rollup_removed"),
         ("metric_sample_removed", "metric_sample_removed_no_change"),
     }

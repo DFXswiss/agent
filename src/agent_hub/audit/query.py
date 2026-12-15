@@ -3,7 +3,8 @@
 **List.** `GET /v1/orgs/{org}/audit` returns the audit rows of the org (`org_id` = the org), newest first (`seq DESC`),
 at most `limit` (default 50, max 200) with the opaque cursor `next_before` (b64u of the canonical `{"seq": n}`). An
 admin sees every row of the org; a member only the rows of workgroups the member reads (`wg_access`) and the member's
-own actions (`actor_id` = the member); a non-member gets `404 not_found`. Filters (all optional, combined with AND):
+own actions (`actor_id` = the member); a non-member gets `404 not_found`. No list answers the one spread row of a move
+of the hub-internal rank (`HIDDEN`). Filters (all optional, combined with AND):
 `action` (the action itself or a dotted group, e.g. `operation` matches `operation.accepted`), `actor` (a principal
 or the session of a main agent or subagent), `task`, `session`, `wg`, `on_behalf_of` (the person an agent acted for,
 ADR-095 section 4), and the time window `from`/`to` (header times, 03-api.md section 1; each optional, both bounds
@@ -19,13 +20,15 @@ user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, pass
 written by a request of one of the user's agents (`agent_id`), in an org or not; the time window applies as for the
 org audit.
 
-**Verify.** `GET /v1/orgs/{org}/audit/verify` (admin) recomputes the whole chain (`verify_chain`: every hash and link
-from `seq` 1 to the head) and checks the newest checkpoint of the hub key (`audit_checkpoint`, written hourly by
-`agent_hub.audit.jobs`): its signature verifies under the hub key and its hash equals the stored hash at its `seq`.
-`ok` is true when both hold (or no checkpoint exists yet). `head` is the stored head read before the
-verification, which covers exactly the rows up to it (rows appended meanwhile are not part of the answer); the chain
-is global, so the head is the same for every org. An empty audit (only possible before the first org exists) has the
-head `{seq: 0, hash: "0" * 64}`.
+**Verify.** `verify` is the full check of the operator's `agent-hub audit verify` (`agent_hub.audit.cli`); the route
+`GET /v1/orgs/{org}/audit/verify` (admin) answers the stored verification of `agent_hub.audit.verification` instead,
+which a job prepares in bounded steps with the same per-row check (ADR-1191). `verify` recomputes the whole chain
+(`verify_chain`: every hash and link from `seq` 1 to the head) and checks the newest checkpoint of the hub key
+(`audit_checkpoint`, written hourly by `agent_hub.audit.jobs`): its signature verifies under the hub key and its
+hash equals the stored hash at its `seq`. `ok` is true when both hold (or no checkpoint exists yet). `head` is the
+stored head read before the verification, which covers exactly the rows up to it (rows appended meanwhile are not
+part of the answer); the chain is global, so the head is the same for every org. An empty audit (only possible before
+the first org exists) has the head `{seq: 0, hash: "0" * 64}`.
 """
 
 from __future__ import annotations
@@ -66,6 +69,12 @@ COLUMNS = (
     " target_id, detail, event_id, agent_id, on_behalf_of"
 )
 MAX_ACTION = 96
+HIDDEN = "NOT (action = 'task.rank' AND coalesce(detail ->> 'cause', '') = 'spread')"
+"""The audit rows no list answers a client (a condition over `hub.audit`): the one spread row of each move request
+(`task.rank` with `cause` `spread`; ADR-906 section 3, `agent_hub.boards.ranks.audit_spread`), whose `shifted` - the
+number of neighbours the request's spread shifted - depends on every task of the band, readable or not (ADR-906
+section 12, invariant 2). Every move request writes one, spread or not, so its existence tells nothing; the row is kept
+like every other (invariant 5) - in the chain, its verification and the export - and is only never listed."""
 # A row's `at` is shown to the millisecond (`format_time`): `to` includes every row shown with that millisecond.
 _SHOWN = timedelta(milliseconds=1)
 # The latest `to` whose end of millisecond can still be written (`datetime.max` is 9999-12-31T23:59:59.999999).
@@ -178,7 +187,7 @@ def list_audit(
     cursor = None if before is None else decode_before(before)
     if window.empty:
         return {"rows": [], "next_before": None, "actors": {}}
-    clauses, params = ["org_id = %s"], list[Any]([org])
+    clauses, params = ["org_id = %s", HIDDEN], list[Any]([org])
     if role == "member":
         clauses.append(
             "(actor_id = %s OR wg_id IN (SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
@@ -230,7 +239,7 @@ def list_account_audit(
     cursor = None if before is None else decode_before(before)
     if window.empty:
         return {"rows": [], "next_before": None}
-    clauses = [ACCOUNT_ROWS]
+    clauses = [ACCOUNT_ROWS, HIDDEN]
     params: list[Any] = [user, user]
     if cursor is not None:
         clauses.append("seq < %s")

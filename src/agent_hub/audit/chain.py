@@ -265,45 +265,77 @@ def append_audit(connection: psycopg.Connection[Any], row: AuditRow) -> StoredAu
     The advisory lock AUDIT_LOCK is held until the outermost transaction ends, so concurrent writers get gapless,
     strictly ordered `seq` values and each row links to the hash of its predecessor.
     """
-    if row.agent_id is None:
-        row = replace(row, agent_id=ACTING_AGENT.get())
-    validate_row(row)
-    stored_row = replace(row, at=to_millis(row.at), detail=dict(row.detail))
+    return append_audits(connection, [row])[0]
+
+
+def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow]) -> list[StoredAudit]:
+    """Append rows in their order inside the connection's transaction, as `append_audit` appends each, with one lock,
+    one read of the chain's head and one insert for all of them (ADR-1191: a request that audits many rows answers
+    within 100 ms)."""
+    stored_rows = []
+    for row in rows:
+        acted = row if row.agent_id is not None else replace(row, agent_id=ACTING_AGENT.get())
+        validate_row(acted)
+        stored_rows.append(replace(acted, at=to_millis(acted.at), detail=dict(acted.detail)))
+    if not stored_rows:
+        return []
+    found: list[StoredAudit] = []
     with connection.transaction():
         isolation = connection.execute("SELECT pg_catalog.current_setting('transaction_isolation')").fetchone()
         if isolation != ("read committed",):
             raise AuditIsolationError("append_audit needs READ COMMITTED")
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         head = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
-        seq, prev_hash = (1, None) if head is None else (int(head[0]) + 1, str(head[1]))
-        digest = audit_hash(seq, stored_row, prev_hash)
-        connection.execute(
-            f"INSERT INTO hub.audit ({_COLUMNS})"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (
-                seq,
-                stored_row.at,
-                stored_row.actor_id,
-                stored_row.actor_kind,
-                stored_row.action,
-                stored_row.result,
-                stored_row.org_id,
-                stored_row.wg_id,
-                stored_row.task_id,
-                stored_row.session_id,
-                stored_row.device_id,
-                stored_row.target_kind,
-                stored_row.target_id,
-                Jsonb(dict(stored_row.detail)),
-                stored_row.event_id,
-                prev_hash,
-                digest,
-                stored_row.agent_id,
-                stored_row.on_behalf_of,
-            ),
-        )
-    note(seq, digest, stored_row.result)
-    return StoredAudit(seq=seq, row=stored_row, prev_hash=prev_hash, hash=digest)
+        seq, prev_hash = (0, None) if head is None else (int(head[0]), str(head[1]))
+        for stored_row in stored_rows:
+            seq += 1
+            digest = audit_hash(seq, stored_row, prev_hash)
+            found.append(StoredAudit(seq=seq, row=stored_row, prev_hash=prev_hash, hash=digest))
+            prev_hash = digest
+        values = [_values(stored) for stored in found]
+        connection.execute(_INSERT, tuple(list(column) for column in zip(*values, strict=True)))
+    for stored in found:
+        note(stored.seq, stored.hash, stored.row.result)
+    return found
+
+
+_TYPES = (
+    "bigint, timestamptz, uuid, text, text, text, uuid, uuid, uuid, uuid, uuid, text, text, jsonb, uuid, text, text,"
+    " uuid, uuid"
+)
+"""The types of `_COLUMNS`, in their order."""
+_INSERT = (
+    f"INSERT INTO hub.audit ({_COLUMNS}) SELECT * FROM unnest("
+    + ", ".join(f"%s::{kind.strip()}[]" for kind in _TYPES.split(","))
+    + ") AS k ORDER BY 1"
+)
+"""The rows of one append in one statement, in the order of their `seq` (ADR-1191)."""
+
+
+def _values(stored: StoredAudit) -> tuple[Any, ...]:
+    """The values of `_INSERT` for an appended row."""
+    row = stored.row
+    return (
+        stored.seq,
+        row.at,
+        row.actor_id,
+        row.actor_kind,
+        row.action,
+        row.result,
+        row.org_id,
+        row.wg_id,
+        row.task_id,
+        row.session_id,
+        row.device_id,
+        row.target_kind,
+        row.target_id,
+        Jsonb(dict(row.detail)),
+        row.event_id,
+        stored.prev_hash,
+        stored.hash,
+        row.agent_id,
+        row.on_behalf_of,
+    )
 
 
 def _stored(record: Sequence[Any]) -> StoredAudit:
@@ -365,11 +397,18 @@ def verify_rows(
     expected_seq = first_seq
     head_seq, head_hash = first_seq - 1, prev_hash
     for stored in rows:
-        if stored.seq != expected_seq or stored.prev_hash != head_hash or stored.hash != _hash_or_none(stored):
+        if not row_verifies(stored, expected_seq, head_hash):
             return ChainCheck(ok=False, head_seq=head_seq, head_hash=head_hash, broken_seq=expected_seq)
         head_seq, head_hash = stored.seq, stored.hash
         expected_seq += 1
     return ChainCheck(ok=True, head_seq=head_seq, head_hash=head_hash, broken_seq=None)
+
+
+def row_verifies(stored: StoredAudit, seq: int, prev_hash: str | None) -> bool:
+    """The check of one row, the same for every verification (`verify_rows`, the stored verification of
+    `agent_hub.audit.verification`): it has the `seq` expected next, links to `prev_hash` (the hash of the verified row
+    before it, none for seq 1) and carries the hash recomputed from its fields."""
+    return stored.seq == seq and stored.prev_hash == prev_hash and stored.hash == _hash_or_none(stored)
 
 
 def _hash_or_none(stored: StoredAudit) -> str | None:

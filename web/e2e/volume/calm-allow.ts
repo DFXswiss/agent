@@ -32,7 +32,8 @@ const PUBLIC: Allowed = { wp: 'WP-7', reason: 'the public and sign-in pages are 
 /**
  * By view id (`route:<pattern>`, the exact pattern of `src/ui/screens/<screen>/routes.tsx`). Not listed, because they
  * pass under the volume data set today and must keep passing: `*`, `/app`, `/login`, `/invite`, `/recover`,
- * `/connect` (WP-7), `/o/:org/workgroups` and `/o/:org/skills` (WP-3; the organization skills came with ADR-433),
+ * `/connect` (WP-7), `/offers` (the public offers and prices, calm from the start), `/o/:org/workgroups` and
+ * `/o/:org/skills` (WP-3; the organization skills came with ADR-433),
  * `/o/:org/monitoring` (WP-4; it passes since ADR-760 moved the devices to their own page), `/settings/preferences`
  * and `/settings/connections` (WP-5), the converted task pages `/o/:org`, `/o/:org/tasks` and `/o/:org/w/:wg`
  * (WP-1; their sub-pages are full lists), and the converted pull-request pages `/o/:org/pulls` and

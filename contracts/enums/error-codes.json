@@ -829,6 +829,14 @@
       ],
       "origin": "hub",
       "source": "13-work-vm §2 (VM packages)"
+    },
+    {
+      "code": "backup_unhealthy",
+      "statuses": [
+        503
+      ],
+      "origin": "hub",
+      "source": "03-api §4.1"
     }
   ]
 }

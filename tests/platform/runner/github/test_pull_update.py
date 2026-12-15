@@ -124,7 +124,11 @@ def test_prechecks_check_the_connection_and_the_repository(store_dsn: str, githu
         assert PRECHECKS[op_type].__wrapped__ is text_gate.checked  # type: ignore[attr-defined]
         found = await PRECHECKS[op_type](precheck_request(env, op_type, {"repo": REPO}))
         # the facts of the label `ci` for the hub (ADR-983): no labels, so nothing read
-        no_ci = {"label_ci": {"requested": False, "present": None, "review1": None}}
+        no_ci = {
+            "label_ci": {"requested": False, "present": None, "review1": None},
+            # the reason of a refusal, kept on this device (`label_ci.Facts.detail`, with `unwritable`)
+            "label_ci_detail": {"head": None, "reviewed": None, "unwritable": False},
+        }
         assert (found.dedupe, found.data) == ({}, {**await own(env), **no_ci})
         # a repository the identity cannot reach and an owner without a connection
         assert await refused(env, op_type, {"repo": "octo-org/hidden"}) == "repo_not_accessible"

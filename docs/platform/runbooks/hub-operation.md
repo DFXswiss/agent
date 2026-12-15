@@ -91,6 +91,8 @@ Only production runs the reader: one App installation is one rate limit bucket.
 STG and DEV leave the variables unset, or get an App of their own.
 The variables below exist from the release that carries the App client of ADR-1137 on; a hub before it refuses every unknown `AGENT_HUB_*` name, so set them only once the environment's branch contains that release.
 Without them the reader does not run and every answer of the pull request routes says `reader: "not_configured"`.
+A partial or malformed set of the three App variables refuses the hub's start; the message names the variable and never its value.
+With them the job `pulls.read` reconciles every listed repository every 60 seconds (300 below 1,000 remaining GraphQL points) and writes the reader's state on every core repository.
 
 1. **The webhook secret** (platform operator): `agent-platform github webhook create --owner DFXswiss` (or `POST /v1/platform/github-hooks {"owner":"DFXswiss"}`) answers the secret once; keep it only for the next step.
    A second hook of the same owner is a rotation (ADR-798 A1.2): the older secret ends after one day.
@@ -194,6 +196,10 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 - `agent-hub audit verify` checks the global audit chain and the newest checkpoint of the hub key (exit 0 ok, 1 broken,
   2 configuration error, 3 database unavailable).
   Run it daily and after every incident or restore.
+- The verification an org admin sees (`GET /v1/orgs/{org}/audit/verify`, the web's "Verify chain") is the result the hub's job `audit.verify` stored (ADR-1191): it names the last verified row, the rows not verified yet and the first row that did not verify.
+  After a release with migration `20261215151724_audit_verify`, and after a restore, the job first verifies the whole chain in the background, at about 2,500 rows per second (about 80 minutes for 12 million rows, then as long again for its first sweep).
+  Until then `unverified` is large, which is no fault.
+  A `broken_seq` is an incident like a failed `agent-hub audit verify`.
 - **Operator commands run in a container of their own, never in the hub.**
   `agent-hub audit verify` and
   `agent-hub export` read the whole audit chain or a whole organization.

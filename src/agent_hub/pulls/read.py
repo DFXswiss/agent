@@ -18,9 +18,19 @@ formats what it read: the hub answers from no copy in memory, and the client com
 - `changes`: the change feed of `hub.core_pull_change` of the organization, oldest first by time and ID, at most
   `CHANGES_MAX` per page, after a time (`since`) or after a change (`after`, its exact time and ID).
 
-The task of a pull request is the one of its newest link of role `created`, else of its newest link (section 6), with
-its number, state and `living` (the task is not closed and its newest main session has not ended); `null` without a
-link (`hub.core_pull_task` is written by part 5 of ADR-1137).
+The task of a pull request (`pulls`, `pull`) is its responsible task of section 6, the rule of
+`agent_hub.pulls.tasks.responsible` joined into the route's one statement (`tasks.responsible_join`): the open task of
+its newest `created` link, else the newest open task with a link in a working role (a `read`, `commented`, `reviewed`,
+`updated` or `merged` link alone never counts), else the closed task of its newest `created` link, else its title's
+task; `via` names the rule. The answer carries its ID, number, state, `last_activity_at`, `living` (the task is not
+closed and its newest main session has not ended), `via`, `source` and `role`; `null` when no rule names a task, and
+only those pass `task=none` (`tasks.none_where`: decided without the rule, over the open pull requests that no link
+claims for a task, the index `core_pull_unclaimed`).
+
+Every read is the caller's (ADR-1035 amendment 1, `agent_hub.pulls.ignores`): the pull requests the caller ignores
+are left out of the summary's counts (each repository and the answer name how many open ones were left out,
+`ignored`), of the list and of the change feed (`ignored=0`, the default); `ignored=1` lists only them (in the list
+release or not) and only their changes. Each pull request says whether the caller ignores it (`ignored`).
 """
 
 from __future__ import annotations
@@ -33,7 +43,8 @@ from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.sessions.derive import ENDING
+from agent_hub.pulls import tasks
+from agent_hub.pulls.ignores import IGNORED
 
 PULLS_MAX = 1000
 CHANGES_MAX = 1000
@@ -48,37 +59,47 @@ PULL_COLUMNS: LiteralString = (
     " p.mergeable_head_sha, p.mergeable_base_sha, p.mergeable_current, p.mergeable_pending_since, p.ci, p.ci_counts,"
     " p.review1_count, p.review1_result, p.review1_head_sha, p.review1_on_head, p.review2_count, p.review2_result,"
     " p.review2_head_sha, p.review2_on_head, p.comments, p.comment_id, p.comment_author, p.comment_at, p.class,"
-    " p.counted, p.merge_ready, p.release, p.read_at, p.written_by, p.delivery_seq,"
-    " k.task_id, k.source, k.role, t.number, t.state,"
-    " (SELECT s.state FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
-    " ORDER BY s.created_at DESC, s.id DESC LIMIT 1)"
+    " p.counted, p.merge_ready, p.release, p.read_at, p.written_by, p.delivery_seq, " + tasks.RESPONSIBLE_COLUMNS
 )
-"""The columns of a pull request with its repository and task (`_pull` reads them in this order)."""
+"""The columns of a pull request with its repository and responsible task (`_pull` reads them in this order)."""
+PULL_WIDTH = 52
+"""The number of `PULL_COLUMNS`: 44 of the pull request, 8 of its task (`tasks.RESPONSIBLE_COLUMNS`)."""
 
-TASK_JOIN: LiteralString = (
-    " LEFT JOIN LATERAL (SELECT k.task_id, k.source, k.role FROM hub.core_pull_task k"
-    " WHERE k.repo_id = p.repo_id AND k.number = p.number"
-    " ORDER BY (k.role = 'created') DESC NULLS LAST, k.at DESC, k.id DESC LIMIT 1) k ON true"
-    " LEFT JOIN hub.task t ON t.id = k.task_id"
-)
+TASK_JOIN: LiteralString = tasks.responsible_join(repo="p.repo_id", number="p.number", title="p.title")
+"""The responsible task of `p` (`agent_hub.pulls.tasks.responsible_join`, ADR-1137 section 6)."""
+NO_TASK: LiteralString = tasks.none_where("p")
+"""`task=none`: `p` has no responsible task (`agent_hub.pulls.tasks.none_where`): only the open pull requests that are
+not claimed are looked at (index `core_pull_unclaimed`)."""
 
-SUMMARY: LiteralString = (
-    "SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch, r.listed_at, r.read_at,"
-    " r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at,"
-    " c.open, c.draft, c.conflict, c.red, c.merge_ready, c.superseded, c.release, b.branches"
-    " FROM hub.core_repo r"
-    " CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE p.counted) AS open,"
+COUNT_COLUMNS: LiteralString = (
+    "count(*) FILTER (WHERE p.counted) AS open,"
     " count(*) FILTER (WHERE p.counted AND p.class = 'draft') AS draft,"
     " count(*) FILTER (WHERE p.counted AND p.class = 'conflict') AS conflict,"
     " count(*) FILTER (WHERE p.counted AND p.class = 'red') AS red,"
     " count(*) FILTER (WHERE p.counted AND p.merge_ready) AS merge_ready,"
     " count(*) FILTER (WHERE p.counted AND p.class = 'superseded') AS superseded,"
     " count(*) FILTER (WHERE p.release) AS release"
-    " FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open') c"
+)
+"""The counts of the open pull requests `p` (`COUNTS`). The summary counts them once over a repository's open pull
+requests (`c`) and once over those the caller ignores (`x`, the caller's few rows by `core_pull_ignore_user`) and
+answers the difference: a probe per pull request would cost the summary its 100 ms (ADR-1137 section 7)."""
+
+SUMMARY: LiteralString = (
+    "SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch, r.listed_at, r.read_at,"
+    " r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at,"
+    " c.open - x.open, c.draft - x.draft, c.conflict - x.conflict, c.red - x.red, c.merge_ready - x.merge_ready,"
+    " c.superseded - x.superseded, c.release - x.release, b.branches, x.ignored"
+    " FROM hub.core_repo r"
+    " CROSS JOIN LATERAL (SELECT "
+    + COUNT_COLUMNS
+    + " FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open') c"
+    " CROSS JOIN LATERAL (SELECT " + COUNT_COLUMNS + ", count(*) AS ignored"
+    " FROM hub.core_pull_ignore i JOIN hub.core_pull p ON p.id = i.core_pull_id"
+    " WHERE i.user_id = %(user)s AND i.removed_at IS NULL AND p.repo_id = r.id AND p.state = 'open') x"
     " CROSS JOIN LATERAL (SELECT coalesce(jsonb_agg(jsonb_build_object('name', b.name, 'head_sha', b.head_sha,"
     " 'ci', b.ci, 'ci_counts', b.ci_counts, 'read_at', b.read_at) ORDER BY b.listed_at, b.name), '[]'::jsonb)"
     " AS branches FROM hub.core_branch b WHERE b.repo_id = r.id AND b.unlisted_at IS NULL) b"
-    " WHERE r.org_id = %s AND r.unlisted_at IS NULL ORDER BY r.listed_at, r.id"
+    " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL ORDER BY r.listed_at, r.id"
 )
 
 PULL: LiteralString = (
@@ -92,17 +113,39 @@ PULL: LiteralString = (
     " (SELECT coalesce(jsonb_agg(jsonb_build_object('comment_id', v.comment_id, 'run', v.run, 'head_sha', v.head_sha,"
     " 'result', v.result, 'defects', v.defects, 'author', v.author, 'at', v.at, 'read_at', v.read_at)"
     " ORDER BY v.at, v.comment_id), '[]'::jsonb)"
-    " FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number)"
-    " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
+    " FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number), "
+    + IGNORED
+    + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
     + TASK_JOIN
-    + " WHERE r.org_id = %s AND r.unlisted_at IS NULL AND r.full_name = %s AND p.number = %s"
+    + " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.full_name = %(name)s AND p.number = %(number)s"
+)
+
+CHANGE_IGNORED: LiteralString = (
+    "EXISTS (SELECT 1 FROM hub.core_pull p WHERE p.repo_id = c.repo_id AND p.number = c.number AND " + IGNORED + ")"
+)
+"""Whether the caller ignores the pull request of change `c` (its row by the unique `(repo_id, number)`)."""
+
+CHANGE_COLUMNS: LiteralString = (
+    "c.id, r.full_name, r.alias, c.number, c.at, c.kind, c.from_value, c.to_value, c.cause, c.delivery_seq"
 )
 
 CHANGES: LiteralString = (
-    "SELECT c.id, r.full_name, r.alias, c.number, c.at, c.kind, c.from_value, c.to_value, c.cause, c.delivery_seq"
-    " FROM hub.core_pull_change c JOIN hub.core_repo r ON r.id = c.repo_id"
-    " WHERE c.org_id = %(org)s AND {cursor} ORDER BY c.at, c.id LIMIT %(limit)s"
+    "SELECT " + CHANGE_COLUMNS + " FROM hub.core_pull_change c JOIN hub.core_repo r ON r.id = c.repo_id"
+    " WHERE c.org_id = %(org)s AND NOT " + CHANGE_IGNORED + " AND {cursor} ORDER BY c.at, c.id LIMIT %(limit)s"
 )
+"""The feed without the caller's ignored pull requests (`ignored=0`): the index `(at, id)` in the feed's order, each
+change probed against the caller's rows; a page reads its rows and the caller's ignored changes between them."""
+
+IGNORED_CHANGES: LiteralString = (
+    "SELECT " + CHANGE_COLUMNS + " FROM hub.core_pull_ignore i JOIN hub.core_pull p ON p.id = i.core_pull_id"
+    " CROSS JOIN LATERAL (SELECT c.* FROM hub.core_pull_change c WHERE c.repo_id = p.repo_id AND c.number = p.number"
+    " AND c.org_id = %(org)s AND {cursor} ORDER BY c.at, c.id LIMIT %(limit)s) c"
+    " JOIN hub.core_repo r ON r.id = c.repo_id"
+    " WHERE i.org_id = %(org)s AND i.user_id = %(user)s AND i.removed_at IS NULL ORDER BY c.at, c.id LIMIT %(limit)s"
+)
+"""The feed of only the caller's ignored pull requests (`ignored=1`): from the caller's at most `IGNORE_MAX` rows, per
+pull request at most a page of its changes by the index `core_pull_change_pull` `(repo_id, number, at, id)`, merged in
+the feed's order - never a walk over the organization's changes."""
 CHANGE_CURSORS: Mapping[str, LiteralString] = {
     "none": "true",
     "since": "c.at > %(since)s",
@@ -114,7 +157,8 @@ CHANGE_CURSORS: Mapping[str, LiteralString] = {
 class Filter:
     """The filters of `pulls` (03-api.md section 4.20); every one optional. `state` is `open` by default. The release
     pull requests are listed only when asked for (ADR-1035 section 6): with `release=1`, or with `class=release`;
-    `release=0` leaves them out also then."""
+    `release=0` leaves them out also then. `ignored` lists only the pull requests the caller ignores, release or not
+    unless `release` or `class` says otherwise; without it they are left out."""
 
     repo: str | None = None
     """`owner/name` in lower case, or an alias."""
@@ -125,6 +169,7 @@ class Filter:
     release: bool | None = None
     author: str | None = None
     no_task: bool = False
+    ignored: bool = False
     after: UUID | None = None
 
 
@@ -138,16 +183,13 @@ def _json_time(value: str | None) -> str | None:
 
 
 def _task(row: Sequence[Any]) -> dict[str, Any] | None:
-    task_id, source, role, number, state, session_state = row
-    if task_id is None:
+    """The responsible task as the routes answer it (03-api.md section 4.20): the fields ADR-1137 section 6 names."""
+    found = tasks.answer(row)
+    if found is None:
         return None
     return {
-        "id": str(task_id),
-        "number": None if number is None else int(number),
-        "state": None if state is None else str(state),
-        "living": state is not None and state != "closed" and session_state is not None and session_state not in ENDING,
-        "source": source,
-        "role": role,
+        "id": found["task_id"],
+        **{name: found[name] for name in ("number", "state", "last_activity_at", "living", "via", "source", "role")},
     }
 
 
@@ -156,7 +198,7 @@ def _review(count: int, result: str | None, head_sha: str | None, on_head: bool)
 
 
 def _pull(row: Sequence[Any]) -> dict[str, Any]:
-    """One pull request of `PULL_COLUMNS` (its first 50 values)."""
+    """One pull request of `PULL_COLUMNS` (its first `PULL_WIDTH` values)."""
     mergeable_for = None if row[19] is None else {"head_sha": row[19], "base_sha": row[20]}
     comment = None if row[34] is None else {"id": int(row[34]), "author": row[35], "at": _time(row[36])}
     return {
@@ -195,7 +237,7 @@ def _pull(row: Sequence[Any]) -> dict[str, Any]:
         "read_at": _time(row[41]),
         "written_by": row[42],
         "delivery_seq": None if row[43] is None else int(row[43]),
-        "task": _task(row[44:50]),
+        "task": _task(row[44:PULL_WIDTH]),
     }
 
 
@@ -203,9 +245,9 @@ def _branch(item: Mapping[str, Any]) -> dict[str, Any]:
     return {**item, "read_at": _json_time(item["read_at"])}
 
 
-def summary(connection: Any, org: UUID) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/pulls/summary` (module docstring)."""
-    rows = connection.execute(SUMMARY, (org,)).fetchall()
+def summary(connection: Any, org: UUID, user: UUID) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/pulls/summary` (module docstring): the counts of `user`, without what `user` ignores."""
+    rows = connection.execute(SUMMARY, {"org": org, "user": user}).fetchall()
     repos: list[dict[str, Any]] = []
     totals = dict.fromkeys((*COUNTS, "open_issues"), 0)
     for row in rows:
@@ -229,9 +271,15 @@ def summary(connection: Any, org: UUID) -> dict[str, Any]:
                 "branches": branches,
                 "blocked": any(item["name"] in BLOCKING and item["ci"] == "failure" for item in branches),
                 "counts": counts,
+                "ignored": int(row[21]),
             }
         )
-    return {"repos": repos, "totals": totals, "blocked": sum(1 for repo in repos if repo["blocked"])}
+    return {
+        "repos": repos,
+        "totals": totals,
+        "blocked": sum(1 for repo in repos if repo["blocked"]),
+        "ignored": sum(repo["ignored"] for repo in repos),
+    }
 
 
 KNOWN_PULL: LiteralString = "SELECT 1 FROM hub.core_pull WHERE id = %s AND org_id = %s"
@@ -245,18 +293,28 @@ def _after(connection: Any, query: LiteralString, org: UUID, after: UUID | None)
         raise HubError("request_invalid", detail={"pointers": ["/after"]})
 
 
-def pulls(connection: Any, org: UUID, found: Filter) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/pulls` (module docstring)."""
+def _release(found: Filter) -> bool | None:
+    """Whether the list holds only the release pull requests (True) or none of them (False); None: both, for the
+    ignored ones without `release` or `class` (`Filter`)."""
+    if found.release is not None:
+        return found.release
+    if found.pull_class is None and found.ignored:
+        return None
+    return found.pull_class == "release"
+
+
+def pulls(connection: Any, org: UUID, user: UUID, found: Filter) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/pulls` (module docstring): the list of `user`."""
     _after(connection, KNOWN_PULL, org, found.after)
-    release = found.release if found.release is not None else found.pull_class == "release"
     clauses: list[LiteralString] = [
         "r.org_id = %(org)s",
         "r.unlisted_at IS NULL",
         "p.state = %(state)s",
-        "p.release = %(release)s",
+        IGNORED if found.ignored else "NOT " + IGNORED,
     ]
-    params: dict[str, Any] = {"org": org, "state": found.state, "release": release, "limit": PULLS_MAX + 1}
+    params: dict[str, Any] = {"org": org, "user": user, "state": found.state, "limit": PULLS_MAX + 1}
     optional: tuple[tuple[LiteralString, str, object], ...] = (
+        ("p.release = %(release)s", "release", _release(found)),
         ("(r.full_name = %(repo)s OR r.alias = %(repo)s)", "repo", found.repo),
         ("p.class = %(class)s", "class", found.pull_class),
         ("p.mergeable = %(mergeable)s", "mergeable", found.mergeable),
@@ -273,48 +331,63 @@ def pulls(connection: Any, org: UUID, found: Filter) -> dict[str, Any]:
             clauses.append(clause)
             params[name] = value
     if found.no_task:
-        clauses.append("k.task_id IS NULL")
+        clauses.append(NO_TASK)
+    # the page first, the responsible task only of its rows: joined over the filter, the planner may find the task of
+    # every pull request of the organization before it filters (`ignored=1`: 50,000 for 500, ADR-1137 section 7)
     query: LiteralString = (
         "SELECT "
         + PULL_COLUMNS
-        + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
-        + TASK_JOIN
-        + " WHERE "
+        + " FROM (SELECT p.* FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE "
         + " AND ".join(clauses)
-        + " ORDER BY p.repo_id DESC, p.number DESC LIMIT %(limit)s"
+        + " ORDER BY p.repo_id DESC, p.number DESC LIMIT %(limit)s) p JOIN hub.core_repo r ON r.id = p.repo_id"
+        + TASK_JOIN
+        + " ORDER BY p.repo_id DESC, p.number DESC"
     )
     rows = connection.execute(query, params).fetchall()
-    items = [_pull(row) for row in rows[:PULLS_MAX]]
+    items = [{**_pull(row), "ignored": found.ignored} for row in rows[:PULLS_MAX]]
     more = len(rows) > PULLS_MAX
     return {"pulls": items, "more": more, "next": items[-1]["id"] if more else None}
 
 
-def pull(connection: Any, org: UUID, full_name: str, number: int) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (module docstring); `not_found` for an unknown one."""
-    row = connection.execute(PULL, (org, full_name, number)).fetchone()
+def pull(connection: Any, org: UUID, user: UUID, full_name: str, number: int) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (module docstring); `not_found` for an unknown one. It answers
+    also a pull request `user` ignores, and says so (`ignored`)."""
+    row = connection.execute(PULL, {"org": org, "user": user, "name": full_name, "number": number}).fetchone()
     if row is None:
         raise HubError("not_found")
     item = _pull(row)
+    item["ignored"] = row[PULL_WIDTH + 2]
     item["checks"] = [
         {
             **check,
             **{name: _json_time(check[name]) for name in ("started_at", "completed_at", "updated_at", "read_at")},
         }
-        for check in row[50]
+        for check in row[PULL_WIDTH]
     ]
     item["reviews"] = [
-        {**review, **{name: _json_time(review[name]) for name in ("at", "read_at")}} for review in row[51]
+        {**review, **{name: _json_time(review[name]) for name in ("at", "read_at")}} for review in row[PULL_WIDTH + 1]
     ]
     return item
 
 
-def changes(connection: Any, org: UUID, *, since: datetime | None = None, after: UUID | None = None) -> dict[str, Any]:
+def changes(
+    connection: Any,
+    org: UUID,
+    user: UUID,
+    *,
+    since: datetime | None = None,
+    after: UUID | None = None,
+    ignored: bool = False,
+) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/pulls/changes` (module docstring); `since` and `after` exclude each other (the route). The
-    changes of every repository of the organization, also of one no longer listed (its rows stay, E-66)."""
+    changes of every repository of the organization, also of one no longer listed (its rows stay, E-66), without those
+    of the pull requests `user` ignores (`ignored`: only those), filtered in the statement, so a page, `more` and
+    `next` count only what `user` gets."""
     _after(connection, KNOWN_CHANGE, org, after)
     cursor = "after" if after is not None else "since" if since is not None else "none"
-    query = CHANGES.format(cursor=CHANGE_CURSORS[cursor])
-    rows = connection.execute(query, {"org": org, "since": since, "after": after, "limit": CHANGES_MAX + 1}).fetchall()
+    query = (IGNORED_CHANGES if ignored else CHANGES).format(cursor=CHANGE_CURSORS[cursor])
+    params = {"org": org, "user": user, "since": since, "after": after, "limit": CHANGES_MAX + 1}
+    rows = connection.execute(query, params).fetchall()
     items = [
         {
             "id": str(change_id),

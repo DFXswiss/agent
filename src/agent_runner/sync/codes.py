@@ -17,6 +17,7 @@ HUB_ERROR_CODES = frozenset(
         "attestation_invalid",
         "authenticator_data_invalid",
         "author_not_writer",
+        "backup_unhealthy",
         "ceremony_invalid",
         "certificate_expiry_invalid",
         "challenge_mismatch",
@@ -107,6 +108,7 @@ HUB_ERROR_CODES = frozenset(
         "user_presence_missing",
         "user_verification_missing",
         "version_conflict",
+        "vm_size_invalid",
         "wrap_unauthorized",
     }
 )

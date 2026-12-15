@@ -14,7 +14,13 @@ of four kinds:
 
 Rule E-66 (the hub does not delete, `agent_hub.storage.history`): a row the hub removes from a live table is kept -
 the bulk tables move it to their archive `<table>_removed`, the others copy it into `row_history`; both are records
-that are never deleted and that no reader loads, so the bounds above are bounds on what the readers load.
+that no reader loads, removed only by hand with `agent-hub storage-cleanup` (#1127) where a class names the table,
+and for the six archives `20261215011719_empty_six_archives` names (not `context_object_removed`,
+`attachment_object_removed`) once by it, so the bounds above are bounds on what the readers load. Decision B
+of 2026-12-14 (`history.NARROWED_BY`): the chunks of a checkpoint a newer complete checkpoint of its session
+supersedes and the samples a rollup took in go without a copy, every other chunk and sample still moves
+(`history.ARCHIVED_WHEN`); receipts and nonces are deleted without a copy (`history.NOT_ARCHIVED`) - for these two
+tables the bound is on what is stored.
 
 `tests/platform/hub/storage/test_bounds.py` fails for a table of the migrated schema without an entry (a new table
 needs its rule before it is merged) and for a large table whose kind is not `retention`.
@@ -25,9 +31,28 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from agent_hub.storage.history import ARCHIVED
+from agent_hub.storage.history import ARCHIVED, NOT_ARCHIVED
 
 KINDS = ("retention", "latest", "entity", "record")
+_ARCHIVE_CLASS = {"outbox_receipt": "receipt-archive", "request_nonce": "nonce-archive"}
+"""The class of `agent-hub storage-cleanup` that removes the rows of each archive of `NOT_ARCHIVED`."""
+_EMPTIED = "once by 20261215011719_empty_six_archives"
+_ARCHIVE_REMOVAL = {
+    "context_object": "never removed",
+    "context_chunk": (
+        "removed only by hand by the class checkpoint-superseded (#1127) and the classes checkpoint-oversized-archive"
+        f" and log-archive (owner decision of 2026-12-15), and {_EMPTIED}"
+    ),
+    "attachment_object": "never removed",
+    "attachment_chunk": f"removed only {_EMPTIED}; no class removes them",
+    "metric_sample": (
+        f"removed only by hand by the classes sample-archive and sample-unrolled-expired (#1127), and {_EMPTIED}"
+    ),
+    "metric_rollup": f"removed only {_EMPTIED}; no class removes them",
+}
+"""How the rows of each archive of `ARCHIVED` go (`agent_hub.storage.classes.CLASSES` and the migration
+`20261215011719_empty_six_archives`, which empties six archives, not `context_object_removed` and
+`attachment_object_removed`)."""
 
 GROWING = frozenset(
     {
@@ -58,13 +83,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
             " (storage.context_retention); uploads without a chunk for 6 h (contexts.expire); no log and no workspace"
-            " copy is taken any more (owner decision of 2026-12-12), those stored before stay (KONZEPT E-66);"
-            " live rows move to context_object_removed",
+            " copy is taken any more (owner decision of 2026-12-12), those stored before stay (KONZEPT E-66) except"
+            " what the classes checkpoint-oversized, checkpoint-oversized-idle and log-stored remove by hand (owner"
+            " decision of 2026-12-15); live rows move to context_object_removed",
         ),
         "context_chunk": (
             "retention",
             "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds, about 2 % slack"
-            " (0107_context_chunk_autovacuum); live rows move to context_chunk_removed",
+            " (0107_context_chunk_autovacuum); live rows move to context_chunk_removed, since decision B all but the"
+            " chunks of a checkpoint a newer complete checkpoint of its session supersedes (history.ARCHIVED_WHEN)",
         ),
         "context_start_failure": (
             "entity",
@@ -82,15 +109,79 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "outbox_receipt": (
             "retention",
-            "1 h below the device's position (outbox.prune_receipts); live rows move to outbox_receipt_removed",
+            "1 h below the device's position (outbox.prune_receipts); deleted without a copy since decision B of"
+            " 2026-12-14 (history.NOT_ARCHIVED), outbox_receipt_removed keeps the rows archived before"
+            " (20261215011719_empty_six_archives emptied it on 2026-12-15) until the class receipt-archive removes"
+            " them",
         ),
         "metric_sample": (
             "retention",
-            "raw samples 7 h (monitoring rollup pass); live rows move to metric_sample_removed",
+            "raw samples 7 h (monitoring rollup pass); live rows move to metric_sample_removed, since decision B all"
+            " but those the rollup of their bucket took in (history.ARCHIVED_WHEN)",
         ),
         "metric_rollup": (
             "retention",
             "5-minute rollups 90 days (monitoring rollup pass); live rows move to metric_rollup_removed",
+        ),
+        "metric_rollup_2h": (
+            "record",
+            "one row per device, session or work VM and two-hour bucket, the sums of its 5-minute rollups (monitoring"
+            " rollup pass, 20261214200254_metric_rollup_2h): a 24th of their rows, kept by decision (E-66); every read"
+            " is bounded by its entities and a window of at most 90 days",
+        ),
+        "device_capacity_step": (
+            "record",
+            "one row per device, step length (300, 1800, 7200, 21600 s) and step: its averaged CPU and memory from its"
+            " 5-minute rollups (monitoring rollup pass, 20261214230136_device_capacity_step), kept by decision (E-66);"
+            " every read is bounded by the org's devices, one step length and a window of at most 90 days",
+        ),
+        "runner_usage_entity": (
+            "entity",
+            "one row per session or work VM that measured CPU (monitoring rollup pass, 20261215032233_runner_usage),"
+            " kept by decision (E-66); a read takes the rows of the caller's workgroups measured since the window's"
+            " start (index runner_usage_entity_window)",
+        ),
+        "runner_usage_last": (
+            "record",
+            "one row per workgroup, UTC day, person and kind: how many sessions and work VMs have their last measured"
+            " bucket on that day (monitoring rollup pass, 20261215032233_runner_usage), kept by decision (E-66); every"
+            " read is bounded by the caller's workgroups and a window of at most 90 days",
+        ),
+        "runner_usage_day": (
+            "record",
+            "one row per workgroup, UTC day, person and kind: the sums of their two-hour rows (monitoring rollup pass,"
+            " 20261215032233_runner_usage), kept by decision (E-66); every read is bounded by the caller's workgroups"
+            " and a window of at most 90 days",
+        ),
+        "runner_usage_2h": (
+            "record",
+            "one row per workgroup, two-hour bucket, person and kind: the sums of their two-hour rollups (monitoring"
+            " rollup pass, 20261215032233_runner_usage), kept by decision (E-66); every read is bounded by the caller's"
+            " workgroups and a window of at most 90 days",
+        ),
+        "runner_usage_hour": (
+            "record",
+            "one row per workgroup, UTC hour, person and kind: the core-seconds of their 5-minute rollups (monitoring"
+            " rollup pass, 20261215132200_runner_usage_hour), kept by decision (E-66); every read is bounded by the"
+            " caller's workgroups and a window of at most 90 days",
+        ),
+        "runner_usage_hour_kind": (
+            "record",
+            "one row per workgroup, UTC hour and kind: the sums of runner_usage_hour over its people (monitoring rollup"
+            " pass, 20261215132200_runner_usage_hour), kept by decision (E-66); every read is bounded by the caller's"
+            " workgroups and a window of at most 90 days",
+        ),
+        "runner_usage_person_day": (
+            "record",
+            "one row per workgroup, UTC day and person: the sums of runner_usage_hour over the day (monitoring rollup"
+            " pass, 20261215132200_runner_usage_hour), kept by decision (E-66); every read is bounded by the caller's"
+            " workgroups and a window of at most 90 days",
+        ),
+        "ci_vm": (
+            "entity",
+            "one row per CI VM and session the runtime items named (20261215132200_runner_usage_hour), kept by"
+            " decision (E-66); read by its key, one work VM and session at a time, and by the rollup pass through the"
+            " index ci_vm_recorded: the rows recorded since its last pass",
         ),
         "subscription_sample": (
             "retention",
@@ -108,8 +199,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "request_nonce": (
             "retention",
-            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); live rows move"
-            " to request_nonce_removed",
+            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); deleted without"
+            " a copy since decision B of 2026-12-14 (history.NOT_ARCHIVED), request_nonce_removed keeps the rows"
+            " archived before (20261215011719_empty_six_archives emptied it on 2026-12-15) until the class"
+            " nonce-archive removes them",
         ),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
         "request_picture": (
@@ -131,14 +224,29 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         **{
             f"{table}_removed": (
                 "record",
-                f"E-66: the rows the retention of {table} removed, never deleted; no reader loads them",
+                f"E-66: the rows the retention of {table} removed, {_ARCHIVE_REMOVAL[table]}; no reader loads them",
             )
             for table in ARCHIVED
+        },
+        **{
+            f"{table}_removed": (
+                "record",
+                f"E-66: the rows the retention of {table} moved here until 20261214164822_narrow_archives; no new"
+                f" rows; removed only by hand by the class {_ARCHIVE_CLASS[table]}, and {_EMPTIED}; no reader loads"
+                " them",
+            )
+            for table in NOT_ARCHIVED
         },
         # --- one row per key, replaced ---
         "schema_version": ("latest", "one row per applied migration"),
         "metric_rollup_cursor": ("latest", "one row: how far the rollup looked"),
         "prompt_steps_by_time": ("latest", "one row: since when steps are matched to prompts by time"),
+        "org_member_span_fill": (
+            "latest",
+            "one row: how far the one-time fill of the membership spans reached, and the orgs it could not fill yet"
+            " (at most the orgs of the hub)",
+        ),
+        "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),
@@ -228,6 +336,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "invite": ("entity", "one per invitation"),
         "org": ("entity", "one per organization"),
         "org_member": ("entity", "one per member of an org"),
+        "org_member_span": ("entity", "one per membership of a member of an org (a rejoin adds one)"),
         "org_device": ("entity", "one per device given to an org"),
         "wg": ("entity", "one per workgroup"),
         "wg_access": ("entity", "one per member of a workgroup"),
@@ -256,6 +365,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "topic_type": ("entity", "one per type a topic lists, at most 105 per topic (ADR-906 section 2)"),
         "topic_key_counter": ("latest", "one row per topic whose keys were started: the next key number"),
         "task_key": ("entity", "one per key number a task was given in a topic; an ended key is kept (ADR-906)"),
+        "board": ("entity", "one per board of a topic, at most 50 per topic (ADR-906 section 3)"),
+        "board_column": ("entity", "one per column of a board, at most 50 per board (ADR-906 section 3)"),
+        "board_column_status": ("entity", "one per status a column showed; an ended row is kept (ADR-906 section 3)"),
         "task_pin": ("entity", "one per pin of a task by a person, an ended pin kept (E-66, ADR-715)"),
         "repo_watch": ("entity", "one per watched repository of an organization, a removed one kept (E-66, ADR-1035)"),
         "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),
@@ -270,6 +382,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
+        "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
+        "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
+        "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "task_watcher": (
             "entity",
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
@@ -305,9 +420,38 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the kept answer of a session's link to a milestone, one per accepted milestone.link_pr or link_task,"
             " kept by decision (E-66, ADR-1049 section 8), append-only",
         ),
+        "merge_obligation": (
+            "record",
+            "at most one per merged pull request of a task (its link or core pull request) whose reviews were not"
+            " complete and clean, kept by decision (E-66, ADR-1153), append-only",
+        ),
+        "merge_obligation_step": (
+            "record",
+            "one per change of a merge obligation: new review facts, the instruction, the fix, the close; a few per"
+            " obligation, kept by decision (E-66, ADR-1153), append-only",
+        ),
+        "merge_review": (
+            "record",
+            "one per change of the review facts a device reported for a merged pull-request link: a few per merged"
+            " link, kept by decision (E-66, ADR-1153), append-only",
+        ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
+        "mac_booking": (
+            "entity",
+            "one per booking of a dedicated Mac by a workgroup, at most one live per workgroup; ended and void ones"
+            " kept (ADR-1106, E-66)",
+        ),
+        "mac_booking_holder": (
+            "entity",
+            "one per assignment of a booked Mac to a session, at most one open per booking; past ones kept (ADR-1106,"
+            " E-66)",
+        ),
         "operation": ("entity", "one per operation of a session"),
+        "review_claim": (
+            "entity",
+            "one per review comment operation the hub accepted (ADR-1145); a released claim stays with its operation",
+        ),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (
@@ -337,6 +481,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_auto_merge": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
         "auto_merge_state": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
+        "pr_fix_setting": ("entity", "at most one per pull request of the central state (ADR-1088)"),
+        "pr_fix": (
+            "record",
+            "one per pull request, head and base the hub ordered a fix of, never twice until a clean read, and one per"
+            " head and reason it blocked (ADR-1088)",
+        ),
+        "pr_fix_state": ("entity", "one per pull request the hub decided auto-fix of (ADR-1088)"),
         "auto_merge_release": ("entity", "one per workgroup with an auto-merge switch (ADR-695)"),
         "pr_involvement": (
             "entity",
@@ -486,6 +637,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "credit_origin": ("latest", "one row per org: its purchased and other credit and its deficit (ADR-1104)"),
         "charge_cover": ("record", "one per settled charge: the parts its credit covered (append-only, ADR-1104)"),
         "referral_paid": ("record", "one per purchase that paid earning runtime deficit (append-only, ADR-1104)"),
+        "subscription_tier_price": (
+            "record",
+            "one per change of an organization's monthly price of a subscription tier (append-only, ADR-1164)",
+        ),
+        "subscription_tier_assignment": (
+            "record",
+            "one per change of the tier an organization's admin gives a subscription (append-only, ADR-1164)",
+        ),
         "referral_earning": (
             "record",
             "one per referrer, invitation and UTC day: the summed earnings and their booking (ADR-1104); every read is"

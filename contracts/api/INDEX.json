@@ -22,6 +22,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/health/backup",
+      "name": "health-backup",
+      "section": "4.1",
+      "auth": "anon",
+      "rights": [
+        "anon"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/health-backup.request.json",
+      "response": "api/health-backup.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "HEALTH-BACKUP"
+    },
+    {
+      "method": "GET",
       "path": "/v1/config",
       "name": "config",
       "section": "4.1",
@@ -1143,6 +1160,47 @@
       "owner": "ADR-695"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/auto-fix",
+      "name": "org-pulls-auto-fix",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-pulls-auto-fix.request.json",
+      "response": "api/org-pulls-auto-fix.response.json",
+      "read_resource": "org.pulls_auto_fix",
+      "streaming": false,
+      "owner": "ADR-1088"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix",
+      "name": "org-pull-auto-fix-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "body",
+      "request": "api/org-pull-auto-fix-put.request.json",
+      "response": "api/org-pull-auto-fix-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1088"
+    },
+    {
       "method": "PUT",
       "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee",
       "name": "workgroup-pr-link-assignee-put",
@@ -1469,6 +1527,57 @@
       "read_resource": "monitoring.job",
       "streaming": false,
       "owner": "JOB-TIMELINE"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/monitoring/capacity",
+      "name": "monitoring-capacity",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/monitoring-capacity.request.json",
+      "response": "api/monitoring-capacity.response.json",
+      "read_resource": "monitoring.capacity",
+      "streaming": false,
+      "owner": "DEVICE-CAPACITY"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/monitoring/runner-hours",
+      "name": "monitoring-runner-hours",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/monitoring-runner-hours.request.json",
+      "response": "api/monitoring-runner-hours.response.json",
+      "read_resource": "monitoring.runner_hours",
+      "streaming": false,
+      "owner": "START-DEVICE-CAPACITY"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/monitoring/runner-usage",
+      "name": "monitoring-runner-usage",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/monitoring-runner-usage.request.json",
+      "response": "api/monitoring-runner-usage.response.json",
+      "read_resource": "monitoring.runner_usage",
+      "streaming": false,
+      "owner": "DEVICE-CAPACITY"
     },
     {
       "method": "GET",
@@ -2147,6 +2256,42 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-695"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/fix-orders",
+      "name": "device-fix-orders",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-fix-orders.request.json",
+      "response": "api/device-fix-orders.response.json",
+      "read_resource": "device.fix_orders",
+      "streaming": false,
+      "owner": "ADR-1088"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/fix-orders/{id}",
+      "name": "device-fix-order-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-fix-order-post.request.json",
+      "response": "api/device-fix-order-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1088"
     },
     {
       "method": "POST",
@@ -3107,6 +3252,63 @@
       "read_resource": "org.costs.person",
       "streaming": false,
       "owner": "ADR-1010"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/costs/value",
+      "name": "org-costs-value",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-costs-value.request.json",
+      "response": "api/org-costs-value.response.json",
+      "read_resource": "org.costs.value",
+      "streaming": false,
+      "owner": "ADR-1164"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/costs/value/settings",
+      "name": "org-costs-value-settings",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-costs-value-settings.request.json",
+      "response": "api/org-costs-value-settings.response.json",
+      "read_resource": "org.costs.value.settings",
+      "streaming": false,
+      "owner": "ADR-1164"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/costs/value/settings",
+      "name": "org-costs-value-settings-put",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-costs-value-settings-put.request.json",
+      "response": "api/org-costs-value-settings-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1164"
     },
     {
       "method": "GET",
@@ -4483,6 +4685,25 @@
       "owner": "KOR-69"
     },
     {
+      "method": "GET",
+      "path": "/v1/subscriptions/{id}/limits",
+      "name": "subscription-limits",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/subscription-limits.request.json",
+      "response": "api/subscription-limits.response.json",
+      "read_resource": "subscription.limits",
+      "streaming": false,
+      "owner": "SUB-LIMITS"
+    },
+    {
       "method": "PUT",
       "path": "/v1/subscriptions/{id}",
       "name": "subscription-put",
@@ -4975,6 +5196,25 @@
       "read_resource": "task.monitor",
       "streaming": false,
       "owner": "ADR-940"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/glance",
+      "name": "task-glance",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-glance.request.json",
+      "response": "api/task-glance.response.json",
+      "read_resource": "task.glance",
+      "streaming": false,
+      "owner": "TASK-GLANCE"
     },
     {
       "method": "PUT",
@@ -5707,6 +5947,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/core-repos",
+      "name": "device-core-repos",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-core-repos.request.json",
+      "response": "api/device-core-repos.response.json",
+      "read_resource": "device.core_repos",
+      "streaming": false,
+      "owner": "ADR-1137"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}",
       "name": "workgroup-pr-involvement",
       "section": "4.6",
@@ -6236,6 +6493,64 @@
       "request": "api/pull.request.json",
       "response": "api/pull.response.json",
       "read_resource": "org.pull",
+      "streaming": false,
+      "owner": "ADR-1137"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/ignores",
+      "name": "pulls-ignores",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/pulls-ignores.request.json",
+      "response": "api/pulls-ignores.response.json",
+      "read_resource": "org.pull_ignores",
+      "streaming": false,
+      "owner": "ADR-1137"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/pulls/ignores",
+      "name": "pulls-ignores-add",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/pulls-ignores-add.request.json",
+      "response": "api/pulls-ignores-add.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1137"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/pulls/ignores/{id}/remove",
+      "name": "pulls-ignores-remove",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/pulls-ignores-remove.request.json",
+      "response": "api/pulls-ignores-remove.response.json",
+      "read_resource": null,
       "streaming": false,
       "owner": "ADR-1137"
     },
@@ -7000,6 +7315,184 @@
       "read_resource": "org.topic.key",
       "streaming": false,
       "owner": "WM-03"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/boards",
+      "name": "org-topic-boards",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-topic-boards.request.json",
+      "response": "api/org-topic-boards.response.json",
+      "read_resource": "org.topic.boards",
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}",
+      "name": "org-board",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "board_ref"
+      },
+      "request_kind": "query",
+      "request": "api/org-board.request.json",
+      "response": "api/org-board.response.json",
+      "read_resource": "org.board",
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/boards/{board}",
+      "name": "org-board-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-board-put.request.json",
+      "response": "api/org-board-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/boards/{board}/archive",
+      "name": "org-board-archive",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-board-archive.request.json",
+      "response": "api/org-board-archive.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/boards/{board}/unarchive",
+      "name": "org-board-unarchive",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-board-unarchive.request.json",
+      "response": "api/org-board-unarchive.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/view",
+      "name": "org-board-view",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "board_ref"
+      },
+      "request_kind": "query",
+      "request": "api/org-board-view.request.json",
+      "response": "api/org-board-view.response.json",
+      "read_resource": "org.board.view",
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/columns/{column}/cards",
+      "name": "org-board-column-cards",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "board_ref",
+        "column": "board_status_key"
+      },
+      "request_kind": "query",
+      "request": "api/org-board-column-cards.request.json",
+      "response": "api/org-board-column-cards.response.json",
+      "read_resource": "org.board.column.cards",
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/lanes",
+      "name": "org-board-lanes",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "board_ref"
+      },
+      "request_kind": "query",
+      "request": "api/org-board-lanes.request.json",
+      "response": "api/org-board-lanes.response.json",
+      "read_resource": "org.board.lanes",
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/rank",
+      "name": "tasks-rank",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/tasks-rank.request.json",
+      "response": "api/tasks-rank.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-05"
     }
   ]
 }

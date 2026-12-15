@@ -119,6 +119,14 @@ describe('isLinkRow', () => {
     ]) {
       expect(isLinkRow({ ...base, untold })).toBe(false);
     }
+    // what the merge of the link left open (ADR-1153): absent, null or a `pr_link_obligation`
+    expect(isLinkRow({ ...base, obligation: null })).toBe(true);
+    for (const state of ['review', 'fix', 'met']) {
+      expect(isLinkRow({ ...base, obligation: { state, opened_at: AT, fix: null } })).toBe(true);
+    }
+    for (const obligation of [5, { state: 'waived', opened_at: AT, fix: null }, { state: 'fix', opened_at: 1 }]) {
+      expect(isLinkRow({ ...base, obligation })).toBe(false);
+    }
     // a task's list marks a closed task's link the task watches (ADR-608, adopted links)
     expect(isLinkRow({ ...base, watching_task_id: OTHER })).toBe(true);
     expect(isLinkRow({ ...base, watching_task_id: 'task' })).toBe(false);
@@ -179,6 +187,14 @@ describe('openLink', () => {
     expect(await openLink(t.store, t.org, t.wg, 1, device.tag, { ...device, untold })).toMatchObject({ untold });
     expect(await openLink(t.store, t.org, t.wg, 1, device.tag, { ...device, untold: null })).not.toHaveProperty(
       'untold',
+    );
+    // the hub's obligation of the merge (ADR-1153) is kept as the hub sent it; null or absent keeps none
+    const obligation = { state: 'review', opened_at: AT, fix: null };
+    expect(await openLink(t.store, t.org, t.wg, 1, merged.tag, { ...merged, obligation })).toMatchObject({
+      obligation: { state: 'review', openedAt: AT },
+    });
+    expect(await openLink(t.store, t.org, t.wg, 1, merged.tag, { ...merged, obligation: null })).not.toHaveProperty(
+      'obligation',
     );
     const person = await row(t, { linkedBy: t.me.id });
     const { session_id: _unused, ...withoutSession } = person;

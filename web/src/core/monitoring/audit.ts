@@ -37,6 +37,10 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'auth.session_renew',
   'billing.export',
   'billing.fx_set',
+  'board.archive',
+  'board.put',
+  'board.remap',
+  'board.unarchive',
   'central_credential.put',
   'central_credential.remove',
   'central_secret.put',
@@ -162,6 +166,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'operation.received',
   'operation.rejected',
   'operation.succeeded',
+  'org.ai_value_settings',
   'org.task_handling',
   'outbox.rejected',
   'ping.delivered',
@@ -181,6 +186,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'platform_key.put',
   'platform_key.wraps',
   'pr.assignee',
+  'pr.auto_fix',
+  'pr.auto_fix_setting',
   'pr.auto_merge',
   'pr.auto_merge_setting',
   'pr.conflict',
@@ -189,6 +196,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'pr.outcome',
   'pr.unlinked',
   'prompt.withdraw',
+  'pull_ignore.add',
+  'pull_ignore.remove',
   'read.agent.handover',
   'read.agent.me',
   'read.community',
@@ -200,7 +209,9 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.central_secrets',
   'read.device.context',
   'read.device.context.chunk',
+  'read.device.core_repos',
   'read.device.credential',
+  'read.device.fix_orders',
   'read.device.github_events',
   'read.device.github_identities',
   'read.device.github_identity',
@@ -262,8 +273,11 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.milestone',
   'read.milestones',
   'read.modes',
+  'read.monitoring.capacity',
   'read.monitoring.job',
   'read.monitoring.overview',
+  'read.monitoring.runner_hours',
+  'read.monitoring.runner_usage',
   'read.monitoring.series',
   'read.monitors',
   'read.notifications',
@@ -274,9 +288,15 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.audit',
   'read.org.audit.verify',
   'read.org.billing',
+  'read.org.board',
+  'read.org.board.column.cards',
+  'read.org.board.lanes',
+  'read.org.board.view',
   'read.org.catch_up',
   'read.org.costs',
   'read.org.costs.person',
+  'read.org.costs.value',
+  'read.org.costs.value.settings',
   'read.org.devices',
   'read.org.invites',
   'read.org.issue_types',
@@ -285,6 +305,12 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.market_prices',
   'read.org.models',
   'read.org.people.agents',
+  'read.org.pull',
+  'read.org.pull_changes',
+  'read.org.pull_ignores',
+  'read.org.pulls',
+  'read.org.pulls_auto_fix',
+  'read.org.pulls_summary',
   'read.org.quotas',
   'read.org.repo_overview',
   'read.org.repo_watches',
@@ -293,6 +319,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.support',
   'read.org.task_handling',
   'read.org.tasks.counts',
+  'read.org.topic.boards',
   'read.org.topic.key',
   'read.org.topic.types',
   'read.org.topic.work',
@@ -336,11 +363,13 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.stream.browser',
   'read.stream.terminal',
   'read.subscription',
+  'read.subscription.limits',
   'read.support.releases',
   'read.task',
   'read.task.charges',
   'read.task.consumption',
   'read.task.contexts',
+  'read.task.glance',
   'read.task.links',
   'read.task.log',
   'read.task.log.chunk',
@@ -439,6 +468,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'task.pin',
   'task.placement',
   'task.queue_wait',
+  'task.rank',
   'task.unlink',
   'task.unpin',
   'task.unwatch',
@@ -653,10 +683,30 @@ export interface Checkpoint {
   readonly published_at: string;
 }
 
+/**
+ * What the hub's job `audit.verify` verified and stored (ADR-1191): the last verified row and the time of the job's
+ * newest step (`at` null before its first step), the rows of the head not verified yet, the first row found that does
+ * not verify, and the newest complete re-check from row 1 (`swept`).
+ */
+export interface StoredVerification {
+  readonly verified: { readonly seq: number; readonly hash: string; readonly at: string | null };
+  readonly unverified: number;
+  readonly brokenSeq: number | null;
+  readonly swept: { readonly startedAt: string; readonly seq: number } | null;
+}
+
+/** The hub's statement about the chain (`state` of the answer, ADR-1191), shown as it comes. */
+export const VERIFY_STATES = ['intact', 'pending', 'broken', 'broken_row'] as const;
+export type VerifyState = (typeof VERIFY_STATES)[number];
+
 export interface VerifyResult {
   readonly ok: boolean;
+  /** Null when the hub sent none (a hub before ADR-1191). */
+  readonly state: VerifyState | null;
   readonly head: { readonly seq: number; readonly hash: string };
   readonly checkpoint: Checkpoint | null;
+  /** Null when the hub sent no stored verification (a hub before ADR-1191). */
+  readonly stored: StoredVerification | null;
 }
 
 const isPosition = (value: unknown): value is { seq: number; hash: string } =>
@@ -667,7 +717,34 @@ const isCheckpoint = (value: unknown): value is Checkpoint =>
   typeof (value as Record<string, unknown>).hub_key_id === 'string' &&
   typeof (value as Record<string, unknown>).published_at === 'string';
 
-/** The body of `GET /v1/orgs/{org}/audit/verify`; a malformed one is `unavailable`. */
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+/** The stored verification of the answer; null without one, `unavailable` when it is malformed. */
+function parseStored(body: Record<string, unknown>): StoredVerification | null {
+  if (body.verified === undefined) return null;
+  const { verified, swept } = body;
+  if (
+    !isPosition(verified) ||
+    ((verified as Record<string, unknown>).at !== null &&
+      typeof (verified as Record<string, unknown>).at !== 'string') ||
+    !isCount(body.unverified) ||
+    (body.broken_seq !== null && !isCount(body.broken_seq)) ||
+    (swept !== null && !(isRecord(swept) && typeof swept.started_at === 'string' && isCount(swept.seq)))
+  ) {
+    throw new HubError('unavailable', 200);
+  }
+  return {
+    verified: { seq: verified.seq, hash: verified.hash, at: (verified as Record<string, unknown>).at as string | null },
+    unverified: body.unverified,
+    brokenSeq: body.broken_seq as number | null,
+    swept: swept === null ? null : { startedAt: swept.started_at as string, seq: swept.seq as number },
+  };
+}
+
+/**
+ * The body of `GET /v1/orgs/{org}/audit/verify`; a malformed one is `unavailable`, and so is a `broken_row` without
+ * the row (`broken_seq`), so a page never shows a broken row without its number.
+ */
 export function parseVerify(body: unknown): VerifyResult {
   if (!isRecord(body) || typeof body.ok !== 'boolean' || !isPosition(body.head)) {
     throw new HubError('unavailable', 200);
@@ -678,7 +755,17 @@ export function parseVerify(body: unknown): VerifyResult {
     point === null
       ? null
       : { hub_key_id: point.hub_key_id, seq: point.seq, hash: point.hash, published_at: point.published_at };
-  return { ok: body.ok, head: { seq: body.head.seq, hash: body.head.hash }, checkpoint };
+  const state = body.state;
+  if (state !== undefined && !VERIFY_STATES.includes(state as VerifyState)) throw new HubError('unavailable', 200);
+  const stored = parseStored(body);
+  if (state === 'broken_row' && (stored === null || stored.brokenSeq === null)) throw new HubError('unavailable', 200);
+  return {
+    ok: body.ok,
+    state: state === undefined ? null : (state as VerifyState),
+    head: { seq: body.head.seq, hash: body.head.hash },
+    checkpoint,
+    stored,
+  };
 }
 
 /** Where the referenced event of a row is shown: the session detail, else the task page; null without one. */

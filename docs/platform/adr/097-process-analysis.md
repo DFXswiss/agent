@@ -6,6 +6,7 @@ analysis reads only its own workgroup and the organization level like every sess
 workgroups in §7 are gone, and scope `org` analyses the organization level from the task's workgroup.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the central executor answers the read tools of a session on a platform device, checks every row of the answer and seals it under the session key, not the runner (§4a).
 Until then this decision holds as written.
+Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, "Optimize processes" of the organization (§6) stands on "Tasks" behind "Process analysis" instead of the start page.
 
 - [KONZEPT](../KONZEPT.md): [Idee 33](../KONZEPT.md#k-idee-33), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [A4](../KONZEPT.md#a-4), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -266,6 +267,7 @@ matched by its current workgroup.
   indexes without `CONCURRENTLY` (migrations run in a transaction): appends to `hub.audit`, `hub.operation` and
   `hub.session` wait while they are built – seconds at the current volume; the hub update is a short planned stop
   anyway.
+  Correction of 2026-12-14: a hub migration with the header `-- transaction: none` runs outside a transaction and may build an index with `CONCURRENTLY` (`agent_hub.db.migration_files`, migration `20261214164819_routing_indexes`).
 
 ## Specification and evidence
 - 03-api.md §4.6 (`POST /v1/tasks` `analysis`, task row `analysis`), §4.13 (built-in `analysis`, the refusal), §6.1

@@ -1,0 +1,360 @@
+"""The fast consistency tests run in the light check `platform-pr-check` (CONTRIBUTING.md "Heavy test suites").
+
+A test file that checks repository files - alone, together with the code they describe or through a double on the
+loopback interface - needs no PostgreSQL, browser, Docker or internet and passes in at most 20 s in one process runs in
+the job `check` of `platform-pr-check.yml`, the required check of every pull request: every test of
+`tests/platform/light-consistency.json` through `scripts/light_consistency.py`. These tests keep the list, the script
+and the job in step: the list is exactly `LISTED` (a test leaves the light job only together with a change of this
+file), every listed test exists, the job runs both suites after its fail-closed first step, and the script runs exactly
+the listed tests.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "light_consistency.py"
+WORKFLOW = ROOT / ".github" / "workflows" / "platform-pr-check.yml"
+
+
+def _script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("light_consistency", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["light_consistency"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+TOOL = _script()
+
+LISTED = {
+    "platform": [
+        "tests/platform/contracts/test_common.py",
+        "tests/platform/contracts/test_ctr02.py",
+        "tests/platform/contracts/test_ctr03.py",
+        "tests/platform/contracts/test_enums.py",
+        "tests/platform/contracts/test_index.py",
+        "tests/platform/contracts/test_kor74.py",
+        "tests/platform/contracts/test_outbox_audit_rows.py",
+        "tests/platform/contracts/test_session_transitions.py",
+        "tests/platform/contracts/test_ticket_sizes.py",
+        "tests/platform/contracts/test_vm_packages.py",
+        "tests/platform/doubles/github/test_packaged.py",
+        "tests/platform/doubles/login_cli/test_packaged.py",
+        "tests/platform/doubles/mail/test_packaged.py",
+        "tests/platform/doubles/model/test_packaged.py",
+        "tests/platform/guest/mcp_tools/test_vmsize.py",
+        "tests/platform/guest/test_schema.py",
+        "tests/platform/hub/core/test_vm_size.py",
+        "tests/platform/hub/outbox/test_cut_bodies.py",
+        "tests/platform/hub/outbox/test_cut_transition_schema.py",
+        "tests/platform/hub/pulls/test_a38_review_parity.py",
+        "tests/platform/hub/pulls/test_core_repos_doc.py",
+        "tests/platform/hub/telemetry/test_views.py",
+        "tests/platform/images/test_files.py",
+        "tests/platform/images/test_harness_rules.py",
+        "tests/platform/images/test_no_auto_updates.py",
+        "tests/platform/images/test_provisioning.py",
+        "tests/platform/images/test_workvm_attribution.py",
+        "tests/platform/migrations/test_positions.py",
+        "tests/platform/migrations/test_released.py",
+        "tests/platform/monitoring/test_assets.py",
+        "tests/platform/monitoring/test_ci_queue.py",
+        "tests/platform/probes/test_m0_document.py",
+        "tests/platform/release/test_components.py",
+        "tests/platform/runner/crypto/test_copy.py",
+        "tests/platform/runner/github/test_pull_text_lines.py",
+        "tests/platform/runner/github/test_pull_text_rule.py",
+        "tests/platform/runner/github/test_text_rules.py",
+        "tests/platform/runner/model/test_catalog.py",
+        "tests/platform/runner/operations/test_rules.py",
+        "tests/platform/runner/queries/test_wiring.py",
+        "tests/platform/runner/requests/test_shape.py",
+        "tests/platform/runner/test_model_credentials_never.py",
+        "tests/platform/runner/test_vm_size.py",
+        "tests/platform/test_agent_ci_check.py",
+        "tests/platform/test_agent_parity.py",
+        "tests/platform/test_agent_person_parity.py",
+        "tests/platform/test_contracts_version.py",
+        "tests/platform/test_coverage_config.py",
+        "tests/platform/test_derived_files.py",
+        "tests/platform/test_docs.py",
+        "tests/platform/test_environment_twin.py",
+        "tests/platform/test_event_bounds.py",
+        "tests/platform/test_fixed_limits.py",
+        "tests/platform/test_guide_source.py",
+        "tests/platform/test_hygiene.py",
+        "tests/platform/test_import_boundaries.py",
+        "tests/platform/test_key_model.py",
+        "tests/platform/test_konzept.py",
+        "tests/platform/test_konzept_part_d.py",
+        "tests/platform/test_light_consistency.py",
+        "tests/platform/test_migration_files.py",
+        "tests/platform/test_modes_no_default.py",
+        "tests/platform/test_moved_target_rule.py",
+        "tests/platform/test_no_code_copies.py",
+        "tests/platform/test_orchestration_scope.py",
+        "tests/platform/test_passkey_free_accounts.py",
+        "tests/platform/test_prerequisites.py",
+        "tests/platform/test_release_ancestry.py",
+        "tests/platform/test_review_hold.py",
+        "tests/platform/test_runner_coordination.py",
+        "tests/platform/test_runner_decides_nothing.py",
+        "tests/platform/test_runner_only_hosts_vms.py",
+        "tests/platform/test_skeleton.py",
+        "tests/platform/test_text_only.py",
+        "tests/platform/test_without_person.py",
+        "tests/platform/tool/test_modes.py",
+        "tests/platform/tool/test_task_glance.py",
+        "tests/platform/tool/test_telegram_body.py",
+        "tests/platform/tool/test_vmsize.py",
+    ],
+    "web": [
+        "tests/build/agents-guide.test.ts",
+        "tests/build/eslint-i18n.test.ts",
+        "tests/build/pwa.test.ts",
+        "tests/build/theme-tokens.test.ts",
+        "tests/core/config.test.ts",
+        "tests/core/costs/contract.test.ts",
+        "tests/core/crypto/imports.test.ts",
+        "tests/core/database-truth.test.ts",
+        "tests/core/hygiene.test.ts",
+        "tests/core/i18n-catalogs.test.ts",
+        "tests/core/log/imports.test.ts",
+        "tests/core/monitoring/audit.test.ts",
+        "tests/core/monitoring/longtasks-views.test.ts",
+        "tests/core/names-class.test.ts",
+        "tests/core/no-recording.test.ts",
+        "tests/core/notifications/fixture.test.ts",
+        "tests/core/registrations.test.ts",
+        "tests/core/requests/bodies.test.ts",
+        "tests/core/tasks/handling-contract.test.ts",
+        "tests/core/vmsize.test.ts",
+        "tests/core/work/catalog.test.ts",
+        "tests/core/work/codes.test.ts",
+        "tests/core/work/features.test.ts",
+        "tests/core/work/kinds.test.ts",
+        "tests/core/work/reader.test.ts",
+        "tests/core/work/types.test.ts",
+        "tests/scripts/calm-allow.test.ts",
+        "tests/scripts/calm-c2.test.ts",
+        "tests/scripts/list-markup.test.ts",
+        "tests/scripts/page-budget.test.ts",
+        "tests/scripts/volume-completeness.test.ts",
+    ],
+}
+"""Every test of the light job: removing one from `tests/platform/light-consistency.json` fails
+`test_the_list_is_exactly_the_pinned_one` until it is removed here too, with its reason in the pull request."""
+
+STAY = {
+    "platform": (
+        "tests/platform/test_without_person.py",
+        "tests/platform/test_fixed_limits.py",
+        "tests/platform/test_konzept.py",
+        "tests/platform/test_hygiene.py",
+        "tests/platform/tool/test_modes.py",
+        "tests/platform/test_agent_parity.py",
+        "tests/platform/test_key_model.py",
+        "tests/platform/test_skeleton.py",
+    ),
+    "web": (
+        "tests/scripts/list-markup.test.ts",
+        "tests/core/monitoring/audit.test.ts",
+        "tests/core/work/kinds.test.ts",
+        "tests/core/config.test.ts",
+    ),
+}
+"""The consistency tests that stay listed in any case, also in a shorter list."""
+
+RUN = {suite: f"python3 -I scripts/light_consistency.py {suite}" for suite in TOOL.SUITES}
+"""The step of the job `check` that runs the consistency tests of each suite."""
+BUILD_CHECK = "The release build checks of the web client"
+"""The step of the job `check` that runs the checks of a release build (`make platform-web-check`,
+web/scripts/build-check.mjs); tests/platform/test_ci_start_rule.py pins its script."""
+NODE_PROJECT = re.compile(r"tests/(?:core|build|scripts)/[\w./-]+\.test\.ts")
+"""The files of the Vitest project `node` (web/vitest.config.ts: `tests/{core,build,scripts}/**/*.test.ts`)."""
+INVENTORY = ROOT / "tests" / "platform" / "light-consistency-inventory.md"
+"""The heavy tests that check repository files as well, each with the point of the rule it misses."""
+INVENTORY_ENTRY = re.compile(r"^- `([^`]+)` - ", re.M)
+
+
+def check_job() -> dict[str, Any]:
+    job: dict[str, Any] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["check"]
+    return job
+
+
+def step_index(steps: list[dict[str, Any]], **match: str) -> int:
+    found = [index for index, step in enumerate(steps) if all(step.get(key) == value for key, value in match.items())]
+    assert len(found) == 1, (match, found)
+    return found[0]
+
+
+def test_every_listed_test_exists() -> None:
+    for suite, tests in TOOL.listed().items():
+        assert TOOL.missing(suite, tests) == [], suite
+        for test in tests:
+            if "::" in test:
+                path, name = test.split("::", 1)
+                assert re.search(rf"^def {re.escape(name)}\(", (ROOT / path).read_text("utf-8"), re.M), test
+
+
+def test_the_list_is_sorted_and_without_duplicates() -> None:
+    for suite, tests in TOOL.listed().items():
+        assert tests == sorted(set(tests)), suite
+
+
+def test_the_list_is_exactly_the_pinned_one() -> None:
+    assert TOOL.listed() == LISTED
+
+
+def test_these_tests_stay_listed() -> None:
+    for suite, tests in STAY.items():
+        assert set(tests) - set(LISTED[suite]) == set(), suite
+
+
+def inventory() -> list[str]:
+    """The repository paths of the heavy consistency tests that `INVENTORY` names, one list entry each."""
+    return INVENTORY_ENTRY.findall(INVENTORY.read_text(encoding="utf-8"))
+
+
+def test_every_path_of_the_inventory_exists() -> None:
+    paths = inventory()
+    assert paths
+    assert [path for path in paths if not (ROOT / path).is_file()] == []
+    assert len(paths) == len(set(paths))
+
+
+def test_no_test_is_both_in_the_inventory_and_on_the_list() -> None:
+    listed = TOOL.listed()
+    light = {TOOL.file_of(test) for test in listed["platform"]}
+    light |= {"web/" + TOOL.file_of(test) for test in listed["web"]}
+    assert set(inventory()) & light == set()
+
+
+def test_this_test_is_listed_itself() -> None:
+    assert "tests/platform/test_light_consistency.py" in TOOL.listed()["platform"]
+
+
+def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() -> None:
+    listed = TOOL.listed()
+    assert all(TOOL.file_of(test).startswith("tests/platform/") for test in listed["platform"])
+    assert all(NODE_PROJECT.fullmatch(test) for test in listed["web"]), listed["web"]
+
+
+def test_the_light_job_runs_every_listed_test() -> None:
+    """Both suites run in the required job `check`, after its fail-closed first step and without a condition of their
+    own, before the checks of a release build; the platform tests run before `npm ci`, whose node_modules the hygiene
+    scan would walk."""
+    steps = check_job()["steps"]
+    platform = step_index(steps, run=RUN["platform"])
+    web = step_index(steps, run=RUN["web"])
+    python = step_index(steps, uses="actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0")
+    install = step_index(steps, run='python3 -m pip install -q -e ".[platform,platform-test]"')
+    node = step_index(steps, uses="actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce")
+    npm = step_index(steps, run="npm ci --prefix web")
+    build = step_index(steps, name=BUILD_CHECK)
+    assert 0 < python < install < platform < node < npm < web < build
+    assert "make platform-web-check" in steps[build]["run"]
+    for index in (python, install, platform, node, npm, web):
+        assert set(steps[index]) <= {"name", "run", "uses", "with"}, steps[index]
+    assert steps[node]["with"]["node-version-file"] == "web/.nvmrc"
+
+
+def test_the_light_job_stays_light() -> None:
+    """The job keeps the limit of a light check (CONTRIBUTING.md: under about five minutes on the runner, borderline is
+    heavy): its limit is at most eight minutes, and it calls no other script of the repository."""
+    job = check_job()
+    assert job["timeout-minutes"] <= 8
+    scripts = {found for step in job["steps"] for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))}
+    assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py"}
+
+
+def test_the_script_runs_exactly_the_listed_tests() -> None:
+    listed = TOOL.listed()
+    platform = TOOL.command("platform", listed["platform"])
+    assert platform[1:3] == ["-m", "pytest"]
+    assert platform[platform.index("-c") + 1] == "tests/platform/pytest.ini"
+    assert platform[-len(listed["platform"]) :] == listed["platform"]
+    web = TOOL.command("web", listed["web"])
+    assert web[: web.index("--project") + 2] == ["npx", "--no-install", "vitest", "run", "--project", "node"]
+    assert web[-len(listed["web"]) :] == listed["web"]
+    assert TOOL.base("platform") == ROOT
+    assert TOOL.base("web") == ROOT / "web"
+
+
+def test_main_refuses_a_missing_test_and_a_wrong_argument(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert TOOL.main([]) == 2
+    assert TOOL.main(["legacy"]) == 2
+    data = json.loads(TOOL.LIST.read_text("utf-8"))
+    data["web"] = [*data["web"], "tests/core/gone.test.ts"]
+    changed = tmp_path / "light-consistency.json"
+    changed.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(TOOL, "LIST", changed)
+    monkeypatch.setattr(TOOL, "ROOT", tmp_path)
+    assert TOOL.main(["web"]) == 2
+    assert "web: tests/core/gone.test.ts does not exist" in capsys.readouterr().err
+
+
+def test_the_script_as_a_program_exits_with_the_code_of_main(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT)])
+    with pytest.raises(SystemExit) as exit_:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert exit_.value.code == 2
+    assert "usage: light_consistency.py platform|web" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("suite", ["platform", "web"])
+def test_main_runs_the_listed_tests_and_returns_their_exit_code(
+    suite: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs: list[tuple[list[str], Path, bool]] = []
+
+    def run(command: list[str], *, cwd: Path, check: bool) -> subprocess.CompletedProcess[str]:
+        runs.append((command, cwd, check))
+        return subprocess.CompletedProcess(command, 3)
+
+    monkeypatch.setattr(TOOL.subprocess, "run", run)
+    assert TOOL.main([suite]) == 3
+    expected = TOOL.command(suite, LISTED[suite])
+    assert runs == [(expected, ROOT if suite == "platform" else ROOT / "web", False)]
+    assert capsys.readouterr().out == "+ " + " ".join(expected) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda data: data.update({"schema": "other/v1"}), "schema"),
+        (lambda data: data.update({"web": []}), "web is no non-empty list"),
+        (lambda data: data.pop("platform"), "platform is no non-empty list"),
+        (lambda data: data.update({"platform": [""]}), "platform is no non-empty list"),
+    ],
+)
+def test_a_malformed_list_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: Any, message: str
+) -> None:
+    data = json.loads(TOOL.LIST.read_text("utf-8"))
+    change(data)
+    changed = tmp_path / "light-consistency.json"
+    changed.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(TOOL, "LIST", changed)
+    monkeypatch.setattr(TOOL, "ROOT", tmp_path)
+    with pytest.raises(ValueError, match=message):
+        TOOL.listed()

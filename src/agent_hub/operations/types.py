@@ -64,6 +64,7 @@ OPERATION_TYPES = frozenset(
         "github.list_commits",
         "github.get_job_logs",
         "github.rerun",
+        "github.workflow_dispatch",
         "cloudflare.pages_deploy",
         "cloudflare.pages_rollback",
         "loki.query",
@@ -115,6 +116,7 @@ WINDOWS: Mapping[str, int] = MappingProxyType(
         "review.verdict": 2592000,
         "github.merge": 86400,
         "github.rerun": 86400,
+        "github.workflow_dispatch": 600,
     }
 )
 IDEMPOTENCY_WINDOW = 86400

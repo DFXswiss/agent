@@ -648,6 +648,7 @@ test of a rule that only one component enforces, as `path::test name`.
 - Rule: KM-36
   - Statement: The hub never holds a scope key, private key, PRF output, code or credential value (its own operator settings aside: the database credentials, ADR-775 its read login at the log store and ADR-1137 the private key of its read-only GitHub App); a full flow leaves no canary in its database or logs.
     The exception of [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (rule [E-83](KONZEPT.md#e-83)): the App's key lies in the hub's service environment, its installation tokens in the hub's memory only.
+    A GitHub write credential the hub would need to carry out coordination itself (rule [E-88](KONZEPT.md#e-88), [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)) is not an exception until the owner decides D-1 of ADR-1316.
   - Enforced by: hub
   - Evidence: test:`e2e/platform/specs/e2e-09-zero-knowledge.spec.ts::the hub sees no confidential content over the full flows`; test:`tests/platform/hub/requests/test_devices_and_zero_knowledge.py::test_canaries_never_reach_hub_storage`
 - Rule: KM-37
@@ -1329,6 +1330,33 @@ bearing on keys).
 - Concept: [E-83](KONZEPT.md#e-83)
   - Bearing on the key model: The hub reads the pull requests of the core repositories itself ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)): the private key of a read-only GitHub App lies in the hub's service environment, its installation tokens in the hub's memory only, never in the database, the repository or a device.
     The hub is a new holder of a GitHub credential, read-only and for the installed repositories only; no workgroup key, no person's key and no platform key is involved, and the state of those pull requests is stored in the clear.
+  - Status: none
+  - Section: –
+- Concept: [E-84](KONZEPT.md#e-84)
+  - Bearing on the key model: VM sizes are packages of CPU cores from the size table of the device's class ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md)): the cores a request names, a workgroup's session VM size and a device's class are metadata the hub stores and reads in clear.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-85](KONZEPT.md#e-85)
+  - Bearing on the key model: Referral credit ([ADR-1104](adr/1104-referral-credit.md)): 10 % of a customer's paid capacity charges as credit of the inviting person's private organization; credit entries and invitations are billing metadata the hub stores in clear.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-86](KONZEPT.md#e-86)
+  - Bearing on the key model: A workgroup books a whole Mac mini for at least 24 hours and moves it between its agents ([ADR-1106](adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md)): the booking, its holders and its times are metadata the hub stores in clear.
+    The Mac stays a dedicated Mac of [ADR-325](adr/325-dedicated-mac.md) within one workgroup and is erased at the booking's end, so its files reach only agents of the workgroup that booked it.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-87](KONZEPT.md#e-87)
+  - Bearing on the key model: Every API call of the hub answers within 100 ms, and no database statement behind a route takes longer ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md)): a rule on response time and on how the hub is built, with no secret involved.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-88](KONZEPT.md#e-88)
+  - Bearing on the key model: Hub work runs only on the hub; runner devices run CI jobs, sessions and VMs ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
+    The rule moves coordination off the devices and adds no key by itself; a GitHub write credential on the hub, which would be a further exception of KM-36, is the owner's open decision D-1 of ADR-1316.
+    No new key, no new key holder.
   - Status: none
   - Section: –
 - Concept: [A1](KONZEPT.md#a-1)

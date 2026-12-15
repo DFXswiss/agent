@@ -13,10 +13,17 @@
 //   over every open link (`counts` of the first page, read anew after a link or an unlink on the page), each a link to
 //   the full list with that filter set. The client counts nothing itself: from a hub before `counts` the figures are
 //   '–';
+// - directly below the figures, while the hub sends them (`stale_people`, feature `pulls_stale_by_person`,
+//   PR-STALE-BY-PERSON) and any pull request is older than 24 hours: "By responsible person", closed until asked for
+//   (C6, `?people=1` opens it), a compact table "person - number" of the first ten in the hub's order whose numbers add
+//   up to the figure, each person a link to the full list filtered to their old pull requests, and "Show all {n}" to the
+//   sub-page of every person when there are more (`StalePeople`, `PullsPeopleScreen`);
 // - the ten pull requests that need a person first (`byNeed`: a conflict, then past the bound, a stopped auto-merge, a
 //   state not known yet, then the clean ones; the hub's order, newest first, within each), one calm row each
 //   (`PullRow`), then "Show all {n}" to the full list (`PullsAllScreen`) – the rows of the overview are the first rows
 //   of the full list in its default order (ADR-796: the overview is the beginning of the list);
+// - "Merged, reviews or fixes pending" (ADR-1153): the way to the sub-page of the merged pull requests whose merge
+//   left reviews or fixes owed (`PullsObligationsScreen`), which the open list never holds;
 // - "Who worked on a pull request?" (ADR-650, `InvolvedLookup`) closed until asked for (C6): for any pasted address,
 //   also of a pull request without a link, one read answers who is responsible – the task and the person across every
 //   workgroup the user reads (PR-LIST-OPEN) – and who worked on it.
@@ -38,6 +45,7 @@ import { Sheet } from '../../responsive/Sheet';
 import { Unlocking } from '../../unlock/Unlocking';
 import { BUTTON } from '../members/ActionDialog';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
+import { StalePeople } from './StalePeople';
 
 const FIGURE_LINK =
   '-my-1 inline-flex min-h-11 min-w-11 items-center underline decoration-gray-400 underline-offset-4 ' +
@@ -144,6 +152,9 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
           limit={OVERVIEW_LIMIT}
           {...(partial ? { remainder: { label: t('pulls.show-all.more'), to: all } } : { allTo: all })}
         >
+          {list.stalePeople !== undefined && list.stalePeople.length > 0 && (
+            <StalePeople org={org} people={list.stalePeople} all={all} every={scope.path(wg, 'people')} />
+          )}
           <LinkState links={links} empty={t('pulls.empty')} />
           {entries.length > 0 && (
             <OverviewList
@@ -155,6 +166,14 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
             />
           )}
         </Overview>
+        {/* a merged pull request is no open one: those whose merge left reviews or fixes owed have their own list */}
+        <Link
+          className={`${FIGURE_LINK} self-start text-sm text-blue-800`}
+          to={scope.path(wg, 'obligations')}
+          data-testid="pulls.obligations.link"
+        >
+          {t('pulls.obligations.link')}
+        </Link>
         <Disclosure summary={t('pulls.involved.lookup')} testId="pulls.lookup">
           <InvolvedLookup org={org} wg={wg} />
         </Disclosure>

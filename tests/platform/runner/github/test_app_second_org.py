@@ -180,10 +180,12 @@ def test_a_permission_the_platform_did_not_ask_for_is_named_in_the_pre_check(
     /pulls/{n}` after the repository check passed, and the pre-check names the permission the platform did not ask
     for, as the repository check and every executor would, instead of its general sentence ("The repository could not
     be checked at GitHub.", "GitHub could not be read for the merge."). The repository's read token reads every
-    permission an operation type uses (`app.READER`), so it is narrowed the same way here."""
+    permission an operation type uses (`app.READER`), so it is narrowed the same way here. The installation grants
+    what the light-check rule of every merge reads beyond that (`actions`, `checks`, ADR-1153 decision 10), so only
+    `pull_requests` is missing."""
     monkeypatch.setitem(cast(dict[str, Any], app.WANTED), op_type, app.BRANCH)
     monkeypatch.setattr(app, "READER", {name: level for name, level in app.READER.items() if name != "pull_requests"})
-    github = start_github(world=second_org())
+    github = start_github(world=second_org({"actions": "read", "checks": "read"}))
     stuff: Any = github.double.world.repo("second-org", "stuff")
     params = {"repo": SECOND, "number": 1, "head_sha": stuff.refs["refs/heads/old"]}
 

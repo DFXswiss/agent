@@ -11,6 +11,7 @@ import pytest
 
 from agent_runner.operations import executors
 from agent_runner.operations.executors import EXECUTORS
+from agent_runner.operations.failures import HUB_REASONS
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import TASK
@@ -90,7 +91,8 @@ def test_a_subagent_is_denied_by_the_hub(rig: Rig) -> None:
         kit_.hub.decisions.append({"state": "denied", "error_code": "rights_denied"})
         op = await kit_.run(sid, "human.question", {"question": "May I?"})
         assert (op.state, op.error_code) == ("denied", "rights_denied")
-        assert op.answer == {"operation_id": op.id, "status": "denied", "error": {"code": "rights_denied"}}
+        error = {"code": "rights_denied", "message": HUB_REASONS["rights_denied"]}  # every refusal names its reason
+        assert op.answer == {"operation_id": op.id, "status": "denied", "error": error}
 
     run(rig, body)
 

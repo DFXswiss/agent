@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -28,20 +29,35 @@ from agent_hub.errors import HubError
 from agent_hub.failover import sweep as sweep_module
 from agent_hub.features import MULTI_AGENT, OFF, Switches
 from agent_hub.model_credentials import store as credential_store
-from agent_hub.models.access import SHARED, Order, relay_online
+from agent_hub.models import access as access_module
+from agent_hub.models import limits
+from agent_hub.models.access import RECHECK, SHARED, UNAVAILABLE, Order, relay_online
 from agent_hub.operations import placement as child_placement
 from agent_hub.scheduler import load, reschedule, settings
 from agent_hub.sessions import rows
+from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.failover.test_sweep import fail, mains, sweep
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import CATALOG, DEEPSEEK, T0, _current, _decide, _further, _log, _settings
+from tests.platform.hub.models.test_access import (
+    CATALOG,
+    DEEPSEEK,
+    T0,
+    _current,
+    _decide,
+    _further,
+    _limit,
+    _log,
+    _settings,
+)
 from tests.platform.hub.models.test_binding import _dfx
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
 SUBSCRIPTION_MODEL = CATALOG["access"]["subscription"]["allowed"][0]
 CODEX_KEY = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "api_key"}
+CODEX_LOGIN = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
+GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
 CLAUDE_KEY = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "api_key"}
 RELAY_FAILED = {"trigger": "start", "reason": "combination_unavailable", "detail": "relay"}
 
@@ -396,8 +412,8 @@ def test_a_relayed_family_fails_with_relay_and_its_order_holds_nothing_a_runner_
 ) -> None:
     desk = _desk(keys)
     _pooled(keys)  # a Claude record of the organization and DFX access would serve an unpinned task
-    _obeying(keys, "agent.codex-app-server")
-    assert _put(keys, CODEX_KEY).status_code == 200
+    _obeying(keys, "agent.antigravity-cli")
+    assert _put(keys, GOOGLE_KEY).status_code == 200
     asked: list[tuple[str, str]] = []
 
     def usable(_connection: Any, owner: UUID, kind: str, _root: bytes) -> bool:
@@ -408,7 +424,7 @@ def test_a_relayed_family_fails_with_relay_and_its_order_holds_nothing_a_runner_
     monkeypatch.setattr(credential_store, "has_usable", usable)
     _task, session = desk.started()
     assert _order(keys, session) == (None, None, None, RELAY_FAILED)
-    assert set(asked) == {(keys.bill.scene.writer.id, "openai_api_key")}
+    assert set(asked) == {(keys.bill.scene.writer.id, "google_api_key")}
     # the session row names the missing part once the runner failed it with the order's reason (task page, CLI)
     assert "combination_detail" not in _row(keys, session)
     keys.execute("UPDATE hub.session SET state_reason = 'combination_unavailable' WHERE id = %s", session)
@@ -418,9 +434,9 @@ def test_a_relayed_family_fails_with_relay_and_its_order_holds_nothing_a_runner_
     found = keys.state(keys.device)
     [entry] = [item for item in found["sessions"] if item["session_id"] == session]
     assert entry["access"] == {"seq": 1, "kind": None, "wait": None, "cause": RELAY_FAILED}
-    assert entry["agent_program"] == "codex-app-server"  # the runner names it to the guest (ADR-1027)
+    assert entry["agent_program"] == "antigravity-cli"  # the runner names it to the guest (ADR-1027)
     assert "relay" not in entry  # no sealed grant of the relay either: none is deployed
-    assert ALLOWED[4] == Combination("codex-app-server", "openai", "api_key")
+    assert ALLOWED[6] == Combination("antigravity-cli", "google", "api_key")
 
 
 def _relay_ready(keys: Keys, monkeypatch: pytest.MonkeyPatch, *features: str) -> list[tuple[str, str]]:
@@ -459,32 +475,34 @@ def test_a_relayed_api_key_gets_the_relay_order_and_binds_its_family(
     central executor opens - and the session is bound to the pinned family, never a Claude access."""
     desk = _desk(keys)
     _pooled(keys)  # a Claude record of the organization and DFX access would serve an unpinned task
-    assert _put(keys, CODEX_KEY).status_code == 200
-    asked = _relay_ready(keys, monkeypatch, "agent.codex-app-server", relay.RUNNER_FEATURE)
+    assert _put(keys, GOOGLE_KEY).status_code == 200
+    asked = _relay_ready(keys, monkeypatch, "agent.antigravity-cli", relay.RUNNER_FEATURE)
     _platform(monkeypatch)
     _task, session = desk.started()
     kind, source, key, cause = _order(keys, session)
     assert (kind, source, key) == ("api_key", "own", None)
     assert cause.get("reason") is None
     assert "detail" not in cause
-    assert set(asked) == {(keys.bill.scene.writer.id, "openai_api_key")}
+    assert set(asked) == {(keys.bill.scene.writer.id, "google_api_key")}
     assert _log(keys, session)[-1][8] == []  # no step of the walk was read
     with keys.hub.pool.connection() as connection:
         row = connection.execute("SELECT bound_family FROM hub.session WHERE id = %s", (session,)).fetchone()
     assert row is not None
     assert row[0] is None  # never bound to a Claude family: the pin is its binding
     # the relay lists it with the pinned family (#1030's `listed`, `_family`), never the family of its order's kind
-    assert central_relay._family(row[0], "api_key", "openai") == "openai"
+    assert central_relay._family(row[0], "api_key", "google") == "google"
+    # the second program's family too, although it is no relayed family any more (the relay serves it while online)
+    assert central_relay._family(None, "api_key", "openai") == "openai"
     assert central_relay._family("claude", "api_key", "claude") == "claude"
     assert central_relay._family(None, "api_key", None) == "claude"
     [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
     assert entry["access"]["kind"] == "api_key"
-    assert entry["agent_program"] == "codex-app-server"
+    assert entry["agent_program"] == "antigravity-cli"
 
 
 @pytest.mark.parametrize(
     "features",
-    [("agent.codex-app-server",), ("agent.codex-app-server", "model.relay")],
+    [("agent.antigravity-cli",), ("agent.antigravity-cli", "model.relay")],
     ids=["platform-without-model-relay", "org-device-with-model-relay"],
 )
 def test_a_device_that_does_not_reach_the_relay_gets_no_relay_order(
@@ -495,7 +513,7 @@ def test_a_device_that_does_not_reach_the_relay_gets_no_relay_order(
     ordered and the session fails visibly."""
     desk = _desk(keys)
     _pooled(keys)
-    assert _put(keys, CODEX_KEY).status_code == 200
+    assert _put(keys, GOOGLE_KEY).status_code == 200
     _relay_ready(keys, monkeypatch, *features)
     if "model.relay" not in features:
         _platform(monkeypatch)  # the platform device's own rule, without the announcement
@@ -509,16 +527,18 @@ def test_a_relayed_subscription_gets_no_relay_order_even_with_the_relay(
     """The owner's open point (ADR-1027 section 12 b and c): a subscription kind is never served by the relay, also
     while an executor serves it and the device reaches it - the order names no access, never a record a runner
     could open."""
-    _relay_ready(keys, monkeypatch, "agent.codex-app-server", relay.RUNNER_FEATURE)
+    _relay_ready(keys, monkeypatch, "agent.antigravity-cli", relay.RUNNER_FEATURE)
     _platform(monkeypatch)
-    login = Combination("codex-app-server", "openai", "subscription")
+    login = Combination("antigravity-cli", "google", "subscription")
     assert login in ALLOWED
     with keys.hub.pool.connection() as connection:
         assert not relay.deployed(connection, login, UUID(keys.device.id), b"root", relay_online(T0))
-        assert relay.deployed(connection, ALLOWED[4], UUID(keys.device.id), b"root", relay_online(T0))
+        assert relay.deployed(connection, ALLOWED[6], UUID(keys.device.id), b"root", relay_online(T0))
+        # the second program's family is never "deployed": its access is its own record under `CK`
+        assert not relay.deployed(connection, ALLOWED[4], UUID(keys.device.id), b"root", relay_online(T0))
     # the workgroup default cannot even name it while the owner has not decided
     answer = _put(
-        keys, {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
+        keys, {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "subscription"}
     )
     assert answer.status_code == 409
 
@@ -544,18 +564,143 @@ def test_a_relayed_family_without_a_record_of_its_kind_fails_with_credential(key
     assert _decide(keys, str(unpinned), T0) == Order("subscription", SHARED, pooled)
 
 
-OPEN_BODIES = (
-    {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"},
-    {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "subscription"},
-)
+# --- the second agent program: its own record under `CK`, like the first program's (owner decision of 2026-12-14) ---
+
+
+@pytest.mark.parametrize(("body", "kind"), [(CODEX_KEY, "api_key"), (CODEX_LOGIN, "subscription")])
+def test_the_second_program_walks_its_own_record_under_ck_like_the_first(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, body: dict[str, str], kind: str
+) -> None:
+    """A task pinned to the second program's family walks the one own step of its pinned kind (`program_step`): the
+    owner's record `openai_<kind>` in `hub.credential`, which every device holding the owner's `CK` opens. Without it
+    `credential`; with it the order names the pinned kind from the own record - no central executor, no relay, no
+    record of the central store is asked, and nothing else (a Claude record, the organization's subscription, DFX
+    access) stands in. The session is bound by its pin, never to a Claude family."""
+    desk = _desk(keys)
+    _pooled(keys)  # a subscription of the organization and DFX access would serve an unpinned task
+    _obeying(keys, "agent.codex-app-server")
+    asked: list[str] = []
+
+    def central(*_args: Any) -> bool:
+        asked.append("central")
+        return True
+
+    # neither the central store nor the relay decides this family's access any more
+    monkeypatch.setattr(credential_store, "has_usable", central)
+    monkeypatch.setattr(relay, "serving", central)
+    assert _put(keys, body).status_code == 200
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, "anthropic_api_key")  # a Claude record never stands in
+    _record(keys, writer, "claude_subscription")
+    _task, session = desk.started()
+    failed = {"trigger": "start", "reason": "combination_unavailable", "detail": "credential"}
+    assert _order(keys, session) == (None, None, None, failed)
+    # the record of the pinned kind under `CK`: the order names it from the own record
+    _record(keys, writer, f"openai_{kind}")
+    assert _decide(keys, session, T0, trigger="credential") == Order(kind, "own")
+    assert _log(keys, session)[-1][8] == []  # no candidate of the organization was read
+    assert asked == []
+    with keys.hub.pool.connection() as connection:
+        row = connection.execute("SELECT bound_family FROM hub.session WHERE id = %s", (session,)).fetchone()
+    assert row is not None
+    assert row[0] is None  # the pin is its binding, never a Claude family
+    [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
+    assert (entry["access"]["kind"], entry["agent_program"]) == (kind, "codex-app-server")
+
+
+@pytest.mark.parametrize("body", [CODEX_KEY, CODEX_LOGIN], ids=["api_key", "subscription"])
+def test_the_second_programs_family_is_left_out_once_the_task_read_production_logs(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, body: dict[str, str]
+) -> None:
+    """Production logs stay with Anthropic (ADR-775 section 3, the rule of `walk` for the first program's steps): once
+    the task has read production logs the second program's family is outside, its own step is left out before any
+    record is read (fail closed), and the session gets no access with `model_quota_exhausted` - with a usable record
+    too, never a fallback."""
+    desk = _desk(keys)
+    _obeying(keys, "agent.codex-app-server")
+    assert _put(keys, body).status_code == 200
+    _record(keys, keys.bill.scene.writer.id, f"openai_{body['access_kind']}")
+    _task, session = desk.started()
+    assert _order(keys, session)[:2] == (body["access_kind"], "own")
+    hub = keys.hub
+    with hub.pool.connection() as connection:
+        facts = access_module.facts_of(connection, session, T0, hub.config.platform_root_key)
+        assert facts is not None
+        assert not facts.logs
+
+        def never(*_args: Any) -> Any:
+            raise AssertionError("no record is read once the task has read production logs")
+
+        monkeypatch.setattr(access_module, "program_step", never)
+        read = dataclasses.replace(facts, logs=True)
+        assert access_module._program_order(connection, read) == Order(reason=access_module.QUOTA)
+        # the first program's session is not this rule's (its walk keeps its own, `walk` with `logs`)
+        assert access_module._program_order(connection, dataclasses.replace(read, pinned=None)) is None
+
+
+def test_the_second_programs_record_of_the_other_kind_never_counts(keys: Keys) -> None:
+    """Only the record of exactly the pinned kind: the second program's API key does not serve a task pinned to its
+    subscription, nor the subscription one pinned to the API key."""
+    desk = _desk(keys)
+    _obeying(keys, "agent.codex-app-server")
+    assert _put(keys, CODEX_LOGIN).status_code == 200
+    _record(keys, keys.bill.scene.writer.id, "openai_api_key")
+    _task, session = desk.started()
+    assert _order(keys, session)[3] == {"trigger": "start", "reason": "combination_unavailable", "detail": "credential"}
+
+
+def test_the_second_programs_record_the_device_cannot_open_waits_like_the_first(keys: Keys) -> None:
+    """An own record the session's device cannot open (it holds no `CK` of the owner): not usable now, tried again
+    after `RECHECK` - exactly the first program's rule (`_own_record`)."""
+    desk = _desk(keys)
+    _obeying(keys, "agent.codex-app-server")
+    assert _put(keys, CODEX_KEY).status_code == 200
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, "openai_api_key")
+    _task, session = desk.started()
+    assert _order(keys, session)[:3] == ("api_key", "own", None)
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", writer)
+    assert _decide(keys, session, T0) == Order(wait_until=T0 + RECHECK, reason=UNAVAILABLE)
+    # the same rule as the first program's own API key on that device (the walk of an unpinned session)
+    keys.execute("UPDATE hub.org_member SET consented = true WHERE principal_id = %s", writer)
+    assert _decide(keys, session, T0) == Order("api_key", "own")
+
+
+def test_a_refused_claude_subscription_keeps_no_session_of_the_second_program(keys: Keys) -> None:
+    """The hold of ADR-081 section 4 point 7 (`_holds`: a session on the own subscription keeps its order while the
+    provider refuses that subscription and nothing else is allowed) is the first program's alone: a session pinned to
+    the second program's subscription whose record is gone gets no access with `credential`, also while the owner's
+    Claude subscription is refused - the refused Claude record never keeps its order."""
+    desk = _desk(keys)
+    _obeying(keys, "agent.codex-app-server")
+    assert _put(keys, CODEX_LOGIN).status_code == 200
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, "claude_subscription")
+    _record(keys, writer, "openai_subscription")
+    _task, session = desk.started()
+    assert _order(keys, session)[:2] == ("subscription", "own")
+    # the provider refused the owner's Claude subscription, and the second program's record is removed
+    _limit(keys, limits.own_key(writer), "blocked", session, at=T0 - timedelta(seconds=1))
+    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'", writer)
+    # decided again against its current order (`decide_again`, the path `_holds` judges)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        access_module.decide_again(
+            connection, [UUID(session)], T0, trigger=access_module.STORED, effects=Effects(), notices=[]
+        )
+    assert _order(keys, session)[:3] == (None, None, None)
+    assert _order(keys, session)[3]["detail"] == "credential"
+
+
+OPEN_BODIES = ({"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "subscription"},)
 OWNER_DECISION_OPEN = {"reason": "owner_decision_open"}
 
 
-def test_a_subscription_of_a_relayed_family_waits_for_the_owner(keys: Keys) -> None:
-    """ADR-1027 section 12 b and c: a task pin and a workgroup default with access kind `subscription` of `openai` or
-    `google` are `409 combination_unavailable` with the reason `owner_decision_open` (the one key of the detail)."""
+def test_a_subscription_of_the_relayed_family_waits_for_the_owner(keys: Keys) -> None:
+    """ADR-1027 section 12 b and c: a task pin and a workgroup default with access kind `subscription` of `google` are
+    `409 combination_unavailable` with the reason `owner_decision_open` (the one key of the detail). The subscription
+    of `openai` is no longer held (the owner decision of 2026-12-14): its default is taken."""
     desk, writer, hub = _desk(keys), keys.bill.scene.writer, keys.hub
-    assert {ALLOWED[3], ALLOWED[5]} == combinations.OPEN
+    assert {ALLOWED[5]} == combinations.OPEN
     for body in OPEN_BODIES:
         refused = _put(keys, body)
         assert (refused.status_code, refused.json()) == (
@@ -572,7 +717,7 @@ def test_a_subscription_of_a_relayed_family_waits_for_the_owner(keys: Keys) -> N
     # a default stored before (the table admits the row) gives a new task the same refusal
     keys.execute(
         "INSERT INTO hub.wg_agent_default (wg_id, org_id, agent_program, provider_family, access_kind, set_by, set_at)"
-        " VALUES (%s, %s, 'codex-app-server', 'openai', 'subscription', %s, %s)",
+        " VALUES (%s, %s, 'antigravity-cli', 'google', 'subscription', %s, %s)",
         desk.wg,
         desk.org,
         keys.bill.scene.admin.id,
@@ -581,7 +726,8 @@ def test_a_subscription_of_a_relayed_family_waits_for_the_owner(keys: Keys) -> N
     response = desk.create(writer)
     assert (response.status_code, response.json()["detail"]) == (409, OWNER_DECISION_OPEN)
     with hub.pool.connection() as connection:
-        combinations.refuse_open(ALLOWED[4])  # the API key of the same family is the path of the first relay
+        combinations.refuse_open(ALLOWED[6])  # the API key of the same family is the path of the first relay
+        combinations.refuse_open(ALLOWED[3])  # the second program's subscription: no longer held
         catalog = hub.config.model_catalog
         with pytest.raises(HubError) as error:
             pinning.for_new_task(connection, UUID(desk.wg), pinning.NONE, None, catalog, creator=_creator(keys))

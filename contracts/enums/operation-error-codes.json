@@ -40,6 +40,8 @@
     "device_short",
     "host_offline",
     "label_forbidden",
-    "vm_size_invalid"
+    "review_duplicate",
+    "vm_size_invalid",
+    "merge_release_base"
   ]
 }

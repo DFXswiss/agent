@@ -40,7 +40,10 @@ after the lock of the audit chain):
   first looks at each without any lock (`access.changes`: no task row, no lock of the audit chain, no
   `ACCESS_LOCK`) and decides again - under the locks, in a short transaction of its own - only for a session whose
   order would change; the platform log is verified once per pass (`access.platform_once`). A session that fails is
-  logged and does not stop the others.
+  logged and does not stop the others. Each pass then asks, once per organization with a waiting session and in a
+  short transaction of its own, whether its subscriptions as a whole are out and tells the admins once per outage
+  (`outage`): a waiting order that stays decides nothing again, so no decision would write that notice; an
+  organization that fails is logged and does not stop the others.
 
 Each binds the hub configuration the decision needs (`agent_hub.scheduler.settings.bind`: the platform root key and
 the model catalog), so an occasion decides in a hub process that placed no session yet. Every function decides
@@ -61,6 +64,7 @@ import psycopg
 
 from agent_hub.config import HubConfig
 from agent_hub.models import access, limits, moves
+from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings as bound
@@ -72,7 +76,10 @@ Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
 
 SUBSCRIPTION, API_KEY = "claude_subscription", "anthropic_api_key"
-KINDS = frozenset({SUBSCRIPTION, API_KEY})
+PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
+"""The second agent program's own records under `CK` (the owner decision of 2026-12-14, ADR-1027): a model access of
+the sessions pinned to its family exactly like the first program's (`agent_hub.models.access.program_step`)."""
+KINDS = frozenset({SUBSCRIPTION, API_KEY}) | PROGRAM_KINDS
 """The credential kinds that are a model access."""
 REVIEW_SECONDS = 60.0
 
@@ -291,18 +298,19 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
     return sorted(found)
 
 
-def read(context: Any, keys: Sequence[str], now: datetime) -> list[UUID]:
-    """New readings of the accesses `keys` reached the hub (`agent_hub.models.outbox`): decide again for the live
-    sessions without an access they may serve (`unserved`); the sessions asked. A reading can end what left such a
-    session without an access - the block of a token file, a subscription used up without a known release -, and
-    nothing else would tell: its order names no access. Called **after** the push that stored the readings committed,
-    as `reported`, which makes the decisions. Each session is looked at without any lock first (`access.changes`):
-    readings arrive all the time, and a session whose order stays takes no lock."""
+def read(context: Any, keys: Sequence[str], now: datetime, *, trigger: str = access.READING) -> list[UUID]:
+    """New readings of the accesses `keys` reached the hub (`agent_hub.models.outbox`), or an answered request ended
+    the block of one (`trigger` `observation`): decide again for the live sessions without an access they may serve
+    (`unserved`); the sessions asked. A reading can end what left such a session without an access - the block of a
+    token file or of a record, a subscription used up without a known release -, and nothing else would tell: its
+    order names no access. Called **after** the push that stored the readings committed, as `reported`, which makes
+    the decisions. Each session is looked at without any lock first (`access.changes`): readings arrive all the time,
+    and a session whose order stays takes no lock."""
     bound.bind(context.config)
     with context.pool.connection() as connection, connection.transaction():
         found = unserved(connection, keys, context.config)
         asked = [session for session in found if access.changes(connection, session, now)]
-    return reported(context, asked, now, trigger=access.READING) if asked else []
+    return reported(context, asked, now, trigger=trigger) if asked else []
 
 
 def review(context: Any) -> int:
@@ -335,4 +343,39 @@ def review(context: Any) -> int:
                 continue
             effects.flush()
             publish_rows(notices, context.pool)
+        with connection.transaction():
+            orgs = waiting_orgs(connection)
+        for org in orgs:
+            # one short transaction per organization, as per session: a failure stops no other organization, and the
+            # locks of a notice are held only while that organization's admins are told
+            try:
+                with connection.transaction():
+                    told = outage(connection, org, context.clock(), verified)
+            except Exception as error:
+                LOG.warning("access.review_outage_failed org=%s error=%s", org, type(error).__name__)
+                continue
+            publish_rows(told, context.pool)
     return len(due)
+
+
+_WAITS_ORGS = (
+    "SELECT DISTINCT s.org_id FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
+    " WHERE s.state NOT IN ('stopped', 'failed') AND a.wait IS NOT NULL ORDER BY s.org_id"
+)
+"""The organizations with a live session that waits (bounded by the sessions the devices run)."""
+
+
+def waiting_orgs(connection: Connection) -> list[UUID]:
+    """The organizations with a live session that waits (`_WAITS_ORGS`)."""
+    return _sessions(connection, _WAITS_ORGS)
+
+
+def outage(connection: Connection, org: UUID, now: datetime, verified: access.Verified) -> list[Notification]:
+    """The notice of an outage of one organization with a waiting session whose subscriptions as a whole are out
+    (`access.org_outage`, `agent_hub.notifications.rules.no_access_rule`, once per outage): asked for each such
+    organization in each pass of the periodic job, whatever the decisions of its sessions - a waiting order that stays
+    as it is decides nothing again, and the subscriptions of the organization may run out only after it was made (a
+    device that reports its reading later), so the admins are told within `REVIEW_SECONDS`. The rule takes its locks
+    only when an admin is not told yet. The rows are published after the caller's commit."""
+    found = access.org_outage(connection, org, now, verified(connection))
+    return [] if found is None else rules.no_access_rule(connection, org, found.until, now)

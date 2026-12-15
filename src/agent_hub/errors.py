@@ -112,6 +112,7 @@ ERROR_STATUSES: Mapping[str, tuple[int, ...]] = {
     "combination_fixed": (409,),
     "combination_unavailable": (409,),
     "vm_size_invalid": (400,),
+    "backup_unhealthy": (503,),
 }
 
 # The detail keys of `contracts/common.json#/$defs/error` (closed).
@@ -129,6 +130,11 @@ DETAIL_KEYS = frozenset(
         "modes",
         "conditions",
         "readers",
+        "status",
+        "reasons",
+        "last_success_at",
+        "last_dump_at",
+        "generations_fit",
     }
 )
 INTERNAL_ERROR = "unavailable"
@@ -163,6 +169,13 @@ class HubError(Exception):
         self.status = status
         self.detail = None if detail is None else dict(detail)
         self.headers = dict(headers or {})
+
+
+def busy() -> HubError:
+    """The refusal of a request that finds a row or lock it needs held by another transaction and does not wait behind
+    it: `503 unavailable` with `Retry-After: 1`; the request changed nothing and is sent again (the workflow of a
+    status change, `agent_hub.workflows.status`; a pull request's auto-fix rows, `agent_hub.autofix.store.hold`)."""
+    return HubError("unavailable", headers={"Retry-After": "1"})
 
 
 def error_body(code: str, detail: Mapping[str, Any] | None = None) -> dict[str, Any]:

@@ -145,6 +145,10 @@
       "Controller._ask_retry": "transport",
       "UNJUDGED_KEEP_S": "transport"
     },
+    "agent_runner.ci.github": {
+      "AppGitHub.gate_due.read": "format",
+      "GATE_RUN_CREATED_S": "transport"
+    },
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
     },
@@ -339,6 +343,9 @@
     "agent_runner.selfcheck.check": {
       "JOIN_S": "transport"
     },
+    "agent_runner.sessions.desired": {
+      "vm_size_choice": "format"
+    },
     "agent_runner.sessions.lookahead": {
       "BACKOFF_S": "transport"
     },
@@ -459,6 +466,9 @@
       "SELFTEST_POLL_S": "transport",
       "_admission": "format"
     },
+    "agent_runner.vm_size": {
+      "takes_budget": "format"
+    },
     "agent_runner.vnc.requests": {
       "MARGIN_SECONDS": "transport"
     },
@@ -491,7 +501,9 @@
       "MAX_TIME_MS": "format"
     },
     "agent_runner.workvm.journal": {
-      "ANSWER_ATTEMPTS": "transport"
+      "ANSWER_ATTEMPTS": "transport",
+      "DEFAULT_WAIT_S": "transport",
+      "DELIVERY_S": "transport"
     },
     "agent_runner.workvm.manager": {
       "ANSWER_RESERVE": "transport",
