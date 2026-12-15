@@ -1,16 +1,27 @@
 // Home of an organization (06-web.md sections 2.4, 4.0 and 4.1), route `/o/:org`: the situation view with the
 // first-task composer, loaded lazily like the other screens (the sign-in screen does not wait for its code), and its
 // sub-pages `/o/:org/situation` with every task of one situation and `/o/:org/people` with every person of the view
-// "By person" (calm pages, ADR-796).
+// "By person" (calm pages, ADR-796). While the hub has the start page of net free on (`start_net_free`, ADR-1189) the
+// route shows that page instead (`NetFreeScreen.tsx`, a chunk of its own); the sub-pages stay.
 import type { RouteObject } from 'react-router-dom';
+import { startNetFreeOn } from '../../../core/work/features';
+import { useStore } from '../../hooks/useStore';
 import { lazyScreen } from '../../lazy/screen';
+import { useAppEnv } from '../../shell/context';
 
 const HomeScreen = lazyScreen(() => import('./HomeScreen'), 'HomeScreen');
+const HomeNetFreeScreen = lazyScreen(() => import('./NetFreeScreen'), 'HomeNetFreeScreen');
 const HomeSituationScreen = lazyScreen(() => import('./HomeScreen'), 'HomeSituationScreen');
 const HomePeopleScreen = lazyScreen(() => import('./people/PeopleScreen'), 'HomePeopleScreen');
 
+/** The start page the hub's switch names: only the chosen one's chunk is loaded. */
+export function StartScreen() {
+  const { app } = useAppEnv();
+  return useStore(startNetFreeOn, app.store) ? <HomeNetFreeScreen /> : <HomeScreen />;
+}
+
 export const routes: RouteObject[] = [
-  { path: '/o/:org', element: <HomeScreen /> },
+  { path: '/o/:org', element: <StartScreen /> },
   { path: '/o/:org/situation', element: <HomeSituationScreen /> },
   { path: '/o/:org/people', element: <HomePeopleScreen /> },
 ];

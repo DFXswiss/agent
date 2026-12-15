@@ -116,6 +116,15 @@ export const AUTO_FIX_CONFLICTS = 'auto_fix_conflicts';
 /** Whether this hub has the automatic resolution of merge conflicts switched on. */
 export const autoFixOn = (state: StoreState): boolean => featureOn(state.config.config, AUTO_FIX_CONFLICTS);
 
+/** The start page of net free (06-web.md section 4.0, ADR-1189): on, the start page `/o/:org` shows the figure "Net
+ *  free (DFX Workspace)" and its course over time as "My subscriptions" shows them, and nothing else
+ *  (`ui/screens/home/NetFreeScreen.tsx`); the badge of the decisions waiting for the user moves from "Home" to "Tasks"
+ *  (`ui/screens/home/Badge.tsx`). Off, the start page is the situation view of before (`HomeScreen.tsx`). */
+export const START_NET_FREE = 'start_net_free';
+
+/** Whether this hub has the start page of net free switched on. */
+export const startNetFreeOn = (state: StoreState): boolean => featureOn(state.config.config, START_NET_FREE);
+
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
   return isRecord(handle) && typeof handle.feature === 'string' ? handle.feature : null;

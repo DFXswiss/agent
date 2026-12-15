@@ -23,7 +23,13 @@ session interrupted because its device failed (ADR-087 section 2) ⇒ `schedulin
 `requested` without a device ⇒
 `scheduling` with the scheduler's reason, every other start-up state and `resuming` ⇒ `starting`, `idle`, `suspended`,
 `stopping` and `stopped` ⇒ `idle` (the task waits for the user), `failed` ⇒ `failed` with the session's reason (a
-follow-up prompt creates a new main session, so a failed main session is never "retry pending").
+follow-up prompt creates a new main session, so a failed main session is never "retry pending") - except a main
+session that only rests (`MainSession.rests`, addendum of 2026-12-14 to ADR-076): it failed `agent_exited` after its
+turn had ended and nothing of it is open, so the task is `idle` like after any ended turn and its next prompt, or a
+conflict notice of the pull request watch (`agent_hub.contexts.watch`), starts the new main session.
+A due run of the task's monitor starts one as well (`agent_hub.monitorops.placement`, ADR-940 section 3), unless a
+person stopped the session or the monitor itself had started it; no other wake-up starts one yet (the addendum lists
+the open kinds).
 """
 
 from __future__ import annotations
@@ -104,6 +110,8 @@ def model_outdated_sql(failover_of: str) -> str:
 
 
 TASK_STATES = (SCHEDULING, STARTING, WORKING, IDLE, FAILED, CLOSED)
+RESTS = "agent_exited"
+"""The failure reason of a main session that may only rest (`MainSession.rests`): the guest found its agent gone."""
 
 
 def step(current: str, new: str) -> str:
@@ -134,6 +142,8 @@ class MainSession:
     placed: bool
     interrupted: bool = False
     """Its device failed while it was active (`session.interrupted_at`, ADR-087 section 2)."""
+    rests: bool = False
+    """It failed after its turn had ended and nothing of it is open (`agent_hub.sessions.recovery.rests`)."""
 
 
 def task_state(
@@ -153,6 +163,6 @@ def task_state(
         return SCHEDULING, DEVICE_FAILED if interrupted else scheduling_reason
     if main.state in STARTUP or main.state == RESUMING:
         return STARTING, None
-    if main.state == FAILED:
+    if main.state == FAILED and not main.rests:
         return FAILED, main.state_reason
     return IDLE, None
