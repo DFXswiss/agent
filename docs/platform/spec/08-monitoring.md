@@ -419,6 +419,7 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
 
 - **Request duration.**
   A `plain` request is timed to the last body message of its response, a `stream` and a `long_poll` to the response start, a `websocket` to its accept or close; a request that sends none of these is timed to its end.
+  The figures of a `stream`, a `long_poll` and a `websocket` therefore end at the response start, accept or close and say nothing about how long such a call stays open after it.
   The histogram `agent_hub_pulls_read_seconds` (ADR-1137 §7) is a different measure: it times only the read of a core pull request route, while `agent_hub_request_duration_seconds` times the whole request as above, so a call of such a route counts in both.
 - **Log** on the logger `agent_hub.timing`: one INFO line per request and one WARNING line per statement over 100 ms.
   - `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=`
