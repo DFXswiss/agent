@@ -271,7 +271,7 @@ def test_the_app_calls_answer_what_github_answers(tmp_path: Path) -> None:
             asyncio.run(app.open_release(repository, head, base, title="t", body="b"))
     assert setup.posts() == sent
     # a permit that release_permit did not seal is refused
-    with pytest.raises(ValueError, match="only from ready_shapes.release_permit"):
+    with pytest.raises(ValueError, match=r"only from ready_shapes\.release_permit"):
         ready_shapes.release_create(ready_shapes.ReleasePermit(REPO, "develop", "staging")).__enter__()
     # the double refuses a request without title, head and base as GitHub does
     token = {"Authorization": f"Bearer {next(iter(setup.double.tokens))}"}

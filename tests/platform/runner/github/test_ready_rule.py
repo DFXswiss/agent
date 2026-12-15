@@ -405,9 +405,7 @@ INLINE = 'mutation{markpullrequestreadyforreview(input:{pullRequestId:"PR_1"}){c
 """The mutation in lower case, with its node id inline instead of in `variables`."""
 
 
-CREATE = (
-    "mutation($i: CreatePullRequestInput!) { createPullRequest(input: $i) { pullRequest { number isDraft } } }"
-)
+CREATE = "mutation($i: CreatePullRequestInput!) { createPullRequest(input: $i) { pullRequest { number isDraft } } }"
 """GitHub's `createPullRequest` with its input object in `variables`."""
 CREATE_INLINE = (
     'mutation { p: CreatePullRequest ( input: {repositoryId: "R", baseRefName: "main", headRefName: "h"%s} )'
