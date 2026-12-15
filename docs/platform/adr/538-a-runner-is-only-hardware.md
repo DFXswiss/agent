@@ -31,6 +31,7 @@ the family `google` stays relay only.
 Amended 2026-12-14 (owner decision 14.12.2026, rule E-83, pull request #1137, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)): the read of the pull requests of the core repositories is no function of the central executor; the hub runs it itself with a read-only GitHub App whose key lies in the hub's service environment;
 no runner device holds or reads anything for it.
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): where this decision bounds a declared work VM size by the device's setting, that setting is `WORKVM_MAX_CPUS`, the number of cores, instead of `WORKVM_MAX_SIZE`.
+Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): §1 - a runner device takes orders only to run CI jobs, sessions and VMs; §6 - the branch keeper's round, which §6 keeps on the runner, moves to the hub, and so does every other coordination job.
 Amended 2026-12-15 (pull request #1320, step P4 part 0): section 4b fixes the protocol of the operations that run centrally - the hand-over per session, the items sealed between the guest and the central executors, the results, the pre-checks, the outcome reads and the branch keeper; the transport of large archives stays open as Q1 (D-538-6, section 9).
 The same amendment narrows "sealed to the central executor" of section 1 for the content of one operation, which is never stored: before P5 it is sealed only to the one executor the hub names (section 4b point 2).
 

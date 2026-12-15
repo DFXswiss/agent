@@ -2421,6 +2421,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zentrale Zertifikat, die Weiterleitung von Geräteanfragen und Operationen mit Zugangsdaten an einen zentralen
   Ausführungsdienst und das Flag im Soll-Zustand; solange kein zentraler Ausführungsdienst läuft, ändert sich nichts.
   **Geändert durch [E-83](#e-83)** (2026-12-14): Den Zustand der Pull Requests der Core-Repositories liest der Hub selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihn im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
+  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; ob er dafür einen eigenen Schreibzugang hält, ist offen ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), D-1).
 
 <a id="e-63"></a>
 
@@ -3208,6 +3209,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [runner-logic-inventory.md](runner-logic-inventory.md); die Prüfung `tests/platform/test_runner_decisions.py` hält
   den Stand fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  **Geschärft durch [E-88](#e-88)** (2026-12-15): Für die Koordination entscheidet der Hub nicht nur, er führt sie auch selbst aus; das Gerät führt nur CI-Jobs, Sessions und VMs aus ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
 
 <a id="e-77"></a>
 
@@ -3414,6 +3416,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Prüfung `tests/platform/test_runner_only_hosts_vms.py` hält die Regeltexte, die Dienste eines Geräts und die Liste
   der offenen Abweichungen fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  **Geschärft durch [E-88](#e-88)** (2026-12-15): Ein Runner-Gerät führt CI-Jobs, Sessions und VMs aus und nichts anderes; jede Koordination läuft auf dem Hub ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
 - **Nachtrag 2026-12-14 (Auftraggeber, Entscheid A, Pull Requests #1069 und #1176):**
   Die offene Abweichung von [E-62](#e-62) wird auf die Familie `openai` erweitert (Punkt 8: das kann nur der Auftraggeber).
   Grundlage: Der Auftraggeber entschied „codex und claude vollständig identisch machen“.
@@ -3925,6 +3928,31 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Daten weglassen, um schneller zu sein, ist kein Umbau ([E-66](#e-66)); ein Fehler wird als Fehlerklasse ausgeschlossen ([E-19](#e-19)).
 - **Umsetzung:** offen – [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) (Regel, Messgrösse, erlaubte Umbauten, Anforderungen an die Durchsetzung); die Aufrufe, die ihrer Art nach nicht in 100 ms antworten, und die Stellen des Stands `fc514f6` (ADR-1191 Abschnitt 6), die widersprechen, stehen unter [Offene Abweichungen](#d-offen).
 
+<a id="e-88"></a>
+
+### E-88 – Hub-Arbeit läuft nur auf dem Hub: Runner-Geräte machen CI, Sessions und VMs
+
+- **Datum:** 2026-12-15
+- **Regel:** Ein Runner-Gerät macht genau drei Dinge: es führt CI-Jobs aus, es führt die Sessions von Aufgaben aus, und es betreibt Ubuntu-VMs (Arbeits-VMs, Gäste).
+  Dazu kommt nur, was diese drei zwingend brauchen: Koppeln, Lebenszeichen und Kapazität, das Empfangen der eigenen Jobs und das Melden ihrer Ergebnisse.
+  Alles andere ist Koordination und läuft nur auf dem Hub: jedes Lesen und Schreiben bei GitHub für die Koordination, das Benachrichtigen von Sessions, die Zeitplanung, Aufräumjobs, Audits und jeder periodische oder Hintergrundjob, der keine Aufgabe ausführt.
+  Koordination bei GitHub ist der Zustand und die Überwachung der Pull Requests, Entscheid und Ausführung des Auto-Merge, der Start der CI-Gate-Workflows, das Bereit-Markieren, das Erkennen von Konflikten und die Anweisungen dazu.
+  Der Hub entscheidet die Koordination und führt sie selbst aus, mit eigenen Zugängen zu GitHub und eigenem Budget der Abruflimits; jeder Lesefehler wird laut gezeigt, mit dem Fehler von GitHub und dem Kontingent des Kontos, nie als stilles Warten.
+  Es gibt keinen Ausweichweg über ein Gerät.
+- **Wortlaut:** „Hub work has to happen on the hub and nowhere else.“
+  Später am selben Tag: „Hub work happens on the hub and nowhere else.
+  If any other activity that has nothing to do with executing tasks lives on the runner devices, it must be corrected completely.
+  The central coordination is the hub; the runners do CI, Claude sessions and Ubuntu VMs.“
+  (Entscheide des Auftraggebers vom 2026-12-15, über den Agenten erteilt.)
+- **Bezug:** Anlass: Am 2026-12-15 blieb der Auto-Merge von 18:30 bis 19:10 UTC für zehn fertige Pull Requests auf `waiting - unread` ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), Kontext).
+  Die Überwachung des Geräts las die Fakten des Auto-Merge mit dem Merge-Konto auch bei knappem Kontingent weiter, ohne dessen Rest zu prüfen; das Kontingent der Installation 189561978 (7850 Anfragen je Stunde) war um 14:12, 19:12 und 19:35 UTC erschöpft.
+  Das Lesen scheiterte, das Gerät verschluckte den Fehler, und der Hub zeigte „unread“ ohne Fehler und ohne Kontingent; die Kette im Code und was davon belegt ist, steht in ADR-1316, Kontext.
+  Schärft [E-76](#e-76) (ein Gerät entscheidet nichts) und [E-78](#e-78) (reine VM-Hoster): für die Koordination führt das Gerät auch nichts aus; die Aufteilung „der Hub entscheidet, das Gerät führt aus“ von [ADR-820](adr/820-a-device-decides-nothing.md) gilt nur noch für die Ausführung.
+  Ändert [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 und §6 und [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) (das überwachende Gerät führt den Merge aus).
+  Ein Schreibzugang des Hubs zu GitHub wäre eine weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83); er ist offen (ADR-1316, offene Entscheidung D-1).
+- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, offene Entscheidungen D-1 bis D-6); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
+  Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-88 Koordination auf den Runner-Geräten“).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -4214,6 +4242,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt
+- Regel / Stelle: [E-78](#e-78), [E-88](#e-88) Koordination auf den Runner-Geräten
+  - Gebauter Stand heute (`develop` 6bb135b): Die Runner-Geräte koordinieren noch selbst.
+    Sie überwachen die Pull Requests und lesen die Fakten des Auto-Merge (`github/watch.py`, `github/automerge.py`), mergen, markieren bereit und starten das CI-Gate, prüfen den Text der Pull Requests, halten die Branches aktuell und prüfen verschobene Ziele (`github/keeper.py`, `github/moved_target.py`).
+    Sie führen das Approval-Gate aus, lesen die Repository-Übersicht und den Zustand eines Pull Requests auf Anfrage (`github.pull_status`), melden Ergebnisse und Pflichten gemergter Pull Requests, koordinieren im CI-Controller, liefern Notizen an Sessions aus und betreiben die Treiber der Arbeitsweisen und die Telegram-Brücke.
+    Die vollständige Liste mit Klassen steht in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält sie fest
+  - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P6 und P11a nach dem Entscheid D-1, P10 nach D-1 und D-3, P9 nach D-4 und D-5, P11b nach D-6
 - Regel / Stelle: [E-81](#e-81) Weitere Agentenprogramme
   - Gebauter Stand heute: Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` gebaut (Pull Request #1027), und das zentrale Modell-Relay von ADR-538 §3 ist mit #1030 auf `develop` (nach #1028 und #1029).
     Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
