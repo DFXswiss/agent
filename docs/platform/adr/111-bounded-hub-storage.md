@@ -958,8 +958,9 @@ Migration `20261215011719_empty_six_archives` empties each of the six archives t
 - `hub.metric_rollup_removed`: empty
 
 `TRUNCATE` keeps each table's catalog and gives the files of the heap, the TOAST table and the indexes back at the commit, about 54.7 GB of table data; for it the migration disables the archive's `<archive>_no_truncate` trigger and enables it always again in the same transaction.
-Its last step fails if an append-only trigger (`<table>_no_change` or `<table>_no_truncate`) of any `*_removed` table of the schema, the two object archives included, is not enabled always at that point; it does not detect a missing trigger.
-The `<archive>_no_truncate` trigger of an archive it empties (one of the six that holds rows) is enabled always by the migration itself, whatever its state before, so only a trigger it leaves untouched can fail the run: every `<table>_no_change`, and the `<table>_no_truncate` of an empty archive or of an object archive.
+Its last step fails if an append-only trigger (`<table>_no_change` or `<table>_no_truncate`) of any `*_removed` table of the schema, the two object archives included, is not enabled always at that point; its last step does not detect a missing trigger.
+The `<archive>_no_truncate` trigger of an archive it empties (one of the six that holds rows) is enabled always by the migration itself, whatever its state before, so of the existing triggers only one it leaves untouched can fail the run: every `<table>_no_change`, and the `<table>_no_truncate` of an empty archive or of an object archive.
+A missing `<archive>_no_truncate` of an archive with rows fails the run at its `DISABLE TRIGGER`, with nothing changed; every other missing trigger passes.
 `hub.context_object_removed` and `hub.attachment_object_removed` (the metadata of removed objects), the copy triggers on the live tables, every live table, the audit, the events and `hub.row_history` stay as they are; the audit chain is not touched and stays verifiable.
 On DEV and STG an archive that has collected rows since its restore is emptied as well; an empty one and a fresh database are not touched.
 The rows come back only from a copy taken before, such as the restore point of the release (ADR-618 section 1).
