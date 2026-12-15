@@ -695,10 +695,11 @@ the contract changes `contracts/changes/WM-05.md`).
   workgroup moved there with the same three digits) does the move take the midpoint below it.
   A spread keeps the order of every task in its band, readable or not, and shifts a run of them by one fixed distance
   (`agent_hub.boards.rank.SHIFT`).
-  Which tasks the run takes depends on every task of the band - it stops at the first with room behind it, so a
-  readable task further up is shifted exactly when the tasks before it, readable or not, stand packed -; the shift
-  therefore shows nowhere: nothing a client reads of a shifted task changes, it gets no frame, and its audit row is
-  listed to no client (below).
+  Which tasks the run takes - and whether a move needs a spread at all - depends on every task of the band: the run
+  stops at the first task with room behind it, so a readable task further up is shifted exactly when the tasks before
+  it, readable or not, stand packed.
+  So nothing a reader can fetch may depend on the spread: nothing a client reads of a shifted task changes, it gets no
+  frame, and the number of the audit chain's rows a move writes depends on the moved tasks alone (below).
   Why the counter row and no sequence or lock: the first build ranked a new task after the last of its organization
   under the organization's lock, which every create then held from before its events to its commit, and the previous
   hub code, which takes the audit lock before its insert, deadlocked with a create of this release; one sequence of the
@@ -725,17 +726,27 @@ the contract changes `contracts/changes/WM-05.md`).
   distance until the first of them with room behind it, in the same transaction, their order kept, and the moved tasks
   take their ranks in the widened gap - the midpoints, or where a midpoint is a prefix of the rank above it and leaves
   no room for the next, the shortest rank of each of equal parts of the gap (`agent_hub.boards.rank.place`), so a move
-  of several tasks fits whenever the gap holds as many ranks and `409 conflict` (`rank`) means no room; each neighbour whose rank changes gets an audit row `task.rank` (`cause`
-  `spread`, no rank; invariant 5), kept in the chain, its verification and the export and listed to no client
-  (`agent_hub.audit.query.HIDDEN`), and no frame.
-  Invariant 5 asks that the change be kept and be an audit row of the task it changes, which it is; no list answering
-  it is the rule of invariant 2 for a row whose existence depends on unreadable tasks, as a row without an
-  organization written by the hub or a device (`invite.release`, `relay_grant.put`) reaches no list either.
-  The chain is verified at the hub over every row (03-api.md §4.11), so a row no list answers breaks no verification.
-  What stays observable is the chain's numbering: `seq` counts every row of the hub, so the distance of two `seq` a
-  reader sees counts the rows written between them - a spread's neighbours as much as a `task.create` in a workgroup the
-  reader cannot read or any row of another organization; that is the base's audit numbering for every row a reader does
-  not see, not a property of the rank, and changing it belongs to the audit, not to this package.
+  of several tasks fits whenever the gap holds as many ranks and `409 conflict` (`rank`) means no room.
+  A shifted neighbour gets no audit row and no frame: its overwritten rank is kept by the history trigger
+  `task_history_rank` in `hub.row_history`, in the move's transaction, which no route answers.
+  The act is audited by the request's one spread row: every move request that changes a rank - `PUT
+  /v1/tasks/{task}/fields` with `rank`, `POST /v1/tasks/rank` - writes exactly one row `task.rank` with `cause`
+  `spread` on its (first) moved task, `shifted` the number of neighbours shifted (0 without a spread), as the last of
+  its audit rows (the fields route's final step `finish`, after every other area's rows), whether a spread happened or
+  not; no list answers it to a client (`agent_hub.audit.query.HIDDEN`).
+  So invariant 5 holds - the overwritten values stay in the history and the act is an audit row of the moved task -,
+  and invariant 2 too: the audit chain numbers every row of the hub (`seq`), and one request's rows stand together in
+  it (the audit lock is held to the commit), so the number of rows a move writes, and their order, must not depend on
+  the neighbours; they depend on the moved tasks alone (`tests/platform/hub/boards/test_unseen.py`).
+  No list answering a row has a precedent: a row without an organization written by the hub or a device
+  (`invite.release`, `relay_grant.put`) reaches no list either; the chain is verified at the hub over every row
+  (03-api.md §4.11).
+  What `seq` still shows is the base's numbering of rows a reader does not see between two requests - rows of other
+  organizations, a `task.create` in a workgroup the reader cannot read -; a move adds a constant to it.
+  A bound the hub accepts: a move is refused (`409 conflict`, `rank`) when the 1600 neighbours on each side of its gap
+  stand packed, readable or not - which needs more than 1600 moves into one place, each closer than the shift to the
+  next -, so that refusal can tell of unseen tasks packed there; it is the exception of a bound of invariant 2, like a
+  full sprint.
   This
   changes tasks the caller may not write or read - an integrity change of the order that changes no order, like the
   container rule of invariant 1, recorded here as such; the answer names none of them (invariant 2).

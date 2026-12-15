@@ -3831,6 +3831,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "after_task_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
+            "shifted": [{"type": "integer", "minimum": 0}],
         },
         "required": ["cause"],
     },

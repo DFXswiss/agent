@@ -16,7 +16,6 @@ import pytest
 
 from agent_hub.boards import rank, ranks
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
-from agent_hub.sessions.taskstate import Actor
 from tests.platform.hub.boards.support import (
     audited,
     capture,
@@ -81,7 +80,19 @@ def test_the_anchor_of_another_workgroup_is_named_in_no_audit_row(desk: Desk) ->
     assert rank_many(desk, [second], before=anchor).status_code == 200
     assert order(desk, [anchor, first, second]) == [first, second, anchor]
     assert [entry[3] for entry in audited(desk, "task.fields") if entry[2] == first] == [{"rank": "moved"}]
-    assert [entry[3] for entry in audited(desk, "task.rank")] == [{"cause": "moved"}]
+    assert [entry[3] for entry in _moved(desk)] == [{"cause": "moved"}]
+    # each of the two move requests wrote its one spread row, last: no spread here, so none shifted
+    assert _spreads(desk) == [(first, 0), (second, 0)]
+
+
+def _moved(desk: Desk) -> list[tuple[str, str, str, dict[str, Any]]]:
+    """The rows `task.rank` of moved tasks (`cause` `moved`), oldest first."""
+    return [entry for entry in audited(desk, "task.rank") if entry[3]["cause"] == "moved"]
+
+
+def _spreads(desk: Desk) -> list[tuple[str, int]]:
+    """`(task, shifted)` of each move request's one spread row, oldest first."""
+    return [(entry[2], entry[3]["shifted"]) for entry in audited(desk, "task.rank") if entry[3]["cause"] == "spread"]
 
 
 def test_a_repeated_move_changes_nothing(desk: Desk) -> None:
@@ -188,17 +199,20 @@ def test_many_tasks_are_moved_in_the_order_named(desk: Desk) -> None:
     response = rank_many(desk, [tasks[0], tasks[1]], after=tasks[2])
     assert order(desk, tasks) == [tasks[4], tasks[3], tasks[2], tasks[0], tasks[1]]
     rows = audited(desk, "task.rank")
+    # each request: its moved tasks' rows, then its one spread row on its first moved task
     assert [(entry[2], entry[3]) for entry in rows] == [
         (tasks[4], {"cause": "moved", "before_task_id": tasks[0]}),
         (tasks[3], {"cause": "moved", "before_task_id": tasks[0]}),
+        (tasks[4], {"cause": "spread", "shifted": 0}),
         (tasks[0], {"cause": "moved", "after_task_id": tasks[2]}),
         (tasks[1], {"cause": "moved", "after_task_id": tasks[2]}),
+        (tasks[0], {"cause": "spread", "shifted": 0}),
     ]
     # a repetition changes nothing and audits nothing; it answers the same rows
     again = rank_many(desk, [tasks[0], tasks[1]], after=tasks[2])
     assert again.status_code == 200
     assert [row["task_id"] for row in again.json()["tasks"]] == [tasks[0], tasks[1]]
-    assert len(audited(desk, "task.rank")) == 4
+    assert len(audited(desk, "task.rank")) == 6
 
 
 def test_a_moved_task_that_keeps_its_rank_is_not_audited(desk: Desk) -> None:
@@ -213,8 +227,8 @@ def test_a_moved_task_that_keeps_its_rank_is_not_audited(desk: Desk) -> None:
     assert response.status_code == 200, response.text
     assert [rank_of(desk, task) for task in (mover, kept)] == planned
     assert order(desk, [anchor, nxt, kept, mover]) == [anchor, mover, kept, nxt]
-    rows = audited(desk, "task.rank")
-    assert [(entry[2], entry[3]) for entry in rows] == [(mover, {"cause": "moved", "after_task_id": anchor})]
+    assert [(entry[2], entry[3]) for entry in _moved(desk)] == [(mover, {"cause": "moved", "after_task_id": anchor})]
+    assert _spreads(desk) == [(mover, 0)]
 
 
 def test_the_route_of_many_checks_every_task_and_the_anchor(desk: Desk) -> None:
@@ -274,11 +288,25 @@ def test_a_gap_too_narrow_is_widened_by_a_spread_of_the_neighbours(desk: Desk) -
     assert response.status_code == 200, response.text
     assert order(desk, [first, second, mover]) == [first, mover, second]
     assert all(len(rank_of(desk, task)) <= rank.MAX for task in (first, second, mover))
-    spread = audited(desk, "task.rank")
-    assert [(entry[2], entry[3]["cause"]) for entry in spread] == [(second, "spread")]
+    # the request's one spread row names the number shifted, on the moved task; no row of the neighbour
+    assert _spreads(desk) == [(mover, 1)]
     # the task above the gap moved up by the one distance, the task below stayed
     assert _shifted_by(desk, second, "1" + "0" * (rank.MAX - 2) + "2") == rank.SHIFT
     assert rank_of(desk, first) == "1" + "0" * (rank.MAX - 2) + "1"
+    # the neighbour's overwritten rank is kept by the history trigger `task_history_rank` (invariant 5)
+    assert "1" + "0" * (rank.MAX - 2) + "2" in _kept(desk, second)
+
+
+def _kept(desk: Desk, task: str) -> list[str]:
+    """The ranks `hub.row_history` keeps of a task (in no particular order within one transaction)."""
+    return [
+        str(found)
+        for (found,) in desk.rows(
+            "SELECT old_values ->> 'rank' FROM hub.row_history WHERE table_name = 'task' AND row_key ->> 'id' = %s"
+            " AND old_values ? 'rank' ORDER BY id",
+            task,
+        )
+    ]
 
 
 def test_a_spread_against_the_band_s_end_shifts_down(desk: Desk) -> None:
@@ -293,7 +321,8 @@ def test_a_spread_against_the_band_s_end_shifts_down(desk: Desk) -> None:
     assert order(desk, [head_task, anchor, mover]) == [head_task, mover, anchor]
     assert rank_of(desk, anchor) == head
     assert _shifted_by(desk, head_task, low) == -rank.SHIFT
-    assert [entry[2] for entry in audited(desk, "task.rank")] == [head_task]
+    assert _spreads(desk) == [(mover, 1)]
+    assert low in _kept(desk, head_task)
 
 
 def _deep(desk: Desk, count: int) -> list[str]:
@@ -307,12 +336,16 @@ def _deep(desk: Desk, count: int) -> list[str]:
 def test_a_spread_shifts_its_run_until_it_finds_room(desk: Desk) -> None:
     deep = _deep(desk, 6)
     before = {task: rank_of(desk, task) for task in deep}
+    kept = {task: _kept(desk, task) for task in deep}  # the setup's own writes
     (mover,) = _tasks(desk, 1)
     assert move(desk, mover, after=deep[2]).status_code == 200
     assert order(desk, [*deep, mover]) == [*deep[:3], mover, *deep[3:]]
     assert all(len(rank_of(desk, task)) <= rank.MAX for task in (*deep, mover))
     assert [_shifted_by(desk, task, before[task]) for task in deep] == [0, 0, 0, rank.SHIFT, rank.SHIFT, rank.SHIFT]
-    assert sorted(entry[2] for entry in audited(desk, "task.rank")) == sorted(deep[3:])
+    assert _spreads(desk) == [(mover, 3)]
+    # the history keeps the old rank of each shifted task, and nothing more of the others
+    assert all(sorted(_kept(desk, task)) == sorted([*kept[task], before[task]]) for task in deep[3:])
+    assert all(sorted(_kept(desk, task)) == sorted(kept[task]) for task in deep[:3])
 
 
 def test_a_spread_before_the_first_task(desk: Desk) -> None:
@@ -418,7 +451,7 @@ def test_a_spread_never_plans_the_current_rank_of_a_moved_task(desk: Desk, monke
 
 def test_store_neighbours_without_neighbours_writes_nothing(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection, connection.transaction():
-        ranks.store_neighbours(connection, ranks.Plan(["1"]), actor=Actor("user"), now=desk.hub.clock())
+        assert ranks.store_neighbours(connection, ranks.Plan(["1"])) == 0
     assert audited(desk, "task.rank") == []
 
 

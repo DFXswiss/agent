@@ -52,6 +52,7 @@ from tests.platform.hub.boards.support import (
     rank_many,
     rank_of,
     second_wg,
+    task_of,
     topic,
 )
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -270,16 +271,13 @@ def test_unseen_tasks_in_a_spread_change_nothing_a_reader_fetches(world: World) 
         for task, value in placed.items():
             desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", value, task)
         answer = ok(move(desk, mover, after=low))
-        # the neighbours' rows (no list answers them) follow the mover's own row in the chain: 1 for k = 0 (H), k + 2
-        # for k >= 1 (H, the unseen ones, B) - what stays observable is the distance of `seq` alone, as for every
-        # row a reader does not see (`_seq_counts_every_row`)
-        ((own,),) = desk.rows(
-            "SELECT max(seq) FROM hub.audit WHERE action = 'task.fields' AND task_id = %s", mover
+        # the request wrote its row `task.fields` and then its one spread row - whatever the spread shifted (H for
+        # k = 0; H, the unseen ones and B for k >= 1) - and no row of a neighbour
+        ((own,),) = desk.rows("SELECT max(seq) FROM hub.audit WHERE action = 'task.fields' AND task_id = %s", mover)
+        spread = desk.rows(
+            "SELECT seq, task_id::text, detail FROM hub.audit WHERE action = 'task.rank' AND org_id = %s", desk.org
         )
-        spread = [int(seq) for (seq,) in desk.rows(
-            "SELECT seq FROM hub.audit WHERE action = 'task.rank' AND org_id = %s ORDER BY seq", desk.org
-        )]
-        assert spread == list(range(int(own) + 1, int(own) + 1 + (1 if k == 0 else k + 2)))
+        assert spread == [(int(own) + 1, mover, {"cause": "spread", "shifted": 1 if k == 0 else k + 2})]
         # inside the hub the run tells: H always moved by the shift, B exactly when unseen tasks stood packed before it
         assert rank.value(rank_of(desk, high)) - at == rank.SHIFT
         assert (rank_of(desk, top) != placed[top]) == (k >= 1)
@@ -306,12 +304,88 @@ def _seq_counts_every_row(world: World, seen: Json) -> None:
     no total, and their cursors name a `seq`."""
     rows = [row for page in seen["audit"] for row in page["rows"]]
     for newer, older in itertools.pairwise(rows):
-        ((between,),) = world.rows("SELECT count(*) FROM hub.audit WHERE seq > %s AND seq < %s", older["seq"], newer["seq"])
+        ((between,),) = world.rows(
+            "SELECT count(*) FROM hub.audit WHERE seq > %s AND seq < %s", older["seq"], newer["seq"]
+        )
         assert newer["seq"] - older["seq"] == between + 1
     for page in seen["audit"]:
         assert set(page) <= {"rows", "next_before", "actors"}
         if page["next_before"] is not None:
             assert json.loads(b64u_decode(page["next_before"])) == {"seq": page["rows"][-1]["seq"]}
+
+
+PROBE_COUNTS = (0, 1, 2, 7, 50)
+
+
+def _probe(world: World, k: int, *, spread: bool, story: bool) -> tuple[tuple[str, ...], tuple[int, ...], int]:
+    """The reviewers' probe of the chain: the spread setup with k unseen tasks between H and B; the writer moves a
+    task right after L - a story with a sub-task together with a new topic (the sub-task follows its parent: a second
+    row the reader sees in the same request), or a plain task alone. `spread` False leaves L and H apart, so no spread
+    is needed. `(actions the reader sees of the request, the seq differences between them, the request's rows)`; the
+    request's rows are counted in the chain between two reads around it - one transaction's rows stand together, as
+    the audit lock is held to its commit."""
+    desk = Desk.build(world)
+    hidden_wg = second_wg(desk)
+    first_topic, other_topic = topic(desk), topic(desk)
+    low, high, top = in_topic(desk, first_topic, 3)
+    if story:
+        mover = task_of(desk, "story")
+        assert fields(desk, mover, {"topic_id": first_topic}).status_code == 200
+        task_of(desk, "subtask", mover)
+        body: Json = {"rank": {"after_task_id": low}, "topic_id": other_topic}
+    else:
+        (mover,) = in_topic(desk, first_topic, 1)
+        body = {"rank": {"after_task_id": low}}
+    hidden = [_hidden(desk, hidden_wg, first_topic) for _ in range(k)]
+    prefix = rank_of(desk, low) + "1" * 28
+    at = rank.value(prefix + ("2" if spread else "9"))
+    apart = rank.SHIFT * 119 // 100
+    placed = {low: prefix + "1", high: rank.text(at), top: rank.text(at + apart)}
+    placed.update({task: rank.text(at + (index + 1) * apart // (k + 1)) for index, task in enumerate(hidden)})
+    for task, value in placed.items():
+        desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", value, task)
+    ((before,),) = desk.rows("SELECT max(seq) FROM hub.audit")
+    ok(fields(desk, mover, body))
+    ((after,),) = desk.rows("SELECT max(seq) FROM hub.audit")
+    ((written,),) = desk.rows(
+        "SELECT count(*) FROM hub.audit WHERE seq > %s AND seq <= %s AND actor_id = %s",
+        before,
+        after,
+        desk.scene.writer.id,
+    )
+    ((shifted,),) = desk.rows(
+        "SELECT detail ->> 'shifted' FROM hub.audit WHERE action = 'task.rank' AND seq > %s", before
+    )
+    assert (int(shifted) > 0) == spread
+    seen = _pages(desk.scene.reader, f"/v1/orgs/{desk.org}/audit", "before", "next_before", limit=200)
+    rows = sorted(
+        (
+            row
+            for page in seen
+            for row in page["rows"]
+            if before < row["seq"] <= after and not row["action"].startswith("read.")
+        ),
+        key=lambda row: row["seq"],
+    )
+    actions = tuple(row["action"] for row in rows)
+    return actions, tuple(b["seq"] - a["seq"] for a, b in itertools.pairwise(rows)), int(written)
+
+
+@pytest.mark.parametrize("story", [True, False], ids=["story_with_subtask_and_topic", "plain"])
+def test_the_rows_a_move_writes_tell_nothing_of_unseen_tasks(world: World, story: bool) -> None:
+    """Every `seq` difference between rows a reader sees of one move request, and the number of the chain's rows the
+    request writes, are the same for k = 0, 1, 2, 7 and 50 unseen tasks in the spread's run and with and without a
+    spread: no row per shifted neighbour, and the one spread row of the request stands after all its other rows."""
+    found = {
+        (k, spread): _probe(world, k, spread=spread, story=story) for k in PROBE_COUNTS for spread in (True, False)
+    }
+    assert len(set(found.values())) == 1, found
+    actions, differences, written = next(iter(found.values()))
+    if story:
+        # the story's row and its sub-task's (`parent_moved`), next to each other; then the hidden spread row
+        assert (actions, differences, written) == (("task.fields", "task.fields"), (1,), 3)
+    else:
+        assert (actions, differences, written) == (("task.fields",), (), 2)
 
 
 def test_every_admin_reads_every_workgroup(world: World) -> None:

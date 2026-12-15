@@ -85,6 +85,11 @@ TASK_AFTER = ExtensionPoint("task_fields", "after_update")
 """An area's step after a request changed a task (`after_update(connection, task, changed, now, actor, effects)`): the
 audit rows and frames of the other tasks the triggers of the row changed with it (ADR-906 section 2: the sub-tasks
 that follow their parent)."""
+TASK_FINISH = ExtensionPoint("task_fields", "finish")
+"""An area's last step of a request of `PUT /v1/tasks/{task}/fields` (`finish(connection, now, actor)`), after every
+other write and audit row of the request, the watchers' included: ADR-906 section 3, the one spread row of a move
+(`agent_hub.boards.task_fields`), which so stands after every row a reader can see, whatever order the areas' other
+steps ran in."""
 TASK_DETAIL = ExtensionPoint("task_fields", "audit_detail")
 """An area's part of the task's own audit row `task.fields` (`audit_detail(connection, task, changed)`, a mapping of
 flat values): what the triggers of the row changed on the task itself with the request, which is no field of it (ADR-906
@@ -157,6 +162,7 @@ def configure(found: Mapping[str, TaskField] | None = None) -> dict[str, TaskFie
         _hooks["settle"] = [hook for _area, hook in callables(TASK_SETTLE)] if found is None else []
         _hooks["after"] = [hook for _area, hook in callables(TASK_AFTER)] if found is None else []
         _hooks["detail"] = [hook for _area, hook in callables(TASK_DETAIL)] if found is None else []
+        _hooks["finish"] = [hook for _area, hook in callables(TASK_FINISH)] if found is None else []
     return known
 
 
@@ -171,8 +177,8 @@ def registered() -> dict[str, TaskField]:
 
 
 def hooks(name: str) -> list[Callable[..., Any]]:
-    """The discovered `settle`, `after` or `detail` steps of the areas (`TASK_SETTLE`, `TASK_AFTER`, `TASK_DETAIL`),
-    found with the fields."""
+    """The discovered `settle`, `after`, `detail` or `finish` steps of the areas (`TASK_SETTLE`, `TASK_AFTER`,
+    `TASK_DETAIL`, `TASK_FINISH`), found with the fields."""
     registered()
     return _hooks.get(name, [])
 
@@ -398,6 +404,9 @@ def put_fields(
         update(connection, task, changes, now=now, actor=Actor("user", user), effects=effects, workflows=on)
         # the watchers hear of the change, and a new assignee watches the task (ADR-906 section 9)
         watched.changed(connection, switches, task, before, user=user, now=now, effects=effects)
+        # the areas' last steps, after every other row of the request (`TASK_FINISH`)
+        for step in hooks("finish"):
+            step(connection, now, Actor("user", user))
         body = {"task": rows.task_json(connection, task_id)}
     return body, effects
 

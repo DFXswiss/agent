@@ -42,6 +42,8 @@ KEYS = {"before_task_id": False, "after_task_id": True}
 """The two forms of a place and whether the task goes after the anchor."""
 _PLAN: ContextVar[ranks.Plan | None] = ContextVar("boards_plan", default=None)
 """The neighbours a spread of this request changes, written after the task's own row (`after_update`)."""
+_SPREAD: ContextVar[tuple[TaskRow, int] | None] = ContextVar("boards_spread", default=None)
+"""The moved task and the number of neighbours its spread shifted (0: none), for the request's spread row (`finish`)."""
 _ANCHOR: ContextVar[tuple[ranks.Anchor, UUID] | None] = ContextVar("boards_anchor", default=None)
 """The anchor of this request's move and its workgroup, for the detail of the task's audit row (`audit_detail`)."""
 
@@ -77,6 +79,7 @@ def settle(
     result = dict(changes)
     _PLAN.set(None)
     _ANCHOR.set(None)
+    _SPREAD.set(None)
     anchor = result.get(RANK)
     if not isinstance(anchor, ranks.Anchor):
         return result
@@ -118,11 +121,21 @@ def audit_detail(connection: Connection, task: TaskRow, changed: Mapping[str, An
 def after_update(  # noqa: PLR0917 - the signature of the extension point `agent_hub.tasks.fields.TASK_AFTER`
     connection: Connection, task: TaskRow, changed: Mapping[str, Any], now: datetime, actor: Actor, effects: Effects
 ) -> None:
-    """The neighbours a spread of this request gives new ranks (`agent_hub.boards.ranks.store_neighbours`): their rows
-    and audit rows, after the task's own row - no frame, nothing a client reads of them changed. A plan stands only when
-    the request changed the task's rank."""
-    del effects
+    """The neighbours a spread of this request gives new ranks (`agent_hub.boards.ranks.store_neighbours`): their rows,
+    after the task's own row - no audit row and no frame of theirs. A request that changed the task's rank keeps the
+    number shifted for its one spread row, which `finish` writes after every other row of the request."""
+    del effects, now, actor
     planned = _PLAN.get()
     _PLAN.set(None)
-    if planned is not None:
-        ranks.store_neighbours(connection, planned, actor=actor, now=now)
+    if RANK in changed:
+        _SPREAD.set((task, 0 if planned is None else ranks.store_neighbours(connection, planned)))
+
+
+def finish(connection: Connection, now: datetime, actor: Actor) -> None:
+    """The request's one spread row (`agent_hub.boards.ranks.audit_spread`), last of all its audit rows - whatever the
+    other areas' steps wrote and in whichever order they ran -, for every request that changed a task's rank."""
+    held = _SPREAD.get()
+    _SPREAD.set(None)
+    if held is not None:
+        task, shifted = held
+        ranks.audit_spread(connection, task, shifted=shifted, actor=actor, now=now)

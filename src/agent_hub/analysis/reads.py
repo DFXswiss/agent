@@ -242,7 +242,7 @@ def audit(
     """The audit rows of the workgroup (module docstring); `filters` from `audit_query.parse_filters` without `wg` and
     `actor`; `grouped`: the counts per action and result instead."""
     org = _workgroup(connection, view, wg)
-    # never the rows of a spread's neighbours (`agent_hub.audit.query.HIDDEN`), in a count neither
+    # never the spread rows of moves (`agent_hub.audit.query.HIDDEN`), in a count neither
     clauses = ["org_id = %s", "wg_id = %s", audit_query.HIDDEN]
     params = list[Any]([org, wg])
     audit_period.bounds(when.since, when.until, clauses, params)

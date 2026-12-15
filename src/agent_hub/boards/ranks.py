@@ -36,19 +36,21 @@ band has no such room, the tasks from the gap's lower end downwards the same way
 gap's lower end between two neighbouring ranks of a new task's form (`agent_hub.boards.rank.floor`, `ceiling`): no task
 holding such a rank is shifted and none is passed, so a spread beside a create in flight never puts a task after it.
 The order of every task stays as it was, and the moved tasks then take their ranks in the gap the mover reads, widened
-by the shift (`plan`). Which tasks the run takes depends on every task of the band, readable or not - a readable task
-further up is shifted exactly when the tasks before it, of any workgroup, stand packed -, so the shift is never shown:
-each neighbour whose rank changes - also one the caller cannot read or write: an integrity change of the order, like
-the container rule of invariant 1 - gets an audit row `task.rank` with `cause` `spread` and no rank under the actor of
-the request, which no list answers a client (`agent_hub.audit.query.HIDDEN`), and no frame; the answer names none of
-them, and nothing a client reads of a neighbour changes (invariant 2). The uniqueness of the ranks is checked at the
-commit for such a
+by the shift (`plan`). Which tasks the run takes, and whether a move needs a spread at all, depends on every task of
+the band, readable or not - a readable task further up is shifted exactly when the tasks before it, of any workgroup,
+stand packed -, so nothing a reader can fetch depends on it (invariant 2): a neighbour whose rank changes - also one
+the caller cannot read or write: an integrity change of the order, like the container rule of invariant 1 - gets no
+audit row and no frame, its overwritten rank is kept by the history trigger `task_history_rank`, and the answer names
+none of them. Every move request that changes a rank writes exactly one spread row (`audit_spread`) as its last audit
+row, spread or not, so the number of the audit chain's rows a move writes depends on the moved tasks alone; no list
+answers that row (`agent_hub.audit.query.HIDDEN`). The uniqueness of the ranks is checked at the commit for such a
 transaction (`SET CONSTRAINTS ... DEFERRED`), because the ranks change in more than one statement. Moves into one
 place need a spread after about 150 of them (the midpoints grow by a digit about every five moves) and then about every
 80 (the shift opens 16 digits); a move of several tasks into a gap that holds as many ranks always fits (`fill`). A
 spread is refused only when `SPREAD_MAX` neighbours on each side of the gap stand packed, each closer than the shift to
 the next - more than 1600 distinct tasks moved into the same place on each side -: then the move is `409 conflict` with
-`detail.reason` `rank`, and nothing is moved; a deadlock with a write that holds a neighbour's row and waits for a row
+`detail.reason` `rank`, and nothing is moved - a bound the hub accepts (ADR-906 section 3), which can tell of unseen
+tasks packed there; a deadlock with a write that holds a neighbour's row and waits for a row
 this move holds is answered the same way.
 """
 
@@ -59,7 +61,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 import psycopg
@@ -354,12 +356,14 @@ def _shifted(run: Sequence[tuple[UUID, str]], bound: str, step: int) -> list[tup
     return None
 
 
-def store_neighbours(connection: Connection, plan_: Plan, *, actor: Actor, now: datetime) -> None:
-    """Write the ranks a spread gives the neighbours, each with an audit row `task.rank` (`cause` `spread`, no rank;
-    module docstring). Their rows are locked in the order of their IDs. No frame: nothing a client reads of a task
-    changed, and such rows are answered to no client (`agent_hub.audit.query.HIDDEN`)."""
+def store_neighbours(connection: Connection, plan_: Plan) -> int:
+    """Write the ranks a spread gives the neighbours, their rows locked in the order of their IDs; the number of them.
+    Each overwritten rank is kept by the history trigger `task_history_rank` in `hub.row_history`, in this transaction;
+    the request's one spread row (`audit_spread`) records the act. No audit row per neighbour and no frame: how many
+    neighbours a spread shifts depends on tasks the mover may not read, so it must not show in the number of the chain's
+    rows a request writes (module docstring)."""
     if not plan_.neighbours:
-        return
+        return 0
     ids = sorted(task for task, _old, _new in plan_.neighbours)
     with concurrent():
         connection.execute("SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (ids,))
@@ -367,13 +371,16 @@ def store_neighbours(connection: Connection, plan_: Plan, *, actor: Actor, now: 
             "UPDATE hub.task t SET rank = n.rank FROM unnest(%s::uuid[], %s::text[]) AS n(id, rank) WHERE t.id = n.id",
             ([task for task, _old, _new in plan_.neighbours], [new for _task, _old, new in plan_.neighbours]),
         )
-    for task_id, _old, _new in plan_.neighbours:
-        task = TaskRow(
-            *cast(
-                tuple[Any, ...], connection.execute(f"SELECT {_ROW} FROM hub.task WHERE id = %s", (task_id,)).fetchone()
-            )
-        )
-        audit(connection, actor, "task.rank", task, now, detail={"cause": SPREAD})
+    return len(plan_.neighbours)
+
+
+def audit_spread(connection: Connection, task: TaskRow, *, shifted: int, actor: Actor, now: datetime) -> None:
+    """The one spread row of a move request: an audit row `task.rank` with `cause` `spread` on the request's (first)
+    moved task, `shifted` the number of neighbours the request's spread shifted - 0 without a spread. Every move request
+    that changes a rank writes exactly one, as its last audit row, whether a spread happened or not, so the number of
+    the chain's rows a move writes, and where they stand, depend on the moved tasks alone (ADR-906 section 12,
+    invariant 2); no list answers the row (`agent_hub.audit.query.HIDDEN`)."""
+    audit(connection, actor, "task.rank", task, now, detail={"cause": SPREAD, "shifted": shifted})
 
 
 def anchor_detail(anchor: Anchor, anchor_wg: UUID, task: TaskRow) -> dict[str, str]:
@@ -472,7 +479,7 @@ def move_many(
             "UPDATE hub.task t SET rank = n.rank FROM unnest(%s::uuid[], %s::text[]) AS n(id, rank) WHERE t.id = n.id",
             (list(tasks), planned.ranks),
         )
-    store_neighbours(connection, planned, actor=actor, now=now)
+    shifted = store_neighbours(connection, planned)
     for task_id, old, new in zip(tasks, current, planned.ranks, strict=True):
         if old == new:
             # a moved task that already stood where the plan puts it (inside the gap, beside another moved task that
@@ -482,6 +489,8 @@ def move_many(
         detail = {"cause": MOVED, **anchor_detail(anchor, anchor_wg, task)}
         audit(connection, actor, "task.rank", task, now, detail=detail)
         effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
+    # the request's one spread row, last: spread or not (`audit_spread`)
+    audit_spread(connection, by_id[tasks[0]], shifted=shifted, actor=actor, now=now)
     return _answer(connection, tasks)
 
 

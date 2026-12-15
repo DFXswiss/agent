@@ -2282,11 +2282,17 @@ the band up to the next head has no room, from the gap's lower end downwards) by
 with room behind it, in the same transaction, keeping their order, and the moved tasks take ranks in the widened gap
 (the shortest rank of each of equal parts where the midpoints do not fit), so a move of several tasks fits whenever
 the gap holds as many ranks.
-Which neighbours the run takes depends on every task of the band, readable or not (a readable task further up is
-shifted exactly when the tasks before it stand packed), so a spread shows nowhere: each neighbour whose rank changes -
-also one the caller cannot read - gets an audit row `task.rank` (`cause` `spread`, no rank; ADR-906 §12, invariant 5)
-that no list answers a client (`GET /v1/orgs/{org}/audit`, `GET /v1/me/audit`, the process analysis) and no frame,
-nothing a client reads of it changes, and the answer names none.
+Which neighbours the run takes, and whether a move needs a spread at all, depends on every task of the band, readable
+or not (a readable task further up is shifted exactly when the tasks before it stand packed), so nothing a reader can
+fetch depends on it: a shifted neighbour - also one the caller cannot read - gets no audit row and no frame, nothing a
+client reads of it changes, and the answer names none; its overwritten rank is kept in `hub.row_history` (trigger
+`task_history_rank`), which no route answers.
+Every move request that changes a rank writes exactly one spread row - `task.rank` with `cause` `spread` on its
+(first) moved task, `shifted` the number of neighbours shifted, 0 without a spread - as the last of its audit rows,
+spread or not, and no list answers it (§4.11); so the number of the audit chain's rows a move writes, and where they
+stand, depend on the moved tasks alone.
+A move is refused (`409`, `rank`) when the 1600 neighbours on each side of its gap stand packed, readable or not: a
+bound the hub accepts (ADR-906 §3).
 A gap
 without room, and a deadlock with a writer of a neighbour's row (also of a request of the fields route that names
 `rank` and no field of the hierarchy or the keys), are `409 conflict` with `detail.reason` `rank`; nothing
@@ -2332,7 +2338,7 @@ A card stands in the column of the status its task's stored configuration gives 
 
 **Audit:** `board.put` (`topic_id`, `version`, `mode`, `swimlane`, `columns`, `created`), `board.archive`,
 `board.unarchive`, `board.remap` on the organization, target the board; `task.rank` (`cause` `moved` with the anchor
-where it stands in the task's workgroup, or `spread`, never listed) on the task; `task.fields` gains `rank` `moved`,
+where it stands in the task's workgroup, or `spread` with `shifted`, one per move request, never listed) on the task; `task.fields` gains `rank` `moved`,
 `before_task_id` and `after_task_id`.
 No audit detail names a rank.
 The reads append `read.org.topic.boards`,
@@ -2802,18 +2808,18 @@ Follow-up requests
   - Request → Response: `?before=&limit=&from=&to=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit
 
 **Rows no list answers.**
-Neither list - nor the device's audit read of a workgroup for a process analysis (§6.1) - answers the rows `task.rank` with `cause` `spread`: the
-neighbours a spread of the hub-internal rank shifted (§4.6.12, `agent_hub.audit.query.HIDDEN`).
-Which neighbours a spread shifts depends on every task of its band, readable or not, so whether such a row exists
-would tell a reader of tasks they cannot read (ADR-906 §12, invariant 2).
+Neither list - nor the device's audit read of a workgroup for a process analysis (§6.1) - answers the rows `task.rank`
+with `cause` `spread`: the one spread row of each move request of the hub-internal rank (§4.6.12,
+`agent_hub.audit.query.HIDDEN`), whose `shifted` depends on tasks the reader may not read (ADR-906 §12, invariant 2).
 The row is kept like every other (invariant 5): in the chain, in `…/audit/verify`, which recomputes the whole chain at
 the hub (a client receives no hash field and verifies no chain of its own), and in the export.
 Rows that no list answers exist already: a row without an organization whose actor is the hub or a device
 (`invite.release`, `relay_grant.put`) reaches neither list.
-`seq` is the row's place in the hub's one chain, so the distance of two `seq` a reader sees counts every row the hub
-wrote between them - of other organizations, of workgroups the reader cannot read (a `task.create` there), and of a
-spread's neighbours alike; that is the chain's numbering for every row a reader does not see, not a property of the
-rank.
+`seq` is the row's place in the hub's one chain, and one request's rows stand together in it (the audit lock is held
+to the commit): a move request writes one spread row always, after its other rows, so the distance of two `seq` a
+reader sees of one request never depends on a spread; between two requests it counts every row the hub wrote - of
+other organizations, of workgroups the reader cannot read (a `task.create` there) -, the chain's numbering for every
+row a reader does not see.
 - Endpoint: `GET /v1/orgs/{org}/audit/verify`
   - Right: org:admin
   - Request → Response: → `{ok,head:{seq,hash},checkpoint}`
