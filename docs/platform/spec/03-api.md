@@ -3613,7 +3613,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     with `{mergeable, mergeable_for, mergeable_current, mergeable_pending_since, ci, ci_counts, review1, review2, comments, comment}`;
     and `{class, counted, merge_ready, release, read_at, written_by, delivery_seq, task, ignored}`.
   - At most 1000 per page, newest repository row and number first; `more` true: the next page with `after` the ID `next`; an `after` that names no pull request of the organization is `400 request_invalid`.
-  - `repo` an `owner/name` or an alias, `state` default `open`, `task=none` only those without a task; `task` is `{id, number, state, living, source, role}` or null.
+  - `repo` an `owner/name` or an alias, `state` default `open`, `task=none` only those without a task; `task` is the responsible task of ADR-1137 §6 (`agent_hub.pulls.tasks.responsible_join`, in the route's one statement), `{id, number, state, last_activity_at, living, via, source, role}` (`via` `created`, `working`, `created_closed` or `title`), or null.
   - The release pull requests are listed only when asked for: `release=1` or `class=release` lists only them, without either none of them, and `release=0` leaves them out also with `class=release`.
   - `ignored=0` (the default) leaves out the pull requests the caller ignores, `ignored=1` lists only them - release or not, unless `release` or `class` says otherwise; each says `ignored` accordingly **(ADR-1035 amendment 1)**.
 - Method and path: `GET /v1/orgs/{org}/pulls/changes?since&after&ignored`
@@ -4166,12 +4166,23 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     With its hold of up to 20 s (`agent_hub.hostbridge.routes.HOLD`) this route is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 - Endpoint: `POST /v1/device/pr-involvement` **(ADR-650)**
   - Right: device:session
-  - Request → Response: `{session_id,operation_id,epoch,tag,role,sealed}` → `{replayed}`: a succeeded operation of the session - a main session or a subagent - touched the pull request of the opaque tag (`agent_hub.contexts.involvement`): rights as for `POST /v1/device/pr-links`, the epoch one of the workgroup (`400` at `/epoch`);
+  - Request → Response: `{session_id,operation_id,epoch,tag,role,sealed,pull?}` → `{replayed}`: a succeeded operation of the session - a main session or a subagent - touched the pull request of the opaque tag (`agent_hub.contexts.involvement`): rights as for `POST /v1/device/pr-links`, the epoch one of the workgroup (`400` at `/epoch`);
     the operation must be known with its end (`404 not_found` otherwise, so the runner retries while it is on its way), the session's and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`created` or, when it found the pull request open already, `adopted` - `github.create_pull_request`, `pushed` - `github.push`, `rebased` - `github.rebase`,
     `resolved_conflicts` - `github.merge_base`, `commented`/`reviewed` - `github.comment`, `reviewed` - `review.verdict`, `updated` - `github.update_pull_request`, `merged` - `github.merge`, `read` - `github.get_pull_request`/`list_commits`/`list_reviews`; `400` at `/role` otherwise).
     The row takes the operation's ID, the session's task and the hub's time of the operation's end; the same row again (also sealed anew) is `replayed`, the ID with another tag or role `409 id_conflict`; audit `pr.involved {epoch, role}`.
     **ADR-608 amendment of 2026-12-12:** a new row of `created`, `adopted` or `resolved_conflicts` for a tag no link names yet links that tag to the session's task with the row's sealed body, as the device's `POST /v1/device/pr-links` would (audit `session.pr_linked {epoch}`, the task's attention record and its `task` frame), so the conflict watch assigns it;
-    a tag linked already, to whichever task, stays as it is
+    a tag linked already, to whichever task, stays as it is.
+    **ADR-1137 §6:** the body may carry `pull {repo, number}` (`repo` `owner/name`, `number` 1–2147483647), the pull request in the clear, which a device sends only for a repository of `GET /v1/device/core-repos`;
+    for a session of the organization of `AGENT_HUB_CORE_REPOS_ORG` and a repository the hub lists (`core_repo`, not unlisted) the hub writes, with a new row and in its transaction, the task link `core_pull_task` (the row's ID, task, session, operation, role and time, `source` `operation`; `agent_hub.pulls.tasks.link_operation`; a replay writes none);
+    a `pull` of a session outside that organization (or on a hub without it) is refused `400 request_invalid` at `/pull` before anything is stored, so a device that breaks another organization's opaque tag is visible;
+    a `pull` of a repository not or no longer listed is stored nowhere and changes nothing else.
+    The responsible task of a core pull request (`agent_hub.pulls.tasks.responsible`; the routes of ADR-1137 §7 join the same rule, `responsible_join`, into their one statement) follows the rule of ADR-1137 §6 (the owner's requirement of 2026-12-14, point 3) with the conflict watch's working roles:
+    the open task of the newest `created` row (`via` `created`), else the newest open task with a row in `watch.WORKING_ROLES` (`working`; a `read` row alone never counts), else the closed creator (`created_closed`), else the title's task (`title`), else none
+- Endpoint: `GET /v1/device/core-repos` **(ADR-1137 §6)**
+  - Right: device:wg
+  - Request → Response: → `{org_id,repositories:[owner/name]}`: the organization of `AGENT_HUB_CORE_REPOS_ORG` and the core repositories the hub lists for it (`core_repo`, not unlisted, with a name; lower case, sorted) for a device assigned to a workgroup of that organization; `org_id` null and an empty list for every other device or without that organization (`agent_hub.pulls.tasks.device_list`).
+    The device adds `pull` to `POST /v1/device/pr-involvement` only for a row of an operation of that organization and one of these repositories (the hub decides, E-76); a row of another organization stays opaque.
+    Read audit `read.device.core_repos`
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): a
 > runner device of the platform no longer holds the workgroup key, so it cannot tag, seal and register pull-request
