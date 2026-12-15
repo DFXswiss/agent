@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -284,6 +285,54 @@ def test_above_the_device_lines_the_devices_carry_no_points(watch: Watch, migrat
     assert len(limited["devices"]) == capacity.DEVICE_LINES
     assert limited["device_points"] is True
     assert [values(device["points"])[0] for device in limited["devices"]] == [37.5] * capacity.DEVICE_LINES
+
+
+def test_the_free_values_from_the_database_equal_the_loop_over_the_device_steps(
+    watch: Watch, migrated_db: HubDatabase
+) -> None:
+    """Above the device lines the database computes each device's free value per step (`device_frees`): the same
+    values in the same order as the loop over `device_steps`, so the same totals bit for bit - every range, raw and
+    rolled up, with a device that joined within the window and one without CPUs."""
+    devices = [watch.own, watch.shared]
+    for _ in range(3):
+        added = watch.world.device()
+        watch.world.join(watch.mine, added, wgs={watch.mine.default_wg: "device"})
+        devices.append(added)
+    _restamp(
+        migrated_db,
+        "UPDATE hub.membership_entry SET received_at = received_at - interval '100 days' WHERE received_at > %s",
+        watch.now() - timedelta(days=1),
+    )
+    stamp(migrated_db, watch.mine.id, joined_seq(watch, devices[-1]), watch.now() - timedelta(days=3, minutes=7))
+    for count, device in zip((8, 4, 16, 2, None), devices, strict=True):
+        cpus(watch, device, count)
+    rolled_to(watch, watch.now())
+    fill_history(watch, [("device", device.id) for device in devices], 91)
+    for index in range(30):
+        device_sample(watch, devices[index % 5], watch.now() - timedelta(minutes=index * 7), index * 0.37, 900 + index)
+    back_fill(watch)
+    back_fill_steps(watch, limit=10)
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        for range_id in capacity.RANGES:
+            found = window(watch, range_id)
+            listed, _ = capacity.members(connection, UUID(watch.mine.id), found)
+            assert len(listed) == 5
+            plan = capacity.device_plan(found, *capacity.progress(connection), capacity.steps_progress(connection))
+            steps = capacity.device_steps(connection, [device.device_id for device in listed], found, plan)
+            loop: dict[int, list[float | None]] = {}
+            for member in listed:
+                for index, values in steps.get(member.device_id, {}).items():
+                    if index in member.steps(found):
+                        loop.setdefault(index, []).append(capacity.device_free(values[0], member.cpus, *values[1:]))
+            frees = capacity.device_frees(connection, listed, found, plan)
+            assert frees == loop, range_id
+            assert len(frees) > 0
+            totals = {index: capacity.total_free(values) for index, values in frees.items()}
+            assert totals == {index: capacity.total_free(values) for index, values in loop.items()}
+        assert capacity.device_frees(connection, [], found, plan) == {}
+    body = answer(watch.admin, PATHS[0], watch.mine.id, "90d")
+    assert body["device_points"] is False
+    assert sum(1 for _, value in body["points"] if value is not None) > 0
 
 
 def test_the_cap_of_the_device_list_is_said(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:

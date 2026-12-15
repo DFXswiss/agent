@@ -876,6 +876,7 @@ The rollup pass keeps both tables for every bucket a received sample touches and
 Both reads give the same people with the same figures for samples within the lifetime of their session plus one bucket (`SESSION_GRACE`) and a work VM that keeps its session; the per-session read takes a session by its lifetime and grace also in the rolled-up parts, the per-person read only in the raw part.
 A two-hour row holds sums, never averages, in `numeric`: per gauge the samples that measured it and the sum of each 5-minute average times its samples, so a step summed from either table gives exactly the same figure.
 Both routes are held to the bound of 100 ms for every single request at the hub (CONTRIBUTING.md, "Every hub call within 100 ms"); a median is no bound, so a measurement of them names the slowest single request of each series.
+Measured through the hub app (20 requests per range after one warm request, `Server-Timing` of the hub and the route's own function, a work VM of 4 CPUs with PostgreSQL 16 after `VACUUM ANALYZE`) on synthetic data of 90 days: the runner usage with 5 000, 24 000 and 150 000 sessions of 20 people (a work VM for every third session, 300 running) took at most 19, 17 and 34 ms in its database part for every range; the slowest single request at the hub is named in the pull request of the measurement (follow-up of #1234).
 There is no forecast part.
 
 **Free device capacity (chart 1).**

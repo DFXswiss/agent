@@ -303,6 +303,58 @@ def device_steps(
     (`Plan.tail`) the raw samples grouped into the 5-minute rollup rows the next pass writes of them."""
     if not ids:
         return {}
+    query, params = _device_query(ids, window, plan)
+    connection.execute(f"SET LOCAL work_mem = '{WORK_MEM}'")
+    found: dict[str, dict[int, tuple[Any, ...]]] = {}
+    for row in connection.execute(query, params).fetchall():
+        found.setdefault(row[0], {})[row[1]] = row[2:]
+    return found
+
+
+def _share(used: str, whole: str) -> str:
+    """`read.share` in SQL, in `float8` as Python computes it."""
+    return (
+        f"CASE WHEN {used} IS NULL OR {whole} IS NULL OR {whole} <= 0 OR {used} > {whole} THEN NULL"
+        f" ELSE {used}::float8 / {whole}::float8 END"
+    )
+
+
+def device_frees(
+    connection: Connection, devices: Sequence[Member], window: Window, plan: Plan
+) -> dict[int, list[float | None]]:
+    """`step index -> the device-free values of the devices counted in the step`, in the order of `devices`: what the
+    Python loop of `capacity` collects from `device_steps`, computed in the database - each device's share by the
+    rule of `device_free` (`read.share` in `float8`, as Python's `float`), only in the steps of its membership
+    (`Member.steps`) - so a window of many devices hands over one array per step instead of a row per device and step.
+    The product stays Python's (`total_free`), over the same values in the same order, so both give the same figure."""
+    if not devices:
+        return {}
+    query, params = _device_query([device.device_id for device in devices], window, plan)
+    counted = [device.steps(window) for device in devices]
+    params.update(
+        {
+            "member_ids": [device.device_id for device in devices],
+            "member_cpus": [device.cpus for device in devices],
+            "member_low": [steps.start for steps in counted],
+            "member_high": [steps.stop for steps in counted],
+        }
+    )
+    free = f"(1 - {_share('s.cpu', 'd.cpus')}) * (1 - {_share('s.used', 's.present')})"
+    connection.execute(f"SET LOCAL work_mem = '{WORK_MEM}'")
+    rows = connection.execute(
+        f"WITH s (id, step, cpu, used, present) AS ({query}),"
+        " d AS (SELECT * FROM unnest(%(member_ids)s::text[], %(member_cpus)s::int[], %(member_low)s::int[],"
+        " %(member_high)s::int[]) WITH ORDINALITY AS d (id, cpus, low, high, ord))"
+        f" SELECT s.step, array_agg({free} ORDER BY d.ord) FROM s JOIN d ON d.id = s.id"
+        " WHERE s.step >= d.low AND s.step < d.high GROUP BY s.step",
+        params,
+    ).fetchall()
+    return {int(row[0]): list(row[1]) for row in rows}
+
+
+def _device_query(ids: Sequence[str], window: Window, plan: Plan) -> tuple[str, dict[str, Any]]:
+    """The query of `device_steps`: `(device, step index, cpu_ratio, mem_used_bytes, mem_limit_bytes)` per device and
+    step in which it sent a sample, with its parameters."""
     params: dict[str, Any] = {"ids": list(ids), "start": window.start, "end": window.end, "step": window.step}
     queries = []
     if plan.steps is not None:
@@ -348,11 +400,7 @@ def device_steps(
                 f"SELECT entity_id, {_INDEX.format(start=bucket)}, {values} FROM ({units}) u"
                 f" GROUP BY entity_id, {bucket}"
             )
-    connection.execute(f"SET LOCAL work_mem = '{WORK_MEM}'")
-    found: dict[str, dict[int, tuple[Any, ...]]] = {}
-    for row in connection.execute(" UNION ALL ".join(queries), params).fetchall():
-        found.setdefault(row[0], {})[row[1]] = row[2:]
-    return found
+    return " UNION ALL ".join(queries), params
 
 
 DEVICE_LINES = 3
@@ -422,11 +470,17 @@ def capacity(connection: Connection, org: UUID, user: UUID, window: Window) -> d
         read.readable_wgs(connection, org, user)
         devices, truncated = members(connection, org, window)
         plan = device_plan(window, *progress(connection), steps_progress(connection))
-        found = device_steps(connection, [device.device_id for device in devices], window, plan)
+        lines = len(devices) <= DEVICE_LINES
+        found: dict[str, dict[int, tuple[Any, ...]]] = {}
+        frees: dict[int, list[float | None]] = {}
+        if lines:
+            found = device_steps(connection, [device.device_id for device in devices], window, plan)
+        else:
+            # without device lines the database hands over the device-free values per step
+            frees = device_frees(connection, devices, window, plan)
     moments = window.moments()
-    lines = len(devices) <= DEVICE_LINES
     shown = []
-    free: list[list[float | None]] = [[] for _ in moments]
+    free: list[list[float | None]] = [frees.get(index, []) for index in range(len(moments))]
     for device in devices:
         points: list[list[Any]] = [[moment, None] for moment in moments] if lines else []
         counted = device.steps(window)
