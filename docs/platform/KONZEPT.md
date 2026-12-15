@@ -2612,6 +2612,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Auf DEV und STG leert sie ein Archiv, das seit der Wiederherstellung Zeilen gesammelt hat, ebenso; ein leeres berührt sie nicht.
   - **Bleibt:** die Metadaten entfernter Objekte (`context_object_removed`, `attachment_object_removed`), die Kopier-Trigger der Live-Tabellen, jede Live-Tabelle, `hub.row_history`, die Ereignisse und das Audit; die Audit-Kette wird nicht berührt und bleibt prüfbar (`agent-hub audit verify`).
   - **Zurück** nur aus einer Kopie von vor der Migration, etwa dem Wiederherstellungspunkt des Releases ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §8).
+- **Ergänzt am 2026-12-15 – gespeicherte Ereignis-Inhalte von vor dem 14.12. werden gelöscht, mit Platzhalter:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): „Event-Inhalte: Alle Events der Arten session.tool, operation.result, workvm.run und session.file, die vor dem 14.12.2026 00:00 UTC gespeichert wurden und grösser sind als die heutige Kürzungsgrenze ihrer Art, werden gelöscht – bei allen Tasks, auch laufenden (Owner: 'Alles vor dem 14.12.').
+    Umsetzung als Aufräum-Klasse des Hubs (storage-cleanup, mit Probelauf/dry run), keine Ad-hoc-SQL; die Lücke im Task-Verlauf soll im Web als 'Eintrag entfernt (Aufräumen 2026-12)' erkennbar sein statt still zu fehlen, soweit das ohne Signaturbruch der verbleibenden Events geht.“
+  - **Was:** eine Löschung gespeicherter Ereignisse, vom Auftraggeber entschieden, einmal und von Hand: die Aufräum-Klasse `event-contents-2026-12` von `agent-hub storage-cleanup` (Probelauf ohne `--apply`) entfernt jedes Ereignis der vier Arten,
+    das der Hub vor dem 2026-12-14 00:00 UTC gespeichert hat und dessen versiegelter Inhalt grösser als 8192 Byte ist, über die Datenbankfunktion `hub.prune_event_contents` (Migration `20261215135002_event_contents_cleanup`).
+    Der Hub öffnet kein Ereignis; die heutige Grenze ist deshalb eine gespeicherte Grösse: die 8192 Zeichen, auf die der Runner heute kürzt (`FIELD_CAP`).
+    Für `operation.result` und `session.file` kennt der heutige Schreiber keine Bytegrenze; dort ist 8192 Byte diese Lesart (offen beim Auftraggeber).
+    Erwarteter Gewinn in der Produktion laut Messung des Auftraggebers etwa 8,5 GB (Hochrechnung); der Probelauf nennt die genaue Zahl je Art.
+  - **Bleibt:** jedes andere Ereignis als signiertes Original; die Signaturen der verbleibenden Ereignisse bleiben gültig, denn ein Ereignis signiert nur seinen eigenen Kopf und Inhalt.
+    Die Wiederherstellung prüft weiter jede Signatur und jede Lücke (`event_pruned`), die Audit-Kette ist nicht berührt.
+  - **Platzhalter:** Für jedes entfernte Ereignis bleibt eine Zeile in `hub.event_removed` (Stelle, Art, Zeit, Session, Autor, Grund `cleanup-2026-12`; kein Inhalt, keine Signatur); der Chat zeigt an seiner Stelle „Eintrag entfernt (Aufräumen 2026-12)“ ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §3).
+  - **Zurück** nur aus einer Kopie von vor dem Lauf.
 
 <a id="e-67"></a>
 

@@ -518,6 +518,11 @@ New audit actions: `auth.method_add`,
   - Request → Response: `?after=&limit=&kinds=a,b&task=&session=&ref=` (`kinds`: at most 64, ADR-1049) → `{events:[{scope_seq,received_at,event}],next_after,head}`; newest first with `before=<scope_seq>` instead of `after` (both: `400 request_invalid`;
     KOR-44): the `limit` matching events below it in descending order plus `next_before` (the smallest returned `scope_seq` while older ones exist, else null); the watched kinds `session.terminal` and `browser.action` only when listed in `kinds`; the newest page: `before` above `head`, e.g. 9999999999999999; every filter applies; both directions are read in index order (ADR-086 §2);
     a page holds at most `limit` events and at most 4 MiB of stored event bytes (header, `ct`, `sig`), always at least one event, so the answer stays below the 8 MiB a signed client accepts; `next_after`/`next_before` point behind the last event served (HOT-29)
+- Endpoint: `GET /v1/scopes/{scope_id}/removed-events`
+  - Right: org:member (org scope) / wg:read (wg scope)
+  - Request → Response: `?task=&before=&limit=` (`task` required, else `400 request_invalid`; `limit` at most 1000) → `{removed:[{scope_seq,kind,ts,task,session,author,received_at,removed_at,reason}],next_before}`:
+    the placeholders of the task's events the cleanup class `event-contents-2026-12` removed (owner decision of 2026-12-15, ADR-111 addendum 2026-12-15), newest first below `before`; `next_before` is the smallest returned `scope_seq` while older ones exist, else null;
+    a placeholder is the hub's statement of where an event stood - the header facts the hub stored beside the content, no content and no signature; `reason` is `cleanup-2026-12`; read log `read.scope.removed_events`
 
 ### 4.5 Workgroups and devices
 

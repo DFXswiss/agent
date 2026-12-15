@@ -2811,6 +2811,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.waiting": {"properties": {}, "required": []},
     "read.push.key": {"properties": {}, "required": []},
     "read.scope.events": {"properties": {}, "required": []},
+    "read.scope.removed_events": {"properties": {}, "required": []},
     "read.session.get_context": {
         "properties": {
             "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],

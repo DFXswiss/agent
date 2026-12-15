@@ -159,6 +159,15 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
   of `hub.device_response`, not cleaned, E-66) and the pictures inside the context checkpoints stored before that day
   (ADR-072 addendum).
 - `terminal` (`event`): every stored `session.terminal` event through `hub.prune_terminal` (rule E-46, ADR-111 §2).
+- `event-contents-2026-12` (`event`, the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15): every stored
+  `session.tool`, `operation.result`, `workvm.run` and `session.file` event the hub stored before 2026-12-14 00:00 UTC
+  whose sealed content is larger than 8192 bytes, of every task (running ones too), through
+  `hub.prune_event_contents`, accounted for in `event_pruned`.
+  `session.tool` and `session.file` go only at or below the audit job's cover; one above it stays until a later run.
+  Each removed event leaves a placeholder in `hub.event_removed`, which the chat shows as „Eintrag entfernt (Aufräumen
+  2026-12)“ where the event stood.
+  Its dry-run line adds `"kinds": {"<kind>": [rows, sealed bytes]}`; the sealed bytes are what its apply reports.
+  Expected on production: about 8.5 GB (the owner's extrapolation).
 
 The former `--phase terminal` and `--phase browser` name the classes `terminal` and `browser-pictures`; without
 `--apply` they are a dry run too.
@@ -204,7 +213,7 @@ How it runs:
 - Output, one JSON line each: `{"before": {database, tables, kinds}}`, then per class the dry run's
   `{"class", "table", "rows", "bytes", "reason"}` or the apply's `{"class", "table", "removed", "bytes", "seconds"}`,
   and after an apply `{"after": …}`.
-  The two event classes report in an apply the sealed bytes `event_pruned` counts.
+  The three event classes report in an apply the sealed bytes `event_pruned` counts.
   Keep the lines in the incident or change record: they are the measurement.
 - Exit codes: 0 done, 1 a class skipped for its lock, 2 configuration error (also `--apply` without `--class`, or with
   `--measure`), 3 database not reachable.
@@ -214,6 +223,11 @@ How it runs:
   count(*) FROM hub.event e WHERE e.scope_id = h.scope_id) + COALESCE(p.events, 0);` returns no row.
   A restore check of
   an export (`agent-hub restore` into an empty database) verifies the same with the XOR of the seqs.
+- After `--apply --class event-contents-2026-12`: `SELECT kind, count(*) FROM hub.event WHERE
+  hub.event_contents_2026_12(kind, size, received_at) GROUP BY kind;` names only `session.tool` and `session.file`
+  events above the audit job's cover (none once it caught up and the class ran again), the same scope check as above
+  returns no row, and `SELECT kind, count(*), sum(size) FROM hub.event_removed GROUP BY kind;` equals the dry run's
+  `kinds`.
 - The deletion cannot be undone: only a backup taken before it still holds the rows.
   For the terminal recordings,
   remove those backups too when their retention allows, so that no copy of the recordings is kept (rule E-46).

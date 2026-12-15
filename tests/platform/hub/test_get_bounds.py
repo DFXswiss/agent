@@ -277,6 +277,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",
+    "/v1/scopes/{scope_id}/removed-events": "paged",  # `before` and `limit` (owner decision of 2026-12-15)
     "/v1/sessions/{session}": "capped:1000",
     "/v1/sessions/{session}/orchestrator": "structural: one session's availability and newest pairing",
     "/v1/stream": "structural: the live channel, bounded per connection (4 096 frames / 8 MiB, then resync)",

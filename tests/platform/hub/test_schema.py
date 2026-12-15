@@ -1924,6 +1924,24 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "event_audit_cover": [("scope_id", U), ("covered_seq", BI)],
     # what the terminal cleanup removed per scope (HOT-37, migration 0051, ADR-111 section 2)
     "event_pruned": [("scope_id", U), ("events", BI), ("seq_xor", BI), ("bytes", BI), ("updated_at", TS)],
+    # the placeholders of the event contents the cleanup removed (owner's decision of 2026-12-15, migration
+    # 20261215135002_event_contents_cleanup, ADR-111 addendum 2026-12-15)
+    "event_removed": [
+        ("scope_id", U),
+        ("scope_seq", BI),
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("author_id", U),
+        ("kind", T),
+        ("ts", TS),
+        ("size", INT),
+        ("received_at", TS),
+        ("reason", T),
+        ("removed_at", TS),
+    ],
     # the subscription refuses the read of its quotas (KOR-40, migration 0016)
     "quota_unreadable": [("owner_id", U), ("since", TS), ("device_id", U)],
     # the use of a further subscription as its owner's client tells it (KOR-69, migration 0034, ADR-090 section 3)
@@ -2571,6 +2589,9 @@ APPEND_ONLY = (
     "merge_obligation",
     "merge_obligation_step",
     "merge_review",
+    # the placeholders of removed event contents (owner's decision of 2026-12-15, migration
+    # 20261215135002_event_contents_cleanup)
+    "event_removed",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -2595,6 +2616,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "scope_epoch": ("scope", "scope_id", "epoch"),
     "key_wrap": ("scope", "scope_id", "epoch", "recipient_id"),
     "event": ("scope_id", "scope_seq"),
+    "event_removed": ("scope_id", "scope_seq"),  # one placeholder per removed event (20261215135002)
     "task_transition": ("task_id", "seq"),
     "session_transition": ("session_id", "seq"),
     "session_release": ("session_id", "seq"),
@@ -2818,6 +2840,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("request_nonce_owner",),
             ("prune_browser",),
             ("prune_terminal",),
+            # the owner's rule of 2026-12-15 on stored event contents and the one way they leave the event table
+            # (migration 20261215135002_event_contents_cleanup)
+            ("event_contents_2026_12",),
+            ("prune_event_contents",),
             ("refuse_change",),
             ("session_agent_path",),
             ("session_binding_fixed",),
@@ -3405,8 +3431,10 @@ def _privileges(connection: psycopg.Connection[Any], role: str, table: str) -> s
 def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> None:
     for table in EXPECTED:
         granted = _privileges(owner, migrated_db.writer_role, table)
-        if table == "schema_version" or table in KEEP_TABLES:
-            # the keep tables are written by their triggers only (rule E-66): the hub code cannot forge a row
+        if table in ("schema_version", "event_removed") or table in KEEP_TABLES:
+            # the keep tables are written by their triggers only (rule E-66): the hub code cannot forge a row; the
+            # placeholders of removed event contents only by `hub.prune_event_contents` (owner's decision of
+            # 2026-12-15, migration 20261215135002_event_contents_cleanup)
             assert granted == {"SELECT"}, table
         elif table in (
             "event_audit_cover",
@@ -3610,6 +3638,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "task_workflow_status",
         "prune_terminal",
         "prune_browser",
+        "event_contents_2026_12",
+        "prune_event_contents",
         "device_presence_kept",
         "keep_row",
         "keep_in_place",

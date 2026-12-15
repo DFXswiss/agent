@@ -1,0 +1,135 @@
+// The placeholders of removed events (the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15): the answer of
+// `GET /v1/scopes/{scope}/removed-events` is parsed strictly, read once per opened chat into the slice `removed`
+// (a failure leaves the chat as before), and each placeholder stands in the timeline where its event stood – also in
+// its session's chat, never in another's – as the neutral row „Eintrag entfernt (Aufräumen 2026-12)“.
+import { describe, expect, it, vi } from 'vitest';
+import { loadRemoved, parseRemoved, type RemovedEntry } from '../../../src/core/chat/removed';
+import { buildTimeline, REMOVED_KIND, selectTimeline } from '../../../src/core/chat/timeline';
+import { createI18n } from '../../../src/core/i18n';
+import { createStore } from '../../../src/core/store';
+import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
+import { setRemoved } from '../../../src/core/store/slices/removed';
+import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
+import type { TasksContext } from '../../../src/core/tasks/pull';
+
+const WG = 'wg';
+const TASK = 'task-1';
+const MAIN = 'main-1';
+
+const task: TaskRow = {
+  task_id: TASK,
+  org_id: 'org',
+  wg_id: WG,
+  owner_id: 'u1',
+  state: 'working',
+  state_reason: null,
+  created_at: '2026-11-21T12:00:00.000Z',
+  state_at: '2026-11-21T12:00:00.000Z',
+  last_activity_at: '2026-11-21T12:00:00.000Z',
+  closed_at: null,
+  main_session_id: MAIN,
+  title_event_id: null,
+};
+
+function event(seq: number, kind = 'session.output'): EventEntry {
+  const header = {
+    id: `id-${seq}`,
+    kind,
+    task: TASK,
+    session: MAIN,
+    author: 'd1',
+    ts: `2026-11-21T12:00:0${seq}.000Z`,
+  };
+  return {
+    org: 'org',
+    scopeId: WG,
+    scopeSeq: seq,
+    receivedAt: '2026-11-21T12:00:09.000Z',
+    event: { header },
+    status: 'verified',
+    code: null,
+    header,
+    body: { text: `t${seq}` },
+  };
+}
+
+const placeholder = (seq: number, session: string | null = MAIN): RemovedEntry => ({
+  scopeSeq: seq,
+  kind: 'workvm.run',
+  ts: `2026-11-21T12:00:0${seq}.000Z`,
+  session,
+  reason: 'cleanup-2026-12',
+});
+
+const wire = (seq: number, overrides: Record<string, unknown> = {}) => ({
+  scope_seq: seq,
+  kind: 'workvm.run',
+  ts: `2026-11-21T12:00:0${seq}.000Z`,
+  task: TASK,
+  session: MAIN,
+  author: 'd1',
+  received_at: '2026-11-21T12:00:09.000Z',
+  removed_at: '2026-12-16T08:00:00.000Z',
+  reason: 'cleanup-2026-12',
+  ...overrides,
+});
+
+describe('removed events', () => {
+  it('parses the placeholders of the answer and leaves out what is none', () => {
+    expect(parseRemoved({ removed: [wire(2), wire(3, { session: null })], next_before: null })).toEqual([
+      placeholder(2),
+      placeholder(3, null),
+    ]);
+    expect(parseRemoved({ removed: [wire(0), wire(2, { kind: 7 }), wire(2, { session: 1 }), 'x'] })).toEqual([]);
+    expect(parseRemoved(null)).toEqual([]);
+    expect(parseRemoved({ removed: 'x' })).toEqual([]);
+  });
+
+  it('stands where the removed event stood, as a neutral row', () => {
+    const scope = { entries: new Map([1, 3].map((seq) => [seq, event(seq)])) };
+    const items = buildTimeline({ task, sessions: {}, scope, removed: [placeholder(2)] });
+    expect(items.map((item) => [item.key, item.kind, item.source])).toEqual([
+      ['e1', 'session.output', 'event'],
+      ['r2', REMOVED_KIND, 'removed'],
+      ['e3', 'session.output', 'event'],
+    ]);
+    expect(items[1]!.body).toEqual({ kind: 'workvm.run', reason: 'cleanup-2026-12' });
+    // the session chat shows its own placeholders only; below the chat's floor none
+    expect(
+      buildTimeline({
+        task,
+        sessions: {},
+        scope,
+        session: MAIN,
+        removed: [placeholder(2), placeholder(4, 'other')],
+      }).map((item) => item.key),
+    ).toEqual(['e1', 'r2', 'e3']);
+    expect(
+      buildTimeline({ task, sessions: {}, scope, floor: 3, removed: [placeholder(2)] }).map((item) => item.key),
+    ).toEqual(['e3']);
+  });
+
+  it('is read into the store once per chat and joins the selected timeline', async () => {
+    const store = createStore();
+    putTasks(store, [task]);
+    putEvents(store, WG, [event(1), event(3)]);
+    const select = selectTimeline(WG, TASK);
+    expect(select(store.getState()).map((item) => item.key)).toEqual(['e1', 'e3']);
+    const request = vi.fn().mockResolvedValue({ removed: [wire(2)], next_before: null });
+    const context = { store, client: { request } } as unknown as TasksContext;
+    await loadRemoved(context, WG, TASK);
+    expect(request).toHaveBeenCalledWith('GET', `/v1/scopes/${WG}/removed-events?task=${TASK}&limit=1000`);
+    expect(store.getState().removed.byTask[TASK]).toEqual([placeholder(2)]);
+    expect(select(store.getState()).map((item) => item.key)).toEqual(['e1', 'r2', 'e3']);
+    // a hub without the route: nothing changes
+    const failing = { store, client: { request: vi.fn().mockRejectedValue(new Error('not_found')) } };
+    setRemoved(store, 'task-2', []);
+    await loadRemoved(failing as unknown as TasksContext, WG, 'task-3');
+    expect(store.getState().removed.byTask['task-3']).toBeUndefined();
+  });
+
+  it('names the placeholder in both languages', () => {
+    expect(createI18n('de').t('task.chat.removed')).toBe('Eintrag entfernt (Aufräumen 2026-12)');
+    expect(createI18n('en').t('task.chat.removed')).toBe('Entry removed (cleanup 2026-12)');
+  });
+});

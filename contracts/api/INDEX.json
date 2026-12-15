@@ -694,6 +694,26 @@
     },
     {
       "method": "GET",
+      "path": "/v1/scopes/{scope_id}/removed-events",
+      "name": "scope-removed-events-get",
+      "section": "4.4",
+      "auth": "browser",
+      "rights": [
+        "org:member",
+        "wg:read"
+      ],
+      "path_params": {
+        "scope_id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/scope-removed-events-get.request.json",
+      "response": "api/scope-removed-events-get.response.json",
+      "read_resource": "scope.removed_events",
+      "streaming": false,
+      "owner": "CTR-01"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}",
       "name": "workgroup-get",
       "section": "4.5",

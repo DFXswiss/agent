@@ -88,21 +88,23 @@ class Store:
         scope: UUID = WG,
         covered: bool = True,
         received_at: datetime | None = None,
+        task: UUID | None = None,
     ) -> int:
-        """One stored event of the scope (its `scope_seq`), with the scope head moved and, when `covered`, the audit
-        job's cover with it."""
+        """One stored event of the scope (its `scope_seq`), of `task` when given, with the scope head moved and, when
+        `covered`, the audit job's cover with it."""
         seq = self.seq.get(scope, 0) + 1
         self.seq[scope] = seq
         now = self.now()
         self.execute(
             "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id, author_id,"
             " author_kind, kind, ref, epoch, ts, lh, header_text, ct, sig, size, received_at)"
-            " VALUES (%s, %s, %s, 'wg', %s, %s, NULL, %s, %s, 'device', %s, '', 1, %s, 0, '{}', %s, %s, %s, %s)",
+            " VALUES (%s, %s, %s, 'wg', %s, %s, %s, %s, %s, 'device', %s, '', 1, %s, 0, '{}', %s, %s, %s, %s)",
             scope,
             seq,
             UUID(new_id()),
             ORG,
             WG,
+            task,
             session,
             DEVICE,
             kind,

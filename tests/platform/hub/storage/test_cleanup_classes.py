@@ -496,6 +496,14 @@ def events(scene: Scene) -> None:
         seq = store.event(session, "browser.action", size=500)
         scene.expect("browser-pictures", "event", f"{WG}:{seq}")
     store.event(session, "session.output")
+    # event-contents-2026-12: the four kinds stored before 2026-12-14 above 8192 bytes (the hub clock of the tests is
+    # 2026-11-21); at the cap, a later day and another kind stay
+    for kind in ("session.tool", "operation.result", "workvm.run", "session.file"):
+        seq = store.event(session, kind, size=8193)
+        scene.expect("event-contents-2026-12", "event", f"{WG}:{seq}")
+        store.event(session, kind, size=8192)
+        store.event(session, kind, size=9000, received_at=datetime(2026, 12, 14, tzinfo=UTC))
+    store.event(session, "session.output", size=9000)
 
 
 def snapshot(owner: psycopg.Connection[Any]) -> set[tuple[str, str]]:
@@ -541,7 +549,8 @@ def records(out: io.StringIO) -> list[dict[str, Any]]:
     return [json.loads(line) for line in out.getvalue().splitlines()]
 
 
-EVENT_CLASSES = {"terminal", "browser-pictures"}
+EVENT_CLASSES = {"terminal", "browser-pictures", "event-contents-2026-12"}
+"""The event classes: their apply reports the sealed bytes (`size`), not `pg_column_size`."""
 
 
 def test_the_classes_follow_the_owners_decision_of_2026_12_14() -> None:
@@ -557,6 +566,7 @@ def test_the_classes_follow_the_owners_decision_of_2026_12_14() -> None:
         "history-capacity-measured",
         "browser-pictures",
         "terminal",
+        "event-contents-2026-12",
     )
     tables = {item.table for item in classes.CLASSES}
     assert not {table for table in tables if "attachment" in table or "rollup" in table}
@@ -620,6 +630,11 @@ def test_each_class_counts_and_removes_exactly_its_rows(
         lines = records(out)
         assert list(lines[0]) == ["before"]
         line = next(item for item in lines[1:] if item["class"] == name)
+        if name == "event-contents-2026-12":
+            # the sealed bytes per kind, the bytes its apply reports (`test_event_contents.py`)
+            assert line.pop("kinds") == {
+                kind: [1, 8193] for kind in ("session.tool", "operation.result", "workvm.run", "session.file")
+            }
         assert line == {
             "class": name,
             "table": table,

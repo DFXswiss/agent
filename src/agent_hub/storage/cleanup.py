@@ -3,7 +3,8 @@
 
 **A dry run by default.** Without `--apply` the command removes nothing: it prints the size of the database and of
 every table (`before`) and, per class of `agent_hub.storage.classes` (all, or those named with `--class`), one line
-`{"class", "table", "rows", "bytes", "reason"}` - what the class would remove now. It runs as the hub's writer role
+`{"class", "table", "rows", "bytes", "reason"}` - what the class would remove now; a class that names several event
+kinds (`event-contents-2026-12`) adds `"kinds": {"<kind>": [rows, bytes]}`. It runs as the hub's writer role
 (the configuration of the hub process), which may read every table. A class whose table does not exist on this hub
 (an archive that `20261214104832_drop_unneeded_archives` dropped before `20261214151831_restore_archives` of #1182
 restored it) reports 0 rows and adds `"blocked"` with the reason,
@@ -115,6 +116,7 @@ def dry_run(run: Run, names: tuple[str, ...] | None = None, *, kinds: bool = Fal
         with run.pool.connection() as connection:
             blocked = item.blocked(connection)
             found[item.name] = item.found(connection, run.now)
+            per_kind = item.by_kind(connection)
         record: dict[str, Any] = {
             "class": item.name,
             "table": item.table,
@@ -122,6 +124,8 @@ def dry_run(run: Run, names: tuple[str, ...] | None = None, *, kinds: bool = Fal
             "bytes": found[item.name].bytes,
             "reason": item.reason,
         }
+        if per_kind is not None:
+            record["kinds"] = {kind: [counted.events, counted.bytes] for kind, counted in per_kind.items()}
         if blocked:
             record["blocked"] = blocked
         run.emit(record)

@@ -8,6 +8,12 @@
   unknown or foreign scope is `404 not_found`): `?after=&limit=&kinds=a,b&task=&session=&ref=` through
   `agent_hub.events.read.read_events`, or newest first with `before=` instead of `after=` (both: `400
   request_invalid`; the answer adds `next_before`, KOR-44); read log `read.scope.events`.
+- `GET /v1/scopes/{scope_id}/removed-events` (browser; the same rights; read log `read.scope.removed_events`): `?task=` (required) `&before=
+  &limit=` - the placeholders of the task's events the cleanup class `event-contents-2026-12` removed (the owner's
+  decision of 2026-12-15, `agent_hub.events.removed`), newest first, at most `limit` (default and largest
+  `removed.REMOVED_MAX`), `next_before` while older ones exist; without `task` `400 request_invalid`. A placeholder
+  holds the event's place, kind, time, session and author - no content, no signature; the web shows it as „Eintrag
+  entfernt (Aufräumen 2026-12)“.
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from agent_hub.agents.identity import actor
 from agent_hub.errors import HubError
 from agent_hub.events import notify, read
+from agent_hub.events import removed as removed_events
 from agent_hub.events.store import ROUTED_KINDS, StoredEvent, append_events, served
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
@@ -155,6 +162,58 @@ def scope_page(
             before=before,
         )
     return page.to_json()
+
+
+def removed_page(
+    context: HubContext, user: UUID, scope_id: UUID, task: UUID, *, before: int | None, limit: int
+) -> dict[str, Any]:
+    """The body of `GET /v1/scopes/{scope_id}/removed-events` after the right check (the rights of the events read)."""
+    with context.pool.connection() as connection, connection.transaction():
+        scope = read.scope_of(connection, scope_id)
+        if scope is None:
+            raise HubError("not_found")
+        if scope.scope == "org":
+            rights.require(connection, user, rights.ORG_MEMBER, org_id=scope.org_id)
+        else:
+            rights.require(connection, user, rights.WG_READ, wg_id=scope.scope_id)
+        found, next_before = removed_events.removed_of_task(connection, scope_id, task, before=before, limit=limit)
+    return {"removed": [item.to_json() for item in found], "next_before": next_before}
+
+
+@router.get(
+    "/v1/scopes/{scope_id}/removed-events",
+    auth="browser",
+    right=("org:member", "wg:read"),
+    read_resource="scope.removed_events",
+)
+async def get_removed_events(
+    context: Context,
+    principal: CurrentPrincipal,
+    scope_id: str,
+    *,
+    task: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+) -> dict[str, Any]:
+    try:
+        scope = parse_uuid(scope_id)
+    except ValueError:
+        raise HubError("not_found") from None
+    try:
+        task_id = parse_uuid(task)
+    except ValueError:
+        raise HubError("request_invalid") from None
+    if task_id is None:
+        raise HubError("request_invalid")
+    return await asyncio.to_thread(
+        removed_page,
+        context,
+        cast(UUID, principal.principal_id),
+        cast(UUID, scope),
+        task_id,
+        before=None if before is None else parse_count(before, 0, 0, MAX_SEQ),
+        limit=parse_count(limit, removed_events.REMOVED_MAX, 1, removed_events.REMOVED_MAX),
+    )
 
 
 @router.get(

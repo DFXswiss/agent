@@ -76,6 +76,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " tool, file and run bodies capped at the source; the rest is the task's conversation",
         ),
         "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
+        "event_removed": (
+            "record",
+            "one placeholder per event the class event-contents-2026-12 removed (owner's decision of 2026-12-15), only"
+            " events stored before 2026-12-14: it never grows after that class ran",
+        ),
         "context_object": (
             "retention",
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/scope-removed-events-get.request.json",
+  "title": "GET /v1/scopes/{scope_id}/removed-events request",
+  "description": "query parameters",
+  "type": "object",
+  "properties": {
+    "task": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "required: the task whose placeholders are read (400 request_invalid without it)"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_seq",
+      "description": "newest first: the placeholders below this scope_seq"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_log"
+    }
+  },
+  "required": [
+    "task"
+  ],
+  "additionalProperties": false
+}

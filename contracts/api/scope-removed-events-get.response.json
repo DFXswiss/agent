@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/scope-removed-events-get.response.json",
+  "title": "GET /v1/scopes/{scope_id}/removed-events response",
+  "description": "Body of a successful response to GET /v1/scopes/{scope_id}/removed-events (03-api.md section 4.4): the placeholders of the task's events the cleanup class event-contents-2026-12 removed (owner decision of 2026-12-15, ADR-111 addendum 2026-12-15), newest first. A placeholder is the hub's statement of where an event stood, no content and no signature.",
+  "type": "object",
+  "properties": {
+    "removed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "scope_seq": {
+            "$ref": "../common.json#/$defs/seq"
+          },
+          "kind": {
+            "type": "string",
+            "pattern": "^[a-z_]+(\\.[a-z_]+)?$",
+            "maxLength": 64
+          },
+          "ts": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "author": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "received_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "removed_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "reason": {
+            "const": "cleanup-2026-12"
+          }
+        },
+        "required": [
+          "scope_seq",
+          "kind",
+          "ts",
+          "task",
+          "session",
+          "author",
+          "received_at",
+          "removed_at",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 1000
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_after",
+      "description": "the smallest returned scope_seq while older placeholders exist, else null"
+    }
+  },
+  "required": [
+    "removed",
+    "next_before"
+  ],
+  "additionalProperties": false
+}

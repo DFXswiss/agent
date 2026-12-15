@@ -341,6 +341,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.platform.waiting',
   'read.push.key',
   'read.scope.events',
+  'read.scope.removed_events',
   'read.session',
   'read.session.get_context',
   'read.session.get_metrics',

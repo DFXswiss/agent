@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-11-30); addendum 2026-12-07 (data volume alert); addendum 2026-12-08 (dead space and
 autovacuum, no file history, 32 MiB per checkpoint, no Git bundles); addendum 2026-12-12 (stored operations carry
-no file contents); the deletion rule of 1 December is replaced by
+no file contents); addendum 2026-12-15 (the stored event contents of before 2026-12-14 above today's cap go, with a
+placeholder); the deletion rule of 1 December is replaced by
 [E-66](../KONZEPT.md#e-66) (section 7, 2026-12-08); section 1 is sharpened by the owner's decision of 2026-12-12
 ([E-67](../KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)):
 **a checkpoint holds no workspace** - the hub stores no copies of code, git holds it
@@ -964,3 +965,44 @@ A missing `<archive>_no_truncate` of an archive with rows fails the run at its `
 `hub.context_object_removed` and `hub.attachment_object_removed` (the metadata of removed objects), the copy triggers on the live tables, every live table, the audit, the events and `hub.row_history` stay as they are; the audit chain is not touched and stays verifiable.
 On DEV and STG an archive that has collected rows since its restore is emptied as well; an empty one and a fresh database are not touched.
 The rows come back only from a copy taken before, such as the restore point of the release (ADR-618 section 1).
+
+## Addendum 2026-12-15: the stored event contents of before 2026-12-14 above today's cap go, with a placeholder
+
+The owner's decision of 2026-12-15, verbatim: „Event-Inhalte: Alle Events der Arten session.tool, operation.result, workvm.run und session.file, die vor dem 14.12.2026 00:00 UTC gespeichert wurden und grösser sind als die heutige Kürzungsgrenze ihrer Art, werden gelöscht – bei allen Tasks, auch laufenden (Owner: 'Alles vor dem 14.12.').
+Umsetzung als Aufräum-Klasse des Hubs (storage-cleanup, mit Probelauf/dry run), keine Ad-hoc-SQL; die Lücke im Task-Verlauf soll im Web als 'Eintrag entfernt (Aufräumen 2026-12)' erkennbar sein statt still zu fehlen, soweit das ohne Signaturbruch der verbleibenden Events geht.“
+It is a deviation from the rule that the hub never deletes such data ([E-66](../KONZEPT.md#e-66), `CONTRIBUTING.md`, `REVIEW.md`), for exactly these events, once, by hand.
+Expected gain on production by the owner's measurement: about 8.5 GB (an extrapolation); the dry run gives the exact figure before the apply.
+
+**Which events.**
+Section 3 says why they were stored: until the owner's decisions of 2026-12-12 a tool call kept its input and result, an operation its whole result, a run the head and tail of its output and a file change its patch; the hub cannot shorten a sealed event, only remove it.
+The cleanup class `event-contents-2026-12` of `agent-hub storage-cleanup` (`agent_hub.storage.contents`) names an event of the kinds `session.tool`, `operation.result`, `workvm.run` and `session.file` that the hub stored (`received_at`) before 2026-12-14 00:00 UTC and whose sealed content (`size`, the bytes of `ct`) is larger than 8192 bytes - in every task, running or not.
+The hub never opens an event, so „today's cap of its kind“ has to be a stored size.
+Today these kinds hold facts only (`agent_guest.contentfree`, `agent_runner.operations.contentfree`), and the one cap the runner applies to them is 8192 characters (`agent_runner.sessions.clip.FIELD_CAP` for a tool's fields; until 2026-12-12 also the 8192 characters of a run's output): a stored event above 8192 bytes of sealed content therefore carries content of the time before.
+Today's writer has no byte cap for `operation.result` and `session.file`; for them 8192 bytes is this reading, not a constant of the code (open question to the owner, below).
+The rule lives in the database (`hub.event_contents_2026_12`, migration `20261215135002_event_contents_cleanup`) and in Python; a test keeps the two equal.
+
+**How.**
+Like the terminal recordings (section 2): `hub.prune_event_contents` (owner's rights, fixed search path) is the only way such an event leaves the append-only table.
+It removes only what the rule names; for `session.tool` and `session.file`, which the audit job summarises (ADR-063 section 4), only at or below the job's cover, so every removed event is counted in an `event.append_batch` row first.
+`hub.refuse_change()` lets exactly that delete through while the transaction-local `hub.prune` is `event-contents-2026-12`.
+The function adds count, XOR of the seqs and bytes to `hub.event_pruned`, as for terminal output.
+The class finds its events along `event (received_at)` in one read and removes them scope by scope in batches (`--batch`, default 2000), each its own short transaction; it can be stopped and run again, and a second run finds nothing.
+Its dry run adds the rows and sealed bytes per kind (`"kinds"`), the bytes its apply reports.
+No job runs it: the operator applies it after the owner saw the dry run ([Runbook hub-storage](../runbooks/hub-storage.md) section 3).
+
+**Signatures stay intact.**
+An event's signature covers its own header and ciphertext only (04-crypto.md section 4.3); no event names the bytes or the hash of another, and the per-scope `scope_seq` is the hub's numbering, not part of any signature.
+Removing an event therefore changes nothing a kept event proves: every kept event is the signed original, byte for byte.
+The restore (`agent_hub.backup.restore.verify_events`) checks every kept signature and that the kept events and the pruned count make up each scope's head with matching XORs; `tests/platform/hub/backup/test_pruned_contents.py` exports and restores an org after the class ran.
+The audit chain is not touched: the audit rows of the removed events stay and still verify (`agent-hub audit verify`).
+
+**The gap in the history.**
+For every removed event the function writes one row of `hub.event_removed`: its scope and seq, its ID and the plaintext header facts the hub stored beside the sealed content anyway (organization, workgroup, task, session, author, kind, `ts`), its size and times, and the reason `cleanup-2026-12` - no content, no signature.
+The table is append-only (only the function writes it; the writer reads it) and goes with the org export.
+`GET /v1/scopes/{scope_id}/removed-events?task=` (03-api.md section 4.4, read log `read.scope.removed_events`) answers a task's placeholders, and the web's chat and tab "Claude Code" show each where the event stood as the neutral row „Eintrag entfernt (Aufräumen 2026-12)“ / "Entry removed (cleanup 2026-12)".
+A placeholder is the hub's statement, not a signed event: the web shows it like an unverifiable item, never as content.
+The other views that read these events (the operations of a task) show nothing for a removed one, as for terminal output: an operation of before 2026-12-14 whose result event went shows its parameters without a result.
+A device's duplicate check that does not find the original operation's result answers `pending` until its wait ends, as for an original it cannot read; a duplicate of an operation of before 2026-12-14 is not expected.
+
+**Open for the owner.**
+The reading of „heutige Kürzungsgrenze“ as 8192 bytes of sealed content for all four kinds (above); a per-kind value replaces the constant in `hub.event_contents_2026_12` and `contents.CAP_BYTES` with a new migration.

@@ -62,6 +62,10 @@ The classes, in the order a run takes them:
   Before 2026-12-12 an entry carried a JPEG of the page; the hub cannot tell the sealed entries apart, so the class
   removes the text-only entries after that day too.
 - `terminal`: every stored `session.terminal` event, through `hub.prune_terminal` (rule E-46).
+- `event-contents-2026-12`: the stored `session.tool`, `operation.result`, `workvm.run` and `session.file` events of
+  before 2026-12-14 above today's cap of 8192 bytes, of every task, through `hub.prune_event_contents`, each with its
+  placeholder in `hub.event_removed` (the owner's decision of 2026-12-15, `agent_hub.storage.contents`). Its dry run
+  adds the rows and the sealed bytes per kind (`kinds`), the bytes its apply reports.
 
 **Which version of a history run stays.** A history row holds the old values of the columns an update changed; the
 value of a column at some moment is the old value of the next newer row that holds the column, else the live row's. A
@@ -89,7 +93,7 @@ from psycopg_pool import ConnectionPool
 from agent_hub.capacity.room import _readable_time
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, LATE_COMMIT_SECONDS, ran
 from agent_hub.outbox.handlers_metrics import SINCE_JITTER
-from agent_hub.storage import terminal
+from agent_hub.storage import contents, terminal
 from agent_hub.storage.counts import Pruned
 
 Connection = psycopg.Connection[Any]
@@ -236,6 +240,11 @@ class Class(ABC):
 
     def blocked(self, connection: Connection) -> str | None:
         """Why the class cannot run on this schema (it then finds and removes nothing), None when it can."""
+        return None
+
+    def by_kind(self, connection: Connection) -> dict[str, Pruned] | None:
+        """What the class would remove now per event kind, for a class that names several (the dry run's `kinds`);
+        None for the others."""
         return None
 
     @abstractmethod
@@ -504,6 +513,42 @@ def unrolled_expired(rollups: tuple[str, ...]) -> str:
     return f"t.ts < %(now)s - make_interval(days => {days}) AND NOT COALESCE({folded(rollups)}, false)"
 
 
+# --- the event contents of before 2026-12-14 (the owner's decision of 2026-12-15, `agent_hub.storage.contents`) ---
+
+
+@dataclass(frozen=True)
+class ContentClass(Class):
+    """The stored events of `contents.KINDS` of before `contents.CUTOFF` above `contents.CAP_BYTES`, removed through
+    `hub.prune_event_contents` with a placeholder each; rows and sealed bytes, in the dry run per kind too."""
+
+    def by_kind(self, connection: Connection) -> dict[str, Pruned]:
+        return contents.by_kind(connection)
+
+    def found(self, connection: Connection, now: datetime) -> Pruned:
+        """Rows and stored bytes of every column (`size_of`, as the other event classes); `by_kind` gives the sealed
+        bytes the apply accounts."""
+        query = sql.SQL("SELECT count(*), COALESCE(sum({}), 0) ").format(size_of(connection, "event", "e")) + sql.SQL(
+            contents.FROM + contents.RULE
+        )
+        row = connection.execute(query, contents.params()).fetchone()
+        assert row is not None  # an aggregate returns one row
+        return Pruned(int(row[0]), int(row[1]))
+
+    def remove(self, pool: Pool, now: datetime, batches: Batches) -> Pruned:
+        return contents.prune_all(pool, now, batches.batch, pause=batches.pause)
+
+
+CONTENT_CLASSES: tuple[Class, ...] = (
+    ContentClass(
+        contents.NAME,
+        "event",
+        "the stored tool, operation result, run and file events (session.tool, operation.result, workvm.run,"
+        " session.file) of before 2026-12-14 whose sealed content is above today's cap of 8192 bytes, of every task;"
+        " each leaves a placeholder in event_removed, accounted in event_pruned (owner's decision of 2026-12-15)",
+    ),
+)
+
+
 LIVE_ROLLUPS = ("metric_rollup",)
 ALL_ROLLUPS = ("metric_rollup", "metric_rollup_removed")
 
@@ -575,6 +620,7 @@ CLASSES: tuple[Class, ...] = (
         "terminal recordings (session.terminal), refused since rule E-46, accounted in event_pruned",
         kind=terminal.KIND,
     ),
+    *CONTENT_CLASSES,
 )
 NAMES = tuple(found.name for found in CLASSES)
 BY_NAME = {found.name: found for found in CLASSES}

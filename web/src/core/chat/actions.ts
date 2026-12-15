@@ -21,6 +21,7 @@ import { isTaskRow, putTasks, type TaskRow } from '../store/slices/tasks';
 import { loadEarlier, openNewest, type PagedList, pagesKey, selectPages } from '../tasks/pages';
 import type { TasksContext } from '../tasks/pull';
 import { loadTask, prepareFollowUp, sendErrorCode, sendFollowUp } from '../tasks/send';
+import { loadRemoved } from './removed';
 import { chatQuery } from './timeline';
 
 export { CHAT_KINDS } from './timeline';
@@ -55,6 +56,8 @@ export function openChat(context: TasksContext, list: PagedList): () => void {
     refresh: () => openNewest(context, list, true),
   });
   void openNewest(context, list);
+  // the placeholders of the task's removed events (the owner's decision of 2026-12-15), once per opened chat
+  if (list.query.task !== undefined) void loadRemoved(context, list.scope, list.query.task);
   return release;
 }
 
