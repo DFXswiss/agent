@@ -9,6 +9,7 @@ from typing import Any
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
+from agent_runner.operations.extensions import OperationContext
 from agent_runner.sessions import events
 from agent_runner.subagents import remote, retries
 
@@ -29,7 +30,7 @@ async def _refused_child(found: SKit) -> tuple[str, str, str]:
     """A parent of this device whose child this device refused for capacity at its start: `(parent, child, request)`."""
     parent = await found.parent()
     child = uuid7()
-    vms = found.ops.kit.session_env.vms
+    vms = found.ops.kit.vms  # the session service's fake VMs (`FakeVms`, also `session_env.vms`)
     vms.error = RunnerError("capacity_exhausted", "disk")
     op = await found.subagent(parent, child=child)
     vms.error = None
@@ -232,7 +233,7 @@ def test_a_request_placed_elsewhere_follows_the_attempt_of_its_refused_child(rig
         op_ids: list[str] = []
         original = found.controller.remote.start
 
-        async def start(ctx: Any, placed: Any) -> dict[str, Any]:
+        async def start(ctx: OperationContext, placed: remote.RemoteChild) -> dict[str, Any]:  # as `Remote.start`
             op_ids.append(ctx.operation.id)
             # its device refused it: the hub lists it failed and its attempt, not recorded here yet
             waiting = _attempt(attempt, child, parent, ctx.operation.id)
