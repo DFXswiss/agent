@@ -787,8 +787,9 @@ The owner's words, verbatim: „der hub speichert alles was der hub bekommt, nic
 The drop is not retired: migration `20261214104832_drop_unneeded_archives` is on develop and stays as merged, since a merged migration never changes.
 It drops the six archives with their rows wherever it runs; DEV and STG ran it and lost the archive rows of before.
 Migration `20261214151831_restore_archives` creates the six archives again with their AFTER DELETE triggers wherever they are missing, and changes nothing where they exist; from then on the retention of the six live tables moves its rows into them as before (section 7, E-66).
-The owner decided first that production never runs the full drop (R2), and #1224 made `agent-hub migrate` record the drop without running it wherever the restore was loaded as well.
-Amended 2026-12-15: the owner reversed R2 („löschen“, addendum 2026-12-15 below); the production release runs the drop, and #1224's mechanism is removed.
+The owner decided that production never runs the full drop (R2): `agent-hub migrate` records the drop without running it wherever the restore migration is loaded as well (`agent_hub.db.migrate.RECORDED_ONLY`, #1224), so the release needs no step by hand ([runbooks/hub-storage.md](../runbooks/hub-storage.md) §8).
+A release from a commit with #1133 but without #1224 would run the full drop, and about 49 GB of archive rows would be lost.
+Amended 2026-12-15: production recorded the drop without running it in its release of 2026-12-15 and kept the rows; the owner then decided to delete them, by a migration of its own (addendum 2026-12-15 below).
 An export file written while the drop stood has no archive rows and restores as it is.
 The narrower cleanup follows in its own pull request.
 The rest of this addendum describes the change as #1133 made it and the measurement it was based on; its code beyond the migration is reverted.
@@ -857,10 +858,15 @@ The `pg_dump` shrinks correspondingly: the archives are about 45 of the about 69
 
 The owner's decision of 2026-12-15, verbatim: „löschen“.
 It reverses the decision R2 of 2026-12-14 that production never runs the full drop (addendum 2026-12-14 above).
-The owner took it after he was shown, measured on production, that no page and no API of the hub reads these rows; the only reader is the org export.
+The owner took it after being shown, measured on production, that no page and no API of the hub reads these rows; the only reader is the org export.
+It is a deviation from the rule that the hub never deletes such data (`CONTRIBUTING.md`, `REVIEW.md`), for exactly these six archives, once.
+
+**Why a migration of its own.**
+Production recorded `20261214104832_drop_unneeded_archives` without running it in its release of 2026-12-15 (`RECORDED_ONLY`, #1224), and the restore changed nothing there: the six archives kept every row.
+A recorded migration never runs again, so removing `RECORDED_ONLY` would delete nothing on production; `agent_hub.db.migrate` stays as it is.
 
 **What is deleted.**
-The production release runs migration `20261214104832_drop_unneeded_archives` (#1133, unchanged, checksum `0a120e49…4969e`), which drops these six archives with all their rows (sizes measured on production, the figures of the decision):
+Migration `20261215011719_empty_six_archives` drops these six archives with all their rows and creates each again, empty, with the catalog `20261210092541_removed_archives` gave the table (columns, identity, export index, append-only triggers ENABLE ALWAYS, owner, grants); sizes measured on production, the figures of the decision:
 
 - `hub.context_chunk_removed`: 50 GB
 - `hub.metric_sample_removed`: 2.1 GB
@@ -869,31 +875,33 @@ The production release runs migration `20261214104832_drop_unneeded_archives` (#
 - `hub.attachment_chunk_removed`: empty
 - `hub.metric_rollup_removed`: empty
 
-Then `20261214151831_restore_archives` creates them again empty, with their copy triggers; both run in the one transaction of `agent-hub migrate`, so a failed release keeps every row and the previous release accepts the database.
-`agent_hub.db.migrate` no longer records any migration without running it: #1224's `RECORDED_ONLY` existed for this drop alone and is removed with its tests.
+It runs in the one transaction of `agent-hub migrate`: a failed release keeps every row, and the previous release accepts the database.
+It does not touch the copy triggers on the live tables or their functions: full copies as the restore made them, or narrowed by decision B (#1215, migration `20261214164822_narrow_archives`, an earlier ID applied before it in the same run or in an earlier one); they write into the new tables from the next delete on.
+On DEV and STG, where the drop ran and the restore created the archives again, the rows taken since the restore go too, by the same decision.
 No operator step: the runbook hub-storage section 8 gives none.
 
 **What stays.**
-`hub.context_object_removed` and `hub.attachment_object_removed` (the metadata of removed objects), every live table, `hub.audit`, the platform log, `hub.event` and `hub.row_history` keep every row.
+`hub.context_object_removed` and `hub.attachment_object_removed` (the metadata of removed objects), every live table, `hub.audit`, the platform log, `hub.event` and `hub.row_history` keep every row and their files.
 The audit chain is not touched and stays verifiable (`agent-hub audit verify`).
-The rows cannot be brought back except from a backup taken before the release; the release backup (`pg_dump` before `agent-hub migrate`) still holds them.
+The release takes a restore point before a pending migration (ADR-618 section 1, runbook platform-release §0 step 3): a physical copy of the database with `pg_basebackup`, of which one is kept until the next release with a pending migration replaces it; while it is kept it holds the deleted rows, and so may older backups for as long as their own retention keeps them.
+A red health check after the migration restores it (step 6): the rows are back, and the next attempt deletes them again.
 
 **Figures** (each marked measured or estimate):
 
 - Freed in the database: about 54.7 GB of table data (50 + 2.1 + 1.5 + 1.1 GB, measured on production).
   `DROP TABLE` gives the files back at the commit - the table, its TOAST table, the TOAST index and every index -, and no `VACUUM FULL` is needed.
-  Verified on PostgreSQL 16: `test_restored_archives.py::test_the_release_drops_the_archive_rows_and_restores_the_archives_empty` reads the old files' sizes with `pg_stat_file` and finds 0 bytes after the commit; the emptied first segment of each file is removed at the next checkpoint.
-  `DELETE` and `TRUNCATE` cannot empty an archive: `hub.refuse_change()` refuses both, also for the owner (`test_the_archives_refuse_delete_and_truncate_and_go_only_with_drop_table`).
-- `pg_dump`: 77.4 GB on 2026-12-14 12:14 CET with a database of 113 GB (measured).
+  Verified on PostgreSQL 16: `test_emptied_archives.py` reads the old files' sizes with `pg_stat_file` and finds 0 bytes after the commit; the emptied first segment of each file is removed at the next checkpoint.
+  `DELETE` and `TRUNCATE` cannot empty an archive: `hub.refuse_change()` refuses both, also for the owner.
+- The restore point of the release: about the size of the database, about 113 GB or more with the archives full (113 GB measured on 2026-12-14; estimate); without room for it the release does not start and nothing changes.
+- `pg_dump` (the daily backup, not part of a release): 77.4 GB on 2026-12-14 12:14 CET with a database of 113 GB (measured).
   After the release about 23 to 40 GB (estimate): 77.4 − 54.7 = 22.7 GB if the archives' bytes reach the dump one to one (sealed chunks do not compress), 77.4 × (1 − 54.7 / 113) = 39.9 GB if they shrink like the dump as a whole.
-  The release backup itself is taken before `agent-hub migrate` and still has the full size of before; the 200 GiB backup disk must hold it beside the backups it keeps.
 - A full backup (dump and org exports): the org exports lose the archive rows as well; their share of the exports is not measured (the exports were about 48 GiB on 2026-12-11, #1211), so the saving is the dump's above plus an unmeasured part of the exports (estimate); the first nightly backup after the release gives the figure.
 
 **Refill.**
-The restored archives take every deleted row again, at the rate measured before (about 8.8 GB a day from 2026-12-12 to 2026-12-14; `context_chunk_removed` took 50 GB from 2026-12-10 to 2026-12-14), unless the same release carries the owner's decision B of 2026-12-14 (DFXswiss/agent#1215), which narrows what they take.
+Without decision B the emptied archives take every deleted row again, at the rate measured before (about 8.8 GB a day from 2026-12-12 to 2026-12-14; `context_chunk_removed` took 50 GB from 2026-12-10 to 2026-12-14); DFXswiss/agent#1215 narrows what they take.
 This change and #1215 belong in the same production release.
 
 **Database states.**
-Production (drop and restore pending): the six archives end empty.
-DEV and STG (the drop ran before): nothing new is deleted.
-A fresh database: the drop drops archives that are still empty, the restore follows; the same end state.
+Production (the drop recorded, the restore applied, the archives full): the six archives end empty.
+DEV and STG (the drop ran, the restore applied, the archives filled again): the six archives end empty.
+A fresh database: the archives are empty and stay empty; a second run changes nothing.

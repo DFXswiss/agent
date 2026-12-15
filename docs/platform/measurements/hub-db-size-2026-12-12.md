@@ -8,15 +8,17 @@ Context: [ADR-111](../adr/111-bounded-hub-storage.md) (bounded hub storage, with
 **Status of 2026-12-14 (after the report).**
 The owner decided on 2026-12-14: the six archives of rows nothing reads are dropped (decision k, an amendment of [E-66](../KONZEPT.md#e-66)), which overtook decisions a, b and c, and decision d was taken.
 #1133 (`5f0a51b0a`) recorded the decision and added the migration `20261214104832_drop_unneeded_archives` ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
-The archives are dropped on develop since #1133 (merged 2026-12-14); in production from the release that carries it (the release pull request #1152, staging to main, was still a draft on 2026-12-14).
+The archives are dropped on develop since #1133 (merged 2026-12-14); in production the release that carries it recorded the drop without running it, and the rows go with the release that carries `20261215011719_empty_six_archives`.
 Merged since: #1128 (decision d), #1144 (follow-up of #1135), #1046 (no workspace or log objects at the hub) and #1133; #1129 (decision a) is closed as superseded.
 **Superseded on 2026-12-14 (later the same day):** the owner chose decision B, a narrower cleanup instead of the full drop of #1133 („der hub speichert alles was der hub bekommt, nicht was local passiert“, „diese Dinge löschen“).
 The drop is not retired: migration `20261214104832_drop_unneeded_archives` stays as merged and drops the archives wherever it runs, and `20261214151831_restore_archives` creates them again, empty, wherever they are missing ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
-The owner then decided that production never runs the full drop, and #1224 made `agent-hub migrate` record the drop there without running it.
-The narrower cleanup follows in its own pull request (#1215).
-**Status of 2026-12-15:** the owner reversed that and decided that the rows of the six archives are deleted on production, verbatim: „löschen“ ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15).
-The production release runs the drop (#1224's mechanism is removed, no step by hand) and deletes about 54.7 GB of archive rows (`context_chunk_removed` 50 GB, `metric_sample_removed` 2.1 GB, `request_nonce_removed` 1.5 GB, `outbox_receipt_removed` 1.1 GB, the attachment chunk and rollup archives empty; measured).
-The restore creates the archives again empty ([runbook hub storage](../runbooks/hub-storage.md) §8); where sections below say the archives are dropped "in production from the release that carries #1133", that release is the one that carries this change.
+The owner decided that production never runs the full drop: `agent-hub migrate` records the drop without running it wherever the restore is loaded as well (#1224), so the release needs no step by hand ([runbook hub storage](../runbooks/hub-storage.md) §8); a release from a commit with #1133 but without #1224 would run the full drop and lose about 49 GB of archive rows.
+The narrower cleanup follows in its own pull request.
+That pull request is #1215.
+**Status of 2026-12-15:** the production release of 2026-12-15 recorded the drop without running it; the archives kept their rows.
+The owner then decided that the rows of the six archives are deleted, verbatim: „löschen“ ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15).
+Migration `20261215011719_empty_six_archives` deletes about 54.7 GB of archive rows (`context_chunk_removed` 50 GB, `metric_sample_removed` 2.1 GB, `request_nonce_removed` 1.5 GB, `outbox_receipt_removed` 1.1 GB, the attachment chunk and rollup archives empty; measured) and creates the six archives again empty ([runbook hub storage](../runbooks/hub-storage.md) §8).
+Where the sections below say the archives go "in production from the release that carries #1133", read: with the release that carries `20261215011719_empty_six_archives`.
 Dates in the notes are those of a decision or a merge, not of the effect in production.
 Sections 2.1, 2.4, 3, 4 and 6 carry notes "Update of 2026-12-14"; sections 1.1, 2.3, 4a and 5 were updated in place.
 
@@ -60,7 +62,7 @@ Checkpoint commits of the workgroup DFX (`session.context_saved`):
 | 2026-12-11 | 8,316 | 13.1 GB | archived |
 | 2026-12-12 | 7,529 | 13.9 GB | archived |
 
-- The archive existed only from migration `20261210092541_removed_archives` (2026-12-10) until migration `20261214104832_drop_unneeded_archives` (on develop since #1133, merged 2026-12-14; in production from the release that carries it); before the archive, and after that release, the commit deletes a superseded checkpoint.
+- The archive existed only from migration `20261210092541_removed_archives` (2026-12-10) until migration `20261214104832_drop_unneeded_archives` (on develop since #1133, merged 2026-12-14; recorded without running in production, where the rows go with `20261215011719_empty_six_archives`); before the archive, and after that, the commit deletes a superseded checkpoint.
 - Archived in the workgroup DFX from 2026-12-10 to 2026-12-12: at most 6.2 + 13.1 + 13.9 = 33.2 GB (estimate, ±50 %); the bound is high because 2026-12-10 counts whole although the archive started during that day, and 2026-12-12 counts whole although the measurement of section 1 was taken at 10:30.
   The measured archive of all workgroups was 29 GB at that time, within that range.
 - 151 of 155 sampled commits name `pruned` 1: almost every commit removes the previous checkpoint of its task.
@@ -106,7 +108,7 @@ The classes used below:
 
 **Update of 2026-12-14.**
 Migration `20261214104832_drop_unneeded_archives` drops the trigger, table and function of the archive `hub.context_chunk_removed` (lines 22-24), on the owner's decision of 2026-12-14, recorded by #1133 (ADR-111 addendum 2026-12-14).
-It is on develop since #1133 (merged 2026-12-14); in production from the release that carries it.
+It is on develop since #1133 (merged 2026-12-14); production recorded it without running it, and the rows go there with the release that carries `20261215011719_empty_six_archives`.
 The archive held 45 GB (27,488 rows) on 2026-12-14 at 10:05 UTC, measured read-only (same addendum).
 From that release on the commit of a checkpoint deletes the superseded one again without a copy; `hub.context_object_removed` keeps the metadata of what existed.
 So decision a is overtaken, #1129 is closed as superseded, and the root cause of the archive below describes the time from 2026-12-10 until that release.
@@ -233,7 +235,7 @@ Parts:
 - **Update of 2026-12-14:** migration `20261214104832_drop_unneeded_archives` (lines 30-44) drops all of `hub.outbox_receipt_removed`, `hub.metric_sample_removed`, `hub.metric_rollup_removed` and `hub.request_nonce_removed`, each with its trigger and function, on the owner's decision of 2026-12-14.
   It keeps no receipts of `item_kind` `dfx_key_state` and no samples without a rollup; those qualifiers of decisions b and c below were the proposal that this decision overtook.
   On 2026-12-14 at 10:05 UTC the dropped archives held 781 MB, 1758 MB and 1188 MB (receipts, samples, nonces; the rollup archive was below 403 MB) (ADR-111 addendum 2026-12-14).
-  The migration is on develop since #1133 (merged 2026-12-14); in production from the release that carries it, from which on the retention jobs of the live tables delete again without a copy.
+  The migration is on develop since #1133 (merged 2026-12-14); production recorded it without running it, and the rows go there with the release that carries `20261215011719_empty_six_archives`.
 - `hub.request_nonce_removed` (0.7 GB in about two days; owner decision b, overtaken).
   Every signed request inserted a nonce, which moved to the archive 600 s later (`src/agent_hub/http/nonces.py:26-41`; archive `20261210092541_removed_archives.sql:400`).
   A nonce is a random value whose only use is the replay check of the live table; the archive held no information a person or the platform can use.
@@ -401,14 +403,14 @@ A reclaim of `event` is not part of decision i; it needs a maintenance window of
 - With in addition the pictures (1.1 GB) and the terminal leftovers (0 to 8 GB) removed and `event` reclaimed: about 23 to 48 GB or more (32 − 9.1 to 49 − 1.1).
 - Both ranges assume that decision a removes its full upper bound of 28.3 GB; each GB of the archive whose successor is another session stays and raises both ranges by that GB, so they are lower bounds.
 - What stayed in that computation was information under E-66: `event` about 11 to 19 GB (20 − 1.1 − 0 to 8), `audit` about 7 GB, the live checkpoints from an assumed 3 GB to 19.5 GB, 0.7 GB or more of the checkpoint archive (29 − 28.3) and about 1.5 GB of other tables.
-  From the release that carries #1133 no checkpoint chunk archive remains (see the update above).
+  The rows of the checkpoint chunk archive go with the release that carries `20261215011719_empty_six_archives` (see the status above).
   A size of 15 GB or less is not reachable while `event` and `audit` keep their rows.
 
 **Expected growth after the fixes:**
 
 - Checkpoint archive: from 2026-12-10 an estimated 6.2 to 13.9 GB a day archived in the workgroup DFX alone (section 1.1, ±50 %).
-  From the release that carries #1133 none: the archive is dropped, and the live table keeps one checkpoint per task (closed tasks for 30 days), with #1135 and #1144 cutting the duplicate copies of a turn.
-- Nonce, receipt, sample and rollup archives: before about 1 GB a day (0.7 + 0.45 + 0.8 GB in about two days, measured); from the release that carries #1133 none, because the archives are dropped and the retention jobs delete again.
+  Since the restore the archive takes them again; decision B (#1215) narrows what it takes, and the live table keeps one checkpoint per task (closed tasks for 30 days), with #1135 and #1144 cutting the duplicate copies of a turn.
+- Nonce, receipt, sample and rollup archives: before about 1 GB a day (0.7 + 0.45 + 0.8 GB in about two days, measured); since the restore the archives take them again, and decision B (#1215) narrows what they take.
 - Audit: measured 0.9 to 1.36 M rows a day (about 1 GB at about 850 B a row) from 2026-12-08 to 2026-12-12.
   After d (merged; feed polls, about 60 % of the rows, inferred) and e (157k `event.append` rows a day in the workgroup DFX alone) an estimated 0.35 to 0.45 M rows, about 0.3 to 0.4 GB a day.
 - `row_history`: small after #1021, #1022 and h; not measured.

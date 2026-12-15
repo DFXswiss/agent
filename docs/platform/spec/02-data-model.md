@@ -1290,10 +1290,11 @@ The index
 `<table>_removed_export` is the export key (`org_id` of the objects, `object_id` of the chunks, `device_id` of
 receipts, samples and rollups).
 The bounds of the live tables bound what readers load, not what is stored.
-`20261214104832_drop_unneeded_archives` drops the archives of `context_chunk`, `attachment_chunk`, `outbox_receipt`,
-`metric_sample`, `metric_rollup` and `request_nonce` with their rows wherever it runs - on production with the release
-of the owner's decision of 2026-12-15 (ADR-111 addendum 2026-12-15) - and `20261214151831_restore_archives` creates
-them again empty; `context_object_removed` and `attachment_object_removed` keep their rows.
+`20261215011719_empty_six_archives` (the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15) drops the
+archives of `context_chunk`, `attachment_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup` and
+`request_nonce` with every row and creates them again empty, with the same columns, index, append-only triggers and
+grants; the copy triggers on the live tables stay as they are, and `context_object_removed` and
+`attachment_object_removed` keep their rows.
 
 `request_nonce_removed` (same migration): `removed_seq` bigint `GENERATED ALWAYS AS IDENTITY` PRIMARY KEY,
 `removed_at` timestamptz NOT NULL default `now()`, `key_id` text NULL, `nonce` text NULL, `seen_at` timestamptz NULL,

@@ -2567,17 +2567,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   DEV und STG haben sie ausgeführt und ihre Archivzeilen von vorher verloren.
   `20261214151831_restore_archives` legt die sechs Archive wieder an, wo sie fehlen, und ändert nichts, wo sie bestehen.
   Zuerst entschied der Auftraggeber, dass die Produktion den vollen Abbau nie ausführt (R2), und #1224 liess
-  `agent-hub migrate` den Abbau dort nur eintragen; am 2026-12-15 hat er R2 zurückgenommen (unten).
+  `agent-hub migrate` den Abbau dort nur eintragen; so geschah es im Release der Produktion vom 2026-12-15.
+  Der Entscheid vom 2026-12-15 nimmt R2 zurück (unten).
   Die engere Bereinigung folgt in einem eigenen Pull Request
   ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14).
 - **Ergänzt am 2026-12-15 – die Zeilen der sechs Archive werden in der Produktion gelöscht:**
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): „löschen“.
-    Der Auftraggeber entschied, nachdem ihm, in der Produktion gemessen, gezeigt wurde, dass keine Seite und keine API des Hubs diese Zeilen liest, nur der Export einer Organisation; er nimmt damit R2 zurück.
+    Der Entscheid fiel, nachdem in der Produktion gemessen gezeigt wurde, dass keine Seite und keine API des Hubs diese Zeilen liest, nur der Export einer Organisation; er nimmt R2 zurück.
   - **Was gelöscht wird:** Das ist eine Löschung von Zeilen, die der Hub gespeichert hat, vom Auftraggeber entschieden.
-    Das Release der Produktion führt `20261214104832_drop_unneeded_archives` aus und löscht `context_chunk_removed` (50 GB), `metric_sample_removed` (2,1 GB), `request_nonce_removed` (1,5 GB), `outbox_receipt_removed` (1,1 GB), `attachment_chunk_removed` und `metric_rollup_removed` (leer), zusammen rund 54,7 GB; `20261214151831_restore_archives` legt die sechs leer wieder an.
+    Die Migration `20261215011719_empty_six_archives` löscht `context_chunk_removed` (50 GB), `metric_sample_removed` (2,1 GB), `request_nonce_removed` (1,5 GB), `outbox_receipt_removed` (1,1 GB), `attachment_chunk_removed` und `metric_rollup_removed` (leer), zusammen rund 54,7 GB, mit `DROP TABLE` und legt die sechs leer wieder an, wie `20261210092541_removed_archives` sie angelegt hat.
+    Auf DEV und STG löscht sie auch, was die Archive seit der Wiederherstellung aufgenommen haben.
+    Die Kopier-Trigger der Live-Tabellen lässt sie, wie sie sind.
   - **Bleibt:** die Metadaten entfernter Objekte (`context_object_removed`, `attachment_object_removed`), jede Live-Tabelle, `hub.row_history`, die Ereignisse und das Audit.
     Die Audit-Kette wird nicht berührt und bleibt prüfbar (`agent-hub audit verify`).
-  - **Zurück** nur aus einem Backup von vor dem Release: das Release-Backup (`pg_dump` vor `agent-hub migrate`) hält die Zeilen noch ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §8).
+  - **Zurück** nur aus einer Kopie von vor der Migration: dem Wiederherstellungspunkt, den das Release vor einer ausstehenden Migration nimmt (ADR-618 §1), oder älteren Backups, solange ihre eigene Frist sie hält.
+    Einer wird behalten, bis das nächste Release mit einer Migration ihn ersetzt ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §8).
 
 <a id="e-67"></a>
 

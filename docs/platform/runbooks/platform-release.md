@@ -51,8 +51,10 @@ tried again - the next head of the branch is the next attempt; a red plan (step 
 and a failure of the host (step 3) marks nothing: the timer tries the same commit again on its next run.
 In
 production the operator decides the next attempt, and every attempt needs the two approvals of its commit.
-2026-12-15: the production release runs the drop of #1133 and deletes the rows of the six archives, about 54.7 GB (owner decision of 2026-12-15); release it only together with #1215, which narrows what the archives take afterwards.
-No step by hand, never insert the drop's row before the release, and keep the release backup taken before `agent-hub migrate`, the only copy of those rows ([hub-storage.md §8](hub-storage.md#8-the-drop-of-1133-and-production-the-release-deletes-the-archive-rows)).
+2026-12-14: release production only from a commit that carries #1224, whose `agent-hub migrate` records the drop of #1133 without running it; no step by hand, and never insert its row before the release ([hub-storage.md §8](hub-storage.md#8-the-drop-of-1133-and-production-the-archive-rows-go-with-a-migration-of-their-own)).
+2026-12-15: a release that carries `20261215011719_empty_six_archives` deletes the rows of the six archives, about 54.7 GB (owner decision of 2026-12-15); release it together with #1215, which narrows what the archives take afterwards.
+Its restore point of step 3 holds those rows until the next release with a pending migration replaces it; a way back of step 6 restores it, so the rows are back and the next attempt deletes them again.
+A reader that holds a lock on an archive during step 5 (for example a backup still running) makes `agent-hub migrate` end with `failed lock` after 60 s, with nothing changed.
 
 - #: 1
   - Step: source and hub image of the commit, built beside the running hub

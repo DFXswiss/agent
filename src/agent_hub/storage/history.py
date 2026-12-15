@@ -515,10 +515,14 @@ ARCHIVED: tuple[str, ...] = (
 """Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring)."""
 
 ARCHIVES_RESTORED_BY = "20261214151831_restore_archives"
-"""The migration that creates the six archives again, empty, wherever `20261214104832_drop_unneeded_archives` (#1133)
-dropped them: DEV and STG, where the drop ran before, and production and a fresh database, where the same
-`agent-hub migrate` runs the drop first (the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15: the rows of
-the six archives on production are deleted). On a database that still has the archives it changes nothing."""
+"""The migration that creates the six archives again wherever `20261214104832_drop_unneeded_archives` (#1133) dropped
+them (DEV and STG); on a database that kept them it changes nothing. Where both are pending (production, a fresh
+database) `agent-hub migrate` records the drop without running it (`agent_hub.db.migrate.RECORDED_ONLY`)."""
+
+ARCHIVES_EMPTIED_BY = "20261215011719_empty_six_archives"
+"""The migration of the owner's decision of 2026-12-15 („löschen“, ADR-111 addendum 2026-12-15): it drops the six
+archives of `ARCHIVES_RESTORED_BY` with every row and creates them again, empty, with the catalog their tables had;
+the copy triggers on the live tables and their functions stay as they are. The object archives keep their rows."""
 
 KEEP_TABLES: tuple[str, ...] = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """The append-only keep tables themselves."""

@@ -15,7 +15,8 @@ of four kinds:
 Rule E-66 (the hub does not delete, `agent_hub.storage.history`): a row the hub removes from a live table is kept -
 the bulk tables move it to their archive `<table>_removed`, the others copy it into `row_history`; both are records
 that no job deletes and that no reader loads, so the bounds above are bounds on what the readers load. The owner
-deleted the rows of six archives once, by the drop of the production release (decision of 2026-12-15, ADR-111).
+deleted the rows of six archives once, by migration `20261215011719_empty_six_archives` (decision of 2026-12-15,
+ADR-111).
 
 `tests/platform/hub/storage/test_bounds.py` fails for a table of the migrated schema without an entry (a new table
 needs its rule before it is merged) and for a large table whose kind is not `retention`.
@@ -136,8 +137,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
                 + (
                     ""
                     if table in ("context_object", "attachment_object")
-                    else "; the rows archived before were deleted once by the drop the owner decided on 2026-12-15"
-                    " (ADR-111 addendum 2026-12-15)"
+                    else "; the rows archived before were deleted once by 20261215011719_empty_six_archives"
+                    " (the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15)"
                 ),
             )
             for table in ARCHIVED
