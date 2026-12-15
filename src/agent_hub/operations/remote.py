@@ -87,6 +87,12 @@ OPEN_SQL = "(r.accepted_at IS NULL AND r.refusal IS NULL)"
 """SQL over `hub.child_prompt r`: neither accepted nor refused by the child's device."""
 LIST_MAX = 100
 """At most this many instructions per child in `child_prompts`, `accepted` and `refused` (the contract's maxItems)."""
+MOVED_REQUEST_SQL = (
+    "EXISTS (SELECT 1 FROM hub.session a WHERE a.id = r.session_id AND a.retry_of IS NOT NULL"
+    " AND a.origin_operation_id = r.operation_id)"
+)
+"""SQL over `hub.child_prompt r`: the request of the hub's next attempt of a refused child, moved to it
+(`agent_hub.sessions.child_retry`)."""
 RETRY_REASON = "capacity_exhausted"
 """The `reason` of a listed attempt that waits without a device (`agent_hub.sessions.child_retry`)."""
 
@@ -111,7 +117,9 @@ def record_start(connection: Connection, child_id: UUID, operation_id: UUID, now
 def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
     """For each of `session_ids` whose parent runs on another device: its instructions but stops that its device has
     neither accepted nor refused (`OPEN_SQL`) while their operation is `accepted` or `executing` (`LIVE_SQL`), at most
-    `LIST_MAX`, oldest first (`child_prompts`, module docstring)."""
+    `LIST_MAX`, oldest first (`child_prompts`, module docstring). The request of the hub's next attempt of a refused
+    child (`agent_hub.sessions.child_retry`) is listed whatever its operation's state (`MOVED_REQUEST_SQL`): the parent's
+    device completed that `subagent.request` when the refused child's start ran on it."""
     found: dict[str, list[dict[str, Any]]] = {
         str(row[0]): []
         for row in connection.execute(
@@ -125,7 +133,7 @@ def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dic
         " r.routed_at, o.params_event_id, o.triggered_by, row_number() OVER (PARTITION BY r.session_id"
         " ORDER BY r.routed_at, r.operation_id) AS n FROM hub.child_prompt r JOIN hub.operation o"
         f" ON o.id = r.operation_id WHERE r.session_id = ANY(%s::uuid[]) AND {OPEN_SQL} AND o.type <> %s"
-        f" AND o.state IN {LIVE_SQL}) w WHERE n <= %s ORDER BY routed_at, operation_id",
+        f" AND (o.state IN {LIVE_SQL} OR {MOVED_REQUEST_SQL})) w WHERE n <= %s ORDER BY routed_at, operation_id",
         (list(found), STOP, LIST_MAX),
     ).fetchall():
         found[str(child)].append(

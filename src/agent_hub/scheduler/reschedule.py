@@ -11,8 +11,8 @@ session of a round goes to the eligible device with the lowest score while it ha
 device the session is placed (hint `session.start`, task `starting`);
 without one the task keeps waiting and gets the current reason; a session whose reason did not change is left
 untouched. A waiting child attempt after a refusal for capacity (`agent_hub.sessions.child_retry`) goes only to a
-device that announced `subagent.retry` and never to its parent's device; without one it waits on and its task is left
-as it is. Each session is handled in its own short transaction under the lock order of the tasks area (task row, then
+device the filter of its creation lets through (`child_retry.fitting`: announced `subagent.retry`, not its parent's
+device, room for a child, the subagent setting); without one it waits on and its task is left as it is. Each session is handled in its own short transaction under the lock order of the tasks area (task row, then
 session row); a session that got a device or ended meanwhile is skipped. The effects go out after each commit.
 """
 
@@ -85,7 +85,7 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                 running = load.with_model(connection, running, load.task_model(connection, task_id))
                 # a child's attempt after a refusal for capacity: never on its parent's device, and only a placement
                 # (`agent_hub.sessions.child_retry`); waiting changes nothing of its task
-                child = child_retry.candidates(connection, session_id, running)
+                child = child_retry.candidates(connection, session_id, running, now)
                 decision: Decision
                 if child is not None:
                     decision = choose(child, now=now) if child else load.without_device(connection, wg)

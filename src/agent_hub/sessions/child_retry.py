@@ -22,8 +22,10 @@ like the attempt of a main session:
   for a main session's attempt. The parent's device is left out because its runner never starts a child it did not
   request itself (`subagent_not_requested`); the attempt runs as a child on another device (ADR-631 section 7: the
   request is its first instruction, `hub.child_prompt`, moved from the refused child, which never accepted it). With
-  no such device the attempt waits without a device; `agent_hub.scheduler.reschedule` places it later, never on its
-  parent's device (`parent_device`);
+  no such device the attempt waits without a device; `agent_hub.scheduler.reschedule` places it later by the same
+  filter (`fitting`), never on its parent's device. The parent's device completed the `subagent.request` when the
+  refused child's start ran there, so the moved request is listed to the attempt's device whatever the operation's
+  state (`agent_hub.operations.remote.MOVED_REQUEST_SQL`);
 - **limit**: the attempts of one chain count like the refusals in a row of a main session (`AGENT_HUB_CAPACITY_REFUSALS`):
   from the limit on the attempt is still created but waits and is not placed before `AGENT_HUB_REFUSAL_HOLD_SECONDS`
   (`session.not_before`), so the hub never retries endlessly fast; it is logged (`child_capacity_refusal_limit`);
@@ -119,13 +121,25 @@ def device_for(
         load.inputs(connection, task.wg_id, now, binding.online_window(), owner=task.owner_id, task=task.id),
         load.task_model(connection, task.id),
     )
-    for item in following(connection, [item for item, _fit in capacity_room.eligible(found.candidates, now)]):
-        if item.device_id == str(parent_device) or not placement.room(connection, item, now):
-            continue
-        if setting and placement.outdated_for_setting(connection, UUID(item.device_id)):
-            continue
-        return UUID(item.device_id)
-    return None
+    eligible = [item for item, _fit in capacity_room.eligible(found.candidates, now)]
+    usable = fitting(connection, eligible, str(parent_device), now, setting=setting)
+    return UUID(usable[0].device_id) if usable else None
+
+
+def fitting(
+    connection: Connection, candidates: list[Candidate], parent_device: str, now: datetime, *, setting: bool
+) -> list[Candidate]:
+    """The one filter of the devices of a child's attempt, at its creation (`device_for`) and in the sweep
+    (`candidates`), in the candidates' order: announced `subagent.retry` (`following`), not the parent's device, room
+    for a child (`agent_hub.operations.placement.room`) and - for a child that took the subagent setting (`setting`) -
+    announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`)."""
+    return [
+        item
+        for item in following(connection, candidates)
+        if item.device_id != parent_device
+        and placement.room(connection, item, now)
+        and not (setting and placement.outdated_for_setting(connection, UUID(item.device_id)))
+    ]
 
 
 def following(connection: Connection, candidates: list[Candidate]) -> list[Candidate]:
@@ -203,13 +217,22 @@ def parent_device(connection: Connection, session_id: UUID | str) -> str | None:
     return None if row is None or row[0] is None else str(row[0])
 
 
-def candidates(connection: Connection, session_id: UUID | str, found: list[Candidate]) -> list[Candidate] | None:
-    """The candidates of a waiting child attempt (`agent_hub.scheduler.reschedule`): those that announced
-    `subagent.retry` (`following`), never its parent's device; None for a session that is no child attempt."""
+def candidates(
+    connection: Connection, session_id: UUID | str, found: list[Candidate], now: datetime
+) -> list[Candidate] | None:
+    """The candidates of a waiting child attempt (`agent_hub.scheduler.reschedule`), by the same filter as at its
+    creation (`fitting`: announced `subagent.retry`, never its parent's device, room for a child, the subagent
+    setting); None for a session that is no child attempt."""
     parent = parent_device(connection, session_id)
     if parent is None:
         return None
-    return [item for item in following(connection, found) if item.device_id != parent]
+    setting = cast(
+        tuple[bool],
+        connection.execute(
+            "SELECT subagent_setting_model IS NOT NULL FROM hub.session WHERE id = %s", (session_id,)
+        ).fetchone(),
+    )[0]
+    return fitting(connection, found, parent, now, setting=bool(setting))
 
 
 def place(
