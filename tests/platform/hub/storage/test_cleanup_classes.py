@@ -545,10 +545,12 @@ def legacy(scene: Scene) -> None:
         store.checkpoint(later, kind="log", sealed=late_log)
     # kept: a checkpoint above the bound still uploading in a closed task
     store.checkpoint(store.session(store.task(closed_days=1)), state="uploading", size=big, chunk=40)
+    # kept: a complete workspace copy above the bound, sealed before the cutoff, of a closed task (E-66 keeps them)
+    store.checkpoint(store.session(store.task(closed_days=1)), kind="workspace", size=big, chunk=40)
     # kept: a checkpoint above the bound and a log of a task a session works on, a log still uploading
     working = store.session(store.task(state="working"))
-    store.checkpoint(working, size=big, chunk=40)
-    store.checkpoint(working, kind="log")
+    working_checkpoint = store.checkpoint(working, size=big, chunk=40)
+    working_log = store.checkpoint(working, kind="log")
     store.checkpoint(store.session(store.task(state="idle")), kind="log", state="uploading")
     # the archive: chunks of an archived checkpoint above the bound go, the object's row stays; one at the bound, one
     # sealed at the cutoff and a log taken at its cutoff stay
@@ -564,6 +566,15 @@ def legacy(scene: Scene) -> None:
     scene.archived_chunk(y)
     scene.archived_chunk(z)
     scene.archived_chunk(v)
+    # kept in the archive: the chunk of an archived workspace copy above the bound, and the chunks of a checkpoint above
+    # the bound and of a log archived once and live again (the same ID in both tables)
+    w = uuid7(now - timedelta(seconds=90))
+    scene.archived_object(w, UUID(int=14), kind="workspace", size=big)
+    scene.archived_chunk(w)
+    scene.archived_object(working_checkpoint, working, size=big)
+    scene.archived_chunk(working_checkpoint)
+    scene.archived_object(working_log, working, kind="log")
+    scene.archived_chunk(working_log)
 
 
 def snapshot(owner: psycopg.Connection[Any]) -> set[tuple[str, str]]:
