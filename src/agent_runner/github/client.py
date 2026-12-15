@@ -226,6 +226,7 @@ def outgoing(
     url: str | None,
     body: Mapping[str, object] | None,
     params: Mapping[str, str | int] | None = None,
+    *,
     reads: bool = False,
 ) -> None:
     """The refusals of a write request before it is sent: a text that breaks the rule of ADR-657 (`TextRefused`), then
@@ -724,7 +725,7 @@ class GitHubClient:
         `reads`: a `POST` that changes nothing (a GraphQL query, `graphql_read`) - admitted as a read of its type of
         work, and it neither ends fresh answers nor marks the step as writing."""
         if method.upper() in WRITE_METHODS:
-            outgoing(method, path, url, body, params, reads)
+            outgoing(method, path, url, body, params, reads=reads)
         write = method.upper() in WRITE_METHODS and not reads
         target = url if url is not None else self.api_url + path
         resource, endpoint, relative = resource_of(target), self._endpoint(method, target), self._relative(target)

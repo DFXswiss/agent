@@ -28,7 +28,8 @@ _TOKEN = re.compile(
     re.VERBOSE | re.DOTALL,
 )
 """One token of a GraphQL document (the specification's lexical grammar, section 2.1): ignored tokens (white space,
-line terminators, commas and comments; a byte order mark does not lex, fail closed), block strings, strings, names, numbers and punctuators."""
+line terminators, commas and comments; a byte order mark does not lex, fail closed), block strings, strings, names,
+numbers and punctuators."""
 OPERATIONS = frozenset({"query", "mutation", "subscription"})
 PAIRS = {"{": "}", "(": ")"}
 
@@ -110,6 +111,33 @@ def _top_fields(found: list[tuple[str, str]], start: int, end: int) -> list[str]
     return names
 
 
+def _header(found: list[tuple[str, str]], index: int) -> int | None:
+    """The index of the `{` that opens the selection set of the operation or fragment whose keyword is at `index`
+    (`query`, `mutation` or `subscription` with an optional name, variable definitions and directives; `fragment Name
+    on Type` with directives), None when it is out of form."""
+    kind, value = found[index]
+    if kind != "name" or value not in OPERATIONS | {"fragment"}:
+        return None
+    index += 1
+    if value == "fragment":  # fragment Name on Type
+        head = found[index : index + 3]
+        if len(head) < 3 or head[0][0] != "name" or head[1] != ("name", "on") or head[2][0] != "name":
+            return None
+        index += 3
+    else:
+        if index < len(found) and found[index][0] == "name":
+            index += 1  # the operation's name
+        if index < len(found) and found[index] == ("punct", "("):
+            after = _close(found, index)  # the variable definitions
+            if after is None:
+                return None
+            index = after
+    skipped = _skip_directives(found, index)
+    if skipped is None or skipped >= len(found) or found[skipped] != ("punct", "{"):
+        return None
+    return skipped
+
+
 def mutation_fields(text: str) -> list[str] | None:
     """The top-level fields of every mutation of the document `text` (module docstring), None when it cannot be
     classified."""
@@ -119,37 +147,13 @@ def mutation_fields(text: str) -> list[str] | None:
     names: list[str] = []
     index = 0
     while index < len(found):
-        kind, value = found[index]
-        if (kind, value) == ("punct", "{"):  # the shorthand of a query
-            after = _close(found, index)
-            if after is None:
-                return None
-            index = after
-            continue
-        if kind != "name" or value not in OPERATIONS | {"fragment"}:
+        shorthand = found[index] == ("punct", "{")  # the shorthand of a query
+        selection = index if shorthand else _header(found, index)
+        end = None if selection is None else _close(found, selection)
+        if selection is None or end is None:
             return None
-        index += 1
-        if value == "fragment":  # fragment Name on Type
-            if index + 2 >= len(found) or found[index][0] != "name" or found[index + 1] != ("name", "on"):
-                return None
-            index += 3
-            if found[index - 1][0] != "name":
-                return None
-        elif index < len(found) and found[index][0] == "name":
-            index += 1  # the operation's name
-        if value != "fragment" and index < len(found) and found[index] == ("punct", "("):
-            after = _close(found, index)  # the variable definitions
-            if after is None:
-                return None
-            index = after
-        skipped = _skip_directives(found, index)
-        if skipped is None or skipped >= len(found) or found[skipped] != ("punct", "{"):
-            return None
-        end = _close(found, skipped)
-        if end is None:
-            return None
-        if value == "mutation":
-            fields = _top_fields(found, skipped + 1, end - 1)
+        if found[index] == ("name", "mutation"):
+            fields = _top_fields(found, selection + 1, end - 1)
             if fields is None:
                 return None
             names.extend(fields)

@@ -781,7 +781,7 @@ def test_the_client_sends_writes_whose_path_only_ends_in_pulls() -> None:
     assert sent == [f"{method} {path.partition('?')[0]}" for method, path, _body in NOT_ROUTES]
 
 
-# --- a path still escaped after decoding counts as a create (fail closed) ----------------------------------------------
+# --- a path still escaped after decoding counts as a create (fail closed) ---------------------------------------------
 
 
 DEEP = "%" + "25" * (DECODE_ROUNDS + 1)
@@ -797,7 +797,9 @@ def test_a_path_still_escaped_after_decoding_is_a_create(path: str) -> None:
     assert ready_shapes.pull_routes(path)[1] is True
     for body in ({"title": "t"}, {"draft": False}, None, "draft=true"):
         found = ready_shapes.shape("POST", path, body)
-        assert found is not None and found.kind == "create" and "create:escaped" in found.ids
+        assert found is not None
+        assert found.kind == "create"
+        assert "create:escaped" in found.ids
         assert ready_shapes.refusal("PATCH", path, body) == ready_shapes.MESSAGE
     assert ready_shapes.shape("POST", path, {"draft": True}) is None
     token = ready_shapes.PERMIT.set(frozenset({ready_shapes.pull_key("o/r", 1), "create:escaped:other"}))
@@ -859,8 +861,8 @@ def test_web_refusal_judges_a_path_still_escaped() -> None:
 
 def test_a_client_refusal_is_raised_on_past_the_handlers_of_github_answers() -> None:
     """`refused_here`: a refusal the client made before sending (`TextRefused`, `ReadyRefused`) is no answer of GitHub;
-    the handlers of `unprocessable` and `conflict` (`push`, `rebase`, `branches`, `actions`, `dispatch`, `fork`) raise it
-    on."""
+    the handlers of `unprocessable` and `conflict` (`push`, `rebase`, `branches`, `actions`, `dispatch`, `fork`) raise
+    it on."""
     assert refused_here(ReadyRefused(ready_shapes.MESSAGE))
     assert refused_here(TextRefused("body", "no"))
     assert not refused_here(GitHubError("unprocessable", message="Reference update failed"))
@@ -883,7 +885,9 @@ def test_a_push_to_a_branch_named_pulls_works_end_to_end(
         commits: list[str] = []
         for index in (1, 2):
             (work / "a.txt").write_text(f"change {index}\n")
-            commit = await r.run(sid, "github.commit", {"repo": REPO, "branch": "x/pulls", "message": f"Change {index}."})
+            commit = await r.run(
+                sid, "github.commit", {"repo": REPO, "branch": "x/pulls", "message": f"Change {index}."}
+            )
             assert commit.state == "succeeded", commit.answer
             assert commit.result is not None
             commits.append(str(commit.result["commit_sha"]))
@@ -900,7 +904,7 @@ def test_a_push_to_a_branch_named_pulls_works_end_to_end(
     run10(store_dsn, github, tmp_path, body)
 
 
-# --- the allowlist of GraphQL mutations (Review 2 at 3a6eed9d: `revertPullRequest`) ------------------------------------
+# --- the allowlist of GraphQL mutations (Review 2 at 3a6eed9d: `revertPullRequest`) -----------------------------------
 
 
 REVERT = "mutation($i: RevertPullRequestInput!) { revertPullRequest(input: $i) { pullRequest { number } } }"
@@ -959,7 +963,8 @@ def test_revert_pull_request_is_refused_by_every_layer(body: Any) -> None:
     """`revertPullRequest` in any spelling is refused by the client's shape check and by `web.request` on any host;
     in a query string by `query_refusal`; never permitted."""
     found = ready_shapes.shape("POST", "/graphql", body)
-    assert found is not None and found.kind == "create"
+    assert found is not None
+    assert found.kind == "create"
     token = ready_shapes.PERMIT.set(frozenset({"PR_1", ready_shapes.pull_key("o/r", 1)}))
     try:
         assert ready_shapes.refusal("POST", "/graphql", body) == ready_shapes.MESSAGE

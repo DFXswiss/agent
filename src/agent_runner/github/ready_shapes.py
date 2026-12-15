@@ -172,9 +172,7 @@ def queries(body: object) -> list[str] | None:
     if isinstance(body, list):
         found: list[str] = []
         for item in body:
-            if not isinstance(item, Mapping):
-                return None
-            more = queries(item)
+            more = queries(item) if isinstance(item, Mapping) else None
             if more is None:
                 return None
             found.extend(more)

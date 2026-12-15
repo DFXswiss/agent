@@ -254,8 +254,8 @@ ENTERPRISE_RE = re.compile(r"/api/(?:v3(?:/|$)|graphql(?:/|$))", re.IGNORECASE)
 
 def github_api(host: str, readings: list[str], escaped: bool) -> bool:
     """Whether a `web.request` goes to a GitHub API (ADR-1298 decision 7): GitHub's own API host
-    (`review_once.github_hosts`, which `review_once.graphql_write` tells a GitHub request by), or a path that is a GitHub
-    Enterprise server's API in any reading of its percent escapes (`ENTERPRISE_RE`; the formal check knows no
+    (`review_once.github_hosts`, which `review_once.graphql_write` tells a GitHub request by), or a path that is a
+    GitHub Enterprise server's API in any reading of its percent escapes (`ENTERPRISE_RE`; the formal check knows no
     configured API of the runner, so every such host counts), or a path still escaped (fail closed)."""
     from agent_runner.github.review_once import github_hosts  # noqa: PLC0415 - the vault keeps GitHub's imports lazy
 
