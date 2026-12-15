@@ -510,6 +510,14 @@ Operation types and parameter examples:
 - `github.rerun` – re-run a finished GitHub Actions run of a pull request of this task: its failed jobs, or every job
   with `failed_only: false`; a run of another pull request or one that still runs is refused (`rights_denied`):
   `{"type": "github.rerun", "params": {"repo": "example-org/example-repo", "run_id": 123456789}}`
+- `github.workflow_dispatch` – start a GitHub Actions workflow on the head branch of an open pull request of this task,
+  for an artefact only a workflow produces (visual baselines, goldens): `workflow` is the file name below
+  `.github/workflows/`, `ref` the branch, `inputs` optional (at most 10 texts). Only a workflow on the platform's list
+  for the repository is started, never one whose name holds deploy, release, prd, prod, production or publish, never
+  on develop, staging, main or master, a tag or a SHA; everything else is refused (`rights_denied`) with the reason.
+  The result names the run (`run_id`, `html_url`) and the head commit (`head_sha`); read its status and conclusion
+  with `github.get_job_logs` (`run_id`) or `github.get_checks` (`head_sha`):
+  `{"type": "github.workflow_dispatch", "params": {"repo": "example-org/example-repo", "workflow": "visual-update.yml", "ref": "fix-typo"}}`
 - `cloudflare.pages_deploy` – deploy a build in your work VM to a Cloudflare Pages project with the token your task
   owner released to this workgroup, only for a project on the owner's list.
   Build in the work VM, copy the output to a plain directory below `/workspace` (`dir`, as `wrangler pages deploy <dir>` reads it) and, with Pages Functions, compile them there with `npx wrangler@4 pages functions build functions
@@ -708,6 +716,9 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   does.
   Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902); posting that
   comment starts its light checks, so a head without checks before it is no failure.
+- An artefact only a workflow of the repository produces (visual baselines, goldens) comes from that workflow, started
+  with `github.workflow_dispatch` on your pull request's branch, never from a work VM; a workflow that is not on the
+  platform's list is refused, and a person adds it there.
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
 ## No vendor or model names on GitHub

@@ -1,0 +1,8 @@
+{
+  "repo": "example-org/example-repo",
+  "workflow": "visual-update.yml",
+  "ref": "feature/x",
+  "inputs": {
+    "update": 1
+  }
+}

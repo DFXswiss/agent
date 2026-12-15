@@ -96,6 +96,49 @@ def test_re_runs(start_github: Callable[..., Any]) -> None:
     assert gh.api("POST", f"{REPO}/actions/runs/99/rerun", {}).status == 404
 
 
+def test_workflow_dispatches(start_github: Callable[..., Any]) -> None:
+    """ADR-1259: a queued run of the branch's tip, with its ID when the body asks `return_run_details`, else `204`;
+    `422` for a missing branch, a workflow that is not on it or names no `workflow_dispatch`; `403` for a user who may
+    only read the repository and for an App without `actions: write`."""
+    data = actions_seed()
+    feature = next(branch for branch in data["repositories"][0]["branches"] if branch["name"] == "feature")
+    workflows = {".github/workflows/visual.yml": "on: workflow_dispatch\n", ".github/workflows/push.yml": "on: push\n"}
+    feature["commits"].append({"files": workflows})
+    gh = start_github(data)
+    repo = gh.double.world.repo("octo-org", "hello")
+    route = f"{REPO}/actions/workflows/visual.yml/dispatches"
+    detailed = gh.api("POST", route, {"ref": "feature", "return_run_details": True})
+    run = repo.workflow_runs[-1]
+    assert (detailed.status, detailed.json()) == (
+        200,
+        {
+            "workflow_run_id": run.id,
+            "run_url": f"{gh.double.urls.api}/repos/octo-org/hello/actions/runs/{run.id}",
+            "html_url": f"{gh.double.urls.web}/octo-org/hello/actions/runs/{run.id}",
+        },
+    )
+    assert (run.name, run.head_sha, run.head_branch, run.event, run.status) == (
+        "visual.yml",
+        head(gh, "feature"),
+        "feature",
+        "workflow_dispatch",
+        "queued",
+    )
+    plain = gh.api("POST", route, {"ref": "feature", "inputs": {"update": "all"}})
+    assert plain.status == 204
+    assert repo.workflow_runs[-1].id == run.id + 1
+    assert repo.workflow_runs[-1].created == run.created + 1
+    for body in ({"ref": "nope"}, {"ref": 7}, {"ref": "main"}):  # no branch; main has no workflow file
+        assert gh.api("POST", route, body).status == 422, body
+    no_trigger = gh.api("POST", f"{REPO}/actions/workflows/push.yml/dispatches", {"ref": "feature"})
+    assert no_trigger.status == 422
+    assert no_trigger.json()["message"] == "Workflow does not have 'workflow_dispatch' trigger"
+    assert gh.api("POST", route, {"ref": "feature"}, token=READER).status == 403
+    assert len(repo.workflow_runs) == 2
+    gh = start_github(actions_seed(permissions={"actions": "read"}))
+    assert gh.api("POST", route, {"ref": "feature"}).status == 403
+
+
 def test_an_app_needs_the_actions_permission(start_github: Callable[..., Any]) -> None:
     gh = start_github(actions_seed(permissions={"actions": "read"}))
     runs(gh)

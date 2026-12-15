@@ -749,6 +749,13 @@ def test_dedupe_fields_normalisation() -> None:
     }
     assert dedupe.dedupe_fields("github.rerun", {**rerun, "failed_only": True})["jobs"] == "failed"
     assert dedupe.dedupe_fields("github.rerun", {**rerun, "failed_only": False})["jobs"] == "all"
+    dispatch = {"repo": "A/B", "workflow": "Visual.yml", "ref": "refs/heads/feat/ä", "head_sha": "ABC", "inputs": {}}
+    assert dedupe.dedupe_fields("github.workflow_dispatch", dispatch) == {
+        "repo": "a/b",
+        "workflow": "Visual.yml",
+        "ref": "sha256:" + dedupe.sha256_hex("feat/ä"),
+        "head_sha": "abc",
+    }
     assert {
         "github.checkout",
         "github.create_branch",
@@ -761,6 +768,7 @@ def test_dedupe_fields_normalisation() -> None:
         "review.verdict",
         "github.merge",
         "github.rerun",
+        "github.workflow_dispatch",
     } == dedupe.DEDUPE_TYPES
 
 
@@ -778,6 +786,8 @@ def test_dedupe_refusals() -> None:
         ("github.push", ["repo"]),
         ("github.rerun", {"repo": "a/b", "run_id": 1, "run_attempt": 1, "failed_only": "no"}),
         ("github.rerun", {"repo": "a/b", "run_id": 1, "run_attempt": 0}),
+        ("github.workflow_dispatch", {"repo": "a/b", "workflow": "v.yml", "ref": "x"}),
+        ("github.workflow_dispatch", {"repo": "a/b", "workflow": "", "ref": "x", "head_sha": "abc"}),
     ]
     for op_type, params in refusals:
         with refused("header_invalid"):

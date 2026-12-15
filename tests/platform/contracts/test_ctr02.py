@@ -919,6 +919,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "repo run_id run_attempt jobs",
         86400,
     ),
+    # contracts/changes/ADR-1259.md: an allowed workflow on the head branch of a pull request of the task
+    "github.workflow_dispatch": (
+        "repo workflow ref inputs github_identity",
+        "run_id html_url workflow ref head_sha note",
+        "repo workflow ref head_sha",
+        600,
+    ),
     # contracts/changes/CFP-01.md (ADR-524): deployments to Cloudflare Pages by the device
     "cloudflare.pages_deploy": (
         "project branch commit_hash commit_message dir functions digest smoke_path",

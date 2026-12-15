@@ -110,8 +110,8 @@ async def _workflow_text(github: GitHubClient, repo: str, workflow: str, sha: st
         if refused is not None:
             raise refused from None
         raise
-    found = ops.obj(answer.data)
-    if found.get("type") != "file":
+    found = answer.data
+    if not isinstance(found, dict) or found.get("type") != "file":  # a directory's listing is a list
         raise CheckFailed("not_found", message=NO_WORKFLOW)
     content = found.get("content")
     if not isinstance(content, str):

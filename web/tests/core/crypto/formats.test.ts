@@ -318,6 +318,18 @@ describe('dedupe', () => {
     );
     expect(await codeOf(() => dedupe.dedupeFields('github.rerun', { ...base, run_attempt: 0 }))).toBe('header_invalid');
   });
+
+  it('names the head commit of github.workflow_dispatch (ADR-1259)', async () => {
+    const base = { repo: 'A/B', workflow: 'Visual.yml', ref: 'refs/heads/feat/ä', head_sha: 'ABC', inputs: {} };
+    expect(await dedupe.dedupeFields('github.workflow_dispatch', base)).toEqual({
+      repo: 'a/b',
+      workflow: 'Visual.yml',
+      ref: `sha256:${await dedupe.sha256Hex('feat/ä')}`,
+      head_sha: 'abc',
+    });
+    const without = { repo: base.repo, workflow: base.workflow, ref: base.ref };
+    expect(await codeOf(() => dedupe.dedupeFields('github.workflow_dispatch', without))).toBe('header_invalid');
+  });
 });
 
 describe('context checkpoints', () => {

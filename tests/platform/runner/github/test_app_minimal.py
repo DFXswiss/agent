@@ -22,7 +22,7 @@ import pytest
 
 from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
 from agent_doubles.github.repos import CheckRun, CommitStatus, Review, WorkflowJob, WorkflowRun, WorkflowStep
-from agent_runner.github import app, issues, keeper, merge_base, migration_numbers, ops, pulls, push
+from agent_runner.github import app, dispatch_policy, issues, keeper, merge_base, migration_numbers, ops, pulls, push
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.queries import device_api
 
@@ -289,6 +289,32 @@ def test_the_actions_types_need_each_permission_of_their_set(store_dsn: str, sta
         assert needed("github.rerun", {"repo": REPO, "run_id": 9001}) == ["actions", "pull_requests"]
         await exact(r, sid, company, "github.rerun", {"repo": REPO, "run_id": 9001})
         assert run.run_attempt == 2
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_workflow_dispatch_needs_each_permission_of_its_set(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`github.workflow_dispatch` reads the task's pull request (`pull_requests`) and the workflow file on its head
+    (`contents`) and starts the workflow with `actions: write` (ADR-1259, ADR-681 section 2)."""
+    monkeypatch.setattr(dispatch_policy, "ALLOWED", {REPO: frozenset({"visual-update.yml"})})
+    data = world_with()
+    feature = next(branch for branch in data["repositories"][0]["branches"] if branch["name"] == "feature")
+    feature["commits"].append({"files": {".github/workflows/visual-update.yml": "on:\n  workflow_dispatch:\n"}})
+    github = start_github(world=data)
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        opened = {"repo": REPO, "head": "feature", "base": "main", "title": "Change", "body": "Closes #17."}
+        found = await r.run(sid, "github.create_pull_request", {**opened, "github_identity": company})
+        assert found.state == "succeeded", found.answer
+        params = {"repo": REPO, "workflow": "visual-update.yml", "ref": "feature"}
+        assert needed("github.workflow_dispatch", params) == ["actions", "contents", "pull_requests"]
+        started = await exact(r, sid, company, "github.workflow_dispatch", params)
+        assert started["run_id"] == repo(github).workflow_runs[-1].id
 
     run10(store_dsn, github, tmp_path, body)
 
