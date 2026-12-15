@@ -28,6 +28,7 @@ BI = "bigint"
 J = "jsonb"
 R = "real"
 A = "ARRAY"
+N = "numeric"
 
 EXPECTED: dict[str, list[tuple[str, str]]] = {
     # `version` is widened to bigint by `agent-hub migrate` itself (ADR-504 section 3)
@@ -1288,6 +1289,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("source", T),
         ("at", TS),
     ],
+    # the core pull requests a person ignores in their own reads (ADR-1035 amendment 1 as ADR-1137 re-keys it,
+    # migration 20261214222314_core_pull_ignore)
+    "core_pull_ignore": [
+        ("id", U),
+        ("org_id", U),
+        ("user_id", U),
+        ("core_pull_id", U),
+        ("created_at", TS),
+        ("removed_at", TS),
+        ("removed_by", U),
+    ],
     # the stages of a merged core pull request and its revert (TASK-GLANCE, migration
     # 20261214173809_core_pull_stages)
     "core_pull_stage": [
@@ -1611,7 +1623,40 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # what the rollup job has seen (HUB-16, migration 0005)
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
-    "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS)],
+    # `coarse_before`: how far the back-fill of metric_rollup_2h reached (migration 20261214200254_metric_rollup_2h)
+    # `steps_before`: how far the back-fill of device_capacity_step reached (20261214230136_device_capacity_step)
+    "metric_rollup_cursor": [
+        ("id", SI),
+        ("received_through", TS),
+        ("folded_through", TS),
+        ("coarse_before", TS),
+        ("steps_before", TS),
+    ],
+    # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
+    "device_capacity_step": [
+        ("device_id", U),
+        ("step", INT),
+        ("ts", TS),
+        ("cpu_ratio", "double precision"),
+        ("mem_used_bytes", "double precision"),
+        ("mem_limit_bytes", "double precision"),
+    ],
+    # the two-hour sums of the 5-minute rollups (migration 20261214200254_metric_rollup_2h)
+    "metric_rollup_2h": [
+        ("entity_kind", T),
+        ("entity_id", T),
+        ("ts", TS),
+        ("device_id", U),
+        ("samples", BI),
+        ("cpu_samples", BI),
+        ("cpu_sum", N),
+        ("mem_used_samples", BI),
+        ("mem_used_sum", N),
+        ("mem_limit_samples", BI),
+        ("mem_limit_sum", N),
+        ("cpu_seconds", BI),
+        ("cpu_core_seconds", N),
+    ],
     # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)
     "prompt_steps_by_time": [("only_row", BOOL), ("since", TS)],
     # the folded CPU and memory of every session and work VM, and its newest egress counter (ADR-477, migration
@@ -2405,6 +2450,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
+    "metric_rollup_2h": ("entity_kind", "entity_id", "ts"),  # migration 20261214200254_metric_rollup_2h
+    "device_capacity_step": ("device_id", "step", "ts"),  # migration 20261214230136_device_capacity_step
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
@@ -3124,6 +3171,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "monitor_notice",
             "cost_hour",
             "unheld_cost_hour",
+            "metric_rollup_2h",  # derived, never deleted (E-66, migration 20261214200254_metric_rollup_2h)
+            "device_capacity_step",  # derived, never deleted (E-66, migration 20261214230136_device_capacity_step)
             "task_combination",
             "wg_agent_default",
             "host_bridge",
@@ -3210,13 +3259,15 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "core_pull",
             "core_check",
             "core_review",
+            "core_pull_ignore",
             "core_pull_stage",
         ):
             # the stages of a merged core pull request are overwritten by the next check, every version kept by
             # hub.keep_row() (E-66; TASK-GLANCE, migration 20261214173809_core_pull_stages);
             # the current rows of the core repositories' pull requests are overwritten, every version kept by
             # hub.keep_row(), an unlisted repository or branch is marked (E-66; ADR-1137 section 4, migration
-            # 20261214110324_core_pulls);
+            # 20261214110324_core_pulls); an ignored core pull request is ended by a mark (migration
+            # 20261214222314_core_pull_ignore);
             # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
             # 20261211140635_renewal_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);

@@ -189,6 +189,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/costs/parts.tsx',
       // the course of the AI value overview (ADR-1164)
       'src/ui/screens/costs/value/parts.tsx',
+      // the free device capacity over time of the monitoring page (08-monitoring.md section 6.3)
+      'src/ui/screens/monitoring/CapacityCharts.tsx',
       'src/ui/screens/monitoring/EntityCharts.tsx',
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
@@ -554,6 +556,12 @@ const SUB_PAGES: Readonly<
   '/settings/connections/vault': {
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
+  },
+  // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
+  // section 6.3)
+  '/o/:org/monitoring/runner-usage': {
+    landing: '/o/:org/monitoring',
+    module: 'src/ui/screens/monitoring/RunnerUsageScreen.tsx',
   },
   // the cost monitoring (ADR-1010): every person, one person's tasks, every task of the period
   '/o/:org/costs/people': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsPeopleScreen.tsx' },

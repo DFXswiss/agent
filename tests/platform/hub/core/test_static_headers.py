@@ -281,8 +281,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # 06-web.md section 9.3): its six routes; the organization's task handling (ADR-1012, 06-web.md section 8.6); the
     # full lists of the pull requests of the default and of a workgroup (calm pages WP-6); and the page "Monitors" and
     # its full list (ADR-940, 06-web.md section 5.1d); the AI value overview (ADR-1164 section 7): its six routes;
-    # the refusals and limits of one own subscription (SUB-LIMITS)
-    assert len(SPA_ROUTES) == 88
+    # the refusals and limits of one own subscription (SUB-LIMITS);
+    # the full list of the runner usage of the monitoring page (08-monitoring.md section 6.3)
+    assert len(SPA_ROUTES) == 89
     assert "/subscriptions/limits/{subscription}" in SPA_ROUTES
     assert "/o/{org}/repos/{watch}" in SPA_ROUTES
     assert {"/monitors", "/monitors/all"} <= set(SPA_ROUTES)
@@ -314,6 +315,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     assert "/orchestrator" in SPA_ROUTES
     assert "/platform/fleet" in SPA_ROUTES
     assert "/o/{org}/monitoring/unassigned" in SPA_ROUTES
+    assert "/o/{org}/monitoring/runner-usage" in SPA_ROUTES
     assert "/subscriptions" in SPA_ROUTES
     assert "/subscriptions/usage" in SPA_ROUTES
     assert {

@@ -108,6 +108,20 @@ export const aiValueOff = (state: StoreState): boolean => !aiValueOn(state);
 /** The `handle` of every route of the AI value overview. */
 export const AI_VALUE_ROUTE: FeatureHandle = { feature: AI_VALUE };
 
+/** The device capacity charts of the monitoring page (08-monitoring.md section 6.3): the free device capacity over time
+ *  and the runner capacity per person, both shown only where the hub has them on. */
+export const DEVICE_CAPACITY_CHARTS = 'device_capacity_charts';
+
+/** Whether this hub has the device capacity charts switched on. */
+export const deviceCapacityChartsOn = (state: StoreState): boolean =>
+  featureOn(state.config.config, DEVICE_CAPACITY_CHARTS);
+
+/** `hidden` of an entry of the device capacity charts: hidden while the hub has them switched off. */
+export const deviceCapacityChartsOff = (state: StoreState): boolean => !deviceCapacityChartsOn(state);
+
+/** The `handle` of every route of the device capacity charts. */
+export const DEVICE_CAPACITY_ROUTE: FeatureHandle = { feature: DEVICE_CAPACITY_CHARTS };
+
 /** Direct messages between members of an organization (ADR-1050 section 6): the same three entry points - a navigation
  *  entry with `hidden: directMessagesOff`, routes with `handle: DIRECT_ROUTE` and controls that ask
  *  `directMessagesOn`. */
