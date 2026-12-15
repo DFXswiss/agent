@@ -35,6 +35,7 @@ SPEC_SSE_FRAMES = (
     " attention"
     " browser_action browser_live"  # 13-work-vm.md section 13.6 (KOR-44)
     " repo_overview"  # ADR-1035: the repository overview of a workgroup changed
+    " pulls"  # ADR-1137 section 7: the stored pull requests of an organization's core repositories changed
     " pr_watch"  # contracts/changes/PR-LIST-OPEN.md: the kept merge state of a link, live
     " direct_message"  # ADR-1050 C6: a new direct message of a conversation
 )
@@ -252,6 +253,8 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             # the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
             "type.profile",
             "topic.key",
+            # the names of a board and its columns and its quick filters (ADR-906 section 3)
+            "board.profile",
             # ADR-1049 section 2: no device reads a milestone
             "milestone.profile",
             "milestone.item",

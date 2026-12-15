@@ -863,3 +863,25 @@ The prompt routing reads a session's transitions and refusals from partial index
 Migration `20261214231626_insert_vacuum_routing_tables` sets `autovacuum_vacuum_insert_scale_factor = 0` and `autovacuum_vacuum_insert_threshold = 10000` on both tables, so the unvacuumed tail of each stays at about 10,000 rows plus what arrives during the autovacuum naptime.
 They are the second and third hub tables with storage parameters, after `hub.context_chunk` (addendum of 2026-12-08); they are storage parameters only, taken under a SHARE UPDATE EXCLUSIVE lock for the moment of the change, which blocks no read and no write.
 Nothing is deleted or rewritten (E-66).
+
+## Addendum 2026-12-15: the rows of the six archives are deleted
+
+The owner's decision of 2026-12-15, verbatim: „löschen“.
+It ends what R2 kept, the rows of the six archives; R2 itself stands: production still never runs `20261214104832_drop_unneeded_archives` (`RECORDED_ONLY`).
+The owner took it after being shown, measured on production, that no page and no API of the hub reads these rows; the only reader is the org export.
+It is a deviation from the rule that the hub never deletes such data (`CONTRIBUTING.md`, `REVIEW.md`), for exactly these six archives, once.
+
+Production's release of 2026-12-15 recorded `20261214104832_drop_unneeded_archives` without running it (`RECORDED_ONLY`), and the restore changed nothing there, so the archives kept every row; the database was 119 GB, 56 GB of it archives.
+Migration `20261215011719_empty_six_archives` empties each of the six archives that holds rows by `TRUNCATE` and leaves an empty one untouched (sizes measured on production on 2026-12-15):
+
+- `hub.context_chunk_removed`: 50 GB
+- `hub.metric_sample_removed`: 2.1 GB
+- `hub.request_nonce_removed`: 1.5 GB
+- `hub.outbox_receipt_removed`: 1.1 GB
+- `hub.attachment_chunk_removed`: empty
+- `hub.metric_rollup_removed`: empty
+
+`TRUNCATE` keeps each table's catalog and gives the files of the heap, the TOAST table and the indexes back at the commit, about 54.7 GB of table data; for it the migration disables the archive's `<archive>_no_truncate` trigger and enables it always again in the same transaction, and fails unless every append-only trigger of the archives is enabled always afterwards.
+`hub.context_object_removed` and `hub.attachment_object_removed` (the metadata of removed objects), the copy triggers on the live tables, every live table, the audit, the events and `hub.row_history` stay as they are; the audit chain is not touched and stays verifiable.
+On DEV and STG an archive that has collected rows since its restore is emptied as well; an empty one and a fresh database are not touched.
+The rows come back only from a copy taken before, such as the restore point of the release (ADR-618 section 1).

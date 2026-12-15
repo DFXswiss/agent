@@ -1,5 +1,6 @@
 """U-HUB-tasks (ADR-906, work package WM-01): the task fields as an extension point (`agent_hub.tasks.fields`,
-`<area>/task_fields.py:FIELDS`) - the four ticket fields as its first entries with their unchanged behaviour through
+`<area>/task_fields.py:FIELDS`) - the four ticket fields as the first entries of the base (the rank of the boards area,
+ADR-906 section 3, sorts before them) with their unchanged behaviour through
 `PUT /v1/tasks/{task}/fields`, and a field of a feature: taken while the feature is on, refused while it is off."""
 
 from __future__ import annotations
@@ -24,13 +25,17 @@ from tests.platform.hub.tasks.support import Desk, audit_rows, frames
 
 ON = Switches("local", frozenset({WORK_MANAGEMENT}))
 DISCOVERED = [
+    "rank",
     *("status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"),
     *("issue_type", "type_id", "parent_id", "color"),
     *("estimate_seconds", "remaining_seconds"),  # ADR-906 section 9, WM-16b (tests/platform/hub/worklogs)
 ]
-"""The discovered fields in their order (areas sorted): the four ticket fields of the tasks area, then the two of the
-workflows area (ADR-906 section 1, `agent_hub.workflows.task_fields`), then the four of the hierarchy (ADR-906
-section 2, `agent_hub.workitems.task_fields`)."""
+"""The discovered fields in their order (areas sorted): the rank of the boards area (ADR-906 section 3,
+`agent_hub.boards.task_fields`), the four ticket fields of the tasks area, then the two of the workflows area (ADR-906
+section 1, `agent_hub.workflows.task_fields`), then the four of the hierarchy (ADR-906 section 2,
+`agent_hub.workitems.task_fields`)."""
+TICKET = DISCOVERED[1:5]
+"""The four ticket fields of the tasks area."""
 FLAG = "model_consent"
 """A column of `hub.task` no registered field writes: the test field of a feature."""
 SEEN: list[tuple[str, Any, str]] = []
@@ -124,10 +129,10 @@ def _flag_of(desk: Desk, task: str) -> bool:
 # ------------------------------------------------------------------------------------------------- the registration
 
 
-def test_the_four_ticket_fields_are_the_first_entries() -> None:
+def test_the_four_ticket_fields_are_the_first_entries_of_the_base() -> None:
     found = fields.configure()
     assert list(found) == DISCOVERED
-    assert {name: found[name] for name in DISCOVERED[:4]} == task_fields.FIELDS
+    assert {name: found[name] for name in TICKET} == task_fields.FIELDS
     assert fields.registered() is found
     for entry in task_fields.FIELDS.values():
         assert entry.after_status is False

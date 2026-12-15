@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/subscription-limits.request.json",
+  "title": "GET /v1/subscriptions/{id}/limits request",
+  "description": "query parameters (03-api.md section 4.8, SUB-LIMITS): `cursor` (optional) the `next_cursor` of the page before; without it the newest limits come first.",
+  "type": "object",
+  "properties": {
+    "cursor": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

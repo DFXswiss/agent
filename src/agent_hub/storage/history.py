@@ -371,6 +371,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 events="UPDATE",
                 suffix="history_tree",
             ),
+            # the rank (ADR-906 section 3): a move, a move of many and a spread overwrite it; every overwrite is kept
+            Kept((("task", "id"),), ("id",), watched=("rank",), events="UPDATE", suffix="history_rank"),
             # the two time estimates (ADR-906 section 9): overwritten by the fields route and by a work log or its
             # void that changes the remaining estimate; every overwrite is kept (20261214072516_work_logs)
             Kept(
@@ -392,6 +394,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "issue_type": (Kept(ORG, ("id",)),),
         "topic_type": (Kept(ORG, ("id",)),),
         "task_key": (Kept(ORG, ("topic_id", "number")),),
+        # --- the boards of a topic (ADR-906 section 3): a board and a column are archived, a status leaves a column by
+        # an ended row - never deleted ---
+        "board": (Kept(ORG, ("id",)),),
+        "board_column": (Kept(ORG, ("id",)),),
+        "board_column_status": (Kept(ORG, ("id",)),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
         "monitor": (
@@ -546,6 +553,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
+        "metric_rollup_2h": (
+            "3c",
+            "the sums of the 5-minute rollups of a two-hour bucket, replaced only by their recomputation; the rollups"
+            " are in metric_rollup and metric_rollup_removed (monitoring.rollup.COARSE_FILL)",
+        ),
+        "device_capacity_step": (
+            "3c",
+            "a device's averaged CPU and memory per chart step, replaced only by their recomputation; the rollups are"
+            " in metric_rollup and metric_rollup_removed (monitoring.rollup.STEP_FILL)",
+        ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_device": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
@@ -625,6 +642,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261212121117_repo_overview)",
         ),
         "repo_change": ("kept", "never deleted or changed: the writer may only insert (20261212121117_repo_overview)"),
+        "core_pull_ignore": (
+            "kept",
+            "never deleted; a removal sets removed_at and removed_by once, audited pull_ignore.remove, ignoring again"
+            " adds a row (20261214222314_core_pull_ignore)",
+        ),
         "task_watcher": (
             "kept",
             "never deleted; ending a watch sets ended_at and ended_by once, watching again adds a row, and every"

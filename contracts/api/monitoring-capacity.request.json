@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/monitoring-capacity.request.json",
+  "title": "GET /v1/monitoring/capacity request",
+  "description": "query parameters: the organization and the range of the chart (08-monitoring.md section 6.3, agent_hub.monitoring.capacity.RANGES); only while the feature device_capacity_charts is on",
+  "type": "object",
+  "properties": {
+    "org": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "range": {
+      "type": "string",
+      "enum": [
+        "1h",
+        "5h",
+        "24h",
+        "7d",
+        "30d",
+        "90d"
+      ]
+    }
+  },
+  "required": [
+    "org",
+    "range"
+  ],
+  "additionalProperties": false
+}

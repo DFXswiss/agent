@@ -183,6 +183,7 @@ How it runs:
   Removing 45,000 superseded chunks (59 GB) took 247 s; a batch of 20 held the lock 48 ms on average (p99 170 ms, at
   most 1.3 s), and the writer waited 18 ms on average (p99 104 ms, at most 1.3 s).
   Every other class held it at most 12 ms on average a batch (p99 at most 36 ms).
+  The wait of the hub's writers for such a batch (up to 1.3 s above) is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 - Before a class removes anything it reads all of its keys once (one scan, about as long as its dry run: 11 s for
   the chunks above, 19 s for the queue versions); then only the deletes hold the lock.
 - Output, one JSON line each: `{"before": {database, tables, kinds}}`, then per class the dry run's
@@ -231,6 +232,7 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   browsers pauses.
   A table of a few GB pauses the hub for minutes; device pushes and checkpoint uploads are retried by
   the runner.
+  The wait of the hub's readers and writers for such a copy is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 - **`context_chunk` holds tens of GB** (43 GB of live chunks on 2026-12-08, ADR-111 addendum): its `VACUUM FULL`
   takes 40 minutes or more, in which the restore downloads wait too and the waiting requests can use up the pool and
   stall the whole hub.
@@ -362,7 +364,7 @@ Measure the real daily growth after a cleanup with the `growth` line of
 The owner decided that production never runs the full drop (R2, [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
 Migration `20261214104832_drop_unneeded_archives` (#1133) is on develop and stays as merged: it drops six archives with all their rows wherever its text runs.
 DEV and STG ran it.
-`agent-hub migrate` of every commit that carries #1224 never runs it where `20261214151831_restore_archives` is loaded as well (`agent_hub.db.migrate.RECORDED_ONLY`): it stores the drop's row with its version, name and checksum in the same transaction as the other pending migrations and runs nothing of it, so the restore changes nothing on production and every archive row stays.
+`agent-hub migrate` of every commit that carries #1224 never runs it where `20261214151831_restore_archives` is loaded as well (`agent_hub.db.migrate.RECORDED_ONLY`): it stores the drop's row with its version, name and checksum in the same transaction as the other pending migrations and runs nothing of it, so the restore changes nothing on production.
 The release therefore needs no step by hand, also as the automatic production release, which has no place for one between stopping the hub and `agent-hub migrate`.
 A release from a commit with #1133 but without #1224 would still run the drop: release production only from a commit that carries #1224.
 
@@ -370,18 +372,26 @@ Do not insert the row by hand before the release: the previous release knows no 
 Then the way back of the automatic release (starting the previous release again) and every restart of the running hub, for example after a reboot, leave the hub down.
 A red `agent-hub migrate` rolls back the row of the drop with everything else, so the previous release accepts the database again.
 
-The former operator step, kept for a release of a commit without #1224 only: as the owner role (`AGENT_HUB_OWNER_DATABASE`), after the previous hub stopped and right before `agent-hub migrate` of the new image; a duplicate key error of `schema_version_pkey` means the row is already there; never delete the row.
+Production's release of 2026-12-15 took that path: the drop is recorded there without having run, the restore is applied, and the six archives kept every row.
+There is no operator step.
 
-```sql
-BEGIN;
-SELECT pg_catalog.pg_advisory_xact_lock(742180100);
-INSERT INTO hub.schema_version (version, name, checksum, applied_at)
-  VALUES (20261214104832, 'drop_unneeded_archives', '0a120e49f47b8dee70c9eb9215d3998fc353982e069ce2aa96eba8710dd4969e', pg_catalog.now());
-COMMIT;
-```
+**The rows go with migration `20261215011719_empty_six_archives`** (the owner's decision of 2026-12-15, verbatim: „löschen“; [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15).
+In the one transaction of `agent-hub migrate`, while the hub is stopped, it empties each of the six archives that holds a row by `TRUNCATE` and leaves an empty one untouched.
+For an archive with rows it disables exactly its trigger `<archive>_no_truncate`, truncates and enables that trigger always again; it fails unless every append-only trigger of the archives is enabled always afterwards.
+The table keeps its catalog (columns, identity, index, triggers, owner, grants); the files of the heap, the TOAST table and every index go back to the file system at the commit, without `VACUUM FULL`.
+It locks only an archive with rows (ACCESS EXCLUSIVE) and reads one row of each archive to decide; it does not touch the copy triggers on the live tables, `context_object_removed`, `attachment_object_removed` or any other table.
 
-- `742180100` is the advisory lock of `agent-hub migrate` (`agent_hub.db.migrate.MIGRATE_LOCK`): no run migrates meanwhile.
-- `version` is the ID of the file name, `name` the part after it (as `agent-hub migrate` stores it), `checksum` the hex SHA-256 of the file's bytes on develop (`agent_hub.db.migration_files.read_file`; `sha256sum src/agent_hub/db/migrations/20261214104832_drop_unneeded_archives.sql`).
-- After the INSERT, `agent-hub migrate --plan --list` of the new image no longer lists `20261214104832` and lists every pending version below it with ` late`, which `agent-hub migrate` applies like any other (ADR-504 section 3).
+- Production: `context_chunk_removed` 50 GB, `metric_sample_removed` 2.1 GB, `request_nonce_removed` 1.5 GB and `outbox_receipt_removed` 1.1 GB are emptied, about 54.7 GB of table data (measured 2026-12-15); `attachment_chunk_removed` and `metric_rollup_removed` are empty and stay untouched.
+- DEV and STG: an archive that has collected rows since its restore is emptied as well; an empty one is not touched.
+- A fresh database: nothing changes.
+  A second run is `unchanged`; a failure later in the same run rolls it back.
+- The rows come back only from a copy taken before, such as the restore point the release takes before a pending migration ([platform-release.md](platform-release.md) §0 step 3, ADR-618 §1).
+  It is one physical copy of about the database's size, replaced by the next release with a pending migration.
+  After a red health check, step 6 restores it; the rows are back, and the next attempt empties the archives again.
+- A reader that holds a lock on an archive during the migration (for example a backup still running) makes `agent-hub migrate` end with `failed lock` after 60 s (`LOCK_TIMEOUT_MS`), with nothing changed.
 
-Check after the release: `SELECT count(*) FROM hub.context_chunk_removed;` (and the other five archives) shows the rows of before, and `hub.schema_version` holds `20261214104832` with the checksum above; `tests/platform/hub/storage/test_restored_archives.py` runs the same paths.
+Check before the release (read-only, with the new image): `agent-hub migrate --plan --list` lists `20261215011719` as pending; note `SELECT pg_size_pretty(pg_total_relation_size('hub.context_chunk_removed'));`, the same for the other five archives, and `SELECT pg_database_size(current_database());`.
+
+Check after the release: `agent-hub migrate --plan` shows nothing pending; each of the six archives holds no row right after it (then only what its copy trigger takes) and a few kB; `pg_database_size(current_database())` is about 54.7 GB smaller; `agent-hub audit verify` is green.
+Without #1215 in the same release the emptied archives refill at about 8.8 GB a day (measured 2026-12-12 to 2026-12-14).
+`tests/platform/hub/storage/test_restored_archives.py` and `test_emptied_archives.py` run these paths.

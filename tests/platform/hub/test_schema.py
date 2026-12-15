@@ -28,6 +28,7 @@ BI = "bigint"
 J = "jsonb"
 R = "real"
 A = "ARRAY"
+N = "numeric"
 
 EXPECTED: dict[str, list[tuple[str, str]]] = {
     # `version` is widened to bigint by `agent-hub migrate` itself (ADR-504 section 3)
@@ -375,9 +376,13 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # 20261214072516_work_logs)
         ("estimate_seconds", INT),
         ("remaining_seconds", INT),
+        # the rank in the one order of the organization (ADR-906 section 3, migration 20261214072649_boards)
+        ("rank", T),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
-    "task_counter": [("org_id", U), ("last", BI)],
+    # ... and the last head of its tasks with how far its heads run ahead of the clock, the source of the rank of a new
+    # task (ADR-906 section 3, migration 20261214072649_boards)
+    "task_counter": [("org_id", U), ("last", BI), ("rank_last", BI), ("rank_offset", BI)],
     # the combination a task is pinned to (ADR-1027, migration 20261212110500_agent_combinations)
     "task_combination": [
         ("task_id", U),
@@ -480,6 +485,40 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("task_id", U),
         ("org_id", U),
         ("assigned_at", TS),
+        ("ended_at", TS),
+    ],
+    # the boards of a topic with their columns and status map (ADR-906 section 3, migration 20261214072649_boards):
+    # IDs, codes, numbers and times; the names of a board and its columns and its quick filters are sealed
+    "board": [
+        ("id", U),
+        ("org_id", U),
+        ("topic_id", U),
+        ("mode", T),
+        ("swimlane", T),
+        ("position", INT),
+        ("version", INT),
+        ("created_by", U),
+        ("created_at", TS),
+        ("updated_by", U),
+        ("updated_at", TS),
+        ("archived_at", TS),
+    ],
+    "board_column": [
+        ("id", U),
+        ("board_id", U),
+        ("org_id", U),
+        ("position", INT),
+        ("wip_max", INT),
+        ("archived_at", TS),
+    ],
+    "board_column_status": [
+        ("id", U),
+        ("board_id", U),
+        ("column_id", U),
+        ("org_id", U),
+        ("status_id", U),
+        ("category", T),
+        ("added_at", TS),
         ("ended_at", TS),
     ],
     # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0096_task_pins): IDs and the
@@ -1288,6 +1327,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("source", T),
         ("at", TS),
     ],
+    # the core pull requests a person ignores in their own reads (ADR-1035 amendment 1 as ADR-1137 re-keys it,
+    # migration 20261214222314_core_pull_ignore)
+    "core_pull_ignore": [
+        ("id", U),
+        ("org_id", U),
+        ("user_id", U),
+        ("core_pull_id", U),
+        ("created_at", TS),
+        ("removed_at", TS),
+        ("removed_by", U),
+    ],
     # the stages of a merged core pull request and its revert (TASK-GLANCE, migration
     # 20261214173809_core_pull_stages)
     "core_pull_stage": [
@@ -1611,7 +1661,40 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # what the rollup job has seen (HUB-16, migration 0005)
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
-    "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS)],
+    # `coarse_before`: how far the back-fill of metric_rollup_2h reached (migration 20261214200254_metric_rollup_2h)
+    # `steps_before`: how far the back-fill of device_capacity_step reached (20261214230136_device_capacity_step)
+    "metric_rollup_cursor": [
+        ("id", SI),
+        ("received_through", TS),
+        ("folded_through", TS),
+        ("coarse_before", TS),
+        ("steps_before", TS),
+    ],
+    # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
+    "device_capacity_step": [
+        ("device_id", U),
+        ("step", INT),
+        ("ts", TS),
+        ("cpu_ratio", "double precision"),
+        ("mem_used_bytes", "double precision"),
+        ("mem_limit_bytes", "double precision"),
+    ],
+    # the two-hour sums of the 5-minute rollups (migration 20261214200254_metric_rollup_2h)
+    "metric_rollup_2h": [
+        ("entity_kind", T),
+        ("entity_id", T),
+        ("ts", TS),
+        ("device_id", U),
+        ("samples", BI),
+        ("cpu_samples", BI),
+        ("cpu_sum", N),
+        ("mem_used_samples", BI),
+        ("mem_used_sum", N),
+        ("mem_limit_samples", BI),
+        ("mem_limit_sum", N),
+        ("cpu_seconds", BI),
+        ("cpu_core_seconds", N),
+    ],
     # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)
     "prompt_steps_by_time": [("only_row", BOOL), ("since", TS)],
     # the folded CPU and memory of every session and work VM, and its newest egress counter (ADR-477, migration
@@ -2393,6 +2476,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
+    "metric_rollup_2h": ("entity_kind", "entity_id", "ts"),  # migration 20261214200254_metric_rollup_2h
+    "device_capacity_step": ("device_id", "step", "ts"),  # migration 20261214230136_device_capacity_step
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
@@ -2570,6 +2655,13 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_key_assign",),
             ("task_level",),
             ("task_number",),
+            # the rank and the boards (ADR-906 section 3, migration 20261214072649_boards: the head of a value, the
+            # value of a head, the rank of every insert from its organization's source, the status a task stands in on
+            # a board)
+            ("rank_head",),
+            ("rank_value",),
+            ("task_rank_assign",),
+            ("board_status_key",),
             ("task_status",),
             ("task_subtask_topic",),
             ("task_tree",),
@@ -2845,6 +2937,27 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
 
 
 @pytest.mark.parametrize(
+    ("table", "name", "definition"),
+    [
+        # ADR-906 section 3, migration 20261214072649_boards: the form of a rank, and the offset of an organization's
+        # heads below the number of heads (36^10), so the trigger's sum of the clock and the offset never passes bigint
+        ("task", "task_rank_form", "CHECK ((rank ~ '^[0-9a-z]{0,39}[1-9a-z]$'::text))"),
+        (
+            "task_counter",
+            "task_counter_rank_offset",
+            "CHECK (((rank_offset >= 0) AND (rank_offset < '3656158440062976'::bigint)))",
+        ),
+    ],
+)
+def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, definition: str) -> None:
+    rows = owner.execute(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = %s::regclass AND conname = %s",
+        (f"hub.{table}", name),
+    ).fetchall()
+    assert rows == [(definition,)]
+
+
+@pytest.mark.parametrize(
     ("table", "column", "values"),
     [
         ("principal", "kind", ["user", "device"]),
@@ -3110,6 +3223,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "monitor_notice",
             "cost_hour",
             "unheld_cost_hour",
+            "metric_rollup_2h",  # derived, never deleted (E-66, migration 20261214200254_metric_rollup_2h)
+            "device_capacity_step",  # derived, never deleted (E-66, migration 20261214230136_device_capacity_step)
             "task_combination",
             "wg_agent_default",
             "host_bridge",
@@ -3187,6 +3302,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "topic_type",
             "topic_key_counter",
             "task_key",
+            "board",
+            "board_column",
+            "board_column_status",
             "milestone",
             "milestone_pr",
             "milestone_task",
@@ -3196,13 +3314,17 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "core_pull",
             "core_check",
             "core_review",
+            "core_pull_ignore",
             "core_pull_stage",
         ):
+            # a board and a column are archived, a status leaves a column by an ended row (E-66; ADR-906 section 3,
+            # migration 20261214072649_boards);
             # the stages of a merged core pull request are overwritten by the next check, every version kept by
             # hub.keep_row() (E-66; TASK-GLANCE, migration 20261214173809_core_pull_stages);
             # the current rows of the core repositories' pull requests are overwritten, every version kept by
             # hub.keep_row(), an unlisted repository or branch is marked (E-66; ADR-1137 section 4, migration
-            # 20261214110324_core_pulls);
+            # 20261214110324_core_pulls); an ignored core pull request is ended by a mark (migration
+            # 20261214222314_core_pull_ignore);
             # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
             # 20261211140635_renewal_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);
