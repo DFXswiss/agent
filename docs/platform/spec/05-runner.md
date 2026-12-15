@@ -1666,7 +1666,8 @@ use it up to 100 %.
   (`vm.lifecycle.SLOT_WAIT_S`, `runner.vm.slot_wait`), outside the workgroup's lock, so the workgroup's resumes and
   starts on a VM with room go on meanwhile (Release 44, 2026-12-02: a golden build refused three starts for 30 s with
   two-thirds of the RAM free).
-  A refusal `disk` by the disk booking (`disk_room_gib=`, §3.4) does not pass on its own and is not waited for (`vm.lifecycle.LastingRefusal`): the session fails at once and the hub places its next attempt (2026-12-15: a subagent waited 60 s for it and then ended as `failed`).
+  A refusal `disk` by the disk booking (`disk_room_gib=`, §3.4) does not pass on its own and is not waited for (`vm.lifecycle.LastingRefusal`): the session fails at once (2026-12-15: a subagent waited 60 s for it and then ended as `failed`).
+  The hub places the next attempt of a main session; a refused child session ends `failed`, and a next attempt for it is the follow-up pull request 1310.
   A start refused for capacity names the step and the resource in the `details` of its `session.status` event (`step` `vm`, `capacity`, `cause`; `sessions.failure.vm_details`).
   No host check of a new main session runs before it any more (§3.3, ADR-819 §8).
   Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import shutil
 from datetime import timedelta
 from typing import Any
@@ -517,6 +518,31 @@ def test_the_restart_of_a_stopped_vm_books_the_disk_it_may_grow_by(harness: Harn
     assert {"wg_id": WG_A, "reason": "disk", "disk_room_gib": 167, "need_gib": 168} in refused
     assert running.state == "running"
     assert (reserved, room) == (0, 0)  # the running VM books its whole disk, nothing stays reserved
+
+
+def test_a_restart_books_the_growth_of_the_stores_row_not_of_the_callers_snapshot(harness: Harness) -> None:
+    """Review 1 of #1306: the caller read the row while it was `stopping` (which books its whole disk), the stop ended
+    before the restart took the slot lock, so the store's row is `stopped` and books only what it allocated. The growth
+    is read under the lock from the store: the restart is refused while the room does not hold it."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    stopped = stop_vm_of(harness)
+    harness.sql("UPDATE runner.vm SET disk_gib = 180")
+    snapshot = dataclasses.replace(stopped, state="stopping")
+
+    async def body(manager: VmManager) -> Any:
+        short_disk(manager, 0)
+        manager.env.allocated_gib = lambda _name: 12
+        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + 12 + 167  # one GiB short of 168
+        with pytest.raises(RunnerError) as caught:
+            await manager._restart(snapshot)
+        return caught.value, manager.pool.disk_reserved
+
+    error, reserved = harness.run(body)
+    assert (error.code, error.name) == ("capacity_exhausted", "disk")
+    refused = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
+    assert {"wg_id": WG_A, "reason": "disk", "disk_room_gib": 167, "need_gib": 168} in refused
+    assert reserved == 0  # the refusal gives the reservation back
 
 
 def test_the_pool_fills_only_what_the_disk_holds(harness: Harness) -> None:

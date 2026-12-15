@@ -71,7 +71,9 @@ def vm_details(code: str, name: str | None) -> dict[str, object] | None:
     """The `details` of a start refused at the step `vm` for lack of capacity (`capacity_exhausted` with the refused
     resource `name`, `vm.lifecycle.VmManager._refuse`; 2026-12-15: a subagent refused for the disk ended as a bare
     `failed`): `step` `vm`, `capacity` the resource and `cause`, one English sentence of both. None for any other
-    failure; where the session goes next is the hub's decision (`agent_hub.sessions.retry`), not the device's."""
+    failure; where the session goes next is the hub's decision, not the device's: a main session gets its next attempt
+    (`agent_hub.sessions.retry`), a child session ends with this failure (a next attempt for it is the follow-up pull
+    request 1310)."""
     if code != "capacity_exhausted":
         return None
     resource = _text(name) if name else "unknown"

@@ -224,8 +224,10 @@ back. The CPU refuses no session's VM (ADR-819 section 8)."""
 class LastingRefusal(RunnerError):
     """A refusal `disk` by the disk booking (`Pool.disk_room_gib`, ADR-1085 D3): unlike a full volume after a golden
     build it does not pass within a minute - only a VM that is deleted gives booked disk back -, so a session start is
-    refused at once and the hub places its next attempt (2026-12-15: a subagent waited `SLOT_WAIT_S` for it and then
-    failed). Its code and name stay `capacity_exhausted` `disk`."""
+    refused at once (2026-12-15: a subagent waited `SLOT_WAIT_S` for it and then failed). The hub places the next
+    attempt of a main session (`agent_hub.sessions.retry`); a refused child session ends `failed`, and gets a next
+    attempt only with the hub's child retry of pull request 1310, a follow-up. Its code and name stay
+    `capacity_exhausted` `disk`."""
 
 
 SLOT_WAIT_S = 60.0
@@ -1229,9 +1231,8 @@ class VmManager:
     async def _restart(self, row: VmRow, *, evict: bool = True) -> VmRow:
         """Start a stopped (or interrupted `stopping`) VM of the workgroup again."""
         env = self.env
-        # the VM keeps its size: the admission counts its own RAM, and the disk it may grow by again
-        growth = await self._restart_disk(row)
-        async with self._slot(row.wg_id, (row.cpus, row.memory_mib), evict=evict, disk_gib=growth):
+        # the VM keeps its size: the admission counts its own RAM, and the disk it may grow by again (`_slot`)
+        async with self._slot(row.wg_id, (row.cpus, row.memory_mib), evict=evict, restart_of=row.id):
             try:
                 await self._start_assigned(row)
             except (RunnerError, GuestError) as exc:
@@ -1246,17 +1247,23 @@ class VmManager:
         self._failures.pop(row.id, None)
         return running
 
-    async def _restart_disk(self, row: VmRow) -> int:
-        """The disk a restart of `row` must book (ADR-1085 D3, addendum of 2026-12-15): a stopped VM books only what it
-        really allocated (`capacity.booked_disk_gib`), so its start books the rest of its disk, which a running VM may
-        grow into - checked against the disk room like a clone's disk (`_take_slot`). 0 for a `stopping` row (it still
-        books its whole disk) and on a device of a class that is not sold (no disk bound)."""
+    async def _restart_disk(self, vm_id: str) -> int:
+        """The disk a restart of the VM `vm_id` must book (ADR-1085 D3, addendum of 2026-12-15), read under the slot
+        lock from the store's row (`_slot`): a stopped VM books only what it really allocated
+        (`capacity.booked_disk_gib`), so its start books the rest of its disk, which a running VM may grow into -
+        checked against the disk room like a clone's disk (`_take_slot`). A `stopping` row books the same rest: its stop
+        may end before the VM runs again, and from then on it counts only with what it allocated (review 1 of #1306); as
+        long as it is `stopping` it counts twice, on the safe side. 0 for a row in any other state or gone, and on a
+        device of a class that is not sold (no disk bound)."""
         env = self.env
-        if row.state != "stopped" or vm_size.overcommit(env.settings.vm_class):
+        if vm_size.overcommit(env.settings.vm_class):
             return 0
-        nominal = await records.disk_of(env.db, row.id)
+        row = await records.get(env.db, vm_id)
+        if row is None or row.state not in ("stopped", "stopping"):
+            return 0
+        nominal = await records.disk_of(env.db, vm_id)
         found = await asyncio.to_thread(env.allocated_gib, row.lima_name)
-        return nominal - booked_disk_gib(row.state, nominal, found)
+        return nominal - booked_disk_gib("stopped", nominal, found)
 
     async def _restart_failed(self, row: VmRow, exc: RunnerError | GuestError, *, set_aside: bool) -> NoReturn:
         env = self.env
@@ -1333,14 +1340,21 @@ class VmManager:
 
     @contextlib.asynccontextmanager
     async def _slot(
-        self, wg_id: str | None, size: tuple[int, int], *, evict: bool = True, disk_gib: int = 0
+        self,
+        wg_id: str | None,
+        size: tuple[int, int],
+        *,
+        evict: bool = True,
+        disk_gib: int = 0,
+        restart_of: str | None = None,
     ) -> AsyncIterator[Callable[[], None]]:
         """Claim one slot for a restart or clone while it runs (section 3.4), or raise `capacity_exhausted`; without
         `evict` no other workgroup's VM is stopped for it (a pool VM may still be given up). `size` is `(cpus,
         memory_mib)` of the VM's own size - the placed size of a clone, the size a restarted VM has (ADR-1085 D5), never
         the warm pool's: the admission, the room given back and a refusal count it. `disk_gib` is the disk of a clone
-        (ADR-1085 D3: it must fit the device's disk room, `_take_slot`), or of a restart the disk its stopped VM may grow
-        by again (`_restart_disk`, addendum of 2026-12-15).
+        (ADR-1085 D3: it must fit the device's disk room, `_take_slot`). `restart_of` is the VM ID of a restart: the
+        disk it may grow by again is read under the lock from the store's row (`_restart_disk`, addendum of
+        2026-12-15), never from the caller's snapshot.
 
         Yields `release`: a clone calls it once its `assigning` row exists, because from then on the row occupies the
         slot (`capacity.SLOT_STATES`) and holds the disk (`records.disk_promised`); counting both would take two slots
@@ -1360,6 +1374,9 @@ class VmManager:
         # (review 2 of c789f2e0); a refusal or a cancellation gives the core back with the slot.
         footprint = vm_footprint_mib(size[1])
         async with self.pool.slot_lock:
+            if restart_of is not None:
+                # the growth of a restart from the store's row now, under the lock (review 1 of #1306)
+                disk_gib = await self._restart_disk(restart_of)
             short = await self._free_slot(wg_id, size, disk_gib)
             self.reserved += 1
             self.reserved_mib += footprint
