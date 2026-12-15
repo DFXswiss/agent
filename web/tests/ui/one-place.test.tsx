@@ -29,6 +29,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/invite': 'the link of an invitation',
   '/connect': 'the link of a pairing',
   '/security': 'the security page, linked in the footer and in "More"',
+  '/offers': 'the public page of the offers and prices, linked from the hero and the header of the landing page',
   '*': 'the not-found page',
   '/notifications': 'the bell of the header and the bottom bar',
   '/o/:org/t/:task': 'a task, below the lists of the category "Tasks"',
@@ -61,6 +62,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   TelegramLink: 'src/ui/settings/sections/telegram/TelegramView.tsx',
   // who started whom (ADR-715): the start tree of the organization (one task's is its tab "Sessions")
   StartsScreen: 'src/ui/screens/starts/routes.tsx',
+  // the offers of the public page (KONZEPT E-84 point 8, ADR-1085 D14): the sizes with their price, the Mac and the
+  // calculator, what the public hub route answers, on the page `/offers` only
+  VmOffers: 'src/ui/screens/offers/OffersScreen.tsx',
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
@@ -183,6 +187,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     modules: [
       // the course of the cost monitoring (ADR-1010)
       'src/ui/screens/costs/parts.tsx',
+      // the free device capacity over time of the monitoring page (08-monitoring.md section 6.3)
+      'src/ui/screens/monitoring/CapacityCharts.tsx',
       'src/ui/screens/monitoring/EntityCharts.tsx',
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
@@ -530,6 +536,12 @@ const SUB_PAGES: Readonly<
   '/settings/connections/vault': {
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
+  },
+  // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
+  // section 6.3)
+  '/o/:org/monitoring/runner-usage': {
+    landing: '/o/:org/monitoring',
+    module: 'src/ui/screens/monitoring/RunnerUsageScreen.tsx',
   },
   // the cost monitoring (ADR-1010): every person, one person's tasks, every task of the period
   '/o/:org/costs/people': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsPeopleScreen.tsx' },

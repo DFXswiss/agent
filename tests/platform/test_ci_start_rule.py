@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -107,7 +108,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "1e144bcec28e33863122375e4ce4040aafbdcf09d237097c6b4f3c489c045978",
+    f"{WF}ci-after-review-1.yml": "ec3434d1cb67f039bdcad548008ac36f59aa8c449955bdd4dc6fbcc77ab19e38",
     f"{WF}ci-cancel.yml": "1fd67507bca8abb19f8cc901b183dc3cef220ec04f34a0686ccded197f24e6fc",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
@@ -323,11 +324,13 @@ STARTS = re.compile(r"gh\s+workflow\s+run|/dispatches\b|gh\s+run\s+rerun|/rerun\
 """A step that starts another workflow run."""
 HEAVY_COMMAND = re.compile(
     r"\bpytest\b|python3?\s+-m\s+pytest|agent_ci_check\.py\s+(?:platform|legacy|web)\b|test:e2e|playwright\s+test"
-    r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|web)\S*"
+    r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|web(?!-check\b))\S*"
     r"|\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b"
     r"|\bvitest\b"
 )
-"""The commands of the heavy suites (`make PYTHON=python3 platform-lint platform-types` stays light)."""
+"""The commands of the heavy suites (`make PYTHON=python3 platform-lint platform-types` stays light, and so does
+`make platform-web-check`, the release build checks of the web client in `platform-pr-check`: about a minute, no
+service, database, browser or Docker; `make platform-web` and `make platform-web-e2e` stay heavy)."""
 LABEL_LITERAL = re.compile(r"label\.name\s*[!=]=\s*'([^']*)'|labels\.\*\.name\s*,\s*'([^']*)'")
 
 
@@ -758,7 +761,8 @@ TESTING_SENTENCES = (
     "A fork's pull request gets no CI from the gate, and no workflow approves a held run of it.",
     "`platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the "
     "platform paths its script lists (a release pull request takes it from the push run of its head on every "
-    "commit), and `platform-pr-check`, one job of seconds.",
+    "commit), and `platform-pr-check`, one job of seconds, about a minute when it runs the release build checks of "
+    "the web client (`make platform-web-check`).",
 )
 """Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
 TESTING_WRONG = (
@@ -1505,11 +1509,13 @@ OLD_GATE = (
 
 CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+SETUP_NODE_ACTION = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 LIGHT_ACTIONS: dict[str, frozenset[str]] = {
     "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
-    "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION}),
+    # setup-node v7.2.0 for the release build checks of the web client (its `runs`: `main` and `post`, no `pre`)
+    "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION, SETUP_NODE_ACTION}),
 }
-"""The only actions each light job may use, by exact name and commit: the ones it uses today. Neither has a `pre`
+"""The only actions each light job may use, by exact name and commit: the ones it uses today. None has a `pre`
 hook (their `runs` are `main` and `post`); any other `uses:` - another action or ref, a local `./` action, a
 `docker://` image - is refused, since its `pre` hook would run before the fail-closed first step. A change here needs
 the owner's decision and a check of the new action's `runs`."""
@@ -4062,8 +4068,9 @@ ACTIONS_RULE = (
     "`pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` "
     "through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it "
     "uses today, pinned by exact name and commit (`actions/checkout` in both, `actions/setup-python` in "
-    "`platform-static`; neither has a `pre` hook), and every other `uses:` - another action or ref, a local `./` "
-    "action, a `docker://` image or a called workflow - is refused."
+    "`platform-static`, `actions/setup-node` in `platform-pr-check` for the release build checks of the web client; "
+    "none has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` "
+    "image or a called workflow - is refused."
 )
 
 
@@ -4255,19 +4262,44 @@ def test_the_comment_of_the_event_must_itself_be_the_review_1_of_the_head(tmp_pa
 
 ORDER_RULE = (
     "On a draft, a person sets the label `ci` first, then the Review 1 comment is posted. If the label comes after the "
-    "comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f "
-    "pr=<n>`) or posts the Review 1 comment again."
+    "comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it "
+    "adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 "
+    "comment the A38 guard counts, whoever set the label (ADR-1145). The Review 1 comment is never posted again for "
+    "this: the platform refuses a second review comment of the same kind for the same head with the same result "
+    "(`review_duplicate`, ADR-1145)."
 )
 """D1: the binding order on a draft. No `labeled` trigger (it would take a runner when the label comes before Review 1)
-and no schedule sweep (it would run all day) start the light checks when the label comes later. Since ADR-983 only a
-person sets the label before Review 1 (`LABEL_RULE`)."""
+and no schedule sweep of GitHub Actions (it would run all day) start the light checks when the label comes later.
+Since ADR-983 only a person sets the label before Review 1 (`LABEL_RULE`). Since ADR-1145 the platform starts the gate
+when the label comes after the comment - itself when it adds the label, its CI controller (which polls anyway) when a
+person set it - and a second Review 1 comment of the same head is refused instead of being the workaround (the owner's
+finding on DFXswiss/agent#1105)."""
+BY_HAND = (
+    "a person starts the gate by hand",
+    "a person then starts the gate by hand",
+    "a person starts it by hand",
+    "a person then starts this gate by hand",
+)
+"""Review 1 of #1145: the gate after a label `ci` that came after the comment is no work of a person any more."""
 LABEL_RULE = (
     "Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform "
     "refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding "
     "whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is "
-    "always allowed. So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by "
-    "hand or the Review 1 comment is posted again."
+    "always allowed. The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment "
+    "the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label "
+    "(ADR-1145). So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate "
+    "for the head (ADR-1145)."
 )
+WORKAROUND = (
+    "posts the Review 1 comment again",
+    "post the Review 1 comment again",
+    "the Review 1 comment is posted again",
+    "post the comment again",
+    "the comment is posted again",
+    "Review-1-Kommentar erneut",
+)
+"""The former workaround for the label `ci` set after the Review 1 comment - posting the same Review 1 again (the
+owner's finding on DFXswiss/agent#1105, ADR-1145): no document, workflow or instruction of the sessions names it."""
 """ADR-983, the owner's decision of 2026-12-11 after DFXswiss/agent#980: the platform refuses the label `ci` from every
 agent and bot until a defect-free Review 1 names the current head."""
 CONTROLLER_RULE = "The CI controller polls, so for the checks of `.agent/ci.json` either order works."
@@ -4316,6 +4348,88 @@ def test_the_docs_state_the_order_of_the_label_and_the_review_1_comment(relative
 @pytest.mark.parametrize("relative", [*ORDER_DOCS, "docs/a38-guard.md"])
 def test_the_docs_state_that_only_a_person_sets_ci_before_review_1(relative: str) -> None:
     assert normal(LABEL_RULE) in _doc(relative)
+
+
+def _tracked_texts() -> dict[str, str]:
+    """Every text of the documents, workflows, skills and session instructions of this repository."""
+    found: dict[str, str] = {}
+    for pattern in ("*.md", "docs/**/*.md", "images/**/*.md", "skills/**/*.md", "examples/**/*", ".github/**/*.yml"):
+        for path in ROOT.glob(pattern):
+            if path.is_file():
+                found[str(path.relative_to(ROOT))] = normal(path.read_text(encoding="utf-8", errors="replace"))
+    return found
+
+
+def test_no_text_tells_to_post_the_review_1_comment_again() -> None:
+    """ADR-1145: the workaround of posting the same Review 1 comment again is gone everywhere."""
+    texts = _tracked_texts()
+    assert len(texts) > 100
+    assert {name for name, text in texts.items() if any(old in text for old in WORKAROUND)} == set()
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        *ORDER_DOCS,
+        "docs/a38-guard.md",
+        "docs/platform/adr/889-one-ci-start-rule.md",  # Review 2 of #1145: its consequences named the old way out
+        "docs/platform/adr/983-label-ci-only-after-a-defect-free-review-1.md",
+        "docs/platform/adr/1145-one-review-comment-per-head.md",
+        ".github/workflows/ci-after-review-1.yml",
+    ],
+)
+def test_no_document_leaves_the_gate_after_a_late_label_to_a_person(relative: str) -> None:
+    """Review 1 of #1145: the CI controller starts the gate also after a person set `ci`."""
+    text = _doc(relative).replace("\n# ", " ")
+    assert not any(normal(phrase) in normal(text) for phrase in BY_HAND)
+
+
+STALE_1145 = {
+    "docs/platform/runbooks/ci-controller.md": ("while that run is not listed or still runs, nothing is started",),
+    "src/agent_runner/ci/controller.py": ("not listed yet: not due",),
+    "contracts/api/device-operations.request.json": ("head: the pull request's current head",),
+    "docs/platform/spec/15-prerequisites.md": ("for its current head with the same number of defects",),
+    "web/scripts/error-texts.json": ("for its current head with the same", "für seinen aktuellen Head schon"),
+    "web/src/core/i18n/errors.en.json": ("for its current head with the same",),
+    "web/src/core/i18n/errors.de.json": ("für seinen aktuellen Head schon",),
+}
+"""Review 1 of #1145 at 7577fab4: the texts from before the creation window of the gate's run (a run not listed is
+due once `GATE_RUN_CREATED_S` passed) and before the review facts were keyed on the head the review names."""
+
+REVIEW_RESULT_1145 = (
+    "web/scripts/error-texts.json",
+    "web/src/core/i18n/errors.en.json",
+    "web/src/core/i18n/errors.de.json",
+    "src/agent_guest/contract_changes/ADR-1145.json",
+    "contracts/changes/ADR-1145.md",
+    "docs/platform/spec/03-api.md",
+    "docs/platform/spec/15-prerequisites.md",
+    "docs/platform/adr/1145-one-review-comment-per-head.md",
+    "src/agent_runner/operations/failures.py",
+    "src/agent_runner/github/review_once.py",
+    "src/agent_hub/operations/reviews.py",
+)
+"""Review 2 of #1145 at d8af2d57: the result of a Review 2 includes its `blocks_merge`, so no text of the refusal
+`review_duplicate` names the number of defects alone as the result."""
+STALE_RESULT = (
+    "with the same number of defects,",
+    "with the same number of defects (",
+    "mit derselben Zahl an Mängeln,",
+)
+
+
+@pytest.mark.parametrize("relative", REVIEW_RESULT_1145)
+def test_no_text_names_the_number_of_defects_alone_as_the_result_of_a_review(relative: str) -> None:
+    text = normal((ROOT / relative).read_text(encoding="utf-8")).replace("\n", " ")
+    assert not any(normal(phrase) in text for phrase in STALE_RESULT)
+
+
+@pytest.mark.parametrize("relative", sorted(STALE_1145))
+def test_no_text_keeps_the_gate_window_or_the_review_head_of_before(relative: str) -> None:
+    text = normal((ROOT / relative).read_text(encoding="utf-8")).replace("\n", " ")
+    assert not any(normal(phrase) in text for phrase in STALE_1145[relative])
+    if relative.startswith("docs/platform/runbooks"):
+        assert normal("within `GATE_RUN_CREATED_S` (600 s) of the comment") in text
 
 
 @pytest.mark.parametrize("relative", FALLBACK_DOCS)
@@ -4763,7 +4877,8 @@ def test_the_release_source_workflow_documents_its_exception() -> None:
 COMPACT_RULE = (
     'The JSON of a Review 1 comment must be compact, as the review tools write it (`"defects":0`, no space): a '
     'spaced form (`"defects": 0`) does not start the gate, whose job condition looks for the compact text, while '
-    "the CI controller, which uses the guard's parser, accepts it; post the comment again in the compact form."
+    "the CI controller, which uses the guard's parser, accepts it; the CI controller then starts the gate for that "
+    "head, whose dispatch reads the comment with the guard's parser (ADR-1145)."
 )
 CLOSE_RULE = (
     "Closing a pull request from a branch of this repository ends its light and heavy runs the same way: the "
@@ -5725,3 +5840,216 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
     assert kinds["legacy"] == HEAVY
     assert kinds["web"] == HEAVY  # 4 to 7 minutes on GitHub's runners: borderline is heavy (ADR-889)
     assert kinds["static"] == LIGHT
+
+
+# The release build checks of the web client before a merge (#1268). `npm run build:check` (reproducible build,
+# CSP/SRI, the guide's bytes, the first-load budget of web/build/budget.ts) ran only in the heavy suites, so pull
+# requests that crossed the budget stayed green and every release build refused at `build-image`. The required light
+# job `check` of `platform-pr-check`, which the gate dispatches for every pull request, now runs
+# `make platform-web-check` when the change touches what that build reads, and every push run of develop, staging and
+# main runs it.
+
+WEB_CHECK_STEP = "The release build checks of the web client"
+WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
+"""What `make platform-web-check` reads: the web client, the guide it writes as `agents.md`, the Makefile target and
+the step itself."""
+
+
+def _pr_check_steps(workflows: dict[str, dict[Any, Any]] | None = None) -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = (workflows or committed())["platform-pr-check.yml"]["jobs"]["check"]["steps"]
+    return steps
+
+
+def _web_check_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict[str, Any]:
+    steps = [step for step in _pr_check_steps(workflows) if step.get("name") == WEB_CHECK_STEP]
+    assert len(steps) == 1, f"platform-pr-check has {len(steps)} steps named {WEB_CHECK_STEP!r}"
+    return steps[0]
+
+
+def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client() -> None:
+    """The step is in the job every pull request gets and auto-merge requires, after a pinned setup-node, with no
+    condition and no `continue-on-error` that could skip or soften it."""
+    guard = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
+    assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
+    assert committed()["platform-pr-check.yml"]["jobs"]["check"]["timeout-minutes"] == 5
+    steps = _pr_check_steps()
+    step = _web_check_step()
+    index = steps.index(step)
+    [setup_node] = [other for other in steps[:index] if other.get("uses") == SETUP_NODE_ACTION]
+    assert setup_node == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
+    assert set(step) == {"name", "env", "run"}
+    assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
+    assert step["run"].rstrip().endswith("\nmake platform-web-check")
+    for path in WEB_CHECK_PATHS:
+        assert path in step["run"].split("\n")[0]
+    recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
+    assert recipe == "\tcd web && npm ci --no-audit --no-fund && npm run build:check"
+
+
+def test_the_web_check_is_light_and_the_other_web_suites_stay_heavy() -> None:
+    assert not HEAVY_COMMAND.search("make platform-web-check")
+    assert not HEAVY_COMMAND.search(_web_check_step()["run"])
+    for command in ("make platform-web", "make platform-web-e2e", "make platform-web-check platform-web"):
+        assert HEAVY_COMMAND.search(command), command
+    assert violations(committed()) == []
+
+
+def test_without_the_web_check_step_the_pin_fails() -> None:
+    """Mutation: the job without the step (the gap of #1268) is refused by the test above."""
+    workflows = committed()
+    steps = _pr_check_steps(workflows)
+    steps.remove(_web_check_step(workflows))
+    with pytest.raises(AssertionError):
+        _web_check_step(workflows)
+
+
+def _git(cwd: Path, *args: str) -> None:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True)
+
+
+def _commit(cwd: Path, path: str, text: str) -> None:
+    (cwd / path).parent.mkdir(parents=True, exist_ok=True)
+    (cwd / path).write_text(text, encoding="utf-8")
+    _git(cwd, "add", "-A")
+    _git(cwd, "commit", "-q", "-m", f"change {path}")
+
+
+def run_web_check(
+    tmp_path: Path,
+    run: str,
+    *,
+    event: str,
+    changed: str,
+    ref: str = "refs/heads/feature",
+    origin: bool = True,
+    diff_error: bool = False,
+) -> bool:
+    """Runs the step's `run` text as GitHub does (`bash --noprofile --norc -eo pipefail`) in a shallow clone of a
+    repository whose develop holds the web client, after a commit that changes `changed`, for the event `event` on
+    the ref `ref`; True when it called `make platform-web-check` (a stand-in `make` records the call). `origin` False
+    makes the fetch fail, `diff_error` makes `git diff` fail with exit 128 (a stand-in `git` in front of the real
+    one)."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _git(source, "init", "-q", "-b", "develop")
+    for path in (*WEB_CHECK_PATHS[1:], "web/src/a.ts", "docs/a.md"):
+        _commit(source, path, "one\n")
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "clone", "-q", "--bare", str(source), str(remote))
+    work = tmp_path / "work"
+    _git(tmp_path, "clone", "-q", "--depth=1", f"file://{remote}", str(work))
+    _commit(work, changed, "two\n")
+    if not origin:
+        _git(work, "remote", "set-url", "origin", f"file://{tmp_path / 'missing.git'}")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    called = tmp_path / "make-called"
+    (bin_dir / "make").write_text(f'#!/bin/sh\necho "$@" > "{called}"\n', encoding="utf-8")
+    (bin_dir / "make").chmod(0o755)
+    if diff_error:
+        real_git = shutil.which("git")
+        (bin_dir / "git").write_text(
+            f'#!/bin/sh\n[ "$1" = diff ] && exit 128\nexec "{real_git}" "$@"\n', encoding="utf-8"
+        )
+        (bin_dir / "git").chmod(0o755)
+    script = tmp_path / "step.sh"
+    script.write_text(run, encoding="utf-8")
+    env = {**os.environ, "EVENT": event, "REF": ref, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+        check=False,
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    if not called.exists():
+        return False
+    assert called.read_text(encoding="utf-8").split() == ["platform-web-check"]
+    return True
+
+
+DISPATCH = "workflow_dispatch"
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ({"event": DISPATCH, "changed": "docs/a.md"}, False),
+        ({"event": DISPATCH, "changed": "web/src/a.ts"}, True),
+        ({"event": DISPATCH, "changed": "web/package.json"}, True),
+        ({"event": DISPATCH, "changed": "src/agent_platform/guide.md"}, True),
+        ({"event": DISPATCH, "changed": "Makefile"}, True),
+        ({"event": DISPATCH, "changed": ".github/workflows/platform-pr-check.yml"}, True),
+        # fail closed: develop cannot be fetched, so nothing is compared and the checks run
+        ({"event": DISPATCH, "changed": "docs/a.md", "origin": False}, True),
+        # fail closed: `git diff` fails (exit above 1), which is no "equal", so the checks run
+        ({"event": DISPATCH, "changed": "docs/a.md", "diff_error": True}, True),
+        # a dispatch on a long-lived branch never compares: on develop it would compare the tip with itself
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/staging"}, True),
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/main"}, True),
+        # bash compares with case, as the first step does: `Develop` is compared like any feature branch
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/Develop"}, False),
+        # every push run of develop, staging or main runs them: two changes that fit alone can exceed the budget
+        ({"event": "push", "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
+    ],
+)
+def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(
+    tmp_path: Path, case: dict[str, Any], expected: bool
+) -> None:
+    assert run_web_check(tmp_path, _web_check_step()["run"], **case) is expected
+
+
+@pytest.mark.parametrize(
+    ("label", "old", "new", "case"),
+    [
+        # the fail-closed branch removed: a failed fetch skips the checks
+        (
+            "fetch-failure-skips",
+            "paths=(",
+            "git fetch --no-tags --depth=1 origin refs/heads/develop || exit 0\npaths=(",
+            {"event": DISPATCH, "changed": "docs/a.md", "origin": False},
+        ),
+        # a diff error taken as "equal": only exit 0 may skip
+        (
+            "diff-error-skips",
+            'git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}"; then',
+            '{ git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}" || [ $? -gt 1 ]; }; then',
+            {"event": DISPATCH, "changed": "docs/a.md", "diff_error": True},
+        ),
+        # the push-run condition removed: a push would compare and skip
+        ("push-compares", '[ "$EVENT" = "workflow_dispatch" ]', "true", {"event": "push", "changed": "docs/a.md"}),
+        # the ref condition removed: a dispatch on develop compares the tip with itself and skips
+        (
+            "long-lived-dispatch-compares",
+            '&& [ "$REF" != "refs/heads/develop" ]',
+            "",
+            {"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/develop"},
+        ),
+        # a path dropped from the comparison
+        (
+            "guide-dropped",
+            " src/agent_platform/guide.md",
+            "",
+            {"event": DISPATCH, "changed": "src/agent_platform/guide.md"},
+        ),
+    ],
+)
+def test_the_web_check_tests_catch_each_mutation(
+    tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
+) -> None:
+    """Each mutation of the step makes one case of the test above take the wrong way (the checks are skipped)."""
+    run = _web_check_step()["run"]
+    assert old in run, label
+    mutated = run.replace(old, new, 1)
+    assert mutated != run, label
+    assert run_web_check(tmp_path, mutated, **case) is False, label

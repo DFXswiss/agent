@@ -239,6 +239,10 @@ DRAFT = frozenset({"contents"})
 """What a draft change of `github.update_pull_request` also writes (`writes_of`): GitHub refuses the GraphQL mutations
 `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without `contents: write`
 (`FORBIDDEN`, "Resource not accessible by integration"), also when it holds `pull_requests: write`."""
+GATE = frozenset({"actions"})
+"""What labels of `github.update_pull_request` that name `ci` also write (`writes_of`): the dispatch of the gate of the
+light checks (`POST /actions/workflows/{id}/dispatches`, `pull_update.start_gate`, ADR-1145), which GitHub refuses to
+an installation token without `actions: write`."""
 
 
 def shared(names: Iterable[str]) -> frozenset[str]:
@@ -387,10 +391,14 @@ def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
 
 
 def writes_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
-    """What the parameters add to write: `DRAFT` for a draft change of `github.update_pull_request`."""
-    if op_type == "github.update_pull_request" and "draft" in params:
-        return DRAFT
-    return frozenset()
+    """What the parameters add to write: `DRAFT` for a draft change of `github.update_pull_request`, `GATE` for labels
+    of it that name `ci` (the dispatch of the gate, `pull_update.start_gate`)."""
+    from agent_runner.github.label_names import has_ci  # noqa: PLC0415 - app is imported early
+
+    if op_type != "github.update_pull_request":
+        return frozenset()
+    found = DRAFT if "draft" in params else frozenset()
+    return found | GATE if has_ci(params.get("labels")) else found
 
 
 def scope_of(operation: Any) -> Scope:

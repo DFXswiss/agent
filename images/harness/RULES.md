@@ -783,12 +783,13 @@ A new head needs a new Review 1 comment before its next full run.
   Then only the light checks (format, lint, types, build, unit tests without
   services) start automatically, a draft only with the label `ci`.
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
-  If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand
-  (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again.
+  If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
+  The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
   The CI controller polls, so
   for the checks of `.agent/ci.json` either order works.
   Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
-  So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by hand or the Review 1 comment is posted again.
+  The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label (ADR-1145).
+  So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
   Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the platform command
   `/agent-ci run <head sha> [<check> ...]` as a pull request comment).
   A newer commit cancels the CI of the older one.
@@ -955,6 +956,20 @@ Never end your turn with an announcement of what you will do once the tools
 are there - nothing calls you back.
 Only if the tools are still missing after about a minute of retrying, tell the user
 plainly that the platform tools did not connect, and do everything that needs no platform tool.
+
+## Waiting for work you started
+
+Only two things wake a main session that ended its turn: an operation that answered `pending` becoming final, and a
+turn of one of your subagents ending.
+Their answers say so with `wake` ("This session gets a prompt when ..."); only then end your turn and let the
+platform wake you.
+Nothing else wakes you: not a job of your work VM, not a work VM that is still starting, not a GitHub check or
+workflow you did not wait for with `github.get_checks` and `wait_seconds`, not a person you did not ask with
+`human.question`, `human.approval` or `person.request`.
+Wait for such work inside your turn: follow a job with `workvm_output` and `wait_seconds`, call a starting work VM
+again, wait for checks with `github.get_checks` and `wait_seconds`.
+Never end your turn with an announcement of a next step that waits for something - "I'll continue once the run
+finishes" - unless that something is one of the two above: nothing calls you back, and the task lies idle.
 
 ## When only a person can decide
 

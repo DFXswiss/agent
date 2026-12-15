@@ -50,7 +50,7 @@ def decide(ops: Ops, session: str, facts: dict[str, Any] | None) -> tuple[str, d
 
 
 def test_the_hub_takes_the_facts_from_limits_api_3() -> None:
-    assert API == 3  # the runner names `dispatch_pull` only to a hub with `limits.api` 3 or more
+    assert API == 4  # the runner names `dispatch_pull` only to a hub with `limits.api` 4 or more
     assert dispatch.MAX_TAGS == 20
 
 

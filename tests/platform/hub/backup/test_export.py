@@ -9,6 +9,7 @@ import io
 import json
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
 
 import psycopg
@@ -83,6 +84,10 @@ VALUES = [
     ("jsonb", {"a": [1, "b"]}, {"a": [1, "b"]}),
     ("real", 0.25, 0.25),
     ("double precision", 12345.6789, 12345.6789),
+    # the exact sums of metric_rollup_2h: the digits as stored, never an exponent
+    ("numeric", Decimal("-12.50"), "-12.50"),
+    ("numeric", Decimal("1E-7"), "0.0000001"),
+    ("numeric", Decimal("12E+3"), "12000"),
     ("ARRAY", ["usb", "nfc"], ["usb", "nfc"]),
 ]
 
@@ -111,6 +116,9 @@ def test_values_are_written_by_column_type_and_read_back(kind: str, stored: obje
         ("bytea", "text"),
         ("real", float("nan")),
         ("double precision", float("inf")),
+        ("numeric", Decimal("NaN")),
+        ("numeric", Decimal("Infinity")),
+        ("numeric", 1.5),
         ("ARRAY", [1]),
         ("money", 1),
     ],
@@ -143,6 +151,10 @@ def test_a_value_outside_its_form_is_unwritable(kind: str, stored: object) -> No
         ("real", True),
         ("real", "0.5"),
         ("double precision", False),
+        ("numeric", 1),
+        ("numeric", "1e-7"),
+        ("numeric", "NaN"),
+        ("numeric", "1."),
         ("ARRAY", "usb"),
         ("ARRAY", [1]),
     ],

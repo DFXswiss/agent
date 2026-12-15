@@ -725,6 +725,72 @@ whichever writer overwrites it - the fields route, a work log that lowers the re
 it.
 The previous hub code names neither column nor the table (ADR-906 §12 invariant 6).
 
+#### 2.4.9 The rank and the boards (WM-05, ADR-906 §3)
+
+Migration `20261214072649_boards` (`-- requires: 20261211180655_workflows`, `20261212172315_issue_types`).
+IDs, codes,
+numbers, times and the rank only - the rank hub-internal, read by no client -; the names of a board and its columns
+and its quick filters are the sealed event `board.profile` of the organization.
+An organization, user or topic ID has no foreign key (as in §2.4.6).
+Nothing is
+deleted: the writer role has `SELECT`, `INSERT`, `UPDATE` on the three tables, and every overwritten value is kept
+(§2.10).
+
+- Table: `board`
+  - Columns: `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `topic_id` uuid NOT NULL, `mode` text NOT NULL CHECK in (`scrum`,`kanban`), `swimlane` text NOT NULL CHECK in (`none`,`assignee`,`epic`,`urgency`), `position` integer NOT NULL CHECK ≥ 0, `version` integer NOT NULL DEFAULT 1 CHECK ≥ 1, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL,
+    `updated_by` uuid NOT NULL, `updated_at` timestamptz NOT NULL, `archived_at` timestamptz NULL; index `board_topic` (`topic_id`, `position`, `id`), index `board_org` (`org_id`, `id`)
+  - Notes: a stored board of a topic; `topic_id` never changes; at most 10 live and 50 stored per topic; a topic without a live board has the computed default board, which needs no row
+- Table: `board_column`
+  - Columns: `id` uuid PK (UUIDv7 chosen by the client), `board_id` uuid NOT NULL FK `board`, `org_id` uuid NOT NULL, `position` integer NOT NULL CHECK ≥ 0, `wip_max` integer NULL CHECK 1 to 9999, `archived_at` timestamptz NULL; index `board_column_board` (`board_id`, `position`, `id`)
+  - Notes: a column of a board in its order with its WIP limit (NULL: none); archiving is final; at most 10 live and 50 stored per board
+- Table: `board_column_status`
+  - Columns: `id` uuid PK (the hub's), `board_id` uuid NOT NULL FK `board`, `column_id` uuid NOT NULL FK `board_column`, `org_id` uuid NOT NULL, `status_id` uuid NULL FK `workflow_status`, `category` text NULL CHECK in (`todo`,`inProgress`,`completed`), `added_at` timestamptz NOT NULL, `ended_at` timestamptz NULL; CHECK `board_column_status_key` (exactly one of `status_id` and `category`);
+    unique index `board_column_status_one` (`board_id`, COALESCE(`status_id`::text, `category`)) WHERE `ended_at` IS NULL; index `board_column_status_column` (`column_id`, `id`) WHERE `ended_at` IS NULL; index `board_column_status_status` (`status_id`) WHERE `ended_at` IS NULL
+  - Notes: one status a column shows: a default status by its category, any other by its ID; a status stands in at most one live column of a board; a changed map ends the row and adds one
+
+`task` gains `rank` text COLLATE "C" NOT NULL, CHECK `task_rank_form` (`^[0-9a-z]{0,39}[1-9a-z]$`: at most 40 base-36
+digits, never ending in `0`), the deferrable unique constraint `task_rank_unique` (`org_id`, `rank`) DEFERRABLE
+INITIALLY IMMEDIATE (checked at the end of every statement; a transaction that changes ranks in more than one statement
+defers it to its commit), and the indexes `task_topic_rank` (`topic_id`, `rank`) WHERE `topic_id` IS NOT NULL and
+`task_wg_rank` (`wg_id`, `rank`).
+`task_counter` gains `rank_last` bigint NULL, the last head of the organization's tasks, and `rank_offset` bigint NOT
+NULL DEFAULT 0, how far its heads run ahead of the clock, with CHECK `task_counter_rank_offset` (`rank_offset` from 0
+below 36^10, the number of heads, so the trigger's sum of the clock and the offset never passes bigint, whoever writes
+the row): together the one source of the rank of its new tasks (exported and restored with the organization).
+A head is ten base-36 digits and `i` (`hub.rank_head(n)`); its value is a moment in microseconds since 1970.
+The migration gives every existing task of an organization, by `created_at`, then `id`, the head of its `created_at`,
+raised to one above the previous task's head where that is not later; the column is added NULL, filled, then set NOT
+NULL, and each organization's `rank_last` is set to its highest head.
+The functions `hub.rank_head(bigint)` (from 36^10 on it refuses with the constraint name `task_rank_exhausted`),
+`hub.rank_value(text)` (the value of a head, NULL for any other rank, the twin of `agent_hub.boards.rank.number`) and
+`hub.board_status_key(topic, status, category)` (the status a task stands in by the stored configuration, the twin of
+`agent_hub.workflows.store.final_status`, written as a board's map writes it) are EXECUTE for the writer.
+
+The trigger `task_rank_assign` (BEFORE INSERT OR UPDATE OF `rank`) gives every task inserted without a rank the head of
+the database's clock at its insert plus `rank_offset`; where that does not pass `rank_last`, one above it, raising
+`rank_offset` by the difference; it stores both - on the counter row `task_number` (which fires first) locks for every
+insert already, so it takes no other lock and reads no other task, whoever inserts and whatever the feature switch says;
+from the last head on, and for a `rank_last` at the type's maximum, it refuses with `task_rank_exhausted`.
+A head written explicitly - on insert (a restore) or on update - raises `rank_last` to it, so the next new task stands
+after it.
+No rank depends on another organization; after a jump of the source ahead of the clock, which only an outside writer
+or a clock behind brings about, the heads follow the clock plus the raised offset from the next create on.
+The rank is hub-internal: no answer, audit detail, frame or cursor names one (ADR-906 §3 and §12 invariant 2), so
+whatever two heads differ by - the time between their inserts, or one per create where creates follow each other
+within one microsecond or the clock stands still - reaches no client.
+A rank of another form written by a statement above every head stays above every later create; no route writes one.
+A move never takes a rank at or above the next head above its gap, and a spread never shifts a task across one
+(`agent_hub.boards.rank.limit`, `floor`, `ceiling`); a spread shifts every rank of its run by the one distance
+`agent_hub.boards.rank.SHIFT`.
+The migration's cost: the ADD COLUMN holds the ACCESS EXCLUSIVE lock of `task` for the rest of its transaction (no
+read or write of a task until its commit), the one UPDATE writes a new version of every task row, one statement writes
+each organization's counter row, then SET NOT NULL scans the table and the unique constraint and the two indexes are
+built - measured 30.2 s for 200 000 tasks of 40 organizations on 4 CPUs, linear in the number of tasks.
+The history triggers `board_history`, `board_column_history`,
+`board_column_status_history` and `task_history_rank` (watching `rank` of `task`, created after the migration filled
+the column, so the migration writes no history row) keep every overwritten value (§2.10); no route answers a row of
+`row_history`, so the kept ranks stay the hub's as well.
+
 ### 2.5 Operations
 
 - Table: `operation`
@@ -745,6 +811,12 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `dedupe_slot`
   - Columns: (`wg_id`,`epoch`,`tag`) PK, `operation_id`, `expires_at`
   - Notes: slot taken on `accepted`, released on `failed`/`rejected`/`expired` of that operation
+- Table: `review_claim` (migration `20261214181503_review_claims`, [ADR-1145](../adr/1145-one-review-comment-per-head.md))
+  - Columns: `operation_id` uuid PK, `wg_id` uuid, `epoch` integer, `tag` text, `head` text (a commit ID of 40 or 64 hex characters), `run` text CHECK in (`first`,`second`), `defects` integer, `blocks_merge` boolean NULL (CHECK: null unless `run` is `second`), `created_at` timestamptz, `released_at` timestamptz NULL
+  - Notes: the review comment an operation the hub accepted is to post (`agent_hub.operations.reviews.claim`, check H3b of the registration); `epoch` and `tag` name the pull request as an opaque tag, as `dedupe_slot` and `milestone_pr` do (`crypto.pr_link_tag` of repository and number under the workgroup key of that epoch; the hub reads neither).
+    The result of a review is its `defects` and, for Review 2, its `blocks_merge` (null when its block names none): a newer Review 2 with `blocks_merge` false clears an older blocking one of the same head, so it is no repetition.
+    The unique index `review_claim_live` (`wg_id`,`tag`,`head`,`run`,`defects`,`blocks_merge`) NULLS NOT DISTINCT WHERE `released_at` IS NULL holds at most one live row per result, so of two registrations close together the second is refused (`review_duplicate`).
+    A row is released when its operation fails or expires (`released_at`, set once, `agent_hub.operations.reviews.release`) and never deleted (E-66).
 
 ### 2.6 Whiteboards and notifications
 
@@ -862,18 +934,30 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
     `one_review_authors` text[] NULL (the logins of `one_review_authors` of the repository's `.github/pr-guard.json` on its default branch, written by the reader; NULL while it has not read them; hub migration `20261214152049_core_repo_one_review`)
   - Keys: UNIQUE (`org_id`, `full_name`) WHERE listed and named (`core_repo_listed_name`), UNIQUE (`org_id`, `alias`) WHERE listed and aliased (`core_repo_listed_alias`), index (`org_id`, `listed_at`, `id`)
   - Notes: a core repository of `docs/a38.md` for the organization of `AGENT_HUB_CORE_REPOS_ORG` (hub migration `20261214110324_core_pulls`), written by the job `pulls.sync_repos` from `agent_hub/pulls/core_repos.json`.
+    GitHub's facts, `read_at`, `read_error` (`not_installed`, `forbidden`) and the reader's state are written by the pull reader, the job `pulls.read` (`agent_hub.pulls.reader`), the state on every pass and only when it changed.
     A repository removed from the list gets `unlisted_at` and keeps its rows (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
 - Table: `core_branch` **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `name`, `listed_at`, `unlisted_at` NULL, `head_sha` NULL, `ci` (`success`, `failure`, `pending`, `none`), `ci_counts` jsonb (counts per conclusion), `read_at` NULL
   - Keys: UNIQUE (`repo_id`, `name`)
   - Notes: a listed branch of a core repository; a branch removed from the repository's row gets `unlisted_at` (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
+    Its head and CI are written by the reconciliation of the job `pulls.read`; a branch GitHub does not have keeps its last head.
 - Table: `core_pull` **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `title` (at most 300 characters), `author`, `draft`, `labels` text[], `state` (`open`, `merged`, `closed`), `base`, `head`, `head_sha`, `merged_by` NULL, `created_at`, `updated_at`, `merged_at` NULL, `closed_at` NULL,
     `review_decision` NULL (`APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`; display only), `mergeable` NULL (`clean`, `conflict`), `mergeable_head_sha` NULL, `mergeable_base_sha` NULL, `mergeable_current`, `mergeable_pending_since` NULL, `ci`, `ci_counts` jsonb,
     `review1_count`, `review1_result` NULL, `review1_head_sha` NULL, `review1_on_head`, the same four of `review2`, `comments`, `comment_id` NULL, `comment_author` NULL, `comment_at` NULL,
-    `class` (`release`, `superseded`, `draft`, `conflict`, `red`, `merge_ready`, `waiting`), `counted`, `merge_ready`, `release`, `read_at`, `written_by` (`delivery`, `read`, `reconcile`), `delivery_seq` NULL (set exactly for `delivery`)
-  - Keys: UNIQUE (`repo_id`, `number`), index (`repo_id`, `class`) WHERE `state` = `open`, index (`head_sha`)
-  - Notes: the current state of one pull request of a core repository, in the clear (ADR-1137 section 8); every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `written_by`, `delivery_seq`).
+    `class` (`release`, `superseded`, `draft`, `conflict`, `red`, `merge_ready`, `waiting`), `counted`, `merge_ready`, `release`, `read_at`, `written_by` (`delivery`, `read`, `reconcile`), `delivery_seq` NULL (set exactly for `delivery`), `claimed` (migration `20261214231556_core_pull_claimed`)
+  - Keys: UNIQUE (`repo_id`, `number`), index (`repo_id`, `class`) WHERE `state` = `open`, index (`head_sha`), index (`repo_id`, `number`) WHERE `state` = `open` AND NOT `claimed` (`core_pull_unclaimed`)
+  - Notes: the current state of one pull request of a core repository, in the clear (ADR-1137 section 8); every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `written_by`, `delivery_seq`, `claimed`).
+    `claimed` is true when a `core_pull_task` row makes the rule of ADR-1137 §6 name a task (a `created` or `title` row of a task of the hub, or a row of a working role of a task that is not closed).
+    The database keeps it (`hub.core_pull_claimed()`: before the insert of the pull request, after the insert of such a row, after a task is closed or opened again);
+    each computes it only after the locks that serialise concurrent writers: the transaction-level advisory lock of the repository (`core_pull_claimed:<repo_id>`) in all three,
+    and the transaction-level advisory lock of the task (`core_pull_task_state:<task_id>`), shared by a working row and exclusive only by a close or reopen
+    (no lock of the task's row: the hub's other writers of `hub.task` never wait for a working row; a backup restore, alone on the database, takes none: setting `agent_hub.restoring`).
+    Lock order for every writer of `hub.task` and of the claims: the global audit lock (`AUDIT_LOCK`), then the task (its row, then its advisory lock), then the repositories' advisory locks (a close or reopen in the order of their keys), then the `core_pull` rows;
+    a device's involvement row takes the audit lock before it writes its link (`agent_hub.contexts.involvement.register`), a close or reopen takes it in the trigger before the task's lock, the writers of a pull request or a title link take only the repository's lock and the rows.
+    `task=none` of the read routes checks only the titles of the open pull requests that are not claimed (`agent_hub.pulls.tasks.none_where`).
+    Written by the job `pulls.read` after a full read (`written_by` `reconcile` for a read the reconciliation asked for, else `read`); the merge state and the reviews are read, the CI (`derive.rollup` of the head's checks), the class, `counted`, `merge_ready`, `release` and `on_head` are computed at write time (`agent_hub.pulls.derive`, with the one-review waiver of `one_review_authors`).
+    Every reconciliation reads an open pull request again whose stored `class` or `merge_ready` its stored facts no longer give under the waiver list it holds, so a changed `one_review_authors` reaches every row also when the reads it queued were lost with a restart or failed.
     Written `delivery` by the webhook route (`agent_hub.pulls.handoff`, ADR-1137 section 3) from a `pull_request` payload whose `updated_at` is not older than the stored one, and when a check or a push of a listed base changes its CI or merge state; `class`, `counted`, `merge_ready`, `release` and the `on_head` flags are computed again with every write (`agent_hub.pulls.derive`).
     While `core_repo.one_review_authors` is NULL and the one-review waiver alone would decide `merge_ready`, a `delivery` write keeps the stored `merge_ready` and derives `class` without the waiver, `waiting` becoming `merge_ready` when the kept flag is true; every real class change is a `core_pull_change` row.
 - Table: `core_check` **(new, ADR-1137)**
@@ -886,17 +970,31 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `comment_id`, `run` (1, 2), `head_sha` NULL, `result` (`no_defect`, `defects`, `invalid`), `defects` NULL (none exactly for `invalid`, above 0 exactly for `defects`), `author`, `at`, `read_at`
   - Keys: UNIQUE (`repo_id`, `comment_id`), index (`repo_id`, `number`, `at`)
   - Notes: an A38 review comment on a pull request of a core repository, never its text (E-67); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
+    Read with the hub's own copy of the A38 guard's parser (`agent_hub.pulls.a38_reviews`, ADR-1137 section 5).
 - Table: `core_pull_change` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `at`, `kind` (`opened`, `merged`, `closed`, `reopened`, `head`, `draft`, `mergeable`, `ci`, `review`, `class`, `comment`, `task`), `from_value` NULL, `to_value` NULL,
     `cause` (`delivery`, `read`, `reconcile`), `delivery_seq` NULL (set exactly for `delivery`)
-  - Keys: index (`at`, `id`), index (`repo_id`, `number`, `at`) WHERE `kind` = `merged` (TASK-GLANCE, migration `20261214225800_core_pull_change_merged`)
+  - Keys: index (`at`, `id`), index (`repo_id`, `number`, `at`) WHERE `kind` = `merged` (TASK-GLANCE, migration `20261214225800_core_pull_change_merged`); index (`repo_id`, `number`, `at`, `id`) for the feed of a person's ignored pull requests (ADR-1035 amendment 1, migration `20261214222314_core_pull_ignore`)
   - Notes: every change of a core pull request the hub writes, the change feed of ADR-1137 section 7; append-only (`hub.refuse_change()`, E-66).
     The job `glance.stages` reads the stored merges of the release pull requests through the second index.
 - Table: `core_pull_task` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `task_id`, `session_id` NULL, `operation_id` NULL, `role` NULL (a role of `pr_involvement`), `source` (`operation` with a role and an operation, `title` without), `at`
   - Keys: index (`repo_id`, `number`, `at` DESC)
-  - Notes: the task links of a core pull request (ADR-1137 section 6), the newest one the responsible task; append-only (`hub.refuse_change()`, E-66).
+  - Notes: the task links of a core pull request (ADR-1137 section 6); append-only (`hub.refuse_change()`, E-66).
+    A row that makes the rule name a task sets `core_pull.claimed` of its pull request (trigger `core_pull_task_claims`); closing or reopening a task sets it anew for its working rows (trigger `task_core_pull_claims`).
+    A row of `source` `operation` is written with a new device involvement row that names the pull request in the clear (`POST /v1/device/pr-involvement` with `pull`), under that row's ID (the operation's), for a session of the organization of `AGENT_HUB_CORE_REPOS_ORG` and a listed repository.
+    A row of `source` `title` is written by `agent_hub.pulls.tasks.link_title` when a title's prefix of 8 hex digits names exactly one task of the organization.
+    The responsible task (`agent_hub.pulls.tasks.responsible`), the rule of ADR-1137 §6 (the owner's requirement of 2026-12-14, point 3), the first that applies (`via`): the task of the newest `created` row while it is not closed (`created`);
+    else the newest open task with a row in a working role, the conflict watch's rule (`watch.WORKING_ROLES`; never a `read` row alone) (`working`);
+    else the closed task of the newest `created` row (`created_closed`);
+    else the newest `title` row or the match of the stored title (`title`); else none.
+    A row whose task no longer exists is skipped.
+    The read routes of the pull requests (ADR-1137 §7, `agent_hub.pulls.read`) answer this task: they join the same rule (`agent_hub.pulls.tasks.responsible_join`) into their one statement.
     Index (`task_id`, `at` DESC) for the pull requests of a task (TASK-GLANCE, migration `20261214173809_core_pull_stages`); `core_pull` has an index (`org_id`, `left(title, 11)`) for the title rule and (`repo_id`, `merged_at`) WHERE `state` = `merged`.
+- Table: `core_pull_ignore` **(new, ADR-1035 amendment 1 as ADR-1137 re-keys it)**
+  - Columns: `id` PK, `org_id`, `user_id`, `core_pull_id` → `core_pull`, `created_at`, `removed_at` NULL, `removed_by` NULL (both or neither)
+  - Keys: UNIQUE (`user_id`, `core_pull_id`) WHERE `removed_at` IS NULL
+  - Notes: a core pull request a person ignores in their own reads (hub migration `20261214222314_core_pull_ignore`): at most 500 active per person and organization; the reads of ADR-1137 section 7 leave it out of that person's counts, list and feed; a removal is a mark (E-66).
 - Table: `core_pull_stage` **(new, TASK-GLANCE)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `branch`, `state` (`reached`, `outstanding`, `unknown`), `via` NULL (`ancestor`, `release_pull`; set exactly for `reached`), `reached_at` NULL (set exactly for `reached`),
     `reason` NULL (`compare_failed`, `merge_commit_unknown`, `history_rewritten`, `carrier_unknown`, `not_installed`, `forbidden`; set exactly for `unknown`), `release_number` NULL (set for `release_pull`), `merge_sha` NULL, `carrier_sha` NULL (set exactly for `reached`), `branch_sha` NULL, `checked_at`
@@ -959,9 +1057,20 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `metric_rollup`
   - Columns: same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters
   - Notes: 90 days in the live table, then moved to `metric_rollup_removed` (§2.10); built every 5 min
+- Table: `metric_rollup_2h`
+  - Columns: same key with `ts` = two-hour bucket (a multiple of 7200 s); `entity_kind` CHECK in (`device`,`session`,`workvm`); `device_id` uuid (of the newest 5-minute rollup); `samples` bigint (≥ 1);
+    per gauge `cpu`, `mem_used`, `mem_limit` the samples that measured it, `<gauge>_samples` bigint, and the sum of each 5-minute average times its samples, `<gauge>_sum` numeric NULL; `cpu_seconds` bigint and `cpu_core_seconds` numeric NULL (ADR-477 §2)
+  - Notes: sums, never averages, in `numeric`, so a window summed from these rows equals the same window summed from the 5-minute rollups exactly (`08-monitoring.md` §6.3).
+    Filled by the rollup pass for every two-hour bucket a received sample touches, and back-filled by it in bounded steps backwards (`coarse_before`); a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted (migration `20261214200254_metric_rollup_2h`)
+- Table: `device_capacity_step`
+  - Columns: (`device_id` uuid, `step` integer CHECK in (300, 1800, 7200, 21600), `ts` timestamptz, a multiple of `step`) PK; `cpu_ratio`, `mem_used_bytes`, `mem_limit_bytes` double precision NULL
+  - Notes: a device's averaged CPU and memory per step of the free capacity chart (`24h`, `7d`, `30d`, `90d`; `08-monitoring.md` §6.3), computed by the chart's own expression over the device's 5-minute rollups of the step, so a step read from here equals the step computed from them.
+    Filled by the rollup pass for every step a received sample touches, and back-filled by it in bounded steps backwards (`steps_before`); a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted (migration `20261214230136_device_capacity_step`)
 - Table: `metric_rollup_cursor`
-  - Columns: `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL
+  - Columns: `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL, `coarse_before` timestamptz NULL, `steps_before` timestamptz NULL
   - Notes: how far the rollup pass looked and how far it folded the totals (`folded_through` NULL before the first fold; migration `0070_task_consumption`)
+  - Notes: `coarse_before`: from where `metric_rollup_2h` is complete, NULL before the first back-fill step, the epoch once nothing older is left (migration `20261214200254_metric_rollup_2h`)
+  - Notes: `steps_before`: the same for `device_capacity_step` (migration `20261214230136_device_capacity_step`)
 - Table: `prompt_steps_by_time`
   - Columns: `only_row` boolean PK (always true), `since` timestamptz
   - Notes: one row, seeded by migration `0083_prompt_steps_by_time` with the time it ran: steps of a main session received from then on deliver only a prompt the hub received before them, earlier steps are counted by number (`agent_hub.sessions.prompts`, 03-api.md section 4.6.4 "Delivered")
@@ -1318,7 +1427,7 @@ turns a delete of the previous hub code into nothing.
   - Tables: `browser_live`, `request_picture` (the newest picture of a check for humans, relayed only), `event_pruned` (the counts of removed terminal and browser events; only grows)
 - Class: `3c`
   - Meaning: derived at runtime, the information is elsewhere
-  - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`
+  - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)

@@ -6,6 +6,7 @@
 // "Add another account" connects a further account (`github.connect` without `identity_id`, optionally with a signing
 // key). After every change the identities and the primary connection are loaded again. Texts from GitHub are rendered
 // as text only.
+import '../../../../core/i18n/lazy/github';
 import { useState } from 'react';
 import { loadGithub } from '../../../../core/github/connection';
 import {

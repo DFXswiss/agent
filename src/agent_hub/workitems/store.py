@@ -41,6 +41,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.boards.ranks import lock_ranks
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import is_uuid7, uuid7
 from agent_hub.errors import HubError
@@ -74,6 +75,9 @@ TREE_LOCK = 906003
 HIERARCHY_FIELDS = frozenset({"parent_id", "issue_type", "type_id", "topic_id", "color"})
 """The fields whose write fires the trigger `task_tree` (its `UPDATE OF` columns that a request can name; `wg_id` is
 never written): only a request that names one of them takes `TREE_LOCK`."""
+RANK_FIELD = "rank"
+"""The field whose write moves the task in the order of its organization: only a request that names it takes
+`RANK_LOCK` (`agent_hub.boards.ranks`)."""
 KEY_FIELDS = frozenset({"topic_id", "parent_id"})
 """The fields whose write can give the task another topic - its own, or its parent's that a sub-task follows - and so
 end or assign a key (the trigger `task_key_assign`): only a request that names one of them takes `KEY_LOCK`."""
@@ -84,20 +88,33 @@ LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy
    names a parent, `lock_create`);
 2. `KEY_LOCK` of the task's organization - only for a write of a field of `KEY_FIELDS`, an insert with a topic, and a
    start of keys;
+2b. `RANK_LOCK` of the task's organization (`agent_hub.boards.ranks`, ADR-906 section 3) - only for a move: a write of
+   `rank` and a move of many tasks (`POST /v1/tasks/rank`, before the rows it moves); no insert takes it (the trigger
+   `task_rank_assign` ranks a new task on its organization's task counter row, which the insert locks already);
 3. the base's own order of `agent_hub.events.store.append_events`: organization rows (`FOR SHARE`), the creation lock of
    a task, `scope_head` rows; then the rows of tasks (`FOR UPDATE`, the task first, the sub-tasks the trigger
    `task_subtask_topic` moves after it);
 4. the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), always last: `append_audit` takes it for every audit row.
 
-A path takes 1 and 2 first in its transaction, before anything of 3 and 4: the fields route (`lock_fields`, before the
-task's row), the create of a task (`lock_create`, before `append_events`) and a start of keys (`lock_keys`, before its
-reads and its audit row). The triggers `task_tree` and `task_key_assign` take 1 and 2 as well, for every writer; for a
-path of this release they hold already (advisory locks are re-entrant), so the trigger takes nothing new after 3 or
-4. A write that names none of these fields, and an insert with neither topic nor parent (a captured task of a person
-request), takes neither lock. The writes of types and topic offers take only the configuration lock (`CONFIG_LOCK`)
-and the audit lock, never 1 or 2. So no two writers of this release wait for each other in a circle; the previous hub
-code, during a rollout or after a rollback, takes the trigger's locks after its audit row or its task's row, and a
-deadlock beside it is answered `409 conflict` (`concurrent`)."""
+A path takes 1, 2 and 2b first in its transaction, before anything of 3 and 4: the fields route (`lock_fields`, before
+the task's row), the create of a task with a topic (`lock_create`, before `append_events`), a start of keys
+(`lock_keys`, before its reads and its audit row) and a move of many tasks (`agent_hub.boards.ranks.move_many`, before
+the rows it moves). The triggers `task_tree` and `task_key_assign` take 1 and 2 as well, for every writer; for a path
+of this release they hold already (advisory locks are re-entrant), so the trigger takes nothing new after 3 or 4. The
+trigger `task_rank_assign` takes no lock. A write that names none of these fields, and an insert without a topic (a
+captured task of a person request, a task created without one), takes none of the three locks. The writes of types,
+topic offers and boards take only the configuration lock (`CONFIG_LOCK`), the rows of their own objects and the audit
+lock, never 1, 2 or 2b. So the advisory locks of this order never close a circle between two writers of this release
+(`test_lock_order.py` records the order of every path); rows of tasks still can: a spread of ranks
+(`agent_hub.boards.ranks`) locks the rows of neighbours after the moved task's row, and a write that holds such a row
+and waits for the moved one meets the database's deadlock detection. The previous hub code, during a rollout or after
+a rollback, takes `TREE_LOCK` and `KEY_LOCK` in the triggers after its own audit row or its task's row. No path
+relies on the order alone: a deadlock or a serialization failure is `409 conflict`, never a failure - `rank` for a
+move (`agent_hub.boards.ranks.concurrent`: the fields route for a request that names `rank` and no field of the
+hierarchy or the keys, and the route of many), `hierarchy` for every other path of this release that takes a lock of
+this order or inserts a task (`concurrent`: the fields route, a start of keys, `POST /v1/tasks` with or without a
+topic and the registration of a `person.request`), and the previous code answers it as that code does. The previous
+code never meets `RANK_LOCK`, which only moves take."""
 _TYPE = "id, level, icon, color, created_by, created_at, archived_at"
 
 
@@ -456,7 +473,8 @@ def concurrent() -> Iterator[None]:
     `409 conflict` with `detail.reason` `hierarchy`; the refusal of the trigger `task_key_assign` for a topic whose key
     counter reached `KEY_NUMBER_MAX` is `409 conflict` with `detail.reason` `keys_exhausted`. The transaction is rolled
     back, and the request may be sent again (after a topic change, for an exhausted topic). Used by the fields route,
-    the create of a task with a topic and a start of keys - every path whose insert or update can enter a topic."""
+    a start of keys and every inserter of a task - `POST /v1/tasks`, with or without a topic, and the registration of a
+    `person.request` after its one retry of a deadlock (`agent_hub.operations.routes`)."""
     try:
         yield
     except (psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
@@ -478,21 +496,25 @@ def lock_fields(connection: Connection, task: UUID, names: Iterable[str]) -> Non
     first that the task exists and that it may write it (`agent_hub.tasks.service.writable`; a task is never deleted),
     so no caller without the right takes a lock of a foreign workgroup or organization."""
     named = set(names)
-    if not named & HIERARCHY_FIELDS:
+    if not named & (HIERARCHY_FIELDS | {RANK_FIELD}):
         return
     wg, org = cast(
         tuple[UUID, UUID], connection.execute("SELECT wg_id, org_id FROM hub.task WHERE id = %s", (task,)).fetchone()
     )
-    lock_tree(connection, wg)
+    if named & HIERARCHY_FIELDS:
+        lock_tree(connection, wg)
     if named & KEY_FIELDS:
         lock_keys(connection, org)
+    if RANK_FIELD in named:
+        lock_ranks(connection, org)
 
 
 def lock_create(connection: Connection, org: UUID, topic: UUID | None) -> None:
     """Step 2 of `LOCK_ORDER` for the insert of a task, before `append_events` takes the audit lock: `KEY_LOCK` for a
     task with a topic (the trigger `task_key_assign` numbers it). No insert of this release names a parent
     (`POST /v1/tasks` takes none; type and parent are set by the fields route, WM-18), so the trigger `task_tree` takes
-    no lock on an insert and step 1 is never needed here; a task without a topic takes no lock."""
+    no lock on an insert and step 1 is never needed here; a task without a topic takes no lock. The trigger
+    `task_rank_assign` takes none either (step 2b is the moves' alone)."""
     if topic is not None:
         lock_keys(connection, org)
 

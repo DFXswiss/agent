@@ -239,7 +239,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
     75 and 100 % free within 7 days and which subscriptions do not recover without an action - the tool's `held` per line; written exception: the agent tool gives the same rule over those 7 days, whatever the range, and not the chart's preview of the range – reason:
     it answers with data, has no time axis whose middle "now" would be, and its points and milestones are the 7 days of the milestones the page shows; the hub's `preview` and `ahead` of `GET /v1/me/subscriptions/summary`; ADR-091 §3d and §3e).
     Written exception: the tool's `held` names each subscription behind a reason and, where `subscriptions list` asks for it, gives its login command as `next`, while the page's sentence below the chart gives the count per reason – reason:
-    the page names the subscriptions in lists of their own – on the landing page in the open at most three of those that ask their owner for a login or a check and behind one closed line the ten least free of the others, each with its state, and every one in its full list `/subscriptions/all`, its status among its facts on a click –;
+    the page names the subscriptions in lists of their own – on the landing page the list "Waiting for your login or check" with three of those that ask their owner for a login or a check in the open,
+    up to ten more behind its own closed line and all of them on `/subscriptions/all?waiting=1`, and behind one closed line the ten least free of the others, each with its state, and every one in its full list `/subscriptions/all`, its status among its facts on a click –;
     the tool's answer is one of its own, and an agent must know which subscription to log in without a second call.
   - Command: `subscriptions history --preview --fable`
   - State: done
@@ -1122,6 +1123,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: – (agent only until the task page of work package WM-08: a task's type, parent and an epic's colour, its children with their progress, and the resolution of a key; a key is taken wherever a command names a task; behind the feature `work_management`; ADR-906 §2)
   - Command: `task hierarchy --task --type --parent --color`, `task children --task`, `task key --key --org`
   - State: done
+- Action: boards
+  - Screen: – (agent only until the board page of work package WM-20 and the configuration pages of WM-19: the boards of a topic with their columns, status map, WIP limits, swimlane and quick filters, the computed default board, and the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3)
+  - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes`
+  - State: done
+- Action: task-rank
+  - Screen: – (agent only until the board and backlog pages of work packages WM-20 and WM-21: a task moved before or after another one in the one order of its organization, one or several at once; the task list by rank; behind the feature `work_management`; ADR-906 §3)
+  - Command: `task rank --task --before --after`
+  - State: done
 - Action: tasks-table
   - Screen: screens/tasks (the view switch "List | Table | Board" of the dashboard: chosen columns – custom fields of the chosen topic too –, sort and filter per column, inline edit, widths and order; ADR-455 §5)
   - Command: `task view apply --org --view` (the rows of a view's columns in its sort), `task view save --org --name --columns --sort --width --mode`, `task overview` with its filters, `task edit --task` (inline edit)
@@ -1143,6 +1152,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: repo-overview
   - Screen: screens/repos (the central repository overview: per watched repository open pull requests, drafts, conflicts, red CI, ready, open issues, CI of develop / staging / main, the total row; one repository's pull requests with filters; the watched list of an org admin; live; ADR-1035)
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
+  - State: done
+- Action: pull-ignores
+  - Screen: – (agent only until the page `/o/:org/repos` reads the routes of ADR-1137 section 7 and offers "Ignore", "Unignore" and "Show ignored" there: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
+  - Command: `repo ignore list --org`, `repo ignore add --org`, `repo ignore remove --org`
   - State: done
 - Action: task-watchers
   - Screen: – (agent only until the web package WM-17 builds them on the task page: watch a task and stop watching it, the list of its watchers with the hub's total, add another person as a watcher; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work package WM-16a)
@@ -1461,6 +1474,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: repo-overview
 - Route: `POST /v1/orgs/{org}/repo-watches/{id}/remove`
   - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/pulls/ignores`
+  - Actions: pull-ignores
+- Route: `POST /v1/orgs/{org}/pulls/ignores`
+  - Actions: pull-ignores
+- Route: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove`
+  - Actions: pull-ignores
 - Route: `GET /v1/orgs/{org}/audit`
   - Actions: audit, task-model-switch, audit-agent-actor, task-history
 - Route: `GET /v1/orgs/{org}/audit/verify`

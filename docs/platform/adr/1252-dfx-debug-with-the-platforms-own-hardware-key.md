@@ -7,7 +7,7 @@ Amends [ADR-110](110-dfx-debug-queries-by-the-platform.md) sections 2 (who signs
 - Deviates from DESIGN.md: no
 - Summary: `dfx.debug` stops using persons' wallet signatures.
   It reads production with one dedicated platform account whose only role reaches the debug endpoint and nothing that writes, and every token of that account is proven by a real YubiKey of the platform (PIV slot 9a, Ed25519, PIN policy ONCE, touch policy NEVER) plugged into the central executor's host and signing through an ssh-agent of the executor's own user.
-  The DFX API supports neither part today: the role Debug also reaches write routes, and the API refuses a hardware key for a role outside `HardwareKeyRoles`; a backend change (section 1, open decision D-1252-1) comes first.
+  The DFX API supports neither part today: the role Debug also reaches write routes, and the API refuses a hardware key for a role outside `HardwareKeyRoles`; a backend change (section 1, decision D-1252-1) comes first.
   This pull request adds the design and the client (`agent_runner.dfxdebug.hardware_key`, `agent_runner.dfxdebug.key_check`); wiring it into `dfx.debug` is part of P4.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -15,7 +15,7 @@ Amends [ADR-110](110-dfx-debug-queries-by-the-platform.md) sections 2 (who signs
 ## Context
 
 The owner, 2026-12-14, verbatim: "wenn das so ist braucht unser agent dfx workspace einen eigenen echten yubikey, sonst geht es nicht".
-The decision answers what happened when DFXswiss/backend `34beb5c2` went to production with the switch `hardwareKeyLogin` on (2026-12-14 22:21 UTC).
+The decision answers what happened when the DFX API's backend at `34beb5c2` went to production with the switch `hardwareKeyLogin` on (2026-12-14 22:21 UTC).
 
 What the backend does at `34beb5c2`, from the code:
 
@@ -39,7 +39,7 @@ ADR-538 moves `dfx.debug` to the central executor (P4), a host of its own that i
 ### 1. Identity: one platform account, read only, separate from every person
 
 - One production account (user data) of the DFX API with one wallet and one user, belonging to no person: no person's mail, no personal KYC, no referral, no customer route.
-- **Backend prerequisite (open decision D-1252-1).**
+- **Backend prerequisite (decision D-1252-1).**
   The account must reach only the debug endpoint, and every token of it must carry the proof of its key.
   Options:
   - (a) A new role `DebugReader` that `support-debug.controller.ts` admits next to Debug (`RoleGuard(UserRole.DEBUG, UserRole.DEBUG_READER)`) and no other guard and no `additionalRoles` entry admits; it joins `HardwareKeyRoles`, `KycGatedRoles` and `ClearanceRelevantRoles`, and tier 1 of `login-factor-policy.md`.
@@ -50,15 +50,18 @@ ADR-538 moves `dfx.debug` to the central executor (P4), a host of its own that i
     Effect: every person's Debug wallet needs a YubiKey from the deploy on, and the write routes stay reachable.
   - Recommendation: (a), because it implements the owner's decision ("read access", "own real YubiKey") without residual write access and without changing persons' logins.
     Each option is a new backend rule, not a bug fix, so the owner orders it; until it is deployed the platform account must not be used, and the `check` of section 4 refuses a token issued without a key.
+  - Decided 2026-12-15 (order of the owner of 2026-12-14, passed on by the orchestrator): option (a), implemented in an open pull request of the DFX API's backend behind the service switch `debugReaderRole` (its line in the backend's `src/config/environments/<env>.ts`).
+    Its activation in Staging and Production is a pull request of its own, one line per environment (`stg.ts`, `prd.ts`), that the owner orders.
 - The wallet is a fresh EVM key generated offline by the owner for this purpose only; the platform stores only its sign-in signature (the first factor), as a platform secret record sealed to the central executor (ADR-538 section 5), never a person's record and never in a repository.
   The private key of the wallet stays offline with the owner and is needed only to renew the signature.
 - Staff KYC clearance (`STAFF_KYC_REQUIRED`): the clearance is a non-empty `verifiedName` that only an identity-verified path or a reviewed migration sets; for a service account the code foresees "a non-personal designation" (`staff-kyc-clearance.ts`).
-  The account gets the designation `DFX agent platform - dfx.debug read-only service account` through a reviewed migration in DFXswiss/backend that names the account id, so no person's identity is attached and the clearance stays revocable by the same cron as every other.
-- Order: the owner signs up the wallet (`GET /v1/auth/signMessage`, `POST /v1/auth/signUp`); the migration with the designation is deployed; only then an API admin with a proven session sets the role (`PUT /v1/user/:id`, `RoleGuard(SUPPORT)`), because `assertElevatedRoleAllowed` refuses it before.
+  The account gets the designation `DFX agent platform - dfx.debug read-only service account` through a reviewed migration of the DFX API's backend that names the account id, so no person's identity is attached and the clearance stays revocable by the same cron as every other.
+- Order: the owner signs up the wallet (`GET /v1/auth/signMessage`, `POST /v1/auth/signUp`); the backend change of D-1252-1 is deployed, its switch `debugReaderRole` is activated, and the migration with the designation is deployed.
+  Only then an API admin with a proven session sets the role (`PUT /v1/user/:id`, `RoleGuard(SUPPORT)`), because `assertElevatedRoleAllowed` refuses it before the designation.
 
 ### 2. Key: where it sits and how it signs
 
-- **Host:** the YubiKey sits in a USB port of the central executor's host (ADR-538, D-538-2), never in the hub host `dfxstuff` (D-538-2 rules the hub host out for every credential function, and the hub application stays blind to secrets, [A25](../KONZEPT.md#a-25)) and never in a runner device (E-62).
+- **Host:** the YubiKey sits in a USB port of the central executor's host (ADR-538, D-538-2), never in the hub host (D-538-2 rules the hub host out for every credential function, and the hub application stays blind to secrets, [A25](../KONZEPT.md#a-25)) and never in a runner device (E-62).
   Until the owner names that host (D-538-2), the key has no place and the platform has no production read access.
 - **One executor holds the key:** ADR-538 allows more than one central executor, but the key is on one host.
   The executor that holds it reports the capability `dfx_hardware_key` with its health, and the hub routes `dfx.debug` only to that executor.
@@ -94,17 +97,19 @@ ADR-538 moves `dfx.debug` to the central executor (P4), a host of its own that i
 
 ### 4. What the owner does by hand
 
-1. Buy two YubiKey 5 series keys with firmware 5.7.0 or newer (`ykman info` shows the firmware), one for the host and one as the offline spare.
-2. On an offline machine, for each key, set a random PIN, PUK and management key (`ykman piv access change-pin`, `change-puk`, `change-management-key --generate --protect`).
+1. Name the central executor's host (D-538-2): a machine of its own, neither the hub host nor a runner device, always on, with a free USB port and a Linux whose OpenSSH is 10.1 or newer.
+2. Buy two YubiKey 5 series keys with firmware 5.7.0 or newer (`ykman info` shows the firmware), one for the host and one as the offline spare.
+3. On an offline machine, for each key, set a random PIN, PUK and management key (`ykman piv access change-pin`, `change-puk`, `change-management-key --generate --protect`).
    Then generate the slot 9a key on the key with `ykman piv keys generate --algorithm ED25519 --pin-policy ONCE --touch-policy NEVER 9a 9a.pub.pem` and give it a certificate with `ykman piv certificates generate --subject "CN=DFX agent platform dfx.debug" 9a 9a.pub.pem`.
-3. Generate the platform wallet offline and sign its sign-in message (`curl -s "https://api.dfx.swiss/v1/auth/signMessage?address=<address>"`), then sign up with it.
-   Order the backend change of D-1252-1 and the migration with the KYC designation of section 1; after their deploy, ask an API admin to set the role on that user (`PUT /v1/user/:id`).
-4. Plug the host key into the central executor's host (D-538-2); install `yubikey-manager`, `ykcs11` and OpenSSH 10.1 or newer (`ssh -V` must show `OpenSSH_10.1` or later).
+4. Generate the platform wallet offline and sign its sign-in message (`curl -s "https://api.dfx.swiss/v1/auth/signMessage?address=<address>"`), then sign up with it and note the account id it gets.
+   Order the backend migration that gives that account the KYC designation of section 1, and, once the backend change of D-1252-1 is in Production, the activation pull request of `debugReaderRole`, one line per environment (`stg.ts`, `prd.ts`).
+   After both are deployed, ask an API admin to set the role `DebugReader` on that user (`PUT /v1/user/:id`).
+5. Plug the host key into the central executor's host; install `yubikey-manager`, `ykcs11` and OpenSSH 10.1 or newer (`ssh -V` must show `OpenSSH_10.1` or later).
    As the executor's service user, start the agent and load the key: `ssh-agent -a "$HOME/.dfx-hk/agent.sock"` and `SSH_AUTH_SOCK="$HOME/.dfx-hk/agent.sock" ssh-add -s /usr/lib/x86_64-linux-gnu/libykcs11.so` (it asks for the PIN); `ssh-add -L` must list one `ssh-ed25519` key.
-5. Register the key for the platform account, on that host and as that user, with the signature on standard input: `printf '%s\n' "$SIGNATURE" | python -m agent_runner.dfxdebug.key_check enroll --api-url https://api.dfx.swiss/v1 --address <address> --sock "$HOME/.dfx-hk/agent.sock"`.
+6. Register the key for the platform account, on that host and as that user, with the signature on standard input: `printf '%s\n' "$SIGNATURE" | python -m agent_runner.dfxdebug.key_check enroll --api-url https://api.dfx.swiss/v1 --address <address> --sock "$HOME/.dfx-hk/agent.sock"`.
    Repeat with the spare key plugged in instead (`ssh-add -e` and `-s` of the provider), then put the spare away offline.
-6. Store the signature and the PIN as platform secret records of the central executor (the command of P4; until P4 is built, the platform keeps no production read access).
-7. Check that it works: `printf '%s\n' "$SIGNATURE" | python -m agent_runner.dfxdebug.key_check check --api-url https://api.dfx.swiss/v1 --address <address> --sock "$HOME/.dfx-hk/agent.sock"` must print `role=DebugReader hardwareKey=<id> expires=<time>` and `debug query ok: asset count=<n>`.
+7. Store the signature and the PIN as platform secret records of the central executor (the command of P4; until P4 is built, the platform keeps no production read access).
+8. Check that it works: `printf '%s\n' "$SIGNATURE" | python -m agent_runner.dfxdebug.key_check check --api-url https://api.dfx.swiss/v1 --address <address> --sock "$HOME/.dfx-hk/agent.sock"` must print `role=DebugReader hardwareKey=<id> expires=<time>` and `debug query ok: asset count=<n>`.
    Unplug the key and run it again: it must fail with "The YubiKey did not sign (unplugged, or the agent must load the key again)"; plug it in, load the provider again (`ssh-add -e`, then `-s`) and the check passes again.
 
 ### 5. Threats
@@ -113,7 +118,7 @@ ADR-538 moves `dfx.debug` to the central executor (P4), a host of its own that i
 | --- | --- | --- |
 | Stolen signature (backup, record, log) | Debug access with its write routes, from anywhere, as long as the signature is valid | Only the pending account token; the role needs the key on the host |
 | Root on the executor's host, key plugged in | Takes the opened signature and uses it from anywhere, also later | Makes proofs, copies a role token (bearer, at most 12 h) and reads the PIN from memory |
-| Attacker on the hub host `dfxstuff` | Nothing new (the hub never sees the signature) | Nothing: the key and the socket are not on the hub host |
+| Attacker on the hub host | Nothing new (the hub never sees the signature) | Nothing: the key and the socket are not on the hub host |
 | Attacker on a runner device or in a work VM | Today the runner opens persons' signatures (removed by P4) | Nothing: no key, no socket, no signature |
 | Theft of the YubiKey | - | Needs the PIN as well (three tries, then blocked); an admin revokes the key |
 | Misuse of the account beyond reads | Debug reaches the write routes listed in Context | None with option (a) of D-1252-1: the role reaches only the debug endpoint |
@@ -128,12 +133,12 @@ Mitigations on the platform side: the key only on the hardened central executor'
 
 ## Consequences
 
-- No production read by the platform until D-538-2 names the host, D-1252-1 is decided and deployed, P4 moves `dfx.debug` to the central executor, and the owner has done section 4.
+- No production read by the platform until D-538-2 names the host, the backend change of D-1252-1 is merged and deployed and its switch activated, P4 moves `dfx.debug` to the central executor, and the owner has done section 4.
 - The persons' `dfx_debug` records (ADR-110 section 2) are no longer used by the platform once P4 runs with the platform account; `agent-platform credentials set-dfx-debug` stays until then.
 - Built by this pull request: `agent_runner.dfxdebug.hardware_key` (the proof, its renewal and the registration through an ssh-agent socket, with the message check) and `agent_runner.dfxdebug.key_check` (the owner's `enroll` and `check` of section 4), with tests against a double of the API and a real ssh-agent.
   The executor's reload on a failed signature, the routing capability `dfx_hardware_key` and the audit action `dfx.key_login` are part of P4.
 
 ## Open decisions
 
-- **D-1252-1** The backend change of section 1: (a) a read-only role `DebugReader` with a mandatory key (recommended), (b) a per-account key flag with the role Debug, or (c) Debug in `HardwareKeyRoles`.
+- **D-1252-1** The backend change of section 1: decided 2026-12-15, option (a), implemented in an open pull request of the DFX API's backend.
 - **D-538-2 (naming)** Which machine is the central executor's host: the key goes there.

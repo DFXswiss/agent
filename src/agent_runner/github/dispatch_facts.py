@@ -31,7 +31,7 @@ TYPE = "github.workflow_dispatch"
 DATA = "dispatch_pull"
 """The key of the facts in the pre-check data (the numbers), in the registration (`{epoch, tags}`), in the hub's answer
 and in the operation's `checked` (the tag the hub matched)."""
-HUB_API = 3
+HUB_API = 4
 """`limits.api` of a hub that takes `dispatch_pull` in a registration."""
 TAG_RE = re.compile(r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
 NOT_OWN = (

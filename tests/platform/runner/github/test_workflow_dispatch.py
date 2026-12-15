@@ -229,9 +229,9 @@ def test_the_comparison_is_with_the_repository_s_default_branch() -> None:
 def test_the_facts_and_the_decision_of_the_hub() -> None:
     """`dispatch_facts`: the gate of the hub's interface, the tags of the registration, the hub's answer and the
     executor's check that the hub decided (rule E-76: no record of the device, no default)."""
-    assert dispatch_facts.hub_takes_facts({"limits": {"api": 3}})
     assert dispatch_facts.hub_takes_facts({"limits": {"api": 4}})
-    for desired in (None, {}, {"limits": {"api": 2}}, {"limits": {"api": True}}, {"limits": 3}):
+    assert dispatch_facts.hub_takes_facts({"limits": {"api": 4}})
+    for desired in (None, {}, {"limits": {"api": 3}}, {"limits": {"api": True}}, {"limits": 3}):
         assert not dispatch_facts.hub_takes_facts(desired)
     key = scope_key("wg", "01930001-0000-7000-8000-000000000001", 2)
     facts = dispatch_facts.registration("Octo-Org/Hello", [1, 7], workgroup_key=key, epoch=2)
@@ -342,7 +342,7 @@ def test_the_executor_carries_out_only_the_hub_s_decision() -> None:
     for decided, registered in (
         ({}, REGISTERED),  # the hub answered no tag (a repetition after the link was removed)
         ({dispatch_facts.DATA: TAG_B}, REGISTERED),  # a tag the registration did not report
-        ({dispatch_facts.DATA: TAG_A}, {}),  # the registration named no facts: a hub before `limits.api` 3
+        ({dispatch_facts.DATA: TAG_A}, {}),  # the registration named no facts: a hub before `limits.api` 4
     ):
         error, posted = dispatch_with(started, decided=decided, registered=registered)
         assert isinstance(error, OperationFailed)
@@ -548,7 +548,7 @@ def test_the_workflow_file_of_a_dispatch(
 def test_without_the_hub_s_decision_nothing_is_started(
     store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path, listed: None
 ) -> None:
-    """A hub before `limits.api` 3 gets no facts and names no tag, a hub that answers without one decided nothing: the
+    """A hub before `limits.api` 4 gets no facts and names no tag, a hub that answers without one decided nothing: the
     operation fails `upstream_error` (`decision_missing`), the device never falls back on its own records."""
     github = start_github(world=dispatch_world())
     repo = hello(github)
@@ -556,12 +556,12 @@ def test_without_the_hub_s_decision_nothing_is_started(
     async def body(r: R10) -> None:
         sid = await r.session()
         ok(await r.run(sid, "github.create_pull_request", PULL), "github.create_pull_request")
-        for api in (2, 3):
+        for api in (3, 4):
             r.ok.pipeline.env.desired = {"limits": {"api": api}}
             r.ok.hub.decisions.append({"state": "accepted"})
             op = await r.run(sid, "github.workflow_dispatch", OWN, key=f"api-{api}")
             assert (failed(op), message(op)) == ("upstream_error", dispatch_facts.NO_DECISION)
-            assert (dispatch_facts.DATA in r.ok.hub.requests[-1]) is (api == 3)
+            assert (dispatch_facts.DATA in r.ok.hub.requests[-1]) is (api == 4)
         assert repo.workflow_runs == []
 
     run10(store_dsn, github, tmp_path, body)

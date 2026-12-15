@@ -219,7 +219,18 @@ The hub joins a core pull request to its task from three sources, the first that
 2. **Title**: a title that starts with the first 8 hex digits of a task ID of the organization and ` - ` (the convention of the organization's pull requests), when exactly one task of the organization matches; `source: "title"`.
 3. **None**: the answer says `task: null`.
 
-The responsible task is the task of the newest row of role `created`, else of the newest row of any role; the answer carries the task's number, state and `living` (ADR-1035 section 6).
+**The responsible task** follows the owner's requirement of 2026-12-14, point 3, verbatim: "The responsible task per pull request (the task that created it, else the newest open task that pushed to it)".
+The set of working roles is the conflict watch's `WORKING_ROLES` (`agent_hub.contexts.watch`, ADR-608: `created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`, `asked`).
+The first rule that applies decides, and the answer names it as `via`:
+
+1. `created`: the task of the newest row of role `created`, while that task is not closed.
+2. `working`: the newest open task with a row in a working role; a row of another role alone (`read`, `commented`, `reviewed`, `updated`, `merged`) never makes a task responsible.
+3. `created_closed`: the closed task of the newest row of role `created`, with `living` false.
+4. `title`: the task of the newest row of source `title`, else the one task the stored title's prefix matches.
+5. Otherwise the answer says `task: null`.
+
+A row whose task no longer exists is skipped.
+The answer carries the task's number, state, `last_activity_at` and `living` (ADR-1035 section 6) and `via`.
 Privacy effect: for the core repositories only, the hub sees which task worked on which pull request; for every other repository the link stays sealed as before.
 
 ### 7. The read: one indexed query, below 100 ms
@@ -303,7 +314,7 @@ The documents of these rules are changed with this ADR (pull request #1137): `KO
   It is triggered by a row of `hub.core_pull_change` of kind `mergeable` whose new value is `conflict`, and it finds the open conflicts with the hub's read `mergeable=conflict` (section 7).
   It waits for the reader and the read routes.
 - **#1117** (a personal list of ignored pull requests): it is re-keyed from the tags the client computed and sealed onto `hub.core_pull` (its ID, or repository and number), and the hub filters the ignored ones out of the reader's answer (`ignored=0`, the default for the page).
-  It waits for the read routes.
+  Done in #1117 after the read routes: `hub.core_pull_ignore` on the row of `hub.core_pull`, the routes `/v1/orgs/{org}/pulls/ignores`, and `ignored` of the list, the feed, the summary and one pull request (ADR-1035 amendment 1).
 - **#1107**, **#1116**, **#1123** (device reader errors, the task over sealed link tags, the executor's retry of an unknown merge state) are superseded by this ADR's reader, task join and merge-state rule.
 
 ## Rejected alternatives

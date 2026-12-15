@@ -294,7 +294,7 @@ class Links:
         return {"state": "rejected", "error_code": "rights_denied"}
 
 
-def hub_links(r: R10, *numbers: int, api: int = 3) -> Links:
+def hub_links(r: R10, *numbers: int, api: int = 4) -> Links:
     """Installs the emulated check H4c (`Links`) and a hub of `limits.api` `api`."""
     links = Links(*numbers)
     r.ok.hub.decider = links.decide

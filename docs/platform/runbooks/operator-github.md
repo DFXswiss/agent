@@ -164,6 +164,6 @@ The identity needs Actions read and write and Contents read on the repository (a
 - Sign: it is refused with "The branch is not the head branch of an open pull request of this task in this repository"
   - Cause and fix: the hub has no link of the task for an open pull request of that branch: the pull request belongs to another task, is closed, comes from a fork, or its link is not registered yet (`POST /v1/device/pr-links` after `github.create_pull_request`, or a person links it to the task); a link registered under an earlier workgroup epoch does not match either
 - Sign: it fails with "decision_missing: the hub's answer named no pull request of this task for the branch"
-  - Cause and fix: the hub decided nothing for the dispatch - it runs before `limits.api` 3 (update the hub), or the link was removed between the registration and a repetition; nothing was started, ask again
+  - Cause and fix: the hub decided nothing for the dispatch - it runs before `limits.api` 4 (update the hub), or the link was removed between the registration and a repetition; nothing was started, ask again
 - Sign: it fails with "GitHub started run <id> on <head> instead of the checked head, and cancelling it failed"
   - Cause and fix: a push reached the branch while the workflow was being started and the platform could not cancel the run: cancel it at the URL the sentence names

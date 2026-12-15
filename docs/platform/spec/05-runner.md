@@ -2287,6 +2287,11 @@ the relay's part defines.
    (KOR-09).
 4. `prompt_accepted` from the hook → `working`; `prompt_delivery` row `accepted`.
    Prompts for a session are delivered strictly in event order.
+   Each session is delivered by a task of its own (`Deliverer.run_once`: at most one per session, a round waits for
+   them at most 5 s, and the idle suspension leaves a session whose lock another holder has), so a slow session - a
+   resume that starts a VM or restores a checkpoint, a lock a wake or a monitor run holds - holds back only its own
+   prompts, never those of the device's other sessions (2026-12-15: two prompts to idle sessions waited almost five
+   minutes behind another session's round).
    A prompt for a `working` main session is registered with
    the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
    A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
@@ -2725,6 +2730,18 @@ Deltas of different subscriptions are not merged.
   A push or rebase finds its pull request through
   an operation of the same task that names that head and waits up to two days for one; only then another task's
   operation counts, the one nearest in time to the push.
+  Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
+  round with due rows first reads `GET /v1/device/core-repos` (the core organization and its repositories), and a
+  row of an operation of that organization and of a repository on that list (compared in lower case) also carries
+  `pull {repo, number}` in the clear; the hub names both, the device decides nothing (E-76).
+  A row of another organization never carries `pull`, also for a listed repository: its tag stays opaque (ADR-650).
+  An empty list sends every row as before.
+  Without the hub's list - a transport failure or any refusal, also an older hub's `404` - the round sends nothing, one
+  log line names the failure (`pr_involvement_core_repos_retry`, no payload, no repository), and every due row takes
+  the backoff of a failing hub below (its attempts count, never given up); the list is read again only when a row is
+  due again, and the device sets no default (ADR-820 §4, §5).
+  The hub is released before the runners (ADR-027, additive), so an older hub only delays the registrations until its
+  release.
   A failing
   hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
   hour; the waits and the failed attempts are counted apart, each pacing its own backoff
@@ -4848,7 +4865,7 @@ Pipeline for every `request_operation`:
     pre-check: `GET /repos/{r}` → `GET /pulls?head=<owner>:<ref>&state=open` (the open ones with head repository `r` and head branch `ref`; none: `GET /git/ref/heads/{ref}` for the dedupe head, `404` → `not_found`, and nothing more is read) →
     `GET /contents/.github/workflows/{workflow}?ref=<head sha>` (`404` → `not_found`; the trigger `workflow_dispatch` outside a comment, else `rights_denied`) →
     `GET /contents/.github/workflows/{workflow}?ref=<default branch of GET /repos/{r}>` (the same blob SHA, else `rights_denied`: a changed or new workflow; never the pull request's base);
-    the head commit is a dedupe field · registration: their link tags as `dispatch_pull` (towards a hub with `limits.api` 3);
+    the head commit is a dedupe field · registration: their link tags as `dispatch_pull` (towards a hub with `limits.api` 4);
     the hub decides from its own links whether one is the task's (H4c, rule E-76; `rights_denied` otherwise) and answers the tag it matched, which the pipeline keeps with the checks ·
     executor: the hub's tag is one of the registration's (else `upstream_error`, `decision_missing`, nothing read or started) →
     `GET /git/ref/heads/{ref}` (a tip other than the checked head → `rights_denied`) → `POST /actions/workflows/{workflow}/dispatches` with `ref`, `inputs` and `return_run_details: true` (`204` → `run_id` null with `note`); `403` without an access step, `409`, `422` → `rights_denied` →

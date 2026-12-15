@@ -32,6 +32,9 @@ export const LIST_IDS = [
   'platform.fleet.vms',
   'settings.agents.activity',
   'monitoring.tree',
+  // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
+  // section 6.3)
+  'monitoring.runners',
   'task.charges',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',

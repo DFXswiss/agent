@@ -40,7 +40,7 @@ def test_an_unknown_route_and_disordered_buckets_are_refused() -> None:
 
 def test_the_process_histogram_has_every_route_and_the_bound_of_100_ms() -> None:
     assert metrics.READ_SECONDS.name == "agent_hub_pulls_read_seconds"
-    assert metrics.READ_SECONDS.routes == ("summary", "pulls", "pull", "changes")
+    assert metrics.READ_SECONDS.routes == ("summary", "pulls", "pull", "changes", "ignores")
     assert 0.1 in metrics.READ_SECONDS.buckets
 
 
