@@ -156,6 +156,15 @@ events (ADR-057) stays.
   `event.append` row was a second audit row of the same read (about 16 % of the `event.append` rows of the production
   hub's busiest workgroup on 2026-12-11).
   Every other kind keeps its own row.
+- Addendum of 2026-12-15 (owner decision e of [the measurement of 2026-12-12](../measurements/hub-db-size-2026-12-12.md), taken on 2026-12-15): `workvm.run`, `workvm.state`,
+  `operation.params` and `operation.result` join the summarised kinds.
+  These are the device's records of its work VMs and of the operations it carries out; their `event.append` rows
+  repeated only the event's metadata (kind, scope, position, size), which the stored event holds as well.
+  On the production hub they were 115,000 to 190,000 rows a day, about 94 % of all `event.append` rows.
+  Measured on 2026-12-15 over the last 24 hours: 112,327 `workvm.run`, 40,933 `operation.params`, 40,827 `operation.result` and 13,254 `workvm.state` rows.
+  The records of an operation name no session: the job counts them per author device and scope under no session and
+  no task.
+  Every other kind keeps its own row.
 
 ### 5. Blocked attempts of sessions
 Hook denials are audited (`hook.denied`, unchanged).
