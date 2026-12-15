@@ -10,7 +10,7 @@ every name of the hard deny and every release branch, tag or SHA before the pre-
 
 Pre-check `check` (after the identity resolution):
 
-1. `GET /repos/{r}` (access, `access.repository`);
+1. `GET /repos/{r}` (access, `access.repository`; its `default_branch`);
 2. `ref` must be the head branch of an **open** pull request of the session's own task in the same repository: one its
    `github.create_pull_request` operations opened or found (`results.task_pulls`; this device first, the hub's
    registration of the task's operations on other devices only when none of them matches), read at GitHub (`GET
@@ -21,10 +21,11 @@ Pre-check `check` (after the identity resolution):
 3. the workflow file must exist on that commit (`GET /contents/.github/workflows/{workflow}?ref=<head_sha>`; `404` or
    a directory -> `not_found`, `NO_WORKFLOW`) and declare the trigger `workflow_dispatch` outside a comment
    (`declares`; else `rights_denied`, `NO_TRIGGER`);
-4. the same path on the pull request's base branch (`?ref=<base>`) must hold the same blob (GitHub's `sha` of both
-   answers): the allowlist names a file, so a session that rewrote the workflow on its branch would run its own code
-   with the repository's secrets. A file the base does not have is `rights_denied` (`NEW`), another blob
-   `rights_denied` (`CHANGED`); a person dispatches such a workflow.
+4. the same path on the repository's default branch (`?ref=<default_branch>`) must hold the same blob (GitHub's `sha`
+   of both answers): the allowlist names a file, so a session that rewrote the workflow on its branch would run its
+   own YAML with the repository's secrets. Never the pull request's base, which may be another feature branch that
+   changed the workflow (a stacked pull request). A file the default branch does not have is `rights_denied` (`NEW`),
+   another blob `rights_denied` (`CHANGED`); a person dispatches such a workflow.
    A refusal of these reads that is an access refusal keeps its next step (`reach.refusal`).
 
 The dedupe fields are `repo`, `workflow`, `ref`, `head_sha` (read by the pre-check) and the digest of `inputs` (10
@@ -106,11 +107,9 @@ def declares(text: str) -> bool:
     return TRIGGER_RE.search(COMMENT_RE.sub("", text)) is not None
 
 
-async def _own_head(
-    github: GitHubClient, repo: str, ref: str, pulls: set[tuple[str, int]]
-) -> tuple[int, str, str] | None:
-    """The number, head commit and base branch of the first open pull request of `pulls` in `repo` whose head is
-    branch `ref` of `repo` itself (module docstring, step 2), else None."""
+async def _own_head(github: GitHubClient, repo: str, ref: str, pulls: set[tuple[str, int]]) -> tuple[int, str] | None:
+    """The number and head commit of the first open pull request of `pulls` in `repo` whose head is branch `ref` of
+    `repo` itself (module docstring, step 2), else None."""
     for number in sorted(number for name, number in pulls if name == repo.lower()):
         answer = await github.request("GET", f"/repos/{repo}/pulls/{number}")
         pull = ops.obj(answer.data)
@@ -118,11 +117,16 @@ async def _own_head(
         named = head.get("repo")
         head_repo = named.get("full_name") if isinstance(named, dict) else None
         if pull.get("state") == "open" and _same(head_repo, repo, fold=True) and _same(head.get("ref"), ref):
-            base = ops.obj(pull.get("base")).get("ref")
-            if not isinstance(base, str) or not rules.branch_valid(base):
-                raise ops.invalid()
-            return number, ops.text(head.get("sha"), ops.SHA_RE), base
+            return number, ops.text(head.get("sha"), ops.SHA_RE)
     return None
+
+
+def _default_branch(found: dict[str, Any]) -> str:
+    """The repository's default branch of GitHub's answer (`invalid_response` when it names none)."""
+    branch = found.get("default_branch")
+    if not isinstance(branch, str) or not rules.branch_valid(branch):
+        raise ops.invalid()
+    return branch
 
 
 async def _workflow_file(github: GitHubClient, repo: str, workflow: str, ref: str) -> dict[str, Any] | None:
@@ -161,7 +165,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
     storage_key = cast(SyncRuntime, runtime(request.context)).storage_key
     pool = request.context.pool
     async with access.client(request) as github:
-        await access.repository(github, repo)
+        default = _default_branch(await access.repository(github, repo))
         local = await results.task_pulls(
             request.context, pool, session.task_id, wg_id=session.wg_id, storage_key=storage_key
         )
@@ -173,17 +177,17 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             head = await _own_head(github, repo, ref, every - local)
         if head is None:
             raise CheckFailed("rights_denied", message=NOT_OWN)
-        number, sha, base = head
+        number, sha = head
         found = await _workflow_file(github, repo, workflow, sha)
         if found is None:
             raise CheckFailed("not_found", message=NO_WORKFLOW)
         if not declares(_text(found)):
             raise CheckFailed("rights_denied", message=NO_TRIGGER)
-        on_base = await _workflow_file(github, repo, workflow, base)
-    if on_base is None:
-        raise CheckFailed("rights_denied", message=NEW.format(base=base))
-    if ops.text(found.get("sha"), ops.SHA_RE) != ops.text(on_base.get("sha"), ops.SHA_RE):
-        raise CheckFailed("rights_denied", message=CHANGED.format(base=base))
+        reviewed = await _workflow_file(github, repo, workflow, default)
+    if reviewed is None:
+        raise CheckFailed("rights_denied", message=NEW.format(base=default))
+    if ops.text(found.get("sha"), ops.SHA_RE) != ops.text(reviewed.get("sha"), ops.SHA_RE):
+        raise CheckFailed("rights_denied", message=CHANGED.format(base=default))
     return PrecheckResult(dedupe={"head_sha": sha}, data={"head_sha": sha, "number": number})
 
 

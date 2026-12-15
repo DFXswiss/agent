@@ -169,20 +169,12 @@ def test_the_trigger_is_read_outside_comments() -> None:
 # -- the pull request of the task ------------------------------------------------------------------------------------
 
 
-def own(
-    head: dict[str, Any],
-    *,
-    state: str = "open",
-    pulls: set[tuple[str, int]] | None = None,
-    base: object = None,
-) -> Any:
-    """`_own_head` of branch `feature` against pull request 1 of `REPO` whose head GitHub answers as `head` (and its
-    base as `base`, `{"ref": "main"}` by default)."""
+def own(head: dict[str, Any], *, state: str = "open", pulls: set[tuple[str, int]] | None = None) -> Any:
+    """`_own_head` of branch `feature` against pull request 1 of `REPO` whose head GitHub answers as `head`."""
 
     def handle(http: httpx.Request) -> httpx.Response:
         assert http.url.path == "/repos/octo-org/hello/pulls/1"
-        found = {"ref": "main"} if base is None else base
-        return httpx.Response(200, json={"number": 1, "state": state, "head": head, "base": found})
+        return httpx.Response(200, json={"number": 1, "state": state, "head": head, "base": {"ref": "feature-a"}})
 
     async def main() -> Any:
         async with client(handle) as github:
@@ -194,11 +186,7 @@ def own(
 def test_only_the_head_branch_of_an_open_pull_request_of_the_repository_itself() -> None:
     sha = "b" * 40
     mine = {"repo": {"full_name": "Octo-Org/Hello"}, "ref": "feature", "sha": sha}
-    assert own(mine) == (1, sha, "main")
-    assert own(mine, base={"ref": "release/2"}) == (1, sha, "release/2")
-    for broken in ({}, {"ref": 7}, {"ref": "a..b"}, "main"):
-        with pytest.raises(GitHubError):
-            own(mine, base=broken)
+    assert own(mine) == (1, sha)  # the base of the pull request plays no part
     assert own(mine, state="closed") is None
     assert own({**mine, "repo": {"full_name": "other-user/hello"}}) is None  # a fork's branch of the same name
     assert own({**mine, "repo": None}) is None  # a deleted fork
@@ -206,6 +194,13 @@ def test_only_the_head_branch_of_an_open_pull_request_of_the_repository_itself()
     assert own(mine, pulls={("octo-org/second", 1)}) is None  # another repository's pull request is not read
     with pytest.raises(GitHubError):
         own({**mine, "sha": "not-a-sha"})
+
+
+def test_the_comparison_is_with_the_repository_s_default_branch() -> None:
+    assert dispatch._default_branch({"default_branch": "develop"}) == "develop"
+    for broken in ({}, {"default_branch": 7}, {"default_branch": "a..b"}):
+        with pytest.raises(GitHubError):
+            dispatch._default_branch(broken)
 
 
 # -- the executor ----------------------------------------------------------------------------------------------------
@@ -347,6 +342,9 @@ def dispatch_world() -> dict[str, Any]:
                 ".github/workflows/fresh.yml": TRIGGERED,
             }
             branch["commits"].append({"files": changed})
+    # a branch stacked on `feature`: it takes the changed `changed.yml` from there unchanged
+    stacked = {"name": "stacked", "from": "feature", "commits": [{"files": {"docs/stacked.md": "stacked\n"}}]}
+    data["repositories"][0]["branches"].append(stacked)
     return data
 
 
@@ -400,6 +398,11 @@ def test_a_dispatch_on_the_head_branch_of_the_task_s_pull_request(
         assert (refused(changed), message(changed)) == ("rights_denied", dispatch.CHANGED.format(base="main"))
         fresh = await r.run(sid, "github.workflow_dispatch", {**OWN, "workflow": "fresh.yml"})
         assert (refused(fresh), message(fresh)) == ("rights_denied", dispatch.NEW.format(base="main"))
+        # a pull request stacked on `feature`: its base holds the same changed file, the default branch does not
+        on_feature = {**PULL, "head": "stacked", "base": "feature", "title": "Stacked"}
+        ok(await r.run(sid, "github.create_pull_request", on_feature), "github.create_pull_request")
+        stacked = await r.run(sid, "github.workflow_dispatch", {**OWN, "ref": "stacked", "workflow": "changed.yml"})
+        assert (refused(stacked), message(stacked)) == ("rights_denied", dispatch.CHANGED.format(base="main"))
         # refused before the pre-check: a workflow outside the allowlist, a release branch
         unlisted = await r.run(sid, "github.workflow_dispatch", {**OWN, "workflow": "other.yml"})
         assert (refused(unlisted), message(unlisted)) == ("rights_denied", dispatch_policy.NOT_LISTED)
@@ -477,6 +480,43 @@ def test_workflow_files_github_answers_in_other_forms(store_dsn: str, tmp_path: 
         started = ok(await r.run(sid, "github.workflow_dispatch", OWN), "github.workflow_dispatch")
         assert (started["run_id"], started["note"], started["head_sha"]) == (None, dispatch.NO_RUN_ID, sha)
         assert posted == ["/repos/octo-org/hello/actions/workflows/visual-update.yml/dispatches"]
+
+    run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+def test_a_stacked_pull_request_is_compared_with_the_default_branch(
+    store_dsn: str, tmp_path: Path, listed: None
+) -> None:
+    """Pull request #1 goes from `feature` into `feature-a`, a branch that changed the workflow: the head's file is the
+    same blob as on `feature-a`, but not as on the default branch `main` - refused, nothing is posted."""
+    sha = "d" * 40
+    posted: list[str] = []
+    blobs = {sha: "1" * 40, "feature-a": "1" * 40, "main": "2" * 40}
+
+    def handle(http: httpx.Request) -> httpx.Response:
+        path = http.url.path
+        if http.method == "POST":
+            posted.append(path)
+            return httpx.Response(204)
+        if path == "/repos/octo-org/hello":
+            return httpx.Response(200, json={"full_name": REPO, "default_branch": "main"})
+        if path == "/repos/octo-org/hello/pulls/1":
+            head = {"repo": {"full_name": REPO}, "ref": "feature", "sha": sha}
+            return httpx.Response(200, json={"number": 1, "state": "open", "head": head, "base": {"ref": "feature-a"}})
+        content = base64.b64encode(TRIGGERED.encode()).decode()
+        blob = blobs[str(http.url.params.get("ref"))]
+        return httpx.Response(200, json={"type": "file", "encoding": "base64", "content": content, "sha": blob})
+
+    async def body(r: R10) -> None:
+        r.ok.env.context.github_options = GitHubOptions(transport=known_user(handle))
+        sid = await r.session()
+        opened = await r.ok.request(sid, "github.create_pull_request", {**PULL, "base": "feature-a"})
+        result = {"number": 1, "url": "https://github.example/octo-org/hello/pull/1", "id": 5, "draft": True}
+        async with r.ok.env.pool.connection() as conn:
+            await records.update(conn, opened, state="succeeded", result=result)
+        op = await r.run(sid, "github.workflow_dispatch", OWN)
+        assert (refused(op), message(op)) == ("rights_denied", dispatch.CHANGED.format(base="main"))
+        assert posted == []
 
     run10(store_dsn, MockDouble(), tmp_path, body)
 

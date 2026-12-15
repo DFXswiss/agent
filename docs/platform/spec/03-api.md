@@ -4933,7 +4933,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     each `rights_denied` with its sentence; a protected branch of the settings `branch_protected` (ADR-1259).
     Pre-check: `ref` is the head branch of an open pull request of the session's task in `repo` itself - one its `github.create_pull_request` operations opened or found (this device, then the hub's registration of the task's operations), read at GitHub (state `open`, head repository `repo`, head branch `ref`; `rights_denied` otherwise);
     the workflow file exists on the pull request's head commit (`not_found`) and names the trigger `workflow_dispatch` outside a comment (`rights_denied`);
-    the file is the same blob as the file of the same path on the pull request's base branch (`rights_denied` when it differs or the base lacks it: a person dispatches a changed or new workflow)
+    the file is the same blob as the file of the same path on the repository's default branch, never the pull request's base (`rights_denied` when it differs or the default branch lacks it: a person dispatches a changed or new workflow)
   - Dedupe fields: repo, workflow, ref, head_sha (the pull request's head commit, read by the pre-check), inputs (sha256 of the body JSON of `inputs`, of `{}` when left out)
   - Window: 10 min
   - Result: `{run_id,html_url,workflow,ref,head_sha,note?}`: the branch's tip must still be the checked head (`rights_denied` otherwise; a run GitHub names is read back, and one of another head is cancelled and `rights_denied`);

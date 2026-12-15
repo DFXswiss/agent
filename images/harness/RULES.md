@@ -515,8 +515,9 @@ Operation types and parameter examples:
   `.github/workflows/`, `ref` the branch, `inputs` optional (at most 10 texts).
   Only a workflow on the platform's list for the repository is started, never one whose name holds deploy, release,
   prd, prod, production or publish, never on develop, staging, main or master, a tag or a SHA, and only while the
-  workflow file on your branch is the same as on the pull request's base branch (a changed or new workflow is
-  dispatched by a person); everything else is refused (`rights_denied`) with the reason.
+  workflow file on your branch is the same as on the repository's default branch (a changed or new workflow, also one
+  of a branch your pull request is stacked on, is dispatched by a person); everything else is refused
+  (`rights_denied`) with the reason.
   The run is held to the checked head: a push to the branch after the check refuses the dispatch, and a run GitHub
   started on another head is cancelled and the operation fails; push first, then ask again.
   The result names the run (`run_id`, `html_url`) and the head commit (`head_sha`); read its status and conclusion

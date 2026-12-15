@@ -149,8 +149,8 @@ To add an entry:
 3. The entry takes effect on a device once the release that holds it runs there.
 
 A workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish` is refused whatever the allowlist says, and so is a dispatch on `develop`, `staging`, `main`, `master`, a tag or a SHA; rename such a workflow instead of adding it.
-A dispatch is also refused while the workflow file on the pull request's branch differs from the file on its base branch, or the base does not have it: a session never runs a workflow YAML it changed.
-The check protects the YAML (steps, permissions, exposed secrets); the dispatched workflow runs the branch's own code by design, which can use what the base's YAML exposes.
+A dispatch is also refused while the workflow file on the pull request's branch differs from the file on the repository's default branch, or the default branch does not have it: a session never runs a workflow YAML that was changed outside the default branch, also not through a pull request stacked on another branch.
+The check protects the YAML (steps, permissions, exposed secrets); the dispatched workflow runs the branch's own code by design, which can use what the default branch's YAML exposes.
 The run is held to the checked head: a branch that moved after the check is refused before the dispatch, and a run GitHub started on another head is cancelled (on a GitHub Enterprise Server that answers `204`, only the refusal before the dispatch holds).
 The identity needs Actions read and write and Contents read on the repository (a GitHub App: the repository permissions Actions and Contents, `docs/github-app-company-identity.md`).
 
@@ -158,7 +158,7 @@ The identity needs Actions read and write and Contents read on the repository (a
   - Cause and fix: no entry for the repository and file name: add one as above, or let a person start the workflow by hand
 - Sign: it is refused with "The workflow does not declare the trigger workflow_dispatch on the head of the branch"
   - Cause and fix: the workflow file on the pull request's head has no `workflow_dispatch` trigger: add it to the workflow in the repository
-- Sign: it is refused with "The workflow file on the branch differs from the one on <base>" or "The workflow file does not exist on <base>"
-  - Cause and fix: the pull request changes or adds the workflow: a person starts it by hand, or the session dispatches it once the change is merged into the base
+- Sign: it is refused with "The workflow file on the branch differs from the one on <default branch>" or "The workflow file does not exist on <default branch>"
+  - Cause and fix: the pull request (or a branch it is stacked on) changes or adds the workflow: a person starts it by hand, or the session dispatches it once the change has reached the default branch
 - Sign: it fails with "GitHub started run <id> on <head> instead of the checked head, and cancelling it failed"
   - Cause and fix: a push reached the branch while the workflow was being started and the platform could not cancel the run: cancel it at the URL the sentence names

@@ -44,12 +44,13 @@ The platform has no store of operation policies that an organization edits, so t
    Another task's pull request, a closed one, a fork's branch and a branch without a pull request are refused alike.
    The pull request's head commit is the dispatch's `head_sha`.
 2. The workflow file must exist on that commit (`not_found` otherwise) and name the trigger `workflow_dispatch` outside a comment (`rights_denied` otherwise).
-3. The workflow file on that commit must be the same blob as the file of the same path on the pull request's base branch (GitHub's blob SHA of both), else `rights_denied`:
-   a file the base does not have is refused with "The workflow file does not exist on <base>; a person dispatches a new workflow.",
-   another blob with "The workflow file on the branch differs from the one on <base>; a person dispatches a changed workflow."
+3. The workflow file on that commit must be the same blob as the file of the same path on the repository's default branch (`default_branch` of `GET /repos/{r}`; GitHub's blob SHA of both), else `rights_denied`:
+   a file the default branch does not have is refused with "The workflow file does not exist on <default branch>; a person dispatches a new workflow.",
+   another blob with "The workflow file on the branch differs from the one on <default branch>; a person dispatches a changed workflow."
+   The pull request's base never counts: it may be another feature branch that changed the workflow, and a pull request stacked on it would pass a comparison with its base (decision of the coordinator, 2026-12-15, after Review 1).
    Decision of the coordinator (2026-12-15): the allowlist names a file, not its content, so without this check a session could rewrite `visual-update.yml` on its own branch and run its own code with the repository's secrets.
-   What the check protects is the workflow YAML: its steps, its permissions and the secrets it exposes are those the base branch reviewed.
-   The dispatched workflows run the branch's own code by design (they build and test it to produce baselines and goldens), and that code can use what the base's YAML exposes to it.
+   What the check protects is the workflow YAML: its steps, its permissions and the secrets it exposes are those the default branch holds after review.
+   The dispatched workflows run the branch's own code by design (they build and test it to produce baselines and goldens), and that code can use what the default branch's YAML exposes to it.
 
 The dedupe fields are `repo`, `workflow`, `ref`, `head_sha` and `inputs` for 10 minutes: the same workflow on the same head with the same inputs is started once in that window, a new head or other inputs start it again.
 `inputs` is the SHA-256 (hex) of the body JSON of the inputs (sorted keys, no whitespace, UTF-8), of `{}` when they are left out.
@@ -86,8 +87,8 @@ An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list
 - A session produces visual baselines and goldens on its own pull request's branch without a person; the workflow commits them as the repository's workflow does.
 - A workflow that is not on the allowlist is refused with the sentence that a person adds it; the sessions' rules say the same.
 - No deploy, release or production workflow and no run on a release branch can be started through the platform, also not by an allowlist entry added by mistake.
-- A session runs an allowed workflow only as the base branch holds its YAML: a pull request that changes an allowed workflow, or adds one, has it dispatched by a person until the change is merged.
+- A session runs an allowed workflow only as the repository's default branch holds its YAML: a pull request that changes an allowed workflow, or adds one - also through a branch it is stacked on - has it dispatched by a person until the change reaches the default branch.
 - A run the platform reports as started ran on exactly the checked head (`head_sha` of the result): a branch that moved after the check is refused before the dispatch, and a run of another head is cancelled and the operation fails.
   On a GitHub that answers `204` the run is not read back, so only the refusal before the dispatch holds.
-- The branch's own code runs in the dispatched workflow by design; the check keeps the workflow's steps, permissions and exposed secrets those of the base.
+- The branch's own code runs in the dispatched workflow by design; the check keeps the workflow's steps, permissions and exposed secrets those of the default branch.
 - An older guest refuses the type locally (`unknown_type`) until it bundles the contract change `ADR-1259-workflow-dispatch`, as with `github.rerun` of ADR-552.
