@@ -14,6 +14,7 @@ CAPACITY-STATE.
 Amended by [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md)
 (2026-12-10, the owner's decision): §5 gets point 8, a strained device is not eligible for a new session while
 another device has room for the session's work; the order is unchanged.
+Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): when every eligible device is strained the least strained one comes first (§4), and the hub switch `AGENT_HUB_CAPACITY_MOVE` named below is removed (the moves of ADR-631 are always on).
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§3](../KONZEPT.md#k-3)
 - Deviates from DESIGN.md: no

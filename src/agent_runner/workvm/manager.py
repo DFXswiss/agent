@@ -18,9 +18,9 @@
   obtain a VM) or a resource declaration names it. A size name, cores that are no such size and a start without
   either are `vm_size_invalid` - there is no default size (a tool call answers
   `params_invalid` with the same sentence, `TOOL_SIZE_ERROR`) - except for a session whose guest cannot name cores
-  (without `guest_features.VM_CPUS`, ADR-1085 addendum of 2026-12-15): a new VM it names no size for gets the former
-  default size of the device's class (`vm_size.fallback_cpus`, 4 cores), which never replaces a VM the scope has, and
-  its former size names reach the manager as cores (`operations.pipeline`). Pool entries have
+  (without `guest_features.VM_CPUS`; the transition of KONZEPT E-84 of 2026-12-15, ADR-1085 addendum): a new VM it
+  names no size for gets the cores the hub names in the device state (`older_guest_cpus`, `Deps.older_guest_cpus`),
+  which never replace a VM the scope has; without the hub's value the start fails visibly. Pool entries have
   `POOL_CPUS`, a login VM `LOGIN_CPUS`; a new row names no size name (stored rows keep theirs).
 - **size from the script** (ADR-390, `resources`): `workvm_exec` reads the resource declaration of the script its
   command runs (the files through the guest's export of listed paths) before it chooses or obtains the VM, and the
@@ -661,6 +661,13 @@ class Deps:
     """Writes one runner audit row through the outbox (`vault.ssh`); None: none."""
     port_free: Callable[[int], bool] = field(default_factory=lambda: _port_free_always)
     """Nobody holds the local port now (`port_free` in production, `service.py`); default: always free."""
+    older_guest_cpus: Callable[[], int | None] = field(default_factory=lambda: _no_older_guest_cpus)
+    """The cores the hub names in the device state for a new work VM of a session whose guest cannot name cores
+    (`vm_size.older_guest_cpus` of the desired state, ADR-1085 addendum); None: the hub names none."""
+
+
+def _no_older_guest_cpus() -> int | None:
+    return None
 
 
 def _browse_answer(view: JobView) -> dict[str, Any]:
@@ -1263,9 +1270,9 @@ class WorkVms:
         found = self.size_for(need, requested)
         former = found is None and not await current_guest(self.deps.db, session.vm_id, VM_CPUS)
         if former:
-            # a guest that cannot name cores: the former default size, never a refusal it cannot fix (ADR-1085
-            # addendum of 2026-12-15); it never replaces a VM the scope already has
-            found = self.size_for(None, vm_size.fallback_cpus(self.deps.settings.vm_class))
+            # a guest that cannot name cores: the size the hub names for it (KONZEPT E-84 transition, ADR-1085
+            # addendum); it never replaces a VM the scope already has
+            found = self.size_for(None, self.older_guest_cpus())
         if found is None:
             raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.CORES_MISSING))
         choice = found
@@ -1321,6 +1328,15 @@ class WorkVms:
         except vm_size.VmSizeInvalid as error:
             # a size, RAM or disk that is not one of the table of the device's class (ADR-1085 D15)
             raise OperationFailed(error.code, message=error.message) from None
+
+    def older_guest_cpus(self) -> int:
+        """The cores the hub names in the device state for a new work VM of a session whose guest cannot name cores
+        (`older_guest_cpus`, the transition of rule E-84 of 2026-12-15, ADR-1085 addendum); without the hub's value
+        `vm_size_invalid` with `vm_size.OLDER_GUEST_MISSING`: the runner chooses no size itself (ADR-820)."""
+        found = self.deps.older_guest_cpus()
+        if found is None:
+            raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.OLDER_GUEST_MISSING))
+        return found
 
     def _ran(self, need: Need | None, vm: WorkVm, previous: int | None, command: Any = True) -> Choice | None:
         """What a job (or a request with a `command`; None without one) records: the declaration, the cores of the VM
@@ -4116,16 +4132,16 @@ class WorkVms:
         """A new start of the scope `key` with the cores of `choice` (`_begin`) - unless the last start of the scope
         failed while no call waited for it (that failure is answered first, once), or no choice names the cores (the
         tool error `vm_size_invalid`: there is no default size) - except for a guest that cannot name cores (`former`,
-        a guest without `VM_CPUS`), whose start gets the former default size of the device's class
-        (`vm_size.fallback_cpus`, ADR-1085 addendum of 2026-12-15). No `await`: concurrent calls never start twice."""
+        a guest without `VM_CPUS`), whose start gets the cores the hub names for it (`older_guest_cpus`, KONZEPT E-84
+        transition, ADR-1085 addendum). No `await`: concurrent calls never start twice."""
         failed = self.start_failed.pop(key, None)
         if failed is not None:
             self._renew_place(key)  # the session learns of the time-out only now
             raise CallFailed("unavailable", str(failed.failure))
         if choice is None and former:
             try:
-                choice = self.size_for(None, vm_size.fallback_cpus(self.deps.settings.vm_class))
-            except OperationFailed as refused:  # the device gives no VM of that size (`WORKVM_MAX_CPUS`)
+                choice = self.size_for(None, self.older_guest_cpus())
+            except OperationFailed as refused:  # no size of the hub, or above the device's `WORKVM_MAX_CPUS`
                 raise CallFailed("params_invalid", str(refused.message)) from None
         if choice is None:
             raise CallFailed(TOOL_SIZE_ERROR, vm_size.message(vm_size.CORES_MISSING))

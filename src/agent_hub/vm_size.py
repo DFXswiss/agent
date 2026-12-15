@@ -266,6 +266,21 @@ def next_size(packages_needed: int) -> int | None:
     return next((cpus for cpus in SIZES if cpus >= packages_needed), None)
 
 
+OLDER_GUEST_SIZE = "standard"
+"""The former size name whose cores a work VM of an older guest gets (`older_guest_cpus`)."""
+
+
+def older_guest_cpus(vm_class: str | None) -> int | None:
+    """The cores the hub gives a new work VM, implicit start or test run of a session whose guest cannot name cores
+    (without the guest change `ADR-1085-vm-cpus`) when neither its request nor a resource declaration names any: the
+    former default size `standard` of the device's class (`legacy_names`, 4 cores in M6 and M5). The transition of rule
+    E-84 the owner decided on 2026-12-15 (KONZEPT E-84, ADR-1085 addendum): no other request gets a default. Sent in
+    every device state (`older_guest_cpus`, `agent_hub.sessions.device_state`); None for a device without a class."""
+    if vm_class is None or vm_class not in CLASSES:
+        return None
+    return CLASSES[vm_class].legacy_names.get(OLDER_GUEST_SIZE)
+
+
 def check_cpus(value: object, allowed: Iterable[int] = SIZES) -> int:
     """The number of cores of a requested size, or `VmSizeInvalid` (module docstring): no rounding, no default; a
     number that is not one of `allowed` (the sizes sold unless the requester may order more) is `cores_not_offered`."""

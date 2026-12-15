@@ -1748,24 +1748,47 @@ def sized_guest(world: World) -> None:
         conn.execute("UPDATE runner.golden SET guest_changes = %s WHERE version = 'g1'", (["ADR-1085-vm-cpus"],))
 
 
+def hub_names(vms: WorkVms, cpus: int | None = 4) -> None:
+    """The device state names `older_guest_cpus` (`cpus`; None: an older hub that names none)."""
+    vms.deps.older_guest_cpus = lambda: cpus
+
+
 @pytest.mark.parametrize("scope", [{}, {"scope": "session"}])
-def test_a_request_of_an_older_guest_without_cores_gets_the_former_default_size(
-    world: World, scope: dict[str, Any]
-) -> None:
-    """ADR-1085 addendum of 2026-12-15: a guest without the cores (its golden predates `ADR-1085-vm-cpus`) cannot name
-    them; its request without a size gets the former default size of the device's class (4 cores), never `cores
-    missing`."""
+def test_a_request_of_an_older_guest_without_cores_gets_the_hubs_size(world: World, scope: dict[str, Any]) -> None:
+    """The transition of KONZEPT E-84 (owner decision of 2026-12-15): a guest without the cores (its golden predates
+    `ADR-1085-vm-cpus`) cannot name them; its request without a size gets the cores the hub names in the device state
+    (`older_guest_cpus`), never `cores missing`; the runner chooses no size itself."""
     guest_version(world, "0.40.0")
-    result = world.run(lambda vms: vms.request(session(), scope))
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        hub_names(vms, 4)
+        return await vms.request(session(), scope)
+
+    result = world.run(body)
     assert (result["cpus"], result["memory_mib"]) == (4, 8192)
-    assert vm_size.fallback_cpus(vm_size.M6) == vm_size.fallback_cpus(vm_size.M5) == 4
 
 
-def test_the_former_default_size_never_replaces_a_smaller_vm_of_the_scope(world: World) -> None:
-    """The former default size of an older guest is no request for more cores: a VM the scope has stays as it is."""
+def test_without_the_hubs_size_an_older_guests_request_fails_visibly(world: World) -> None:
+    """An older hub names no `older_guest_cpus`: the request is refused with the reason, nothing starts."""
+    guest_version(world, "0.40.0")
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        hub_names(vms, None)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {})
+        return caught.value
+
+    failed = world.run(body)
+    assert (failed.code, failed.message) == ("vm_size_invalid", vm_size.message(vm_size.OLDER_GUEST_MISSING))
+    assert rows(world) == []
+
+
+def test_the_hubs_size_never_replaces_a_smaller_vm_of_the_scope(world: World) -> None:
+    """The hub's size of an older guest is no request for more cores: a VM the scope has stays as it is."""
     sized_guest(world)
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any]]:
+        hub_names(vms, 4)
         first = await request(vms, {"cpus": 2})
         with psycopg.connect(world.dsn, autocommit=True) as conn:  # the same VM, now of an older guest
             conn.execute("UPDATE runner.golden SET guest_changes = '{}' WHERE version = 'g1'")
@@ -1776,22 +1799,32 @@ def test_the_former_default_size_never_replaces_a_smaller_vm_of_the_scope(world:
     assert len(rows(world)) == 1
 
 
-def test_a_call_of_an_older_guest_without_cores_starts_the_former_default_size(world: World) -> None:
-    """The implicit start of a guest without the cores and without a declaration starts a VM of the former default size
-    (4 cores) instead of the refusal `cores missing` its session cannot fix (ADR-1085 addendum of 2026-12-15)."""
+def test_a_call_of_an_older_guest_without_cores_starts_the_hubs_size(world: World) -> None:
+    """The implicit start of a guest without the cores and without a declaration starts a VM of the hub's size (4
+    cores) instead of the refusal `cores missing` its session cannot fix (KONZEPT E-84 transition)."""
     guest_version(world, "0.40.0")
-    result = world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"}))
+
+    async def body(vms: WorkVms) -> Any:
+        hub_names(vms, 4)
+        return await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
+
+    result = world.run(body)
     assert result["state"] == "running"
     [sets] = world.sets.values()
     assert sets[:2] == [".cpus=4", '.memory="8GiB"']
 
 
-def test_an_older_guest_on_a_device_without_the_former_default_size_is_told_so(world: World) -> None:
-    """A device whose largest work VM is below the former default size refuses the start with its sentence."""
+@pytest.mark.parametrize(("hub", "max_cpus"), [(4, 2), (None, 8)])
+def test_an_older_guests_start_without_a_size_it_can_have_is_told_so(
+    world: World, hub: int | None, max_cpus: int
+) -> None:
+    """A device whose largest work VM is below the hub's size, or a hub that names none, refuses the start with its
+    sentence (`params_invalid`, which every guest reads); nothing starts."""
     guest_version(world, "0.40.0")
 
     async def body(vms: WorkVms) -> CallFailed:
-        vms.deps.settings = replace(vms.deps.settings, max_cpus=2)
+        hub_names(vms, hub)
+        vms.deps.settings = replace(vms.deps.settings, max_cpus=max_cpus)
         with pytest.raises(CallFailed) as caught:
             await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
         return caught.value

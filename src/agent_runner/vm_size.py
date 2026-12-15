@@ -6,10 +6,10 @@ the VMs of both warm pools - has N cores, N a size of the table of the device's 
 row of the table (`catalogue`, read from the one catalogue `contracts/vm/packages.json` the runner ships, a byte copy a
 test compares with it). A size name (`standard`, `large`, `xlarge`) is no input any more: it is read only from stored
 history, from an older device configuration and, during the transition, from the CI file of a repository
-(`from_old_name`, by the class's `legacy_names`). The one exception is a session whose guest is older than the cores
-(no contract change `ADR-1085-vm-cpus`, ADR-1085 addendum of 2026-12-15): its contract can name no cores, so its
-former size name is mapped by the class's `legacy_names` (`older_guest_params`) and a new work VM it names no size for
-gets the former default size (`fallback_cpus`) instead of a refusal the session cannot fix.
+(`from_old_name`, by the class's `legacy_names`). A session whose guest cannot name cores (no contract change
+`ADR-1085-vm-cpus`) gets for a new work VM it names no size for the cores the hub names in the device state
+(`older_guest_cpus`, the transition of rule E-84 of 2026-12-15, KONZEPT E-84, ADR-1085 addendum); the runner chooses no
+size itself, and without the hub's value the start fails visibly (`OLDER_GUEST_MISSING`).
 
 Every invalid or missing size is the one error `vm_size_invalid` (`VmSizeInvalid`), whose message starts with
 `SENTENCE` and ends with one short reason (`CORES_MISSING`, `not_offered`, `memory_not_following`, `name_gone`,
@@ -296,34 +296,19 @@ def from_old_name(name: str, vm_class: str = DEFAULT_CLASS) -> int:
     return found
 
 
-FORMER_DEFAULT_NAME = "standard"
-"""The size a VM got before the packages when a request named none (13-work-vm.md section 2 then): what the harness
-rules of a guest without the contract change `ADR-1085-vm-cpus` still promise (`fallback_cpus`)."""
+OLDER_GUEST_MISSING = f"{CORES_MISSING}; the hub named no size for an older guest (older_guest_cpus)"
+"""The reason of a start of an older guest without cores while the device state names no `older_guest_cpus` (an
+older hub): the runner chooses no size itself (ADR-820), the start fails visibly (ADR-1085 addendum)."""
 
 
-def fallback_cpus(vm_class: str = DEFAULT_CLASS) -> int:
-    """The cores of the former default size in the class (`legacy_names`, 4 in M6 and M5): the size of a new work VM
-    of a session whose guest cannot name cores (no `cpus` in its tools and operations) where neither its request nor a
-    resource declaration names any (ADR-1085 addendum of 2026-12-15, the owner's decision of that day). Never used for a
-    guest that can name them. A fallback on the device, registered as item WV-48 of the runner logic inventory with the
-    verdict "removed" (ADR-820): it goes with the last golden whose guest lacks the change."""
-    return CLASSES[vm_class].legacy_names[FORMER_DEFAULT_NAME]
-
-
-def older_guest_params(params: Mapping[str, object], vm_class: str = DEFAULT_CLASS) -> dict[str, object]:
-    """The parameters of a `workvm.request` or `test.run` of a guest without the contract change `ADR-1085-vm-cpus`:
-    its former size name `size` (`standard`, `large`, `xlarge`, the only sizes its contract offers) becomes the cores of
-    that name in the device's class (`from_old_name`), a `cpus` it names stays; a value that is no former size name of
-    the class is `VmSizeInvalid` (ADR-1085 addendum of 2026-12-15). Parameters without `size` stay as they are."""
-    out = {key: value for key, value in params.items() if key != "size"}
-    if "size" not in params:
-        return out
-    name = params["size"]
-    if not isinstance(name, str):
-        raise VmSizeInvalid(name_gone(name))
-    cores = from_old_name(name, vm_class)
-    out.setdefault("cpus", cores)
-    return out
+def older_guest_cpus(desired: Mapping[str, object] | None) -> int | None:
+    """The cores the hub names for a new work VM of a session whose guest cannot name cores (`older_guest_cpus` of the
+    device state, the transition of rule E-84 of 2026-12-15, ADR-1085 addendum): the hub's value when it is one of
+    `ALL_SIZES`, None when the hub names none or a malformed one."""
+    found = (desired or {}).get("older_guest_cpus")
+    if isinstance(found, bool) or not isinstance(found, int) or found not in ALL_SIZES:
+        return None
+    return found
 
 
 def history_cpus(name: str) -> int:

@@ -3703,6 +3703,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   2. **Jede Anforderung nennt die Kerne.**
      Wer eine VM anfordert, nennt immer die Anzahl CPU-Kerne N; RAM und alles Übrige ergeben sich daraus.
      Eine Anforderung ohne Kerne, mit einer Zahl, die nicht in der Grössentabelle der Klasse steht, oder mit einem RAM oder einer Festplatte, die nicht zu dieser Grösse gehören, wird abgelehnt; es gibt keine Rundung, keinen Ausweichwert und keine Voreinstellung für eine Anforderung.
+     Übergang (Entscheid des Auftraggebers vom 2026-12-15): Bis das letzte Golden ausgemustert ist, dessen Gast keine `cpus` senden kann, gibt der Hub dem Start einer Arbeits-VM eines solchen Gasts die Standardgrösse der Geräteklasse; keine andere Anforderung bekommt eine Voreinstellung ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Addendum 2026-12-15).
   3. **Alle Arten gleich.**
      Session-VM, Arbeits-VM, Test-VM, Browser-VM, die VM eines Subagenten, vorbereitete VMs eines Pools und CI-Läufe für GitHub werden in diesem Punkt identisch behandelt.
   4. **Die grösste passt auf die Mindesthardware.**

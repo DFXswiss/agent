@@ -42,7 +42,7 @@ A third path is no new session at all: the work VMs of a session start on its ow
    A hub whose environment still sets the variable starts, ignores it and names it once as retired (`agent_hub.config.RETIRED_VARIABLES`); no operator has to do anything for it.
    This amends ADR-631 (its gate), ADR-953 (its "whatever the gate says"), ADR-775 section 3 (`outside_claims` needs only the log login) and every older text that names the switch.
 
-The same day the owner decided the other half of the task through the orchestrator: „your part is the backward compatibility for older guests (a default size again, refuse size at once instead of hanging)“; that transition is recorded in the [ADR-1085 addendum of 2026-12-15](1085-vm-sizes-are-cpu-packages.md#addendum-2026-12-15-sessions-of-an-older-guest), as the owner's exception to rule E-84 for guests that cannot name cores.
+The same day the owner decided the other half of the task through the orchestrator: „your part is the backward compatibility for older guests (a default size again, refuse size at once instead of hanging)“; the owner recorded it as the transition clause of [KONZEPT E-84](../KONZEPT.md#e-84) point 2 (also in `CONTRIBUTING.md` and `REVIEW.md`), which the [ADR-1085 addendum of 2026-12-15](1085-vm-sizes-are-cpu-packages.md#addendum-2026-12-15-sessions-of-an-older-guest) carries out: the hub names the size (`older_guest_cpus` of the device state), the runner only applies it.
 
 The device class does not enter the key: the counters already say what a device of class M5 or M6 can hold (its slots and RAM follow from its own budget and, for M5, its overcommit), and `offered_sql` keeps a device whose class does not offer the session VM's size out before the judgment.
 

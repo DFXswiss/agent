@@ -250,8 +250,8 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
 def busy_cut(connection: Connection, task: TaskRow, session_id: UUID, device_id: str, now: datetime) -> None:
     """The device answered `busy` to a cut (`marks.settle`, which set `move_after_turn` at `now`): when the cut was
     this rule's (`marks.QUEUE_MARK_SQL`), its `held` row at `now` marks the flag as the rule's, so the end of the turn
-    moves the task whether the device is short (`rebalance.prepare_after_turn`); the wait is that of the request's `moving`
-    row plus the time since."""
+    moves the task whether the device is short (`rebalance.prepare_after_turn`); the wait is that of the request's
+    `moving` row plus the time since."""
     row = connection.execute(
         f"SELECT {marks.QUEUE_MARK_SQL}, (SELECT (a.detail->>'waited_s')::bigint FROM hub.audit a"
         " WHERE a.session_id = s.id AND a.action = %s AND a.detail->>'outcome' = %s ORDER BY a.seq DESC LIMIT 1),"

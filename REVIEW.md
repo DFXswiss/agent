@@ -298,10 +298,15 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085
   names.
+  Not a defect either, the transition of E-84 (owner decision of 2026-12-15): until the last golden whose guest cannot
+  send `cpus` is retired, the hub gives a work VM start of such a guest the default size of the device class; no other
+  request gets a default.
 - A change records an exception to E-62, E-76, E-78, E-79 or E-84, weakens their text, adds an entry to `SERVICES` or
   `DEVIATIONS` of `tests/platform/test_runner_only_hosts_vms.py` or removes one from its `RULE_TEXTS`.
   Only the owner
   changes these rules.
+  The transition clause of E-84 of 2026-12-15 above is the owner's own change, recorded in KONZEPT E-84 and
+  CONTRIBUTING.md.
   Not a defect: a row in part D and its `DEVIATIONS` entry for a contradiction that already exists
   on the base branch, when the pull request names the base commit and the place.
   A row about a runner device that does

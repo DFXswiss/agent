@@ -43,12 +43,12 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   `vm_size_invalid`, no `cpus` of `workvm.request`, `test.run`, `workvm_exec` and `workvm_browse`, and still sends the
   former size names (`size`): `without_size_codes(answer)` and `code_for` name the code `params_invalid` with the same
   message (`SIZE_CODES`), so a refused size reaches such a session at once instead of an answer it refuses (the call
-  stayed `pending` for good); the operation pipeline maps its `size` to cores (`agent_runner.vm_size.older_guest_params`)
-  and the work VM manager gives a new VM of such a session the cores of the former default size where nothing names
-  any (`agent_runner.vm_size.fallback_cpus`; ADR-1085 addendum of 2026-12-15, the owner's decision of that day). As
-  for every gate, a session whose VM or golden the store does not know, or whose guest version does not read, counts as
-  such an older guest on purpose: it gets the former default size and `params_invalid`, which every guest accepts,
-  instead of a refusal it may not be able to read or fix; a session without a VM yet (`vm_id` None) counts as current.
+  stayed `pending` for good: its `size` is refused at once); the work VM manager gives a new VM of such a session the
+  cores the hub names in the device state where nothing names any (`older_guest_cpus`, the transition of KONZEPT E-84
+  of 2026-12-15, ADR-1085 addendum). As for every gate, a session whose VM or golden the store does not know, or whose
+  guest version does not read, counts as such an older guest on purpose: it gets the hub's size and `params_invalid`,
+  which every guest accepts, instead of a refusal it may not be able to read or fix; a session without a VM yet
+  (`vm_id` None) counts as current.
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
@@ -70,7 +70,7 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -175,35 +175,32 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
     `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
     without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_app_logins` before `APP_LOGINS`, `task_scope`
-    before `MAC_BOOKING`)."""
+    before `MAC_BOOKING`), in the order of `older_forms`."""
     out = dict(answer)
-    if not await current_guest(db_or_conn, vm_id, FORKS):
-        out = older_answer(out)
-    if not await current_guest(db_or_conn, vm_id, MOVES):
-        out = without_move_codes(out)
-    if not await current_guest(db_or_conn, vm_id, HOSTS):
-        out = without_host_codes(out)
-    if not await current_guest(db_or_conn, vm_id, LABELS):
-        out = without_label_codes(out)
-    if not await current_guest(db_or_conn, vm_id, REVIEWS):
-        out = without_review_codes(out)
-    if not await current_guest(db_or_conn, vm_id, VM_CPUS):
-        out = without_size_codes(out)
-    if not await current_guest(db_or_conn, vm_id, RESOURCES):
-        out = without_resources(out)
-    if not await current_guest(db_or_conn, vm_id, RELEASE_IN_USE):
-        out = without_in_use(out)
-    if not await current_guest(db_or_conn, vm_id, WAITING):
-        out = without_waiting(out)
-    if not await current_guest(db_or_conn, vm_id, VERIFICATION):
-        out = without_verification(out)
-    if not await current_guest(db_or_conn, vm_id, SHA256):
-        out = without_sha256(out)
-    if not await current_guest(db_or_conn, vm_id, APP_LOGINS):
-        out = without_app_logins(out)
-    if not await current_guest(db_or_conn, vm_id, MAC_BOOKING):
-        out = task_scope(out)
+    for feature, form in older_forms():
+        if not await current_guest(db_or_conn, vm_id, feature):
+            out = form(out)
     return out
+
+
+def older_forms() -> tuple[tuple[Feature, Callable[[Mapping[str, Any]], dict[str, Any]]], ...]:
+    """Each gate of an operation answer with the older form a guest without it gets (`answer_for`), in the order they
+    apply."""
+    return (
+        (FORKS, older_answer),
+        (MOVES, without_move_codes),
+        (HOSTS, without_host_codes),
+        (LABELS, without_label_codes),
+        (REVIEWS, without_review_codes),
+        (VM_CPUS, without_size_codes),
+        (RESOURCES, without_resources),
+        (RELEASE_IN_USE, without_in_use),
+        (WAITING, without_waiting),
+        (VERIFICATION, without_verification),
+        (SHA256, without_sha256),
+        (APP_LOGINS, without_app_logins),
+        (MAC_BOOKING, task_scope),
+    )
 
 
 @dataclass(frozen=True)

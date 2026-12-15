@@ -93,7 +93,7 @@ registration runs in one transaction:
    The child's device is decided before the decision is written (`children.child_device`): when the task's model is
    chosen and the requesting device has not announced `task.model`, a subagent of such a parent is refused until the
    device is updated or the model cleared - the request is `denied` with `model_not_allowed` (`CHILD_MODEL_REFUSAL`),
-   no child is created and none is placed on another device, whatever the switch (ADR-641 section 2 as amended). The
+   no child is created and none is placed on another device (ADR-641 section 2 as amended). The
    hub decides the model access of the child in the same transaction, for the model the registration names
    (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
    announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null

@@ -392,8 +392,8 @@ class TestRuns:
         """The cores of the run (ADR-390): the `requested` cores and what the resource declaration of the command's
         script in the exported workspace needs, the larger of both (`enlarged` when the request named fewer); neither
         is `vm_size_invalid` (no default size) - except for a `session` whose guest cannot name cores (without
-        `guest_features.VM_CPUS`), whose run gets the former default size of the device's class
-        (`vm_size.fallback_cpus`, ADR-1085 addendum of 2026-12-15) -, an invalid declaration `params_invalid`
+        `guest_features.VM_CPUS`), whose run gets the cores the hub names for it (`WorkVms.older_guest_cpus`, the
+        transition of KONZEPT E-84, ADR-1085 addendum) -, an invalid declaration `params_invalid`
         (`vm_size_invalid` for cores or RAM that are no package), more cores than the device gives `limit_exceeded`."""
 
         async def read(paths: Sequence[str]) -> Mapping[str, bytes]:
@@ -410,7 +410,7 @@ class TestRuns:
             and session is not None
             and not await current_guest(self.workvms.deps.db, session.vm_id, VM_CPUS)
         ):
-            choice = self.workvms.size_for(None, vm_size.fallback_cpus(self.workvms.deps.settings.vm_class))
+            choice = self.workvms.size_for(None, self.workvms.older_guest_cpus())
         if choice is None:
             raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.CORES_MISSING))
         return choice

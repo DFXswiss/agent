@@ -2,7 +2,8 @@
 
 - **The job `capacity.rebalance`** (`run`, every `INTERVAL_SECONDS` in every hub process): it clears the marks nobody
   answered (`marks.expire`), runs the queue rule of ADR-953 (`agent_hub.capacity.stuck`), then takes the newest main
-  sessions of the open tasks on every short device (`room.is_short`) in turn - never asked first, then asked longest ago, then longest unused (the hub time of their newest transition; `candidates`) -, and asks at most
+  sessions of the open tasks on every short device (`room.is_short`) in turn - never asked first, then asked longest
+  ago, then longest unused (the hub time of their newest transition; `candidates`) -, and asks at most
   `REBALANCE_PER_ROUND` of them per device and round (`consider`; the marks requested for the device within the last
   `INTERVAL_SECONDS` are counted under the audit lock, so the bound holds across hub processes, `requested_lately`):
   - an `idle` or `suspended` one between its turns, unless its task moved within `marks.MOVE_COOLDOWN` (a move only,

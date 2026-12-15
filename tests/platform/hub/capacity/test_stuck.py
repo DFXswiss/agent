@@ -583,6 +583,40 @@ def test_an_early_move_goes_only_to_a_device_with_a_free_slot(moves: Moves) -> N
     assert (moves.mark(session).requested_at, waits(moves, task)) == (None, [])
 
 
+def test_an_early_start_of_a_task_that_moved_lately_writes_nothing_until_600_s(moves: Moves) -> None:
+    """Against flapping (ADR-1284 decision 5): a task that moved within the cooldown does not move early, and nothing
+    is recorded before 600 s; from 600 s on the rule of ADR-953 judges it as before (`moved_lately`)."""
+    task, session = moves.task()
+    moves.desk.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", moves.now() - timedelta(minutes=1), task)
+    moves.desk.online(moves.short, FULL_MINI)
+    moves.queue(moves.short, task, waited=EARLY)
+    assert moves.run() == 0
+    assert (moves.mark(session).requested_at, waits(moves, task)) == (None, [])
+    moves.queue(moves.short, task, waited=STUCK)
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+    assert [detail["outcome"] for detail in waits(moves, task)] == ["moved_lately"]
+
+
+def test_an_early_start_whose_last_request_went_unanswered_writes_nothing_until_600_s(moves: Moves) -> None:
+    """Against flapping: the rule's last request of the session went unanswered (a runner without `queue_move`); an
+    early start asks nothing and records nothing, and from 600 s on the rule of ADR-953 records `held` as before."""
+    task, session = moves.task()
+    moves.desk.online(moves.short, FULL_MINI)
+    moves.queue(moves.short, task, waited=STUCK)
+    assert moves.run() == 1
+    moves.desk.hub.clock.advance(marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW + 1)
+    moves.desk.online(moves.short, FULL_MINI)
+    moves.desk.online(moves.room, ROOM)
+    moves.queue(moves.short, task, waited=EARLY)
+    assert moves.run() == 0  # the round clears the unanswered mark, and the early start asks nothing
+    assert not moves.mark(session).open
+    assert [detail["outcome"] for detail in waits(moves, task)] == ["moving"]
+    moves.queue(moves.short, task, waited=STUCK)
+    assert moves.run() == 0
+    assert [detail["outcome"] for detail in waits(moves, task)] == ["moving", "held"]
+
+
 def test_a_start_on_a_device_with_a_free_slot_keeps_the_bound_of_600_s(moves: Moves) -> None:
     """Only a full device moves early: on the device of `SHORT` (one free slot) a start of 120 s stays."""
     task, session = moves.task()

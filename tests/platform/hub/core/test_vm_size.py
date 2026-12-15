@@ -11,6 +11,16 @@ import pytest
 from agent_hub import vm_size
 
 
+def test_the_hub_names_the_size_of_an_older_guests_work_vm() -> None:
+    """The transition of KONZEPT E-84 (owner decision of 2026-12-15, ADR-1085 addendum): the hub, not the runner,
+    names the cores of a new work VM of a guest that cannot name them - `standard` of the device's class, none without a
+    class."""
+    assert vm_size.older_guest_cpus("M6") == vm_size.CLASSES["M6"].legacy_names["standard"] == 4
+    assert vm_size.older_guest_cpus("M5") == 4
+    assert vm_size.older_guest_cpus(None) is None
+    assert vm_size.older_guest_cpus("M9") is None
+
+
 def test_the_catalogue_holds_exactly_the_offered_sizes() -> None:
     """Owner decision of 2026-12-14: only the sizes that make sense are offered."""
     assert vm_size.SIZES == (1, 2, 4, 8, 12)

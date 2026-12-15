@@ -71,12 +71,11 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Every invalid or missing size is `vm_size_invalid`, whose message starts with the fixed sentence of `vm_size.SENTENCE` and ends with one reason (`cores missing`, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`, `size names are gone: <name>`).
   More cores than `AGENT_RUNNER_WORKVM_MAX_CPUS` (1-16, default 8) is `limit_exceeded`.
   The cores a job needs may come from the script itself (§2.1, ADR-390): `workvm.request` gives the larger of `cpus` and what the declaration of `command` needs; neither is `vm_size_invalid`, there is no default size.
-  Transition for older guests ([ADR-1085 addendum of 2026-12-15](../adr/1085-vm-sizes-are-cpu-packages.md#addendum-2026-12-15-sessions-of-an-older-guest)): a session whose golden's guest lacks the contract change `ADR-1085-vm-cpus` cannot name cores.
-  Its former size name (`size` of `workvm.request` and `test.run`) is judged as the cores of that name in the device class's `legacy_names` (`standard` 4, `large` 8, `xlarge` 12 on M6 and 16 on M5).
-  A new work VM or test run it names no size for, and that no declaration sizes, gets the former default size `standard` (4 cores); that default never replaces a VM the scope already has.
-  Such a session gets `vm_size_invalid` as `params_invalid` with the same message, the code its contracts know, so a refusal reaches it at once.
+  Transition for older guests (the transition clause of [KONZEPT E-84](../KONZEPT.md#e-84), owner decision of 2026-12-15; [ADR-1085 addendum](../adr/1085-vm-sizes-are-cpu-packages.md#addendum-2026-12-15-sessions-of-an-older-guest)): a session whose golden's guest lacks the contract change `ADR-1085-vm-cpus` cannot name cores.
+  A new work VM or test run it names no size for, and that no declaration sizes, gets the cores the hub names in the device state, `older_guest_cpus` (`standard` of the device class, 4 cores); they never replace a VM the scope already has, and without the hub's value the start fails visibly.
+  Its former size name (`size`) stays refused; such a session gets `vm_size_invalid` as `params_invalid` with the same message, the code its contracts know, so a refusal reaches it at once.
   A guest with the contract change keeps the strict rule above: no size name, no default.
-  A session whose VM or golden the runner does not know counts as an older guest (the owner's decision of 2026-12-15 for the transition, item WV-48 of the runner logic inventory).
+  A session whose VM or golden the runner does not know counts as an older guest.
   An existing VM of the scope that is smaller is replaced (`workvm.state` `deleted`, reason `resized`), unless a call
   or a job is in progress in it (`limit_exceeded`, retryable, with the sentence of §2.1); a larger one is returned
   as it is.

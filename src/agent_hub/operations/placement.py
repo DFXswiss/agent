@@ -19,20 +19,19 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
 - else the first other candidate with room, the least strained first (`room_key`) and the scheduler's order among
   equals; with none, the parent's device as today.
 
-**The task's model** (ADR-641 section 2 as amended 2026-12-12), independent of the switch: when the task's model is
-chosen and the parent's device has not announced `task.model` (`outdated_parent`; its runner would run the access
-default instead of the model), a subagent of such a parent is refused until the device is updated or the model
-cleared: `device_for` answers None, and `agent_hub.operations.children.child_device` does so before it, also with the
-switch off, so the registration denies the `subagent.request` (`model_not_allowed`). The child is never placed on
-another device for it: such a runner predates the remote-child machinery of ADR-631 section 7, and the other device
-starts a child whose parent is elsewhere only while the switch is on. For a parent whose device runs the model, the
+**The task's model** (ADR-641 section 2 as amended 2026-12-12): when the task's model is chosen and the parent's
+device has not announced `task.model` (`outdated_parent`; its runner would run the access default instead of the
+model), a subagent of such a parent is refused until the device is updated or the model cleared: `device_for` answers
+None, and `agent_hub.operations.children.child_device` does so before it, so the registration denies the
+`subagent.request` (`model_not_allowed`). The child is never placed on another device for it: such a runner predates
+the remote-child machinery of ADR-631 section 7. For a parent whose device runs the model, the
 candidates are judged for the model (`load.for_model`), so a child placed elsewhere goes only to a device that runs
 it.
 
 **The subagent setting** (ADR-1032 section 6), by the same rule: a child that would take the model of its owner's
 setting for subagents needs a runner that starts it on the model the hub names (`model.access_order`). While the
 parent's device has not announced it (`outdated_for_setting`), that `subagent.request` is refused the same way
-(`model_not_allowed`, no child, whatever the switch), and for a parent whose device announced it the candidates are
+(`model_not_allowed`, no child), and for a parent whose device announced it the candidates are
 judged for the feature (`_for_setting`), so such a child placed elsewhere goes only to a device that announced it.
 
 The terms are those of ADR-631 section 1 as ADR-819 amended it (`agent_hub.capacity.room`), never judged a second

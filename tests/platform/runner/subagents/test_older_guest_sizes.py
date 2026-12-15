@@ -1,6 +1,6 @@
-"""Sessions of a guest older than the VM sizes in cores (ADR-1085 addendum of 2026-12-15): a refused size reaches them
-at once as an error code their contracts know, and their former size names are judged as the cores of the device's
-class."""
+"""Sessions of a guest older than the VM sizes in cores (the transition of KONZEPT E-84 of 2026-12-15, ADR-1085
+addendum): a refused size reaches them at once as an error code their contracts know, and a new work VM they name no
+size for gets the cores the hub names in the device state (`older_guest_cpus`); the runner chooses no size itself."""
 
 from __future__ import annotations
 
@@ -12,8 +12,7 @@ from typing import Any
 import pytest
 
 from agent_runner import vm_size
-from agent_runner.operations.extensions import CheckFailed, OperationFailed
-from agent_runner.operations.pipeline import Pipeline
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.subagents import guest_features
 from agent_runner.workvm import testrun
 
@@ -48,85 +47,36 @@ def test_the_operation_answer_of_an_older_guest_names_params_invalid(monkeypatch
     assert asyncio.run(guest_features.answer_for(nothing, "vm-new", refused)) == refused
 
 
+def test_every_gate_of_an_answer_has_its_older_form() -> None:
+    """`answer_for` applies the older form of every gate in one table (`older_forms`), the size codes among them."""
+    gates = [feature for feature, _form in guest_features.older_forms()]
+    assert len(gates) == len(set(map(repr, gates))) == 13
+    assert (guest_features.VM_CPUS, guest_features.without_size_codes) in guest_features.older_forms()
+
+
 @pytest.mark.parametrize(
-    ("vm_class", "params", "expected"),
+    ("desired", "expected"),
     [
-        (vm_size.M6, {"size": "standard"}, {"cpus": 4}),
-        (vm_size.M6, {"size": "large", "scope": "session"}, {"cpus": 8, "scope": "session"}),
-        (vm_size.M6, {"size": "xlarge"}, {"cpus": 12}),
-        (vm_size.M5, {"size": "xlarge"}, {"cpus": 16}),
-        (vm_size.M6, {"size": "large", "cpus": 2}, {"cpus": 2}),
-        (vm_size.M6, {"scope": "task"}, {"scope": "task"}),
+        ({"older_guest_cpus": 4}, 4),
+        ({"older_guest_cpus": 16}, 16),
+        ({"older_guest_cpus": None}, None),
+        ({}, None),  # an older hub
+        (None, None),
+        ({"older_guest_cpus": 3}, None),  # no size of any class
+        ({"older_guest_cpus": True}, None),
+        ({"older_guest_cpus": "4"}, None),
     ],
 )
-def test_the_former_size_names_become_cores_of_the_class(
-    vm_class: str, params: dict[str, object], expected: dict[str, object]
+def test_the_runner_reads_the_hubs_size_for_an_older_guest(desired: Any, expected: int | None) -> None:
+    assert vm_size.older_guest_cpus(desired) == expected
+
+
+@pytest.mark.parametrize(("vm_id", "hub", "expected"), [("vm-old", 4, 4), ("vm-new", 4, None), ("vm-old", None, None)])
+def test_a_test_run_of_an_older_guest_without_cores_gets_the_hubs_size(
+    monkeypatch: pytest.MonkeyPatch, vm_id: str, hub: int | None, expected: int | None
 ) -> None:
-    assert vm_size.older_guest_params(params, vm_class) == expected
-
-
-@pytest.mark.parametrize("name", ["huge", 4, None])
-def test_a_value_that_is_no_former_size_name_is_refused(name: object) -> None:
-    with pytest.raises(vm_size.VmSizeInvalid) as caught:
-        vm_size.older_guest_params({"size": name})
-    assert caught.value.message.startswith(vm_size.SENTENCE)
-    assert "size names are gone" in caught.value.message
-
-
-def test_the_former_default_size_is_the_standard_of_the_class() -> None:
-    assert vm_size.fallback_cpus() == vm_size.CLASSES[vm_size.M6].legacy_names["standard"] == 4
-    assert vm_size.fallback_cpus(vm_size.M5) == 4
-
-
-def _pipeline(vm_class: str) -> Any:
-    config = SimpleNamespace(vm_class=vm_class)
-    return SimpleNamespace(env=SimpleNamespace(db=None, context=SimpleNamespace(config=config)))
-
-
-def _op(op_type: str, params: dict[str, Any], vm_id: str = "vm-old") -> Any:
-    return SimpleNamespace(type=op_type, params=params, vm_id=vm_id)
-
-
-@pytest.fixture
-def guests(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    asked: list[str] = []
-
-    async def current_guest(_db: Any, vm_id: str | None, version: Any = guest_features.CURRENT) -> bool:
-        asked.append(str(vm_id))
-        return vm_id == "vm-new"
-
-    monkeypatch.setattr(guest_features, "current_guest", current_guest)
-    return asked
-
-
-def test_the_pipeline_judges_the_size_name_of_an_older_guest_as_cores(guests: list[str]) -> None:
-    """The formal checks refused `size` with `vm_size_invalid` (`checks._size_check`); for a guest whose contract
-    offers only the size names they now judge its cores in the device's class."""
-    run = Pipeline._sized_params
-    found = asyncio.run(run(_pipeline(vm_size.M5), _op("workvm.request", {"size": "xlarge"})))
-    assert found == {"cpus": 16}
-    found = asyncio.run(run(_pipeline(vm_size.M6), _op("test.run", {"size": "standard", "kind": "unit"})))
-    assert found == {"cpus": 4, "kind": "unit"}
-    assert guests == ["vm-old", "vm-old"]
-
-
-def test_the_pipeline_keeps_the_parameters_of_every_other_request(guests: list[str]) -> None:
-    run = Pipeline._sized_params
-    newer = {"size": "large"}  # a guest with the cores: the size name stays and is refused by the formal checks
-    assert asyncio.run(run(_pipeline(vm_size.M6), _op("workvm.request", newer, "vm-new"))) is newer
-    plain = {"cpus": 2}
-    assert asyncio.run(run(_pipeline(vm_size.M6), _op("workvm.request", plain))) is plain
-    other = {"size": "large"}
-    assert asyncio.run(run(_pipeline(vm_size.M6), _op("browser.open", other))) is other
-    assert guests == ["vm-new"]  # the guest is asked only for a sized type that names a size
-
-
-@pytest.mark.parametrize(("vm_id", "expected"), [("vm-old", 4), ("vm-new", None)])
-def test_a_test_run_of_an_older_guest_without_cores_gets_the_former_default_size(
-    monkeypatch: pytest.MonkeyPatch, vm_id: str, expected: int | None
-) -> None:
-    """`test.run` without `cpus` and without a declaration: the former default size for a guest without the cores,
-    `cores missing` for one with them."""
+    """`test.run` without `cpus` and without a declaration: the hub's size for a guest without the cores, `cores
+    missing` for one with them, and a visible refusal while the hub names no size."""
 
     async def current_guest(_db: Any, found: str | None, version: Any = guest_features.CURRENT) -> bool:
         return found == "vm-new"
@@ -140,22 +90,20 @@ def test_a_test_run_of_an_older_guest_without_cores_gets_the_former_default_size
     def size_for(need: Any, requested: int | None = None) -> Any:
         return None if requested is None else SimpleNamespace(cpus=requested)
 
-    deps = SimpleNamespace(db=None, settings=SimpleNamespace(vm_class=vm_size.M6))
-    runs: Any = SimpleNamespace(workvms=SimpleNamespace(size_for=size_for, deps=deps))
+    def older_guest_cpus() -> int:
+        if hub is None:
+            raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.OLDER_GUEST_MISSING))
+        return hub
+
+    workvms = SimpleNamespace(size_for=size_for, older_guest_cpus=older_guest_cpus, deps=SimpleNamespace(db=None))
+    runs: Any = SimpleNamespace(workvms=workvms)
     params = {"kind": "unit", "command": "true"}
     session: Any = SimpleNamespace(vm_id=vm_id)
     choose = testrun.TestRuns._choice
     if expected is None:
         with pytest.raises(OperationFailed) as caught:
             asyncio.run(choose(runs, Path("x.tar"), params, None, session))
-        assert caught.value.message == vm_size.message(vm_size.CORES_MISSING)
+        reason = vm_size.CORES_MISSING if hub is not None else vm_size.OLDER_GUEST_MISSING
+        assert caught.value.message == vm_size.message(reason)
     else:
         assert asyncio.run(choose(runs, Path("x.tar"), params, None, session)).cpus == expected
-
-
-def test_the_pipeline_refuses_an_unknown_size_name_on_its_pointer(guests: list[str]) -> None:
-    with pytest.raises(CheckFailed) as caught:
-        asyncio.run(Pipeline._sized_params(_pipeline(vm_size.M6), _op("workvm.request", {"size": "huge"})))
-    error = caught.value.error()
-    assert error["code"] == "vm_size_invalid"
-    assert error["pointers"] == ["/params/size"]

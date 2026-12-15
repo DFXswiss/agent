@@ -5515,8 +5515,7 @@ The device decides nothing (rule E-76); the hub decides every use.
   parent's device; the device itself is the hub's (ADR-631 §7, always since ADR-1284): the parent's
   device while it has room for the child and is not strained, else the least strained device with room, else the parent's device as
   before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
-  the scheduler's candidates and so has no room, and with the switch off a child starts on its parent's device also
-  when it is closed; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
+  the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
   A child placed on another device is reached through the hub (a child on another
   device, below).
