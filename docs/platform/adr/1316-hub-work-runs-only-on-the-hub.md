@@ -101,9 +101,9 @@ A side effect of a session operation that serves coordination (for example the g
   - a daemon task (`TaskSpec` of a `tasks.py` `TASKS`);
   - a device request kind (the keys of `HANDLERS` of a `requests.py`);
   - a route of the hub's device API (a string starting with `/v1/device/`);
-  - a GitHub call site (a GitHub API path, a GraphQL call or an identity client), by its enclosing function.
+  - a module that calls GitHub (a GitHub API path, a GraphQL call or an identity client).
 - Every entry carries its class; an entry of a coordination item carries its work package instead.
-- The number of coordination entries is the allow-list's `ceiling`, which may only go down: `tests/platform/test_runner_coordination_ceiling.py` compares it with the merge base on `origin/develop` and fails when it rose or when an entry of the base's coordination got an execution class.
+- The number of coordination entries is the allow-list's `ceiling`, which may only go down: `tests/platform/test_runner_coordination_ceiling.py` compares it with the merge base on `origin/develop` and fails when it rose or when a work package has more entries than at the base.
 - A listed entry the scan no longer finds fails as well, so the list shrinks with every move.
 - The scan is a net, not a proof; the review rule of `REVIEW.md` ("Hub work runs only on the hub") covers what it cannot see.
 
