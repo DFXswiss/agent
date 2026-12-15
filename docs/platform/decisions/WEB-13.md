@@ -34,7 +34,7 @@ Smartphone, accessibility, connectivity, error pages and the security page (06-w
    readable workgroups of the active org (the org list stays in the header switcher).
    Test IDs `shell.nav.*` are
    unchanged.
-   The bottom bar shows only with an active org; anonymous pages have no bar and no footer.
+   The bottom bar shows only with an active org; anonymous pages of the app shell have no bar and no footer.
    (Amended by
    ADR-765: the settings are the account entry of the header on every width, no longer in "More".)
 4. **Sheets and dialogs.**
