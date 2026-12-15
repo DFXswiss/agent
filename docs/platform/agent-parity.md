@@ -1077,6 +1077,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/task (tab "Details": the task as a ticket – number, title, workgroup, creator, created, last change, the state of its agent from the attention record, the costs total as a link to the tab "Costs", the ticket fields and the link to the tab "Pull requests"; 06-web.md §5.2b, ADR-642)
   - Command: `task show --task`, `task edit --task`, `task charges --task`, `pr list --task`
   - State: done
+- Action: task-glance
+  - Screen: screens/task (the head of the task page with the task at a glance while the hub has the feature `task_glance` on: the state word with since when, the last step, what it waits for, the model, the subagents and the task's pull requests of the core repositories with their state, reviews on the head, CI, merge state, revert and stages; `GET /v1/tasks/{task}/glance`, TASK-GLANCE)
+  - Command: `task show --task` (its field glance)
+  - State: done
 - Action: task-topics
   - Screen: screens/tasks (the topics of the organization, chosen or created while capturing; ADR-107 §3)
   - Command: `topic list --org`, `topic create --org --name --topic`
@@ -1307,6 +1311,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: subscriptions-workspace-hours
 - Route: `GET /v1/subscriptions/{id}`
   - Actions: subscriptions-list, subscriptions-edit, subscriptions-use, subscriptions-logout
+- Route: `GET /v1/subscriptions/{id}/limits`
+  - Actions: subscriptions-limits
 - Route: `PUT /v1/subscriptions/{id}`
   - Actions: subscriptions-edit, subscriptions-use, subscriptions-logout, subscriptions-add, subscriptions-add-many, subscriptions-mailbox
 - Route: `DELETE /v1/subscriptions/{id}`
@@ -1569,6 +1575,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-charges, consumption-per-person, task-details
 - Route: `GET /v1/tasks/{task}/consumption`
   - Actions: task-consumption, task-details
+- Route: `GET /v1/tasks/{task}/glance`
+  - Actions: task-glance
 - Route: `POST /v1/tasks/{task}/close`
   - Actions: task-close
 - Route: `GET /v1/tasks/{task}/logs/{object}`

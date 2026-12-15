@@ -49,6 +49,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "failover",
         "github",
         "github_budgets",
+        "glance",
         "handling",
         "health",
         "hostbridge",

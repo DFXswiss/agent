@@ -58,7 +58,7 @@ ADR-538 moves `dfx.debug` to the central executor (P4), a host of its own that i
 
 ### 2. Key: where it sits and how it signs
 
-- **Host:** the YubiKey sits in a USB port of the central executor's host (ADR-538, D-538-2), never in the hub host `dfxstuff` (D-538-2 rules the hub host out for every credential function, and the hub application stays blind to secrets, [A25](../KONZEPT.md#a-25)) and never in a runner device (E-62).
+- **Host:** the YubiKey sits in a USB port of the central executor's host (ADR-538, D-538-2), never in the hub host (D-538-2 rules the hub host out for every credential function, and the hub application stays blind to secrets, [A25](../KONZEPT.md#a-25)) and never in a runner device (E-62).
   Until the owner names that host (D-538-2), the key has no place and the platform has no production read access.
 - **One executor holds the key:** ADR-538 allows more than one central executor, but the key is on one host.
   The executor that holds it reports the capability `dfx_hardware_key` with its health, and the hub routes `dfx.debug` only to that executor.
@@ -113,7 +113,7 @@ ADR-538 moves `dfx.debug` to the central executor (P4), a host of its own that i
 | --- | --- | --- |
 | Stolen signature (backup, record, log) | Debug access with its write routes, from anywhere, as long as the signature is valid | Only the pending account token; the role needs the key on the host |
 | Root on the executor's host, key plugged in | Takes the opened signature and uses it from anywhere, also later | Makes proofs, copies a role token (bearer, at most 12 h) and reads the PIN from memory |
-| Attacker on the hub host `dfxstuff` | Nothing new (the hub never sees the signature) | Nothing: the key and the socket are not on the hub host |
+| Attacker on the hub host | Nothing new (the hub never sees the signature) | Nothing: the key and the socket are not on the hub host |
 | Attacker on a runner device or in a work VM | Today the runner opens persons' signatures (removed by P4) | Nothing: no key, no socket, no signature |
 | Theft of the YubiKey | - | Needs the PIN as well (three tries, then blocked); an admin revokes the key |
 | Misuse of the account beyond reads | Debug reaches the write routes listed in Context | None with option (a) of D-1252-1: the role reaches only the debug endpoint |
