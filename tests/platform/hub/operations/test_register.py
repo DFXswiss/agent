@@ -454,6 +454,13 @@ CORE_PULL_TABLES = (
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
 BOUND_BY_PULL = frozenset({"core_pull_ignore"})
 """The tables of `CORE_PULL_TABLES` that reference `hub.core_pull` instead of `hub.core_repo`."""
+CORE_REPO_REFERRERS = (
+    # ADR-1153 (migration `20261214132141_merge_obligation`): the obligation a merge without complete and clean reviews
+    # opens names the core pull request `(repo_id, number)` it was opened for, bound to a listed core repository
+    "merge_obligation",
+)
+"""The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
+pull request only of a listed core repository of one organization (`org_id`)."""
 
 
 def test_no_pull_request_table(ops: Ops) -> None:
@@ -492,7 +499,9 @@ def test_no_pull_request_table(ops: Ops) -> None:
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
         " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_repo'::regclass"
     )
-    assert sorted(name for (name,) in bound) == sorted(set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL)
+    assert sorted(name for (name,) in bound) == sorted(
+        (set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL) | set(CORE_REPO_REFERRERS)
+    )
     by_pull = ops.desk.rows(
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
         " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_pull'::regclass"
@@ -503,6 +512,12 @@ def test_no_pull_request_table(ops: Ops) -> None:
         " AND column_name = 'org_id' AND is_nullable = 'NO'"
     )
     assert sorted(name for (name,) in owned) == sorted(CORE_PULL_TABLES)
+    referrers_owned = ops.desk.rows(
+        "SELECT table_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = ANY(%s)"
+        " AND column_name = 'org_id' AND is_nullable = 'NO'",
+        list(CORE_REPO_REFERRERS),
+    )
+    assert sorted(name for (name,) in referrers_owned) == sorted(CORE_REPO_REFERRERS)
     watched = ops.desk.rows(
         "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub'"
         " AND table_name IN ('pr_link_watch', 'pr_link_notice', 'pr_link_auto_merge')"
