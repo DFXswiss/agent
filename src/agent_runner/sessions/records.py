@@ -90,7 +90,7 @@ COLUMNS = (
     "id::text AS id, task_id::text AS task_id, org_id::text AS org_id, wg_id::text AS wg_id, vm_id,"
     " parent_id::text AS parent_id, depth, state, claude_session_id, model_access, model_id,"
     " credential_owner::text AS owner_id, created_at, ready_at, ended_at, resume_reason, prompt_turn, boot_key,"
-    " failure_reason, failure_detail"
+    " failure_reason, failure_detail, retry_decided"
 )
 TERMINAL_WAKE = "terminal_wake"
 """`resume_reason` (and the reason of the `resuming` transition) of a session woken for a person's terminal without a
@@ -140,6 +140,9 @@ class LocalSession:
     failure_detail: str | None = None
     """For a start refused for capacity the refused resource (`details.capacity` of the failure, e.g. `disk`), None
     otherwise."""
+    retry_decided: str | None = None
+    """The hub's decision about a child refused for capacity, kept once first seen (`subagents.retries.keep`):
+    `attempt` or `none`; None: never decided."""
 
 
 def time_text(seconds: float) -> str:

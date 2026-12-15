@@ -721,6 +721,7 @@ class Remote:
             # the hub's next attempts of children a device refused for capacity (`retries`, SUBAGENT-RETRY)
             for attempt in await retries.record(conn, listed, self.env.wall()):
                 self.line(f"attempt_recorded child_session_id={attempt}")
+            await retries.keep(conn, desired)  # the hub's decisions about refused children, kept once first seen
             for child in await live(conn):
                 entry = listed.get(child.session_id)
                 if entry is None and (now - child.created_at).total_seconds() < self.fresh_s:

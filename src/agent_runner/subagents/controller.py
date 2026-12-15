@@ -605,11 +605,11 @@ class Subagents:
         if child.id in self.notified or not await self.settled(child):
             return
         if retries.refused(child):
-            # refused for capacity before it started: the hub's decision (`retries`) - an attempt pings on its own, no
-            # end while the hub has not listed its decision, and without an attempt the end counts
+            # refused for capacity before it started: the hub's decision, kept with the session (`retries`) - an attempt
+            # pings on its own, no end while the hub has not decided, and without an attempt the end counts
             async with store_session(reader(self.env.db)) as conn:
                 retried = await retries.current(conn, child.id) != child.id
-            if retried or (retries.decisions(self.env.desired) or {}).get(child.id):
+            if retried or retries.attempted(child, self.env.desired):
                 self.notified.add(child.id)
                 self.line(f"retried child_session_id={child.id}")
                 return
@@ -691,10 +691,9 @@ class Subagents:
                 return {"session_id": child_id, "state": "requested"} if requested else None
             if row.parent_id != caller.id or row.task_id != caller.task_id:
                 return None
-            listed = retries.decisions(self.env.desired) or {}
-            if retries.waits(row, self.env.desired) or (retries.refused(row) and listed.get(child_id)):
-                # refused for capacity before it started: the hub's decision is not here yet, or its attempt is listed
-                # and not recorded yet (`retries`)
+            if retries.waits(row, self.env.desired) or retries.attempted(row, self.env.desired):
+                # refused for capacity before it started: the hub has not decided yet, or it tries it again and the
+                # attempt is not recorded here yet (`retries`)
                 waiting = {"session_id": child_id, "state": "requested"}
                 return await retries.explained(
                     conn, caller, waiting, row.failure_reason, row.failure_detail, waiting=True
@@ -703,7 +702,7 @@ class Subagents:
         answer = full if full is not None else await self._former_view(row)
         if answer.get("state") != "failed":
             return answer
-        single = retries.alone(row, self.env.desired)  # the hub lists no attempt: no other device can take it
+        single = retries.alone(row, self.env.desired)  # the hub decided no attempt: no other device can take it
         async with store_session(reader(self.env.db)) as conn:
             return await retries.explained(conn, caller, answer, row.failure_reason, row.failure_detail, single=single)
 

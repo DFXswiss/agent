@@ -15,11 +15,13 @@ its `operation_id` and the `reason` it waits. This area follows the chain:
   on the attempt (the answer of `get_subagent_result` keeps the ID asked for);
 - `waits` (from the view and the end ping): the hub decides in the refusal's transaction whether an attempt follows
   and says so in `refused_children` of the device state (the refused child with `attempt_id`, or without one); this
-  device keeps no clock of its own (E-76, ADR-820). A local child that a device refused for capacity before it ever
-  started (`runner.session.failure_reason`, `ready_at` NULL) that the hub does not list there yet - the hub has not
-  received its end - is answered `requested` and its end is not pinged; once listed with an attempt its own end is
-  never pinged (the attempt's turns and end are), listed without one its end counts as before (`alone`: no other
-  device can take it). A hub without the field (an older one) decides nothing: the end counts at once;
+  device keeps no clock of its own (E-76, ADR-820). The hub lists a decision for an hour; `keep` stores it with the
+  session once first seen (`runner.session.retry_decided`), so after that hour and after a restart of this daemon the
+  decision still counts and a missing one means only "never decided". A local child that a device refused for
+  capacity before it ever started (`runner.session.failure_reason`, `ready_at` NULL) the hub has not decided about yet
+  - it has not received its end - is answered `requested` and its end is not pinged; with an attempt its own end is
+  never pinged (the attempt's turns and end are), without one its end counts as before (`alone`: no other device can
+  take it). A hub without the field (an older one) decides nothing: the end counts at once;
 - `explained`: the answer of a failed child, and of a child that waits for capacity, carries `reason` (`{code,
   detail?}`) and `cause` for a guest with the contract change `SUBAGENT-RETRY` (`guest_features.SUBAGENT_RETRY`); an
   older guest gets its answer as before (it would refuse the fields).
@@ -69,16 +71,51 @@ def decisions(desired: Mapping[str, Any] | None) -> dict[str, str | None] | None
     }
 
 
+ATTEMPT = "attempt"
+NONE = "none"
+
+
+async def keep(conn: AsyncConnection[Any], desired: Mapping[str, Any] | None) -> None:
+    """Keep the hub's decisions of `refused_children` with the sessions here, once first seen
+    (`runner.session.retry_decided`): the hub lists a decision for an hour only, and a missing entry must mean only
+    "never decided", also after that hour and after a restart of this daemon (module docstring)."""
+    found = decisions(desired) or {}
+    by_value: dict[str, list[str]] = {ATTEMPT: [], NONE: []}
+    for child_id, attempt in found.items():
+        by_value[ATTEMPT if attempt else NONE].append(child_id)
+    for value, ids in by_value.items():
+        if ids:
+            await conn.execute(
+                "UPDATE runner.session SET retry_decided = %s WHERE id = ANY(%s::uuid[]) AND retry_decided IS NULL"
+                " AND depth > 0",
+                (value, ids),
+            )
+
+
+def decided(child: LocalSession, desired: Mapping[str, Any] | None) -> str | None:
+    """The hub's decision about a refused child: the kept one, else the one the device state lists now (before `keep`
+    ran for it); None: not decided yet."""
+    if child.retry_decided is not None:
+        return child.retry_decided
+    found = decisions(desired) or {}
+    if child.id not in found:
+        return None
+    return ATTEMPT if found[child.id] else NONE
+
+
 def waits(child: LocalSession, desired: Mapping[str, Any] | None) -> bool:
-    """A refused local child whose decision the hub has not listed yet (module docstring)."""
-    found = decisions(desired)
-    return refused(child) and found is not None and child.id not in found
+    """A refused local child the hub has not decided about yet, from a hub that decides (module docstring)."""
+    return refused(child) and decisions(desired) is not None and decided(child, desired) is None
+
+
+def attempted(child: LocalSession, desired: Mapping[str, Any] | None) -> bool:
+    """A refused local child the hub tries again (module docstring)."""
+    return refused(child) and decided(child, desired) == ATTEMPT
 
 
 def alone(child: LocalSession, desired: Mapping[str, Any] | None) -> bool:
-    """A refused local child the hub listed without an attempt: no other device can take it (module docstring)."""
-    found = decisions(desired) or {}
-    return refused(child) and child.id in found and found[child.id] is None
+    """A refused local child the hub decided not to try again: no other device can take it (module docstring)."""
+    return refused(child) and decided(child, desired) == NONE
 
 
 def reason_of(code: str, detail: str | None) -> dict[str, str]:

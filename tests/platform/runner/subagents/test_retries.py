@@ -77,6 +77,32 @@ def test_a_refused_child_waits_for_the_hubs_decision_and_fails_when_no_attempt_f
     run(rig, body)
 
 
+def test_the_hubs_decision_is_kept_after_its_window_and_a_restart(rig: Rig) -> None:
+    """The hub lists a decision for an hour only: kept with the session once first seen, so after the entry disappeared
+    and after a restart of the daemon (its memory of pings gone) the child stays failed with its reason - never
+    `requested` again."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        await _knows_retry(found)
+        parent, child, _request = await _refused_child(found)
+        state(found, refused_children=[{"session_id": child}])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        assert (await found.stored(child)).retry_decided == retries.NONE
+        state(found, refused_children=[])  # the hour passed: the hub lists it no more
+        await found.tick()
+        assert [ping.child_session_id for ping in found.pinged] == [child]
+        failed = await found.read(parent, {"session_id": child})
+        assert failed["state"] == "failed"
+        assert failed["cause"].endswith(retries.CAUSE_ALONE)
+        found.controller.notified.clear()  # a restart: the daemon's memory is gone, the store keeps the decision
+        await found.tick()
+        assert [ping.child_session_id for ping in found.pinged] == [child, child]  # the same stable ping, once more
+        assert (await found.read(parent, {"session_id": child}))["state"] == "failed"
+
+    run(rig, body)
+
+
 def test_an_older_hub_decides_nothing_so_the_end_counts_at_once(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -123,6 +149,7 @@ def test_the_parent_follows_the_attempt_with_the_first_childs_id(rig: Rig) -> No
             row = await remote.get(conn, attempt)
             assert await retries.current(conn, child) == attempt
         assert row is not None
+        assert (await found.stored(child)).retry_decided == retries.ATTEMPT  # kept once first seen
         assert (row.parent_id, row.operation_id) == (parent, request)
         # the attempt waits for a device: the parent learns why, under the ID it holds
         waiting = await found.read(parent, {"session_id": child})

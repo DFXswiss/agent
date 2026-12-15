@@ -10,3 +10,9 @@
 -- Additive: the previous hub code starts on this schema and never reads the column.
 ALTER TABLE hub.session ADD COLUMN retry_of uuid NULL;
 CREATE INDEX session_retry_of ON hub.session (retry_of) WHERE retry_of IS NOT NULL;
+-- The children refused for capacity before they worked, by their end: `refused_children` of the device state reads
+-- only those of the last hour (`agent_hub.operations.remote.refused`), so its cost does not grow with the history
+-- (E-66 keeps every session; ADR-1191 section 6).
+CREATE INDEX session_child_refused ON hub.session (ended_at)
+  WHERE parent_session_id IS NOT NULL AND state = 'failed' AND state_reason = 'capacity_exhausted'
+  AND first_working_at IS NULL;

@@ -1629,11 +1629,12 @@ wipe never changes the identity (legacy rule).
   - Columns: `id` PK (`vm-<8 hex>`), `lima_name` UNIQUE, `golden_version`, `wg_id` NULL, `org_id` NULL, `state`, `control_token_hash`, `cpus`, `memory_mib`, `created_at`, `assigned_at`, `last_session_at`
   - Notes: several live VMs per workgroup and device (ADR-075 §4; the former partial UNIQUE index on `wg_id` is dropped by runner migration 0018); a VM belongs to one workgroup for its life
 - Table: `session`
-  - Columns: `id` PK, `task_id`, `org_id`, `wg_id`, `vm_id`, `parent_id`, `depth`, `uid` int, `state`, `claude_session_id`, `model_access`, `model_id`, `credential_owner`, `created_at`, `ready_at`, `ended_at`, `last_prompt_at`, `boot_key` text NULL (runner migration `20261211140332_session_boot_key`), `failure_reason` text NULL, `failure_detail` text NULL (runner migration `20261215151501_subagent_retry`)
+  - Columns: `id` PK, `task_id`, `org_id`, `wg_id`, `vm_id`, `parent_id`, `depth`, `uid` int, `state`, `claude_session_id`, `model_access`, `model_id`, `credential_owner`, `created_at`, `ready_at`, `ended_at`, `last_prompt_at`, `boot_key` text NULL (runner migration `20261211140332_session_boot_key`), `failure_reason` text NULL, `failure_detail` text NULL, `retry_decided` text NULL (runner migration `20261215151501_subagent_retry`)
   - Notes: `boot_key`: the public X25519 key (43 base64url characters) the session's guest named in the answer to its newest start or resume (`03-api.md` §7.1, `04-crypto.md` §4.15b, ADR-538 §3); NULL for a guest without a boot key (a golden before the guest change `ADR-538-P3-boot-key`), whose session keeps the former path, and until that answer is there.
     The runner opens nothing with it
   - Notes: `failure_reason`: the failure reason of a session that ended `failed` (`sessions.events.fail`); NULL for every other session.
   - Notes: `failure_detail`: for a start refused for capacity the refused resource (`details.capacity`, e.g. `disk`); a parent's `get_subagent_result` names both (`subagents.retries`).
+  - Notes: `retry_decided` CHECK in (`attempt`,`none`): the hub's decision about a child refused for capacity, kept once the device first saw it in `refused_children` (the hub lists it for an hour only); NULL: never decided.
   - Notes: the same runner migration adds `remote_child.retry_of` uuid NULL: for the hub's next attempt of a child a device refused for capacity, the first child of the chain, the session ID the parent holds.
 - Table: `prompt_delivery`
   - Columns: `event_id` PK, `session_id`, `state` CHECK in (`pending`,`registered`,`typed`,`accepted`,`refused`,`failed`,`withdrawn`), `via_agent` bool (the hub reported the author's agent, KOR-46), `updated_at`
