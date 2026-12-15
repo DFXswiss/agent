@@ -126,7 +126,6 @@ class GoldenUse:
         return "unused" if self.unused else "kept"
 
 
-
 def newest_first(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """Golden rows newest first by `built_at`, then version (rows without `built_at` count as oldest)."""
     return sorted(
