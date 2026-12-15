@@ -630,7 +630,8 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `subscriptions list|add|login|rename|note|use|logout|remove`, `subscriptions add [--mailbox-host --mailbox-port --mailbox-user --mailbox-email --mailbox-password-stdin] [--org …] [--register-name --birth-date --consent …]`, `subscriptions add-many --file F|-`, `subscriptions mailbox --id (… | --clear | --check)`,
   `subscriptions mailbox --from-kas (--id | --all-missing) [--dry-run] [--device] [--wait]`, `subscriptions check --request [--out FILE] [--click X,Y | --relay]`, `subscriptions usage [--period five_hour|week|range] [--since] [--until] [--session] [--task]`, `subscriptions summary [--fable] [--sort name|least-free|usable-again]`,
   `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]`, `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
-  ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions")
+  ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions"),
+  `subscriptions limits --id ID [--cursor C]` (SUB-LIMITS: the history of the limits of an own subscription as the hub names them, newest first, 50 a page, `next` the command of the next page)
   - Effect: further Claude subscriptions logged in on a platform device (ADR-090, ADR-092).
     KOR-73 (ADR-100), only with a device that announced `subscriptions.parallel`: a subscription with its own mailbox, use or registration is written first without a token (`PUT /v1/subscriptions/{id}` version 0) and then logged in with the plaintext `slot` = its ID, so several logins run side by side; a failure of that write after which it may exist all the same (`hub.may_have_taken_effect`;
     a verified refusal names nothing) or after it but before the login was sent names the record (`subscription_id`) and as `resume` the command that sends its login (`subscriptions login --id`); a failure of the login's own send after which it may exist all the same (its answer lost or not verified, or a repeat refused for the rate;
@@ -857,7 +858,8 @@ commands and options as `agent-platform <group> --help` lists them):
     no worker started by the tab - every document it loads gets `worker-src 'none'`, frames in processes of their own attached before they run and given the same checks, a service worker registration that appears during an operation for an origin the tab loaded unregistered as a backstop, the tab's requests bypassing the site's service workers, no worker of the owner ever closed);
     the categories `applescript` and `browser` join `host allow`.
     The agent of a platform session (a hosted orchestrator or hosted session) never switches, polls, answers or releases (`403 personal_agent_only`): only the user's personal agent tool is the bridge.
-    Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`), `state_damaged` (`host.json`)
+    Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`), `state_damaged` (`host.json`).
+    The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6)
 - Command: `diagnose [--task <id>]`
   - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry), last transition, with `reason` and `next` from fixed lists
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)

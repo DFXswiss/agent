@@ -1394,6 +1394,10 @@
       "group": "read"
     },
     {
+      "action": "read.subscription.limits",
+      "group": "read"
+    },
+    {
       "action": "read.device.subscription",
       "group": "read"
     },

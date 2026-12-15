@@ -13,6 +13,7 @@
   "switch.label": "Lage anzeigen",
   "switch.situation": "Nach Lage",
   "switch.person": "Nach Person",
+  "situation.here": "{count} in dieser Organization",
   "people.title": "Personen und ihre Agenten",
   "people.loading": "Personen werden geladen …",
   "people.empty": "Niemand hat einen offenen Agenten in den Workgroups, die du lesen darfst.",

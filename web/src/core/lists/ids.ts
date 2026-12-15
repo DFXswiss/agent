@@ -39,6 +39,8 @@ export const LIST_IDS = [
   'community.messages',
   'pulls',
   'task.pulls',
+  // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
+  'task.glance.pulls',
   // the history of a task (ADR-455 section 1)
   'task.history',
   // the links of a task (ADR-455 section 4, at most 1000)
@@ -57,6 +59,8 @@ export const LIST_IDS = [
   'subscriptions.usage.sessions',
   // the full list of "Manage subscriptions" (KOR-69, ADR-796)
   'subscriptions.manage',
+  // the refusals and limits of one own subscription, newest first, 50 a page from the hub (SUB-LIMITS)
+  'subscriptions.limits',
   // the record of the production log queries of a workgroup (ADR-775 section 3)
   'wg-settings.logs',
   // who started whom (ADR-715): the start tree of the sessions of an organization

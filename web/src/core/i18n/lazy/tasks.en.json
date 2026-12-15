@@ -23,6 +23,8 @@
   "overview.empty": "There are no tasks yet.",
   "overview.how": "To create a task, open Home, describe what the agent should do and press Send. Every request becomes a task.",
   "overview.create": "Create a task on Home",
+  "overview.how.workgroup": "To create a task, open New task on the page of a workgroup, describe what the agent should do and press Send. Every request becomes a task.",
+  "overview.create.workgroup": "Create a task in {wg}",
   "overview.no-match": "No task matches the filters.",
   "overview.archived": "{name} (archived)",
   "filter.status": "Status",

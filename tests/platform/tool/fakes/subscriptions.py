@@ -17,6 +17,8 @@ section 4.8):
   `since`; the queries in `hours_queries`;
 - `GET /v1/orgs/{org}/usage/hours`: the answer in `workspace_hours` as it is (WS-HOURS), else `404 not_found`; the
   organization and query of every read in `workspace_queries`;
+- `GET /v1/subscriptions/{id}/limits`: the page of `limits` for the record and cursor as it is (SUB-LIMITS), to the
+  record's owner only, else `404 not_found`; the record and query of every read in `limits_queries`;
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
   `outdated` (none) and `cli_missing` (`login.cli_missing`), and `subscriptions.parallel` (KOR-73) for the devices in
   `parallel`.
@@ -77,6 +79,10 @@ class Subscriptions:
     """The answer of `GET /v1/orgs/{org}/usage/hours` (WS-HOURS), sent as it is; None answers `404 not_found` (no
     member, or the feature off)."""
     workspace_queries: list[tuple[str, dict[str, str]]] = field(default_factory=list)
+    limits: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """The answers of `GET /v1/subscriptions/{id}/limits` (SUB-LIMITS) by record ID and cursor ("" for the first page),
+    sent as they are to the record's owner; a record without answers is `404 not_found`."""
+    limits_queries: list[tuple[str, dict[str, str]]] = field(default_factory=list)
 
 
 def empty_variant(query: dict[str, str]) -> Json:
@@ -256,8 +262,16 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 404, {"error": "not_found"}
         return 200, found.workspace_hours
 
+    def limits(request: Request, body: Any, record_id: str) -> tuple[int, Any]:
+        found.limits_queries.append((record_id, dict(request.query)))
+        pages = found.limits.get(record_id)
+        if pages is None or own(cast(str, request.user), record_id) is None:
+            return 404, {"error": "not_found"}
+        return 200, pages[request.query.get("cursor", "")]
+
     hub.override("r_devices", devices)
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/usage/hours", workspace_hours)
+    hub.add_route("GET", r"/v1/subscriptions/(?P<record_id>[0-9a-f-]+)/limits", limits)
     path = r"/v1/subscriptions/(?P<record_id>[0-9a-f-]+)"
     hub.add_route("GET", r"/v1/me/subscriptions", listing)
     hub.add_route("GET", r"/v1/me/subscriptions/usage", usage)

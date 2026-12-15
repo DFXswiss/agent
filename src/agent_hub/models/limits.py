@@ -97,11 +97,11 @@ rows of `hub.access_observation`, the placements of `hub.session_access`): the h
   version was ended - by a reading or by an answered request - is confirmed when the refused session ran on an order
   the hub made since that end (its order in effect at the block's `at`, `hub.access_decision`): neither a reading nor
   an answered request ends it, only a new version (a new login or a renewal). Only a session placed on the record
-  after the end - on probation, the one session the decision placed there - can confirm a block: it was provisioned
-  with the token of the current version. A session on an older order may still hold a token a renewal revoked (the
-  race after a renewal, also when its gateway was provisioned anew in place without a new order), so its refusal makes
-  an ordinary block that the next reading ends. 24 hours is longer than one version of a record lives between two
-  automatic renewals (measured up to 7.5 hours).
+  after the end can confirm a block - every session the decision placed there since the end, on probation one at a
+  time (`PROBATION_SPACING` apart) and after it: it was provisioned with the token of the current version. A session
+  on an older order may still hold a token a renewal revoked (the race after a renewal, also when its gateway was
+  provisioned anew in place without a new order), so its refusal makes an ordinary block that the next reading ends.
+  24 hours is longer than one version of a record lives between two automatic renewals (measured up to 7.5 hours).
 
 So a version whose model requests the provider really refuses costs, per 24 hours: the sessions on it that were
 refused before its first block moved them; after a reading or an answered request ended that block, the one session on
@@ -111,9 +111,10 @@ The next block of that version within 24 hours by a session placed since the end
 version; refusals of sessions on older orders cost one session each and are ended by the next reading.
 
 A healthy record pays for this: after the race block of a renewal is ended, its sessions wait for the one session on
-probation (at most `PROBATION_SPACING` each, or until its first answer); and when that session is refused for another
-reason of the same version within 24 hours - one unrelated `401`/`403` - the record is blocked until its next version
-(the next automatic renewal or a login), as before this rule.
+probation (at most `PROBATION_SPACING` each, or until its first answer); and when a session placed on it since that
+end is refused for another reason of the same version within 24 hours of the end - one unrelated `401`/`403` -, also
+after the probation ended, the record is blocked until its next version (the next automatic renewal or a login), as
+before this rule.
 
 A success is the untrusted guest's word: the `usage` item is made from what the gateway of the session journaled.
 A guest can forge an answered request only for a record its session's order named at that time, and it cannot end a
@@ -188,8 +189,9 @@ RUNNER_REFUSED_TIME = timedelta(seconds=300)
 """An access the runner of a device refused is no access on that device for this time (the time after which the
 runner tried an own record that did not open again, `agent_hub.models.access.RECHECK`)."""
 CONFIRMED_WITHIN = timedelta(hours=24)
-"""A block of a record made within this time after a reading ended an earlier block of the same version is confirmed:
-no reading ends it (module docstring, "A record that works again")."""
+"""A block of a record made within this time after a reading or an answered request ended an earlier block of the same
+version, by a session whose order in effect was made since that end, is confirmed: only a new version ends it; also the
+longest time of a probation (module docstring, "Bounded flapping")."""
 PROBATION_SPACING = ONE_ACT
 """While a record is on probation, a further session is placed on it only this long after the newest placement on it
 (module docstring, "Bounded flapping")."""
