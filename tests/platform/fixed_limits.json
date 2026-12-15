@@ -4103,7 +4103,7 @@
    "/properties/task_ids/maxItems": "answer"
   },
   "contracts/api/tasks-rank.response.json": {
-   "/properties/ranks/maxItems": "answer"
+   "/properties/tasks/maxItems": "answer"
   },
   "contracts/audit/board.put.json": {
    "/properties/columns/maximum": "answer",
