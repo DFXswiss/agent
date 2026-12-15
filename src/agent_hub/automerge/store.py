@@ -936,6 +936,9 @@ def decide(
         decision.state = replace(decision.state, detail=None)
         link = replace(link, state=decision.state)
     tell = _tell(decision, attempted) if link.task_open else None  # a closed task is told nothing
+    if tell is not None and tell["reason"] == "guard" and facts is not None and facts.guard_source is not None:
+        # the source of a red guard in the hub's own facts, which the device words (it reads no facts of its own)
+        tell["guard_source"] = facts.guard_source
     if tell is not None and tell["event"] == WAITING_EVENT and tell["reason"] not in READ_REASONS:
         # what the task was told, so the same head and reason is told only once (`State.told_key`); a reason without
         # facts is told once per change of the reason instead (`_facts`)
@@ -947,10 +950,15 @@ def decide(
         _audit(connection, link, scope, event, facts=facts, now=now, read=detail)
     shown = view(link)
     head_sha = None if decision.state is None else decision.state.head_sha
+    ordered = None if decision.ordered is None else _order(decision.ordered)
+    if ordered is not None and facts is not None and facts.change_class in ("markdown", "tests"):
+        # the class the hub decided a classed link on, which the merge comment names (module docstring, "Classes");
+        # only in this answer, which the device carries out first - a repeated order of the assignment has none
+        ordered["change_class"] = facts.change_class
     answer = {
         "state": shown["state"] or WAITING,
         "reason": shown["reason"] if link.wanted or link.by_class else None,
-        "attempt": None if decision.ordered is None else _order(decision.ordered),
+        "attempt": ordered,
         "dispatch": None
         if decision.dispatch is None
         else {"head_key": decision.dispatch, "head_sha": head_sha, "workflow": DISPATCH_WORKFLOW},

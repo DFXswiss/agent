@@ -6,4 +6,4 @@
 -- without an outcome (the daemon stopped in its merge call, or the call's answer was lost) is settled `merged` only by
 -- a merge of exactly that head (`github.automerge.merged_now`). Null for a row written before this column; such a row
 -- is settled by its `head_key` as before only while the order still names it, else it is never settled `merged`.
-ALTER TABLE runner.auto_merge_attempt ADD COLUMN head_sha text CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$');
+ALTER TABLE runner.auto_merge_attempt ADD COLUMN head_sha text CHECK (head_sha ~ '^([0-9a-f]{40}|[0-9a-f]{64})$');

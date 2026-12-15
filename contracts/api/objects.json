@@ -7439,6 +7439,14 @@
               "type": "null"
             }
           ]
+        },
+        "change_class": {
+          "description": "ADR-1316 P5: only in the report's answer that orders the attempt of a link merged by its class (by_class) - the class of the head in the hub's own facts, which the merge comment names",
+          "type": "string",
+          "enum": [
+            "markdown",
+            "tests"
+          ]
         }
       },
       "required": [
@@ -7971,6 +7979,14 @@
                     {
                       "type": "null"
                     }
+                  ]
+                },
+                "guard_source": {
+                  "description": "ADR-1316 P5: only with the reason guard - the source of the guard's state in the hub's own facts (status: the guard workflow's commit status, approval: the approval gate's check run), which the device words in the notice",
+                  "type": "string",
+                  "enum": [
+                    "status",
+                    "approval"
                   ]
                 }
               },

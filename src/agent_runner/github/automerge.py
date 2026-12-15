@@ -222,7 +222,7 @@ import base64
 import contextlib
 import json
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -343,6 +343,12 @@ class Attempt:
     merge_method: str = "merge"
     """The method of the merge call the hub chose (module docstring, "Attempt"); an order without it is out of
     form."""
+    head_sha: str = ""
+    """The head the hub ordered the merge of, in the clear (ADR-1316 P5: the hub's own facts); an order without it is
+    out of form."""
+    change_class: str | None = None
+    """The class of the head the hub decided on (`markdown`, `tests`) for a link it merges by its class
+    (`Order.by_class`, module docstring "Classes"): the merge comment names it; None for any other attempt."""
 
 
 @dataclass(frozen=True)
@@ -410,17 +416,22 @@ def _names(value: object, low: int, high: int) -> tuple[str, ...] | None:
 
 
 def attempt_of(value: object) -> Attempt | None:
-    """An attempt `{id, head_key, facts_key, merge_method}` in its form, else None (also without a method of
-    `ORDERED_METHODS`: the device chooses none of its own)."""
+    """An attempt `{id, head_key, facts_key, merge_method, head_sha}` in its form, else None (also without a method of
+    `ORDERED_METHODS` or without the head in the clear: the device chooses none of its own and reads no head key)."""
     if not isinstance(value, Mapping):
         return None
     ident, head, facts = value.get("id"), value.get("head_key"), value.get("facts_key")
-    method = value.get("merge_method")
+    method, sha = value.get("merge_method"), value.get("head_sha")
     if not isinstance(ident, str) or not UUID_RE.fullmatch(ident) or method not in ORDERED_METHODS:
         return None
     if not isinstance(head, str) or not KEY_RE.fullmatch(head) or not isinstance(facts, str):
         return None
-    return Attempt(ident, head, facts, str(method)) if KEY_RE.fullmatch(facts) else None
+    if not isinstance(sha, str) or not ops.SHA_RE.fullmatch(sha):
+        return None
+    change = value.get("change_class")
+    if change is not None and change not in CLASS_NAMES:
+        return None
+    return Attempt(ident, head, facts, str(method), sha, change) if KEY_RE.fullmatch(facts) else None
 
 
 def pending_of(value: object) -> str | None:
@@ -1584,8 +1595,8 @@ async def read_facts(
 # -- the device's records ----------------------------------------------------------------------------------------------
 
 BEGIN = (
-    "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag, head_key) VALUES (%s, %s, %s, %s, %s, %s)"
-    " ON CONFLICT (id) DO NOTHING RETURNING id"
+    "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag, head_key, head_sha)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id"
 )
 UNBEGUN = (
     "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag, outcome, done_at)"
@@ -1593,7 +1604,7 @@ UNBEGUN = (
 )
 FINISH = "UPDATE runner.auto_merge_attempt SET outcome = %s, code = %s, done_at = now() WHERE id = %s"
 UNREPORTED = (
-    "SELECT id::text, outcome, code, head_key FROM runner.auto_merge_attempt WHERE wg_id = %s AND epoch = %s"
+    "SELECT id::text, outcome, code, head_sha FROM runner.auto_merge_attempt WHERE wg_id = %s AND epoch = %s"
     " AND tag = %s AND reported_at IS NULL ORDER BY created_at, id LIMIT 1"
 )
 ACKNOWLEDGE = (
@@ -1609,9 +1620,10 @@ SETTLE = "UPDATE runner.auto_merge_attempt SET reported_at = now() WHERE id = AN
 
 
 async def begin(env: SessionEnv, target: Target, attempt: Attempt) -> bool:
-    """Write the attempt's row with the head key it was ordered for (`outcome_of` settles a row without an outcome only
-    by a merge of exactly that head); False when it has one already (carried out before: never again)."""
-    row = (attempt.id, target.task_id, target.wg_id, target.epoch, target.tag, attempt.head_key)
+    """Write the attempt's row with the head it was ordered for, by its key and in the clear (`outcome_of` settles a row
+    without an outcome only by a merge of exactly that head); False when it has one already (carried out before: never
+    again)."""
+    row = (attempt.id, target.task_id, target.wg_id, target.epoch, target.tag, attempt.head_key, attempt.head_sha)
     async with env.transaction() as conn:
         cur = await conn.execute(BEGIN, row)
         return await cur.fetchone() is not None
@@ -1738,13 +1750,6 @@ async def merge_call(
     return (MERGED, None) if data.get("merged") is True else (REFUSED, "upstream_error")
 
 
-def same(found: Read, attempt: Attempt, base_ref: str) -> bool:
-    """The facts read under the lock are the ones the hub decided on (head key and facts key) and on the base the lock
-    serialises (a pull request retargeted meanwhile is not)."""
-    keys = (found.facts["head_key"], found.facts["facts_key"])
-    return keys == (attempt.head_key, attempt.facts_key) and found.base_ref == base_ref
-
-
 async def merge_checks(
     env: SessionEnv, client: GitHubClient, settings: WorkgroupSettings, *, target: Target, head: str, base_ref: str
 ) -> tuple[str, str | None] | None:
@@ -1780,58 +1785,75 @@ async def merge_checks(
     return None if refused is None else (REFUSED, "merge_outdated")
 
 
-async def _carried(
-    env: SessionEnv,
-    target: Target,
-    order: Order,
-    attempt: Attempt,
-    reader: Callable[[], Awaitable[Read | None]],
-    *,
-    seen: list[Read],
-) -> tuple[str, str | None]:
+def still(pull: Mapping[str, Any], attempt: Attempt, base_ref: str) -> bool:
+    """The pull request read under the lock is still the one the hub decided on: open, at exactly the ordered head, on
+    the base the lock serialises (a pull request retargeted meanwhile is not) and mergeable without a conflict (ADR-1316
+    P5: the attempt reads only the head and `mergeable` again, every other fact is the hub's)."""
+    head = ops.obj(pull.get("head")).get("sha")
+    base = ops.obj(pull.get("base")).get("ref")
+    if pull.get("state") != "open" or pull.get("merged") is True or head != attempt.head_sha or base != base_ref:
+        return False
+    return pull.get("mergeable") is True and pull.get("mergeable_state") == "clean"
+
+
+async def duties_hold(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any]) -> bool:
+    """Decision D4 under the lock (ADR-695 section 10, decision A of ADR-1316 P5): the merge account's own GitHub user
+    (`FactsApi.resolve_own_user`, in a worker thread) is neither the pull request's author nor the author or committer
+    of any of its commits (`duties_apart`). `merge._decide` does not check it - it judges the workgroup's criteria and
+    separate duties of sessions -, so the attempt reads exactly this: the pull request's commits and the merger's own
+    user, never a fact the device reports. False when one of them does not read, or the list may be cut (fail
+    closed)."""
+    api = FactsApi(client, asyncio.get_running_loop())
+    try:
+        merger, _login = await asyncio.to_thread(api.resolve_own_user)
+    except Exception:  # the guard's own error or a failed read: no merger is known, nothing merges
+        return False
+    user = pull.get("user")
+    author = user.get("id") if isinstance(user, dict) else None
+    if type(author) is not int or author == merger:
+        return False
+    listed = [ops.obj(item) for item in await client.items(f"/repos/{repo}/pulls/{number}/commits")]
+    return len(listed) < MAX_COMMITS and duties_apart(merger, listed)
+
+
+async def _carried(env: SessionEnv, target: Target, order: Order, attempt: Attempt) -> tuple[str, str | None]:
     """The attempt under `github.merge`'s lock of the repository and base (`merge.serialised`, ADR-855 section 1): the
-    base read first, then under the lock the facts read again and compared (`same`), `github.merge`'s own checks
-    (`merge_checks`), and only then the merge call. A failure once the call answered (letting go of the reader's
-    client) does not change its outcome. `seen` takes the facts the merge call was made on."""
+    base read first, then under the lock the pull request read again (`still`: the ordered head, the base, mergeable),
+    decision D4 (`duties_hold`), `github.merge`'s own checks (`merge_checks`), and only then the merge call at exactly
+    the ordered head. A failure once the call answered (letting go of the client) does not change its outcome."""
     called: list[tuple[str, str | None]] = []
     try:
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
             base_ref = str((await merge._pull(client, target.repo, target.number))["base_ref"])
             async with merge.serialised(env.context.pool, merge.lock_key(target.repo, base_ref), base_ref):
-                found = await reader()
-                if found is None or not same(found, attempt, base_ref):
+                path = f"/repos/{target.repo}/pulls/{target.number}"
+                pull = ops.obj((await client.request("GET", path)).data)
+                if not still(pull, attempt, base_ref):
                     return OUTDATED, None
+                if not await duties_hold(client, target.repo, target.number, pull):
+                    # the merger is the author or a committer of the change: refused loudly with its code, which the
+                    # hub names to the session (`tell`), never a silent hold
+                    return REFUSED, "rights_denied"
                 refused = await merge_checks(
-                    env, client, settings, target=target, head=found.head_sha, base_ref=base_ref
+                    env, client, settings, target=target, head=attempt.head_sha, base_ref=base_ref
                 )
                 if refused is not None:
                     return refused
-                seen.append(found)
-                called.append(await merge_call(env, target, order, found.head_sha, attempt.merge_method))
+                called.append(await merge_call(env, target, order, attempt.head_sha, attempt.merge_method))
     except Exception:
         if not called:
             raise
     return called[0]
 
 
-async def carry_out(
-    env: SessionEnv,
-    target: Target,
-    order: Order,
-    attempt: Attempt,
-    *,
-    read: Callable[[], Awaitable[Read | None]] | None = None,
-) -> str | None:
+async def carry_out(env: SessionEnv, target: Target, order: Order, attempt: Attempt) -> str | None:
     """Carry out the attempt the hub ordered (module docstring, "Attempt"); its outcome, None when this device carried
     it out before, `UNSETTLED` when the merge call's answer was lost and GitHub does not report the pull request merged
-    at the ordered head yet (the row then keeps no outcome until `outcome_of` settles it on a later round).
-    `read`: the facts' reader (`facts_of`)."""
+    at the ordered head yet (the row then keeps no outcome until `outcome_of` settles it on a later round)."""
     if not await begin(env, target, attempt):
         return None
-    reader = read or (lambda: facts_of(env, target, order))
-    seen: list[Read] = []
     try:
-        outcome, code = await _carried(env, target, order, attempt, reader, seen=seen)
+        outcome, code = await _carried(env, target, order, attempt)
     except ops.NotConnected:
         outcome, code = REFUSED, "github_not_connected"
     except Exception:
@@ -1839,8 +1861,9 @@ async def carry_out(
         # merge onto the base ran out (`merge.BUSY`, an `OperationFailed`), or the base or the checks did not read -
         # nothing was called and nothing about the head is refused, the hub decides again
         outcome, code = OUTDATED, None
-    lost = outcome == REFUSED and code == "upstream_error" and seen
-    merged = await merged_now(env, target, order, attempt.head_key) if lost else False
+    # only `merge_call` answers `upstream_error`: the call was made
+    lost = outcome == REFUSED and code == "upstream_error"
+    merged = await merged_now(env, target, order, attempt.head_sha) if lost else False
     if lost and not merged:
         # the merge call was made and its answer was lost or out of form, and GitHub does not report the pull request
         # merged at the ordered head - or cannot be read - right now: GitHub may still complete the merge moments
@@ -1857,8 +1880,8 @@ async def carry_out(
         outcome, code = MERGED, None
     await finish(env, attempt.id, outcome, code)
     env.log(f"runner.github auto_merge session_id={target.session_id} outcome={outcome} code={code or '-'}")
-    if outcome == MERGED and order.by_class and seen:
-        await report_merge(env, target, order, seen[0])
+    if outcome == MERGED and order.by_class and attempt.change_class is not None:
+        await report_merge(env, target, order, attempt.change_class, attempt.head_sha)
     return outcome
 
 
@@ -1874,38 +1897,34 @@ def merge_comment(change: str, head: str) -> str:
     )
 
 
-async def report_merge(env: SessionEnv, target: Target, order: Order, found: Read) -> bool:
-    """Post `merge_comment` on the merged pull request with the merge account; False when it could not be posted (the
-    merge stands, nothing is tried again)."""
-    change = found.facts.get("change_class")
+async def report_merge(env: SessionEnv, target: Target, order: Order, change: str, head: str) -> bool:
+    """Post `merge_comment` of the class the hub ordered the attempt with (`Attempt.change_class`) on the merged pull
+    request with the merge account; False when it could not be posted (the merge stands, nothing is tried again)."""
     if change not in CLASS_TITLES:
         return False
     path = f"/repos/{target.repo}/issues/{target.number}/comments"
     try:
         async with merger_client(env, target, order, "github.comment") as (client, _settings):
-            await client.request("POST", path, body={"body": merge_comment(str(change), found.head_sha)})
+            await client.request("POST", path, body={"body": merge_comment(change, head)})
     except Exception as exc:  # the merge happened; the comment is its report only
         env.log(f"runner.github auto_merge comment_failed session_id={target.session_id} error={type(exc).__name__}")
         return False
     return True
 
 
-async def merged_now(env: SessionEnv, target: Target, order: Order, head_key: str | None) -> bool | None:
-    """Whether GitHub reports the pull request merged at exactly the head of `head_key`, the head the hub ordered the
-    attempt for (a merge of another head, a person's merge of a newer one, is no outcome of the attempt: False); None
-    when it cannot be read. Without a head key - a row written before the device recorded it - no merge can be the
-    attempt's: False (Review 2 of #1228 at 92738b7, fail closed)."""
+async def merged_now(env: SessionEnv, target: Target, order: Order, head_sha: str | None) -> bool | None:
+    """Whether GitHub reports the pull request merged at exactly `head_sha`, the head the hub ordered the attempt for
+    (a merge of another head, a person's merge of a newer one, is no outcome of the attempt: False); None when it
+    cannot be read. Without a head - a row written before the device recorded it in the clear (ADR-1316 P5) - no merge
+    can be the attempt's: False (Review 2 of #1228 at 92738b7, fail closed)."""
     try:
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, _settings):
             pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
     except Exception:
         return None
-    if pull.get("merged") is not True or head_key is None:
+    if pull.get("merged") is not True or head_sha is None:
         return False
-    sha = ops.obj(pull.get("head")).get("sha")
-    if not isinstance(sha, str) or not ops.SHA_RE.fullmatch(sha):
-        return False
-    return prnotice.head_key(target.keys.head, head_sha=sha, tag=target.tag) == head_key
+    return ops.obj(pull.get("head")).get("sha") == head_sha
 
 
 async def outcome_of(
@@ -1927,8 +1946,8 @@ async def outcome_of(
         # the head of the attempt - the order's when it still names it, else the one its row recorded (an attempt the
         # order names only by its ID) - so only a merge of exactly that head is its outcome
         ordered = order.attempt if order is not None and order.attempt is not None else None
-        head_key = ordered.head_key if ordered is not None and ordered.id == ident else recorded
-        merged = None if order is None else await merged_now(env, target, order, head_key)
+        head = ordered.head_sha if ordered is not None and ordered.id == ident else recorded
+        merged = None if order is None else await merged_now(env, target, order, head)
         if merged is None:
             return None
         # not merged after a merge call without a clear answer: `outdated` with `upstream_error`, which the hub counts
@@ -1938,34 +1957,19 @@ async def outcome_of(
     return {"id": ident, "outcome": str(outcome), "code": code}
 
 
-Head = tuple[str, str, str | None]
-"""What a round read of a link's head for the notices (`item`): its key, the head and the fact `guard_source` (None
-when the facts carry none)."""
-
-
-async def item(
-    env: SessionEnv, target: Target, raw: object, heads: dict[tuple[str, int, str], Head] | None = None
-) -> dict[str, Any]:
-    """The `auto_merge` of the link's report item: an ordered attempt carried out first, then the facts of the head as
-    it is now, and the outcome the hub has not taken yet (module docstring); for a pending attempt nothing is carried
-    out or read, an attempt without a row is recorded `outdated` (`unbegun`), and the outcome is reported. `heads`
-    takes the head key, the head and the guard's source of the facts read, by link (`tell_text` names the head the
-    hub's `tell` means and the source of a red guard)."""
+async def item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any]:
+    """The `auto_merge` of the link's report item: an ordered attempt carried out first, then the outcome the hub has
+    not taken yet (module docstring); for a pending attempt nothing is carried out, an attempt without a row is recorded
+    `outdated` (`unbegun`), and the outcome is reported. The device reads no facts (ADR-1316 P5: the hub builds them
+    itself), so the item carries the attempt only."""
     order = order_of(raw)
-    found = None
     unsettled = None
     if order is not None:
         if order.pending is not None:
             await unbegun(env, target, order.pending)
         elif order.attempt is not None and await carry_out(env, target, order, order.attempt) == UNSETTLED:
             unsettled = order.attempt.id  # settled on a later round only (`outcome_of`)
-        if order.pending is None and order.identity_id is not None:
-            found = await facts_of(env, target, order)
-    if found is not None and heads is not None:
-        source = found.facts.get("guard_source")
-        heads[target.key] = (str(found.facts["head_key"]), found.head_sha, None if source is None else str(source))
-    attempt = await outcome_of(env, target, order, unsettled=unsettled)
-    return {"facts": None if found is None else found.facts, "attempt": attempt}
+    return {"attempt": await outcome_of(env, target, order, unsettled=unsettled)}
 
 
 # -- the orders of the answer: the light checks and the notice to the task ---------------------------------------------
@@ -1984,16 +1988,19 @@ async def dispatch(
     other failure of a call adds the notice `dispatch_failed` with its code (`failure_code`, for example GitHub's `403`
     of a merge account without `actions: write`)."""
     head_key, workflow = _field(wanted, "head_key"), _field(wanted, "workflow")
+    wanted_sha = _field(wanted, "head_sha")
     if order.identity_id is None or not isinstance(head_key, str) or not KEY_RE.fullmatch(head_key):
         return False
     if not isinstance(workflow, str) or not WORKFLOW_RE.fullmatch(workflow):
         return False
+    if not isinstance(wanted_sha, str) or not ops.SHA_RE.fullmatch(wanted_sha):
+        return False  # the head in the clear the hub names (ADR-1316 P5): the device reads no head key of its own
     started = False
     try:
         async with merger_client(env, target, order, DISPATCH_TYPE) as (client, _settings):
             pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
             head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE)
-            if prnotice.head_key(target.keys.head, head_sha=head, tag=target.tag) != head_key:
+            if head != wanted_sha:
                 env.log(f"runner.github auto_merge dispatch_moved session_id={target.session_id}")
                 return False
             _base, default = await _branches(client, target.repo, pull)
@@ -2006,7 +2013,16 @@ async def dispatch(
             missing = started and isinstance(exc, GitHubError) and exc.status == 404
             event = NO_WORKFLOW if missing else NOT_DISPATCHED
             code = None if missing else failure_code(exc)
-            told.append({"event": event, "reason": None, "code": code, "head_key": head_key, "workflow": workflow})
+            told.append(
+                {
+                    "event": event,
+                    "reason": None,
+                    "code": code,
+                    "head_key": head_key,
+                    "head_sha": wanted_sha,
+                    "workflow": workflow,
+                }
+            )
         return False
     env.log(f"runner.github auto_merge dispatched session_id={target.session_id}")
     return True
@@ -2022,14 +2038,16 @@ async def ready(
     the head moved, the pull request is no draft any more or any call failed (nothing is tried again: the hub orders
     once per head); a failed call adds the notice `not_ready` with its code (`failure_code`) to `told`, because the
     task would otherwise wait for a draft nobody marks ready."""
-    head_key = _field(wanted, "head_key")
+    head_key, wanted_sha = _field(wanted, "head_key"), _field(wanted, "head_sha")
     if order.identity_id is None or not isinstance(head_key, str) or not KEY_RE.fullmatch(head_key):
         return False
+    if not isinstance(wanted_sha, str) or not ops.SHA_RE.fullmatch(wanted_sha):
+        return False  # the head in the clear the hub names (ADR-1316 P5)
     try:
         async with merger_client(env, target, order, READY_TYPE) as (client, _settings):
             pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
             head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE)
-            if prnotice.head_key(target.keys.head, head_sha=head, tag=target.tag) != head_key:
+            if head != wanted_sha:
                 env.log(f"runner.github auto_merge ready_moved session_id={target.session_id}")
                 return False
             if pull.get("draft") is not True:
@@ -2039,7 +2057,15 @@ async def ready(
     except Exception as exc:  # the order of one head only: the hub does not order it again for the same head
         env.log(f"runner.github auto_merge ready_failed session_id={target.session_id} error={type(exc).__name__}")
         if told is not None:
-            told.append({"event": NOT_READY, "reason": None, "code": failure_code(exc), "head_key": head_key})
+            told.append(
+                {
+                    "event": NOT_READY,
+                    "reason": None,
+                    "code": failure_code(exc),
+                    "head_key": head_key,
+                    "head_sha": wanted_sha,
+                }
+            )
         return False
     env.log(f"runner.github auto_merge readied session_id={target.session_id}")
     return True
@@ -2124,7 +2150,8 @@ REFUSERS: Mapping[str, str] = {
     "github_not_connected": "The device (the workgroup's merge account could not be opened)",
     "rights_denied": (
         "GitHub (its rules, or the merge account's rights) or the device's own check right before the merge call (a"
-        " protected base, the merge criteria, the text, the reviews or the light checks)"
+        " protected base, the merge criteria, the text, the reviews or the light checks, or the merge account is the"
+        " author or a committer of the pull request - decision D4 of ADR-695)"
     ),
     "merge_outdated": "GitHub (409, the head moved) or the device's own migration check against the base",
 }
@@ -2132,8 +2159,8 @@ REFUSERS: Mapping[str, str] = {
 both GitHub's answer and the device's own check give names both."""
 UNKNOWN_REFUSER = "GitHub or the device's own check right before the merge call"
 """Who refused a merge whose code `REFUSERS` does not know."""
-UNKNOWN_HEAD = "the head the hub decided on (this device did not read it)"
-"""The head of a notice whose head this device did not read (`tell_text`): the notice is handed all the same."""
+UNKNOWN_HEAD = "the head the hub decided on (its answer did not name it)"
+"""The head of a notice whose `tell` names no head in the clear (`tell_text`): the notice is handed all the same."""
 READ_REASONS = ("read_throttled", "read_failed", "not_core", "not_read_yet")
 """The hub's reasons when it has no facts of the head (ADR-1316 P5, `agent_hub.automerge.reads`): told once per new
 reason with what the hub knows (`read_text`), whatever head this device read."""
@@ -2145,17 +2172,13 @@ READ_TEXT = (
 READ_WORDS: Mapping[str, str] = {
     "read_throttled": "the hub's reader of the core repositories is held by GitHub's rate limit{until}{github}",
     "read_failed": "the hub's read of the repository failed{github}",
-    "read_failed_device": (
-        "this device could not read the facts of the head with the workgroup's merge account (the hub reads the pull"
-        " request itself)"
-    ),
     "not_core": (
         "the repository is not one of the core repositories the hub reads itself, so it has no facts of the head (the"
         " owner's decision D-2 of ADR-1316 on other repositories is open)"
     ),
     "not_read_yet": "the hub has not read the pull request yet{within}",
 }
-"""The words of each reason without facts (`read_text`); `read_failed` of the device (`source` `device`) has its own."""
+"""The words of each reason without facts (`read_text`)."""
 
 
 def _when(value: object) -> str | None:
@@ -2172,7 +2195,7 @@ def read_text(reason: object, detail: object, repo: str, number: int) -> str | N
     if reason not in READ_REASONS:
         return None
     found = detail if isinstance(detail, dict) else {}
-    key = "read_failed_device" if reason == "read_failed" and found.get("source") == "device" else str(reason)
+    key = str(reason)
     code, status, message = found.get("code"), found.get("status"), found.get("message")
     said = [
         part
@@ -2199,12 +2222,14 @@ def read_text(reason: object, detail: object, repo: str, number: int) -> str | N
     return READ_TEXT.format(repo=repo, number=number, reason=words)
 
 
-def tell_text(tell: object, repo: str, number: int, head: str | None, guard_source: object = None) -> str | None:
-    """The notice of the hub's `tell` (`TELL_TEXTS`) for the head it names (`UNKNOWN_HEAD` when the device did not read
-    it), the reason `guard` in the words of its source (`GUARD_TEXTS`, `guard_source` of the head's facts), a reason
-    without facts with the hub's detail (`read_text`); None for a `tell` out of form or a waiting reason without a
-    text."""
+def tell_text(tell: object, repo: str, number: int) -> str | None:
+    """The notice of the hub's `tell` (`TELL_TEXTS`) for the head it names in the clear (`head_sha`; `UNKNOWN_HEAD`
+    without one), the reason `guard` in the words of its source (`GUARD_TEXTS`, the tell's `guard_source` from the
+    hub's facts), a reason without facts with the hub's detail (`read_text`); None for a `tell` out of form or a
+    waiting reason without a text."""
     event, reason, code = _field(tell, "event"), _field(tell, "reason"), _field(tell, "code")
+    sha, guard_source = _field(tell, "head_sha"), _field(tell, "guard_source")
+    head = sha if isinstance(sha, str) and ops.SHA_RE.fullmatch(sha) else None
     if event == "waiting" and reason in READ_REASONS:
         return read_text(reason, _field(tell, "detail"), repo, number)
     template = TELL_TEXTS.get(str(event))
@@ -2241,4 +2266,4 @@ async def unopened_item(env: SessionEnv, target: Target, raw: object) -> dict[st
     named = order.pending if order.attempt is None else order.attempt.id
     if named is not None:
         await unbegun(env, target, named)
-    return {"facts": None, "attempt": await outcome_of(env, target, None)}
+    return {"attempt": await outcome_of(env, target, None)}

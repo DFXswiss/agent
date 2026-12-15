@@ -1762,7 +1762,9 @@ def test_a_finished_head_that_cannot_be_merged_is_told_once(
     and reason, as the audit event), and the link shows the reason."""
     by_default(checkpoints)
     [first] = full(checkpoints, merge_item(facts(**changes)))
-    assert first["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD}
+    # a red guard names its source from the hub's own facts, which the device words (ADR-1316 P5)
+    source = {"guard_source": "approval"} if reason == "guard" else {}
+    assert first["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD, **source}
     assert first["dispatch"] is None
     [again] = full(checkpoints, merge_item(facts(**changes)))
     assert again["tell"] is None
@@ -1818,7 +1820,8 @@ def test_a_reason_that_becomes_one_to_tell_while_it_stays_is_told_once(
     assert (first["reason"], first["tell"]) == (reason, None)
     assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(None,)]
     [told] = full(checkpoints, merge_item(facts(**after, facts_key=OTHER_FACTS)))
-    assert told["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD}
+    source = {"guard_source": after["guard_source"]} if reason == "guard" else {}  # the hub's facts name the source
+    assert told["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD, **source}
     assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(f"{hub_key(HEAD)} {reason}",)]
     [again] = full(checkpoints, merge_item(facts(**after, facts_key=THIRD_FACTS)))
     assert again["tell"] is None
@@ -1860,7 +1863,7 @@ def test_missing_light_checks_are_started_once_per_head_and_the_head_merges_once
     ]
     [ordered_] = decided(checkpoints, merge_item(facts(facts_key=THIRD_FACTS)))
     assert (ordered_["state"], ordered_["attempt"]["merge_method"]) == ("merging", "merge")
-    assert state_rows(checkpoints) == [("merging", None, True, HEAD, "merge")]
+    assert state_rows(checkpoints) == [("merging", None, True, hub_key(HEAD), "merge")]
     rows = audit_rows(desk, store.AUDIT)
     assert [(row[3]["event"], row[3]["reason"]) for row in rows] == [
         ("dispatched", "checks"),
@@ -2100,6 +2103,23 @@ def test_a_class_is_only_audited(checkpoints: Checkpoints) -> None:
         ("guard", "none"),
         ("protected_path", "markdown"),
     ]
+
+
+@pytest.mark.parametrize(("value", "change", "named"), [("inherit", "markdown", True), ("on", "markdown", False)])
+def test_the_order_of_a_classed_link_names_the_class_of_its_head(
+    checkpoints: Checkpoints, value: str, change: str, named: bool
+) -> None:
+    """ADR-1316 P5: the device reads no facts, so the hub names the class it decided a classed link on in the order
+    of the report's answer (`change_class`), and the device's merge comment names it; a link a setting or the mode
+    wants is merged without the class."""
+    by_default(checkpoints)
+    if value != "inherit":
+        assert setting(checkpoints, value)[0] == 200
+    [found] = full(checkpoints, merge_item(facts(change_class=change)))
+    assert found["state"] == "merging"
+    assert ("change_class" in found["attempt"]) == named
+    if named:
+        assert found["attempt"]["change_class"] == change
 
 
 def test_the_facts_of_the_owners_rule_are_checked_like_their_contract(checkpoints: Checkpoints) -> None:

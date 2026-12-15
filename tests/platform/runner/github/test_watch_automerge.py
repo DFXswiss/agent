@@ -17,7 +17,6 @@ from typing import Any
 
 import pytest
 
-from agent_runner.crypto import prnotice
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import automerge, merge, watch
 from agent_runner.github.ops import READ_CONTENTS
@@ -97,46 +96,76 @@ def order(**changes: Any) -> dict[str, Any]:
     return found
 
 
+MERGER_ID = 900
+"""The merge account's own GitHub user (`automerge.duties_hold`)."""
+HEAD_KEY = "A" * 43
+FACTS_KEY = "B" * 42 + "A"
+"""The hub's opaque keys of the head and the facts it decided on (ADR-1316 P5: the device computes none)."""
+
+
+def attempt_of(head: str = HEAD, **changes: Any) -> dict[str, Any]:
+    """An attempt as the hub orders it: its keys and the head in the clear."""
+    return {
+        "id": str(uuid7()),
+        "head_key": HEAD_KEY,
+        "facts_key": FACTS_KEY,
+        "merge_method": "merge",
+        "head_sha": head,
+        **changes,
+    }
+
+
 @dataclass
 class World:
-    """The facts' reader and the merge account's client, replaced and recorded."""
+    """The merge account's client, replaced and recorded; the device reads no facts any more (ADR-1316 P5), so `reads`
+    stays empty unless a read slips back in."""
 
     head: str = HEAD
-    facts: dict[str, Any] = field(default_factory=lambda: dict(FACTS))
     unread: bool = False
+    """GitHub does not answer the pull request under the merge lock."""
     reads: list[tuple[str, int, str | None]] = field(default_factory=list)
     merges: list[tuple[str, str, Any]] = field(default_factory=list)
     opened: list[tuple[str, str | None]] = field(default_factory=list)
 
-    def read(self, target: automerge.Target) -> automerge.Read:
-        keys = {
-            "head_key": prnotice.head_key(target.keys.head, head_sha=self.head, tag=target.tag),
-            "facts_key": prnotice.facts_key(target.keys.facts, facts=self.facts, head_sha=self.head, tag=target.tag),
-        }
-        return automerge.Read({**keys, **self.facts}, self.head, "develop")
-
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        async def facts_of(env: Any, target: automerge.Target, ordered: automerge.Order) -> automerge.Read | None:
-            self.reads.append((target.repo, target.number, ordered.identity_id))
-            return None if self.unread else self.read(target)
-
         world = self
 
+        async def facts_of(env: Any, target: automerge.Target, ordered: automerge.Order) -> None:
+            world.reads.append((target.repo, target.number, ordered.identity_id))
+
         class Client:
-            """The merge account's client: the pull request as `github.merge`'s checks read it, the green light check
-            of the head (`light_answers`), and the merge."""
+            """The merge account's client: the pull request as `github.merge`'s checks read it, the merger's own user
+            and the commits (decision D4), the green light check of the head (`light_answers`), and the merge."""
+
+            api_url = "https://api.github.com"
+            company_app = None
+            bot_id = None
 
             async def request(self, method: str, path: str, *, body: Any = None, **_: Any) -> Any:
+                if method == "GET" and path == "/user":
+                    own = {"data": {"id": MERGER_ID, "login": "merger"}, "status": 200, "headers": {}}
+                    return type("Answer", (), own)()
                 if method == "GET":
                     light = light_answers.answer(path)
                     base = light_answers.base("develop", "develop", REPO)
                     head = {"sha": world.head, "ref": "feature"}
-                    pull = {"state": "open", "head": head, "base": base}
+                    pull = {
+                        "state": "open",
+                        "head": head,
+                        "base": base,
+                        "user": {"id": 3},
+                        "mergeable": True,
+                        "mergeable_state": "clean",
+                    }
+                    if light is None and world.unread:
+                        raise RuntimeError("GitHub does not answer")
                     return type("Answer", (), {"data": pull if light is None else light, "status": 200})()
                 world.merges.append((method, path, body))
                 return type("Answer", (), {"data": {"merged": True}, "status": 200})()
 
-            async def items(self, path: str, *, key: str, **_: Any) -> list[Any]:
+            async def items(self, path: str, *, key: str | None = None, **_: Any) -> list[Any]:
+                if path.endswith("/commits"):
+                    return [{"sha": world.head, "author": {"id": 3}, "committer": {"id": 3}}]
                 return list(light_answers.answer(path)[key])
 
         async def migration_refusal(*_args: Any, **_kwargs: Any) -> None:
@@ -152,16 +181,6 @@ class World:
         monkeypatch.setattr(automerge, "facts_of", facts_of)
         monkeypatch.setattr(automerge, "merger_client", merger_client)
         monkeypatch.setattr(merge, "migration_refusal", migration_refusal)
-
-
-def attempt_of(found: automerge.Read, **changes: Any) -> dict[str, Any]:
-    return {
-        "id": str(uuid7()),
-        "head_key": found.facts["head_key"],
-        "facts_key": found.facts["facts_key"],
-        "merge_method": "merge",
-        **changes,
-    }
 
 
 async def candidate(r: R10, hub: Hub, sid: str, raw: Any = None) -> str:
@@ -208,12 +227,13 @@ def test_an_item_without_auto_merge_is_read_and_reported_as_before(
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
 
-def test_a_candidate_reports_its_facts_and_the_merge_the_hub_orders_is_carried_out_once(
+def test_a_candidate_reports_no_facts_and_the_merge_the_hub_orders_is_carried_out_once(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The order of the answer is carried out right after the report with the merge account at exactly the head; its
-    outcome goes with the next report until the hub's answer took it; the same attempt in the assignment (the hub has
-    not seen the outcome yet) and after a restart is never carried out again."""
+    """ADR-1316 P5: a candidate's item carries no facts - the hub builds them itself. The order of the answer is carried
+    out right after the report with the merge account at exactly the ordered head; its outcome goes with the next
+    report until the hub's answer took it; the same attempt in the assignment (the hub has not seen the outcome yet)
+    and after a restart is never carried out again."""
     github = start_github(world=world())
     hub = MergeHub()
     with_hub(monkeypatch, hub)
@@ -226,18 +246,9 @@ def test_a_candidate_reports_its_facts_and_the_merge_the_hub_orders_is_carried_o
         assert await watch.run_once(deliverer) == 1
         report = hub.reports[-1]
         assert report["state"] == "clean"  # the watch's own state as before
-        assert report["auto_merge"]["attempt"] is None
-        facts = report["auto_merge"]["facts"]
-        assert {key: facts[key] for key in FACTS} == FACTS
-        assert automerge.KEY_RE.fullmatch(facts["head_key"])
-        assert automerge.KEY_RE.fullmatch(facts["facts_key"])
-        assert state.reads == [(REPO, 1, IDENTITY)]
-        ordered = {
-            "id": str(uuid7()),
-            "head_key": facts["head_key"],
-            "facts_key": facts["facts_key"],
-            "merge_method": "merge",
-        }
+        assert report["auto_merge"] == {"attempt": None}  # no facts: the device reads none
+        assert (state.reads, state.opened) == ([], [])
+        ordered = attempt_of()
         hub.orders[tag] = ordered
         await watch.run_once(deliverer)  # the answer orders the merge: carried out after the report
         assert state.merges == [("PUT", f"/repos/{REPO}/pulls/1/merge", {"sha": HEAD, "merge_method": "merge"})]
@@ -259,12 +270,12 @@ def test_a_candidate_reports_its_facts_and_the_merge_the_hub_orders_is_carried_o
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
 
-@pytest.mark.parametrize("change", ["head", "facts", "unread"])
-def test_an_order_on_a_stale_head_or_changed_facts_is_outdated_without_a_merge(
+@pytest.mark.parametrize("change", ["head", "unread"])
+def test_an_order_on_a_stale_head_is_outdated_without_a_merge(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    """The assignment's order is carried out before the facts of the report are read; the facts read right before the
-    merge call are not the ones the hub decided on, so nothing merges and the attempt is `outdated`."""
+    """The assignment's order is carried out in the round; the pull request read under the merge lock is not at the
+    head the hub ordered (or does not read), so nothing merges and the attempt is `outdated`."""
     github = start_github(world=world())
     hub = MergeHub()
     with_hub(monkeypatch, hub)
@@ -275,36 +286,27 @@ def test_an_order_on_a_stale_head_or_changed_facts_is_outdated_without_a_merge(
         sid, deliverer = await checked_out(r)
         tag = await candidate(r, hub, sid)
         await watch.run_once(deliverer)
-        facts = merged_part(hub)["facts"]
-        ordered = {
-            "id": str(uuid7()),
-            "head_key": facts["head_key"],
-            "facts_key": facts["facts_key"],
-            "merge_method": "merge",
-        }
+        ordered = attempt_of()
         if change == "head":
             state.head = OTHER  # a push after the hub decided
-        elif change == "facts":
-            state.facts = {**FACTS, "approvals": 1}  # the facts changed since
         else:
             state.unread = True
         hub.items[0]["auto_merge"] = order(attempt=ordered)
         await watch.run_once(deliverer)
         assert state.merges == []
-        assert state.opened == [(READ_CONTENTS, IDENTITY)]  # only the base was read
+        assert state.opened == [(READ_CONTENTS, IDENTITY)]  # only the attempt's reads
         report = merged_part(hub)
-        assert report["attempt"] == {"id": ordered["id"], "outcome": "outdated", "code": None}
-        assert (report["facts"] is None) == (change == "unread")
+        assert report == {"attempt": {"id": ordered["id"], "outcome": "outdated", "code": None}}
         assert tag == hub.reports[-1]["tag"]
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
 
-def test_an_order_that_misses_a_field_reports_no_facts_and_merges_nothing(
+def test_an_order_that_misses_a_field_merges_nothing(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-820 section 4: an `auto_merge` without `checks` (or any other required field) is reported with facts null -
-    no default of the device's own - and neither its attempt nor one of the answer is carried out."""
+    """ADR-820 section 4: an `auto_merge` without `checks` (or any other required field) is no order - no default of
+    the device's own - and neither its attempt nor one of the answer is carried out."""
     github = start_github(world=world())
     hub = MergeHub()
     with_hub(monkeypatch, hub)
@@ -316,15 +318,14 @@ def test_an_order_that_misses_a_field_reports_no_facts_and_merges_nothing(
         broken = {key: value for key, value in order().items() if key != "checks"}
         tag = await candidate(r, hub, sid, broken)
         await watch.run_once(deliverer)
-        assert merged_part(hub) == {"facts": None, "attempt": None}
+        assert merged_part(hub) == {"attempt": None}
         assert hub.reports[-1]["state"] == "clean"
-        key = "A" * 43
-        hub.orders[tag] = {"id": str(uuid7()), "head_key": key, "facts_key": key, "merge_method": "merge"}
+        hub.orders[tag] = attempt_of()
         await watch.run_once(deliverer)
         assert (state.reads, state.merges, await attempts(r)) == ([], [], [])
         hub.items[0]["auto_merge"] = None  # present but no object: no order either
         await watch.run_once(deliverer)
-        assert merged_part(hub) == {"facts": None, "attempt": None}
+        assert merged_part(hub) == {"attempt": None}
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
@@ -336,7 +337,7 @@ def test_a_link_whose_outcome_alone_is_pending_reports_it_and_merges_nothing(
     """ADR-695 section 10 point 2 (defect 1 of Review 2 on #956): a link that is no candidate any more is assigned with
     `attempt` null (and `identity_id` null while the workgroup holds it) only for its pending outcome. A device that
     never began the hub's attempt (the answer that ordered it was lost) never merges it, also when an answer names an
-    attempt; one that carried the attempt out reports its outcome, also when the facts cannot be read."""
+    attempt; one that carried the attempt out reports its outcome, also when GitHub cannot be read."""
     github = start_github(world=world())
     hub = MergeHub()
     with_hub(monkeypatch, hub)
@@ -347,24 +348,15 @@ def test_a_link_whose_outcome_alone_is_pending_reports_it_and_merges_nothing(
         sid, deliverer = await checked_out(r)
         tag = await candidate(r, hub, sid, order(identity_id=identity))
         await watch.run_once(deliverer)
-        assert merged_part(hub)["attempt"] is None
-        assert (merged_part(hub)["facts"] is None) == (identity is None)
-        assert len(state.reads) == (1 if identity else 0)
+        assert merged_part(hub) == {"attempt": None}
         if identity is None:  # no merge account: an attempt of an answer is not carried out either
-            key = "A" * 43
-            hub.orders[tag] = {"id": str(uuid7()), "head_key": key, "facts_key": key, "merge_method": "merge"}
+            hub.orders[tag] = attempt_of()
             await watch.run_once(deliverer)
-        assert (state.merges, state.opened, await attempts(r)) == ([], [], [])
+        assert (state.reads, state.merges, state.opened, await attempts(r)) == ([], [], [], [])
         # a device that carried out the attempt the hub ordered while the link was a candidate
         hub.items[0]["auto_merge"] = order()
         await watch.run_once(deliverer)
-        facts = merged_part(hub)["facts"]
-        ordered = {
-            "id": str(uuid7()),
-            "head_key": facts["head_key"],
-            "facts_key": facts["facts_key"],
-            "merge_method": "merge",
-        }
+        ordered = attempt_of()
         hub.orders[tag] = ordered
         await watch.run_once(deliverer)
         assert len(state.merges) == 1
@@ -372,9 +364,9 @@ def test_a_link_whose_outcome_alone_is_pending_reports_it_and_merges_nothing(
         hub.items[0]["auto_merge"] = order(identity_id=identity)
         state.unread = True
         await watch.run_once(deliverer)
-        assert merged_part(hub) == {"facts": None, "attempt": {"id": ordered["id"], "outcome": "merged", "code": None}}
+        assert merged_part(hub) == {"attempt": {"id": ordered["id"], "outcome": "merged", "code": None}}
         await watch.run_once(deliverer)  # the hub took it with the last answer
-        assert merged_part(hub) == {"facts": None, "attempt": None}
+        assert merged_part(hub) == {"attempt": None}
         assert len(state.merges) == 1
         assert await attempts(r) == [(ordered["id"], "merged", None, True)]
 
@@ -398,12 +390,11 @@ def test_a_pending_attempt_the_device_never_began_is_reported_outdated_and_never
         ident = str(uuid7())
         tag = await candidate(r, hub, sid, order(identity_id=None, pending_attempt={"id": ident}))
         await watch.run_once(deliverer)
-        assert merged_part(hub) == {"facts": None, "attempt": {"id": ident, "outcome": "outdated", "code": None}}
+        assert merged_part(hub) == {"attempt": {"id": ident, "outcome": "outdated", "code": None}}
         await watch.run_once(deliverer)  # the hub took it with the last answer
-        assert merged_part(hub) == {"facts": None, "attempt": None}
+        assert merged_part(hub) == {"attempt": None}
         assert await attempts(r) == [(ident, "outdated", None, True)]
-        key = "A" * 43
-        full = {"id": ident, "head_key": key, "facts_key": key, "merge_method": "merge"}
+        full = attempt_of(id=ident)
         hub.items[0]["auto_merge"] = order(attempt=full)
         hub.orders[tag] = full
         await watch.run_once(deliverer)
@@ -440,10 +431,9 @@ def test_a_failure_of_auto_merge_ends_only_its_part_of_the_link(
         monkeypatch.setattr(env, "log", log)
         monkeypatch.setattr(automerge, "item", broken)
         monkeypatch.setattr(automerge, "carry_out", broken)
-        key = "A" * 43
-        hub.orders[tag] = {"id": str(uuid7()), "head_key": key, "facts_key": key, "merge_method": "merge"}
+        hub.orders[tag] = attempt_of()
         assert await watch.run_once(deliverer) == 1
-        assert merged_part(hub) == {"facts": None, "attempt": None}
+        assert merged_part(hub) == {"attempt": None}
         assert hub.reports[-1]["state"] == "clean"
         assert [line for line in lines if "auto_merge_failed" in line] == [
             f"runner.github watch auto_merge_failed session_id={sid} error=RuntimeError"
@@ -478,13 +468,7 @@ def test_an_outcome_whose_answer_was_lost_is_settled_once_the_hub_no_longer_awai
         tag = await candidate(r, hub, sid)
         await watch.run_once(deliverer)
         assert hub.asked == []  # no row: nothing to ask
-        facts = merged_part(hub)["facts"]
-        ordered = {
-            "id": str(uuid7()),
-            "head_key": facts["head_key"],
-            "facts_key": facts["facts_key"],
-            "merge_method": "merge",
-        }
+        ordered = attempt_of()
         hub.orders[tag] = ordered
         await watch.run_once(deliverer)  # carried out after the report; still awaited: kept
         assert len(state.merges) == 1
@@ -603,14 +587,14 @@ def test_a_link_the_device_cannot_open_reports_the_outcome_of_its_attempt_and_me
         tag = await candidate(r, hub, sid)
         hub.items[0]["session_id"] = str(uuid7())  # no record of that session on this device
         hub.items[0]["task_id"] = task  # nor anything else of its task
-        ident, key = str(uuid7()), "A" * 43
+        ident = str(uuid7())
         if named == "stored":
             await stored(r, ident, tag, "merged", task)
         elif named == "unsettled":
             await stored(r, ident, tag, None, task)
         raw: Any = order(identity_id=None, pending_attempt={"id": ident})
         if named == "ordered":
-            raw = order(attempt={"id": ident, "head_key": key, "facts_key": key, "merge_method": "merge"})
+            raw = order(attempt=attempt_of(id=ident))
         elif named == "candidate":
             raw = order()  # a candidate without an attempt: nothing to record, nothing stored
         elif named == "none":
@@ -621,12 +605,12 @@ def test_a_link_the_device_cannot_open_reports_the_outcome_of_its_attempt_and_me
         assert (report["tag"], report["state"]) == (tag, "checking")
         assert (state.merges, state.opened, state.reads) == ([], [], [])
         if named in ("candidate", "none"):
-            assert report.get("auto_merge") == ({"facts": None, "attempt": None} if named == "candidate" else None)
+            assert report.get("auto_merge") == ({"attempt": None} if named == "candidate" else None)
             assert await attempts(r) == []
             return
         outcome = {"pending": "outdated", "ordered": "outdated", "stored": "merged", "unsettled": None}[named]
         expected = None if outcome is None else {"id": ident, "outcome": outcome, "code": None}
-        assert report["auto_merge"] == {"facts": None, "attempt": expected}
+        assert report["auto_merge"] == {"attempt": expected}
         # the answer took a reported outcome; a row without one stays, and the hub awaits it (asked, kept)
         assert await attempts(r, task=True) == [(ident, outcome, None, outcome is not None, task)]
         assert hub.asked == ([[ident]] if outcome is None else [])
@@ -666,7 +650,7 @@ def test_a_failure_of_an_unopened_links_auto_merge_reports_nothing_of_it(
         monkeypatch.setattr(env, "log", log)
         monkeypatch.setattr(automerge, "unopened_item", broken)
         await watch.run_once(deliverer)
-        assert hub.reports[-1]["auto_merge"] == {"facts": None, "attempt": None}
+        assert hub.reports[-1]["auto_merge"] == {"attempt": None}
         assert [line for line in lines if "auto_merge_failed" in line] == [
             f"runner.github watch auto_merge_failed session_id={other} error=RuntimeError"
         ]
@@ -702,11 +686,10 @@ def test_the_answers_acknowledge_only_what_was_reported_and_order_only_candidate
         links = (await watch.assignment(deliverer) or ([], [], []))[0]
         [link] = links
         plain = replace(link, tag="p" * 43, merging=False, auto_merge=None)
-        key = "A" * 43
-        ordered = {"id": str(uuid7()), "head_key": key, "facts_key": key, "merge_method": "merge"}
+        ordered = attempt_of()
         reported = {"id": str(uuid7()), "outcome": "merged", "code": None}
         items = [
-            {"wg_id": link.wg_id, "epoch": 1, "tag": tag, "auto_merge": {"facts": None, "attempt": reported}},
+            {"wg_id": link.wg_id, "epoch": 1, "tag": tag, "auto_merge": {"attempt": reported}},
             {"wg_id": link.wg_id, "epoch": 1, "tag": plain.tag},
         ]
         names = {"wg_id": link.wg_id, "epoch": 1}
@@ -737,39 +720,22 @@ def test_the_answers_acknowledge_only_what_was_reported_and_order_only_candidate
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
 
-def test_the_watch_remembers_the_newest_heads_of_an_assigned_link_only() -> None:
-    """`_remember`: a head read again becomes the newest, at most `SEEN_HEADS` heads of a link are kept, and a link
-    that is assigned no more is forgotten."""
-    kept = watch.Memory()
-    key, gone = ("wg", 1, "t" * 43), ("wg", 1, "g" * 43)
-    kept.seen[gone] = {"k": ("h", None)}
-    for index in range(watch.SEEN_HEADS + 1):
-        kept.heads = {key: (f"k{index}", f"h{index}", "status")}
-        watch._remember(kept, {key})
-    kept.heads = {key: ("k1", "h1", "approval")}
-    watch._remember(kept, {key})
-    assert list(kept.seen[key]) == [f"k{index}" for index in range(2, watch.SEEN_HEADS + 1)] + ["k1"]
-    assert kept.seen[key]["k1"] == ("h1", "approval")
-    assert gone not in kept.seen
-
-
 def test_a_tell_without_a_text_hands_no_notice() -> None:
-    """`_tell_notice`: a `tell` of the head a round read whose event or waiting reason has no text
-    (`automerge.tell_text` None) hands nothing; one with a text is handed."""
+    """`_tell_notice`: a `tell` whose event or waiting reason has no text (`automerge.tell_text` None) hands nothing;
+    one with a text is handed with the head the hub names in the clear (ADR-1316 P5: the device reads no head), and
+    the source of a red guard the hub's facts named."""
     link = watch.Link(WG, 1, "t" * 43, TASK, "session", REPO, 1, None, b"", b"")
-    kept = watch.Memory()
-    kept.seen[link.report_key] = {"k": ("h" * 40, None)}
-    assert watch._tell_notice(kept, link, {"event": "waiting", "head_key": "k", "reason": "no_such_reason"}) is None
-    assert watch._tell_notice(kept, link, {"event": "no_such_event", "head_key": "k"}) is None
-    found = watch._tell_notice(kept, link, {"event": "merged", "head_key": "k"})
+    head = "h" * 40
+    assert watch._tell_notice(link, {"event": "waiting", "head_key": "k", "reason": "no_such_reason"}) is None
+    assert watch._tell_notice(link, {"event": "no_such_event", "head_key": "k"}) is None
+    found = watch._tell_notice(link, {"event": "merged", "head_key": "k", "head_sha": "a" * 40})
     assert found is not None
-    assert "h" * 40 in found[0]
-    # a waiting reason of a head this device did not read is handed only when it says why the hub has no facts
-    # (ADR-1316 P5): it names no head of the device's read
-    assert watch._tell_notice(kept, link, {"event": "waiting", "head_key": "other", "reason": "guard"}) is None
-    told = watch._tell_notice(
-        kept, link, {"event": "waiting", "head_key": None, "reason": "not_read_yet", "detail": {}}
-    )
+    assert "a" * 40 in found[0]
+    guard = {"event": "waiting", "head_key": "k", "head_sha": head, "reason": "guard", "guard_source": "approval"}
+    told = watch._tell_notice(link, guard)
+    assert told is not None
+    assert "agent/approval is red" in told[0]
+    told = watch._tell_notice(link, {"event": "waiting", "head_key": None, "reason": "not_read_yet", "detail": {}})
     assert told is not None
     assert told[0].startswith("The hub cannot decide the auto-merge of pull request")
     assert told[2].endswith(":None:waiting:not_read_yet")
@@ -779,9 +745,9 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Owner decision of 2026-12-14: the answer's `dispatch` is carried out with the link's order
-    (`automerge.dispatch`), and its `tell` is handed to the link's session as a notice of the platform when it names the
-    head a round read (`_told`, `_hand`); a session that cannot take it gets it again after the next report with the
-    same prompt ID, and a link no longer assigned drops it with the heads read of it."""
+    (`automerge.dispatch`), and its `tell` is handed to the link's session as a notice of the platform with the head it
+    names in the clear (`_told`, `_hand`); a session that cannot take it gets it again after the next report with the
+    same prompt ID, and a link no longer assigned drops it."""
     github = start_github(world=world())
     hub = MergeHub()
     with_hub(monkeypatch, hub)
@@ -801,8 +767,10 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
     async def ready(env: Any, target: Any, ordered: Any, wanted: Any, told: Any = None) -> bool:
         started.append((target.tag, {"ready": wanted}))
         if wanted.get("fail"):  # the mutation failed, e.g. GitHub's 403 for a merge account without the right
-            key = wanted["head_key"]
-            told.append({"event": automerge.NOT_READY, "reason": None, "code": "GitHub 403", "head_key": key})
+            key, sha = wanted["head_key"], wanted["head_sha"]
+            told.append(
+                {"event": automerge.NOT_READY, "reason": None, "code": "GitHub 403", "head_key": key, "head_sha": sha}
+            )
             return False
         return True
 
@@ -818,13 +786,12 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
     async def body(r: R10) -> None:  # noqa: PLR0915 - one answer, its orders in turn
         sid, deliverer = await checked_out(r)
         tag = await candidate(r, hub, sid)
-        assert await watch.run_once(deliverer) == 1  # the facts of the head: the round knows its head
-        facts = merged_part(hub)["facts"]
+        assert await watch.run_once(deliverer) == 1
         [link] = (await watch.assignment(deliverer) or ([], [], []))[0]
-        items = [{"wg_id": link.wg_id, "epoch": 1, "tag": tag, "auto_merge": {"facts": facts, "attempt": None}}]
+        items = [{"wg_id": link.wg_id, "epoch": 1, "tag": tag, "auto_merge": {"attempt": None}}]
         names = {"wg_id": link.wg_id, "epoch": 1, "tag": tag, "found": True}
-        start = {"head_key": facts["head_key"], "workflow": "ci-after-review-1.yml"}
-        tell = {"event": "merged", "reason": None, "code": None, "head_key": facts["head_key"]}
+        start: dict[str, Any] = {"head_key": HEAD_KEY, "head_sha": HEAD, "workflow": "ci-after-review-1.yml"}
+        tell = {"event": "merged", "reason": None, "code": None, "head_key": HEAD_KEY, "head_sha": HEAD}
 
         def answer(**orders: Any) -> list[dict[str, Any]]:
             return [{**names, "auto_merge": {"state": "merged", "reason": None, "attempt": None, **orders}}]
@@ -840,12 +807,12 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
         assert [entry[:2] for entry in handed] == [(session, prompt)] * 2
         await watch.answered(deliverer.env, [link], items, answer(), deliverer)
         assert len(handed) == 2
-        # a link no longer assigned drops a notice its session did not take, and the heads read of it
+        # a link no longer assigned drops a notice its session did not take
         takes[0] = False
         await watch.answered(deliverer.env, [link], items, answer(tell=tell), deliverer)
         told = len(handed)
         await watch.answered(deliverer.env, [], items, [], deliverer)
-        assert watch.memory(deliverer.env.context).seen == {}
+        assert watch.memory(deliverer.env.context).tells == {}
         await watch.answered(deliverer.env, [link], items, [], deliverer)
         assert len(handed) == told
         # without the round's deliverer nothing is told (an older caller), the start is still carried out
@@ -857,7 +824,7 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
         assert len(started) == 2
         # the Ready step: a finished draft is marked ready first, then the start of its checks (owner decision of
         # 2026-12-14, "Ready"); a link whose order is out of form marks nothing
-        marked = {"head_key": facts["head_key"]}
+        marked: dict[str, Any] = {"head_key": HEAD_KEY, "head_sha": HEAD}
         await watch.answered(deliverer.env, [link], items, answer(ready=marked, dispatch=start))
         assert started[2:] == [(tag, {"ready": marked}), (tag, start)]
         await watch.answered(deliverer.env, [broken], items, answer(ready=marked))
@@ -871,7 +838,7 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
         assert handed[-1][0] == sid
         # Review 2 at 7d03ccb: the hub's `readied` is handed only when the draft was marked ready in this round; a
         # failed mutation drops it and hands the device's own notice that the pull request is still a draft
-        readied = {"event": "readied", "reason": "draft", "code": None, "head_key": facts["head_key"]}
+        readied = {"event": "readied", "reason": "draft", "code": None, "head_key": HEAD_KEY, "head_sha": HEAD}
         await watch.answered(deliverer.env, [link], items, answer(ready=marked, tell=readied), deliverer)
         assert "had the draft marked ready for review" in handed[-1][2]
         count = len(handed)
@@ -886,13 +853,12 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
 
-def test_the_notices_name_the_head_a_round_read_and_wait_in_order(
+def test_the_notices_name_the_head_the_hub_names_and_wait_in_order(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`_told`: a waiting reason of a head no round read is no notice, an outcome of such a head is told without it
-    (`automerge.UNKNOWN_HEAD`); a round whose facts did not read still names the head an earlier round read under the
-    tell's head key (`Memory.seen`); the notices a session does not take wait in the order the hub told them, the
-    oldest handed first, and a newer one never replaces one that waits."""
+    """`_told`: a notice names the head the hub's tell names in the clear (ADR-1316 P5), an outcome whose tell names
+    none is told without it (`automerge.UNKNOWN_HEAD`); the notices a session does not take wait in the order the hub
+    told them, the oldest handed first, and a newer one never replaces one that waits."""
     github = start_github(world=world())
     hub = MergeHub()
     with_hub(monkeypatch, hub)
@@ -909,10 +875,9 @@ def test_the_notices_name_the_head_a_round_read_and_wait_in_order(
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
         tag = await candidate(r, hub, sid)
-        assert await watch.run_once(deliverer) == 1  # the facts of the head: the round knows its head
-        facts = merged_part(hub)["facts"]
+        assert await watch.run_once(deliverer) == 1
         [link] = (await watch.assignment(deliverer) or ([], [], []))[0]
-        items = [{"wg_id": link.wg_id, "epoch": 1, "tag": tag, "auto_merge": {"facts": facts, "attempt": None}}]
+        items = [{"wg_id": link.wg_id, "epoch": 1, "tag": tag, "auto_merge": {"attempt": None}}]
         names = {"wg_id": link.wg_id, "epoch": 1, "tag": tag, "found": True}
 
         async def told(tell: Any = None) -> None:
@@ -920,13 +885,18 @@ def test_the_notices_name_the_head_a_round_read_and_wait_in_order(
             decided = {"state": "waiting", "reason": None, "attempt": None, **orders}
             await watch.answered(deliverer.env, [link], items, [{**names, "auto_merge": decided}], deliverer)
 
-        other = "A" * 43
-        await told({"event": "waiting", "reason": "checks", "code": None, "head_key": other})
-        assert handed == []
-        await told({"event": "merged", "reason": None, "code": None, "head_key": other})
+        other = "Q" * 43
+        await told({"event": "merged", "reason": None, "code": None, "head_key": other, "head_sha": None})
         assert automerge.UNKNOWN_HEAD in handed[-1][2]
-        watch.memory(deliverer.env.context).heads.clear()  # a round whose facts did not read
-        refused = {"event": "refused", "reason": "refused", "code": "merge_outdated", "head_key": facts["head_key"]}
+        await told({"event": "waiting", "reason": "checks", "code": None, "head_key": other, "head_sha": OTHER})
+        assert f"at head {OTHER}" in handed[-1][2]
+        refused = {
+            "event": "refused",
+            "reason": "refused",
+            "code": "merge_outdated",
+            "head_key": HEAD_KEY,
+            "head_sha": HEAD,
+        }
         await told(refused)
         assert f"merge of pull request {REPO}#1 at head {HEAD}" in handed[-1][2]
         takes[0] = False
