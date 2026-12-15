@@ -325,7 +325,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     _orders(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
     held = _moves(request, mains)
-    routed = prompts.routing(request.connection, sorted({item["task_id"] for item in mains}))
+    # only the main sessions and prompts of each task from its newest start of the routing on (ADR-1191, KONZEPT E-87)
+    routed = prompts.routing_of(request.connection, [item["session_id"] for item in mains])
     pending: list[dict[str, Any]] = []
     delivered: dict[str, list[str]] = {}
     for item in mains:

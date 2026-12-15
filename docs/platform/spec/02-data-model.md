@@ -1142,6 +1142,11 @@ the column, so the migration writes no history row) keep every overwritten value
 - Table: `prompt_steps_by_time`
   - Columns: `only_row` boolean PK (always true), `since` timestamptz
   - Notes: one row, seeded by migration `0083_prompt_steps_by_time` with the time it ran: steps of a main session received from then on deliver only a prompt the hub received before them, earlier steps are counted by number (`agent_hub.sessions.prompts`, 03-api.md section 4.6.4 "Delivered")
+- Table: `prompt_route_start` [AO]
+  - Columns: `session_id` uuid PK, `task_id` uuid, `created_at` timestamptz, `recorded_at` timestamptz; index (`task_id`, `created_at`, `session_id`)
+  - Notes: the starts of the prompt routing (ADR-1191, migration `20261215234412_prompt_route_start`): a main session whose predecessor ended (`stopped`/`failed`) and hands it nothing; the routing of the later sessions reads only the sessions and prompts from the newest start before them on (`agent_hub.sessions.prompts`, "Starts").
+    Written in the transaction that creates the next main session or ends its predecessor, and by the job `prompts.route_starts` for the history; derived from the sessions, transitions, audit rows and prompt events, not exported; a missing row only makes the routing read more.
+    The routing reads a task's prompts from the partial index `event_task_prompt_route` of `event` (migration `20261215234413_prompt_route_start_index`)
 - Table: `metric_total`
   - Columns: (`entity_kind`,`entity_id`) PK, `entity_kind` CHECK in (`session`,`workvm`); `session_id` uuid, `task_id` uuid (indexed); `samples` bigint (≥ 1), `measured_seconds` bigint, `cpu_seconds` bigint, `cpu_core_seconds` double precision NULL, `cpu_peak` real NULL, `mem_seconds` bigint, `mem_byte_seconds` double precision NULL, `mem_peak_bytes` bigint NULL, `first_at`, `last_at` timestamptz,
     `net_tx_last` bigint NULL (≥ 0)

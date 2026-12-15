@@ -56,6 +56,19 @@ The hub keeps no prompt table: everything is derived from rows it already has.
   later prompt. A prompt that is pending in several sessions (the ended session and the one it was carried to) is
   **held** by the last of them (`holders`).
 
+- **Starts (ADR-1191, KONZEPT E-87).** The routing of a main session depends on the ones before it only through what
+  its predecessor hands on. A main session whose predecessor ended (`stopped`/`failed`) and hands it nothing is a
+  **start**: it and every later main session are routed alike from it on, with the prompts the hub received since its
+  creation, without the sessions and prompts before it. That stays so: the predecessor's prompts and its next session
+  are fixed once that session exists (a prompt belongs to the session that was current when the hub received it, and
+  `redeliver_event_id` is set before the next session is created), and what can still reach an ended session - a late
+  refusal, a confirmed withdrawal - only removes prompts from its lists. `record_starts` stores the starts
+  (`hub.prompt_route_start`) in the transaction that creates the next main session (`agent_hub.sessions.lifecycle`)
+  or that ends the predecessor while the next one exists (`agent_hub.sessions.transitions`); the job
+  `prompts.route_starts` (`agent_hub.sessions.jobs`) stores those of the history before. `routing_of` routes asked
+  main sessions from the newest start before them on: `GET /v1/device/state` read and routed every prompt of the
+  device's tasks on every request before (about 48,000 for 30 tasks, 300 ms warm and seconds cold, 2026-12-15).
+
 `pending_prompts` lists the undelivered prompts of live, not stopping sessions; `delivered_prompt_event_ids` the last
 100 delivered prompt IDs of every listed session (a runner after a store wipe never delivers them again).
 """
@@ -75,7 +88,7 @@ from agent_hub.capacity import room
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Decision, Placement
-from agent_hub.sessions.derive import DEVICE_FAILED, MODEL_OUTDATED, STOPPED, STOPPING
+from agent_hub.sessions.derive import DEVICE_FAILED, FAILED, MODEL_OUTDATED, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import NOTHING, Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
@@ -178,14 +191,27 @@ class Routed:
 
 def task_prompts(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str, list[Prompt]]:
     """The prompt events of the tasks in event order, without the withdrawn ones (module docstring)."""
-    found: dict[str, list[Prompt]] = {str(task): [] for task in task_ids}
-    for row in connection.execute(
-        "SELECT e.task_id, e.id, e.scope_id, e.scope_seq, e.received_at, e.author_id FROM hub.event e"
-        " JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
-        " WHERE e.task_id = ANY(%s) AND e.kind = 'prompt' AND NOT EXISTS (SELECT 1 FROM hub.prompt_withdrawal w"
-        " WHERE w.event_id = e.id AND w.withdrawn_at IS NOT NULL) ORDER BY e.task_id, e.scope_seq",
-        ([UUID(str(task)) for task in task_ids],),
-    ):
+    return _prompts_since(connection, {str(task): None for task in task_ids})
+
+
+PROMPTS_SINCE_SQL = (
+    "SELECT e.task_id, e.id, e.scope_id, e.scope_seq, e.received_at, e.author_id"
+    " FROM unnest(%s::uuid[], %s::timestamptz[]) AS b(task_id, since) JOIN hub.event e ON e.task_id = b.task_id"
+    " AND e.kind = 'prompt' AND (b.since IS NULL OR e.received_at >= b.since)"
+    " JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
+    " WHERE NOT EXISTS (SELECT 1 FROM hub.prompt_withdrawal w WHERE w.event_id = e.id AND w.withdrawn_at IS NOT NULL)"
+    " ORDER BY e.task_id, e.scope_seq"
+)
+"""The prompts of each task received since its time (all of them for NULL), in event order, without the withdrawn ones.
+Read from the index `event_task_prompt_route` alone (migration `20261215234413_prompt_route_start_index`): the rows of
+hub.event hold the sealed prompt, and the prompts of a task lie spread over the table in the order the hub received
+them, so reading them from the table took seconds when its pages were not cached (ADR-1191, KONZEPT E-87)."""
+
+
+def _prompts_since(connection: Connection, since: Mapping[str, datetime | None]) -> dict[str, list[Prompt]]:
+    found: dict[str, list[Prompt]] = {task: [] for task in since}
+    tasks = list(since)
+    for row in connection.execute(PROMPTS_SINCE_SQL, ([UUID(task) for task in tasks], [since[t] for t in tasks])):
         found[str(row[0])].append(Prompt(str(row[1]), str(row[2]), int(row[3]), row[4], str(row[5])))
     return found
 
@@ -239,7 +265,7 @@ def steps_since(connection: Connection) -> datetime | None:
     return None if found is None else cast(datetime, found[0])
 
 
-MAIN_SESSIONS_SQL = (
+_MAIN_COLUMNS = (
     "SELECT s.task_id, s.id, s.created_at, ARRAY(SELECT x.at FROM (SELECT t.received_at AS at"
     " FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'"
     " AND NOT COALESCE(t.reason = ANY(%s), false) UNION ALL SELECT a.at FROM hub.audit a"
@@ -247,13 +273,23 @@ MAIN_SESSIONS_SQL = (
     " s.state,"
     " COALESCE((SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1) = ANY(%s),"
     " false), s.redeliver_event_id"
-    " FROM hub.session s WHERE s.task_id = ANY(%s) AND s.depth = 0 ORDER BY s.task_id, s.created_at, s.id"
+)
+MAIN_SESSIONS_SQL = (
+    _MAIN_COLUMNS
+    + " FROM hub.session s WHERE s.task_id = ANY(%s) AND s.depth = 0 ORDER BY s.task_id, s.created_at, s.id"
 )
 """The statement of `main_sessions`. Every read of it is an index probe (migration `20261214164819_routing_indexes`):
 a session's refusals through `audit_session_action`, never through the session's other audit rows (`hub.audit` holds
 millions of rows, and reading every audit row of every main session of a device's tasks took seconds per request,
 2026-12-14, the hub's pool exhausted), its `working` transitions through `session_transition_working` and the reason
 of its first transition through `session_transition_first`, both read from the index alone."""
+MAIN_SESSIONS_FROM_SQL = (
+    _MAIN_COLUMNS + " FROM unnest(%s::uuid[], %s::timestamptz[], %s::uuid[]) AS b(task_id, created_at, id)"
+    " JOIN hub.session s ON s.task_id = b.task_id AND s.depth = 0"
+    " AND (b.id IS NULL OR (s.created_at, s.id) >= (b.created_at, b.id)) ORDER BY s.task_id, s.created_at, s.id"
+)
+"""`MAIN_SESSIONS_SQL` for the main sessions of each task from its start (`routing_from`) on: from the given session
+(`created_at`, `id`) on, every one for a NULL start; the same reads per session."""
 STOPPED_BY_PERSON_SQL = (
     "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE session_id = %s AND action = 'session.control'"
     " AND detail->>'action' = 'stop')"
@@ -269,11 +305,17 @@ MOVED_ROW_SQL = (
 
 def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str, list[Main]]:
     """The main sessions of the tasks, oldest first, with their steps: counted before `steps_since`, by time after."""
-    since = steps_since(connection)
-    found: dict[str, list[Main]] = {str(task): [] for task in task_ids}
-    for row in connection.execute(
+    rows = connection.execute(
         MAIN_SESSIONS_SQL, (list(UNCOUNTED_TURNS), list(RETRY_REASONS), [UUID(str(task)) for task in task_ids])
-    ):
+    ).fetchall()
+    return _mains(connection, [str(task) for task in task_ids], rows)
+
+
+def _mains(connection: Connection, task_ids: Sequence[str], rows: Sequence[tuple[Any, ...]]) -> dict[str, list[Main]]:
+    """The `Main` of each row of `_MAIN_COLUMNS`, by task (`main_sessions`)."""
+    since = steps_since(connection)
+    found: dict[str, list[Main]] = {task: [] for task in task_ids}
+    for row in rows:
         again = None if row[6] is None else str(row[6])
         steps: list[datetime] = list(row[3])
         if since is None:
@@ -301,10 +343,15 @@ def route(prompts: Sequence[Prompt], sessions: Sequence[Main], task_id: str) -> 
         )
         item = Routed(task_id, main.session_id, tuple(mine[:done]), tuple(mine[done:]))
         routed.append(item)
-        handed = (
-            carried(item, main.redeliver) if main.state in CARRIED or (follower is not None and follower.retry) else ()
-        )
+        handed = hands_on(main, item, follower)
     return routed
+
+
+def hands_on(main: Main, item: Routed, follower: Main | None) -> tuple[Prompt, ...]:
+    """What `route` hands from the main session `main`, routed as `item`, to the next one, `follower` (module
+    docstring, "Carry-over"): its `carried` list when it ended `stopping`/`stopped` or the next one is an attempt that
+    takes over (`Main.retry`), else nothing."""
+    return carried(item, main.redeliver) if main.state in CARRIED or (follower is not None and follower.retry) else ()
 
 
 def carried(ended: Routed, redeliver: str | None) -> tuple[Prompt, ...]:
@@ -323,6 +370,104 @@ def routing(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str,
         for item in route(prompts[task], sessions[task], task):
             found[item.session_id] = item
     return found
+
+
+ENDED = frozenset({STOPPED, FAILED})
+"""End states after which a main session's routing is final once the next main session exists (`record_starts`)."""
+STARTS_OF_SESSIONS_SQL = (
+    "SELECT w.task_id, r.created_at, r.session_id FROM (SELECT DISTINCT ON (s.task_id) s.task_id, s.created_at, s.id"
+    " FROM hub.session s WHERE s.id = ANY(%s::uuid[]) AND s.depth = 0 ORDER BY s.task_id, s.created_at, s.id) w"
+    " LEFT JOIN LATERAL (SELECT r.created_at, r.session_id FROM hub.prompt_route_start r WHERE r.task_id = w.task_id"
+    " AND (r.created_at, r.session_id) <= (w.created_at, w.id) ORDER BY r.created_at DESC, r.session_id DESC LIMIT 1)"
+    " r ON true"
+)
+"""For the main sessions asked for: per task the newest start of the routing (`hub.prompt_route_start`) that is not
+later than the oldest of them, NULL without one (`routing_of`)."""
+STARTS_OF_TASKS_SQL = (
+    "SELECT w.task_id, r.created_at, r.session_id FROM unnest(%s::uuid[]) AS w(task_id)"
+    " LEFT JOIN LATERAL (SELECT r.created_at, r.session_id FROM hub.prompt_route_start r WHERE r.task_id = w.task_id"
+    " ORDER BY r.created_at DESC, r.session_id DESC LIMIT 1) r ON true"
+)
+"""Per task its newest start of the routing, NULL without one (`record_starts`)."""
+START_SQL = (
+    "INSERT INTO hub.prompt_route_start (session_id, task_id, created_at, recorded_at)"
+    " SELECT * FROM unnest(%s::uuid[], %s::uuid[], %s::timestamptz[], %s::timestamptz[]) ON CONFLICT DO NOTHING"
+)
+FOLLOWED_SQL = (
+    "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.session n ON n.task_id = s.task_id AND n.depth = 0"
+    " AND (n.created_at, n.id) > (s.created_at, s.id) WHERE s.id = %s AND s.depth = 0)"
+)
+"""The session is a main session and a later main session of its task exists (`record_starts_after_end`)."""
+
+Start = tuple[datetime, str]
+"""A start of the routing: the `created_at` and the ID of its main session."""
+
+
+def _tails(connection: Connection, starts: Mapping[str, Start | None]) -> dict[str, tuple[list[Main], list[Routed]]]:
+    """Per task its main sessions from its start on (every one without a start) and their routed prompts: `route`
+    over these sessions and the prompts the hub received since the start (module docstring, "Starts")."""
+    tasks = list(starts)
+    rows = connection.execute(
+        MAIN_SESSIONS_FROM_SQL,
+        (
+            list(UNCOUNTED_TURNS),
+            list(RETRY_REASONS),
+            [UUID(task) for task in tasks],
+            [None if starts[task] is None else cast(Start, starts[task])[0] for task in tasks],
+            [None if starts[task] is None else UUID(cast(Start, starts[task])[1]) for task in tasks],
+        ),
+    ).fetchall()
+    sessions = _mains(connection, tasks, rows)
+    given = _prompts_since(
+        connection, {task: None if starts[task] is None else cast(Start, starts[task])[0] for task in tasks}
+    )
+    return {task: (sessions[task], route(given[task], sessions[task], task)) for task in tasks}
+
+
+def _starts(rows: Sequence[tuple[Any, ...]]) -> dict[str, Start | None]:
+    return {str(row[0]): None if row[2] is None else (row[1], str(row[2])) for row in rows}
+
+
+def routing_of(connection: Connection, session_ids: Sequence[UUID | str]) -> dict[str, Routed]:
+    """The routed prompts of the main sessions `session_ids` by session ID, exactly as `routing` routes them, and of
+    every main session of their tasks between the newest start of the routing before them and them (module docstring,
+    "Starts"): only the main sessions and prompts from that start on are read, not the whole history of the task."""
+    if not session_ids:
+        return {}
+    starts = _starts(connection.execute(STARTS_OF_SESSIONS_SQL, ([UUID(str(s)) for s in session_ids],)).fetchall())
+    return {item.session_id: item for _mains, routed in _tails(connection, starts).values() for item in routed}
+
+
+def record_starts(connection: Connection, task_ids: Sequence[UUID | str], now: datetime) -> int:
+    """Store every new start of the routing of the tasks (module docstring, "Starts"): each main session whose
+    predecessor ended (`stopped`/`failed`) and hands it nothing (`hands_on`), found by routing the tasks from their
+    newest start on. Such a predecessor hands nothing on for good: its prompts and its next session are fixed, and
+    what can still change - a late refusal, a confirmed withdrawal - only removes prompts from its lists. A repeated
+    start changes nothing. The number of new starts."""
+    if not task_ids:
+        return 0
+    tasks = [UUID(str(task)) for task in task_ids]
+    tails = _tails(connection, _starts(connection.execute(STARTS_OF_TASKS_SQL, (tasks,)).fetchall()))
+    new: list[tuple[UUID, UUID, datetime]] = []
+    for task, (mains, routed) in tails.items():
+        for index, (main, item) in enumerate(zip(mains[:-1], routed, strict=False)):
+            follower = mains[index + 1]
+            if main.state in ENDED and not hands_on(main, item, follower):
+                new.append((UUID(follower.session_id), UUID(task), follower.created_at))
+    if not new:
+        return 0
+    connection.execute(
+        START_SQL, ([row[0] for row in new], [row[1] for row in new], [row[2] for row in new], [now] * len(new))
+    )
+    return len(new)
+
+
+def record_starts_after_end(connection: Connection, task_id: UUID | str, session_id: UUID | str, now: datetime) -> None:
+    """A main session ended while a later main session of its task exists already (a follow-up created it while the
+    session was `stopping`): its end may make that one a start (`record_starts`). The end of the newest main session
+    needs nothing here: the next main session's creation records it (`agent_hub.sessions.lifecycle`)."""
+    if cast(tuple[bool], connection.execute(FOLLOWED_SQL, (session_id,)).fetchone())[0]:
+        record_starts(connection, [task_id], now)
 
 
 def holders(found: Mapping[str, Routed]) -> dict[str, tuple[Prompt, Routed]]:
@@ -382,7 +527,7 @@ def device_pending(connection: Connection, device_id: UUID | str) -> list[str]:
         f" AND state NOT IN ('stopping', 'stopped', 'failed'){NOT_HELD} ORDER BY created_at, id",
         (device_id,),
     ).fetchall()
-    found = routing(connection, sorted({str(row[1]) for row in sessions}))
+    found = routing_of(connection, [row[0] for row in sessions])
     return [prompt.event_id for row in sessions for prompt in found[str(row[0])].pending]
 
 
@@ -395,7 +540,7 @@ def device_holder(connection: Connection, device_id: UUID | str, task_id: UUID |
         f" AND state NOT IN ('stopping', 'stopped', 'failed'){NOT_HELD} ORDER BY created_at, id",
         (device_id, task_id),
     ).fetchall()
-    found = routing(connection, [task_id])
+    found = routing_of(connection, [row[0] for row in sessions])
     for row in sessions:
         if any(prompt.event_id == event_id for prompt in found[str(row[0])].pending):
             return str(row[0])
@@ -647,7 +792,7 @@ def carry_over(
         connection.execute(
             "UPDATE hub.session SET redeliver_event_id = %s WHERE id = %s", (move.cut_prompt, session_id)
         )
-    ended = routing(connection, [task.id])[str(session_id)]
+    ended = routing_of(connection, [session_id])[str(session_id)]
     takes = carried(ended, None if move is None else move.cut_prompt)
     if move is not None and not takes:
         # no next session (section 4): the move is shown now when the target is stored, else when the next follow-up

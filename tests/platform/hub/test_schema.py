@@ -2539,6 +2539,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("swept_started_at", TS),
         ("swept_seq", BI),
     ],
+    # the starts of the prompt routing: a main session whose predecessor ended and hands it nothing (ADR-1191,
+    # migration 20261215234412_prompt_route_start)
+    "prompt_route_start": [("session_id", U), ("task_id", U), ("created_at", TS), ("recorded_at", TS)],
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
@@ -2622,6 +2625,8 @@ APPEND_ONLY = (
     "merge_obligation",
     "merge_obligation_step",
     "merge_review",
+    # a start of the prompt routing stays a start (ADR-1191, migration 20261215234412_prompt_route_start)
+    "prompt_route_start",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -3214,6 +3219,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("milestone_task", "(milestone_id, task_id) WHERE (ended_at IS NULL)"),
         ("milestone_task", "(task_id) WHERE (ended_at IS NULL)"),
         ("milestone_item", '(milestone_id, "position") WHERE (ended_at IS NULL)'),
+        # the routing from its newest start on (ADR-1191, migrations 20261215234412_prompt_route_start and
+        # 20261215234413_prompt_route_start_index): a task's starts, and its prompts from the index alone
+        ("prompt_route_start", "(task_id, created_at, session_id)"),
+        ("event", "(task_id, received_at) INCLUDE (id, scope_id, scope_seq, author_id) WHERE (kind = 'prompt'::text)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
