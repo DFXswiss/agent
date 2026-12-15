@@ -39,12 +39,19 @@ async def list_workgroup_operations(call: QueryCall) -> QueryOutcome:
             hosts = await guest_features.current_guest(conn, call.session.vm_id, guest_features.HOSTS)
             labels = await guest_features.current_guest(conn, call.session.vm_id, guest_features.LABELS)
             reviews = await guest_features.current_guest(conn, call.session.vm_id, guest_features.REVIEWS)
+            outdated = await guest_features.current_guest(conn, call.session.vm_id, guest_features.OUTDATED)
         # a guest before HOT-33 knows no `repo_read_only`, one without ADR-631 no `device_short`, one without
         # HOST-BRIDGE no `host_offline`, one without ADR-983 no `label_forbidden`, one without ADR-1145 no
-        # `review_duplicate`
-        for row in [] if forks and moves and hosts and labels and reviews else rows:
+        # `review_duplicate`, one without RUNNER-OUTDATED no `runner_outdated`
+        for row in [] if forks and moves and hosts and labels and reviews and outdated else rows:
             row["error_code"] = guest_features.code_for(
-                row["error_code"], forks=forks, moves=moves, hosts=hosts, labels=labels, reviews=reviews
+                row["error_code"],
+                forks=forks,
+                moves=moves,
+                hosts=hosts,
+                labels=labels,
+                reviews=reviews,
+                outdated=outdated,
             )
         count = len(rows)
         return common.ok(result, count, target_kind="workgroup", target_id=wg_id, read_wg_id=wg_id)

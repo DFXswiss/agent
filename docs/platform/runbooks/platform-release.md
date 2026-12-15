@@ -126,6 +126,32 @@ The image build of each environment changes on its own, never all three at once.
 A release
 back to a commit from before the setting needs the image build without it.
 
+### 0.2 Release order and the compatibility window
+
+The hub of a release is released before the runners of that release ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+The hub of a release admits the runners of every release the devices of its environment still run, until every device runs the hub's release: that is the compatibility window.
+A check of the hub that needs a field or a behaviour of a newer runner requires it only from a device that announced the feature of the runner that brings it (`Agent-Features`, `agent_hub.device.features`).
+The registration of an older runner without that field passes as it did before the check existed.
+Where letting an older runner pass would be unsafe, the hub refuses it with the code `runner_outdated`, never with a bare `params_invalid`.
+A device whose runner does not know `runner_outdated` reads `params_invalid`, whose sentence names the missing facts; a runner that knows it names the missing registration field.
+`src/agent_hub/compat.py` lists every optional field of a registration with what the hub does without it, and `tests/platform/hub/operations/test_compat_window.py` fails on a field that is not listed or that is required without a feature gate.
+The reason: on 2026-12-15 a hub released before its runners refused every `github.comment` of the older runners for 30 minutes with a bare `params_invalid`.
+
+A hub release that drops the compatibility with an older runner (a check that refuses its operations with `runner_outdated`, or a raised runner version, §1.2 where it exists) needs every device of the environment on a runner that has the feature first.
+Before such a hub release the operator checks which devices still run an older runner:
+
+1. List the active devices that did not announce the feature, read-only with the hub's owner connection (the feature token from the pull request that adds the check, for example `code.runner_outdated`):
+
+   ```sql
+   SELECT id, kind, agent_version, updated_at FROM hub.device
+   WHERE state = 'active' AND NOT ('<feature>' = ANY(features));
+   ```
+
+2. On each device the list names, `runner_update.py plan --commit <release commit>` (§2) names `release.plan runner=switch` while its runner is older than the release.
+3. Release the runners of those devices (§1, §2) and repeat step 1 until it lists none; only then release the hub.
+
+A device that stays on an older release meanwhile keeps working within the window; one outside it gets `runner_outdated` for exactly the operations that need the newer runner.
+
 ## 1. What one release does
 
 The table shows the release command, which still names a hub column: where the hub of an environment releases by
@@ -172,8 +198,7 @@ Each phase below runs only for what the plan names.
 Every phase logs its duration; the last line names all of them, and one line per component names the decision.
 Red stops the release: before the hub switch nothing changed, after it the hub or the device that turned red took its
 way back and no further device is switched.
-A device that stays on the old release is fine for the hub (it admits the
-runners of the release before it); release again once the cause is fixed.
+A device that stays on the old release keeps working within the compatibility window of the hub (§0.2); release again once the cause is fixed.
 
 A green release ends with the new runner connected to the hub.
 The owner's operational check of every release

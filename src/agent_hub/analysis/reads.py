@@ -39,6 +39,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import compat
 from agent_hub.audit import period as audit_period
 from agent_hub.audit import query as audit_query
 from agent_hub.audit.period import query_time
@@ -289,8 +290,13 @@ def operations(
         if value is not None:
             clauses.append(f"{column} = %s")
             params.append(value)
+    # `runner_outdated` in the form the reading device knows (`agent_hub.compat`)
+    knows = compat.knows_code(connection, view.device_id)
     if grouped:
-        return _groups(connection, "hub.operation", ("type", "state", "error_code"), clauses, params)
+        found_groups = _groups(connection, "hub.operation", ("type", "state", "error_code"), clauses, params)
+        for group in found_groups["groups"]:
+            group["error_code"] = compat.device_code(group["error_code"], knows=knows)
+        return found_groups
     if before is not None:
         at, op_id = decode_cursor(before)
         clauses.append("(created_at, id) < (%s, %s)")
@@ -307,7 +313,7 @@ def operations(
             "session_id": str(item[2]),
             "type": item[3],
             "state": item[4],
-            "error_code": item[5],
+            "error_code": compat.device_code(item[5], knows=knows),
             "created_at": format_time(item[6]),
             "finished_at": None if item[7] is None else format_time(item[7]),
         }

@@ -93,6 +93,7 @@ FEATURES = (
     "terminal.files",
     "task.model",
     "telegram",
+    "code.runner_outdated",
     "model.access_order",
     "orchestrator.lookups",
     "model.relay",
@@ -129,6 +130,9 @@ resolution, which binds it (ADR-791), counting the week of its model's family (A
 the Telegram bridge of the hosted orchestrator and its device request `telegram.link` (ADR-706), so the hub sends a
 link only to such a device and names an older one (`409 peer_outdated`) instead of letting it answer `upstream_error`
 (production 2026-12-10: the devices still ran a runner without the bridge after the hub's release);
+`code.runner_outdated` - it knows the operation error code `runner_outdated` and the field `runner_outdated: {needs}`
+of a registration answer (`agent_hub.compat`), so the hub answers that code only to such a device and `params_invalid`
+to an older one, whose list of codes does not hold it;
 `model.access_order` - it carries out the access order of a session (`sessions[].access`, `child_access`;
 `model.ordered`) and chooses no model access itself towards a hub that decides it (ADR-818 section 5), so the hub
 counts an order for this device as a placement and answers `child_access` to it; `orchestrator.lookups` - it takes

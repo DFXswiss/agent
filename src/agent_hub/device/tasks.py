@@ -16,7 +16,8 @@ is `404 not_found`. Rows carry metadata only - titles, prompts and output live i
   `state`, at most `limit` rows (default 50, max 200) and the opaque cursor `next_before` (b64u of the canonical
   `{"at": <microseconds>, "id"}` of the last row); `before` continues after that row.
 - The task answer adds its sessions (the tree: by depth, then creation; each with its `agent_path`) and its operations
-  (`{id, type, state, error_code, result_event_id}`, oldest first).
+  (`{id, type, state, error_code, result_event_id}`, oldest first); `runner_outdated` reads `params_invalid` for a
+  device whose runner does not know it (`agent_hub.compat.device_code`).
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import compat
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import DeviceView
@@ -193,12 +195,14 @@ def get_task(connection: Connection, view: DeviceView, task: UUID) -> dict[str, 
             f"SELECT {_SESSION_COLUMNS} FROM hub.session WHERE task_id = %s ORDER BY depth, created_at, id", (task,)
         )
     ]
+    # `runner_outdated` in the form the reading device knows (`agent_hub.compat`)
+    knows = compat.knows_code(connection, view.device_id)
     operations = [
         {
             "id": str(found[0]),
             "type": found[1],
             "state": found[2],
-            "error_code": found[3],
+            "error_code": compat.device_code(found[3], knows=knows),
             "result_event_id": _json(found[4]),
         }
         for found in connection.execute(

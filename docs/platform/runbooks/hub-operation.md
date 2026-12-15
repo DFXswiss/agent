@@ -29,7 +29,8 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
 - `TEST`-variables (`AGENT_HUB_TEST_*`) are for the test suites only.
 - **Update the hub before the runners.**
   A release may relax a limit the runners rely on; the hub of a release
-  admits the runners of the release before it, not always the other way round.
+  admits the runners of every release the devices of its environment still run, until every device is updated (the compatibility window, [platform-release.md §0.2](platform-release.md#02-release-order-and-the-compatibility-window)), not always the other way round.
+  A hub check that needs a newer runner is gated on the feature that runner announces, and a refusal of an outdated runner names `runner_outdated`.
   Example (ADR-048): runners that push
   every 100 ms meet `429` at a hub that still admits one push per 250 ms. Roll out the hub first, then the runners.
   Exception: since the hub answers an org invitation lookup only with the proof of the code (`lookup_sig`, 03-api.md

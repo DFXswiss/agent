@@ -53,6 +53,7 @@ OPERATION_ERROR_CODES = frozenset(
         "label_forbidden",
         "review_duplicate",
         "vm_size_invalid",
+        "runner_outdated",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""
@@ -83,10 +84,26 @@ HUB_REASONS = {
 """The reason of a refusal the hub decided, which answers only its code (`hub_reason`)."""
 
 
-def hub_reason(op_type: str, state: str, code: str) -> str:
+OUTDATED_CODE = "runner_outdated"
+"""The hub's refusal of a registration that needs the runner of the hub's release (`agent_hub.compat`)."""
+
+
+def outdated_reason(op_type: str, needs: str | None) -> str:
+    """The sentence of the hub's `runner_outdated`: the registration field the hub needs (`needs`, the answer's
+    `runner_outdated.needs`), and that the device needs the runner of the hub's release."""
+    missing = f"the registration field {needs}" if needs else "what the hub needs to judge it"
+    return (
+        f"The hub refused this {op_type}: the runner of this device is older than the hub's release and sends no"
+        f" {missing} (runner_outdated); the device needs the runner of the hub's release, nothing was done."
+    )
+
+
+def hub_reason(op_type: str, state: str, code: str, needs: str | None = None) -> str:
     """The sentence of a refusal the hub decided and named only by its code: every refusal names its reason. A
     `params_invalid` of a type whose registration names facts is the hub's refusal of a registration without them
-    (ADR-983, ADR-1145)."""
+    (ADR-983, ADR-1145); `runner_outdated` names the field the hub needs (`needs`, `outdated_reason`)."""
+    if code == OUTDATED_CODE:
+        return outdated_reason(op_type, needs)
     if code == "params_invalid" and (op_type in LABEL_TYPES or op_type in REVIEW_TYPES):
         facts = "the label ci" if op_type in LABEL_TYPES else "the review comments"
         return (

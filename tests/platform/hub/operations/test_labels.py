@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub import compat
 from agent_hub.operations import labels
 from agent_hub.operations import register as register_module
 from agent_hub.operations.device_state import API
@@ -125,23 +126,37 @@ def test_the_incident_of_980_is_rejected(ops: Ops) -> None:
 
 @pytest.mark.parametrize("op_type", LABEL_TYPES)
 def test_a_type_that_sets_labels_without_the_facts_is_rejected(ops: Ops, op_type: str) -> None:
-    """An older runner, or one that leaves the facts out: the hub cannot see the parameters, so it refuses - with a
-    code that runner reads (`labels.OUTDATED_CODE`). The incident of 2026-12-14: the hub answered `label_forbidden`,
-    which the decision parser of a runner without ADR-983 refused as an invalid answer and retried until every
-    `github.update_pull_request` of that runner expired as `hub_unreachable` ten minutes later."""
+    """An older runner, or one that leaves the facts out: the hub cannot see the parameters, so it refuses with
+    `runner_outdated` (`labels.OUTDATED_CODE`) and answers it in a code that runner reads (`compat.FALLBACK`). The
+    incident of 2026-12-14: the hub answered `label_forbidden`, which the decision parser of a runner without ADR-983
+    refused as an invalid answer and retried until every `github.update_pull_request` of that runner expired as
+    `hub_unreachable` ten minutes later."""
     _task, session = ops.session()
     operation, answer = decide(ops, session, op_type, None)
     assert answer == {"state": "rejected", "error_code": "params_invalid"}
-    assert ops.operation(operation)[:2] == ("rejected", "params_invalid")
+    assert ops.operation(operation)[:2] == ("rejected", "runner_outdated")  # the hub's record names the reason
+    assert ops.transitions(operation)[-1] == (2, "rejected", "runner_outdated", None)
     assert set(answer) <= {"state", "replayed", "error_code"}  # the fields an older parser takes for a refusal
+
+
+def test_a_runner_that_knows_the_code_reads_runner_outdated_and_the_missing_field(ops: Ops) -> None:
+    """A device that announced `code.runner_outdated` gets the code and the field the hub needs, also on a
+    repetition."""
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [compat.KNOWS_CODE], ops.device.id)
+    _task, session = ops.session()
+    body = ops.request(session, "github.update_pull_request", label_ci=None)
+    expected = {"state": "rejected", "error_code": "runner_outdated", "runner_outdated": {"needs": "label_ci"}}
+    assert ops.register(body).json() == expected
+    assert ops.register(body).json() == {**expected, "replayed": True}
 
 
 def test_the_refusal_without_facts_is_a_code_a_runner_without_adr_983_knows() -> None:
     assert labels.OUTDATED_CODE != labels.CODE
-    assert labels.OUTDATED_CODE in RUNNER_CODES_BEFORE_983
+    assert labels.OUTDATED_CODE == compat.CODE
+    assert compat.device_code(labels.OUTDATED_CODE, knows=False) in RUNNER_CODES_BEFORE_983
     assert labels.CODE not in RUNNER_CODES_BEFORE_983
-    assert LABEL_CODES[labels.CODE] == labels.OUTDATED_CODE  # what a guest without ADR-983 gets as well
-    assert labels.refusal("github.update_pull_request", None) == "params_invalid"
+    assert LABEL_CODES[labels.CODE] == compat.FALLBACK  # what a guest without ADR-983 gets as well
+    assert labels.refusal("github.update_pull_request", None) == "runner_outdated"
     assert labels.refusal("github.update_pull_request", labels.LabelFacts(**BLOCKED)) == "label_forbidden"
     assert labels.refusal("github.update_pull_request", labels.LabelFacts(**facts(requested=False))) is None
     assert labels.refusal("github.comment", None) is None

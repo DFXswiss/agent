@@ -45,8 +45,9 @@ registration runs in one transaction:
      and only a task's handling the other);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
    - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected` with
-     `params_invalid` when its registration names no `label_ci` (fail closed: the hub never sees the parameters; a
-     code an older runner reads), and with `label_forbidden` when its facts say the labels would add `ci` while the
+     `runner_outdated` when its registration names no `label_ci` (fail closed: the hub never sees the parameters; a
+     device that does not know the code reads `params_invalid`, `agent_hub.compat`), and with `label_forbidden` when
+     its facts say the labels would add `ci` while the
      target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
      forwarded to a device;
    - H3b one review comment of a kind per head (ADR-1145, `agent_hub.operations.reviews`): a type that can write a
@@ -143,6 +144,7 @@ from uuid import UUID
 import psycopg
 from pydantic import Field, StringConstraints
 
+from agent_hub import compat
 from agent_hub.agents import combinations, pinning
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
@@ -339,6 +341,7 @@ def _answer(
     lookups: bool = False,
     tools: bool = False,
     with_cpus: bool = False,
+    knows_outdated: bool = False,
 ) -> dict[str, Any]:
     """The response body of a decision; `child_profile` (the child's effective profile) only for a registration that
     named one (an older runner never does and would not know the field), as the device gets it
@@ -348,10 +351,11 @@ def _answer(
     order, null without a decision) and `child_model` (the model that order was decided for and whether it is required,
     `access.model_of`) only with `with_access`: for a device whose runner obeys the orders; `child_vm_cpus` (the size of
     a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose
-    runner announced `vm.cpus`."""
+    runner announced `vm.cpus`; the error code in the form the device reads (`compat.device_code`: `runner_outdated`
+    only with `knows_outdated`, for a device whose runner announced `code.runner_outdated`)."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
-        body["error_code"] = error_code
+        body["error_code"] = compat.device_code(error_code, knows=knows_outdated)
     elif state == "duplicate":
         original = cast(
             tuple[str, UUID | None],
@@ -500,7 +504,9 @@ def _replay(
         lookups=announced(connection, row[11], ORCHESTRATOR_LOOKUPS),
         tools=announced(connection, row[11], PROFILE_TOOLS),
         with_cpus=announced(connection, row[11], VM_CPUS),
+        knows_outdated=compat.knows_code(connection, row[11]),
     )
+    body.update(compat.refusal_field(decision[1], request, knows=compat.knows_code(connection, row[11])))
     captured = requests.request_task(connection, operation)
     if captured is not None:
         body["request_task_id"] = str(captured)
@@ -1111,7 +1117,9 @@ def register(
         lookups=announced(connection, device, ORCHESTRATOR_LOOKUPS),
         tools=announced(connection, device, PROFILE_TOOLS),
         with_cpus=announced(connection, device, VM_CPUS),
+        knows_outdated=compat.knows_code(connection, device),
     )
+    outcome.body.update(compat.refusal_field(error_code, request, knows=compat.knows_code(connection, device)))
     _announce_executor(outcome, executor)
     if (state, error_code) == ("rejected", dispatch.CODE):
         outcome.body.update(dispatch.refused_field(dispatched))

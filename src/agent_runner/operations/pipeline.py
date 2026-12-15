@@ -1156,7 +1156,7 @@ class Pipeline:
             # the hub's check H4c (ADR-1259 section 3): its only rejection of this type with that code, by its reason
             text = dispatch_facts.sentence(decision.dispatch_refused, data.get(dispatch_facts.BASE))
         else:
-            text = hub_reason(op.type, decision.state, code)
+            text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)
         return {"code": code, "message": text}
 
     async def _contradicted(self, op: Operation, decision: register.Decision, error: dict[str, Any]) -> Operation:

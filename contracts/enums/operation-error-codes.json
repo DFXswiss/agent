@@ -41,6 +41,7 @@
     "host_offline",
     "label_forbidden",
     "review_duplicate",
-    "vm_size_invalid"
+    "vm_size_invalid",
+    "runner_outdated"
   ]
 }

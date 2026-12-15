@@ -704,6 +704,11 @@
     "body": "The passkey belongs to another site.",
     "action": "Use a passkey created for this platform."
   },
+  "runner_outdated": {
+    "title": "The device's runner is older than the platform",
+    "body": "The runner of the device that registered this operation is older than the platform's release and does not send what the platform needs to judge it, so nothing was done.",
+    "action": "Update the runner of the device to the platform's release, then let the agent try again."
+  },
   "runtime_exceeded": {
     "title": "Time limit reached",
     "body": "The session reached its maximum run time.",

@@ -39,6 +39,9 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
 - A guest without `REVIEWS` (ADR-1145) knows no operation error code `review_duplicate` (a review comment that repeats
   one of the same kind and head): `without_review_codes(answer)` and `code_for` name it `params_invalid` with the same
   message (`REVIEW_CODES`).
+- A guest without `OUTDATED` (`RUNNER-OUTDATED`) knows no operation error code `runner_outdated` (the hub refused a
+  registration of a runner older than its release): `without_outdated_codes(answer)` and `code_for` name it
+  `params_invalid` with the same message, which names the reason (`OUTDATED_CODES`).
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
@@ -164,7 +167,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
     `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
-    without `REVIEWS`, `without_app_logins` before `APP_LOGINS`, `task_scope` before `MAC_BOOKING`)."""
+    without `REVIEWS`, `without_outdated_codes` without `OUTDATED`, `without_app_logins` before `APP_LOGINS`,
+    `task_scope` before `MAC_BOOKING`)."""
     out = dict(answer)
     if not await current_guest(db_or_conn, vm_id, FORKS):
         out = older_answer(out)
@@ -176,6 +180,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
         out = without_label_codes(out)
     if not await current_guest(db_or_conn, vm_id, REVIEWS):
         out = without_review_codes(out)
+    if not await current_guest(db_or_conn, vm_id, OUTDATED):
+        out = without_outdated_codes(out)
     if not await current_guest(db_or_conn, vm_id, RESOURCES):
         out = without_resources(out)
     if not await current_guest(db_or_conn, vm_id, RELEASE_IN_USE):
@@ -267,16 +273,24 @@ def without_host_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def code_for(
-    code: Any, *, forks: bool, moves: bool, hosts: bool = True, labels: bool = True, reviews: bool = True
+    code: Any,
+    *,
+    forks: bool,
+    moves: bool,
+    hosts: bool = True,
+    labels: bool = True,
+    reviews: bool = True,
+    outdated: bool = True,
 ) -> Any:
     """An operation error code in the form a guest accepts: `older_code` before `FORKS`, `move_code` without
-    `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS`, `review_code` without `REVIEWS`
-    (`list_operations`, `list_workgroup_operations`)."""
+    `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS`, `review_code` without `REVIEWS`,
+    `outdated_code` without `OUTDATED` (`list_operations`, `list_workgroup_operations`)."""
     found = code if forks else older_code(code)
     found = found if moves else move_code(found)
     found = found if hosts else host_code(found)
     found = found if labels else label_code(found)
-    return found if reviews else review_code(found)
+    found = found if reviews else review_code(found)
+    return found if outdated else outdated_code(found)
 
 
 LABELS = Change("ADR-983")
@@ -320,6 +334,28 @@ def without_review_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
     error = out.get("error")
     if isinstance(error, dict):
         out["error"] = {**error, "code": review_code(error.get("code"))}
+    return out
+
+
+OUTDATED = Change("RUNNER-OUTDATED")
+"""The guest change that knows the operation error code `runner_outdated` (the hub refused a registration because the
+runner of the device is older than the hub's release and lacks what the hub needs to judge it)."""
+OUTDATED_CODES = {"runner_outdated": "params_invalid"}
+"""The operation error code of `RUNNER-OUTDATED` -> the code a guest without `OUTDATED` knows (the message stays)."""
+
+
+def outdated_code(code: Any) -> Any:
+    """The code a guest without `OUTDATED` knows; any other value as it is."""
+    return OUTDATED_CODES.get(code, code) if isinstance(code, str) else code
+
+
+def without_outdated_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `OUTDATED` accepts: `runner_outdated` named `params_invalid`,
+    with its message, which names the reason."""
+    out = dict(answer)
+    error = out.get("error")
+    if isinstance(error, dict):
+        out["error"] = {**error, "code": outdated_code(error.get("code"))}
     return out
 
 

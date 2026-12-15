@@ -1127,7 +1127,7 @@ packages that add them.
 - Code: `label_forbidden`
   - Where: operation (`github.update_pull_request`, `github.update_issue`, `github.create_issue`, `web.request`; hub, check H3a)
   - Class: `rights`
-  - Why it is needed: the operation would add the label `ci` (any case, trimmed) to a pull request without a defect-free Review 1 comment of its current head, or to an issue (ADR-983); a registration that names no facts `label_ci` is refused with `params_invalid` instead
+  - Why it is needed: the operation would add the label `ci` (any case, trimmed) to a pull request without a defect-free Review 1 comment of its current head, or to an issue (ADR-983); a registration that names no facts `label_ci` is refused with `runner_outdated` instead
   - Handling: the step the platform starts (E-05): the session posts Review 1 for the current head and sets `ci` only then, or leaves the label to a person on GitHub
   - Started by: agent, person
 - Code: `review_duplicate`
@@ -1137,6 +1137,12 @@ packages that add them.
     a registration that names no facts `review_once` is refused with `params_invalid` instead
   - Handling: the step the platform starts (E-05): the message names the existing comment; the session posts a new review only for a new head or with another result, and the label `ci` set after the comment starts the light checks without a second comment
   - Started by: agent, person
+- Code: `runner_outdated`
+  - Where: operation (hub, a check that needs a newer runner; today check H3a without `label_ci`)
+  - Class: `technical`
+  - Why it is needed: the runner of the device is older than the hub's release and does not send what the hub needs to judge the operation, and letting it pass would be unsafe (`agent_hub.compat`, [platform-release.md §0.2](../runbooks/platform-release.md#02-release-order-and-the-compatibility-window)); a device whose runner does not know the code reads `params_invalid`
+  - Handling: the step the platform starts (E-05): the message names the missing registration field; the operator updates the device's runner to the hub's release
+  - Started by: operator
 - Code: `device_failed`
   - Where: operation (hub, after a device failure)
   - Class: `technical`

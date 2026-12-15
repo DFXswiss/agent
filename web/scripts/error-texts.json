@@ -1979,6 +1979,18 @@
       "action": "Poste einen neuen Review nur für einen neuen Head oder mit einem anderen Ergebnis; die Meldung nennt den bestehenden Kommentar."
     }
   },
+  "runner_outdated": {
+    "en": {
+      "title": "The device's runner is older than the platform",
+      "body": "The runner of the device that registered this operation is older than the platform's release and does not send what the platform needs to judge it, so nothing was done.",
+      "action": "Update the runner of the device to the platform's release, then let the agent try again."
+    },
+    "de": {
+      "title": "Der Runner des Geräts ist älter als die Plattform",
+      "body": "Der Runner des Geräts, das diese Operation angemeldet hat, ist älter als der Stand der Plattform und schickt nicht mit, was die Plattform zur Prüfung braucht; es ist nichts geschehen.",
+      "action": "Aktualisiere den Runner des Geräts auf den Stand der Plattform und lass den Agenten es dann noch einmal versuchen."
+    }
+  },
   "mode_needs": {
     "en": {
       "title": "This working mode needs another one",

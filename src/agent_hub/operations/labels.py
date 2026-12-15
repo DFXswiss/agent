@@ -14,10 +14,13 @@ in the audit row `operation.rejected` like every refusal (`refusal`):
 
 - a type of `LABEL_TYPES` registered without `label_ci` (an older runner, or one that left the facts out): the hub
   cannot tell whether the labels add `ci`, so it refuses (fail closed) - whatever the operation changes - with
-  `OUTDATED_CODE`, a code of the closed list every runner knows. A runner older than ADR-983 sends no facts and knows
-  no `label_forbidden`: its decision parser refuses an unknown code as an invalid answer and retries it until the
-  operation expires as `hub_unreachable` after ten minutes (the production incident of 2026-12-14, 08:03-09:20 UTC:
-  every `github.update_pull_request` and `github.update_issue` of the outdated runners expired that way);
+  `OUTDATED_CODE`, `runner_outdated` (`agent_hub.compat`, the field `label_ci` is `OUTDATED` there: letting it pass
+  would let a runner older than ADR-983 add `ci`). The device reads it in the form it knows (`compat.device_code`): a
+  runner older than ADR-983 sends no facts and knows neither `label_forbidden` nor `runner_outdated` - its decision
+  parser refuses an unknown code as an invalid answer and retries it until the operation expires as `hub_unreachable`
+  after ten minutes (the production incident of 2026-12-14, 08:03-09:20 UTC: every `github.update_pull_request` and
+  `github.update_issue` of the outdated runners expired that way) -, so it gets `params_invalid`, a code of the closed
+  list every runner knows;
 - `label_ci` with `requested` not `false`, `present` not `true` and `review1` not `true`: `label_forbidden` (`CODE`).
 
 Facts are what a device reports (`agent_runner.github.label_ci`, which reads them and refuses nothing itself, KONZEPT
@@ -28,12 +31,14 @@ between that read and the executor's write is not seen.
 
 from __future__ import annotations
 
+from agent_hub import compat
 from agent_hub.auth.fields import Strict
 
 CODE = "label_forbidden"
-OUTDATED_CODE = "params_invalid"
-"""The refusal of a registration without `label_ci` (module docstring): the code a guest without ADR-983 gets for
-`label_forbidden` as well (`agent_runner.subagents.guest_features.LABEL_CODES`)."""
+OUTDATED_CODE = compat.CODE
+"""The refusal of a registration without `label_ci` (module docstring): `runner_outdated`, which a device that does not
+know it reads as `params_invalid` (`compat.FALLBACK`), the code a guest without ADR-983 gets for `label_forbidden` as
+well (`agent_runner.subagents.guest_features.LABEL_CODES`)."""
 LABEL_TYPES = frozenset({"github.create_issue", "github.update_issue", "github.update_pull_request", "web.request"})
 """Every operation type that can set labels: the `github.*` types with `labels` (a test compares them with the
 contracts) and `web.request`, whose request with a vault item may reach a GitHub API (its facts: `requested` when the

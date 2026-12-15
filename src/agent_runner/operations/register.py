@@ -181,6 +181,27 @@ class Decision:
     dispatch_refused: str | None = None
     """A refusal of `github.workflow_dispatch` by check H4c: the hub's reason (`dispatch_pull: {refused}`), whose
     sentence the session reads (`github.dispatch_facts.sentence`)."""
+    outdated_needs: str | None = None
+    """A refusal `runner_outdated` (`agent_hub.compat`): the registration field the hub needs and this runner does not
+    send (`runner_outdated: {needs}`), whose sentence the session reads (`failures.outdated_reason`)."""
+
+
+OUTDATED = "runner_outdated"
+"""The field of a refusal with the code `runner_outdated` (`{needs}`), answered only to a runner that announced
+`code.runner_outdated` (`agent_runner.sync.ws.FEATURES`)."""
+NEEDS_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+def parse_outdated(value: object) -> str | None:
+    """The field the hub needs of `runner_outdated: {needs}`, None without the field; ValueError for any other form."""
+    if value is None:
+        return None
+    if not isinstance(value, Mapping) or set(value) != {"needs"}:
+        raise ValueError("decision")
+    needs = value["needs"]
+    if not isinstance(needs, str) or not NEEDS_RE.fullmatch(needs):
+        raise ValueError("decision")
+    return needs
 
 
 async def attribution(context: Any, session: Any, operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -481,9 +502,10 @@ DECISION_FIELDS = frozenset(
         "milestone",
         MAC_BOOKING,
         dispatch_pull.DATA,
+        OUTDATED,
     }
 )
-ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original"}
+ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED}
 """The fields of an accepted decision."""
 CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 """The form of an operation error code (`contracts/enums/operation-error-codes.json`). A refusal with a code of this
@@ -565,11 +587,14 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             original_result_event_id=None if event_id is None else _uuid(event_id),
         )
     code = data.get("error_code")
-    fields = {"state", "replayed", "error_code", dispatch_pull.DATA}
+    fields = {"state", "replayed", "error_code", dispatch_pull.DATA, OUTDATED}
     if set(data) - fields or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise ValueError("decision")
     refused = dispatch_pull.parse_refused(data.get(dispatch_pull.DATA))
-    return Decision(str(state), error_code=known_code(code), dispatch_refused=refused)
+    needs = parse_outdated(data.get(OUTDATED))
+    if needs is not None and code != OUTDATED:
+        raise ValueError("decision")  # the contract: the field only with the code
+    return Decision(str(state), error_code=known_code(code), dispatch_refused=refused, outdated_needs=needs)
 
 
 class Registrar:
