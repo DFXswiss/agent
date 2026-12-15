@@ -989,7 +989,7 @@ The rule lives in the database (`hub.event_contents_2026_12`, migration `2026121
 
 **How.**
 Like the terminal recordings (section 2): `hub.prune_event_contents` (owner's rights, fixed search path) is the only way such an event leaves the append-only table.
-It removes only what the rule names; for `session.tool` and `session.file`, which the audit job summarises (ADR-063 section 4), only at or below the job's cover, so every removed event is counted in an `event.append_batch` row first.
+It removes only what the rule names; for `session.tool` and `session.file`, the kinds the audit job summarised when these events were stored (before 2026-12-14; ADR-063 section 4), only at or below the job's cover, so every removed event is counted in an `event.append_batch` row first.
 `hub.refuse_change()` lets exactly that delete through while the transaction-local `hub.prune` is `event-contents-2026-12`.
 The function adds count, XOR of the seqs and bytes to `hub.event_pruned`, as for terminal output.
 The class finds its events along `event (received_at)` in one read and removes them scope by scope in batches (`--batch`, default 2000), each its own short transaction; it can be stopped and run again, and a second run finds nothing.

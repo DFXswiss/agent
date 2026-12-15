@@ -159,8 +159,8 @@ def test_every_task_also_a_running_one(store: Store, owner_pool: Pool) -> None:
 
 
 def test_audited_kinds_go_only_once_the_audit_job_counted_them(store: Store, owner_pool: Pool) -> None:
-    """`session.tool` and `session.file` are summarised by the audit job: above its cover they stay until it moved
-    on (a later run takes them); the other kinds go whatever the cover."""
+    """`session.tool` and `session.file`, the kinds the audit job summarised when these events were stored: above its
+    cover they stay until it moved on (a later run takes them); the other kinds go whatever the cover."""
     session = store.session()
     old = CUTOFF - timedelta(days=1)
     covered = store.event(session, "session.tool", CAP + 1, received_at=old)

@@ -17,9 +17,9 @@
 --   addendum 2026-12-15; a reading, not a cap the runner applies in bytes). Whoever calls the
 --   function, nothing else leaves `hub.event`.
 -- - `hub.prune_event_contents(scope, seqs, at)` (owner's rights, fixed search path) removes the named events of one
---   scope that the rule names and, for the kinds the audit job summarises (`session.tool`, `session.file`,
---   `agent_hub.audit.eventbatch.BATCHED_KINDS`), only at or below the audit job's cover, so every removed event is
---   counted in an `event.append_batch` row first. In the same statement it writes one row per removed event into
+--   scope that the rule names and, for the kinds the audit job summarised when these events were stored (before
+--   2026-12-14: `session.tool` and `session.file`; the other two kinds had an `event.append` row each), only at or
+--   below the audit job's cover, so every removed event is counted in an `event.append_batch` row first. In the same statement it writes one row per removed event into
 --   `hub.event_removed` and adds count, XOR of the seqs and bytes to `hub.event_pruned`, so the restore
 --   (`agent_hub.backup.restore.verify_events`) still proves that no other event is missing.
 -- - `hub.refuse_change()` lets exactly that delete through: a DELETE of a `hub.event` row the rule names while the

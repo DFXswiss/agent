@@ -24,9 +24,10 @@ keeps the two equal.
 **How.** `prune_all` (the class `event-contents-2026-12`, `agent-hub storage-cleanup --apply --class
 event-contents-2026-12`) reads the candidates once along `event (received_at)` and removes them scope by scope in
 batches of `batch` events, each in its own short transaction, through `hub.prune_event_contents`: the function removes
-only what the rule names - for `session.tool` and `session.file`, which the audit job summarises, only at or below the
-job's cover -, writes a placeholder per event into `hub.event_removed` and accounts in `hub.event_pruned`. An event the
-function leaves (above the cover) is found again by the next run. Without `--apply` the class only counts (`found`,
+only what the rule names - for `session.tool` and `session.file`, the kinds the audit job summarised when these events
+were stored (before 2026-12-14), only at or below the job's cover -, writes a placeholder per event into
+`hub.event_removed` and accounts in `hub.event_pruned`. An event the function leaves (above the cover) is found again
+by the next run. Without `--apply` the class only counts (`found`,
 `by_kind`).
 
 **What stays verifiable.** Every kept event is the signed original: an event signs its own header and ciphertext only
@@ -64,8 +65,9 @@ CAP_BYTES = 8192
 """The bound of sealed content, the class's reading of today's cap for all four kinds (module docstring): an event above
 it is removed."""
 AUDITED = ("session.tool", "session.file")
-"""The kinds the audit job summarises (`agent_hub.audit.eventbatch.BATCHED_KINDS`): removed only at or below its
-cover."""
+"""The kinds the audit job summarised when these events were stored (before 2026-12-14; the other two kinds had an
+`event.append` row each): removed only at or below the job's cover. Fixed for this class: a later change of
+`agent_hub.audit.eventbatch.BATCHED_KINDS` (more kinds summarised) does not concern events stored before then."""
 REASON = "cleanup-2026-12"
 """The reason of every placeholder (`hub.event_removed.reason`)."""
 SETTING = "event-contents-2026-12"
