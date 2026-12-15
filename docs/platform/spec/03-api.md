@@ -199,6 +199,7 @@ The hub is operated as exactly one process
     The hub also refuses its fields in existing routes with `400 request_invalid` and the field's pointer, and leaves its fields out of its answers.
     Which environment has a feature on is the file's line and nowhere else: switching a feature on or off in an environment is a change of exactly that one line in a pull request (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"), so this document names the switches, never their positions.
     `cost_monitoring` is the switch of the two routes of §4.11b (ADR-1010 §6).
+    `ai_value` is the switch of the AI value overview of §4.11b (ADR-1164 §6).
     `start_net_free` is the switch of the start page of the web client that shows the net free figure of "DFX Workspace" and its course (contracts/changes/START-NET-FREE.md); no route of the hub is behind it.
     That start page also shows the numbers of the situations without a single task (06-web.md §4.0, ADR-1189 §9).
     A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
@@ -3146,6 +3147,29 @@ CLI: `agent-platform costs overview
 take any ISO-8601 instant with a zone and are sent in the hub's form (UTC with milliseconds); both end as
 `hub_refused` with `reason` `cost_monitoring_off` while the hub has the feature off.
 
+**AI value overview** ([ADR-1164](../adr/1164-ai-value-overview.md); feature `ai_value`, contract change AI-VALUE).
+Its three routes exist only while the hub has the feature `ai_value` on; off, their paths answer like unknown paths.
+
+- `GET /v1/orgs/{org}/costs/value` (`org:member`, read log `read.org.costs.value`): the tokens of the organization's tasks in the span valued twice, as the API value (the `value_micro_usd` of the span's `cost_hour` token rows, without work-VM compute) and as the subscription value (the subscription cost of the span x the task's tokens / all tokens of the span).
+  It takes the period parameters above, `tasks=all`, `people=all`, and the orders `tasks_sort` (`api`, `subscription`, `tokens`, `number`), `people_sort` (`api`, `subscription`, `tokens`, `tasks`) and `models_sort` (`api`, `subscription`, `tokens`), each `<key>_desc|asc`, default `api_desc`.
+- The answer (`contracts/api/org-costs-value.response.json`): the span as above, `totals` (`tokens`, `spread_tokens`, `tasks`, `people`), `api` and `subscription` (value, price per million tokens, the subscription cost and the counted subscriptions), `factor` with `factor_reason`, `tiers` and `unassigned` (the subscription assumptions) and `subscriptions` (only for an `org:admin`).
+  `factor_reason` is null when `factor` is a number, else why it is null, the first that applies in this order:
+  `no_subscriptions` (no subscription counted in the span), `no_priced_subscription` (none of them has a tier with a price in force in its active time), `subscription_cost_zero` (the priced ones cost 0: a price of 0, or an active time too short for one micro-USD), `no_tokens` (the span has no tokens).
+  `api.per_million_micro_usd` and `subscription.per_million_micro_usd` are null only when the span has no tokens.
+  It goes on with `series` (tokens and both values per bucket), `tasks`, `people` and `models` with both values, the caps (`limits`, `*_more`, `models_count`, `*_truncated`) and `assumptions` (codes the clients translate).
+  Each entry of `subscriptions` also names `owner_id` (the record's owner while an active member of the organization, else null) and `pool` (the operator's pool reaches the organization through the record under the rule below).
+  A subscription counts when the one rule of the shared subscriptions (ADR-788 section 1) releases it for the organization, or when it served one of the organization's sessions in the span (ADR-1164 section 3).
+  The rule releases a further record whose use mirror names the organization while its owner is an active member of it, or one the operator's pool reaches it through.
+  A use mirror that names the organization while its owner is no active member of it adds nothing.
+- `GET /v1/orgs/{org}/costs/value/settings` (`org:admin`, read log `read.org.costs.value.settings`): the stored settings, `{org_id, at, prices, assignments}` - the newest price of every tier with a price row and the newest tier of every subscription with an assignment row, each assignment with `owner_id` as above (`contracts/api/org-costs-value-settings.response.json`).
+- `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`, audit `org.ai_value_settings`): the monthly price per subscription tier and the tier of each subscription the organization counts, appended with their history; the answer is the settings after the write and `written`, the rows it added.
+  One write takes at most every tier once and 500 assignments (`400 request_invalid` above), so the largest body stays within the 100 ms of ADR-1191.
+  An assignment of a subscription the rule does not release for the organization now and that never served one of its sessions is `400 request_invalid` with the entry's pointer.
+- Errors as above.
+  The settings read follows the read rule of §1: anyone but an active member of the organization, an unknown or a malformed organization `404 not_found` alike, an active member who is no admin `403 forbidden`.
+  The settings write follows the write rule of §1: after the form of the body (`400 request_invalid`), a caller who is no admin of a known organization (a member or not) `403 forbidden`, an unknown or malformed organization `404 not_found`.
+  CLI: `agent-platform costs value --org <org> [period options] [--all-tasks] [--all-people] [--tasks-sort] [--people-sort] [--models-sort]` and `agent-platform costs value-settings --org <org> [--price <tier>=<usd>|none]... [--tier <subscription>=<tier>|none]...`; both end as `hub_refused` with `reason` `ai_value_off` while the hub has the feature off.
+
 ### 4.12 Community
 
 The endpoints of the community (`/v1/community…`), its error codes and the audience `all` with the frame `community` are
@@ -4799,8 +4823,8 @@ all others → `{}`.
 ### 8.3 Operation registration (runner → hub)
 
 `POST /v1/device/operations`:
-`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,posted,pull}}`
-→ `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?}` (the ADR-631 fields and `executor_id` below).
+`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,posted,pull},dispatch_pull?:{epoch,tags,workflow?}}`
+→ `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused}}` (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
 `github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `params_invalid` when its registration names no
@@ -4820,6 +4844,12 @@ stored as `rejected` without H2–H6 (still audited).
 Every outcome writes `operation` + transition + audit.
 Mac booking (ADR-1106, only while the switch `mac_booking` is on and the device announced `mac.booking`): a `mac.request` that passed names `mac_booking:{duration_minutes?}` in plaintext; an accepted one of a workgroup whose booked box is in another device's stock, or whose booking is `pending` on the `mac.request` that created it, is `rejected` with `workvm_unavailable` (asked again).
 Otherwise the accepted `mac.request` books the workgroup's Mac or takes it for the session and the answer names `mac_booking:{booking_id,ends_at,minimum_hours,holder_seq}` (`holder_seq`: the number of this hold); an accepted `mac.release` of the holder names `mac_booking:{booking_id}`; a repetition answers the same order.
+H4c, the pull request and the workflow file of a workflow dispatch (ADR-1259 section 3, rule E-76): a `github.workflow_dispatch` that passed names `dispatch_pull:{epoch,tags,workflow?}`, sent only to a hub with `limits.api` 4.
+It holds the workgroup's current epoch, the link tags (`crypto.pr_link_tag`, as `POST /v1/device/pr-links` registers them) of the open pull requests whose head is its branch in the repository itself, at most 20, and the fact `workflow` (the file on their head against the default branch: `same`, `changed`, `new`; absent without a pull request).
+No `dispatch_pull` ⇒ `rejected` with `params_invalid` (fail closed); `workflow` `changed` or `new` ⇒ `rejected` with `rights_denied`; then the hub matches the tags against its own links of the task (`hub.pr_link`, under that epoch): none matches ⇒ `rejected` with `rights_denied`; a match without `workflow` `same` ⇒ `rejected` with `params_invalid`.
+A refusal with `rights_denied` answers its reason (`dispatch_pull:{refused}`: `workflow_changed`, `workflow_new`, `not_own`), also on a repetition; an accepted one answers the tag it matched (`dispatch_pull:{tag}`), also on a repetition, absent once no tag matches any more.
+The decision is one statement per registration, reused for the refusal and the answer (ADR-1191): per given tag one probe of the primary key of `hub.pr_link` with workgroup, epoch and tag in the index condition, so it does not grow with the links of the workgroup.
+The runner carries out only a dispatch whose answer names one of its tags and fails it `upstream_error` (`decision_missing`) otherwise.
 GitHub identities (KOR-47, ADR-078 §6): `triggered_by` is the human whose instruction the operation follows and
 `github_identity` the identity a `github.*` operation acts with (for `subagent.request`: the child session's
 identity).
@@ -5208,6 +5238,21 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: repo, run_id, run_attempt (read by the pre-check), jobs (`failed`/`all`)
   - Window: 24 h
   - Result: `{run_id,run_attempt,failed_only,html_url}`: `POST /actions/runs/{id}/rerun-failed-jobs` (`failed_only`, default `true`) or `…/rerun`; `run_attempt` is the attempt the re-run starts; an attempt that already rose (an earlier attempt of the operation started the re-run) is success without a second request; GitHub's `403` without an access step, `409` and `422` ⇒ `rights_denied`
+- Type: `github.workflow_dispatch`
+  - Params: `{repo,workflow,ref,inputs?,github_identity?}` (`workflow`: a file name below `.github/workflows/`, `.yml` or `.yaml`, no path; `ref`: a branch; `inputs`: at most 10 names of `[A-Za-z_][A-Za-z0-9_-]{0,63}`, each with a text of at most 1000 characters)
+  - Contract (`contracts/workflow-dispatch.json`, applied by the params schema; guest and runner validate it alike, `params_invalid` with the field's pointer): the pair of `repo` (any case) and `workflow` (exactly) is an entry of the allowlist (`$defs/allowed`);
+    the hard deny (`$defs/workflow`: a file name holding `deploy`, `release`, `prd`, `prod`, `production` or `publish`, any case; no entry lifts it); `ref` (`$defs/ref`) never `develop`, `staging`, `main` or `master` in any case, never a name that starts with `refs/`, `heads/`, `tags/` or `remotes/` (any case) and never a text of 7-64 hex digits (ADR-1259, rule E-76).
+  - Formal checks (runner): allow-list (when set); a protected branch of the settings `branch_protected`.
+    Pre-check: the open pull requests whose head is the branch `ref` of `repo` itself (`GET /pulls?head=<owner>:<ref>&state=open`), named to the hub as link tags (`dispatch_pull`, section 8.3); heads that differ `rights_denied`, a missing branch `not_found`;
+    whether one of them is the task's is the hub's decision (H4c, rule E-76): `rights_denied` otherwise, also for a branch without a pull request;
+    the workflow file exists on the pull request's head commit (`not_found`) and names the trigger `workflow_dispatch` outside a comment (`rights_denied`);
+    the file against the file of the same path on the repository's default branch (`refs/heads/<default>`), never the pull request's base, is the fact `dispatch_pull.workflow` (`same`, `changed`, `new`): the hub refuses `changed` and `new` (H4c, `rights_denied` with the reason `workflow_changed`/`workflow_new`: a person dispatches a changed or new workflow); the device refuses nothing by it
+  - Dedupe fields: repo, workflow, ref, head_sha (the pull request's head commit, read by the pre-check), inputs (sha256 of the body JSON of `inputs`, of `{}` when left out)
+  - Window: 10 min
+  - Result: `{run_id,html_url,workflow,ref,head_sha,note?}`: only with the hub's decision (the registration's answer names one of its tags, else `upstream_error`, `decision_missing`, nothing started);
+    the branch's tip must still be the checked head (`rights_denied` otherwise; a run GitHub names is read back, and one of another head is cancelled and `rights_denied`);
+    `POST /actions/workflows/{workflow}/dispatches` with `ref` as `refs/heads/<ref>` (never a bare name, which GitHub may resolve to a tag), `inputs` and `return_run_details: true`; `run_id` and `html_url` are the run GitHub names, without them (`204`) `run_id` is `null` with `note` and `html_url` the workflow's page; GitHub's `403` without an access step, `409` and `422` ⇒ `rights_denied`.
+    The run's status and conclusion: `github.get_job_logs` with `run_id`, or `github.get_checks` with `head_sha`
 - Type: `github.merge_base`
   - Params: `{repo,number,discard?,github_identity?}`
   - Formal checks (runner): allow-list (when set); number ≥ 1; the head branch not protected (`branch_protected`, pre-check) (KOR-48)

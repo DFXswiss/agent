@@ -19,11 +19,16 @@
   `stale_at`, and the hub's `summary`); with
   `--entity-kind/--entity-id/--metric` one series of a range (`GET /v1/monitoring/series?range=`: the hub answers the
   window - `from`, `to`, `step`, `rollup` - which is printed as it came, with the points).
-- `monitoring --org --capacity|--runner-usage --range`: the device capacity charts of the monitoring page (feature
-  `device_capacity_charts`, twin of `monitoring/capacity.ts`): `GET /v1/monitoring/capacity?org=&range=` (the free
-  device capacity over time, in total and per device) or `GET /v1/monitoring/runner-usage?org=&range=` (the runner
-  capacity per person in core-seconds with the total); the hub computes every figure, the tool prints its answer as it
-  came. An answer without its lists is `response_invalid`.
+- `monitoring --org --capacity|--runner-usage --range`: the device capacity charts of the monitoring page
+  (08-monitoring.md section 6.3, feature `device_capacity_charts`, twin of `web/src/core/monitoring/capacity.ts`):
+  `GET /v1/monitoring/capacity?org=&range=` (the free device capacity over time, in total and per device, with
+  `devices_truncated` and `device_points`, false when the hub left every device's points out) or
+  `GET /v1/monitoring/runner-usage?org=&range=` (the runner capacity per person in core-seconds with the total);
+  without `--range` both read the chart's default range, 24 hours. The hub computes every figure and the tool prints
+  it as it came, read as `capacity.ts` reads it: malformed points are left out (`rows_of_points`, as `series.ts`
+  `parsePoints`); a malformed window (`_hub_window`, as for a series), a device without `cpus` (a count or null), a
+  person whose `share` is above 1, a malformed total, an answer without its lists or without the boolean
+  `device_points` of the contract is `response_invalid`.
 - `audit`: the account audit (`GET /v1/me/audit`) or with `--org` the org audit with the hub's filters
   (`GET /v1/orgs/{org}/audit`); `--verify` asks the hub to verify the org's audit chain
   (`GET /v1/orgs/{org}/audit/verify`, org admins). Malformed rows are left out. `--from`/`--to` (ISO-8601 with a time
@@ -36,6 +41,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from typing import Any
@@ -85,11 +91,12 @@ METRICS = (
 """The series `monitoring --metric` reads; the CPU health of a VM or work VM (CPU-HEALTH) from the guest and the memory
 inside it (08-monitoring.md section 1.1)."""
 DEFAULT_RANGE = "1h"
+CHART_RANGE = "24h"
+"""The default range of the device capacity charts (`DEFAULT_CAPACITY_RANGE` of
+`web/src/core/monitoring/capacity.ts`)."""
 WINDOW_FIELDS = ("from", "to", "step", "rollup")
 ENTITY_KINDS = ("device", "vm", "session", "workvm")
 ENTITY_ID_RES = {"vm": re.compile(r"vm-[0-9a-f]{8}"), "workvm": re.compile(r"wvm-[0-9a-f]{8}")}
-CAPACITY_LISTS = {"capacity": ("points", "available", "devices"), "runner-usage": ("people",)}
-"""The lists every answer of `GET /v1/monitoring/capacity` and `/runner-usage` carries (`monitoring/capacity.ts`)."""
 AGENT_ACTORS = ("main_agent", "subagent")
 # `api/objects.json#/$defs/audit_agent`: the hub's handles of an agent actor
 HANDLE_RE = re.compile(r"#[1-9][0-9]{0,15}(\.[1-9][0-9]{0,8})*")
@@ -216,38 +223,147 @@ def monitoring(account: Account, org: str, series: tuple[str, str, str] | None, 
     query = {"entity_kind": kind, "entity_id": entity, "metric": metric, "range": range_id}
     answer = account.call("GET", f"/v1/monitoring/series?{urlencode(query)}")
     points = rows_of_points(answer)
+    window = _hub_window(answer)
+    return {"org_id": org, "entity_kind": kind, "entity_id": entity, "metric": metric, **window, "points": points}
+
+
+def _hub_window(answer: dict[str, Any]) -> dict[str, Any]:
+    """The hub's window of a range (`from`, `to`, `step`, `rollup`) as it came; a malformed one is
+    `response_invalid`."""
     window = {name: answer.get(name) for name in WINDOW_FIELDS}
     if not (
         all(parsed_time(window[name]) is not None for name in ("from", "to"))
         and isinstance(window["step"], int)
+        and not isinstance(window["step"], bool)
         and isinstance(window["rollup"], bool)
     ):
         raise unverified("response_invalid")
-    return {"org_id": org, "entity_kind": kind, "entity_id": entity, "metric": metric, **window, "points": points}
+    return window
 
 
-def capacity(account: Account, org: str, view: str, range_id: str) -> dict[str, Any]:
-    """The free device capacity (`view` `capacity`) or the runner capacity per person (`runner-usage`) of `org` over
-    `range_id`, as the hub answered it."""
-    query = urlencode({"org": uuid_argument(org), "range": range_id})
-    answer = account.call("GET", f"/v1/monitoring/{view}?{query}")
-    if not all(isinstance(answer.get(key), list) for key in CAPACITY_LISTS[view]):
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_amount(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+
+
+def _amount_or_null(value: object) -> bool:
+    return value is None or _is_amount(value)
+
+
+def _capacity_device(item: object) -> dict[str, Any]:
+    """One device of `GET /v1/monitoring/capacity` as `web/src/core/monitoring/capacity.ts` `parseDevice` reads it:
+    `cpus` must be present, a count or `null`; a device without the field is refused like there."""
+    if not (
+        isinstance(item, dict)
+        and isinstance(item.get("device_id"), str)
+        and (item.get("name_hint") is None or isinstance(item.get("name_hint"), str))
+        and "cpus" in item
+        and (item["cpus"] is None or _is_count(item["cpus"]))
+    ):
         raise unverified("response_invalid")
-    return {"org_id": org, **answer}
+    return {
+        "device_id": item["device_id"],
+        "name_hint": item.get("name_hint"),
+        "cpus": item["cpus"],
+        "points": rows_of_points(item),
+    }
+
+
+def capacity(account: Account, org: str, range_id: str) -> dict[str, Any]:
+    """The free device capacity of `org` over `range_id` (`GET /v1/monitoring/capacity`, 08-monitoring.md section 6.3):
+    the total free percent per step, the devices counted per step and per device its own free percent, every figure
+    the hub's; malformed points are left out, a malformed device or answer is `response_invalid`. `device_points` (the
+    required boolean of contracts/changes/DEVICE-CAPACITY.md: false when more devices are listed than the chart draws
+    lines for, each device's `points` then empty) is printed as the hub sent it; the web client draws from the points
+    alone and does not read the field, the tool checks it as the contract requires it."""
+    uuid_argument(org)
+    answer = account.call("GET", f"/v1/monitoring/capacity?{urlencode({'org': org, 'range': range_id})}")
+    window = _hub_window(answer)
+    devices = answer.get("devices")
+    if not (
+        isinstance(answer.get("available"), list)
+        and isinstance(devices, list)
+        and isinstance(answer.get("devices_truncated"), bool)
+        and isinstance(answer.get("device_points"), bool)
+    ):
+        raise unverified("response_invalid")
+    return {
+        "org_id": org,
+        **window,
+        "points": rows_of_points(answer),
+        "available": rows_of_points({"points": answer["available"]}),
+        "devices": [_capacity_device(item) for item in devices],
+        "devices_truncated": answer["devices_truncated"],
+        "device_points": answer["device_points"],
+    }
+
+
+PERSON_COUNTS = ("measured_seconds", "sessions", "workvms")
+PERSON_AMOUNTS = ("core_seconds", "mean_cores", "share")
+PERSON_NULLABLE = ("session_core_seconds", "workvm_core_seconds")
+TOTAL_COUNTS = ("people", "measured_seconds", "sessions", "workvms")
+TOTAL_NULLABLE = ("core_seconds", "mean_cores")
+
+
+def _runner_person(item: object) -> dict[str, Any]:
+    """One person of `GET /v1/monitoring/runner-usage` as `capacity.ts` `parsePerson` reads it."""
+    if not (
+        isinstance(item, dict)
+        and isinstance(item.get("user_id"), str)
+        and all(_is_count(item.get(name)) for name in PERSON_COUNTS)
+        and all(_is_amount(item.get(name)) for name in PERSON_AMOUNTS)
+        and all(_amount_or_null(item.get(name)) for name in PERSON_NULLABLE)
+        and item["share"] <= 1
+    ):
+        raise unverified("response_invalid")
+    return {name: item[name] for name in ("user_id", *PERSON_AMOUNTS, *PERSON_COUNTS, *PERSON_NULLABLE)}
+
+
+def runner_usage(account: Account, org: str, range_id: str) -> dict[str, Any]:
+    """Who used how much runner capacity of `org` over `range_id` (`GET /v1/monitoring/runner-usage`): per person the
+    measured CPU in core-seconds, in the hub's order (most first), with the total; every figure the hub's."""
+    uuid_argument(org)
+    answer = account.call("GET", f"/v1/monitoring/runner-usage?{urlencode({'org': org, 'range': range_id})}")
+    people, total = answer.get("people"), answer.get("total")
+    if not (
+        isinstance(people, list)
+        and isinstance(total, dict)
+        and all(_is_count(total.get(name)) for name in TOTAL_COUNTS)
+        and all(_amount_or_null(total.get(name)) for name in TOTAL_NULLABLE)
+    ):
+        raise unverified("response_invalid")
+    return {
+        "org_id": org,
+        **_hub_window(answer),
+        "people": [_runner_person(item) for item in people],
+        "total": {name: total[name] for name in (*TOTAL_COUNTS, *TOTAL_NULLABLE)},
+    }
 
 
 def rows_of_points(answer: dict[str, Any]) -> list[list[Any]]:
+    """The `[time, value]` points of an answer as `web/src/core/monitoring/series.ts` `parsePoints` keeps them: a list
+    whose first element is an ISO time (`Date.parse` gives no NaN there) and whose second is null or a finite number;
+    elements after the second are ignored there, so the tool prints only `[time, value]`. Every other point is left
+    out; an answer without a list of points is `response_invalid`."""
     points = answer.get("points")
     if not isinstance(points, list):
         raise unverified("response_invalid")
     return [
-        point
+        [point[0], point[1]]
         for point in points
         if isinstance(point, list)
-        and len(point) == 2
-        and isinstance(point[0], str)
-        and (point[1] is None or (isinstance(point[1], int | float) and not isinstance(point[1], bool)))
+        and len(point) >= 2
+        and parsed_time(point[0]) is not None
+        and (point[1] is None or _is_finite(point[1]))
     ]
+
+
+def _is_finite(value: object) -> bool:
+    """A number as `Number.isFinite` takes it: no boolean, no NaN, no infinity."""
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
 # --- audit ---
@@ -389,12 +505,13 @@ def _monitoring(account: Account, args: Any, context: Context) -> dict[str, Any]
     named = (args.entity_kind, args.entity_id, args.metric)
     if any(value is not None for value in named) and not all(value is not None for value in named):
         raise PlatformError("invalid_argument")
-    if args.capacity or args.runner_usage:
-        if (args.capacity and args.runner_usage) or args.entity_kind is not None:
-            raise PlatformError("invalid_argument")
-        return capacity(account, args.org, "capacity" if args.capacity else "runner-usage", args.range)
     series = (args.entity_kind, args.entity_id, args.metric) if args.entity_kind is not None else None
-    return monitoring(account, args.org, series, args.range)
+    if args.capacity or args.runner_usage:
+        if series is not None or (args.capacity and args.runner_usage):
+            raise PlatformError("invalid_argument")
+        chart = capacity if args.capacity else runner_usage
+        return chart(account, args.org, args.range or CHART_RANGE)
+    return monitoring(account, args.org, series, args.range or DEFAULT_RANGE)
 
 
 def _audit(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -470,7 +587,10 @@ def register(tree: Tree) -> None:
     sub.add_argument("--entity-kind", choices=list(ENTITY_KINDS))
     sub.add_argument("--entity-id")
     sub.add_argument("--metric", choices=list(METRICS))
-    sub.add_argument("--range", default=DEFAULT_RANGE, help="a range of the hub's charts, for example 1h or 7d")
+    sub.add_argument(
+        "--range",
+        help="a range of the hub's charts, for example 1h or 7d (default 1h; 24h with --capacity or --runner-usage)",
+    )
     sub.add_argument("--capacity", action="store_true", help="the free device capacity over the range, per device")
     sub.add_argument("--runner-usage", action="store_true", help="the runner capacity per person over the range")
     sub = tree.command(

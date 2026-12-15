@@ -1,0 +1,658 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-costs-value.response.json",
+  "title": "GET /v1/orgs/{org}/costs/value response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/costs/value (ADR-1164 section 5): the tokens of an organization over a span valued twice - the API value (the list-price value of the token rows of hub.cost_hour, without work-VM compute) and the subscription value (the subscription cost of the span spread over its tokens) - per task, person, model and bucket, with the subscription assumptions and the remaining assumptions as codes. Nothing is charged. Every figure, share and order is the hub's (one snapshot); money in micro-USD. Only while the feature ai_value is on.",
+  "type": "object",
+  "properties": {
+    "org_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "currency": {
+      "type": "string",
+      "const": "USD"
+    },
+    "at": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "the hub clock of the answer"
+    },
+    "period": {
+      "type": "string",
+      "enum": [
+        "today",
+        "7d",
+        "30d",
+        "range"
+      ]
+    },
+    "from": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "the span summed: from widened down to the start of its hour"
+    },
+    "to": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "bucket": {
+      "type": "string",
+      "enum": [
+        "hour",
+        "day"
+      ]
+    },
+    "time_zone": {
+      "type": "string",
+      "pattern": "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$"
+    },
+    "recorded_since": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the first exact hour of hub.cost_hour; earlier hours are an even spread (ADR-1010 section 4); null before the migration recorded it"
+    },
+    "totals": {
+      "type": "object",
+      "description": "what both views share; never cut",
+      "properties": {
+        "tokens": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "input + output + cache read + cache write tokens of every task of the organization in the span"
+        },
+        "spread_tokens": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the part of tokens from back-filled hours (an even spread)"
+        },
+        "tasks": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "how many tasks have a consumption in the span: tokens or an API value above 0"
+        },
+        "people": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "how many responsible people have such a task"
+        }
+      },
+      "required": [
+        "tokens",
+        "spread_tokens",
+        "tasks",
+        "people"
+      ],
+      "additionalProperties": false
+    },
+    "api": {
+      "type": "object",
+      "description": "the API value view",
+      "properties": {
+        "value_micro_usd": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the summed value_micro_usd of the span's token rows"
+        },
+        "per_million_micro_usd": {
+          "$ref": "#/$defs/per_million"
+        },
+        "spread_micro_usd": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the part of value_micro_usd from back-filled hours"
+        },
+        "bases": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "provider",
+              "list_price",
+              "subscription_equivalent"
+            ]
+          },
+          "description": "the cost bases of the span's token values, sorted (rates.token_bases of GET /v1/orgs/{org}/costs)"
+        }
+      },
+      "required": [
+        "value_micro_usd",
+        "per_million_micro_usd",
+        "spread_micro_usd",
+        "bases"
+      ],
+      "additionalProperties": false
+    },
+    "subscription": {
+      "type": "object",
+      "description": "the subscription value view",
+      "properties": {
+        "value_micro_usd": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the subscription value of all tokens of the span: cost_micro_usd when tokens is above 0, else 0"
+        },
+        "per_million_micro_usd": {
+          "$ref": "#/$defs/per_million"
+        },
+        "cost_micro_usd": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the subscription cost of the span: per counted subscription with a tier and a price, the monthly price x active time / 30 days"
+        },
+        "subscriptions": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "how many subscriptions the organization counts in the span"
+        },
+        "priced_subscriptions": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "how many of them have a tier with a price and are in cost_micro_usd"
+        }
+      },
+      "required": [
+        "value_micro_usd",
+        "per_million_micro_usd",
+        "cost_micro_usd",
+        "subscriptions",
+        "priced_subscriptions"
+      ],
+      "additionalProperties": false
+    },
+    "factor": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "api.value_micro_usd / subscription.cost_micro_usd: how many times the API value exceeds the subscription value; null when the subscription cost or the tokens are 0 (factor_reason names why)"
+    },
+    "factor_reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "no_subscriptions",
+            "no_priced_subscription",
+            "subscription_cost_zero",
+            "no_tokens"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "null when factor is a number; else why it is null, the first that applies in this order: no_subscriptions (the organization counts no subscription in the span), no_priced_subscription (subscriptions are counted, but none has a tier with a price in force in its active time), subscription_cost_zero (at least one is priced, but the subscription cost is 0: a price of 0 or an active time too short for one micro-USD), no_tokens (the subscription cost is above 0, but the span has no tokens)"
+    },
+    "tiers": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "properties": {
+          "tier": {
+            "$ref": "#/$defs/tier"
+          },
+          "subscriptions": {
+            "$ref": "../common.json#/$defs/count",
+            "description": "the counted subscriptions of the tier"
+          },
+          "active_days": {
+            "$ref": "#/$defs/days",
+            "description": "their active time in the span, summed, in days"
+          },
+          "monthly_price_micro_usd": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the monthly price in force at the end of the span; null: no price in force then (a price cleared inside the span still values the time before it in cost_micro_usd; a subscription of the tier with no price in force at any time of its active time is left out of the cost, assumption tiers_without_price)"
+          },
+          "price_valid_from": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "since when that price is in force; null without a price row"
+          },
+          "price_changes": {
+            "$ref": "../common.json#/$defs/count",
+            "description": "how many other prices of the tier were in force in the span (the cost is summed over each)"
+          },
+          "cost_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "share": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "cost_micro_usd / subscription.cost_micro_usd (0 when that is 0)"
+          }
+        },
+        "required": [
+          "tier",
+          "subscriptions",
+          "active_days",
+          "monthly_price_micro_usd",
+          "price_valid_from",
+          "price_changes",
+          "cost_micro_usd",
+          "share"
+        ],
+        "additionalProperties": false
+      },
+      "description": "every tier with a counted subscription or a price, in the order of the tier list"
+    },
+    "unassigned": {
+      "type": "object",
+      "description": "the counted subscriptions without a tier: left out of the cost",
+      "properties": {
+        "subscriptions": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "active_days": {
+          "$ref": "#/$defs/days"
+        }
+      },
+      "required": [
+        "subscriptions",
+        "active_days"
+      ],
+      "additionalProperties": false
+    },
+    "subscriptions": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "$ref": "../common.json#/$defs/time",
+            "description": "when the record was created: the start of its active time"
+          },
+          "active_days": {
+            "$ref": "#/$defs/days"
+          },
+          "cost_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "counted_by": {
+            "type": "string",
+            "enum": [
+              "use",
+              "served",
+              "both"
+            ],
+            "description": "use: the one rule of the shared subscriptions releases it for the organization (its use mirror names the organization while its owner is an active member of it, or the operator's pool reaches the organization through it; ADR-788 section 1); served: it served a session of the organization in the span"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the record's owner while the owner is an active member of the organization (the clients name the member from the member list); null whenever the owner is no active member of the organization (for example an operator whose pool reaches it, or the owner of a record that served its sessions and who never was a member or left)"
+          },
+          "pool": {
+            "type": "boolean",
+            "description": "the operator's pool reaches the organization through the record under the one rule of the shared subscriptions (use.pool of the shared list; ADR-788 section 1)"
+          }
+        },
+        "required": [
+          "subscription_id",
+          "tier",
+          "created_at",
+          "active_days",
+          "cost_micro_usd",
+          "counted_by",
+          "owner_id",
+          "pool"
+        ],
+        "additionalProperties": false
+      },
+      "description": "the counted subscriptions, most cost first, then the ID; only for an org:admin (who assigns the tiers), absent for every other member"
+    },
+    "subscriptions_truncated": {
+      "type": "boolean",
+      "const": true,
+      "description": "more counted subscriptions than limits.subscriptions; only beside subscriptions"
+    },
+    "series": {
+      "type": "object",
+      "properties": {
+        "buckets": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "description": "the start of every bucket of the span, oldest first"
+        },
+        "tokens": {
+          "$ref": "#/$defs/column"
+        },
+        "api": {
+          "$ref": "#/$defs/column"
+        },
+        "subscription": {
+          "$ref": "#/$defs/column"
+        }
+      },
+      "required": [
+        "buckets",
+        "tokens",
+        "api",
+        "subscription"
+      ],
+      "additionalProperties": false
+    },
+    "tasks": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "number": {
+            "$ref": "../common.json#/$defs/positive"
+          },
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "readable": {
+            "type": "boolean"
+          },
+          "responsible_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "api_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "subscription_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          }
+        },
+        "required": [
+          "task_id",
+          "number",
+          "wg_id",
+          "readable",
+          "responsible_id",
+          "tokens",
+          "api_micro_usd",
+          "subscription_micro_usd"
+        ],
+        "additionalProperties": false
+      },
+      "description": "in the order tasks_sort; 10, with tasks=all at most 1000"
+    },
+    "tasks_more": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "how many tasks the answer left out"
+    },
+    "tasks_truncated": {
+      "type": "boolean",
+      "const": true,
+      "description": "tasks=all and more than 1000"
+    },
+    "people": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "tasks": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "api_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "subscription_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "api_share": {
+            "$ref": "#/$defs/share"
+          },
+          "tokens_share": {
+            "$ref": "#/$defs/share",
+            "description": "also the share of the subscription value"
+          }
+        },
+        "required": [
+          "user_id",
+          "tasks",
+          "tokens",
+          "api_micro_usd",
+          "subscription_micro_usd",
+          "api_share",
+          "tokens_share"
+        ],
+        "additionalProperties": false
+      },
+      "description": "the responsible people (ADR-1010 section 3) in the order people_sort; 10, with people=all at most 10000"
+    },
+    "people_more": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "how many people the answer left out"
+    },
+    "people_truncated": {
+      "type": "boolean",
+      "const": true,
+      "description": "people=all and more than 10000"
+    },
+    "models": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/model_id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "api_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "subscription_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "api_share": {
+            "$ref": "#/$defs/share"
+          },
+          "tokens_share": {
+            "$ref": "#/$defs/share"
+          }
+        },
+        "required": [
+          "model_id",
+          "tokens",
+          "api_micro_usd",
+          "subscription_micro_usd",
+          "api_share",
+          "tokens_share"
+        ],
+        "additionalProperties": false
+      },
+      "description": "in the order models_sort, null (no model known) last; at most 1000"
+    },
+    "models_count": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "how many models the span has, before the cut at limits.models"
+    },
+    "models_truncated": {
+      "type": "boolean",
+      "const": true,
+      "description": "more than limits.models models; absent otherwise"
+    },
+    "limits": {
+      "type": "object",
+      "description": "the caps this answer cut its lists at: tasks 10 or with tasks=all 1000, people 10 or with people=all 10000, models 1000, subscriptions 1000 (a client copies no constant)",
+      "properties": {
+        "tasks": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "people": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "models": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "subscriptions": {
+          "$ref": "../common.json#/$defs/positive"
+        }
+      },
+      "required": [
+        "tasks",
+        "people",
+        "models",
+        "subscriptions"
+      ],
+      "additionalProperties": false
+    },
+    "assumptions": {
+      "type": "array",
+      "maxItems": 18,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "active_until_span_end",
+          "all_tokens_denominator",
+          "api_value_excludes_compute",
+          "api_value_provider_cost",
+          "month_is_30_days",
+          "no_subscriptions",
+          "no_tokens",
+          "pool_token_files_not_counted",
+          "price_before_first_set",
+          "removed_subscriptions_not_counted",
+          "rounding_per_part",
+          "shared_subscription_full_cost",
+          "spread_before_recorded_since",
+          "subscription_value_spread_by_tokens",
+          "subscriptions_without_tier",
+          "tier_assigned_by_admin",
+          "tiers_without_price",
+          "view_only_not_counted"
+        ]
+      },
+      "description": "the remaining assumptions and omissions of this answer as codes the clients translate (ADR-1164 section 5), sorted; the method's codes always, the others only when they apply to the span"
+    }
+  },
+  "required": [
+    "org_id",
+    "currency",
+    "at",
+    "period",
+    "from",
+    "to",
+    "bucket",
+    "time_zone",
+    "recorded_since",
+    "totals",
+    "api",
+    "subscription",
+    "factor",
+    "factor_reason",
+    "tiers",
+    "unassigned",
+    "series",
+    "tasks",
+    "tasks_more",
+    "people",
+    "people_more",
+    "models",
+    "models_count",
+    "limits",
+    "assumptions"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "tier": {
+      "type": "string",
+      "enum": [
+        "pro",
+        "max_5x",
+        "max_20x",
+        "team_standard",
+        "team_premium",
+        "enterprise"
+      ],
+      "description": "a subscription plan (ADR-1164 section 3); the clients translate the key"
+    },
+    "per_million": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/count"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "micro-USD per million tokens, rounded half-even; null when the span has no tokens"
+    },
+    "days": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000,
+      "description": "a time in days (ms / 86400000), as the hub computes it"
+    },
+    "share": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "a share of the span's whole, 0 when the whole is 0"
+    },
+    "column": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "../common.json#/$defs/count"
+      },
+      "description": "one value per bucket of series.buckets (gaps 0): tokens, or micro-USD"
+    }
+  }
+}
