@@ -59,6 +59,9 @@ CREATE TABLE hub.merge_obligation_step (
   CHECK (kind IN ('linked', 'fixed') OR (tag IS NULL AND number IS NULL))
 );
 CREATE INDEX merge_obligation_step_link ON hub.merge_obligation_step (epoch, tag) WHERE kind = 'linked';
+-- The closed obligations (ADR-1191: every call within 100 ms): `?state=obligation` of the pull-request list and the
+-- job's due list test each obligation of a workgroup for its `met` step with one lookup here.
+CREATE INDEX merge_obligation_step_met ON hub.merge_obligation_step (obligation_id) WHERE kind = 'met';
 
 -- `merge_review` keeps the review facts a device of this change reported with a merged link: a first row without
 -- words while it has read none (the link waits for its facts and keeps its task open), then every change of the read

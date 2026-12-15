@@ -820,7 +820,7 @@ def list_links(
     if open_only:
         where += OPEN_FILTER
     if obligation_only:
-        where += obligations.OPEN_FILTER
+        where, params = where + obligations.OPEN_FILTER, [*params, wg_id, wg_id]
     if cursor is not None:
         at, epoch, tag = decode_cursor(cursor)
         where, params = where + ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)', [*params, at, epoch, tag]

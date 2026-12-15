@@ -64,7 +64,7 @@ merged after it (`merged_at`). A pull request that merged before the defect was 
 link is repository data that stays on the device; the task's pull requests target the base branch (CONTRIBUTING.md).
 The obligation closes (`met`) only in that state; it is never removed.
 
-**The task** (`open_for`, `waits_for_facts`): a task with an obligation that is not `met`, or with a merged link that
+**The task** (`holds`, `waits_for_facts`): a task with an obligation that is not `met`, or with a merged link that
 waits for its facts, is not done - the system does not book it as completed (`completion.complete_if_done`, waiting
 `obligation` or `reviews`), and its own `task.complete` does not close it (`completion.agent_done`).
 
@@ -85,7 +85,7 @@ obligation is open.
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -199,6 +199,10 @@ class Obligation:
     model_base: bool = False
     """The base of its core pull request names the model of Review 2 (`MODEL_BASES`): the hub's facts alone never
     close it (module docstring, "State")."""
+    row: tuple[Any, ...] = field(default=(), repr=False, compare=False)
+    """The row of `_OBLIGATION` it was built from; with `steps`, `_step` builds the next state without a read."""
+    steps: tuple[tuple[Any, ...], ...] = field(default=(), repr=False, compare=False)
+    """Its steps in order: `(seq, kind, source, review1, review2, epoch, tag, number, at)`."""
 
     @property
     def facts(self) -> Facts:
@@ -234,23 +238,37 @@ _OBLIGATION = (
     " AND p.number = o.number WHERE {where} ORDER BY o.opened_at, o.id"
 )
 """The obligations `where` names, with the base of their core pull request (`Obligation.model_base`)."""
-_LINKED = (
-    "EXISTS (SELECT 1 FROM hub.merge_obligation_step s WHERE s.obligation_id = o.id AND s.kind = 'linked'"
-    " AND s.epoch = {epoch} AND s.tag = {tag})"
+_BY_LINKS = (
+    "o.id IN (SELECT m.id FROM hub.merge_obligation m JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id,"
+    " epoch, tag) ON m.wg_id = k.wg_id AND m.epoch = k.epoch AND m.tag = k.tag UNION ALL SELECT s.obligation_id"
+    " FROM hub.merge_obligation_step s JOIN unnest(%s::int[], %s::text[]) AS k(epoch, tag) ON s.epoch = k.epoch"
+    " AND s.tag = k.tag WHERE s.kind = 'linked')"
 )
-_BY_LINK = "o.wg_id = %s AND ((o.epoch = %s AND o.tag = %s) OR " + _LINKED.format(epoch="%s", tag="%s") + ")"
+"""The obligations of a set of links, their own (`merge_obligation (wg_id, epoch, tag)`) or attached (the index
+`merge_obligation_step_link`): two index lookups per link instead of a test of every obligation of the workgroup
+(ADR-1191). An attached link matches by `(epoch, tag)` alone; `find_links` keeps only the obligations of the asked
+workgroups."""
+_STEPS = (
+    "SELECT obligation_id, seq, kind, source, review1, review2, epoch, tag, number, at FROM hub.merge_obligation_step"
+    " WHERE obligation_id = ANY(%s) ORDER BY obligation_id, seq"
+)
+"""The steps of a set of obligations in one statement (ADR-1191), not one statement per obligation."""
+
+Key = tuple[UUID, int, str]
+"""A link `(wg_id, epoch, tag)`."""
 
 
-def _steps(connection: Connection, obligation: UUID) -> list[tuple[Any, ...]]:
-    return connection.execute(
-        "SELECT seq, kind, source, review1, review2, epoch, tag, number, at FROM hub.merge_obligation_step"
-        " WHERE obligation_id = %s ORDER BY seq",
-        (obligation,),
-    ).fetchall()
+def _built_all(connection: Connection, rows: Sequence[Sequence[Any]]) -> list[Obligation]:
+    """The obligations of `_OBLIGATION` rows with their steps, read in one statement."""
+    if not rows:
+        return []
+    steps: dict[UUID, list[tuple[Any, ...]]] = {row[0]: [] for row in rows}
+    for step in connection.execute(_STEPS, ([row[0] for row in rows],)).fetchall():
+        steps[step[0]].append(tuple(step[1:]))
+    return [_built(tuple(row), tuple(steps[row[0]])) for row in rows]
 
 
-def _built(connection: Connection, row: Sequence[Any]) -> Obligation:
-    steps = _steps(connection, row[0])
+def _built(row: tuple[Any, ...], steps: tuple[tuple[Any, ...], ...]) -> Obligation:
     facts = [(str(step[2]), Facts(str(step[3]), str(step[4]))) for step in steps if step[1] == "facts"]
     device = [found for source, found in facts if source == DEVICE]
     hub = [found for source, found in facts if source == HUB]
@@ -277,55 +295,80 @@ def _built(connection: Connection, row: Sequence[Any]) -> Obligation:
         seq=int(steps[-1][0]) if steps else 0,
         defect_at=defect_at,
         model_base=row[9] in MODEL_BASES,
+        row=row,
+        steps=steps,
     )
+
+
+def find_links(connection: Connection, keys: Iterable[Key]) -> dict[Key, Obligation]:
+    """The obligation of each link `(wg_id, epoch, tag)` that has one (its own or attached, `linked`), in two
+    statements for all of them (`_BY_LINKS`, `_STEPS`); the oldest when two would match."""
+    wanted = set(keys)
+    if not wanted:
+        return {}
+    ordered = sorted(wanted)
+    wgs, epochs, tags = [key[0] for key in ordered], [key[1] for key in ordered], [key[2] for key in ordered]
+    rows = connection.execute(_OBLIGATION.format(where=_BY_LINKS), (wgs, epochs, tags, epochs, tags)).fetchall()
+    found: dict[Key, Obligation] = {}
+    for built in _built_all(connection, rows):
+        # every obligation the statement finds has a link of the set by `(epoch, tag)`: its own or the attached one
+        key = (built.wg_id, *cast(tuple[int, str], built.link))
+        if key in wanted:
+            found.setdefault(key, built)
+    return found
 
 
 def find(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> Obligation | None:
     """The obligation of a link (its own or attached, `linked`), None without one."""
-    row = connection.execute(_OBLIGATION.format(where=_BY_LINK), (wg_id, epoch, tag, epoch, tag)).fetchone()
-    return None if row is None else _built(connection, row)
+    return find_links(connection, [(wg_id, epoch, tag)]).get((wg_id, epoch, tag))
 
 
 def find_pull(connection: Connection, pull: Pull) -> Obligation | None:
     """The obligation of a core pull request, None without one."""
-    row = connection.execute(_OBLIGATION.format(where="o.repo_id = %s AND o.number = %s"), pull).fetchone()
-    return None if row is None else _built(connection, row)
+    rows = connection.execute(_OBLIGATION.format(where="o.repo_id = %s AND o.number = %s"), pull).fetchall()
+    return next(iter(_built_all(connection, rows)), None)
+
+
+def of_tasks(connection: Connection, task_ids: Collection[UUID]) -> dict[UUID, list[Obligation]]:
+    """Every obligation of each task, oldest first, in two statements for all of them (ADR-1191)."""
+    found: dict[UUID, list[Obligation]] = {task_id: [] for task_id in task_ids}
+    if found:
+        rows = connection.execute(_OBLIGATION.format(where="o.task_id = ANY(%s)"), (sorted(found),)).fetchall()
+        for built in _built_all(connection, rows):
+            found[built.task_id].append(built)
+    return found
 
 
 def of_task(connection: Connection, task_id: UUID) -> list[Obligation]:
     """Every obligation of a task, oldest first."""
-    rows = connection.execute(_OBLIGATION.format(where="o.task_id = %s"), (task_id,)).fetchall()
-    return [_built(connection, row) for row in rows]
-
-
-def open_for(connection: Connection, task_id: UUID) -> bool:
-    """Whether the task has an obligation that is not `met` (module docstring, "The task")."""
-    return any(found.state in OPEN_STATES for found in of_task(connection, task_id))
+    return of_tasks(connection, [task_id])[task_id]
 
 
 def _step(connection: Connection, obligation: Obligation, now: datetime, kind: str, **values: Any) -> Obligation:
-    connection.execute(
-        "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind, source, review1, review2, epoch, tag,"
-        " number) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (
-            obligation.id,
-            obligation.seq + 1,
-            now,
-            kind,
-            values.get("source"),
-            values.get("review1"),
-            values.get("review2"),
-            values.get("epoch"),
-            values.get("tag"),
-            values.get("number"),
-        ),
+    """Append a step; the obligation with it, built from what it was and the new step (its task is locked, so no
+    other request writes to it meanwhile)."""
+    step = (
+        obligation.seq + 1,
+        kind,
+        values.get("source"),
+        values.get("review1"),
+        values.get("review2"),
+        values.get("epoch"),
+        values.get("tag"),
+        values.get("number"),
+        now,
     )
-    return _reread(connection, obligation)
+    connection.execute(
+        "INSERT INTO hub.merge_obligation_step (obligation_id, seq, kind, source, review1, review2, epoch, tag,"
+        " number, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (obligation.id, *step),
+    )
+    return _built(obligation.row, (*obligation.steps, step))
 
 
 def _reread(connection: Connection, obligation: Obligation) -> Obligation:
-    row = connection.execute(_OBLIGATION.format(where="o.id = %s"), (obligation.id,)).fetchone()
-    return _built(connection, cast(Sequence[Any], row))
+    rows = connection.execute(_OBLIGATION.format(where="o.id = %s"), (obligation.id,)).fetchall()
+    return _built_all(connection, rows)[0]
 
 
 def _facts(connection: Connection, obligation: Obligation, source: str, facts: Facts, now: datetime) -> Obligation:
@@ -348,7 +391,9 @@ def _open(
     ident = UUID(uuid7(int(now.timestamp() * 1000)))
     found = connection.execute(
         "INSERT INTO hub.merge_obligation (id, org_id, wg_id, task_id, epoch, tag, repo_id, number, opened_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id",
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id, org_id, wg_id, task_id,"
+        " epoch, tag, repo_id, number, opened_at, (SELECT p.base FROM hub.core_pull p WHERE p.repo_id ="
+        " merge_obligation.repo_id AND p.number = merge_obligation.number)",
         (
             ident,
             *owner,
@@ -359,23 +404,77 @@ def _open(
             now,
         ),
     ).fetchone()
-    if found is None:
-        return None
-    return _reread(connection, Obligation(ident, *owner, None, None, now, None, None, False, None, False, False, 0))
+    return None if found is None else _built(tuple(found), ())
+
+
+@dataclass(frozen=True)
+class Known:
+    """What a report knows of its links, read in three statements for all of them (`known`; ADR-1191: a set query,
+    not one per item): the obligation of each link that has one and the newest kept review facts of each link that has
+    some (`(seq, review1, review2)` of `hub.merge_review`). The writes of the report keep it current (`observe`,
+    `instructed`); its task locks keep every other writer away from these links meanwhile."""
+
+    obligations: dict[Key, Obligation]
+    reviews: dict[Key, tuple[int, str | None, str | None]]
+
+
+_NEWEST_REVIEWS = (
+    "SELECT DISTINCT ON (r.wg_id, r.epoch, r.tag) r.wg_id, r.epoch, r.tag, r.seq, r.review1, r.review2"
+    " FROM hub.merge_review r JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id, epoch, tag)"
+    " ON r.wg_id = k.wg_id AND r.epoch = k.epoch AND r.tag = k.tag ORDER BY r.wg_id, r.epoch, r.tag, r.seq DESC"
+)
+"""The newest kept review facts of a set of links (the primary key of `hub.merge_review`)."""
+
+
+def known(connection: Connection, keys: Iterable[Key]) -> Known:
+    """What is known of the links `(wg_id, epoch, tag)` (`Known`)."""
+    wanted = sorted(set(keys))
+    if not wanted:
+        return Known({}, {})
+    arrays = ([key[0] for key in wanted], [key[1] for key in wanted], [key[2] for key in wanted])
+    rows = connection.execute(_NEWEST_REVIEWS, arrays).fetchall()
+    reviews = {(row[0], int(row[1]), str(row[2])): (int(row[3]), row[4], row[5]) for row in rows}
+    return Known(find_links(connection, wanted), reviews)
+
+
+def _key(link: Link) -> Key:
+    return (link.wg_id, link.epoch, link.tag)
 
 
 def observe(
-    connection: Connection, link: Link, facts: Facts | None, now: datetime, pull: Pull | None = None
+    connection: Connection,
+    link: Link,
+    facts: Facts | None,
+    now: datetime,
+    pull: Pull | None = None,
+    *,
+    kept: Known | None = None,
 ) -> Obligation | None:
     """The review facts a device's report carried with `merged` for a task's link (module docstring, "Opened"), with
     the core pull request it named (`pull`, None for another repository): the obligation it opened or that the link
     has, None when it has none. Facts that are not read or of a base without A38 reviews ("Read") open and change no
-    obligation. Its task is locked."""
+    obligation. Its task is locked; `kept` is what the report read of its links (`known`), kept current here."""
+    state = known(connection, [_key(link)]) if kept is None else kept
     if facts is not None:
-        _remember(connection, link, facts, now)
+        _remember(connection, link, facts, now, state)
         if facts.unknown or facts.exempt:
             facts = None
-    found = find(connection, link.wg_id, link.epoch, link.tag)
+    found = _observed(connection, link, facts, now, pull, found=state.obligations.get(_key(link)))
+    if found is not None:
+        state.obligations[_key(link)] = found
+    return found
+
+
+def _observed(
+    connection: Connection,
+    link: Link,
+    facts: Facts | None,
+    now: datetime,
+    pull: Pull | None,
+    *,
+    found: Obligation | None,
+) -> Obligation | None:
+    """`observe` from the link's obligation `found` (None without one)."""
     if found is None and pull is not None:
         owned = find_pull(connection, pull)
         if owned is not None and owned.link is None and owned.task_id == link.task_id:
@@ -394,25 +493,21 @@ def observe(
     return found if facts is None else _facts(connection, found, DEVICE, facts, now)
 
 
-_REVIEWS = (
-    "SELECT seq, review1, review2 FROM hub.merge_review WHERE wg_id = %s AND epoch = %s AND tag = %s"
-    " ORDER BY seq DESC LIMIT 1"
-)
-
-
-def _remember(connection: Connection, link: Link, facts: Facts, now: datetime) -> None:
+def _remember(connection: Connection, link: Link, facts: Facts, now: datetime, kept: Known) -> None:
     """Keep the facts of a merged link a device reported (`hub.merge_review`, module docstring, "Read"): facts that
     are not read only as the first row of the link (it waits for its facts; NULL words), read facts when they differ
-    from the newest row."""
-    newest = connection.execute(_REVIEWS, (link.wg_id, link.epoch, link.tag)).fetchone()
-    words = (None, None) if facts.unknown else (facts.review1, facts.review2)
+    from the newest row (`kept.reviews`, kept current here)."""
+    newest = kept.reviews.get(_key(link))
+    words: tuple[str | None, str | None] = (None, None) if facts.unknown else (facts.review1, facts.review2)
     if newest is not None and (facts.unknown or tuple(newest[1:]) == words):
         return
+    seq = 1 if newest is None else newest[0] + 1
     connection.execute(
         "INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at, review1, review2)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s)",
-        (link.wg_id, link.epoch, link.tag, 1 if newest is None else int(newest[0]) + 1, now, *words),
+        (link.wg_id, link.epoch, link.tag, seq, now, *words),
     )
+    kept.reviews[_key(link)] = (seq, *words)
 
 
 _KNOWN = (
@@ -420,58 +515,74 @@ _KNOWN = (
     " AND r.review1 IS NOT NULL)"
 )
 _WAITING = (
-    "SELECT 1 FROM hub.pr_link l WHERE l.task_id = %s AND l.session_id IS NOT NULL AND l.outcome = 'merged'"
-    " AND EXISTS (SELECT 1 FROM hub.merge_review r WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch AND r.tag = l.tag)"
-    f" AND NOT {_KNOWN} LIMIT 1"
+    "SELECT DISTINCT l.task_id FROM hub.pr_link l WHERE l.task_id = ANY(%s) AND l.session_id IS NOT NULL"
+    " AND l.outcome = 'merged' AND EXISTS (SELECT 1 FROM hub.merge_review r WHERE r.wg_id = l.wg_id"
+    f" AND r.epoch = l.epoch AND r.tag = l.tag) AND NOT {_KNOWN}"
 )
 
 
-def waits_for_facts(connection: Connection, task_id: UUID) -> bool:
-    """Whether a merged link of the task waits for its review facts (module docstring, "Read"): a device that reads
-    them reported the merge, and no read facts arrived yet."""
-    return connection.execute(_WAITING, (task_id,)).fetchone() is not None
+def waits_for_facts(connection: Connection, task_ids: Collection[UUID]) -> set[UUID]:
+    """The tasks of `task_ids` with a merged link that waits for its review facts (module docstring, "Read"): a device
+    that reads them reported the merge, and no read facts arrived yet; one statement for all of them."""
+    return {row[0] for row in connection.execute(_WAITING, (sorted(task_ids),)).fetchall()}
 
 
 OBLIGATION, FACTS = "obligation", "reviews"
 """What keeps a task open (`holds`; `waiting` of the report's answer)."""
 
 
+def holds_all(connection: Connection, owed: Mapping[UUID, Sequence[Obligation]]) -> dict[UUID, str | None]:
+    """What of a merge keeps each task open (module docstring, "The task"), from its obligations `owed` (`of_tasks`,
+    `settle_all`): `obligation` while one is not `met`, else `reviews` (`waits_for_facts`), else None."""
+    held: dict[UUID, str | None] = {
+        task_id: OBLIGATION if any(found.state in OPEN_STATES for found in each) else None
+        for task_id, each in owed.items()
+    }
+    rest = [task_id for task_id, why in held.items() if why is None]
+    if rest:
+        held.update(dict.fromkeys(waits_for_facts(connection, rest), FACTS))
+    return held
+
+
 def holds(connection: Connection, task_id: UUID) -> str | None:
-    """What of a merge keeps the task open (module docstring, "The task"): `obligation` (`open_for`), `reviews`
-    (`waits_for_facts`) or None."""
-    if open_for(connection, task_id):
-        return OBLIGATION
-    return FACTS if waits_for_facts(connection, task_id) else None
+    """What of a merge keeps the task open (`holds_all` of the one task)."""
+    return holds_all(connection, of_tasks(connection, [task_id]))[task_id]
 
 
 NEVER_READ, REREAD = 0, 1
 """The ranks of `facts_rank`: the answer asks for the links never read first."""
 
 
-def facts_rank(connection: Connection, link: Link) -> int | None:
+def facts_rank(kept: Known, link: Link) -> int | None:
     """Whether the answer asks the device to read the review facts of a merged link (`read_reviews`, module docstring,
     "Read"), and how urgently: `NEVER_READ` while none were read yet, `REREAD` while its obligation waits for its
-    reviews or its instruction, None otherwise."""
-    newest = connection.execute(
-        "SELECT 1 FROM hub.merge_review WHERE wg_id = %s AND epoch = %s AND tag = %s AND review1 IS NOT NULL LIMIT 1",
-        (link.wg_id, link.epoch, link.tag),
-    ).fetchone()
-    if newest is None:
+    reviews or its instruction, None otherwise; from what the report knows of its links (`known`). Only the first row
+    of a link holds no words (`_remember`), so its facts were read when its newest row has words."""
+    newest = kept.reviews.get(_key(link))
+    if newest is None or newest[1] is None:
         return NEVER_READ
-    found = find(connection, link.wg_id, link.epoch, link.tag)
+    found = kept.obligations.get(_key(link))
     waits = found is not None and (found.state == REVIEW or (found.state in OPEN_STATES and not found.instructed))
     return REREAD if waits else None
 
 
+def main_sessions(connection: Connection, task_ids: Collection[UUID], device: UUID) -> dict[UUID, UUID | None]:
+    """The session the instruction of an obligation goes to (module docstring, "The instruction"), for each task: its
+    newest main session on the reporting device, None without one; one statement for all of them."""
+    found: dict[UUID, UUID | None] = dict.fromkeys(task_ids)
+    if found:
+        rows = connection.execute(
+            "SELECT DISTINCT ON (task_id) task_id, id FROM hub.session WHERE task_id = ANY(%s) AND depth = 0"
+            " AND device_id = %s ORDER BY task_id, created_at DESC, id DESC",
+            (sorted(found), device),
+        ).fetchall()
+        found.update({row[0]: row[1] for row in rows})
+    return found
+
+
 def main_session(connection: Connection, task_id: UUID, device: UUID) -> UUID | None:
-    """The session the instruction of an obligation goes to (module docstring, "The instruction"): the task's newest
-    main session on the reporting device, None without one."""
-    found = connection.execute(
-        "SELECT id FROM hub.session WHERE task_id = %s AND depth = 0 AND device_id = %s"
-        " ORDER BY created_at DESC, id DESC LIMIT 1",
-        (task_id, device),
-    ).fetchone()
-    return None if found is None else cast(UUID, found[0])
+    """`main_sessions` of one task."""
+    return main_sessions(connection, [task_id], device)[task_id]
 
 
 def core_facts(row: Sequence[Any]) -> Facts:
@@ -571,12 +682,21 @@ def _fix_of(connection: Connection, obligation: Obligation) -> dict[str, Any] | 
     return None
 
 
+def settle_all(connection: Connection, task_ids: Collection[UUID], now: datetime) -> dict[UUID, list[Obligation]]:
+    """Close what the obligations of each task now meet (module docstring, "State"): a fix pull request that merged is
+    recorded (`fixed`), and an obligation in the state `met` closes (`met`). The tasks' obligations after it, read in
+    two statements for all of them (`of_tasks`); the tasks are locked."""
+    return {task_id: _settled(connection, each, now) for task_id, each in of_tasks(connection, task_ids).items()}
+
+
 def settle(connection: Connection, task_id: UUID, now: datetime) -> list[Obligation]:
-    """Close what the task's obligations now meet (module docstring, "State"): a fix pull request that merged is
-    recorded (`fixed`), and an obligation in the state `met` closes (`met`). The task's obligations after it; its task
-    is locked."""
+    """`settle_all` of one task."""
+    return settle_all(connection, [task_id], now)[task_id]
+
+
+def _settled(connection: Connection, owed: Sequence[Obligation], now: datetime) -> list[Obligation]:
     found = []
-    for obligation in of_task(connection, task_id):
+    for obligation in owed:
         current = obligation
         if current.met:
             found.append(current)
@@ -591,26 +711,35 @@ def settle(connection: Connection, task_id: UUID, now: datetime) -> list[Obligat
     return found
 
 
-def instructed(connection: Connection, link: Link, obligation_id: UUID, now: datetime) -> bool:
+def instructed(connection: Connection, link: Link, obligation_id: UUID, now: datetime, kept: Known) -> bool:
     """The device handed the instruction of the link's obligation to the task's session (module docstring, "The
-    instruction"); False when the link has no such obligation or it was recorded before."""
-    found = find(connection, link.wg_id, link.epoch, link.tag)
+    instruction"); False when the link has no such obligation or it was recorded before. `kept` is what the report
+    read of its links (`known`), kept current here."""
+    found = kept.obligations.get(_key(link))
     if found is None or found.id != obligation_id or found.instructed:
         return False
-    _step(connection, found, now, "instructed")
+    kept.obligations[_key(link)] = _step(connection, found, now, "instructed")
     return True
 
 
-def answer(connection: Connection, obligation: Obligation | None, device: UUID) -> dict[str, Any] | None:
+def answer(
+    connection: Connection,
+    obligation: Obligation | None,
+    device: UUID,
+    sessions: dict[UUID, UUID | None] | None = None,
+) -> dict[str, Any] | None:
     """The obligation of an item's link as the answer of the report names it (module docstring, "The instruction"):
     with `instruct` the session to hand the instruction to (`session_id`, `main_session` on the reporting device),
-    when there is one."""
+    when there is one. `sessions` keeps the session of each task for the other items of the same report."""
     if obligation is None:
         return None
     state = obligation.state
     instruct = state in OPEN_STATES and not obligation.instructed
     found: dict[str, Any] = {"id": str(obligation.id), "state": state, "instruct": instruct}
-    session = main_session(connection, obligation.task_id, device) if instruct else None
+    asked = {} if sessions is None else sessions
+    if instruct and obligation.task_id not in asked:
+        asked[obligation.task_id] = main_session(connection, obligation.task_id, device)
+    session = asked[obligation.task_id] if instruct else None
     if session is not None:
         found["session_id"] = str(session)
     return found
@@ -630,34 +759,24 @@ def view(obligation: Obligation) -> dict[str, Any]:
 
 def views(connection: Connection, wg_id: UUID, keys: Iterable[tuple[int, str]]) -> Mapping[tuple[int, str], Any]:
     """`view` of every listed link of the workgroup that has an obligation (its own or attached); None for the
-    others."""
-    wanted = sorted(set(keys))
-    found: dict[tuple[int, str], Any] = dict.fromkeys(wanted)
-    if not wanted:
-        return found
-    pairs = "(SELECT * FROM unnest(%s::int[], %s::text[]))"
-    epochs, tags = [epoch for epoch, _tag in wanted], [tag for _epoch, tag in wanted]
-    rows = connection.execute(
-        _OBLIGATION.format(
-            where=f"o.wg_id = %s AND ((o.epoch, o.tag) IN {pairs} OR EXISTS (SELECT 1 FROM hub.merge_obligation_step s"
-            f" WHERE s.obligation_id = o.id AND s.kind = 'linked' AND (s.epoch, s.tag) IN {pairs}))"
-        ),
-        (wg_id, epochs, tags, epochs, tags),
-    ).fetchall()
-    for row in rows:
-        built = _built(connection, row)
-        # every obligation the query finds has a link of the list: its own or the attached one (`linked`)
-        found[cast(tuple[int, str], built.link)] = view(built)
+    others; three statements for the whole page (`find_links`)."""
+    found: dict[tuple[int, str], Any] = dict.fromkeys(keys)
+    for (_wg, epoch, tag), built in find_links(connection, [(wg_id, *key) for key in found]).items():
+        found[(epoch, tag)] = view(built)
     return found
 
 
+_UNMET = "NOT EXISTS (SELECT 1 FROM hub.merge_obligation_step m WHERE m.obligation_id = o.id AND m.kind = 'met')"
 OPEN_FILTER = (
-    " AND EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.wg_id = pr_link.wg_id AND ((o.epoch = pr_link.epoch"
-    " AND o.tag = pr_link.tag) OR "
-    + _LINKED.format(epoch="pr_link.epoch", tag="pr_link.tag")
-    + ") AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation_step s WHERE s.obligation_id = o.id AND s.kind = 'met'))"
+    " AND (pr_link.epoch, pr_link.tag) IN (SELECT o.epoch, o.tag FROM hub.merge_obligation o WHERE o.wg_id = %s"
+    f" AND o.tag IS NOT NULL AND {_UNMET} UNION ALL SELECT s.epoch, s.tag FROM hub.merge_obligation o"
+    f" JOIN hub.merge_obligation_step s ON s.obligation_id = o.id AND s.kind = 'linked' WHERE o.wg_id = %s"
+    f" AND {_UNMET})"
 )
-"""The links whose obligation is open (`GET .../pr-links?state=obligation`)."""
+"""The links whose obligation is open (`GET .../pr-links?state=obligation`), its own link or the attached one: the
+set of the workgroup's open obligations is read once per page (the parameters: the workgroup, twice), instead of a
+test of every obligation of the workgroup for every link (ADR-1191). `merge_obligation_step_met` finds the closed
+ones."""
 
 
 def core_repo(connection: Connection, org_id: UUID, full_name: str) -> UUID | None:
