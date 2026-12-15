@@ -4,7 +4,7 @@ Status: Accepted (2026-11-24)
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§8](../KONZEPT.md#k-8), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
-- Summary: The audit is complete by construction: the request pipeline settles every write (own row, else `request.write`; refusals `request.refused` after the rollback); reads recorded before the answer with repeats counted (`audit.repeat`); the session's own events summarised per session and scope (`event.append_batch`)
+- Summary: The audit is complete by construction: the request pipeline settles every write (own row, else `request.write`; refusals `request.refused` after the rollback); reads recorded before the answer with repeats counted (`audit.repeat`); the session's own events summarised per session and scope (`event.append_batch`).
   Since the addendum of 2026-12-15 (section 4) the summary also counts the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result`.
 
 ## Context
@@ -151,6 +151,8 @@ end of a pass.
 Whiteboard events keep their own row (the projection orders them by it).
 The source limit of file
 events (ADR-057) stays.
+- Since rule E-46 the hub refuses `session.terminal` (`kind_not_allowed`), and the job no longer summarises it: it is
+  not in `BATCHED_KINDS` (`src/agent_hub/storage/terminal.py`, ADR-111 section 2).
 - Addendum of 2026-12-12 (task 01a2699c): `platform.read` joins the summarised kinds.
   The event records a session's
   read of the platform, which the runner audits already as `read.session.<tool>` (03-api.md section 10); its own
