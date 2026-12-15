@@ -118,8 +118,8 @@ def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dic
     """For each of `session_ids` whose parent runs on another device: its instructions but stops that its device has
     neither accepted nor refused (`OPEN_SQL`) while their operation is `accepted` or `executing` (`LIVE_SQL`), at most
     `LIST_MAX`, oldest first (`child_prompts`, module docstring). The request of the hub's next attempt of a refused
-    child (`agent_hub.sessions.child_retry`) is listed whatever its operation's state (`MOVED_REQUEST_SQL`): the parent's
-    device completed that `subagent.request` when the refused child's start ran on it."""
+    child (`agent_hub.sessions.child_retry`) is listed whatever its operation's state (`MOVED_REQUEST_SQL`): the
+    parent's device completed that `subagent.request` when the refused child's start ran on it."""
     found: dict[str, list[dict[str, Any]]] = {
         str(row[0]): []
         for row in connection.execute(

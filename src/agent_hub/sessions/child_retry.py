@@ -1,5 +1,5 @@
-"""The next attempt of a subagent that a device refused for lack of capacity (the owner's order of 2026-12-15: "abgelehnte
-Kinder auf ein anderes Gerät legen bzw. erneut versuchen, und der Session einen klaren Grund melden").
+"""The next attempt of a subagent that a device refused for lack of capacity (the owner's order of 2026-12-15:
+"abgelehnte Kinder auf ein anderes Gerät legen bzw. erneut versuchen, und der Session einen klaren Grund melden").
 
 A runner fails a child session (depth > 0) `failed` with `capacity_exhausted` when it has no room for the child's VM
 (05-runner.md section 3.4). Before, only the newest main session of a task got a next attempt
@@ -26,9 +26,10 @@ like the attempt of a main session:
   filter (`fitting`), never on its parent's device. The parent's device completed the `subagent.request` when the
   refused child's start ran there, so the moved request is listed to the attempt's device whatever the operation's
   state (`agent_hub.operations.remote.MOVED_REQUEST_SQL`);
-- **limit**: the attempts of one chain count like the refusals in a row of a main session (`AGENT_HUB_CAPACITY_REFUSALS`):
-  from the limit on the attempt is still created but waits and is not placed before `AGENT_HUB_REFUSAL_HOLD_SECONDS`
-  (`session.not_before`), so the hub never retries endlessly fast; it is logged (`child_capacity_refusal_limit`);
+- **limit**: the attempts of one chain count like the refusals in a row of a main session
+  (`AGENT_HUB_CAPACITY_REFUSALS`): from the limit on the attempt is still created but waits and is not placed before
+  `AGENT_HUB_REFUSAL_HOLD_SECONDS` (`session.not_before`), so the hub never retries endlessly fast; it is logged
+  (`child_capacity_refusal_limit`);
 - the parent's device learns of the attempt through its device state (`remote_children` with `retry_of`,
   `operation_id` and the `reason` it waits, `agent_hub.operations.remote.listing`) and the hint `reconcile`.
 """
@@ -99,7 +100,9 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
         return None  # an older runner does not follow the chain: the refusal ends the child as before
     attempts = cast(
         tuple[int],
-        connection.execute("SELECT count(*) FROM hub.session WHERE id = %s OR retry_of = %s", (first, first)).fetchone(),
+        connection.execute(
+            "SELECT count(*) FROM hub.session WHERE id = %s OR retry_of = %s", (first, first)
+        ).fetchone(),
     )[0]
     return Plan(
         refused=session_id,

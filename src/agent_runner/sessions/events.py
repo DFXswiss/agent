@@ -15,8 +15,8 @@
   (`restored_object`), so the hub keeps the same rule on every device of the workgroup. A failure with
   `model_not_allowed` (ADR-791: served across provider families - at a renewal, a start or a resume) marks the session
   `model_crossed`. The failure keeps its reason and, for a start refused for capacity, the refused resource
-  (`details.capacity`) with the session (`failure_reason`, `failure_detail`): a parent's `get_subagent_result` names them
-  (`subagents.retries`).
+  (`details.capacity`) with the session (`failure_reason`, `failure_detail`): a parent's `get_subagent_result` names
+  them (`subagents.retries`).
 """
 
 from __future__ import annotations

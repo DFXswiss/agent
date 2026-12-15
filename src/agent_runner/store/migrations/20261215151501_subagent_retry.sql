@@ -1,4 +1,4 @@
--- 20261215151501_subagent_retry: The failure reason of a local session and the chain of a subagent's attempts (the owner's order of 2026-12-15)
+-- 20261215151501_subagent_retry: The failure reason of a session and the chain of a subagent's attempts
 -- requires: 0079_remote_children
 --
 -- `runner.session.failure_reason` and `failure_detail`: the closed failure reason of a session that ended `failed`

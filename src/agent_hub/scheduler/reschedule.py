@@ -12,8 +12,9 @@ device the session is placed (hint `session.start`, task `starting`);
 without one the task keeps waiting and gets the current reason; a session whose reason did not change is left
 untouched. A waiting child attempt after a refusal for capacity (`agent_hub.sessions.child_retry`) goes only to a
 device the filter of its creation lets through (`child_retry.fitting`: announced `subagent.retry`, not its parent's
-device, room for a child, the subagent setting); without one it waits on and its task is left as it is. Each session is handled in its own short transaction under the lock order of the tasks area (task row, then
-session row); a session that got a device or ended meanwhile is skipped. The effects go out after each commit.
+device, room for a child, the subagent setting); without one it waits on and its task is left as it is. Each session
+is handled in its own short transaction under the lock order of the tasks area (task row, then session row); a session
+that got a device or ended meanwhile is skipped. The effects go out after each commit.
 """
 
 from __future__ import annotations
