@@ -86,7 +86,9 @@ from the live table `hub.context_object` and what its archive keeps of it, never
 - `log-stored`: a live log (`kind = 'log'`) of a task that no session works on (closed, failed or idle), taken
   (`created_at`) before `LOG_CREATED_BEFORE`, 2026-12-13T00:00Z. The hub takes no log since 2026-12-12 (ADR-080
   addendum), so every stored one is from before and the cutoff is only a safety net; the full output of a test run or
-  a work VM job is then no longer readable, its event (`test.run`, `workvm.run`) stays.
+  a work VM job is then no longer readable, its event (`test.run`, `workvm.run`) stays. A `workvm.run` event stored
+  before 2026-12-14 above 8192 sealed bytes goes with the class `event-contents-2026-12`, which leaves its placeholder
+  in `hub.event_removed`; a `test.run` event stays.
 - `checkpoint-oversized-archive` and `log-archive`: the archived chunks (`context_chunk_removed`) of such a checkpoint
   (archived complete context object larger than `OVERSIZED`, sealed before the same cutoff) or of a log (taken before
   the same cutoff); the object's row in `context_object_removed` stays. The live classes move what they remove into
@@ -764,7 +766,9 @@ CLASSES: tuple[Class, ...] = (
         "log-stored",
         "context_object",
         "a stored log of a test run or work VM job, taken before 2026-12-13 (the hub takes none since 2026-12-12), of a"
-        " task no session works on; the run's event stays; its chunks move to the archive (log-archive)",
+        " task no session works on; the run's event stays; its chunks move to the archive (log-archive). A workvm.run"
+        " event of before 2026-12-14 above 8192 sealed bytes goes with event-contents-2026-12, which leaves a"
+        " placeholder",
         _LIVE_LOG + _TASK_IN.format(states="'closed', 'failed', 'idle'"),
     ),
     ArchiveClass(

@@ -1,4 +1,4 @@
-"""The placeholders of removed events (owner decision of 2026-12-15; ADR-111 addendum 2026-12-15).
+"""The placeholders of removed events (owner decision of 2026-12-15; ADR-111 addendum 2026-12-15 on event contents).
 
 The cleanup class `event-contents-2026-12` (`agent_hub.storage.contents`) removes stored event contents of before
 2026-12-14 and leaves for each a row of `hub.event_removed` (migration `20261215135002_event_contents_cleanup`): the

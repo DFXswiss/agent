@@ -1,8 +1,8 @@
 """The placeholders of removed events in `task show` and `task follow` (owner decision of 2026-12-15, ADR-111 addendum
-2026-12-15; agent-parity.md, action `task-removed-events`; `agent_platform.removed`): each placeholder stands as an item
-`event.removed` where its event stood, with the web's text; the pages are read along `next_before` within the seqs a
-command shows; a hub without the route has none; an answer of another form or a refusal fails the command - against the
-hub double with the route `GET /v1/scopes/{scope}/removed-events` added per test."""
+2026-12-15 on event contents; agent-parity.md, action `task-removed-events`; `agent_platform.removed`): each placeholder
+stands as an item `event.removed` where its event stood, with the web's text; the pages are read along `next_before`
+within the seqs a command shows; a hub without the route has none; an answer of another form or a refusal fails the
+command - against the hub double with the route `GET /v1/scopes/{scope}/removed-events` added per test."""
 
 from __future__ import annotations
 

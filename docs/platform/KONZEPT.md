@@ -2644,7 +2644,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Erwarteter Gewinn in der Produktion laut Messung des Auftraggebers etwa 8,5 GB (Hochrechnung); der Probelauf nennt die Zeilen und versiegelten Bytes je Art.
   - **Bleibt:** jedes andere Ereignis als signiertes Original; die Signaturen der verbleibenden Ereignisse bleiben gültig, denn ein Ereignis signiert nur seinen eigenen Kopf und Inhalt.
     Die Wiederherstellung prüft weiter jede Signatur und jede Lücke (`event_pruned`), die Audit-Kette ist nicht berührt.
-  - **Platzhalter:** Für jedes entfernte Ereignis bleibt eine Zeile in `hub.event_removed` (Stelle, Art, Zeit, Session, Autor, Grund `cleanup-2026-12`; kein Inhalt, keine Signatur); der Chat zeigt an seiner Stelle „Eintrag entfernt (Aufräumen 2026-12)“ ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §3).
+  - **Platzhalter:** Für jedes entfernte Ereignis bleibt eine Zeile in `hub.event_removed` (Stelle, Art, Zeit, Session, Autor, Grund `cleanup-2026-12`; kein Inhalt, keine Signatur); der Chat zeigt an seiner Stelle „Eintrag entfernt (Aufräumen 2026-12)“ ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15 zu den Ereignis-Inhalten; [Runbook hub-storage](runbooks/hub-storage.md) §3).
   - **Zurück** nur aus einer Kopie von vor dem Lauf.
 
 <a id="e-67"></a>

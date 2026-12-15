@@ -26,7 +26,7 @@ the names in code; renaming requires an ADR.
    and the delete is accounted for in `event_pruned` in the same statement.
    Prepared the same way, run only by
    `storage-cleanup --apply --class browser-pictures` (the owner's apply; without `--apply` the command only counts): a row of kind `browser.action` through `hub.prune_browser`.
-   Decided by the owner on 2026-12-15 ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15, migration `20261215135002_event_contents_cleanup`), run only by `storage-cleanup --apply --class event-contents-2026-12`:
+   Decided by the owner on 2026-12-15 ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents, migration `20261215135002_event_contents_cleanup`), run only by `storage-cleanup --apply --class event-contents-2026-12`:
    a row of kind `session.tool`, `operation.result`, `workvm.run` or `session.file` stored before 2026-12-14 with more than 8192 sealed bytes, through `hub.prune_event_contents`, which writes its placeholder into `event_removed` in the same statement.
    Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
    refused.
@@ -212,7 +212,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Columns: `scope_id` PK, `events` bigint, `seq_xor` bigint, `bytes` bigint, `updated_at`
   - Notes: what the event cleanups removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`, `hub.prune_browser` and `hub.prune_event_contents`;
     writer `SELECT, INSERT, UPDATE` (no DELETE: the counts only grow); exported; the restore accepts exactly the gaps it accounts for (hub migration 0051)
-- Table: `event_removed` [AO] **(new, owner decision of 2026-12-15, ADR-111 addendum 2026-12-15)**
+- Table: `event_removed` [AO] **(new, owner decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents)**
   - Columns: (`scope_id`,`scope_seq`) PK; `id`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `kind`, `ts`, `size` int, `received_at`, `reason` (`cleanup-2026-12`), `removed_at`
   - Notes: the placeholder of every event the class `event-contents-2026-12` removed: its place and the header facts the hub stored beside the content, no content and no signature;
     written only by `hub.prune_event_contents`, writer `SELECT`; index (`task_id`,`scope_seq`) WHERE `task_id` IS NOT NULL (`GET /v1/scopes/{scope_id}/removed-events`, 03-api.md §4.4); exported (migration `20261215135002_event_contents_cleanup`)
@@ -1839,7 +1839,7 @@ digest per file).
 On the hub, `hub.event.ref` of such an event is `content-free:1` (§2.3, 03-api.md §10); the events
 stored before keep their `ref` and their sealed bodies (E-66: nothing is deleted).
 Since the owner's decision of 2026-12-15 those above 8192 sealed bytes are removed by the class `event-contents-2026-12`
-(ADR-111 addendum 2026-12-15).
+(ADR-111 addendum 2026-12-15 on event contents).
 The draft pull request watch (`agent_guest.draftpr`, contracts/changes/DRAFT-PR.md)
 keeps its per-task state in `guest_meta` under the key `draft_pr:<task_id>` (`{repos: [<owner/name> a main session was
 told of], prs: [<owner/name> with a known pull request], journaled: [<owner/name> with a session.pr_missing record],

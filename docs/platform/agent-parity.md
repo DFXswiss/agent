@@ -769,7 +769,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task show`
   - State: done
 - Action: task-removed-events
-  - Screen: screens/task (chat and the tab "Claude Code": the placeholder „Eintrag entfernt (Aufräumen 2026-12)“ of an event the class `event-contents-2026-12` removed, owner decision of 2026-12-15, ADR-111 addendum 2026-12-15)
+  - Screen: screens/task (chat and the tab "Claude Code": the placeholder „Eintrag entfernt (Aufräumen 2026-12)“ of an event the class `event-contents-2026-12` removed, owner decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents)
   - Command: `task show`, `task follow` (each prints the placeholders where their events stood, of kind event.removed with the line "Entry removed (cleanup 2026-12)")
   - State: done
 - Action: task-prompt

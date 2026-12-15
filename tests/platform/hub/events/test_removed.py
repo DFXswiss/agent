@@ -1,6 +1,7 @@
 """U-HUB-events (removed events): `GET /v1/scopes/{scope_id}/removed-events` - the placeholders of a task's events the
-cleanup class `event-contents-2026-12` removed (the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15),
-with the rights of the events read, and the kept signed events byte for byte as before (03-api.md section 4.4)."""
+cleanup class `event-contents-2026-12` removed (the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event
+contents), with the rights of the events read, and the kept signed events byte for byte as before (03-api.md section
+4.4)."""
 
 from __future__ import annotations
 

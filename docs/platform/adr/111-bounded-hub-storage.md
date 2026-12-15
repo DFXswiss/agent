@@ -1013,6 +1013,7 @@ The classes of `agent_hub.storage.classes`:
 - `checkpoint-oversized-idle`: the same for an idle task, a class of its own so that it is decided apart: the task's next prompt starts from its messages instead of the conversation.
 - `log-stored`: a stored complete log of a task that is closed, failed or idle; the logs of a task a session works on stay until it is idle.
   The run's event (`test.run`, `workvm.run`) stays; the full output is no longer readable.
+  The class `event-contents-2026-12` (addendum 2026-12-15 on event contents, below) removes a `workvm.run` event stored before 2026-12-14 above 8192 sealed bytes and leaves its placeholder in `hub.event_removed`; `test.run` events stay.
 - `checkpoint-oversized-archive` and `log-archive`: the archived chunks of such checkpoints and of logs in `context_chunk_removed`.
   The live classes move what they remove into the archives through the copy triggers like every removal of the hub, so the operator names the archive class with its live class.
 

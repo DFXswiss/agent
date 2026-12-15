@@ -1,5 +1,5 @@
 {
-  "description": "Endpoint of the owner's decision of 2026-12-15 on stored event contents (ADR-111 addendum 2026-12-15): the placeholders of the events the cleanup class event-contents-2026-12 removed, which the web's chat shows as \"Eintrag entfernt (Aufräumen 2026-12)\".",
+  "description": "Endpoint of the owner's decision of 2026-12-15 on stored event contents (ADR-111 addendum 2026-12-15 on event contents): the placeholders of the events the cleanup class event-contents-2026-12 removed, which the web's chat shows as \"Eintrag entfernt (Aufräumen 2026-12)\".",
   "rights": [
     "org:member",
     "wg:read"

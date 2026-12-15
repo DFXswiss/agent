@@ -545,7 +545,7 @@ New audit actions: `auth.method_add`,
 - Endpoint: `GET /v1/scopes/{scope_id}/removed-events`
   - Right: org:member (org scope) / wg:read (wg scope)
   - Request → Response: `?task=&before=&limit=` (`task` required, else `400 request_invalid`; `limit` at most 1000) → `{removed:[{scope_seq,kind,ts,task,session,author,received_at,removed_at,reason}],next_before}`:
-    the placeholders of the task's events the cleanup class `event-contents-2026-12` removed (owner decision of 2026-12-15, ADR-111 addendum 2026-12-15), newest first below `before`; `next_before` is the smallest returned `scope_seq` while older ones exist, else null;
+    the placeholders of the task's events the cleanup class `event-contents-2026-12` removed (owner decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents), newest first below `before`; `next_before` is the smallest returned `scope_seq` while older ones exist, else null;
     a placeholder is the hub's statement of where an event stood - the header facts the hub stored beside the content, no content and no signature; `reason` is `cleanup-2026-12`; read log `read.scope.removed_events`
 
 ### 4.5 Workgroups and devices

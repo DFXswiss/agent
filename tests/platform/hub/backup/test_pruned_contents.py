@@ -1,6 +1,7 @@
 """U-HUB-backup (pruned event contents): after the cleanup class `event-contents-2026-12` (the owner's decision of
-2026-12-15, ADR-111 addendum 2026-12-15) the export of the org restores - every kept event passes its signature check
-(E4) and the gaps are exactly those `event_pruned` accounts for -, and the placeholders travel with the export."""
+2026-12-15, ADR-111 addendum 2026-12-15 on event contents) the export of the org restores - every kept event passes its
+signature check (E4) and the gaps are exactly those `event_pruned` accounts for -, and the placeholders travel with the
+export."""
 
 from __future__ import annotations
 

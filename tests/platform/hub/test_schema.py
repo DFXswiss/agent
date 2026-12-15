@@ -1961,7 +1961,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # what the terminal cleanup removed per scope (HOT-37, migration 0051, ADR-111 section 2)
     "event_pruned": [("scope_id", U), ("events", BI), ("seq_xor", BI), ("bytes", BI), ("updated_at", TS)],
     # the placeholders of the event contents the cleanup removed (owner's decision of 2026-12-15, migration
-    # 20261215135002_event_contents_cleanup, ADR-111 addendum 2026-12-15)
+    # 20261215135002_event_contents_cleanup, ADR-111 addendum 2026-12-15 on event contents)
     "event_removed": [
         ("scope_id", U),
         ("scope_seq", BI),

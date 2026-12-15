@@ -1,4 +1,4 @@
-// The placeholders of removed events (owner decision of 2026-12-15, ADR-111 addendum 2026-12-15): the hub's cleanup
+// The placeholders of removed events (owner decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents): the hub's cleanup
 // class `event-contents-2026-12` removed stored tool, operation result, run and file events of before 2026-12-14 above
 // today's cap, and keeps for each its place, kind, time and session (`GET /v1/scopes/{scope}/removed-events?task=`,
 // 03-api.md section 4.4) – no content, no signature. The chat shows each as „Eintrag entfernt (Aufräumen 2026-12)“

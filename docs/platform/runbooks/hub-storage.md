@@ -176,7 +176,7 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
   of `hub.device_response`, not cleaned, E-66) and the pictures inside the context checkpoints stored before that day
   (ADR-072 addendum).
 - `terminal` (`event`): every stored `session.terminal` event through `hub.prune_terminal` (rule E-46, ADR-111 §2).
-- `event-contents-2026-12` (`event`, the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15): every stored
+- `event-contents-2026-12` (`event`, the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents): every stored
   `session.tool`, `operation.result`, `workvm.run` and `session.file` event the hub stored before 2026-12-14 00:00 UTC
   whose sealed content is larger than 8192 bytes, of every task (running ones too), through
   `hub.prune_event_contents`, accounted for in `event_pruned`.
@@ -192,6 +192,7 @@ A live class moves what it removes into the archives through the copy triggers, 
 - `checkpoint-oversized` (`context_object`): a live complete context checkpoint above 32 MiB of a closed or failed task, with its chunks; a reopened task starts from its messages (`context_missing`).
 - `checkpoint-oversized-idle` (`context_object`): the same for an idle task; its next prompt starts from the task's messages.
 - `log-stored` (`context_object`): a stored complete log of a closed, failed or idle task; the run's event stays.
+  The class `event-contents-2026-12` removes a `workvm.run` event stored before 2026-12-14 above 8192 sealed bytes and leaves its placeholder in `hub.event_removed`; `test.run` events stay.
 - `checkpoint-oversized-archive` (`context_chunk_removed`): the archived chunks of a context checkpoint above 32 MiB; the object's row stays.
 - `log-archive` (`context_chunk_removed`): the archived chunks of a log; the object's row stays.
 

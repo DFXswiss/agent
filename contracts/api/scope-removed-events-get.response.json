@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/scope-removed-events-get.response.json",
   "title": "GET /v1/scopes/{scope_id}/removed-events response",
-  "description": "Body of a successful response to GET /v1/scopes/{scope_id}/removed-events (03-api.md section 4.4): the placeholders of the task's events the cleanup class event-contents-2026-12 removed (owner decision of 2026-12-15, ADR-111 addendum 2026-12-15), newest first. A placeholder is the hub's statement of where an event stood, no content and no signature.",
+  "description": "Body of a successful response to GET /v1/scopes/{scope_id}/removed-events (03-api.md section 4.4): the placeholders of the task's events the cleanup class event-contents-2026-12 removed (owner decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents), newest first. A placeholder is the hub's statement of where an event stood, no content and no signature.",
   "type": "object",
   "properties": {
     "removed": {

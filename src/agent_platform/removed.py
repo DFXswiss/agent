@@ -1,5 +1,5 @@
 """The placeholders of removed events in `task show` and `task follow` (owner decision of 2026-12-15, ADR-111 addendum
-2026-12-15; agent-parity.md, action `task-removed-events`).
+2026-12-15 on event contents; agent-parity.md, action `task-removed-events`).
 
 The hub's cleanup class `event-contents-2026-12` removed stored tool, operation result, run and file events of before
 2026-12-14 above 8192 sealed bytes and keeps for each its place, kind, time and session (`GET

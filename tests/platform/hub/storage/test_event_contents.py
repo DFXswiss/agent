@@ -1,10 +1,10 @@
 """U-HUB-storage (event contents of before 2026-12-14): the cleanup class `event-contents-2026-12` (the owner's decision
 of 2026-12-15, `agent_hub.storage.contents`, migration `20261215135002_event_contents_cleanup`, ADR-111 addendum
-2026-12-15). The dry run counts exactly the events the apply removes - per kind, rows and sealed bytes -, the apply
-removes exactly those of every task (a running one too), each with its placeholder and accounted in `event_pruned`,
-and a second run finds nothing. The boundaries are the cap (8192 bytes stay, 8193 go) and the date (an event stored at
-2026-12-14 00:00 UTC stays); the database itself holds the rule and the audit cover, whoever calls it. The signatures of
-the kept events are proved by the restore (`tests/platform/hub/backup/test_pruned_contents.py`)."""
+2026-12-15 on event contents). The dry run counts exactly the events the apply removes - per kind, rows and sealed bytes
+-, the apply removes exactly those of every task (a running one too), each with its placeholder and accounted in
+`event_pruned`, and a second run finds nothing. The boundaries are the cap (8192 bytes stay, 8193 go) and the date (an
+event stored at 2026-12-14 00:00 UTC stays); the database itself holds the rule and the audit cover, whoever calls it.
+The signatures of the kept events are proved by the restore (`tests/platform/hub/backup/test_pruned_contents.py`)."""
 
 from __future__ import annotations
 
