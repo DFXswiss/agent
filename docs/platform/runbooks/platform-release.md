@@ -268,8 +268,7 @@ daemon's settings name; an image built or activated by hand ([golden-image-relea
 the record wrong - remove its entry, and the next release builds it.
 After the images, `images` takes the host parts
 along (the release command calls it only on devices the plan changes, `all` the same; each part checks itself, so a
-call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them;
-a host part that is red there with exit 4 as well is named on its own line `release.host state=red reason=<reason>`, a host red with another exit code is the red line instead)
+call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them)
 (`release.host workvm=<installed|current|quota_missing|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
 `workvm install --runner-account <account> --quota-gib <AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB>` as root with the
 daemon's settings and the command of `current`, when the device has work VMs (below) and the installation's
@@ -280,6 +279,8 @@ the administrator the release command signs in as (`sudo` names them), into the 
 there is not the pin `<V>` of the release's `images/versions.json` or, on a device of the legacy path (its login
 browser `<runner home>/ms-playwright` exists), when there is none - the plan then says `host=do` for that device
 alone; a stripped device without it stays without (`claude=absent`, rule E-62).
+A host part that is red after a failed image build with exit 4 as well is named on its own line `release.host state=red reason=<reason>`, and the build's failure stays the red line.
+A host red with another exit code after a failed image build is the red line instead.
 A device has work VMs when the daemon's settings carry that quota or the volume of the slot homes is mounted at `/var/agent-workvm`; the release builds the work image on both.
 A device installed without the quota in its settings gets `workvm=quota_missing` and the red line `reason=workvm_quota_missing` (exit 4, after the other host parts): the release guesses no quota, so set it as [work-vms.md §3](work-vms.md#3-installation-root-runner-device) step 4 says and release again.
 Then, by the same rule as Claude Code (the second agent program's login runs only where the first program's login
@@ -320,7 +321,7 @@ a POSIX shell reads the same way (no space around `=`, a value with spaces in do
 `IMAGES="golden workvm"`, no `$`, backquote, backslash, single quote, control character or trailing comment; anything
 else is `conf_invalid`): `RELEASE_BASE` (must match the plist), `PYTHON`, `EXTRAS`
 (default `platform,login`; `login` and its Chromium only on a device that still has its login browser `<runner home>/ms-playwright` - a device stripped per [ADR-538](../adr/538-a-runner-is-only-hardware.md) has none and gets neither back, rule [E-62](../KONZEPT.md#e-62)), `IMAGES` (default `golden workvm`; the work image only on a device with work VMs, whose daemon settings carry
-`AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`), `HEALTH_TIMEOUT_S` (600, the window of the own-device
+`AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB` or whose volume of the slot homes is mounted at `/var/agent-workvm`), `HEALTH_TIMEOUT_S` (600, the window of the own-device
 updater), `DRAIN_WAIT_S` (300, at most 900) and `REPO_URL`; `DRAIN_WAIT_S` + 30 s for the daemon's stop
 + 30 s for its PostgreSQL + `HEALTH_TIMEOUT_S` + 60 s stay below the 1200 s a drain holds (`conf_invalid` otherwise),
   and the health check of a switch ends at the latest 120 s before the drain would expire, so the way back stops an
@@ -475,9 +476,15 @@ The daily backup and the organization exports
   - Meaning: the daemon did not stop, could not be started again, or the way back failed
   - Action: look at the device: `launchctl print system/swiss.dfx.agent-runner`, the links, the store (`pg.before-release` is the store before the switch), `/var/log/agent-runner-release.log`; a drain left behind ends with `operations resume` or after 20 minutes
 - Line: `reason=image_golden_failed` / `image_workvm_failed`
-  - Meaning: a build failed; the lines `release.images.<golden|workvm>.output <line>` before it are the last 40 lines of the build's own output (stdout, then stderr, each line cut to 400 characters), which name the error also of a build refused before its first Lima step; a line `release.host state=red reason=<reason>` before it names a host part that failed as well
-  - Action: the runner keeps the ready golden; the `output` lines, `image.log` (written only for a failed Lima step), [golden-image-release.md](golden-image-release.md)
+  - Meaning: a build failed
+    The lines `release.images.<golden|workvm>.output <line>` before it are the last 40 lines of the build's own output (stdout, then stderr, each line cut to 400 characters); they name the error also of a build refused before its first Lima step.
+    A line `release.host state=red reason=<reason>` before it names a host part that failed as well.
+  - Action: the runner keeps the ready golden; `image.log`, [golden-image-release.md](golden-image-release.md)
+    Read the `output` lines first: `image.log` is written only for a failed Lima step.
 - Line: `reason=workvm_quota_missing` (exit 4)
   - Meaning: the volume of the slot homes is mounted at `/var/agent-workvm`, but the daemon's settings lack `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`, so `workvm install` did not run; the work image was built
   - Action: set the quota as [work-vms.md §3](work-vms.md#3-installation-root-runner-device) step 4 says (the quota of the existing volume), then release again.
     In `all` the red skips `cleanup`, so the old release directories stay until the quota is set and a release runs again
+- Line: `reason=workvm_volume_unreadable` (exit 1)
+  - Meaning: the release script could not read whether the volume of the slot homes is mounted at `/var/agent-workvm`: `stat` of it or of `/var` failed with an error other than a missing path, which is never taken for a device without work VMs
+  - Action: find as root why `stat` of `/var/agent-workvm` fails (its rights, its volume, the disk), repair it and release again

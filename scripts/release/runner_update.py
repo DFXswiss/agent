@@ -1204,7 +1204,7 @@ def images_and_host(device: Device, sha: str, *, planned: bool) -> None:
             host(device, sha, planned=planned)
         except Red as part:
             if part.code != EXIT_IMAGES:
-                raise  # a worse red wins
+                raise  # a host red of another exit code wins over the build's exit 4
             device.system.out(f"release.host state=red reason={part.reason}")
         raise
     host(device, sha, planned=planned)

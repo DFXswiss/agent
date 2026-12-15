@@ -649,7 +649,7 @@ WHEEL_MODULES = {"cffi": ("cffi", "_cffi_backend")}
 # Put before the golden's own import check: the interpreter finds only what `/opt/agent-orch/lib` holds in the image -
 # the standard library, the copied tree (argv[1]) and the modules of the tool's wheels (argv[2]) - and nothing of the
 # test environment's other distributions (psycopg, fastapi, ...) or of the source tree.
-GOLDEN_ONLY = '''
+GOLDEN_ONLY = """
 import importlib.abc, importlib.machinery, sys
 LIB, WHEELS = sys.argv[1], frozenset(sys.argv[2].split(","))
 TREE = frozenset({"agent_platform", "agent_runner", "agent_guest", "agent_cli"})
@@ -663,13 +663,16 @@ class GoldenOnly(importlib.abc.MetaPathFinder):
             if found is None:
                 raise ModuleNotFoundError(f"No module named {name!r} in the golden's tree", name=name)
             return found
-        if top in sys.stdlib_module_names or top in WHEELS:
+        # `_sysconfigdata_<abiflags>_<platform>_<multiarch>` is the standard library's own build configuration
+        # (`sysconfig` imports it, e.g. for `zoneinfo`'s TZPATH); its name depends on the platform, so it is missing
+        # from `sys.stdlib_module_names`, yet every CPython ships it in its standard library
+        if top in sys.stdlib_module_names or top.startswith("_sysconfigdata") or top in WHEELS:
             return None
         raise ModuleNotFoundError(f"No module named {name!r}", name=name)
 
 
 sys.meta_path.insert(0, GoldenOnly())
-'''
+"""
 
 
 def test_the_agent_tool_loads_from_the_golden_tree_with_its_wheels_only(tmp_path: Path) -> None:

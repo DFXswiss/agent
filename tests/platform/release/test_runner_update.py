@@ -45,7 +45,7 @@ import stat
 import sys
 import tarfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -146,6 +146,8 @@ class FakeDevice:
         self.image_rc = {"image": 0, "workvm": 0}
         self.image_output: dict[str, tuple[str, str]] = {}
         """An image command (`image`, `workvm`) -> the stdout and stderr it prints."""
+        self.image_side: dict[str, Callable[[], None]] = {}
+        """An image command (`image`, `workvm`) -> what else happens on the device while it builds."""
         self.mounts: set[Path] = set()
         """The paths where a file system is mounted (`System.mounted`)."""
         self.diff_rc = 1
@@ -519,6 +521,8 @@ class FakeDevice:
             if self.drain_state == "busy":
                 fact.update(executing=1, types="test.run")
             return ru.Done(1 if self.drain_state == "busy" else 0, document(True, fact))
+        if args[0] in self.image_side:
+            self.image_side[args[0]]()
         return ru.Done(self.image_rc[args[0]], *self.image_output.get(args[0], ("", "")))
 
 
@@ -932,20 +936,24 @@ def test_a_host_part_red_after_a_failed_image_build_is_named_on_its_own_line(dev
     ]
 
 
-def test_a_worse_host_red_after_a_failed_image_build_is_the_red_line(
-    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_host_red_of_another_exit_code_after_a_failed_image_build_is_the_red_line(device: FakeDevice) -> None:
+    """The golden build fails and, while it ran, `current` was turned to a target that names no release: `host` ends
+    red `current_invalid` (exit 1) through the real `active`, and that red - not the build's exit 4 - is the red line
+    (`images_and_host`). `current` must break during the build: broken before the run, `plan` is red first."""
     assert main(device, "prepare", "--commit", NEW) == 0
     assert main(device, "switch", "--commit", NEW) == 0
     device.image_rc["image"] = 1
 
-    def broken(_device: Any, _sha: str) -> str:
-        raise ru.Red("claude_broken", ru.EXIT_BROKEN)
+    def break_current() -> None:
+        current = device.base / "current"
+        current.unlink()
+        current.symlink_to(device.base / "not-a-release")
 
-    monkeypatch.setattr(ru, "claude_code", broken)
-    assert main(device, "images", "--commit", NEW) == ru.EXIT_BROKEN
-    assert device.lines[-1] == f"release.red phase=images reason=claude_broken exit={ru.EXIT_BROKEN}"
-    assert "release.host state=red reason=claude_broken" not in device.lines
+    device.image_side["image"] = break_current
+    assert main(device, "images", "--commit", NEW) == ru.EXIT_RED
+    assert "release.images.golden state=failed" in stripped(device)
+    assert device.lines[-1] == f"release.red phase=images reason=current_invalid exit={ru.EXIT_RED}"
+    assert not any(line.startswith("release.host ") for line in device.lines)
 
 
 def test_mounted_reads_the_device_of_a_path_and_its_parent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
