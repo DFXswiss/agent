@@ -1,4 +1,4 @@
-// The overview of the tasks on the start page of net free (06-web.md section 4.0, ADR-1189 addendum 2026-12-15; the
+// The overview of the tasks on the start page of net free (06-web.md section 4.0, ADR-1189 section 9; the
 // owner: "die übersicht über die tasks fehlt, die muss wieder hin, aber ohne einzelne tasks"): the summary of the
 // situation view of before (`Overview.tsx`) as figures only, no task and no list.
 //

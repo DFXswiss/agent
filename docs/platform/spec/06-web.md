@@ -1331,10 +1331,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The page shows, in this order, and nothing else:
   1. the heading "Home" for screen readers only (`sr-only`), the page's one heading of level 1;
   2. the summary `home.netfree.overview` with one figure, "Net free (DFX Workspace)" (`home.netfree.overview.figure.free`): the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %"), "–" while the hub names none;
-  3. the chart "Net free over time" (`home.netfree.chart`) with the row of the range and "Preview", the legend, the (i) and the data table, as on "My subscriptions", in the general variant: no switch "Fable" and no chart "Token use per hour".
+  3. the chart "Net free over time" (`home.netfree.chart`) with the range, "Preview", the legend and the (i), in the general variant (no switch "Fable" and no chart "Token use per hour") and in the compact form below;
   4. the overview of the tasks (`home.netfree.tasks`): the heading "All tasks" with the hub's open total in its line, the first five situations that need a person as figures, "Result ready" first and the others with "Finished today" behind "More situations", each number a link to `/o/:org/situation?show=<tile>`; no task and no list.
 
-  No visible heading, no link to "My subscriptions" and no milestones "When free again" stand on the page.
+  No link to "My subscriptions" stands on the page.
   The summary stands in its inline form in one compact row with the range and "Preview" of the chart (`home.netfree.chart.head`, wrapping where the width ends), whose controls keep their 44 px.
   The chart stands in its compact form: no milestones "When free again – without further use", and the control "Data table" out of sight (`sr-only`) until it has the keyboard focus or the table is open.
   So the page opens with six figures (C14): the figure of net free and five situations; the open total is the sentence beside the heading, as on the situation view, not a figure of the summary.

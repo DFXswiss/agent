@@ -2,7 +2,7 @@
 // `routes.tsx`), a calm landing page (rule E-70, ADR-796) with what "My subscriptions" opens with about the workspace's
 // net free share (owner, 2026-12-14: "Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite. Netto frei
 // im Verlauf als diagramm ebenfalls. das was heute auf der startseite ist kann weg") and the overview of the tasks
-// without a single task (owner, 2026-12-15, ADR-1189 addendum):
+// without a single task (owner, 2026-12-15, ADR-1189 sections 9 and 10):
 //
 // - the heading "Home" for screen readers only (`sr-only`): the page shows no heading of its own;
 // - one compact row (`home.netfree.chart.head`, wrapping where the width ends): the figure "Net free (DFX Workspace)",

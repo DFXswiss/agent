@@ -48,15 +48,13 @@ While the switch is on, the route `/o/:org` (right `org:member`) shows the page 
 
 1. the heading "Home" for screen readers only (`sr-only`), the one heading of level 1 of the page; nothing of it is seen;
 2. the figure "Net free (DFX Workspace)" as the one figure of a summary (`home.netfree.overview`, the figure `home.netfree.overview.figure.free`): the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %" in German), "–" while the hub names none;
-3. the chart "Net free over time" (`home.netfree.chart`) with its controls: the range, the switch "Preview", the legend, the sentences behind the (i) and the data table, as on "My subscriptions" (ADR-091 §3c and §3d, ADR-796 section 8 point 6).
+3. the chart "Net free over time" (`home.netfree.chart`) with its controls (the range, the switch "Preview", the legend and the sentences behind the (i); ADR-091 §3c and §3d, ADR-796 section 8 point 6) in its compact form (section 10);
 4. the overview of the tasks (`home.netfree.tasks`, section 9).
 
-The figure stands in one compact row (`home.netfree.chart.head`) that wraps where the width ends, beside the range and the switch "Preview" of the chart, in the inline form of its summary (section 10).
-The chart stands in its compact form (section 10).
 Nothing else stands on the page.
-No visible heading, no link to "My subscriptions" and no milestones "When free again" stand on it.
+No link to "My subscriptions" stands on it.
 The chart is the general variant: the switch "Fable" (ADR-091 §3a) and the chart "Token use per hour" stay on "My subscriptions" only.
-The page is a calm page (rule E-70): the figure of net free and the summary of the tasks, no list, the chart open as on "My subscriptions" (the exception of ADR-796 section 8 point 1 to C6 holds for this chart here as well).
+The page is a calm page (rule E-70): the figure of net free and the summary of the tasks, no list, the chart open (the exception of ADR-796 section 8 point 1 to C6 holds for this chart here as well).
 
 While the switch is off, `/o/:org` is the situation view of 06-web.md §4.0 as before, and nothing of this ADR applies.
 
@@ -191,10 +189,9 @@ The start page reads no further route for them: no route of one organization and
 The owner ordered on 2026-12-15 that the block of the figure, the range and the switch "Preview" „soll viel weniger Platz einnehmen“, that the link "Data table" and the section „Wann wieder frei - ohne weiteren Verbrauch“ leave the start page, and that its heading "Home" and its link "Go to your AI subscriptions" go.
 The start page sets the compact form of `NetFreeChart` (`compact`, `lead`), which "My subscriptions" does not set, so that page stays as it is:
 
-- the figure stands in the row of the range and the switch "Preview" (`lead`, `home.netfree.chart.head`), in the inline form of the summary (`Overview` with `inline`), and the rows of the section are closer (`gap-2`); the controls keep their touch target of 44 px (06-web.md §12.1), so the block is compact by its layout, not by smaller controls;
+- the figure stands in one row with the range and the switch "Preview" (`lead`, `home.netfree.chart.head`), which wraps where the width ends, in the inline form of the summary (`Overview` with `inline`), and the rows of the section are closer (`gap-2`); the controls keep their touch target of 44 px (06-web.md §12.1), so the block is compact by its layout, not by smaller controls;
 - the milestones "When free again – without further use" (`PreviewMilestones`) are not rendered; the sentence of the subscriptions that do not recover without an action (`PreviewHeld`) and the preview's sentence behind the (i) stay;
-- the control "Data table" of the chart (`Chart` with `quietTable`) is out of sight (`sr-only`) until it has the keyboard focus, and stays in sight while the table is open: a screen reader and the Tab key reach it as before and open the same accessible data table (06-web.md §9.1), seen it takes no space;
-- the page's heading of level 1 stays for screen readers (`sr-only`), so the page keeps its one heading of level 1.
+- the control "Data table" of the chart (`Chart` with `quietTable`) is out of sight (`sr-only`) until it has the keyboard focus, and stays in sight while the table is open: a screen reader and the Tab key reach it as before and open the same accessible data table (06-web.md §9.1), seen it takes no space.
 
 ## Consequences
 
