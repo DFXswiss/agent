@@ -341,14 +341,31 @@ def test_work_after_the_answer_is_named_apart(
 
 
 def test_a_long_poll_is_timed_with_its_kind(
-    timed: HubHarness, figures: timing.Timings, lines: pytest.LogCaptureFixture
+    timed: HubHarness, figures: timing.Timings, lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A long poll is timed like a plain route, to the last body message of its answer: its line is written only
+    after the body, with the kind `long_poll`."""
     assert timed.anon.post("/v1/test/timing/poll").json() == {"request": None}
     [line] = request_lines(lines)
     found = fields(line)
     assert (found["route"], found["kind"], found["status"]) == ("/v1/test/timing/poll", "long_poll", "200")
     assert float(found["ms"]) >= 50
     assert route_of(figures, "/v1/test/timing/poll").kind == "long_poll"
+    # a deterministic clock: 50 ms to the response start, 200 ms more to the last body message
+    lines.clear()
+    now = [0.0]
+    monkeypatch.setattr(timing, "time", SimpleNamespace(perf_counter=lambda: now[0]))
+    clock = timing.begin({"type": "http", "method": "POST"}, 0.0)
+    timing.route_found("/v1/test/timing/poll", "long_poll")
+    now[0] = 0.05
+    clock.started(200)
+    assert (clock.recorded, request_lines(lines)) == (False, [])
+    now[0] = 0.25
+    clock.sent()
+    clock.finish()
+    [line] = request_lines(lines)
+    found = fields(line)
+    assert (found["kind"], found["status"], found["ms"], found["budget"]) == ("long_poll", "200", "250.0", "over")
 
 
 def test_a_websocket_is_timed_until_it_is_accepted_or_closed(

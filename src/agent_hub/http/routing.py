@@ -101,9 +101,9 @@ class RouteSpec:
     in the hub's environment the parameter is none of the route (`off_parameters`): the pipeline refuses it before the
     route runs, exactly like a name the route never had (`agent_hub.http.pipeline.check_query`)."""
     long_poll: bool = False
-    """The route holds a request until something happens or a bound runs out (a long poll): its timing is that of
-    the response start, with the kind `long_poll`, so it is told apart from a route that answers at once
-    (`agent_hub.http.timing`). It changes nothing else."""
+    """The route holds a request until something happens or a bound runs out (a long poll): it is timed like any
+    route, to the last body message of its response, with the kind `long_poll`, so it is told apart from a route
+    that answers at once (`agent_hub.http.timing`). It changes nothing else."""
 
     @property
     def signed(self) -> bool:

@@ -2,8 +2,8 @@
 hub answers within 100 ms; 08-monitoring.md section 3.1). `tests/platform/hub/core/test_timing.py` pins what follows.
 
 **Requests.** The outermost hub middleware (`agent_hub.http.headers.SecurityHeaders`) opens the clock of a request
-(`begin`). A `plain` request is timed to the last body message of its response, a `stream` and a `long_poll` to the
-response start, a `websocket` to its accept or close; a request that sends none of these is timed to its end
+(`begin`). A `plain` request and a `long_poll` are timed to the last body message of their response, a `stream` to
+the response start, a `websocket` to its accept or close; a request that sends none of these is timed to its end
 (`KINDS`). The route is the template the router matched (`route_found`); a request no route serves is `UNMATCHED`,
 and a method outside `METHODS` is `OTHER`. Every request writes one line `hub.request` on the logger `LOGGER` (INFO)
 and adds to the figures of its route. Its status is that of its response start; a WebSocket has 101 when it is
@@ -66,8 +66,10 @@ OTHER = "OTHER"
 METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE"})
 """The methods a route of the hub can have (`agent_hub.http.routing.HubRouter`); every other is `OTHER`."""
 KINDS = ("plain", "stream", "long_poll", "websocket")
-"""`plain`: timed to the last body message of the response; `stream` and `long_poll`: to the response start;
+"""`plain` and `long_poll`: timed to the last body message of the response; `stream`: to the response start;
 `websocket`: to its accept or close; each to the end of the request when that never comes."""
+AT_START = frozenset({"stream", "websocket"})
+"""The kinds recorded at the response start, accept or close (`RequestClock.started`): such a call stays open after it."""
 CLIENT_GONE = 499
 """The status of a request or WebSocket that ended without a response start, accept, close or failure being recorded:
 it ended without an answer or was cancelled before one. A client that leaves after its request body was read is
@@ -262,8 +264,9 @@ class Timings:
 
     def snapshot(self, *, interval: bool = False) -> Snapshot:
         """An immutable copy of the figures; with `interval` (the textfile job, before it writes) the longest duration
-        since this copy starts anew (`recent`, see `written`). Only the copy of the counters holds the lock; the sorting
-        and the running totals of the buckets are computed after it is released."""
+        since this copy starts anew (`recent`, see `written`). Only the copy of the counters and, with `interval`, the
+        reset of `recent` hold the lock; the sorting and the running totals of the buckets are computed after it is
+        released."""
         with self._lock:
             kept_routes = [
                 ((method, route, kind), tuple(found.buckets), found.count, found.over, found.seconds, found.largest)
@@ -337,10 +340,10 @@ class RequestClock:
         self.recorded = False
 
     def started(self, status: int) -> None:
-        """The response starts with `status`; a stream, long poll or WebSocket is recorded now."""
+        """The response starts with `status`; a stream or WebSocket is recorded now (`AT_START`)."""
         try:
             self.status = status
-            if self.owner.kind != "plain":
+            if self.owner.kind in AT_START:
                 self._record(time.perf_counter())
         except Exception:
             TIMINGS.failed()
@@ -656,7 +659,7 @@ def prom_lines(found: Snapshot) -> list[str]:
     """The lines of the figures in `agent_hub.prom` (08-monitoring.md section 3.1)."""
     lines = [
         "# HELP agent_hub_request_duration_seconds Server-side duration of hub requests by route (to the response"
-        " fully sent; stream, long poll and WebSocket to the response start).",
+        " fully sent; stream and WebSocket to the response start).",
         "# TYPE agent_hub_request_duration_seconds histogram",
     ]
     for item in found.routes:
