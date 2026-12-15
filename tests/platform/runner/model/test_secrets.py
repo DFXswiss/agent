@@ -7,6 +7,12 @@ Sessions of every kind are started, their usage is journaled, the credential is 
 platform spend are polled against the usage double and the outbox is pushed; afterwards every log line, every outbox
 body (opened), every item and request the hub received and every row of every table of the runner schema are scanned
 for the secrets' markers.
+
+The same proof holds for the second agent program's direct path (owner decision of 2026-12-14: its key and its
+subscription login get every protection the first program's credentials have): its sessions run on the owner's
+`openai_api_key` and `openai_subscription`, and the login is renewed at the program's token endpoint
+(`quota.program_renewal`) instead of the first program's quota poll. The record kinds of the family are in the closed
+list of credential kinds (`crypto.credential.KINDS`, `common.json`, #1071).
 """
 
 from __future__ import annotations
@@ -15,10 +21,14 @@ import asyncio
 import json
 from typing import Any
 
+import httpx
+import pytest
+
 from agent_runner import registry
 from agent_runner.credentials import cache
 from agent_runner.model.reconcile import STEPS
 from agent_runner.orgs.book import book_for
+from agent_runner.quota import program_renewal
 from agent_runner.quota.openrouter import SpendPoller
 from agent_runner.quota.subscription import SubscriptionPoller
 from agent_runner.reconcile.engine import Run
@@ -32,6 +42,10 @@ from .kit import (
     ALICE,
     API_KEY,
     MARKERS,
+    OPENAI_KEY,
+    OPENAI_TOKEN,
+    RECORD_KINDS,
+    SECOND,
     TOKEN,
     Env,
     Kit,
@@ -39,6 +53,10 @@ from .kit import (
     attach,
     model_env,
     model_kit,
+    openai_key_body,
+    openai_login_body,
+    own_records,
+    program_fields,
     store_record,
     subscription_body,
 )
@@ -47,10 +65,12 @@ NOW = 1_795_000_000.0
 USAGE = {"model": "claude-opus-5-5", "input_tokens": 10, "output_tokens": 2, "cache_read_tokens": 0,
          "cache_write_tokens": 0, "thinking_tokens": 0, "context_window_tokens": 1_000_000, "request_bytes": 1,
          "response_bytes": 1, "status": 200}  # fmt: skip
+RENEWED_TOKEN = "test-program-token-2-TOKENMARKER-0123456789abcdef"
+RENEWED_REFRESH = "test-program-refresh-2-SECRETMARKER-0123456789abcdef"
 
 
-async def journal_usage(found: Kit, row: Any) -> None:
-    for n in (1, 2, 3):
+async def journal_usage(found: Kit, row: Any, sessions: int) -> None:
+    for n in range(1, sessions + 1):
         found.guest.emit(session_id(n), "usage", {"request_id": f"r{n}", **USAGE})
     stopping = asyncio.Event()
     reader = VmJournal(found.session_env, row, handlers=registry.journal_handlers())
@@ -77,50 +97,85 @@ async def scanned(found: Kit, env: Env) -> list[str]:
     return texts
 
 
-def test_no_secret_leaves_the_gateway_path(store_dsn: str) -> None:
-    assert all(any(marker in secret for marker in MARKERS) for secret in (KEY, API_KEY, TOKEN))
+async def started(env: Env, program: str | None) -> Kit:
+    """The owner's records of the program's family, a session on each own access (and, for the first program, one on
+    the platform's), their usage journaled."""
+    own_records(env, program)
+    found = await model_kit(env)
+    attach(found)
+    starter = Starter(found.session_env)
+    preferences = ("subscription", "api_key", "platform") if program is None else ("subscription", "api_key")
+    for n, preference in enumerate(preferences, start=1):
+        own = preference != "platform"
+        wanted = desired(n, model_access_pref=preference, **(program_fields(program) if own else {}))
+        assert (await starter.start(wanted)).started
+    row = await vm_records.get(env.pool, "vm-00000001")
+    assert row is not None
+    await journal_usage(found, row, len(preferences))
+    return found
+
+
+async def renew_the_program_login(env: Env) -> None:
+    """The second program's quota side: its subscription login is renewed at the program's token endpoint (the
+    provider rotates the refresh token) and written to the hub as the one renewing device."""
+    env.hub.renewers.add(ALICE)
+    seen: list[httpx.Request] = []
+
+    def endpoint(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"access_token": RENEWED_TOKEN, "refresh_token": RENEWED_REFRESH})
+
+    renewer = program_renewal.ProgramRenewer(
+        context=env.context, client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint))
+    )
+    assert await renewer.renew(ALICE, NOW, force=True)
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("program", [None, SECOND])
+def test_no_secret_leaves_the_gateway_path(store_dsn: str, program: str | None) -> None:
+    secrets = (KEY, API_KEY, TOKEN) if program is None else (KEY, OPENAI_KEY, OPENAI_TOKEN, RENEWED_TOKEN)
+    assert all(any(marker in secret for marker in MARKERS) for secret in (*secrets, RENEWED_REFRESH))
+    kinds = RECORD_KINDS[program]
 
     async def main() -> None:
         async with model_env(store_dsn) as env:
-            store_record(env, "claude_subscription", subscription_body())
-            store_record(env, "anthropic_api_key", api_key_body())
-            found = await model_kit(env)
-            attach(found)
-            starter = Starter(found.session_env)
-            for n, preference in enumerate(("subscription", "api_key", "platform"), start=1):
-                assert (await starter.start(desired(n, model_access_pref=preference))).started
-            row = await vm_records.get(env.pool, "vm-00000001")
-            assert row is not None
-            await journal_usage(found, row)
+            found = await started(env, program)
             # renewal with a new version, then withdrawal of the subscription
-            store_record(env, "anthropic_api_key", api_key_body(API_KEY + "-2"), version=2)
+            renewed = api_key_body(API_KEY + "-2") if program is None else openai_key_body(OPENAI_KEY + "-2")
+            store_record(env, kinds["api_key"], renewed, version=2)
             await cache.refresh_owner(env.context, ALICE)
             run = Run(context=env.context, sync=env.sync, book=book_for(env.context))
             run.desired = {}
             await STEPS[0].run(run)
-            del env.hub.records[(ALICE, "claude_subscription")]
+            del env.hub.records[(ALICE, kinds["subscription"])]
             await cache.refresh_owner(env.context, ALICE)
             assert (await found.stored(session_id(1))).state == "failed"  # withdrawn
-            # quota and spend polling
-            store_record(env, "claude_subscription", subscription_body(), version=2)
+            # quota and spend polling, and for the second program the renewal of its login
+            login = subscription_body() if program is None else openai_login_body()
+            store_record(env, kinds["subscription"], login, version=2)
             await cache.refresh_owner(env.context, ALICE)
+            if program is not None:
+                await renew_the_program_login(env)
             with UsageDouble(TOKEN, offset=3) as double:
-                polls = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
-                await polls.tick({"quota_poll_owners": [ALICE]}, NOW)
+                if program is None:
+                    polls = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
+                    await polls.tick({"quota_poll_owners": [ALICE]}, NOW)
                 double.token = KEY
                 spend = SpendPoller(context=env.context, upstream=double.url + "/api", key=lambda: KEY)
                 await spend.tick(NOW)
-                assert len(double.requests) == 2
+                assert len(double.requests) == (2 if program is None else 1)
                 assert spend.fetched_at == NOW
             await env.sync.pusher.drain()
 
             sent = [json.dumps(value) for name, value in found.guest.calls if name == "put_credential"]
-            assert any(TOKEN in text for text in sent)
-            assert any(API_KEY in text for text in sent)
-            assert any(KEY in text for text in sent)
+            for secret in secrets[1:3]:  # the owner's key and login token went to the gateway (and only there)
+                assert any(secret in text for text in sent)
+            if program is None:
+                assert any(KEY in text for text in sent)
             texts = await scanned(found, env)
             assert len(texts) > 20
-            assert [kind for kind, _body in await found.outbox()].count("quota") == 1
+            assert [kind for kind, _body in await found.outbox()].count("quota") == (1 if program is None else 0)
             assert not [text for text in texts if any(marker in text for marker in MARKERS)]
 
     asyncio.run(main())

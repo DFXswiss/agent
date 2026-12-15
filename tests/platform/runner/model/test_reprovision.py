@@ -13,6 +13,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+import pytest
+
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.model import gateways
 from agent_runner.model.access import provisions
@@ -21,18 +23,20 @@ from agent_runner.sessions.journal import HANDLERS
 from agent_runner.sessions.start import Starter
 from agent_runner.vm import records as vm_records
 
-from ..sessions.kit import desired, session_id
+from ..sessions.kit import desired, session_id, wire
 from .kit import (
     API_KEY,
+    OPENAI_KEY,
+    SECOND,
     Env,
     Kit,
-    api_key_body,
     attach,
     credentials,
     model_env,
     model_kit,
-    store_record,
-    subscription_body,
+    own_records,
+    own_secrets,
+    program_fields,
 )
 
 Body = Callable[[Env], Awaitable[None]]
@@ -70,11 +74,14 @@ class GatewayDouble:
         return 200
 
 
-async def running(env: Env, preference: str = "api_key") -> tuple[Kit, GatewayDouble]:
-    store_record(env, "anthropic_api_key", api_key_body())
-    store_record(env, "claude_subscription", subscription_body())
+async def running(env: Env, preference: str = "api_key", program: str | None = None) -> tuple[Kit, GatewayDouble]:
+    own_records(env, program)
     found = await model_kit(env)
-    assert (await Starter(found.session_env).start(desired(model_access_pref=preference))).started
+    wanted = desired(model_access_pref=preference, **program_fields(program))
+    assert (await Starter(found.session_env).start(wanted)).started
+    if program is not None:
+        # the hub lists the running session with its program's decision (the allow-list a renewal provisions)
+        found.session_env.desired = {**(found.session_env.desired or {}), "sessions": [wire(wanted)]}
     gateway = GatewayDouble(found)
     gateway.take()
     found.guest.calls.clear()
@@ -109,9 +116,13 @@ def text(found: Kit) -> str:
     return "\n".join(found.lines)
 
 
-def test_the_next_model_request_succeeds_after_a_restart_of_guest_api(store_dsn: str) -> None:
+@pytest.mark.parametrize("program", [None, SECOND])
+def test_the_next_model_request_succeeds_after_a_restart_of_guest_api(store_dsn: str, program: str | None) -> None:
+    """Also for the second program's direct path (owner decision of 2026-12-14): its key is provisioned again the
+    same way and reaches no log line."""
+
     async def body(env: Env) -> None:
-        found, gateway = await running(env)
+        found, gateway = await running(env, program=program)
         sid = session_id()
         assert gateway.request(sid) == 200
         gateway.restart()
@@ -119,11 +130,15 @@ def test_the_next_model_request_succeeds_after_a_restart_of_guest_api(store_dsn:
         await consume(found)
         assert gateway.request(sid) == 200  # no user action: the runner provisioned again
         [(put_sid, credential)] = credentials(found)
-        assert (put_sid, credential["auth_value"], credential["access"]) == (sid, API_KEY, "api_key")
+        secret = API_KEY if program is None else OPENAI_KEY
+        sent = secret if program is None else f"Bearer {secret}"
+        assert (put_sid, credential["auth_value"], credential["access"]) == (sid, sent, "api_key")
         assert provisions(env.context).stamps[sid].version == 1
         assert f"credential_reprovisioned session_id={sid} access=api_key" in text(found)
         assert (await found.stored(sid)).state == "agent_starting"
-        assert API_KEY not in text(found)
+        for each in own_secrets(program):
+            assert each not in text(found)
+            assert each not in env.log()
 
     run(store_dsn, body)
 

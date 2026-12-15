@@ -119,6 +119,10 @@ def test_every_name_is_listed_once() -> None:
     # (the sizes in cores, ADR-1085)
     assert len(NAMES) == len(set(NAMES)) == 69
     assert {"RELAY_URL", "RELAY_LISTEN"} <= set(NAMES)  # the central model relay (ADR-538 section 3a)
+    # the direct path of the second agent program has no device setting (E-76): its upstreams, login command and token
+    # endpoint are constants (`PROGRAM_API_UPSTREAM`, `PROGRAM_SUBSCRIPTION_UPSTREAM`, `PROGRAM_LOGIN_ARGV`,
+    # `PROGRAM_TOKEN_URL`)
+    assert not any("OPENAI" in name for name in NAMES)
     assert {"DFX_KEY_MAX_KEYS", "DFX_KEY_MAX_USD_PER_DAY"} <= set(NAMES)  # the issuer's own bounds (ADR-081 section 7)
     assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
     assert not set(RETIRED_NAMES) & set(NAMES)
