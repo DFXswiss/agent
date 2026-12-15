@@ -77,7 +77,9 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A VM never shrinks.
   Its disk never shrinks either, because Lima can grow the disk of a clone but cannot shrink it (2026-12-15, every start on class M5 had failed with "shrinking the disk (50GiB --> 25GiB) is not supported").
   So the clone base of each slot has the smallest disk of the device class's table (15 GiB on M6, 25 GiB on M5; `service.Bases.disk_gib`, from `contracts/vm/packages.json`), and every clone grows it to exactly the disk of its cores.
-  A base is never smaller than the exported disk of its image, because Lima creates no disk smaller than its source image; an image built with the 50 GiB of `images/workvm.yaml` therefore keeps its bases at 50 GiB until it is built with a smaller disk.
+  A base is never smaller than the exported disk of its image, because Lima creates no disk smaller than its source image; an image built with the 50 GiB of `images/workvm.yaml` therefore keeps its bases at 50 GiB.
+  That a VM then holds a larger disk than its row is the owner's decision of 2026-12-15: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
+  The bases already follow the class minimum, so a smaller work image, a separate change, makes every clone get exactly the disk of its row.
   The runner writes the base template `<image>.yaml` again whenever its `disk:` differs, and it deletes and creates again a base whose disk is larger than that (`runner.workvm.base.replaced`): the start that asks holds the slot, so no other clone from that base is in flight.
   A clone gets the larger of the disk of its cores and its base's disk (`WorkVms._clone_gib`): the disk checks reserve that disk before the clone, and the row records it (`disk_gib`).
   If a base is larger still (its deletion failed, or the image instance in self mode), the clone keeps that base's disk, which the runner reads from Lima before every clone and records (`WorkVms._clone_disk`, `runner.workvm clone_disk`).
