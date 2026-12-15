@@ -257,6 +257,11 @@ RULES: tuple[TableRule, ...] = (
     # numbers, so each topic's counter continues
     TableRule("topic_key_counter", ORG_ROWS),
     TableRule("task_key", ORG_ROWS),
+    # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
+    # to the workflow's status
+    TableRule("board", ORG_ROWS),
+    TableRule("board_column", ORG_ROWS),
+    TableRule("board_column_status", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
     # the combination each task of the org was created with (ADR-1027): it stays the task's for its whole life
@@ -355,6 +360,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
+    # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
+    # and result (defects and, for Review 2, blocks_merge; ADR-1145, migration 20261214181503_review_claims); a
+    # released claim stays
+    TableRule("review_claim", WG_ROWS),
     TableRule("whiteboard_entry", ORG_ROWS),
     # the sealed direct messages between members of the org (ADR-1050)
     TableRule("direct_message", ORG_ROWS),

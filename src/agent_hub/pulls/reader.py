@@ -291,7 +291,8 @@ class Reader:
             node = pull_of(answer)
             if node is None:
                 return False
-            page = parse_pull(node)
+            # GitHub leaves out the list this query did not ask (its page ended before the other one's)
+            page = parse_pull(node, comments=wanted["comments"], contexts=wanted["contexts"])
             pull = pull or page
             comments.extend(page.comments)
             checks.extend(page.checks)

@@ -1,7 +1,8 @@
-// The public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42) on the desktop and both phone projects: visible
-// without sign-in under the hub CSP, in English and German, with the layout, touch-target and accessibility checks of
-// the other anonymous pages (text only, KONZEPT E-46: no screenshots); "Sign in" leads to the passkey sign-in and from
-// there into the app, an unlocked browser gets "Open app" instead.
+// The public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42 and E-84 point 8) on the desktop and both phone
+// projects: visible without sign-in under the hub CSP, in English and German, with the layout, touch-target and
+// accessibility checks of the other anonymous pages (text only, KONZEPT E-46: no screenshots); "Sign in" leads to the
+// passkey sign-in and from there into the app, an unlocked browser gets "Open app" instead; the hero and the header
+// lead to the page of the offers and prices (`offers.spec.ts`).
 import { CONTENT_SECURITY_POLICY } from './fixtures/headers.ts';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
@@ -9,13 +10,8 @@ import { layoutProblems } from './helpers/layout-checks.ts';
 import { navigateInApp, onboard } from './helpers/onboard.ts';
 
 const LANGUAGES = [
-  { locale: 'en-US', lang: 'en', signin: 'Sign in', title: 'Your AI agents at work – encrypted and always in view' },
-  {
-    locale: 'de-CH',
-    lang: 'de',
-    signin: 'Anmelden',
-    title: 'Ihre KI-Agenten bei der Arbeit – verschlüsselt und stets im Blick',
-  },
+  { locale: 'en-US', lang: 'en', signin: 'Sign in', title: 'Many AI agents at once – around the clock' },
+  { locale: 'de-CH', lang: 'de', signin: 'Anmelden', title: 'Viele KI-Agenten gleichzeitig – rund um die Uhr' },
 ] as const;
 
 for (const { locale, lang, signin, title } of LANGUAGES) {
@@ -46,6 +42,13 @@ test('the header button sits top right, after the logo', async ({ page }) => {
   // at the right end of the header's content column (centred at most 72 rem wide, like the sections below it)
   expect(button.x + button.width).toBeGreaterThan(width * 0.85);
   expect(button.y).toBeLessThan(40);
+});
+
+test('the hero leads to the page of the offers and prices', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('landing.hero.offers').click();
+  await expect(page).toHaveURL(/\/offers$/);
+  await expect(page.getByTestId('offers.screen')).toBeVisible();
 });
 
 test('the skip link and the focus ring stay readable on the navy page', async ({ page }) => {

@@ -8,6 +8,7 @@
 // line "Not verifiable (author_not_writer)" and its reconnect (ADR-082 section 9.14). Writers of the workgroup may "Change" it – the identities the task may use or
 // "Automatic" – saved with `PUT /v1/tasks/{task}/github-identity` (`409 peer_outdated` names the devices to update,
 // `403 identity_forbidden` is refused by the hub).
+import '../../../core/i18n/lazy/github';
 import { useState } from 'react';
 import { automaticIdentity, setTaskIdentity, type GithubIdentity } from '../../../core/github/identities';
 import type { TaskRow } from '../../../core/store/slices/tasks';

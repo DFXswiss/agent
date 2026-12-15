@@ -22,6 +22,8 @@ const PHONES: [string, (typeof devices)[string]][] = [
 const MOBILE_SPECS = [
   'notfound.spec.ts',
   'landing.spec.ts',
+  // the public page of the offers and prices (KONZEPT E-84 point 8): its table becomes cards on a phone
+  'offers.spec.ts',
   'responsive.spec.ts',
   'a11y.spec.ts',
   'security.spec.ts',

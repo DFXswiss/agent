@@ -140,7 +140,8 @@ async def labelled(request: PrecheckRequest, result: PrecheckResult) -> Precheck
                 facts = await label_ci.read_facts(client, str(params["repo"]), int(str(params["number"])), kind)
         except (ops.NotConnected, GitHubError):
             facts = label_ci.Facts(requested=True)
-    return PrecheckResult(dedupe=result.dedupe, data={**result.data, label_ci.DATA: facts.registration()})
+    data = {**result.data, label_ci.DATA: facts.registration(), label_ci.DETAIL: facts.detail()}
+    return PrecheckResult(dedupe=result.dedupe, data=data)
 
 
 async def _pull_of(client: GitHubClient, request: PrecheckRequest) -> dict[str, Any] | None:

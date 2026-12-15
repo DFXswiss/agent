@@ -11,6 +11,7 @@ export const COVERS = [
   'route:/recover',
   'route:/connect',
   'route:*',
+  'route:/offers',
 ];
 
 const SCREENS: readonly [string, string, string][] = [
@@ -21,6 +22,8 @@ const SCREENS: readonly [string, string, string][] = [
   ['route:/recover', '/recover', 'recover.code'],
   ['route:/connect', '/connect', 'connect.page'],
   ['route:*', '/no-such-page', 'notfound.home'],
+  // the public page of the offers and prices (KONZEPT E-84 point 8): calm, never on the allow-list
+  ['route:/offers', '/offers', 'offers.screen'],
 ];
 
 test('route:/ and the other anonymous screens', async ({ browser }, info) => {

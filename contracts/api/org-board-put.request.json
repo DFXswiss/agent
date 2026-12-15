@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-board-put.request.json",
+  "title": "PUT /v1/orgs/{org}/boards/{board} request",
+  "description": "Body of PUT /v1/orgs/{org}/boards/{board} (03-api.md section 4.6.12, ADR-906 section 3): the whole configuration of a board under a client-chosen UUIDv7. expected_version 0 creates it and then topic_id is required (never changed afterwards); every stored column is named in its order with its status keys and WIP limit, a column is archived by archived true and stays archived; at most 10 live and 50 stored columns.",
+  "type": "object",
+  "properties": {
+    "expected_version": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    "topic_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "scrum",
+        "kanban"
+      ]
+    },
+    "swimlane": {
+      "type": "string",
+      "enum": [
+        "none",
+        "assignee",
+        "epic",
+        "urgency"
+      ]
+    },
+    "columns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "column_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "statuses": {
+            "type": "array",
+            "items": {
+              "$ref": "../common.json#/$defs/board_status_key"
+            },
+            "maxItems": 103
+          },
+          "wip_max": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/board_wip"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "column_id"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 50
+    }
+  },
+  "required": [
+    "expected_version",
+    "mode",
+    "swimlane",
+    "columns"
+  ],
+  "additionalProperties": false
+}

@@ -4,14 +4,18 @@
 #
 # It runs on a new comment. Its job runs only for a comment on a pull request that holds the review marker
 # `<!-- A38-REVIEW:v1 -->` and a first-review title - `First review with ` or `Erster Review mit ` followed by any
-# reviewer: `Review session <ID>` on the platform, the reviewer's name in a local review run, as the A38 guard counts it
+# reviewer: the review session's model on the platform (older comments name `Review session <ID>`), the reviewer's name
+# in a local review run, as the A38 guard counts it
 # - with `"defects":0` in its JSON (written without spaces, as the review comments are) and whose author is no bot
 # (`user.type` not Bot) with the association OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR (a private organization member)
 # and write, maintain or admin permission (checked in the job), or the platform App `dfx-agent[bot]` (`user.type` Bot,
 # no permission check). A bot's association never counts: GitHub gives a bot CONTRIBUTOR once one of its commits is on
 # the default branch, so any other bot is refused; every other comment gives a skipped job, which takes no runner. A
 # spaced `"defects": 0` does not match, so it starts nothing here (the CI controller, which uses the guard's parser,
-# accepts it); post the comment again in the compact form. This run is part of the review process: it reads the comment
+# accepts it); the platform's CI controller then starts this gate for that head (ADR-1145), whose dispatch parses the
+# comment. A second review comment of the
+# same kind for the same head with the same result is refused by the platform (`review_duplicate`, ADR-1145), so the
+# comment is never posted again to start this gate. This run is part of the review process: it reads the comment
 # and builds or tests nothing. It checks out nothing and runs no code of the pull request: with the workflow token it
 # reads the pull request and the comment through the API, parses the comment's review block as the guard's
 # `a38_review.parse_review_block` does (each marker once and in order, exactly one JSON fence, strict JSON) and checks
@@ -30,17 +34,27 @@
 # the old light workflows, whose workflow_dispatch declares no inputs, and such a copy - like a file without
 # workflow_dispatch or a missing one - is skipped with the notice "take develop once, then Review 1 for the new head".
 # There is no dispatch without inputs and no second try: any dispatch or read error fails the gate. The order on a draft
-# is binding: set the label `ci` first, THEN post the Review 1 comment. A draft without `ci` gets nothing, and setting
-# `ci` later starts nothing (there is no `labeled` trigger and no sweep, which would take runners); then a person starts
-# this gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`; it looks for a Review 1 comment of the current
-# head among all comments of the pull request) or the Review 1 comment is posted again. A fork's pull request is
+# is binding: set the label `ci` first, THEN post the Review 1 comment; the platform sets `ci` itself right before it
+# posts a defect-free Review 1 comment on a draft (ADR-1145). A draft without `ci` gets nothing, and setting `ci` later
+# starts nothing on GitHub by itself (there is no `labeled` trigger and no sweep, which would take runners): the
+# platform starts this gate once per pull request and head - when it adds `ci` itself, and through its CI controller
+# when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label
+# (ADR-1145); a manual dispatch (`gh workflow run ci-after-review-1.yml -f pr=<n>`) stays possible. A dispatch looks
+# for a Review 1 comment of the current head among all comments of the pull request. A fork's pull request is
 # refused: a dispatch runs only branches of this repository, and a fork's head is never pushed to one and dispatched
 # (that would run the fork's workflow files with this repository's secrets); a person takes the change into a branch by
 # a new commit after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed
 # (docs/a38.md, "No CI before Review 1"). A newer commit cancels the dispatched runs at once (the jobs
 # `platform-static` and `platform-pr-check` of ci-cancel.yml, ADR-957). The parser is inline because the gate checks
-# out nothing; tests/platform/test_ci_start_rule.py holds it equal to the guard's parser on every case it names.
+# out nothing; tests/platform/test_ci_start_rule.py holds it equal to the guard's parser on every case it names. The
+# run's name names the pull request and the comment (`gate pr <n> comment <id>`; a dispatch: `gate pr <n> dispatch`),
+# so the platform's CI controller tells the run of one Review 1 comment from the runs of every other comment of the
+# repository before it starts this gate itself (ADR-1145); the name is an expression of event facts only, no code.
 name: ci after review 1
+run-name: >-
+  ${{ github.event_name == 'issue_comment'
+  && format('gate pr {0} comment {1}', github.event.issue.number, github.event.comment.id)
+  || format('gate pr {0} dispatch', inputs.pr) }}
 
 on:
   issue_comment:

@@ -450,7 +450,10 @@ async def list_tasks(
     the days of the query (`_asked`)."""
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
-    if order is not None and order not in (*read.ORDERS, read.URGENCY, *consumption.ORDERS):
+    # `rank` is a value of the route only while `work_management` is on (ADR-906 section 3); off, it is refused like
+    # any value the route does not have
+    ranked = (read.RANK,) if context.config.features.enabled(WORK_MANAGEMENT) else ()
+    if order is not None and order not in (*read.ORDERS, read.URGENCY, *consumption.ORDERS, *ranked):
         raise HubError("request_invalid", detail={"pointers": ["/order"]})
     asked = _asked(query, tz)
     if asked is not None and asked.sort and order is not None:
