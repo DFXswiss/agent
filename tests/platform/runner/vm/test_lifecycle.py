@@ -550,6 +550,32 @@ def test_work_vms_give_way_to_a_workgroup_vm(harness: Harness) -> None:
     assert ("vm.slot_from_work_vms", {"released_mib": 8192}) in harness.logs
 
 
+def test_a_cloned_and_a_restarted_workgroup_vm_settle_under_their_id(harness: Harness) -> None:
+    """Review of DFXswiss/agent#1313: a clone settles under its id once its row exists (`_clone`) and a restart settles
+    again (`_restart`); a stopped VM no longer counts, because only VMs that hold memory (`SLOT_STATES`) are alive."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+
+    async def body(manager: VmManager) -> tuple[int, int, int, int]:
+        settling = manager.env.admission.settling_mib
+
+        async def alive() -> set[str]:
+            return {row.id for row in await records.live(manager.env.db, *capacity.SLOT_STATES)}
+
+        cloned = await manager.ensure_vm(ORG, WG_A)
+        after_clone = settling(await alive())
+        await manager.stop_vm(cloned.id)
+        after_stop = settling(await alive())
+        restarted = await manager.ensure_vm(ORG, WG_A)
+        assert restarted.id == cloned.id
+        after_restart = settling(await alive())
+        return after_clone, after_stop, after_restart, cloned.memory_mib
+
+    after_clone, after_stop, after_restart, memory_mib = harness.run(body)
+    footprint = capacity.vm_footprint_mib(memory_mib)
+    assert (after_clone, after_stop, after_restart) == (footprint, 0, footprint)
+
+
 def test_a_measured_host_reads_the_room_again_after_work_vms_gave_way(harness: Harness) -> None:
     """Review of DFXswiss/agent#1313: on a measured host an idle work VM counts as room by its configured size, but
     stopping it frees only what it really used. The workgroup VM's start reads the room again afterwards and is refused

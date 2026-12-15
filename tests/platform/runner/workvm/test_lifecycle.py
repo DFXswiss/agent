@@ -17,6 +17,7 @@ from psycopg.rows import dict_row
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
+from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import RUN_OUTPUT_LIMIT, CallFailed, WorkVms
@@ -340,6 +341,24 @@ def test_a_request_starts_a_stopped_vm_again_and_pause_skips_a_vm_that_does_not_
     resumed, again, first = world.run(body)
     assert again == []
     assert (resumed["workvm_id"], resumed["created"]) == (first[0], False)
+
+
+def test_a_work_vm_handed_over_from_the_pool_settles_under_its_id(world: World) -> None:
+    """Review of DFXswiss/agent#1313: a ready pool entry handed to a request (`_from_pool`) starts its work now, so it
+    settles in the device's admission under the work VM's id; once that VM is deleted it counts no more."""
+    world.settings = dataclasses.replace(world.settings, pool_size=1)
+
+    async def body(vms: WorkVms) -> tuple[int, int, int]:
+        assert await vms.pool_pass() == 1
+        vm = await vms.obtain(session(), scope="run", cpus=4)
+        handed = vms.deps.admission.settling_mib({vm.id})
+        await vms.delete(vm, reason="idle")
+        live = await records.live(vms.deps.db, *records.MEMORY_STATES)
+        return handed, vms.deps.admission.settling_mib(records.memory_keys(live, [])), vm.memory_mib
+
+    handed, after_delete, memory_mib = world.run(body)
+    assert any("pooled=1" in line for line in world.logs)
+    assert (handed, after_delete) == (vm_footprint_mib(memory_mib), 0)
 
 
 def test_a_run_vm_from_the_pool_writes_no_work_vm_event(world: World) -> None:
