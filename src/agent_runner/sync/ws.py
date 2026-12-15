@@ -101,6 +101,7 @@ FEATURES = (
     "mac.booking",
     "vm.cpus",
     "capacity.move",
+    "review.once",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -149,7 +150,9 @@ hub answers the field only to such a device; `capacity.move` - it takes part in 
 takes `child_elsewhere` in the registration answer of `subagent.request` (a remote child, `agent_runner.subagents
 .remote`), answers the release requests of `capacity_move` and claims a start outside the permitted access while the
 hub sends `outside_claims` (ADR-775 section 3), so the hub places a child elsewhere, moves a task and sends those two
-fields only for such a device (protocol compatibility, no switch)."""
+fields only for such a device (protocol compatibility, no switch); `review.once` - it names `review_once` in the
+registration of every type that can write a review comment (ADR-1145), so the hub refuses such a registration without
+the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
