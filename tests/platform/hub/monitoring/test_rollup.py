@@ -133,8 +133,11 @@ def test_a_pass_that_waited_for_the_lock_starts_after_the_cursor_its_holder_comm
         holder.execute("SELECT 1 FROM hub.metric_rollup_cursor WHERE id = 1 FOR UPDATE")
         waiter = threading.Thread(target=lambda: passes.append(run(hub)))
         waiter.start()
-        while True:  # the waiter's locking statement has begun and waits for the holder
-            row = holder.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()
+        while True:  # the waiter's locking statement has begun and waits for this holder, not for another test's lock
+            row = holder.execute(
+                "SELECT count(*) FROM pg_locks w"
+                " WHERE NOT w.granted AND pg_backend_pid() = ANY (pg_blocking_pids(w.pid))"
+            ).fetchone()
             assert row is not None
             if row[0]:
                 break
