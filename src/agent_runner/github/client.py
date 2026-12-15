@@ -226,18 +226,25 @@ def outgoing(
     url: str | None,
     body: Mapping[str, object] | None,
     params: Mapping[str, str | int] | None = None,
+    reads: bool = False,
 ) -> None:
     """The refusals of a write request before it is sent: a text that breaks the rule of ADR-657 (`TextRefused`), then
-    a request that would take a pull request out of draft without a permit of the Ready rule (`ReadyRefused`,
-    ADR-1298): its path and body (`ready_shapes.refusal`), and its query string - the one of `path` or `url` and the
-    `params` - in every decoded reading (`ready_shapes.query_refusal`, the same check `web.request` runs). An absolute
-    `url` is GraphQL's endpoint (`graphql`): judged by the path of that URL."""
+    a request that would take a pull request out of draft or open one without a permit of the Ready rule
+    (`ReadyRefused`, ADR-1298): its path and body (`ready_shapes.refusal`), a GraphQL mutation off the allowlist of
+    the mutations the runner sends (`ready_shapes.mutation_refusal`; `reads` a query of `graphql_read`), and its query
+    string - the one of `path` or `url` and the `params` - in every decoded reading (`ready_shapes.query_refusal`, the
+    same check `web.request` runs). An absolute `url` is GraphQL's endpoint (`graphql`): judged by the path of that
+    URL."""
     parts = urlsplit(path if url is None else url)
     refused = vendor_names.outgoing(method, parts.path, body)
     if refused is not None:
         raise TextRefused(*refused)
     query = "&".join(item for item in (parts.query, urlencode(dict(params or {}))) if item)
-    ready = ready_shapes.refusal(method, parts.path, body) or ready_shapes.query_refusal(method, parts.path, query)
+    ready = (
+        ready_shapes.refusal(method, parts.path, body)
+        or ready_shapes.mutation_refusal(method, parts.path, body, reads=reads)
+        or ready_shapes.query_refusal(method, parts.path, query)
+    )
     if ready is not None:
         raise ReadyRefused(ready)
 
@@ -717,7 +724,7 @@ class GitHubClient:
         `reads`: a `POST` that changes nothing (a GraphQL query, `graphql_read`) - admitted as a read of its type of
         work, and it neither ends fresh answers nor marks the step as writing."""
         if method.upper() in WRITE_METHODS:
-            outgoing(method, path, url, body, params)
+            outgoing(method, path, url, body, params, reads)
         write = method.upper() in WRITE_METHODS and not reads
         target = url if url is not None else self.api_url + path
         resource, endpoint, relative = resource_of(target), self._endpoint(method, target), self._relative(target)

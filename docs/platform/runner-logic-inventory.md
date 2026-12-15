@@ -5263,6 +5263,8 @@ covers that.
   - Items: none - hashing and parsing
 - Module: `src/agent_runner/github/gitwire.py`
   - Items: none - wire parsing only
+- Module: `src/agent_runner/github/graphql_fields.py`
+  - Items: none - lexes and parses a GraphQL document for the top-level fields of its mutations (format, ADR-1298); the allowlist they are judged against is the client's backstop in `ready_shapes`
 - Module: `src/agent_runner/github/heavy.py`
   - Items: none - docstring only, removed
 - Module: `src/agent_runner/github/hints.py`

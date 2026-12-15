@@ -21,7 +21,15 @@ import httpx
 import pytest
 
 from agent_hub.pulls import github_app
-from agent_runner.github import approval_policy, ops, pull_update, ready_rule, ready_shapes, text_gate
+from agent_runner.github import (
+    approval_policy,
+    graphql_fields,
+    ops,
+    pull_update,
+    ready_rule,
+    ready_shapes,
+    text_gate,
+)
 from agent_runner.github.client import (
     GitHubClient,
     GitHubError,
@@ -890,3 +898,196 @@ def test_a_push_to_a_branch_named_pulls_works_end_to_end(
         assert repo(github).refs["refs/heads/x/pulls"] == commits[0]
 
     run10(store_dsn, github, tmp_path, body)
+
+
+# --- the allowlist of GraphQL mutations (Review 2 at 3a6eed9d: `revertPullRequest`) ------------------------------------
+
+
+REVERT = "mutation($i: RevertPullRequestInput!) { revertPullRequest(input: $i) { pullRequest { number } } }"
+"""GitHub's `revertPullRequest`: it opens a pull request reverting a merged one, as GitHub opens it - not a draft."""
+REVERTS: list[Any] = [
+    {"query": REVERT, "variables": {"i": {"pullRequestId": "PR_1"}}},
+    {"query": 'mutation { revertPullRequest(input: {pullRequestId: "PR_1", draft: true}) { clientMutationId } }'},
+    {"query": 'mutation { # say "hi\n revertPullRequest(input: {pullRequestId: "PR_1"}) { clientMutationId } }'},
+    {"query": 'mutation { r: RevertPullRequest ( input: {pullRequestId: "PR_1"} ) { clientMutationId } }'},
+    [{"query": pull_update.TO_DRAFT, "variables": {"id": "PR_1"}}, {"query": REVERT, "variables": {"i": {}}}],
+]
+"""`revertPullRequest` with its input in variables, inline (also asking for a draft), after a comment with a quote,
+aliased in another case with whitespace, and in a batch beside an allowed mutation."""
+UNKNOWN = [
+    'mutation { addStar(input: {starrableId: "R"}) { clientMutationId } }',
+    'mutation { updatePullRequest(input: {pullRequestId: "PR_1", state: OPEN}) { clientMutationId } }',
+    # beside an allowed one, in a second operation, and through a fragment spread at the top of the mutation
+    pull_update.TO_DRAFT + ' mutation B { addStar(input: {starrableId: "R"}) { clientMutationId } }',
+    'mutation { ...F } fragment F on Mutation { convertPullRequestToDraft(input: {pullRequestId: "x"}) { a } }',
+    'mutation { ... on Mutation { convertPullRequestToDraft(input: {pullRequestId: "x"}) { a } } }',
+    # texts the parser cannot classify: an open string, a keyword in another case, a character that does not lex
+    'mutation { convertPullRequestToDraft(input: {pullRequestId: "x}) { a } }',
+    'Mutation { convertPullRequestToDraft(input: {pullRequestId: "x"}) { a } }',
+    "mutation { convertPullRequestToDraft(input: {pullRequestId: %}) { a } }",
+    "mutation { convertPullRequestToDraft(input: {pullRequestId: $id}) { a }",
+    "mutation M($id: ID!) @x( { convertPullRequestToDraft { a } }",
+]
+"""Mutations off the allowlist, or documents whose mutation fields cannot be read: refused, fail closed."""
+
+
+def test_the_mutation_fields_are_read_as_graphql_reads_them() -> None:
+    """`graphql_fields.mutation_fields`: aliases are read through, comments and strings name no field, queries and
+    fragments add none; anything out of form is None."""
+    fields = graphql_fields.mutation_fields
+    assert fields(pull_update.TO_DRAFT) == ["convertPullRequestToDraft"]
+    assert fields(pull_update.TO_READY) == ["markPullRequestReadyForReview"]
+    hidden = 'mutation M { a: convertPullRequestToDraft(input: {pullRequestId: "addStar"}) @skip(if: false) { b } }'
+    assert fields(hidden + " # addStar\n") == ["convertPullRequestToDraft"]
+    block = 'mutation { convertPullRequestToDraft(input: {pullRequestId: """a \\""" } addStar"""}) { a } }'
+    assert fields(block) == ["convertPullRequestToDraft"]
+    assert fields("query Q($n: Int = 1) { viewer { login } } { a } fragment F on User { login }") == []
+    assert fields("subscription { a } mutation { x y: z }") == ["x", "z"]
+    assert fields("") == []
+    broken = [
+        *UNKNOWN[3:],
+        *("{ a", "fragment F on { a }", "fragment F x T { a }", "fragment", "mutation { a: }", "mutation { a(b }"),
+        *("mutation { a @ }", "mutation { a { b }", "mutation { a: 1 }", "query", "mutation @d(", "mutation"),
+        *("mutation { a( } )", "mutation { a @d( } )", "mutation M(", "query Q x"),
+    ]
+    for text in broken:
+        assert fields(text) is None, text
+
+
+@pytest.mark.parametrize("body", REVERTS)
+def test_revert_pull_request_is_refused_by_every_layer(body: Any) -> None:
+    """`revertPullRequest` in any spelling is refused by the client's shape check and by `web.request` on any host;
+    in a query string by `query_refusal`; never permitted."""
+    found = ready_shapes.shape("POST", "/graphql", body)
+    assert found is not None and found.kind == "create"
+    token = ready_shapes.PERMIT.set(frozenset({"PR_1", ready_shapes.pull_key("o/r", 1)}))
+    try:
+        assert ready_shapes.refusal("POST", "/graphql", body) == ready_shapes.MESSAGE
+    finally:
+        ready_shapes.PERMIT.reset(token)
+    for url in (f"{GH}/graphql", "https://api.linear.app/graphql"):
+        with pytest.raises(CheckFailed) as failed:
+            web.check(web_params("POST", url, json.dumps(body)))
+        assert failed.value.code == "rights_denied"
+    assert ready_shapes.query_refusal("POST", "/graphql", "query=" + quote(REVERT, safe="")) == ready_shapes.MESSAGE
+    assert ready_shapes.query_refusal("POST", "/graphql", "a=1;q=REVERT%20PullRequest") == ready_shapes.MESSAGE
+
+
+@pytest.mark.parametrize("query", UNKNOWN)
+def test_a_mutation_off_the_allowlist_is_refused(query: str) -> None:
+    """`mutation_refusal`: on a GraphQL path, also as a query of `graphql_read`, and in the query text of a write to any
+    other path; `web.request` refuses it on a GitHub API host."""
+    for path in ("/graphql", "/api/graphql", "/x/api/GraphQL/", "/%67raphql", f"/repos/o/r/issues/{DEEP}41"):
+        assert ready_shapes.mutation_refusal("POST", path, {"query": query}) == ready_shapes.MESSAGE, path
+    assert ready_shapes.mutation_refusal("POST", "/graphql", {"query": query}, reads=True) == ready_shapes.MESSAGE
+    assert ready_shapes.mutation_refusal("POST", "/graphql", [{"query": query}]) == ready_shapes.MESSAGE
+    assert ready_shapes.mutation_refusal("POST", "/repos/o/r/issues", {"query": query}) == ready_shapes.MESSAGE
+    assert ready_shapes.mutation_refusal("GET", "/graphql", {"query": query}) is None
+    for url in (f"{GH}/graphql", "https://ghe.example/api/graphql", "https://ghe.example/api/v3/x"):
+        with pytest.raises(CheckFailed) as failed:
+            web.check(web_params("POST", url, json.dumps({"query": query})))
+        assert failed.value.code == "rights_denied", url
+
+
+def test_what_the_allowlist_lets_through() -> None:
+    """The mutations the runner sends, queries, a GraphQL write without a query, and a REST write whose texts only
+    mention the word go out; a body whose queries do not read is refused on a GraphQL path only."""
+    allowed = ready_shapes.mutation_refusal
+    assert allowed("POST", "/graphql", {"query": pull_update.TO_DRAFT, "variables": {"id": "PR_1"}}) is None
+    assert allowed("POST", "/graphql", {"query": pull_update.TO_READY, "variables": {"id": "PR_1"}}) is None
+    batch = [{"query": "query { viewer { login } }"}, {"query": pull_update.TO_DRAFT}]
+    assert allowed("POST", "/graphql", batch) is None
+    assert allowed("POST", "/graphql", {"query": 'query { search(query: "permutation") { a } }'}, reads=True) is None
+    assert allowed("POST", "/graphql", {"query": "query { viewer { login } }"}) is None
+    assert allowed("POST", "/graphql", {"query": "{ a"}, reads=True) is None  # a read without the word: not parsed
+    assert allowed("POST", "/graphql", {"body": "Fine."}) is None
+    assert allowed("POST", "/graphql", None) is None
+    assert allowed("POST", "/repos/o/r/issues", {"title": "mutation testing", "query": "label:bug"}) is None
+    assert allowed("POST", "/repos/o/r/issues/1/labels", ["bug"]) is None
+    assert allowed("POST", "/repos/o/graphql-tools/issues/1/labels", ["bug"]) is None
+    for body in ({"query": 1}, [{"query": "query { a }"}, "x"], [{"query": None}, {"query": ["x"]}], "query=x"):
+        assert allowed("POST", "/graphql", body) == ready_shapes.MESSAGE, body
+    assert allowed("POST", "/repos/o/r/issues/1/labels", {"query": 1}) is None
+
+
+def test_the_client_sends_only_the_mutations_of_the_allowlist() -> None:
+    """The client refuses a mutation off the allowlist before anything is sent - through `graphql`, `graphql_read` and
+    `request` -, and sends the runner's own mutations with their real query constants (`TO_READY` only under the
+    permit) and its queries."""
+    sent: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)["query"] if request.content else request.url.path)
+        return httpx.Response(200, json={"data": {}})
+
+    async def main() -> None:
+        async with mock_client(handle) as client:
+            for body in REVERTS:
+                with pytest.raises(ReadyRefused):
+                    await client.request("POST", "", body=body, url=graphql_url(client.api_url))
+            for query in UNKNOWN:
+                with pytest.raises(ReadyRefused):
+                    await client.graphql(query, {})
+                with pytest.raises(ReadyRefused):
+                    await client.graphql_read(query, {})
+                with pytest.raises(ReadyRefused):
+                    await client.request("POST", "/repos/o/r/issues", body={"query": query})
+            assert sent == []
+            await client.graphql(pull_update.TO_DRAFT, {"id": "PR_1"})
+            token = ready_shapes.PERMIT.set(frozenset({"PR_1"}))
+            try:
+                await client.graphql(pull_update.TO_READY, {"id": "PR_1"})
+            finally:
+                ready_shapes.PERMIT.reset(token)
+            await client.graphql_read("query { viewer { login } }", {})
+
+    asyncio.run(main())
+    assert sent == [pull_update.TO_DRAFT, pull_update.TO_READY, "query { viewer { login } }"]
+
+
+def test_the_allowlist_names_every_mutation_the_runner_sends() -> None:
+    """Every text constant of the runner that is a GraphQL mutation names only allowed fields, and the allowlist names
+    nothing the runner does not send (`label_names.UNREADABLE` is a stand-in body that is judged, never sent)."""
+    import ast  # noqa: PLC0415
+
+    sent: set[str] = set()
+    for path in (SRC / "agent_runner").rglob("*.py"):
+        if path.name == "label_names.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+            text = node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+            if text.startswith("mutation") and "{" in text:  # a document, not the word alone
+                found = graphql_fields.mutation_fields(text)
+                assert found is not None, f"{path}: {text}"
+                sent.update(found)
+    assert sent == ready_shapes.ALLOWED_MUTATIONS
+
+
+def test_a_web_request_to_github_names_no_mutation_off_the_allowlist() -> None:
+    """On a GitHub API host the word `mutation` outside the body's query texts, or a body whose queries do not read,
+    is refused; another host's mutations and GitHub queries pass, and so does `convertPullRequestToDraft`."""
+    star = 'mutation { addStar(input: {starrableId: "R"}) { clientMutationId } }'
+    draft, ready, endpoint = pull_update.TO_DRAFT, pull_update.TO_READY, f"{GH}/graphql"
+    for params in (
+        web_params("POST", endpoint, json.dumps({"query": draft, "variables": {"m": "mutation"}})),
+        web_params("POST", endpoint, "query=" + quote(star, safe="")),
+        web_params("POST", endpoint, json.dumps([{"query": draft}, 1])),
+        web_params("POST", endpoint, json.dumps({"query": ready, "variables": {"id": "PR_1"}})),
+        web_params("POST", f"{GH}/repos/o/r/issues", json.dumps({"title": "t", "body": "a mutation test"})),
+        web_params("POST", f"https://api.GitHub.com/{DEEP}41", json.dumps({"q": "mutation"})),
+    ):
+        with pytest.raises(CheckFailed) as failed:
+            web.check(params)
+        assert failed.value.code == "rights_denied", params
+    for params in (
+        web_params("POST", endpoint, json.dumps({"query": draft, "variables": {"id": "PR_1"}})),
+        web_params("POST", endpoint, json.dumps({"query": "query { viewer { login } }"})),
+        web_params("POST", "https://api.linear.app/graphql", json.dumps({"query": star})),
+        web_params("POST", "https://hooks.example/api/x", json.dumps({"text": "mutation"})),
+    ):
+        web.check(params)
+    assert web.github_api("api.github.com", ["/x"], False) is True
+    assert web.github_api("ghe.example", ["/x", "/api/v3/repos"], False) is True
+    assert web.github_api("ghe.example", ["/x"], True) is True
+    assert web.github_api("ghe.example", ["/api/v30"], False) is False
+    assert ready_shapes.web_mutation("{}", {}, ["no word"]) is False

@@ -20,10 +20,21 @@ current head. Three places use this module:
   inside, also under an alias or beside other mutations). Its `ids` are every text of its `variables` (at any depth)
   and every string literal of the query: the pull requests it may name; text a comment adds only adds ids, which the
   permit then does not cover. A body that is a list (a batch of operations) counts when one of its operations does.
-- GraphQL create: a write whose `query` text contains `createPullRequest` anywhere (`names_create`: the same
-  substring test, so also in a comment, a string or the input type's name). The platform opens pull requests over REST
-  only, so such a write is refused whether or not it asks for a draft, and never permitted, also not by the release
-  permit: a GraphQL query's comments and strings defeat any reading of its `draft` fields short of a parser.
+- GraphQL create: a write whose `query` text contains `createPullRequest` or `revertPullRequest` (which opens a pull
+  request reverting a merged one, as GitHub opens it, not as a draft) anywhere (`names_create`: the same substring
+  test, so also in a comment, a string or the input type's name). The platform opens pull requests over REST only, so
+  such a write is refused whether or not it asks for a draft, and never permitted, also not by the release permit.
+
+**The allowlist of mutations** (`mutation_refusal`, `ALLOWED_MUTATIONS`): a deny list of names misses the next
+mutation that opens or readies a pull request, so the client sends a GraphQL mutation only when every top-level field
+of every mutation of its document is one the runner itself sends (`convertPullRequestToDraft`,
+`markPullRequestReadyForReview`, the latter under the permit above), read by a lexer and parser of the GraphQL
+specification (`graphql_fields.mutation_fields`: comments and strings are no fields, an alias is read through). A
+document it cannot classify (a fragment spread at the top of a mutation, a text that does not lex, anything out of form)
+is refused. It judges every write to a GraphQL path (`graphql_path`; a body whose queries do not read is refused) and
+every write whose body's query text contains the word `mutation`; a query of `graphql_read` only when its text contains
+that word. A `web.request` to a GitHub API host (`vaultuse.web.github_api`) is refused when one of its texts names the
+word `mutation` outside its body's query texts, or a query text names a mutation off `WEB_MUTATIONS` (`web_mutation`).
 - REST create: any write to the list of pull requests (`/repos/{o}/{r}/pulls`, `/repositories/{id}/pulls`) whose
   body does not ask for `draft: true` (GitHub opens a pull request without `draft` as ready). A new pull request of a
   task is never permitted (its head carries no review comment yet); the id of `/repos/{o}/{r}/pulls` is `release_key`
@@ -75,6 +86,17 @@ READY = "markpullrequestreadyforreview"
 """The GraphQL mutation that marks a pull request ready, case-folded (`names_ready`)."""
 CREATE = "createpullrequest"
 """The GraphQL mutation that opens a pull request, case-folded (`names_create`)."""
+REVERT = "revertpullrequest"
+"""The GraphQL mutation that opens a pull request reverting a merged one - as GitHub opens it, not as a draft -,
+case-folded (`names_create`)."""
+OPENING = (CREATE, REVERT)
+ALLOWED_MUTATIONS = frozenset({"convertPullRequestToDraft", "markPullRequestReadyForReview"})
+"""The GraphQL mutations the runner itself sends (module docstring, "The allowlist of mutations"): `TO_DRAFT`
+(`pull_update.py:47`) and `TO_READY` (`pull_update.py:48`), the latter only under the Ready rule's permit (`shape`)."""
+WEB_MUTATIONS = ALLOWED_MUTATIONS - {"markPullRequestReadyForReview"}
+"""The mutations a `web.request` to a GitHub API host may name: a request with a vault item never passes the Ready
+rule."""
+_MUTATION_WORD = "mutation"
 WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 ROUTE_RE = re.compile(
     r"(?:/api/v3)?/(?:repos/([^/]+)/([^/]+)|repositories/([0-9]+))/pulls(?:/([0-9]+))?", re.IGNORECASE
@@ -134,9 +156,74 @@ def shape(method: str, path: str, body: object) -> Shape | None:
 
 
 def names_create(text: str) -> bool:
-    """Whether `text` names `createPullRequest` anywhere - in any case, with any whitespace inside, also in a comment, a
-    string or a type name (`CreatePullRequestInput`): over-refusing is the point (module docstring, "The shapes")."""
-    return CREATE in _SPACE.sub("", text).casefold()
+    """Whether `text` names a mutation that opens a pull request (`createPullRequest`, `revertPullRequest`) anywhere -
+    in any case, with any whitespace inside, also in a comment, a string or a type name (`CreatePullRequestInput`):
+    over-refusing is the point (module docstring, "The shapes")."""
+    folded = _SPACE.sub("", text).casefold()
+    return any(name in folded for name in OPENING)
+
+
+def queries(body: object) -> list[str] | None:
+    """The GraphQL query texts of a JSON body: its `query` (none without one), of each operation of a batch (a list);
+    None for a body whose queries do not read (a `query` that is no text, a batch item that is no object, a body of
+    another type)."""
+    if body is None:
+        return []
+    if isinstance(body, list):
+        found: list[str] = []
+        for item in body:
+            if not isinstance(item, Mapping):
+                return None
+            more = queries(item)
+            if more is None:
+                return None
+            found.extend(more)
+        return found
+    if not isinstance(body, Mapping):
+        return None
+    query = body.get("query")
+    if query is None:
+        return []
+    return [query] if isinstance(query, str) else None
+
+
+def graphql_path(path: str) -> bool:
+    """Whether a path is a GraphQL endpoint: a reading of its percent escapes, without query and fragment and
+    normalised as `pull_routes` normalises, whose last segment is `graphql` in any case (`/graphql`, `/api/graphql` of a
+    GitHub Enterprise server, behind any prefix as `client.graphql_url` builds it); or a path still escaped after the
+    decoding rounds (fail closed)."""
+    from agent_runner.github.label_names import readings  # noqa: PLC0415 - the client imports this module early
+
+    found, escaped = readings(path.partition("?")[0].partition("#")[0])
+    ends = (posixpath.normpath("/" + reading).rsplit("/", 1)[-1].casefold() == "graphql" for reading in found)
+    return escaped or any(ends)
+
+
+def unallowed(text: str, allowed: frozenset[str]) -> bool:
+    """Whether a GraphQL document names a mutation field off `allowed`, or cannot be classified
+    (`graphql_fields.mutation_fields` None: fail closed)."""
+    from agent_runner.github.graphql_fields import mutation_fields  # noqa: PLC0415 - kept lazy as `label_names`
+
+    fields = mutation_fields(text)
+    return fields is None or any(name not in allowed for name in fields)
+
+
+def mutation_refusal(method: str, path: str, body: object, *, reads: bool = False) -> str | None:
+    """`MESSAGE` for a GraphQL write that names a mutation off the allowlist (module docstring, "The allowlist of
+    mutations"): a write to a GraphQL path - every query text of its body is classified, a body whose queries do not
+    read is refused -, and a write to any other path whose body's query text contains the word `mutation`. A query
+    of `graphql_read` (`reads`) is classified only when its text contains that word."""
+    if method.upper() not in WRITES:
+        return None
+    graphql = graphql_path(path)
+    found = queries(body)
+    if found is None:
+        return MESSAGE if graphql else None
+    for text in found:
+        named = _MUTATION_WORD in text.casefold()
+        if (named or (graphql and not reads)) and unallowed(text, ALLOWED_MUTATIONS):
+            return MESSAGE
+    return None
 
 
 def _graphql(body: object) -> Shape | None:
@@ -282,10 +369,30 @@ def query_refusal(method: str, path: str, query: str) -> str | None:
     return None
 
 
-def web_refusal(method: str, path: str, body: str, texts: list[str] | None, query: str = "") -> str | None:
+def web_mutation(body: str, parsed: object, every: list[str]) -> bool:
+    """Whether a `web.request` to a GitHub API host names a mutation off `WEB_MUTATIONS` (module docstring, "The
+    allowlist of mutations"): any of its texts names the word `mutation` and is not a query text of its JSON body or
+    the body itself, or a query text of the body that names the word is off the allowlist or cannot be classified.
+    A body whose queries do not read counts when any text names the word (fail closed)."""
+    named = [text for text in every if _MUTATION_WORD in text.casefold()]
+    if not named:
+        return False
+    found = queries(parsed) if parsed is not None else None
+    if found is None:
+        return True
+    if any(text not in {*found, body} for text in named):
+        return True
+    return any(_MUTATION_WORD in text.casefold() and unallowed(text, WEB_MUTATIONS) for text in found)
+
+
+def web_refusal(
+    method: str, path: str, body: str, texts: list[str] | None, query: str = "", *, github: bool = False
+) -> str | None:
     """`MESSAGE` for a `web.request` of a shape (never permitted: a request with a vault item does not pass the Ready
     rule): `path` the decoded path of its URL, `body` its text, `texts` every decoded text of its body and query
-    (`review_once.web_texts`; None when they do not decode to the end, then the raw body is judged)."""
+    (`review_once.web_texts`; None when they do not decode to the end, then the raw body is judged). `github`: the
+    request goes to a GitHub API host (`vaultuse.web.ready_refusal`), where a mutation off `WEB_MUTATIONS` is refused
+    too (`web_mutation`)."""
     if method.upper() not in WRITES:
         return None
     every = [*(texts or []), body, path]  # the raw texts too, also when the decoded ones read
@@ -297,6 +404,8 @@ def web_refusal(method: str, path: str, body: str, texts: list[str] | None, quer
         parsed: Any = json.loads(body) if body.strip() else {}
     except ValueError:
         parsed = None
+    if github and web_mutation(body, parsed, every):
+        return MESSAGE
     routes, escaped = pull_routes(path)
     if (routes or escaped) and not isinstance(parsed, Mapping):
         return MESSAGE  # a path of pull requests with a body that is no JSON object: fail closed
