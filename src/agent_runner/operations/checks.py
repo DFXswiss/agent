@@ -851,7 +851,8 @@ def _size_check(params: Mapping[str, Any]) -> None:
     """A size name (`size`) or cores (`cpus`) that are no size of a class table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16
     on M5) are `vm_size_invalid` with the fixed sentence of `vm_size` and the reason, before every other check (the
     device's class decides when the VM is sized). A request that names no `cpus` passes here: its command's
-    resource declaration may name them, and the executor refuses it when none does (`vm_size_invalid`)."""
+    resource declaration may name them, and without both the executor takes the default the hub names (`default_cpus`,
+    1 core, KONZEPT E-84 point 2)."""
     try:
         vm_size.requested(params)
     except vm_size.VmSizeInvalid as error:

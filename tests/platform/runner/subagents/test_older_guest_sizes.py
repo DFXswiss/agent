@@ -1,6 +1,7 @@
-"""Sessions of a guest older than the VM sizes in cores (the transition of KONZEPT E-84 of 2026-12-15, ADR-1085
-addendum): a refused size reaches them at once as an error code their contracts know, and a new work VM they name no
-size for gets the cores the hub names in the device state (`older_guest_cpus`); the runner chooses no size itself."""
+"""VM requests without a size and sessions of a guest older than the VM sizes in cores (KONZEPT E-84 point 2, owner
+decision of 2026-12-15, ADR-1085 addendum): a refused size reaches an older guest at once as an error code its
+contracts know, and a request of any guest that names no size gets the default the hub names in the device state
+(`default_cpus`, 1 core); the runner chooses no size itself."""
 
 from __future__ import annotations
 
@@ -57,53 +58,46 @@ def test_every_gate_of_an_answer_has_its_older_form() -> None:
 @pytest.mark.parametrize(
     ("desired", "expected"),
     [
-        ({"older_guest_cpus": 4}, 4),
-        ({"older_guest_cpus": 16}, 16),
-        ({"older_guest_cpus": None}, None),
+        ({"default_cpus": 1}, 1),
+        ({"default_cpus": 16}, 16),
+        ({"default_cpus": None}, None),
         ({}, None),  # an older hub
         (None, None),
-        ({"older_guest_cpus": 3}, None),  # no size of any class
-        ({"older_guest_cpus": True}, None),
-        ({"older_guest_cpus": "4"}, None),
+        ({"default_cpus": 3}, None),  # no size of any class
+        ({"default_cpus": True}, None),
+        ({"default_cpus": "1"}, None),
     ],
 )
-def test_the_runner_reads_the_hubs_size_for_an_older_guest(desired: Any, expected: int | None) -> None:
-    assert vm_size.older_guest_cpus(desired) == expected
+def test_the_runner_reads_the_hubs_default_size(desired: Any, expected: int | None) -> None:
+    assert vm_size.default_cpus(desired) == expected
 
 
-@pytest.mark.parametrize(("vm_id", "hub", "expected"), [("vm-old", 4, 4), ("vm-new", 4, None), ("vm-old", None, None)])
-def test_a_test_run_of_an_older_guest_without_cores_gets_the_hubs_size(
-    monkeypatch: pytest.MonkeyPatch, vm_id: str, hub: int | None, expected: int | None
+@pytest.mark.parametrize(("requested", "hub", "expected"), [(None, 1, 1), (2, 1, 2), (None, None, None)])
+def test_a_test_run_without_a_size_gets_the_hubs_default(
+    monkeypatch: pytest.MonkeyPatch, requested: int | None, hub: int | None, expected: int | None
 ) -> None:
-    """`test.run` without `cpus` and without a declaration: the hub's size for a guest without the cores, `cores
-    missing` for one with them, and a visible refusal while the hub names no size."""
-
-    async def current_guest(_db: Any, found: str | None, version: Any = guest_features.CURRENT) -> bool:
-        return found == "vm-new"
+    """`test.run` without `cpus` and without a declaration, of any guest: the hub's default of 1 core (KONZEPT E-84
+    point 2); named cores win; a visible refusal while the hub names no default."""
 
     async def declared(*_args: Any) -> None:
         return None
 
-    monkeypatch.setattr(testrun, "current_guest", current_guest)
     monkeypatch.setattr(testrun.resources, "declared", declared)
 
-    def size_for(need: Any, requested: int | None = None) -> Any:
-        return None if requested is None else SimpleNamespace(cpus=requested)
+    def size_for(need: Any, cpus: int | None = None) -> Any:
+        return None if cpus is None else SimpleNamespace(cpus=cpus)
 
-    def older_guest_cpus() -> int:
+    def default_cpus() -> int:
         if hub is None:
-            raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.OLDER_GUEST_MISSING))
+            raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.DEFAULT_MISSING))
         return hub
 
-    workvms = SimpleNamespace(size_for=size_for, older_guest_cpus=older_guest_cpus, deps=SimpleNamespace(db=None))
-    runs: Any = SimpleNamespace(workvms=workvms)
+    runs: Any = SimpleNamespace(workvms=SimpleNamespace(size_for=size_for, default_cpus=default_cpus))
     params = {"kind": "unit", "command": "true"}
-    session: Any = SimpleNamespace(vm_id=vm_id)
     choose = testrun.TestRuns._choice
     if expected is None:
         with pytest.raises(OperationFailed) as caught:
-            asyncio.run(choose(runs, Path("x.tar"), params, None, session))
-        reason = vm_size.CORES_MISSING if hub is not None else vm_size.OLDER_GUEST_MISSING
-        assert caught.value.message == vm_size.message(reason)
+            asyncio.run(choose(runs, Path("x.tar"), params, requested))
+        assert caught.value.message == vm_size.message(vm_size.DEFAULT_MISSING)
     else:
-        assert asyncio.run(choose(runs, Path("x.tar"), params, None, session)).cpus == expected
+        assert asyncio.run(choose(runs, Path("x.tar"), params, requested)).cpus == expected

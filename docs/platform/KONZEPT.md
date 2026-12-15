@@ -3701,9 +3701,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Herleitung der 15 GiB (Messung auf dem Mac Mini M6 der Plattform, 2026-12-14): eine SSD von 256 GB gibt etwa 245 GB = 228 GiB; 12 × 15 = 180 GiB lassen 48 GiB (etwa 52 GB) für macOS, Images und den Runner.
      15 GiB ist die grösste ganze Zahl mit sicherer Reserve: 16 GiB liessen nur 36 GiB, ohne Platz für ein macOS-Update, und 20 GiB je Paket (240 GiB) passten nicht ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D3).
   2. **Jede Anforderung nennt die Kerne.**
-     Wer eine VM anfordert, nennt immer die Anzahl CPU-Kerne N; RAM und alles Übrige ergeben sich daraus.
-     Eine Anforderung ohne Kerne, mit einer Zahl, die nicht in der Grössentabelle der Klasse steht, oder mit einem RAM oder einer Festplatte, die nicht zu dieser Grösse gehören, wird abgelehnt; es gibt keine Rundung, keinen Ausweichwert und keine Voreinstellung für eine Anforderung.
-     Übergang (Entscheid des Auftraggebers vom 2026-12-15): Bis das letzte Golden ausgemustert ist, dessen Gast keine `cpus` senden kann, gibt der Hub dem Start einer Arbeits-VM eines solchen Gasts die Standardgrösse der Geräteklasse; keine andere Anforderung bekommt eine Voreinstellung ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Addendum 2026-12-15).
+     Die einzige Grössenangabe einer Anforderung ist die Anzahl CPU-Kerne N; RAM und alles Übrige ergeben sich daraus.
+     Eine Anforderung mit einer Zahl, die nicht in der Grössentabelle der Klasse steht, mit einem Grössennamen oder mit einem RAM oder einer Festplatte, die nicht zu dieser Grösse gehören, wird sofort abgelehnt; es gibt keine Rundung und keinen Ausweichwert.
+     Voreinstellung (Entscheid des Auftraggebers vom 2026-12-15, in seinen Worten: „wenn man nichts mitgibt bekommt man 1 Kern“): Eine Anforderung einer VM, die keine Grösse nennt (keine Kerne und keine Ressourcen-Deklaration), bekommt 1 Kern, bei jedem Gast; der Hub gibt diesen Wert vor, das Gerät wendet ihn nur an ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Addendum 2026-12-15).
   3. **Alle Arten gleich.**
      Session-VM, Arbeits-VM, Test-VM, Browser-VM, die VM eines Subagenten, vorbereitete VMs eines Pools und CI-Läufe für GitHub werden in diesem Punkt identisch behandelt.
   4. **Die grösste passt auf die Mindesthardware.**

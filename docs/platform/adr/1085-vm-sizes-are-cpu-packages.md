@@ -442,18 +442,17 @@ Two failures followed in production.
    The operation error codes of its contracts have no `vm_size_invalid`, and `guest_features.answer_for` had no older form for it.
    The hub recorded the operation `rejected` while the session waited (operation 01a27998-181c-7a29-a5e4-90dfeda03181, and 01a27999-c017-749a-9353-fde3ffdad4b5 on a device with 45 of 59 slots free).
 
-The owner decided on 2026-12-15, given through the orchestrator to task 01a27997: „your part is the backward compatibility for older guests (a default size again, refuse size at once instead of hanging)“.
-The owner recorded it as the transition clause of rule [E-84](../KONZEPT.md#e-84) (point 2), with the same words in `CONTRIBUTING.md` and `REVIEW.md`: "until the last golden whose guest cannot send `cpus` is retired, the hub gives a work VM start of such a guest the default size of the device class; no other request gets a default."
-This addendum carries out that clause; it grants no exception of its own.
+The owner decided on 2026-12-15, confirmed through the orchestrator in the owner's words: „wenn man nichts mitgibt bekommt man 1 Kern“.
+The owner recorded it in rule [E-84](../KONZEPT.md#e-84) point 2, with the same meaning in `CONTRIBUTING.md` and `REVIEW.md`: default = 1 core when no size is given.
+This replaces the "no default" of D1, D2 and D8 and an earlier transition idea of the same day (a default of 4 cores for older guests only); this addendum carries out the rule and grants no exception of its own.
 
-Decision, for guests without `ADR-1085-vm-cpus` only (`agent_runner.subagents.guest_features.VM_CPUS`):
+Decision, for every guest:
 
-- The runner gives such a guest `vm_size_invalid` as `params_invalid` with the same message, in the operation answer, `get_operation`, `list_operations` and `list_workgroup_operations` (`without_size_codes`, `code_for`), like every other code a guest's contracts lack; every refusal of a size reaches the session at once.
-- Its former size name (`size`) stays refused as D1 says (`size names are gone`), now at once as `params_invalid`: the session asks again without a size and gets the default below.
-- The hub decides the default (ADR-820, rule E-76): every device state names `older_guest_cpus`, the cores of `standard` in the device class's `legacy_names` (4 on M6 and M5; null for a device without a class; `agent_hub.vm_size.older_guest_cpus`, `agent_hub.sessions.device_state`).
-- The runner carries it out: a new work VM, implicit start or test run of such a session that neither its request nor a resource declaration sizes gets the hub's `older_guest_cpus` (`WorkVms.older_guest_cpus`); it never replaces a VM the scope already has, so it never enlarges anything.
-  Without the hub's value (an older hub) the start fails visibly with `vm_size_invalid` and the reason `vm_size.OLDER_GUEST_MISSING`; the runner chooses no size itself.
-- A session whose VM or golden the runner does not know, or whose guest version does not read, counts as such an older guest, as for every gate of `guest_features`: it gets the hub's size and `params_invalid`, which every guest reads, rather than a refusal it may not read or fix.
-- A guest with `ADR-1085-vm-cpus` keeps D1, D2 and D8 unchanged: no size name, no default, `cores missing` stays its refusal.
-
-The clause ends with the last golden whose guest lacks the change: once every device runs a golden of #1283 or later, no session reaches it, and `older_guest_cpus` is removed from the hub, the contract and the runner.
+- A `workvm.request`, a `test.run` or the implicit start of `workvm_exec` / `workvm_browse` that names no size - no `cpus` and no resource declaration - gets 1 core.
+- The hub decides the default (ADR-820, rule E-76): every device state names `default_cpus` (1; null for a device without a class; `agent_hub.vm_size.default_cpus`, `agent_hub.sessions.device_state`).
+- The runner carries it out (`WorkVms.default_cpus`, `Deps.default_cpus`): it never replaces a VM the scope already has, so the default never enlarges anything.
+  Without the hub's value (an older hub) the start fails visibly with `vm_size_invalid` and the reason `vm_size.DEFAULT_MISSING`; the runner chooses no size itself.
+- An invalid size stays refused at once as D1 and D2 say: cores that are no size of the class table, a RAM or disk that does not follow from the cores, and a size name (`size names are gone`).
+- A guest without the contract change `ADR-1085-vm-cpus` knows no error code `vm_size_invalid`: the runner gives it `params_invalid` with the same message, in the operation answer, `get_operation`, `list_operations` and `list_workgroup_operations` (`guest_features.without_size_codes`, `code_for`), so every refusal reaches it at once and nothing hangs.
+  Its `size` is refused like every size name; it asks again without a size and gets 1 core.
+  A session whose VM or golden the runner does not know counts as such an older guest, as for every gate of `guest_features`.

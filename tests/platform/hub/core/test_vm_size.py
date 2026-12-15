@@ -11,14 +11,13 @@ import pytest
 from agent_hub import vm_size
 
 
-def test_the_hub_names_the_size_of_an_older_guests_work_vm() -> None:
-    """The transition of KONZEPT E-84 (owner decision of 2026-12-15, ADR-1085 addendum): the hub, not the runner,
-    names the cores of a new work VM of a guest that cannot name them - `standard` of the device's class, none without a
-    class."""
-    assert vm_size.older_guest_cpus("M6") == vm_size.CLASSES["M6"].legacy_names["standard"] == 4
-    assert vm_size.older_guest_cpus("M5") == 4
-    assert vm_size.older_guest_cpus(None) is None
-    assert vm_size.older_guest_cpus("M9") is None
+def test_the_hub_names_the_default_size_of_a_request_without_a_size() -> None:
+    """KONZEPT E-84 point 2 (owner decision of 2026-12-15, "wenn man nichts mitgibt bekommt man 1 Kern"): the hub, not
+    the runner, names the cores of a VM request that names none - 1 core on every class, none without a class."""
+    assert vm_size.DEFAULT_CPUS == 1
+    assert vm_size.default_cpus("M6") == vm_size.default_cpus("M5") == 1
+    assert vm_size.default_cpus(None) is None
+    assert vm_size.default_cpus("M9") is None
 
 
 def test_the_catalogue_holds_exactly_the_offered_sizes() -> None:

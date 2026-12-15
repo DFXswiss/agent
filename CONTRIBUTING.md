@@ -40,11 +40,11 @@ The review does not change files.
   A Lima VM the hub hands out has a size of the class table of its device (`contracts/vm/packages.json`, one table per class);
   the class sold, M6, has N packages of 1 core and 2 GiB RAM, offered only as N = 1, 2, 4, 8 or 12: 2N GiB RAM, except that 12 cores get all the device's VM memory, and 15N GiB disk given free with the cores,
   never chosen on its own and never overbooked on a device of class M6 (the operator's own devices of class M5 keep how many VMs they hold, [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md) D15).
-  Every request for a VM states the number of CPU cores N, the only size input; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  The number of CPU cores N is the only size input of a request for a VM; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  Default = 1 core when no size is given (owner decision of 2026-12-15, [KONZEPT E-84](docs/platform/KONZEPT.md#e-84) point 2): a VM request that names no size (no cores and no resource declaration) gets 1 core, for every guest; the hub names it, the device only applies it.
   Session, work, test, browser, subagent and pool VMs and CI runs are treated identically.
-  Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding, fallback or default for a request),
+  Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding or fallback for a request; an invalid size is refused at once),
   never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
-  Transition (owner decision of 2026-12-15, [KONZEPT E-84](docs/platform/KONZEPT.md#e-84)): until the last golden whose guest cannot send `cpus` is retired, the hub gives a work VM start of such a guest the default size of the device class; no other request gets a default.
 - **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): a general rule of the owner, in the owner's words: „der hub darf nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
   All data the hub receives that is informative or useful in any way is under a complete deletion ban.
   Never build anything that makes the hub delete such data.

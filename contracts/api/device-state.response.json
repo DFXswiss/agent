@@ -40,7 +40,7 @@
           ],
           "description": "the class of this device (ADR-1085 D15): the size table of every new VM it creates (the catalogue vm/packages.json); the class a platform operator chose, else the class whose chips name the chip of the hardware name its runner reports; null for a device of a chip no class names, which gets no new VM; absent from an older hub"
         },
-        "older_guest_cpus": {
+        "default_cpus": {
           "anyOf": [
             {
               "type": "integer",
@@ -51,7 +51,7 @@
               "type": "null"
             }
           ],
-          "description": "the transition of rule E-84 (owner decision of 2026-12-15, ADR-1085 addendum): the cores the hub gives a new work VM, implicit start or test run of a session whose guest cannot name cores (no guest change ADR-1085-vm-cpus) when neither its request nor a resource declaration names any - the former default size of this device's class; null for a device without a class; absent from an older hub, and then the runner refuses such a start visibly"
+          "description": "rule E-84 point 2 (owner decision of 2026-12-15, ADR-1085 addendum): the cores the hub gives a workvm.request, a test.run or the implicit start of workvm_exec/workvm_browse that names no size (no cpus and no resource declaration), for every guest - 1 core; null for a device without a class; absent from an older hub, and then the runner refuses such a start visibly instead of choosing a size"
         },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"

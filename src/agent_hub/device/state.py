@@ -79,7 +79,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "queue_move": lambda: OMIT,  # ADR-953: always provided by `agent_hub.capacity` (the move of a stuck work start)
     "outside_claims": lambda: OMIT,  # ADR-775 section 3: only with a log login (`agent_hub.loki`)
     "vm_class": lambda: OMIT,  # the device classes: always provided by the sessions area (`hub.device.vm_class`)
-    "older_guest_cpus": lambda: OMIT,  # ADR-1085 addendum: always provided by the sessions area (`vm_size`)
+    "default_cpus": lambda: OMIT,  # KONZEPT E-84 point 2: always provided by the sessions area (`vm_size`)
     "ci_retry": lambda: OMIT,  # CI-RETRY: always provided by `agent_hub.capacity` (the retry schedule of CI checks)
     "mac_bookings": lambda: OMIT,  # ADR-1106: only while the switch `mac_booking` is on (`agent_hub.macbooking`)
 }

@@ -2906,7 +2906,7 @@ row a reader does not see.
     The migration `20261214163000_device_class_from_chip` let every existing device whose hardware name names M6 or M5 follow its chip and kept M6 as the choice of every other existing device, so none of them lost its VMs.
     Idempotent: the same choice again writes nothing (`changed: false`); a change writes the audit row `device.vm_class {vm_class,previous}` (`previous` the class the device had, null for none) and re-runs the scheduler for the device's workgroups.
     The class reaches the runner in the device state (§6.1, `vm_class`).
-    With it the device state names `older_guest_cpus`, the cores the hub gives a new work VM of a session whose guest cannot name cores, the former default size `standard` of the class (null without a class); the transition of rule E-84 of 2026-12-15 (ADR-1085 addendum).
+    With it the device state names `default_cpus`, the cores the hub gives a `workvm.request`, a `test.run` or an implicit start that names no size (1 core, null without a class); rule E-84 point 2, owner decision of 2026-12-15 (ADR-1085 addendum).
     A device takes a workgroup only when its stored class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none.
     While the hub switch `vm_classes` is on (`src/agent_hub/features.json`, ADR-1085 D12), an M5 device moreover takes work only of the workgroups of the organization that owns it; while it is off, as before the classes, of every workgroup assigned to it.
     Such a device is passed over by the scheduler, and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device of class M5 takes none.

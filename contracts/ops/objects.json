@@ -1254,7 +1254,7 @@
     },
     "params_workvm_request": {
       "type": "object",
-      "description": "cpus is required unless command carries a resource declaration with cpus; with both the larger number is taken (13-work-vm.md section 2.1); the runner refuses a missing or invalid size and a request that names size with vm_size_invalid before any other check",
+      "description": "cpus is optional: without it and without a resource declaration of command the VM gets 1 core (KONZEPT E-84 point 2, the default the hub names); with both the larger number is taken (13-work-vm.md section 2.1); the runner refuses an invalid size and a request that names size with vm_size_invalid before any other check",
       "properties": {
         "cpus": {
           "$ref": "#/$defs/vm_cpus"
@@ -1684,7 +1684,7 @@
         },
         "cpus": {
           "$ref": "#/$defs/vm_cpus",
-          "description": "required unless command carries a resource declaration with cpus; with both the larger number is taken; the runner refuses a missing or invalid size and a request that names size with vm_size_invalid before any other check"
+          "description": "optional: without it and without a resource declaration of command the run gets 1 core (KONZEPT E-84 point 2, the default the hub names); with both the larger number is taken; the runner refuses an invalid size and a request that names size with vm_size_invalid before any other check"
         },
         "vault": {
           "$ref": "../common.json#/$defs/vault_vm_items"

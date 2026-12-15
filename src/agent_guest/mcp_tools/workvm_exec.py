@@ -2,8 +2,8 @@
 
 Forwarded to the runner as journal record ``workvm.call`` (pending kind ``workvm``, ``_forward.workvm_tool``): the
 runner obtains a task VM when the session has none, of the cores the command's script declares or the call's ``cpus``
-names, the larger of both (11 §7, ADR-390; packages of 1 core, 2 GiB RAM, 15 GiB disk, sizes 1, 2, 4, 8, 12; neither is
-``vm_size_invalid``), mirrors the workspace into ``/workspace`` of the session's work VM (``sync`` ``to_vm``, the
+names, the larger of both (11 §7, ADR-390; packages of 1 core, 2 GiB RAM, 15 GiB disk, sizes 1, 2, 4, 8, 12; neither:
+1 core, the default the hub names, KONZEPT E-84 point 2), mirrors the workspace into ``/workspace`` of the session's work VM (``sync`` ``to_vm``, the
 default), starts ``/bin/bash -lc <command>`` as root and answers with the job after ``wait_seconds`` (default 30)
 or its end; the guest waits that long plus 5 s (at most 33 s). While the implicit start of the VM goes on (a cold
 start can take minutes) the runner answers in time with ``state`` ``starting`` instead (nothing ran; 13-work-vm.md
@@ -32,9 +32,9 @@ TOOL = _forward.workvm_tool(
     "the number of cores, from the script the command runs (a comment line 'agent-resources: cpus=8' in its first 20 "
     "lines, optionally memory=16GiB and disk=120GiB, exactly what the cores give; in a package.json the key "
     '"agent-resources" next to "scripts", in a Makefile the comment above the target) or from cpus; with both the '
-    "larger number of cores is taken. A call that must start a VM without either is refused with vm_size_invalid, as "
-    "are any other number of cores (3, for example), a RAM or disk other than the cores give and a size name "
-    "(standard, large, xlarge are gone). A smaller VM is replaced when no job runs in it (its background processes, "
+    "larger number of cores is taken; a call that must start a VM without either gets 1 core. Any other number of "
+    "cores (3, for example), a RAM or disk other than the cores give and a size name (standard, large, xlarge are "
+    "gone) are refused at once with vm_size_invalid. A smaller VM is replaced when no job runs in it (its background processes, "
     "services and files only in the VM end, so run the declaring script first); the result's resources says which "
     "size and why. vault names items of the "
     "agent vault the owner released for this task (agent-platform vault vm): each as env, a variable masked in "

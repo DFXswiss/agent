@@ -43,12 +43,11 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   `vm_size_invalid`, no `cpus` of `workvm.request`, `test.run`, `workvm_exec` and `workvm_browse`, and still sends the
   former size names (`size`): `without_size_codes(answer)` and `code_for` name the code `params_invalid` with the same
   message (`SIZE_CODES`), so a refused size reaches such a session at once instead of an answer it refuses (the call
-  stayed `pending` for good: its `size` is refused at once); the work VM manager gives a new VM of such a session the
-  cores the hub names in the device state where nothing names any (`older_guest_cpus`, the transition of KONZEPT E-84
-  of 2026-12-15, ADR-1085 addendum). As for every gate, a session whose VM or golden the store does not know, or whose
-  guest version does not read, counts as such an older guest on purpose: it gets the hub's size and `params_invalid`,
-  which every guest accepts, instead of a refusal it may not be able to read or fix; a session without a VM yet
-  (`vm_id` None) counts as current.
+  stayed `pending` for good: its `size` is refused at once). A request of any guest that names no size gets the
+  default the hub names (`default_cpus`, 1 core, KONZEPT E-84 point 2), so such a guest needs no form of its own for
+  it. As for every gate, a session whose VM or golden the store does not know, or whose guest version does not read,
+  counts as such an older guest on purpose: it gets `params_invalid`, which every guest accepts, instead of a refusal
+  it may not be able to read; a session without a VM yet (`vm_id` None) counts as current.
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with

@@ -354,8 +354,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     )
     return {
         "vm_class": device_class[0],
-        # the transition of rule E-84 (owner decision of 2026-12-15): the size of a work VM of an older guest
-        "older_guest_cpus": vm_size.older_guest_cpus(device_class[0]),
+        # rule E-84 point 2 (owner decision of 2026-12-15): the size of a VM request that names none
+        "default_cpus": vm_size.default_cpus(device_class[0]),
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -370,7 +370,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
 SECTION = Section(
     fields=(
         "vm_class",
-        "older_guest_cpus",
+        "default_cpus",
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

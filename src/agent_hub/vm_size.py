@@ -266,19 +266,20 @@ def next_size(packages_needed: int) -> int | None:
     return next((cpus for cpus in SIZES if cpus >= packages_needed), None)
 
 
-OLDER_GUEST_SIZE = "standard"
-"""The former size name whose cores a work VM of an older guest gets (`older_guest_cpus`)."""
+DEFAULT_CPUS = 1
+"""The cores of a VM request that names no size (owner decision of 2026-12-15, KONZEPT E-84 point 2: "wenn man nichts
+mitgibt bekommt man 1 Kern")."""
 
 
-def older_guest_cpus(vm_class: str | None) -> int | None:
-    """The cores the hub gives a new work VM, implicit start or test run of a session whose guest cannot name cores
-    (without the guest change `ADR-1085-vm-cpus`) when neither its request nor a resource declaration names any: the
-    former default size `standard` of the device's class (`legacy_names`, 4 cores in M6 and M5). The transition of rule
-    E-84 the owner decided on 2026-12-15 (KONZEPT E-84, ADR-1085 addendum): no other request gets a default. Sent in
-    every device state (`older_guest_cpus`, `agent_hub.sessions.device_state`); None for a device without a class."""
-    if vm_class is None or vm_class not in CLASSES:
+def default_cpus(vm_class: str | None) -> int | None:
+    """The cores the hub gives a `workvm.request`, a `test.run` or the implicit start of `workvm_exec` /
+    `workvm_browse` that names no size - no `cpus` and no resource declaration -, for every guest: `DEFAULT_CPUS`
+    (KONZEPT E-84 point 2, ADR-1085 addendum of 2026-12-15). Sent in every device state (`default_cpus`,
+    `agent_hub.sessions.device_state`), so the runner decides nothing (rule E-76); None for a device without a class or
+    of a class that does not offer it (such a device gets no new VM)."""
+    if vm_class is None or vm_class not in CLASSES or CLASSES[vm_class].size(DEFAULT_CPUS) is None:
         return None
-    return CLASSES[vm_class].legacy_names.get(OLDER_GUEST_SIZE)
+    return DEFAULT_CPUS
 
 
 def check_cpus(value: object, allowed: Iterable[int] = SIZES) -> int:

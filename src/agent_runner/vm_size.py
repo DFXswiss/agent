@@ -6,10 +6,10 @@ the VMs of both warm pools - has N cores, N a size of the table of the device's 
 row of the table (`catalogue`, read from the one catalogue `contracts/vm/packages.json` the runner ships, a byte copy a
 test compares with it). A size name (`standard`, `large`, `xlarge`) is no input any more: it is read only from stored
 history, from an older device configuration and, during the transition, from the CI file of a repository
-(`from_old_name`, by the class's `legacy_names`). A session whose guest cannot name cores (no contract change
-`ADR-1085-vm-cpus`) gets for a new work VM it names no size for the cores the hub names in the device state
-(`older_guest_cpus`, the transition of rule E-84 of 2026-12-15, KONZEPT E-84, ADR-1085 addendum); the runner chooses no
-size itself, and without the hub's value the start fails visibly (`OLDER_GUEST_MISSING`).
+(`from_old_name`, by the class's `legacy_names`). A work VM request, test run or implicit start that names no size
+gets the cores the hub names in the device state (`default_cpus`, 1 core: KONZEPT E-84 point 2, owner decision of
+2026-12-15, ADR-1085 addendum), for every guest; the runner chooses no size itself, and without the hub's value the
+start fails visibly (`DEFAULT_MISSING`).
 
 Every invalid or missing size is the one error `vm_size_invalid` (`VmSizeInvalid`), whose message starts with
 `SENTENCE` and ends with one short reason (`CORES_MISSING`, `not_offered`, `memory_not_following`, `name_gone`,
@@ -296,16 +296,16 @@ def from_old_name(name: str, vm_class: str = DEFAULT_CLASS) -> int:
     return found
 
 
-OLDER_GUEST_MISSING = f"{CORES_MISSING}; the hub named no size for an older guest (older_guest_cpus)"
-"""The reason of a start of an older guest without cores while the device state names no `older_guest_cpus` (an
-older hub): the runner chooses no size itself (ADR-820), the start fails visibly (ADR-1085 addendum)."""
+DEFAULT_MISSING = f"{CORES_MISSING}; the hub named no default size (default_cpus)"
+"""The reason of a VM request without a size while the device state names no `default_cpus` (an older hub): the
+runner chooses no size itself (ADR-820), the start fails visibly (KONZEPT E-84 point 2, ADR-1085 addendum)."""
 
 
-def older_guest_cpus(desired: Mapping[str, object] | None) -> int | None:
-    """The cores the hub names for a new work VM of a session whose guest cannot name cores (`older_guest_cpus` of the
-    device state, the transition of rule E-84 of 2026-12-15, ADR-1085 addendum): the hub's value when it is one of
-    `ALL_SIZES`, None when the hub names none or a malformed one."""
-    found = (desired or {}).get("older_guest_cpus")
+def default_cpus(desired: Mapping[str, object] | None) -> int | None:
+    """The cores the hub names for a VM request that names no size (`default_cpus` of the device state, rule E-84
+    point 2, owner decision of 2026-12-15): the hub's value when it is one of `ALL_SIZES`, None when the hub names none
+    or a malformed one."""
+    found = (desired or {}).get("default_cpus")
     if isinstance(found, bool) or not isinstance(found, int) or found not in ALL_SIZES:
         return None
     return found

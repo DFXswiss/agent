@@ -74,13 +74,6 @@ async def guest(vms: WorkVms, version: str = "0.25.0") -> None:
         )
 
 
-async def sized_guest(vms: WorkVms) -> None:
-    """The workgroup VM of `session()` on a golden whose guest names cores (`guest_features.VM_CPUS`, ADR-1085)."""
-    await guest(vms, "1.0.0")
-    async with vms.deps.db.connection() as conn:
-        await conn.execute("UPDATE runner.golden SET guest_changes = %s", ([guest_features.VM_CPUS.name],))
-
-
 def run(command: str, **more: Any) -> dict[str, Any]:
     return {"command": command, "sync": "none", **more}
 
@@ -1237,7 +1230,6 @@ def test_request_of_a_larger_size_replaces_a_smaller_vm(world: World) -> None:
 
 def test_request_refusals(world: World) -> None:
     async def body(vms: WorkVms) -> list[tuple[str, bool]]:
-        await sized_guest(vms)  # the strict rule of a guest that can name cores (no former default size)
         found: list[tuple[str, bool]] = []
         world.workspace = {"ci.sh": b"# agent-resources: cpus=8 memory=8GiB\n"}
         for params in ({"command": "bash ci.sh"}, {"command": "jest"}, {}):
@@ -1257,7 +1249,8 @@ def test_request_refusals(world: World) -> None:
         found.append((caught.value.code, caught.value.retryable))
         return found
 
-    # a RAM that is not twice the cores, and neither cores nor a declaration: `vm_size_invalid`; 12 cores on a device
+    # a RAM that is not twice the cores, and neither cores nor a declaration while the hub names no default
+    # (`default_cpus`, KONZEPT E-84 point 2): `vm_size_invalid`; 12 cores on a device
     # of at most 8: `limit_exceeded`; a VM in the middle of its start: retryable
     assert world.run(body) == [
         ("vm_size_invalid", False),
