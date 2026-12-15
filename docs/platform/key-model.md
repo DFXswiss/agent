@@ -1348,7 +1348,7 @@ bearing on keys).
   - Status: none
   - Section: –
 - Concept: [E-87](KONZEPT.md#e-87)
-  - Bearing on the key model: Every API call of the hub answers within 100 ms ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md)): a limit on the time of routes and database statements, which changes no seal, no key and no holder.
+  - Bearing on the key model: Every API call of the hub answers within 100 ms, and no database statement behind a route takes longer ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md)): a rule on response time and on how the hub is built, with no secret involved.
     No new key, no new key holder.
   - Status: none
   - Section: –

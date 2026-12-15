@@ -18,11 +18,15 @@
   their VM and `context_share`, their work VMs, every sample with its network rates, its shares of memory and disk and
   `stale_at`, and the hub's `summary`); with
   `--entity-kind/--entity-id/--metric` one series of a range (`GET /v1/monitoring/series?range=`: the hub answers the
-  window - `from`, `to`, `step`, `rollup` - which is printed as it came, with the points). The two device capacity
-  charts of the monitoring page (08-monitoring.md section 6.3, feature `device_capacity_charts`; twin of
-  `web/src/core/monitoring/capacity.ts`): `--capacity` the free device capacity over the range
-  (`GET /v1/monitoring/capacity?org=&range=`), `--runner-usage` who used how much runner capacity in it
-  (`GET /v1/monitoring/runner-usage?org=&range=`); without `--range` both read the chart's default range, 24 hours.
+  window - `from`, `to`, `step`, `rollup` - which is printed as it came, with the points).
+- `monitoring --org --capacity|--runner-usage --range`: the device capacity charts of the monitoring page
+  (08-monitoring.md section 6.3, feature `device_capacity_charts`, twin of `web/src/core/monitoring/capacity.ts`):
+  `GET /v1/monitoring/capacity?org=&range=` (the free device capacity over time, in total and per device) or
+  `GET /v1/monitoring/runner-usage?org=&range=` (the runner capacity per person in core-seconds with the total);
+  without `--range` both read the chart's default range, 24 hours. The hub computes every figure and the tool prints
+  it as it came, read as `capacity.ts` reads it: malformed points are left out; a malformed window (`_hub_window`, as
+  for a series), a device without `cpus` (a count or null), a person whose `share` is above 1, a malformed total or an
+  answer without its lists is `response_invalid`.
 - `audit`: the account audit (`GET /v1/me/audit`) or with `--org` the org audit with the hub's filters
   (`GET /v1/orgs/{org}/audit`); `--verify` asks the hub to verify the org's audit chain
   (`GET /v1/orgs/{org}/audit/verify`, org admins). Malformed rows are left out. `--from`/`--to` (ISO-8601 with a time
@@ -553,14 +557,14 @@ def register(tree: Tree) -> None:
         ),
     )
     sub.add_argument("--org", help="the model access and quotas of this org (ADR-081)")
-    text = "devices, VMs, sessions and work VMs of an org, or a series"
+    text = "devices, VMs, sessions and work VMs of an org, a series, or the device and runner capacity over time"
     sub = tree.command(
         tree.commands,
         "monitoring",
         _monitoring,
         text,
         example="agent-platform monitoring --org <org_id>",
-        words="auslastung überwachung metriken zustand speicher metrics load health",
+        words="auslastung überwachung metriken zustand speicher kapazität metrics load health capacity runner",
         trim="first",
     )
     sub.add_argument("--org", required=True)
@@ -571,8 +575,8 @@ def register(tree: Tree) -> None:
         "--range",
         help="a range of the hub's charts, for example 1h or 7d (default 1h; 24h with --capacity or --runner-usage)",
     )
-    sub.add_argument("--capacity", action="store_true", help="the free device capacity of the org over the range")
-    sub.add_argument("--runner-usage", action="store_true", help="who used how much runner capacity over the range")
+    sub.add_argument("--capacity", action="store_true", help="the free device capacity over the range, per device")
+    sub.add_argument("--runner-usage", action="store_true", help="the runner capacity per person over the range")
     sub = tree.command(
         tree.commands,
         "audit",

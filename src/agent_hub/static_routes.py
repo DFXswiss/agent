@@ -71,8 +71,9 @@ SPA_ROUTES = (
     "/o/{org}/w/{wg}/pulls/obligations",
     "/o/{org}/repos",
     "/o/{org}/repos/all",
-    "/o/{org}/repos/manage",
-    "/o/{org}/repos/{watch}",
+    "/o/{org}/repos/{owner}/{name}",
+    # an address of before (the watched repository, the retired manage page) that the web client leads to `/repos`
+    "/o/{org}/repos/{former}",
     "/o/{org}/starts",
     "/o/{org}/w/{wg}/settings",
     "/o/{org}/devices",

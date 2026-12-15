@@ -259,9 +259,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/pulls/obligations` and `/o/:org/w/:wg/pulls/obligations`
   - Screen: the merged pull requests of the workgroup whose reviews or fixes are pending, with search (§5.6, ADR-1153 decision 8)
   - Right: wg:read (fix: wg:write)
-- Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/manage` and `/o/:org/repos/:watch`
-  - Screen: the central repository overview: the watched repositories with the hub's figures, every one, the watched list, one repository's pull requests (§5.5b, ADR-1035; feature `repo_overview`)
-  - Right: org:member (only readable workgroups; the list changes: org:admin)
+- Route: `/o/:org/repos`, `/o/:org/repos/all` and `/o/:org/repos/:owner/:name`
+  - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository's pull requests with the user's own ignore list (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
+  - Right: org:member
+- Route: `/o/:org/repos/:former`
+  - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
+  - Right: org:member
 - Route: `/o/:org/starts`
   - Screen: who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715)
   - Right: org:member (only readable workgroups)
@@ -413,7 +416,7 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
   of information is shown once (§12.3b): the execution devices are named once in security (who holds the keys) and once
   in teams (where the capacity comes from), the access by invitation only in the closing band.
 - **Footer.**
-  As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status, and the security page),
+  As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status),
   Company (Imprint, Privacy Policy, Disclaimer, Terms and Conditions, DFX Services AG) and the address of DFX AG.
   The
   legal entries link the existing DFX pages in the page's language (`docs.dfx.swiss/<de|en>/…`); no legal text is
@@ -2968,27 +2971,28 @@ The Browser tab of the session detail (§5.5) shows:
   the pairing-tagged passkey ceremony and the confirmation of §8.3, sends the signed handover and waits for the
   session's claim (connected / failed).
 
-### 5.5b Repositories (`/o/:org/repos`, [ADR-1035](../adr/1035-central-repository-overview.md); feature `repo_overview`)
+### 5.5b Repositories (`/o/:org/repos`, [ADR-1035](../adr/1035-central-repository-overview.md) section 7 as [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 7 and 9 keep it)
 
-The central repository overview, a page of the category "Tasks" (hidden while the hub has the feature off).
-The
-landing page opens with two summary figures that no column shows - the repositories blocked by a red `develop` or
-`staging` and the superseded pull requests, both the hub's -, the note of every repository whose `develop` or
-`staging` is red (it blocks every merge there), and a table with one row per watched repository - open, drafts,
-conflicts, red CI, ready, open issues, CI of develop / staging / main, the age or the error of the newest read (a
-readable text per error code) - and the total row with the hub's totals, the one place of the column totals (no figure
-repeats them); at most ten rows, "Show all" leads to
-`/o/:org/repos/all`.
-A row opens `/o/:org/repos/:watch`: the repository's pull requests (number and title linking to
-GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page) with the
-filters class, author and "without living task" and the switch to the release pull requests.
-The watched list is
-`/o/:org/repos/manage`, a full-list sub-page: every entry the user reads with its workgroup and the age or error of its
-newest read; an org admin adds a repository under a workgroup chosen there (the default workgroup first) and removes
-one after a confirmation.
-Names and bodies are opened with the workgroup key; a row without its key reads "Not readable for you".
-Every frame
-`repo_overview` of the org reads the overview again; the pages compute no figure (owner rule 2026-12-10).
+The central repository overview, a page of the category "Tasks" for every member (no feature switch: ADR-1137 section 9
+retired `repo_overview`).
+The landing page reads `GET /v1/orgs/{org}/pulls/summary` and opens with two summary figures that no column shows - the
+repositories blocked by a red `develop` or `staging` and the superseded pull requests, both the hub's -, the note of
+every repository whose `develop` or `staging` is red (it blocks every merge there), the note of a reader that does not
+read ("not configured" without the hub's GitHub App, "throttled until <time>" while GitHub holds it back), how many open
+pull requests the user ignores (left out of every figure), and a table with one row per core repository - open,
+drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the age or the error of the
+newest read (a readable text per error code) or the reader's state - and the total row with the hub's totals, the one
+place of the column totals (no figure repeats them); at most ten rows, "Show all" leads to `/o/:org/repos/all`.
+A row opens `/o/:org/repos/:owner/:name` (a repository the hub names only by its alias does not link): the repository's
+facts and its link to GitHub, and its pull requests of `GET /v1/orgs/{org}/pulls?repo=<owner/name>` (number and title
+linking to GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page
+where the hub names one) with the filters class, author and "without task", which the page sends to the hub
+(`class`, `author`, `task=none`), the switch to the release pull requests (`release=1`) and further pages of the hub
+after `next` on "Load more".
+The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request
+(`POST /v1/orgs/{org}/pulls/ignores`, `POST .../ignores/{id}/remove`) and "Show ignored" (`ignored=1`), which lists only
+the ignored ones.
+Every frame `pulls` of the org reads the pages again; the pages compute no figure (owner rule 2026-12-10).
 
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
 
@@ -4556,6 +4560,8 @@ feature; this package adds no route and no entry of it yet.
 Shows build hash, commit, platform root key fingerprint (SHA-256, grouped hex), hub key ID, and a plain explanation:
 what the hub sees (`04-crypto.md` §7) and what it cannot see; that web E2EE depends on the delivered JavaScript and
 how to compare the build hash with the published one; that execution devices process plaintext of their workgroups.
+The page is reached by its address, from the "More" sheet, from the section security of the landing page (§2.4a) and from the notice of the community composer.
+No page has a footer link to it: the app shell has no footer, and the footer of the landing page holds only the entries of dfx.swiss.
 
 ### 10.6 Installable app and push notifications
 

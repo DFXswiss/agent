@@ -303,6 +303,9 @@ def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, 
     assert [r.query for r in hub.requests if r.path == "/v1/monitoring/runner-usage"][-1] == {"org": org, "range": "7d"}
     hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(nothing)
     assert tool.run("monitoring", "--org", org, "--runner-usage")[1]["total"]["core_seconds"] is None
+    # without --range the chart's default range, as for the capacity
+    usage_queries = [r.query for r in hub.requests if r.path == "/v1/monitoring/runner-usage"]
+    assert usage_queries[-1] == {"org": org, "range": "24h"}
     # malformed points are left out; a malformed device, person, total or window refuses the answer
     gappy = {**capacity, "points": [*capacity["points"], ["x"], [1, 2]]}
     hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(gappy)
@@ -314,6 +317,7 @@ def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, 
         {**capacity, "devices": [{k: v for k, v in device.items() if k != "cpus"}]},
         {**capacity, "devices": [{**device, "name_hint": 5}]},
         {**capacity, "devices": ["x"]},
+        {**capacity, "devices": None},
         {**capacity, "devices_truncated": "no"},
         {**capacity, "available": None},
         {**capacity, "step": True},
@@ -337,6 +341,7 @@ def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, 
     for argv in (
         ("--capacity", "--runner-usage"),
         ("--capacity", "--entity-kind", "vm", "--entity-id", "vm-0a1b2c3d", "--metric", "cpu_ratio"),
+        ("--runner-usage", "--entity-kind", "session", "--entity-id", uuid7(), "--metric", "cpu_ratio"),
     ):
         assert tool.run("monitoring", "--org", org, *argv)[1]["error"] == "invalid_argument", argv
     assert tool.run("monitoring", "--org", "x", "--capacity")[1]["error"] == "invalid_argument"

@@ -1,7 +1,5 @@
 // The footer of the landing page in the order of dfx.swiss (06-web.md section 2.4a): resources, company and the address
-// of DFX AG. Every legal entry links the existing DFX page in the page's language; nothing legal is written here. The
-// security page of this platform (section 10.5) is linked as well, like the footer of every other page.
-import { Link } from 'react-router-dom';
+// of DFX AG. Every legal entry links the existing DFX page in the page's language; nothing legal is written here.
 import type { Locale } from '../../../core/i18n';
 import { useI18n } from '../../i18n';
 
@@ -61,14 +59,7 @@ export function LandingFooter() {
   return (
     <footer className="bg-dfx-deep text-gray-100" data-testid="landing.footer">
       <div className="mx-auto grid w-full max-w-6xl gap-8 px-4 py-12 sm:grid-cols-2 lg:grid-cols-3">
-        <Column id="resources">
-          {links.resources.map(item)}
-          <li>
-            <Link className={LINK} to="/security" data-testid="landing.footer.security">
-              {t('landing.footer.security')}
-            </Link>
-          </li>
-        </Column>
+        <Column id="resources">{links.resources.map(item)}</Column>
         <Column id="company">{links.company.map(item)}</Column>
         <section aria-labelledby="landing-footer-about" className="flex flex-col gap-3">
           <h2 id="landing-footer-about" className={HEADING}>

@@ -876,7 +876,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: pr-assignee
   - Screen: screens/pulls (the responsible person of a linked pull request, set by hand: a member of the organization, or "As the task", contracts/changes/PR-AGE-RESPONSIBLE.md)
-  - Command: `pr assignee --task --pr --member|--as-task`
+  - Command: `pr assign --task --pr --assignee|--as-task`
   - State: done
 - Action: wg-auto-merge
   - Screen: screens/wg-settings (the workgroup's auto-merge switch and merge account, set by the admins of the organization, ADR-695 §10)
@@ -902,10 +902,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/devices (the one card of a device with its VMs, sessions and work VMs below it, ADR-760), screens/monitoring (warnings, the unassigned VMs and sessions)
   - Command: `monitoring --org --entity-kind --entity-id --metric --range`
   - State: done
-- Action: monitoring-capacity
-  - Screen: screens/monitoring, the two charts of the device capacity (feature `device_capacity_charts`, 08-monitoring.md section 6.3, #1234): the free device capacity over 1, 5 or 24 hours, 7, 30 or 90 days (`GET /v1/monitoring/capacity`)
-    and "Who used how much" of the runner capacity per person with its full list `/o/:org/monitoring/runner-usage` (`GET /v1/monitoring/runner-usage`)
-  - Command: `monitoring --org --capacity --range`, `monitoring --org --runner-usage --range`
+- Action: device-capacity
+  - Screen: screens/monitoring (the chart of the free device capacity over time, in total and per device, over 1, 5 or 24 hours, 7, 30 or 90 days; feature `device_capacity_charts`, 08-monitoring.md section 6.3)
+  - Command: `monitoring --org --capacity --range`
+  - State: done
+- Action: runner-usage
+  - Screen: screens/monitoring (who used how much runner capacity, core-seconds per person with the total, and its full list `/o/:org/monitoring/runner-usage`; feature `device_capacity_charts`)
+  - Command: `monitoring --org --runner-usage --range`
   - State: done
 - Action: job-timeline
   - Screen: task-tabs/ci (the job of an ended check), chat cards `test.run` and `workvm.run` (the memory and CPU timeline of an ended job; JOB-TIMELINE)
@@ -1088,7 +1091,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task show --task`, `task edit --task`, `task charges --task`, `pr list --task`
   - State: done
 - Action: task-glance
-  - Screen: screens/task (the task at a glance: its state word, its pull requests of the core repositories and the stages a merged one reached, contracts/changes/TASK-GLANCE.md)
+  - Screen: screens/task (the head of the task page with the task at a glance while the hub has the feature `task_glance` on: the state word with since when, the last step, what it waits for, the model, the subagents and the task's pull requests of the core repositories with their state, reviews on the head, CI, merge state, revert and stages; `GET /v1/tasks/{task}/glance`, TASK-GLANCE)
   - Command: `task show --task` (its field glance)
   - State: done
 - Action: task-topics
@@ -1171,11 +1174,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `session starts --org --task`, `task pin --task`, `task unpin --task`
   - State: done
 - Action: repo-overview
-  - Screen: screens/repos (the central repository overview: per watched repository open pull requests, drafts, conflicts, red CI, ready, open issues, CI of develop / staging / main, the total row; one repository's pull requests with filters; the watched list of an org admin; live; ADR-1035)
+  - Screen: screens/repos (the central repository overview: per core repository open pull requests, drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the reader's state, the total row; one repository's pull requests with filters and pages; live; ADR-1035 section 7, ADR-1137 sections 7 and 9; `repo watch`, retired there, has no screen)
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
   - State: done
 - Action: pull-ignores
-  - Screen: – (agent only until the page `/o/:org/repos` reads the routes of ADR-1137 section 7 and offers "Ignore", "Unignore" and "Show ignored" there: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
+  - Screen: screens/repos ("Ignore", "Unignore" and "Show ignored" on a repository's page: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
   - Command: `repo ignore list --org`, `repo ignore add --org`, `repo ignore remove --org`
   - State: done
 - Action: task-watchers
@@ -1376,9 +1379,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/monitoring/job`
   - Actions: test-runs, job-timeline
 - Route: `GET /v1/monitoring/capacity`
-  - Actions: monitoring-capacity
+  - Actions: device-capacity
 - Route: `GET /v1/monitoring/runner-usage`
-  - Actions: monitoring-capacity
+  - Actions: runner-usage
 - Route: `GET /v1/community`
   - Actions: community-read
 - Route: `POST /v1/community/join`
@@ -1497,6 +1500,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: session-starts
 - Route: `GET /v1/orgs/{org}/repo-overview`
   - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/pulls/summary`
+  - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/pulls`
+  - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/pulls/changes`
+  - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/repo-watches`
   - Actions: repo-overview
 - Route: `POST /v1/orgs/{org}/repo-watches`
@@ -1605,12 +1614,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-links
 - Route: `GET /v1/tasks/{task}`
   - Actions: task-view, task-runtime, task-modes-view, task-details, work-parts
-- Route: `GET /v1/tasks/{task}/glance`
-  - Actions: task-glance
 - Route: `GET /v1/tasks/{task}/charges`
   - Actions: task-charges, consumption-per-person, task-details
 - Route: `GET /v1/tasks/{task}/consumption`
   - Actions: task-consumption, task-details
+- Route: `GET /v1/tasks/{task}/glance`
+  - Actions: task-glance
 - Route: `POST /v1/tasks/{task}/close`
   - Actions: task-close
 - Route: `GET /v1/tasks/{task}/logs/{object}`
