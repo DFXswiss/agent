@@ -1,0 +1,183 @@
+"""The states of the checks of a head for auto-merge (ADR-1316 P5): copies of `agent_runner.github.automerge`
+(`run_state`, `status_state`, `named_state`, `required_lifecycle`, `check_matches`, `required_state`, `placeholder`,
+`documented_skip`, `ran_state`, `workflows_state`, `checks_with`) and `agent_runner.github.merge.checks_state`, the
+device's words kept, compared with them by `tests/platform/hub/automerge/rules/test_checks_parity.py`.
+
+A run is `{name, status, conclusion, suite}` (`suite` the check suite's ID or None), a status `{context, state}`, a
+workflow run `{path, status, conclusion, order, suite}` (`order` = `(created_at, id)`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
+"""`merge.GOOD_CONCLUSIONS`: the conclusions Ready's state takes as passed."""
+BAD_STATUSES = frozenset({"failure", "error"})
+CANCELLER_JOB = "nothing to run"
+"""The one job of the canceller's called workflow (ADR-957 point 4): skipped by design."""
+
+Run = Mapping[str, Any]
+
+
+def worst(states: Iterable[str]) -> str:
+    """`failure` when a state is neither `success` nor `pending`, else `pending` when one is, else `success`."""
+    found = set(states)
+    if found - {"success", "pending"}:
+        return "failure"
+    return "pending" if "pending" in found else "success"
+
+
+def run_state(run: Run) -> str:
+    """A check run of a named check: `pending` while it runs, `success` only for the conclusion `success`."""
+    if run["status"] != "completed":
+        return "pending"
+    return "success" if run["conclusion"] == "success" else "failure"
+
+
+def status_state(status: Run) -> str:
+    """A commit status: `success` and `pending` as they are, any other state `failure`."""
+    return {"success": "success", "pending": "pending"}.get(str(status["state"]), "failure")
+
+
+def named_state(names: tuple[str, ...], runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> str:
+    """The state of the checks a link names over the runs and statuses: `none` without names, else the first of
+    `failure`, `missing`, `pending` that one of them is, else `success`."""
+    if not names:
+        return "none"
+    states = []
+    for name in names:
+        found = [run_state(run) for run in runs if run["name"] == name]
+        found += [status_state(status) for status in statuses if status["context"] == name]
+        states.append(worst(found) if found else "missing")
+    for word in ("failure", "missing", "pending"):
+        if word in states:
+            return word
+    return "success"
+
+
+def required_lifecycle(
+    config: Mapping[str, Any], base_ref: str, labels: frozenset[str]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The workflows and checks the trusted `lifecycle` requires of the pull request: `required_workflows`, each of
+    `conditional_workflows` whose `base_branches` name the base or whose `labels_any` name a label, and the
+    `required_checks` of those workflows; nothing without a `lifecycle`."""
+    lifecycle = config.get("lifecycle")
+    if not isinstance(lifecycle, Mapping):
+        return (), ()
+    paths = set(lifecycle["required_workflows"])
+    for condition in lifecycle.get("conditional_workflows", []):
+        if base_ref in condition["base_branches"] or labels & set(condition["labels_any"]):
+            paths.add(condition["workflow"])
+    checks = lifecycle.get("required_checks", {})
+    ordered = tuple(sorted(paths))
+    return ordered, tuple(name for path in ordered for name in checks.get(path, []))
+
+
+def check_matches(name: object, required: str) -> bool:
+    """The exact name, or the job of a reusable workflow `<required> / <called>`."""
+    return isinstance(name, str) and (name == required or name.startswith(required + " / "))
+
+
+def placeholder(run: Run) -> bool:
+    """A skipped or neutral run of a matrix job that never expanded (`${{` in its name): no result."""
+    return run["conclusion"] in {"skipped", "neutral"} and "${{" in str(run["name"])
+
+
+def required_state(names: tuple[str, ...], runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> str:
+    """The required checks over the runs and statuses of the head and the merge commit: each needs one, and every one
+    `success`; a name without any, or one still running, `pending`; placeholders are no result."""
+    states: list[str] = []
+    for required in names:
+        found = [
+            str(run["conclusion"]) if run["status"] == "completed" else "pending"
+            for run in runs
+            if check_matches(run["name"], required) and not placeholder(run)
+        ]
+        found += [str(status["state"]) for status in statuses if check_matches(status["context"], required)]
+        states += found or ["pending"]
+    return worst(states)
+
+
+def documented_skip(run: Run, ignored: frozenset[int]) -> bool:
+    """A check run that is no result of the head: a placeholder, a run of a workflow the lifecycle ignores (its check
+    suite in `ignored`), or - for a run without a check suite only - the cancellers' skipped `nothing to run` job."""
+    suite = run.get("suite")
+    if placeholder(run) or (suite is not None and suite in ignored):
+        return True
+    name = str(run["name"])
+    canceller = name == CANCELLER_JOB or name.endswith(" / " + CANCELLER_JOB)
+    return suite is None and canceller and run["status"] == "completed" and run["conclusion"] == "skipped"
+
+
+def ran_state(
+    runs: list[dict[str, Any]],
+    statuses: list[dict[str, Any]],
+    verdicts: frozenset[str],
+    ignored: frozenset[int] = frozenset(),
+) -> str:
+    """Every check of the head and the merge commit for an automatic merge: the documented skips left out; `none`
+    when no check ran but the verdicts on the head, else each run and status `success` only."""
+    kept = [run for run in runs if not documented_skip(run, ignored)]
+    ran = [run for run in kept if run["name"] not in verdicts]
+    if not ran and all(status["context"] in verdicts for status in statuses):
+        return "none"
+    return worst([run_state(run) for run in kept] + [status_state(status) for status in statuses])
+
+
+def skipped(run: Run) -> bool:
+    """A completed workflow run GitHub concluded `skipped`: no job of it ran."""
+    return bool(run["status"] == "completed" and run["conclusion"] == "skipped")
+
+
+def newest(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The workflow run with the latest `order` (first listed on a tie); None without a run."""
+    found: dict[str, Any] | None = None
+    for run in runs:
+        if found is None or run["order"] > found["order"]:
+            found = run
+    return found
+
+
+def workflows_state(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> str:
+    """The required workflows over the workflow runs: the newest run that did work decides (else the newest skipped
+    one), only `success` passes, none or a running one is `pending`."""
+    states: list[str] = []
+    for path in paths:
+        own = [run for run in runs if run["path"] == path]
+        worked = [run for run in own if not skipped(run)]
+        deciding = newest(worked or own)
+        if deciding is None or deciding["status"] != "completed":
+            states.append("pending")
+        else:
+            states.append(str(deciding["conclusion"]))
+    return worst(states)
+
+
+def checks_with(state: str, required: str) -> str:
+    """The `checks` fact of the state of every check and of what the lifecycle requires."""
+    if state == "none" and required == "success":
+        return "none"
+    return worst(("success" if state == "none" else state, required))
+
+
+def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> str:
+    """Ready's state of a head's checks (`merge.checks_state`): `none`, `failure`, `pending` or `success`."""
+    if not runs and not statuses:
+        return "none"
+    failed = any(run["status"] == "completed" and run["conclusion"] not in GOOD_CONCLUSIONS for run in runs) or any(
+        status["state"] in BAD_STATUSES for status in statuses
+    )
+    if failed:
+        return "failure"
+    waiting = any(run["status"] != "completed" for run in runs) or any(s["state"] == "pending" for s in statuses)
+    return "pending" if waiting else "success"
+
+
+def red_checks(runs: list[dict[str, Any]], statuses: list[dict[str, Any]], verdicts: frozenset[str]) -> bool:
+    """A check of the lists failed other than the verdicts on A38 (`verdicts`), which stay red while the light checks
+    are missing (`automerge.red_checks`)."""
+    kept_runs = [run for run in runs if run["name"] not in verdicts]
+    kept_statuses = [status for status in statuses if status["context"] not in verdicts]
+    return checks_state(kept_runs, kept_statuses) == "failure"
