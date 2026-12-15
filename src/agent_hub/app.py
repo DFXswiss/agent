@@ -22,8 +22,8 @@ from __future__ import annotations
 import asyncio
 import gc
 import re
-from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
 import psycopg
@@ -121,6 +121,21 @@ def freeze_start_heap() -> None:
     gc.freeze()
 
 
+def attributed_lifespan(
+    serving: Callable[[FastAPI], AbstractAsyncContextManager[None]],
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """The lifespan of the app around `serving`: the statements of the start and the shutdown count under `task
+    lifespan` (`agent_hub.http.timing`); the tasks started there name their own owner."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        with timing.attributed("lifespan", "task"):
+            async with serving(app):
+                yield
+
+    return lifespan
+
+
 def create_app(
     config: HubConfig,
     *,
@@ -143,14 +158,6 @@ def create_app(
     signals.configure()
     _configure_registries(config)
     signer = config.signer()
-
-    @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # the statements of the start and the shutdown count under `task lifespan` (agent_hub.http.timing); the tasks
-        # started here name their own owner
-        with timing.attributed("lifespan", "task"):
-            async with serving(app):
-                yield
 
     @asynccontextmanager
     async def serving(app: FastAPI) -> AsyncIterator[None]:
@@ -202,7 +209,7 @@ def create_app(
         openapi_url=None,
         docs_url=None,
         redoc_url=None,
-        lifespan=lifespan,
+        lifespan=attributed_lifespan(serving),
     )
     app.router.routes.extend(routes)
     handlers.install(app)
