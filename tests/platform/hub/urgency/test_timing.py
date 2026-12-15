@@ -6,10 +6,15 @@ does every statement behind them.
   `agent_hub.urgency.store.task_hold`).
 - `GET /v1/me/subscriptions/summary`, once without a variant and once per variant as the page reads it
   (`urgency_holds`: the held tasks of the caller's organizations and their stored figures, `store.summary_holds`).
-- `PUT /v1/tasks/{task}/fields` that changes the urgency of a held task (the decision made again inside the request,
-  `agent_hub.urgency.task_fields`).
+- `PUT /v1/tasks/{task}/fields` that changes the urgency of a held task: the request only records the change, the
+  decision runs right after the answer on the notification worker (`agent_hub.urgency.task_fields`,
+  `agent_hub.urgency.signals`); that decision is reported beside the calls, not bound (no call).
 - The statements behind them and behind the attention derivation of a held task (`store.held_sessions`,
-  `store.task_hold`, `store.summary_holds`, `attention.store.refresh`), each on its own.
+  `store.task_hold`, `store.summary_holds`, `attention.store.refresh`, `store.keep_figure`), each on its own, and the
+  job's pass of one organization (reported, not bound).
+- The calls that decide accesses (`test_every_decision_call_holds_the_bound`): placement, consent, a change of the
+  task's model, of the owner's settings, a credential store and an outbox push, with several live sessions of one
+  owner in one organization.
 
 The volume (`VOLUME`) is that of the largest workgroup: `TASKS` tasks with `SESSIONS_PER_TASK` main sessions each
 (200,000 sessions), a hold that ended for every second session (100,000 rows of `hub.urgency_hold`), `OPEN` live main
