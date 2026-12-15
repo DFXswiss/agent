@@ -290,6 +290,16 @@ def test_an_empty_or_silent_agent(agent: Agent, tmp_path: Path) -> None:
         hardware_key.agent_keys(str(not_an_agent))
 
 
+def test_an_agent_that_refuses_this_user_is_no_empty_agent(agent: Agent, monkeypatch: pytest.MonkeyPatch) -> None:
+    # ssh-add -L of a user the agent does not serve (another uid): exit 1 with this text on stderr, nothing on stdout.
+    refused = subprocess.CompletedProcess(
+        ["ssh-add", "-L"], 1, "", "error fetching identities: communication with agent failed\n"
+    )
+    monkeypatch.setattr(hardware_key.subprocess, "run", lambda *a, **k: refused)
+    with pytest.raises(hardware_key.HardwareKeyError, match=r"refuses this user .*communication with agent failed"):
+        hardware_key.agent_keys(agent.sock)
+
+
 def test_a_signature_the_agent_cannot_make_names_the_reload(agent: Agent) -> None:
     # The agent does not hold this key - the same answer as a PKCS#11 key whose YubiKey was unplugged.
     missing = agent.key("not-in-agent", add=False)

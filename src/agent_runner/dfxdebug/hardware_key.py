@@ -112,8 +112,13 @@ def agent_keys(sock: str) -> list[str]:
     )
     if found.returncode == 2:
         raise HardwareKeyError(f"The ssh-agent at {sock} does not answer.")
-    if found.returncode != 0:  # 1: the agent holds no identity ("The agent has no identities.")
+    if found.returncode == 1 and "The agent has no identities." in found.stdout:
         return []
+    if found.returncode != 0:  # e.g. "communication with agent failed": the agent serves only its own uid
+        raise HardwareKeyError(
+            f"The ssh-agent at {sock} refuses this user or does not answer (it serves only its own uid):"
+            f" {found.stderr.strip() or found.stdout.strip()}"
+        )
     return [" ".join(line.split()[:2]) for line in found.stdout.splitlines() if len(line.split()) >= 2]
 
 
