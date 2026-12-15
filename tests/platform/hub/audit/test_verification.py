@@ -81,6 +81,7 @@ def test_an_empty_audit(writer: psycopg.Connection[Any]) -> None:
     assert read_verification(writer) == Verification()
     assert answer(writer) == {
         "ok": True,
+        "state": "intact",
         "head": {"seq": 0, "hash": EMPTY_HASH},
         "checkpoint": None,
         "verified": {"seq": 0, "hash": EMPTY_HASH, "at": None},
@@ -99,6 +100,7 @@ def test_the_tail_and_the_sweep_verify_the_chain_in_steps(writer: psycopg.Connec
     seq, digest = head(writer)
     assert answer(writer) == {
         "ok": True,
+        "state": "intact",
         "head": {"seq": seq, "hash": digest},
         "checkpoint": None,
         "verified": {"seq": 7, "hash": digest, "at": format_time(T0)},
@@ -144,6 +146,36 @@ def test_the_sweep_finds_a_row_changed_after_the_tail_verified_it(
     assert steps(writer, due + SWEEP_INTERVAL) == [True, True, False]
     assert answer(writer)["ok"] is True
     assert answer(writer)["broken_seq"] is None
+
+
+def test_the_hub_decides_the_state_of_the_answer(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    append(writer, 4)
+    # rows not verified yet, none found broken
+    found = answer(writer)
+    assert (found["state"], found["ok"], found["unverified"], found["broken_seq"]) == ("pending", True, 4, None)
+    # every row verified
+    steps(writer, T0)
+    found = answer(writer)
+    assert (found["state"], found["ok"], found["unverified"]) == ("intact", True, 0)
+    # a checkpoint that does not hold (its signature is no signature of the key): broken, no row named
+    with migrated_db.admin() as admin:
+        admin.execute(
+            "INSERT INTO hub.audit_checkpoint (hub_key_id, seq, hash, published_at, signature)"
+            " VALUES (%s, %s, %s, %s, %s)",
+            (KEY_ID, *head(writer), T0, bytes(64)),
+        )
+    found = answer(writer)
+    assert (found["state"], found["ok"], found["broken_seq"]) == ("broken", False, None)
+    # a row found that does not verify: broken_row, also while rows are not verified yet
+    change(migrated_db, "UPDATE hub.audit SET result = 'denied' WHERE seq = 2")
+    append(writer, 2)
+    steps(writer, T0 + SWEEP_INTERVAL)
+    found = answer(writer)
+    assert (found["state"], found["ok"], found["broken_seq"]) == ("broken_row", False, 2)
+    assert verification.verdict(broken=True, checkpoint_ok=True, unverified=3) == "broken_row"
+    assert verification.verdict(broken=False, checkpoint_ok=False, unverified=3) == "broken"
+    assert verification.verdict(broken=False, checkpoint_ok=True, unverified=3) == "pending"
+    assert verification.verdict(broken=False, checkpoint_ok=True, unverified=0) == "intact"
 
 
 def test_a_new_sweep_keeps_the_finding_of_the_last_one_until_it_verified_past_its_row(

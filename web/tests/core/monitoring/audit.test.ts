@@ -18,7 +18,6 @@ import {
   parseAuditPage,
   parseFilters,
   parseVerify,
-  verifyVerdict,
 } from '../../../src/core/monitoring/audit';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { auditRow, DEV, iso, ORG, S1, T0, TASK, WG } from './fixtures';
@@ -130,12 +129,14 @@ describe('rows and pages', () => {
     const checkpoint = { hub_key_id: 'hub-1', seq: 8, hash: 'b'.repeat(64), published_at: iso(T0), signature: 'sig' };
     expect(parseVerify({ ok: true, head, checkpoint })).toEqual({
       ok: true,
+      state: null,
       head,
       checkpoint: { hub_key_id: 'hub-1', seq: 8, hash: 'b'.repeat(64), published_at: iso(T0) },
       stored: null,
     });
     expect(parseVerify({ ok: false, head, checkpoint: null })).toEqual({
       ok: false,
+      state: null,
       head,
       checkpoint: null,
       stored: null,
@@ -179,21 +180,15 @@ describe('rows and pages', () => {
     }
   });
 
-  it('says intact only when the hub found no broken row and verified every row', () => {
+  it("takes the hub's state as it comes", () => {
     const head = { seq: 9, hash: 'a'.repeat(64) };
-    const base = {
-      verified: { seq: 9, hash: 'a'.repeat(64), at: iso(T0) },
-      unverified: 0,
-      broken_seq: null,
-      swept: null,
-    };
-    const verdict = (body: Record<string, unknown>) => verifyVerdict(parseVerify({ head, checkpoint: null, ...body }));
-    expect(verdict({ ok: true })).toBe('intact'); // a hub before ADR-1191 sends no stored verification
-    expect(verdict({ ok: false })).toBe('broken');
-    expect(verdict({ ok: true, ...base })).toBe('intact');
-    expect(verdict({ ok: true, ...base, unverified: 1 })).toBe('pending');
-    expect(verdict({ ok: false, ...base, unverified: 1 })).toBe('broken');
-    expect(verdict({ ok: false, ...base, broken_seq: 4 })).toBe('broken-row');
+    for (const state of ['intact', 'pending', 'broken', 'broken_row']) {
+      expect(parseVerify({ ok: true, state, head, checkpoint: null }).state).toBe(state);
+    }
+    expect(parseVerify({ ok: true, head, checkpoint: null }).state).toBeNull(); // a hub before ADR-1191
+    for (const state of ['ok', 'broken-row', null, 1]) {
+      expect(() => parseVerify({ ok: true, state, head, checkpoint: null })).toThrow(HubError);
+    }
   });
 
   it('links the referenced event to its session or task', () => {

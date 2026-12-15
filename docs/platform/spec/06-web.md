@@ -4349,9 +4349,8 @@ the client shows nothing of this section and sends no `handling`.
   Admin: "Verify chain"
   (`GET /v1/orgs/{org}/audit/verify`) with result.
   The result shows what the hub's job `audit.verify` stored (ADR-1191), from the answer's fields only.
-  It says "intact" only when `ok` is true, `unverified` is 0 and `broken_seq` is null.
-  With a `broken_seq` it names that row as broken; with `ok` false and no such row it says the chain is broken (the checkpoint).
-  Otherwise it says that no broken row was found so far and that the hub has not verified every row yet.
+  Its statement is the hub's `state`, each with its catalog text and colour: `intact` (the chain is intact), `pending` (no broken row found so far, not every row verified yet), `broken` (the chain is broken) and `broken_row` (broken at the row of `broken_seq`).
+  An answer without `state` (an older hub) shows what `ok` says, as before.
   Below that it shows the last verified row with the time of `verified.at`, the number of rows not verified yet, and the newest complete re-check from row 1 (`swept`) or that there was none yet.
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per

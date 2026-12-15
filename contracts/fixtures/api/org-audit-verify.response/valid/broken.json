@@ -1,5 +1,6 @@
 {
   "ok": false,
+  "state": "broken_row",
   "head": {
     "seq": 120,
     "hash": "abababababababababababababababababababababababababababababababab"

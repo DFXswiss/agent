@@ -368,12 +368,12 @@ describe('audit view', () => {
     expect(await screen.findByTestId('audit.verify.error')).toHaveTextContent('(forbidden)');
   });
 
-  it('shows the stored verification of the hub: not every row yet, intact, broken at a row', async () => {
+  it("shows the hub's state with its text and colour, and the stored verification", async () => {
     const { w } = await world();
     w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: [], next_before: null }));
     const head = { seq: 12, hash: 'ab'.repeat(32) };
     const none = { verified: { seq: 0, hash: '0'.repeat(64), at: null }, broken_seq: null, swept: null };
-    let answer: () => unknown = () => ({ ok: true, head, checkpoint: null, ...none, unverified: 1200 });
+    let answer: () => unknown = () => ({ ok: true, state: 'pending', head, checkpoint: null, ...none, unverified: 1200 });
     w.client.on(`GET /v1/orgs/${w.org}/audit/verify`, () => answer());
     mountScreen(w);
     const run = async (state: string) => {
@@ -393,13 +393,13 @@ describe('audit view', () => {
     expect(screen.getByTestId('audit.verify.swept')).toHaveTextContent('No full re-check from row 1 yet.');
     // one row left
     const verified = { seq: 11, hash: 'cd'.repeat(32), at: iso(T0) };
-    answer = () => ({ ok: true, head, checkpoint: null, ...none, verified, unverified: 1 });
+    answer = () => ({ ok: true, state: 'pending', head, checkpoint: null, ...none, verified, unverified: 1 });
     await run('pending');
     expect(screen.getByTestId('audit.verify.verified')).toHaveTextContent(/^Verified up to row 11 \(.+\)\.$/);
     expect(screen.getByTestId('audit.verify.unverified')).toHaveTextContent('1 row not verified yet.');
     // every row verified and a complete re-check: intact
     const swept = { started_at: iso(T0), seq: 11 };
-    answer = () => ({ ok: true, head, checkpoint: null, ...none, verified, unverified: 0, swept });
+    answer = () => ({ ok: true, state: 'intact', head, checkpoint: null, ...none, verified, unverified: 0, swept });
     await run('intact');
     expect(screen.getByTestId('audit.verify.verdict')).toHaveTextContent('The audit chain is intact.');
     expect(screen.getByTestId('audit.verify.verdict')).toHaveClass('text-green-800');
@@ -408,11 +408,30 @@ describe('audit view', () => {
       /^Last full re-check from row 1 up to row 11, started .+\.$/,
     );
     // a broken row: named, red, never intact
-    answer = () => ({ ok: false, head, checkpoint: null, ...none, verified, unverified: 1, broken_seq: 12, swept });
-    await run('broken-row');
+    answer = () => ({
+      ok: false,
+      state: 'broken_row',
+      head,
+      checkpoint: null,
+      ...none,
+      verified,
+      unverified: 1,
+      broken_seq: 12,
+      swept,
+    });
+    await run('broken_row');
     expect(screen.getByTestId('audit.verify.result')).toHaveAttribute('data-ok', 'false');
     expect(screen.getByTestId('audit.verify.verdict')).toHaveTextContent('The audit chain is broken at row 12');
     expect(screen.getByTestId('audit.verify.verdict')).toHaveClass('text-red-800');
+    // the checkpoint does not hold: broken without a row
+    answer = () => ({ ok: false, state: 'broken', head, checkpoint: null, ...none, verified, unverified: 0, swept });
+    await run('broken');
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveTextContent('The audit chain is broken: the hub');
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveClass('text-red-800');
+    // the page computes nothing of its own: it shows the hub's state as it comes, whatever the other fields hold
+    answer = () => ({ ok: true, state: 'pending', head, checkpoint: null, ...none, verified, unverified: 0, swept });
+    await run('pending');
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveClass('text-gray-800');
   });
 
   it('shows no verification to members and works before the log is verified', async () => {

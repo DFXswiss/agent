@@ -1,5 +1,6 @@
 {
   "ok": true,
+  "state": "pending",
   "head": {
     "seq": 120,
     "hash": "abababababababababababababababababababababababababababababababab"

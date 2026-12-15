@@ -291,7 +291,13 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         if not member_org(request, org) or not hub.orgs[org].log.state.is_admin(cast(str, request.user)):
             return 404, {"error": "not_found"}
         head = {"seq": len(found.audit), "hash": "0" * 64}
-        stored = {"verified": {**head, "at": None}, "unverified": 0, "broken_seq": None, "swept": None}
+        stored = {
+            "state": "intact",
+            "verified": {**head, "at": None},
+            "unverified": 0,
+            "broken_seq": None,
+            "swept": None,
+        }
         return 200, {"ok": True, "head": head, "checkpoint": None, **stored}
 
     def account_audit(request: Request, body: Any) -> tuple[int, Any]:

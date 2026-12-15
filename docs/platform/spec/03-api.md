@@ -2898,11 +2898,12 @@ other organizations, of workgroups the reader cannot read (a `task.create` there
 row a reader does not see.
 - Endpoint: `GET /v1/orgs/{org}/audit/verify`
   - Right: org:admin
-  - Request → Response: → `{ok,head:{seq,hash},checkpoint,verified:{seq,hash,at},unverified,broken_seq,swept}`
+  - Request → Response: → `{ok,state,head:{seq,hash},checkpoint,verified:{seq,hash,at},unverified,broken_seq,swept}`
   - Notes: the answer reads what the hub job `audit.verify` verified and stored (`hub.audit_verify`, ADR-1191 §4, `agent_hub.audit.verification`) and recomputes no hash, so it holds 100 ms at any length of the chain.
     The job verifies the rows after the last verified one in steps of at most 500 rows (`verified`: the last verified row and the time of the job's newest step, `{seq: 0, hash: "0" * 64, at: null}` before its first step), and again every row from `seq` 1 at most once a day (`swept`: `{started_at,seq}` of the newest complete sweep, or null).
     `unverified` is the number of rows of `head` after `verified`; `broken_seq` the first row the job found that does not verify, or null.
     `ok` is true when no such row was found and the newest checkpoint holds (its signature and the stored hash at its `seq`), or none exists yet.
+    `state` is the hub's one statement about the chain, which a client shows as it comes: `broken_row` when a row was found that does not verify (`broken_seq`), `broken` when the checkpoint does not hold, `pending` while `unverified` is above 0, `intact` otherwise.
     The operator's `agent-hub audit verify` recomputes the whole chain itself (`agent_hub.audit.query.verify`)
 - Endpoint: `POST /v1/telemetry/ui`
   - Right: anon

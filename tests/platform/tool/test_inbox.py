@@ -442,6 +442,7 @@ def test_audit(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     ]
     verified = tool.run("audit", "--org", org, "--verify")[1]
     assert (verified["ok"], verified["head"]["seq"], verified["checkpoint"]) == (True, 6, None)
+    assert verified["state"] == "intact"
     assert verified["verified"] == {"seq": 6, "hash": "0" * 64, "at": None}
     assert (verified["unverified"], verified["broken_seq"], verified["swept"]) == (0, None, None)
     # an older hub sends no stored verification: the tool names each field null
@@ -450,7 +451,7 @@ def test_audit(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
         {"ok": True, "head": {"seq": 6, "hash": "0" * 64}, "checkpoint": None},
     )
     older = tool.run("audit", "--org", org, "--verify")[1]
-    assert [older[name] for name in ("verified", "unverified", "broken_seq", "swept")] == [None] * 4
+    assert [older[name] for name in ("state", "verified", "unverified", "broken_seq", "swept")] == [None] * 5
     del hub.hooks[("GET", f"/v1/orgs/{org}/audit/verify")]
     assert other.run("audit", "--org", org, "--verify")[1]["hub_error"] == "not_found"
     for argv in (("--verify",), ("--action", "x"), ("--org", org, "--action", "Bad"), ("--org", org, "--wg", "x")):

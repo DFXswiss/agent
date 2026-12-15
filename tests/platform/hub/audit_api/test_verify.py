@@ -47,6 +47,7 @@ def test_an_intact_chain_verifies(watch: Watch) -> None:
     seq, digest = head(watch)
     assert verification(watch) == {
         "ok": True,
+        "state": "pending",
         "head": {"seq": seq, "hash": digest},
         "checkpoint": None,
         "verified": {"seq": 0, "hash": EMPTY_HASH, "at": None},
@@ -60,7 +61,7 @@ def test_an_intact_chain_verifies(watch: Watch) -> None:
     assert run_verify(watch.hub.app.state.hub) == 1
     body = verification(watch)
     assert body["verified"] == {"seq": seq, "hash": digest, "at": format_time(watch.now())}
-    assert (body["ok"], body["unverified"], body["broken_seq"]) == (True, 0, None)
+    assert (body["ok"], body["state"], body["unverified"], body["broken_seq"]) == (True, "intact", 0, None)
     assert body["swept"] == {"started_at": format_time(watch.now()), "seq": seq}
     written = checkpoint_now(watch)
     assert written is not None

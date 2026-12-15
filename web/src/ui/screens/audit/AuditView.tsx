@@ -6,9 +6,9 @@
 // <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" (section 4.0a; the name when
 // the task's name is in the store, else the handle) –, action, result, the decrypted names of target, workgroup, task and device where the client has them,
 // and a link to the referenced event. "Load more" pages with the hub's cursor. Admins verify the chain
-// (`GET /v1/orgs/{org}/audit/verify`) and see the result as the hub stored it (ADR-1191): intact, broken (at the row
-// the hub names), or not every row verified yet; the last verified row with its time, the rows not verified yet, the
-// newest re-check from row 1, the head and the newest checkpoint.
+// (`GET /v1/orgs/{org}/audit/verify`) and see the result as the hub stored it (ADR-1191): the hub's `state` (intact,
+// not every row verified yet, broken, broken at the row of `broken_seq`), the last verified row with its time, the
+// rows not verified yet, the newest re-check from row 1, the head and the newest checkpoint.
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
@@ -33,8 +33,8 @@ import {
   NO_FILTERS,
   parseFilters,
   targetName,
-  verifyVerdict,
-  type VerifyVerdict,
+  type VerifyResult,
+  type VerifyState,
 } from '../../../core/monitoring/audit';
 import { DEVICE, USER } from '../../../core/log/state';
 import { DEVICE_PROFILE, selectDeviceLabels } from '../../../core/org/devices';
@@ -259,22 +259,25 @@ function Filters(props: {
   );
 }
 
-/** The colour of each statement about the chain: green only for an intact chain, red for a broken one, neutral while
- * the hub has not verified every row yet. */
-const VERDICT_CLASS: Readonly<Record<VerifyVerdict, string>> = {
+/** The colour of each `state` the hub sends: green only for an intact chain, red for a broken one, neutral while the
+ * hub has not verified every row yet. */
+const STATE_CLASS: Readonly<Record<VerifyState, string>> = {
   intact: 'font-medium text-green-800',
   pending: 'font-medium text-gray-800',
   broken: 'font-medium text-red-800',
-  'broken-row': 'font-medium text-red-800',
+  broken_row: 'font-medium text-red-800',
 };
 
-/** The catalog text of each statement; `broken-row` names the row (`audit.verify.broken-row`). */
-const VERDICT_KEY: Readonly<Record<VerifyVerdict, string>> = {
+/** The catalog text of each `state`; `broken_row` names the row of `broken_seq` (`audit.verify.broken-row`). */
+const STATE_KEY: Readonly<Record<VerifyState, string>> = {
   intact: 'audit.verify.ok',
   pending: 'audit.verify.pending',
   broken: 'audit.verify.broken',
-  'broken-row': 'audit.verify.broken-row',
+  broken_row: 'audit.verify.broken-row',
 };
+
+/** The hub's `state`; an older hub sends none, and the page then says what its `ok` says, as before. */
+const shownState = (result: VerifyResult): VerifyState => result.state ?? (result.ok ? 'intact' : 'broken');
 
 function Verify({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
@@ -308,12 +311,12 @@ function Verify({ org }: { readonly org: string }) {
           className="flex flex-col gap-1 text-sm"
           data-testid="audit.verify.result"
           data-ok={String(result.ok)}
-          data-state={verifyVerdict(result)}
+          data-state={shownState(result)}
         >
-          <span className={VERDICT_CLASS[verifyVerdict(result)]} data-testid="audit.verify.verdict">
-            {result.stored?.brokenSeq != null
-              ? t('audit.verify.broken-row', { seq: number(result.stored.brokenSeq) })
-              : t(VERDICT_KEY[verifyVerdict(result)])}
+          <span className={STATE_CLASS[shownState(result)]} data-testid="audit.verify.verdict">
+            {shownState(result) === 'broken_row'
+              ? t(STATE_KEY.broken_row, { seq: number(result.stored!.brokenSeq!) })
+              : t(STATE_KEY[shownState(result)])}
           </span>
           {result.stored !== null && (
             <>

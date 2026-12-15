@@ -694,8 +694,14 @@ export interface StoredVerification {
   readonly swept: { readonly startedAt: string; readonly seq: number } | null;
 }
 
+/** The hub's statement about the chain (`state` of the answer, ADR-1191), shown as it comes. */
+export const VERIFY_STATES = ['intact', 'pending', 'broken', 'broken_row'] as const;
+export type VerifyState = (typeof VERIFY_STATES)[number];
+
 export interface VerifyResult {
   readonly ok: boolean;
+  /** Null when the hub sent none (a hub before ADR-1191). */
+  readonly state: VerifyState | null;
   readonly head: { readonly seq: number; readonly hash: string };
   readonly checkpoint: Checkpoint | null;
   /** Null when the hub sent no stored verification (a hub before ADR-1191). */
@@ -745,22 +751,17 @@ export function parseVerify(body: unknown): VerifyResult {
     point === null
       ? null
       : { hub_key_id: point.hub_key_id, seq: point.seq, hash: point.hash, published_at: point.published_at };
-  return { ok: body.ok, head: { seq: body.head.seq, hash: body.head.hash }, checkpoint, stored: parseStored(body) };
+  const state = body.state;
+  if (state !== undefined && !VERIFY_STATES.includes(state as VerifyState)) throw new HubError('unavailable', 200);
+  return {
+    ok: body.ok,
+    state: state === undefined ? null : (state as VerifyState),
+    head: { seq: body.head.seq, hash: body.head.hash },
+    checkpoint,
+    stored: parseStored(body),
+  };
 }
 
-/**
- * Which statement the page makes about the hub's answer, from its fields only: `broken-row` when the hub found a row
- * that does not verify, `broken` when `ok` is false otherwise (the checkpoint), `pending` while rows of the head are not
- * verified yet, `intact` only when `ok` is true, no row was found broken and no row is left unverified.
- */
-export type VerifyVerdict = 'intact' | 'pending' | 'broken' | 'broken-row';
-
-export function verifyVerdict(result: VerifyResult): VerifyVerdict {
-  if (result.stored !== null && result.stored.brokenSeq !== null) return 'broken-row';
-  if (!result.ok) return 'broken';
-  if (result.stored !== null && result.stored.unverified > 0) return 'pending';
-  return 'intact';
-}
 
 /** Where the referenced event of a row is shown: the session detail, else the task page; null without one. */
 export function eventLink(org: string, row: AuditRow): string | null {

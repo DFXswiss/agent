@@ -59,6 +59,15 @@
         }
       ]
     },
+    "state": {
+      "description": "the hub's one statement about the chain, which a client shows as it comes: broken_row when a row was found that does not verify (broken_seq), broken when the newest checkpoint does not hold, pending while rows of head are not verified yet (unverified above 0), intact otherwise (ADR-1191). Sent by every hub since that change.",
+      "enum": [
+        "intact",
+        "pending",
+        "broken",
+        "broken_row"
+      ]
+    },
     "verified": {
       "description": "the last row the hub job audit.verify verified (every row up to it verifies and links from seq 1) and the time of the job's newest step; seq 0 with the empty hash and at null before its first step (ADR-1191). Sent by every hub since that change.",
       "type": "object",

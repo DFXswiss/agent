@@ -547,7 +547,7 @@ describe('audit slice', () => {
     expect(verifyState(t.store.getState().audit, ORG)).toEqual({
       status: 'ready',
       code: null,
-      result: { ok: true, head, checkpoint: null, stored: null },
+      result: { ok: true, state: null, head, checkpoint: null, stored: null },
       at: T0,
     });
     // the stored verification of the hub's job (ADR-1191), as the hub sent it
@@ -557,8 +557,15 @@ describe('audit slice', () => {
       broken_seq: null,
       swept: { started_at: '2026-11-21T11:00:00.000Z', seq: 2 },
     };
-    t.client.on(`GET /v1/orgs/${ORG}/audit/verify`, () => ({ ok: true, head, checkpoint: null, ...stored }));
+    t.client.on(`GET /v1/orgs/${ORG}/audit/verify`, () => ({
+      ok: true,
+      state: 'pending',
+      head,
+      checkpoint: null,
+      ...stored,
+    }));
     await verifyAudit(t.context, ORG);
+    expect(verifyState(t.store.getState().audit, ORG).result?.state).toBe('pending');
     expect(verifyState(t.store.getState().audit, ORG).result?.stored).toEqual({
       verified: stored.verified,
       unverified: 1,

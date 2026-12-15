@@ -37,7 +37,10 @@ the full check does (`checkpoint_valid`: its signature and the stored hash at it
 (`{seq: 0, hash: "0" * 64, at: null}` before the job's first step), `unverified` the rows of the head after it,
 `broken_seq` the lower of the rows the tail and the sweep found that do not verify (null when neither found one),
 `swept` the newest complete sweep (`{started_at, seq}`, null before the first). `ok` is true when no row was found that
-does not verify and the checkpoint holds (or none exists yet).
+does not verify and the checkpoint holds (or none exists yet). `state` is the hub's one statement about the chain
+(`verdict`), which a client shows as it comes: `broken_row` when a row was found that does not verify (`broken_seq`),
+`broken` when the checkpoint does not hold, `pending` while rows of the head are not verified yet (`unverified` above
+0), `intact` otherwise.
 
 **Where the cursors start** (`chain_start`): at the row before `seq` 1 (`seq` 0, no hash). It is the one place that
 names where the tail and every sweep start.
@@ -254,6 +257,18 @@ def run_verify(context: Any) -> int:
     return verify_pass(context.pool.connection, context.clock)
 
 
+def verdict(*, broken: bool, checkpoint_ok: bool, unverified: int) -> str:
+    """The `state` of the answer (module docstring): `broken_row` when a row was found that does not verify, `broken`
+    when the checkpoint does not hold, `pending` while rows of the head are not verified yet, else `intact`."""
+    if broken:
+        return "broken_row"
+    if not checkpoint_ok:
+        return "broken"
+    if unverified > 0:
+        return "pending"
+    return "intact"
+
+
 def stored_verification(connection: Connection, hub_key_id: str, hub_public_key: bytes) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/audit/verify` (module docstring); `connection` must not be inside a
     transaction."""
@@ -268,8 +283,10 @@ def stored_verification(connection: Connection, hub_key_id: str, hub_public_key:
     swept = None
     if state.swept_started_at is not None and state.swept_seq is not None:
         swept = {"started_at": format_time(state.swept_started_at), "seq": state.swept_seq}
+    unverified = max(head_seq - state.seq, 0)
     return {
         "ok": not broken and checkpoint_ok,
+        "state": verdict(broken=bool(broken), checkpoint_ok=checkpoint_ok, unverified=unverified),
         "head": {"seq": head_seq, "hash": head_hash},
         "checkpoint": None if checkpoint is None else checkpoint_json(checkpoint),
         "verified": {
@@ -277,7 +294,7 @@ def stored_verification(connection: Connection, hub_key_id: str, hub_public_key:
             "hash": EMPTY_HASH if state.hash is None else state.hash,
             "at": None if state.checked_at is None else format_time(state.checked_at),
         },
-        "unverified": max(head_seq - state.seq, 0),
+        "unverified": unverified,
         "broken_seq": min(broken) if broken else None,
         "swept": swept,
     }
