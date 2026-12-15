@@ -77,6 +77,15 @@ def open_hold(connection: Connection, session: UUID | str) -> OpenHold | None:
     return None if row is None else _hold(row)
 
 
+def held_sessions(connection: Connection, sessions: Sequence[UUID]) -> set[UUID]:
+    """The sessions of `sessions` with an open hold: one statement for all of them on the partial unique index of the
+    open hold (the attention derivation, `agent_hub.attention.store`)."""
+    rows = connection.execute(
+        "SELECT session_id FROM hub.urgency_hold WHERE session_id = ANY(%s) AND released_at IS NULL", (list(sessions),)
+    ).fetchall()
+    return {UUID(str(row[0])) for row in rows}
+
+
 def percent_text(value: float) -> str:
     """A figure in percent as the audit holds it: two decimals, cut off (module docstring)."""
     return f"{math.floor(value * 100) / 100:.2f}"

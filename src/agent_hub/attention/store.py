@@ -14,8 +14,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    to the commit, so a transaction never waits for the audit lock while it holds an attention row: the attention row
    adds no cycle to the existing lock order (the order of the task, session and audit locks among the other writers is
    unchanged by this area);
-2. reads the inputs (`read_inputs`; the open hold of the urgency rule, `agent_hub.urgency.store.open_hold`, only while
-   the switch `urgency_quota_pause` is on, ADR-1148) and derives the record (`agent_hub.attention.derive`);
+2. reads the inputs (`read_inputs_all`; the open holds of the urgency rule, `agent_hub.urgency.store.held_sessions`,
+   only while the switch `urgency_quota_pause` is on, ADR-1148) and derives the record (`agent_hub.attention.derive`);
 3. writes only on a change; `updated_at` grows strictly per row (at least 1 µs past the stored value), so a client
    that keeps the newest record by `updated_at` never drops a later write as stale. `seq` counts the occasions: +1
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
@@ -26,10 +26,16 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
    subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state.
+
+`refresh_all(connection, task_ids, now, effects)` does the same for several tasks with each step once for all of them
+(ADR-1191: a request that ends the work of many tasks, `agent_hub.tasks.completion.report`): the audit lock once, the
+attention rows locked in the order of their task IDs, the inputs read and the changed records written together, the
+frames and signals in that order. `refresh` is `refresh_all` of one task.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -111,7 +117,7 @@ class Stored:
 
 @dataclass(frozen=True)
 class Read:
-    """What `read_inputs` found: the derivation inputs, the counters and the task's last state change."""
+    """What `read_inputs_all` found for a task: the derivation inputs, the counters and the task's last state change."""
 
     inputs: Inputs
     subagents_total: int
@@ -207,16 +213,17 @@ def _credit_exhausted(connection: Connection, inputs: tuple[Any, ...], now: date
     return credit.exhausted(connection, org_id, now)
 
 
-def _held(connection: Connection, main_id: UUID | None) -> bool:
-    """Whether the main session has an open hold of the urgency rule (rule 2a a, which counts it only for a live main
-    session; ADR-1148 section 7) - read only while the switch `urgency_quota_pause` is on: switched off the rule is not
-    asked at all."""
+def _held(connection: Connection, main_ids: Sequence[UUID | None]) -> set[UUID]:
+    """The main sessions of `main_ids` with an open hold of the urgency rule (rule 2a a, which counts it only for a live
+    main session; ADR-1148 section 7), one statement for all of them on the partial index of the open hold - read only
+    while the switch `urgency_quota_pause` is on: switched off the rule is not asked at all."""
     from agent_hub.urgency import rule  # noqa: PLC0415 - the urgency area derives tasks through this module
     from agent_hub.urgency import store as urgency  # noqa: PLC0415 - as above
 
-    if main_id is None or not rule.enabled():
-        return False
-    return urgency.open_hold(connection, main_id) is not None
+    sessions = [main_id for main_id in main_ids if main_id is not None]
+    if not sessions or not rule.enabled():
+        return set()
+    return urgency.held_sessions(connection, sessions)
 
 
 def person_input(task: str) -> str:
@@ -235,44 +242,109 @@ def person_input(task: str) -> str:
     )
 
 
-def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> Read:
-    """The inputs of the derivation of a known task."""
-    row = cast(
-        tuple[Any, ...],
-        connection.execute(
-            _INPUTS.format(person=person_input("t.id")),
-            {"task": task_id, "running": list(RUNNING_OPERATION_STATES), "now": now},
-        ).fetchone(),
-    )
-    state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent, org_id = row[:10]
-    turn, prompt, main_working, subagent_working, total, active, running, device, assigned_to, pulls_open = row[10:20]
-    github_wait, retry_until, person, asked_since, shown = row[20:25]
-    last_turn: tuple[Operation, ...] = ()
-    if turn is not None:
+_INPUTS_ALL = (
+    "SELECT k.task, x.* FROM unnest(%(tasks)s::uuid[]) AS k(task) CROSS JOIN LATERAL ("
+    + _INPUTS.replace("%(task)s", "k.task")
+    + ") x"
+)
+"""`_INPUTS` of several tasks at once (`read_inputs_all`), each row after its task's ID; `{person}` as in `_INPUTS`."""
+_LAST_TURNS = (
+    "SELECT k.n, x.id, x.type, x.state, x.error_code"
+    " FROM unnest(%(sessions)s::uuid[], %(turns)s::timestamptz[], %(prompts)s::timestamptz[]) WITH ORDINALITY"
+    " AS k(session, turn, prompt, n) CROSS JOIN LATERAL ("
+    + _LAST_TURN.replace("%(session)s", "k.session").replace("%(turn)s", "k.turn").replace("%(prompt)s", "k.prompt")
+    + ") x"
+)
+"""`_LAST_TURN` of several main sessions at once (`read_inputs_all`), each with its position (from 1)."""
+_ASKED_ALL = (
+    "SELECT k.n, x.id, x.type, x.state, x.error_code FROM unnest(%(tasks)s::uuid[], %(persons)s::timestamptz[],"
+    " %(sinces)s::timestamptz[], %(shown)s::uuid[], %(working)s::uuid[], %(turns)s::timestamptz[]) WITH ORDINALITY"
+    " AS k(task, person, since, shown, working, turn, n) CROSS JOIN LATERAL ("
+    + _ASKED.replace("%(task)s", "k.task")
+    .replace("%(person)s", "k.person")
+    .replace("%(since)s", "k.since")
+    .replace("%(shown)s", "k.shown")
+    .replace("%(working)s", "k.working")
+    .replace("%(turn)s", "k.turn")
+    + ") x"
+)
+"""`_ASKED` of several tasks at once (`read_inputs_all`), each with its position (from 1)."""
+
+
+def _ids(task_ids: Sequence[UUID | str]) -> list[UUID]:
+    """The task IDs as UUIDs, for an array parameter."""
+    return [UUID(str(task_id)) for task_id in task_ids]
+
+
+def read_inputs_all(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> dict[UUID, Read]:
+    """The inputs of the derivation of known tasks (at least one, each with its task row), by task: each query once
+    for all of them (ADR-1191)."""
+    ordered = list(task_ids)
+    found_rows = connection.execute(
+        _INPUTS_ALL.format(person=person_input("t.id")),
+        {"tasks": ordered, "running": list(RUNNING_OPERATION_STATES), "now": now},
+    ).fetchall()
+    rows_by_task = {cast(UUID, row[0]): tuple(row[1:]) for row in found_rows}
+    turns = [task_id for task_id in ordered if rows_by_task[task_id][10] is not None]
+    last_turns: dict[UUID, list[Operation]] = {task_id: [] for task_id in ordered}
+    if turns:
         found = connection.execute(
-            _LAST_TURN,
+            _LAST_TURNS,
             {
-                "session": main_id,
-                "turn": turn,
-                "prompt": prompt or _NO_PROMPT,
+                "sessions": [rows_by_task[task_id][3] for task_id in turns],
+                "turns": [rows_by_task[task_id][10] for task_id in turns],
+                "prompts": [rows_by_task[task_id][11] or _NO_PROMPT for task_id in turns],
                 "succeeded": SUCCEEDED,
                 "refused": sorted(REFUSED_STATES),
                 "codes": list(BLOCKING_CODES),
             },
         ).fetchall()
-        last_turn = tuple(Operation(*operation) for operation in found)
-    held = _held(connection, main_id)
-    asked = connection.execute(
-        _ASKED,
+        for row in found:
+            last_turns[turns[int(row[0]) - 1]].append(Operation(*row[1:]))
+    held = _held(connection, [rows_by_task[task_id][3] for task_id in ordered])
+    found = connection.execute(
+        _ASKED_ALL,
         {
-            "task": task_id,
-            "person": person or _NO_PROMPT,
-            "since": asked_since or _NO_PROMPT,
-            "shown": shown,
-            "working": main_id if main_state == WORKING else None,
-            "turn": turn,
+            "tasks": ordered,
+            "persons": [rows_by_task[task_id][22] or _NO_PROMPT for task_id in ordered],
+            "sinces": [rows_by_task[task_id][23] or _NO_PROMPT for task_id in ordered],
+            "shown": [rows_by_task[task_id][24] for task_id in ordered],
+            "working": [
+                rows_by_task[task_id][3] if rows_by_task[task_id][4] == WORKING else None for task_id in ordered
+            ],
+            "turns": [rows_by_task[task_id][10] for task_id in ordered],
         },
-    ).fetchone()
+    ).fetchall()
+    asked = {ordered[int(row[0]) - 1]: Operation(*row[1:]) for row in found}
+    untold = _conflicts_untold(connection, [task_id for task_id in ordered if rows_by_task[task_id][0] == "idle"], now)
+    return {
+        task_id: _read(
+            connection,
+            rows_by_task[task_id],
+            now,
+            last_turn=tuple(last_turns[task_id]),
+            asked=asked.get(task_id),
+            untold=task_id in untold,
+            held=rows_by_task[task_id][3] in held,
+        )
+        for task_id in ordered
+    }
+
+
+def _read(
+    connection: Connection,
+    row: tuple[Any, ...],
+    now: datetime,
+    *,
+    last_turn: tuple[Operation, ...],
+    asked: Operation | None,
+    untold: bool,
+    held: bool,
+) -> Read:
+    """The `Read` of one task from its `_INPUTS` row and what `read_inputs_all` found for it."""
+    state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent, org_id = row[:10]
+    _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to, pulls_open = row[10:20]
+    github_wait, retry_until = row[20:22]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -280,7 +352,7 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         main_state=main_state,
         main_reason=main_reason,
         last_turn=last_turn,
-        asked=None if asked is None else Operation(*asked),
+        asked=asked,
         device_assigned=bool(device),
         operation_running=bool(running),
         main_working=bool(main_working),
@@ -296,35 +368,40 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
         retry_until=retry_until,  # the query keeps only a time that has not passed
         pulls_open=bool(pulls_open),
-        conflict_untold=state == "idle" and _conflict_untold(connection, task_id, now),
+        conflict_untold=state == "idle" and untold,
     )
     return Read(inputs, int(total), int(active), state_at)
 
 
-def _conflict_untold(connection: Connection, task_id: UUID | str, now: datetime) -> bool:
-    """Whether a link the task watches is in a stored conflict that no session was told of past the bound (rule 6;
-    ADR-608 amendment of 2026-12-12) - read only for an idle task, the only state rule 6 decides."""
+def _conflicts_untold(connection: Connection, task_ids: list[UUID], now: datetime) -> set[UUID]:
+    """The tasks of which a link they watch is in a stored conflict that no session was told of past the bound (rule
+    6; ADR-608 amendment of 2026-12-12) - read only for idle tasks, the only state rule 6 decides."""
+    if not task_ids:
+        return set()
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area refreshes this record
 
-    return watch.task_untold(connection, task_id, now=now)
+    return watch.tasks_untold(connection, task_ids, now=now)
 
 
-def _lock(connection: Connection, task_id: UUID | str, now: datetime) -> tuple[Stored, bool] | None:
-    """The task's attention row held `FOR UPDATE` and whether this call inserted it; None for an unknown task. A
-    captured task without a session gets its record too (`done/unstarted`: no agent works on it, ADR-107 section 6,
-    HOT-53)."""
+def _lock(connection: Connection, task_ids: list[UUID], now: datetime) -> dict[UUID, tuple[Stored, bool]]:
+    """The tasks' attention rows held `FOR UPDATE` (in the order of their task IDs) and whether this call inserted
+    each; an unknown task is left out. A captured task without a session gets its record too (`done/unstarted`: no
+    agent works on it, ADR-107 section 6, HOT-53)."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     inserted = connection.execute(
         "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
         " subagents_total, subagents_active, updated_at)"
         " SELECT t.id, t.org_id, t.wg_id, t.owner_id, 'working', 'queued', t.state_at, 1, 0, 0, %s FROM hub.task t"
-        " WHERE t.id = %s ON CONFLICT (task_id) DO NOTHING RETURNING task_id",
-        (now, task_id),
-    ).fetchone()
-    row = connection.execute(
-        f"SELECT {_STORED} FROM hub.task_attention WHERE task_id = %s FOR UPDATE", (task_id,)
-    ).fetchone()
-    return None if row is None else (Stored(*row), inserted is not None)
+        " WHERE t.id = ANY(%s::uuid[]) ORDER BY t.id ON CONFLICT (task_id) DO NOTHING RETURNING task_id",
+        (now, task_ids),
+    ).fetchall()
+    new = {cast(UUID, row[0]) for row in inserted}
+    found = connection.execute(
+        f"SELECT task_id, {_STORED} FROM hub.task_attention WHERE task_id = ANY(%s::uuid[]) ORDER BY task_id"
+        " FOR UPDATE",
+        (task_ids,),
+    ).fetchall()
+    return {cast(UUID, row[0]): (Stored(*row[1:]), row[0] in new) for row in found}
 
 
 def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datetime) -> Stored:
@@ -409,46 +486,78 @@ def announce(connection: Connection, task_id: UUID | str, now: datetime, effects
 
 
 def refresh(connection: Connection, task_id: UUID | str, now: datetime, effects: Effects) -> bool:
-    """Derive and store the record of a task in the caller's transaction (module docstring); whether it changed."""
-    locked = _lock(connection, task_id, now)
-    if locked is None:
-        return False
-    current, new = locked
-    read = read_inputs(connection, task_id, now)  # known: the attention row was inserted from the task row
-    stored = _next(current, new, derive(read.inputs), read, now)
-    if stored == current and not new:
-        return False
+    """Derive and store the record of a task in the caller's transaction (module docstring); whether it changed
+    (`refresh_all` of the one task)."""
+    return bool(refresh_all(connection, [task_id], now, effects))
+
+
+_WRITE_ALL = (
+    "UPDATE hub.task_attention a SET category = k.category, reason = k.reason, ref_kind = k.ref_kind,"
+    " ref_id = k.ref_id, since = k.since, seq = k.seq, subagents_total = k.subagents_total,"
+    " subagents_active = k.subagents_active, wait_until = k.wait_until,"
+    " updated_at = GREATEST(%s, a.updated_at + interval '1 microsecond')"
+    " FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::text[], %s::uuid[], %s::timestamptz[], %s::int[], %s::int[],"
+    " %s::int[], %s::timestamptz[]) AS k(task_id, category, reason, ref_kind, ref_id, since, seq, subagents_total,"
+    " subagents_active, wait_until) WHERE a.task_id = k.task_id"
+)
+"""The changed records of `refresh_all`, in one statement."""
+
+
+def refresh_all(connection: Connection, task_ids: Sequence[UUID | str], now: datetime, effects: Effects) -> set[UUID]:
+    """Derive and store the records of tasks in the caller's transaction (module docstring), each step once for all of
+    them (ADR-1191): the rows locked in the order of their task IDs, the inputs read, the changed records written and
+    read back together; the frames and signals in the order of the task IDs. The tasks whose record changed."""
+    ids = sorted(set(_ids(task_ids)))
+    locked = _lock(connection, ids, now) if ids else {}
+    if not locked:  # no task, or only unknown ones
+        return set()
+    reads = read_inputs_all(connection, list(locked), now)
+    changed: dict[UUID, tuple[Stored, Stored, bool, Read]] = {}
+    for task_id, (current, new) in locked.items():
+        read = reads[task_id]  # known: the attention row was inserted from the task row
+        stored = _next(current, new, derive(read.inputs), read, now)
+        if stored != current or new:
+            changed[task_id] = (current, stored, new, read)
+    if not changed:
+        return set()
+    written = [(task_id, entry[1]) for task_id, entry in changed.items()]
+    columns = (
+        "category",
+        "reason",
+        "ref_kind",
+        "ref_id",
+        "since",
+        "seq",
+        "subagents_total",
+        "subagents_active",
+        "wait_until",
+    )
     connection.execute(
-        "UPDATE hub.task_attention SET category = %s, reason = %s, ref_kind = %s, ref_id = %s, since = %s, seq = %s,"
-        " subagents_total = %s, subagents_active = %s, wait_until = %s,"
-        " updated_at = GREATEST(%s, updated_at + interval '1 microsecond') WHERE task_id = %s",
+        _WRITE_ALL,
         (
-            stored.category,
-            stored.reason,
-            stored.ref_kind,
-            stored.ref_id,
-            stored.since,
-            stored.seq,
-            stored.subagents_total,
-            stored.subagents_active,
-            stored.wait_until,
             now,
-            task_id,
+            [task_id for task_id, _stored in written],
+            *([getattr(stored, name) for _task_id, stored in written] for name in columns),
         ),
     )
-    effects.org_frame(stored.org_id, FRAME, row_json(connection, task_id) or {}, wg_id=stored.wg_id)
-    # A row created late for an older task (before the backfill reached it) describes a known state: no signal.
-    fresh = not new or stored.since >= now
-    if stored.category in OCCASIONS and fresh and (new or stored.seq != current.seq):
-        effects.signal(
-            SIGNAL,
-            task_id=UUID(str(task_id)),
-            org_id=stored.org_id,
-            wg_id=stored.wg_id,
-            owner_id=stored.owner_id,
-            category=stored.category,
-            reason=stored.reason,
-            seq=stored.seq,
-            task_state=read.inputs.task_state,
-        )
-    return True
+    found = connection.execute(
+        f"SELECT {ROW_COLUMNS} FROM hub.task_attention a WHERE a.task_id = ANY(%s::uuid[])", (list(changed),)
+    ).fetchall()
+    records = {cast(UUID, row[0]): attention_json(row) for row in found}
+    for task_id, (current, stored, new, read) in changed.items():
+        effects.org_frame(stored.org_id, FRAME, records.get(task_id) or {}, wg_id=stored.wg_id)
+        # A row created late for an older task (before the backfill reached it) describes a known state: no signal.
+        fresh = not new or stored.since >= now
+        if stored.category in OCCASIONS and fresh and (new or stored.seq != current.seq):
+            effects.signal(
+                SIGNAL,
+                task_id=task_id,
+                org_id=stored.org_id,
+                wg_id=stored.wg_id,
+                owner_id=stored.owner_id,
+                category=stored.category,
+                reason=stored.reason,
+                seq=stored.seq,
+                task_state=read.inputs.task_state,
+            )
+    return set(changed)

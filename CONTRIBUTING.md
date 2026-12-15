@@ -197,15 +197,38 @@ The review does not change files.
   A pull request becomes ready on the light checks alone.
   `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
   Never set a label to start a heavy suite; start one by hand only when a person asks for it.
-- **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without blocking defects.
+- **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
   A heavy suite that did not run is no missing check: it runs only by hand.
+  `github.merge` and auto-merge enforce the light checks on exactly the merged head, whatever the workgroup's merge criteria say ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10).
+  The light checks are the ones the trusted `.github/pr-guard.json` of the default branch names: here `check` of `platform-pr-check` (`lifecycle`), which needs a run, and `static` of `platform-static` (`workflow_approval`), which counts once it ran, since the gate starts it only for its paths.
+  Per workflow and check name the newest run on the head decides: a run cancelled because a newer run of the same name replaced it is no result, a newest run that is cancelled or failed is.
+  A skipped check run is no success; a skipped workflow run checked nothing, so an older run of that workflow on the head that did work decides, and a workflow whose only runs are skipped did not pass.
+  Every other head is refused with `rights_denied` and `checks_rule=<code>`: `light_failed`, `light_pending`, `light_missing` or `light_unreadable`.
+  A release pull request's light checks are the push runs of its head commit (ADR-957), and they count as such.
   The release pull request `staging` -> `main` needs more before its merge: every heavy suite, started by hand, green on its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md)).
   Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status per heavy suite (`release gate / <suite>`), one per record (`release gate / release review`, `release gate / Cloudflare security review`) and the overall `release gate`, which `main` requires: a suite not started or still running is `pending`, never `failure`.
   The release pull request is opened by the release automation, whose events start no workflow, so a person first closes and reopens it;
   the gate's required run then cancels itself while the gate is `pending`, and once the suites ended and the records are posted a person re-runs that run, which ends green only when `release gate` is `success`.
+- **A merge never waives Review 2 or any fix** (owner decision of 2026-12-14, [ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), in the owner's words: „dir ist schon klar dass ein merge nicht bedeutet auf review 2 und allfällige fixes zu verzichten?“
+  Before a merge, the Review 1 and Review 2 comments name exactly the head that is merged, and Review 2 reports zero defects.
+  A review of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
+  A Review 2 the A38 guard carries over a head that only merged the base branch ([ADR-1193](docs/platform/adr/1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) counts for Ready only, never for the merge: such a head needs a Review 1 and a Review 2 that both name it.
+  Where the approval policy names a model for Review 2 of the base (`review2_model`), a Review 2 of another model does not count.
+  An `n_a` Review 2 of a Markdown-only pull request names no model (its lanes carry none), so on such a base it does not count either: the merge is refused with `review2_model`, and a Review 2 with pass lanes of that model is needed.
+  A repository's override that leaves out a base the central policy lists keeps that base's reviews and model.
+  `one_review_authors` of `.github/pr-guard.json` does not waive Review 2 for a merge: every merge needs Review 1 and a defect-free Review 2 of the merged head, whoever opened the pull request.
+  The account that opens the platform's own pull requests is listed there, so that waiver would let exactly the merges of this incident through with Review 1 only.
+  `github.merge` and auto-merge refuse every other head with `rights_denied` and `review_rule=<code>`: `review1_missing`, `review2_missing`, `review_head_mismatch`, `review2_defects`, `review2_model` or `review_unreadable`.
+  The release pull requests of the release automation keep their own rules.
+  A merge outside the platform passes no such check, so the hub records an open obligation for a merged pull request of a task whose reviews at the merged head were not complete and clean, whoever merged it.
+  It learns of the merge from the device's report of the task's pull request and, for a core repository, from its own state of the pull requests ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
+  The platform then instructs that task: run the missing reviews at the merged head, post them on the merged pull request, and fix every defect in a follow-up pull request of the task into the base branch.
+  The obligation is met only when those review comments exist and, after a Review 2 defect, the fix pull request is merged.
+  Until then the task is not done, and the link is shown as "merged, review pending" or "merged, fix pending": on the web page "Pull requests" of the workgroup, whose sub-page "Merged, reviews or fixes pending" lists every such link, in `agent-platform pr list --obligations` and in `pr show` of the pull request.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   where this file says "a human merges", agent.dfx.swiss merges instead while a person switched auto-merge on for the task (working mode `auto_merge`) or for the pull request - never by default, never a session or a model, only into an allowed base (`develop`),
-  only with the organization's separate merge account and only once every condition of ADR-695 §3 holds on exactly the current head (stricter than **Merge** above: a Review 2 without any defect).
+  only with the organization's separate merge account and only once every condition of ADR-695 §3 holds on exactly the current head.
+  Auto-merge and **Merge** above need the same Review 2: a Review 2 of exactly that head without any defect.
   It merges the same way, without a setting or a mode, a pull request whose every changed file falls in a class of the trusted `.github/auto-merge.json` (Markdown-only or tests-only, ADR-695 addendum of 2026-12-14).
   A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request.
   A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
@@ -470,13 +493,15 @@ Ready for review requires all of:
    One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
    A missing file, a missing key, or an empty list keeps two reviews required.
    An entry that exists only on the pull request head does not count.
+   That one-review rule is for Ready only: `one_review_authors` does not waive Review 2 for a merge (point 8, [ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
    Then one comment whose lanes are the first review run, and a later comment whose lanes are the second review run.
    That first comment stays valid for a later commit that still contains its head when that head is after the pull request base and every file changed between it and the current head ends with `.md`.
    Then mark the GitHub pull request ready for review (`isDraft=false`).
    When spine and pr-review are attached, `agent allow --action pr-ready` only checks task state (`pushing` or `pr-review`); it is not the leave-draft verdict.
    Do not mark ready if it denies.
    Ready for review is still not merge and not completion.
-8. A human merges, only with every check of the head green and a Review 2 without blocking defects (**Merge** above); while auto-merge is on, the platform merges instead (**Auto-merge** above).
+8. A human merges, only with every check of the head green and a Review 2 without any defect (**Merge** above); while auto-merge is on, the platform merges instead (**Auto-merge** above).
+   This holds for every opener: `one_review_authors` does not waive Review 2 for a merge.
    Claim pull-request completion only after that merge is verified.
    When spine is attached, `agent allow --action task-done` still needs the workflow checklist and both summary sentences; that ledger state is not proof of pull-request completion.
 

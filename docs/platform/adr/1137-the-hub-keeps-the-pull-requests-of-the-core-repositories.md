@@ -204,6 +204,8 @@ The stored flag is `merge_ready`, and its count is `merge_ready`; there is no ot
 - with a Review 1 and a Review 2 comment that name the current head and report no defect, or only the Review 1 comment where `one_review_authors` of the repository's `.github/pr-guard.json` on its default branch lists the author (the waiver of the A38 guard; the reconciliation reads that file every 10 minutes).
 
 `merge_ready` states these facts; the A38 guard's status stays the authority for a merge.
+Since [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) the waiver of `one_review_authors` lets no pull request merge: every merge needs Review 1 and a defect-free Review 2 of the merged head, and `merge_ready` with Review 1 only is no permission to merge.
+A `core_pull` row whose review counts nobody read after the merge (one written only from the merge's delivery) is written with `written_by` `delivery`, and the reader writes it again once it read the review comments of the merged head (ADR-1153, decision point 4).
 
 **The classes** of ADR-1035 section 6 stay, in their order, with one change: class 6 `ready` is replaced by `merge_ready`, which takes exactly the criterion above instead of "CI success or no checks, mergeable, review not `CHANGES_REQUESTED`" (ADR-1035 section 6 amended).
 The fields the hub reads and stores for them: the head branch (`release`), `labels` and the title (`superseded`), `isDraft` (`draft`), `mergeable` (`conflict`), the state of the head's `statusCheckRollup` (`red`), the fields of `merge_ready` above, and everything else is `waiting`.

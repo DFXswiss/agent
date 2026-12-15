@@ -1597,6 +1597,38 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ended_at", TS),
         ("ended_by", U),
     ],
+    "merge_obligation": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("repo_id", U),
+        ("number", INT),
+        ("opened_at", TS),
+    ],
+    "merge_obligation_step": [
+        ("obligation_id", U),
+        ("seq", INT),
+        ("at", TS),
+        ("kind", T),
+        ("source", T),
+        ("review1", T),
+        ("review2", T),
+        ("epoch", INT),
+        ("tag", T),
+        ("number", INT),
+    ],
+    "merge_review": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("seq", INT),
+        ("at", TS),
+        ("review1", T),
+        ("review2", T),
+    ],
     "milestone_transition": [
         ("milestone_id", U),
         ("seq", INT),
@@ -2457,6 +2489,10 @@ APPEND_ONLY = (
     "core_pull_task",
     # every revert of a core pull request the hub found (TASK-GLANCE, migration 20261214173809_core_pull_stages)
     "core_pull_revert",
+    # what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)
+    "merge_obligation",
+    "merge_obligation_step",
+    "merge_review",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -2505,6 +2541,9 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "monitor_tell": ("wake_id", "hit_id"),  # ADR-940, migration 20261211141501_monitor
     "milestone_transition": ("milestone_id", "seq"),  # ADR-1049, migration 20261212151830_milestones
     "milestone_operation": ("operation_id",),  # ADR-1049, migration 20261212151830_milestones
+    "merge_obligation": ("id",),  # ADR-1153, migration 20261214132141_merge_obligation
+    "merge_obligation_step": ("obligation_id", "seq"),  # ADR-1153, migration 20261214132141_merge_obligation
+    "merge_review": ("wg_id", "epoch", "tag", "seq"),  # ADR-1153, migration 20261214132141_merge_obligation
     "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
@@ -2602,6 +2641,9 @@ PLAINTEXT_ALLOWED = {
     ("core_pull_stage", "branch"),
     ("core_pull_stage", "branch_sha"),
     ("core_pull_revert", "repo_id"),
+    # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
+    # `core_repo` and never a name
+    ("merge_obligation", "repo_id"),
 }
 
 

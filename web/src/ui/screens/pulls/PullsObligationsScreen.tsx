@@ -1,0 +1,72 @@
+// The merged pull requests of a workgroup whose merge left reviews or fixes owed (ADR-1153 decision 8: a merge never
+// waives Review 2 or its fixes; calm pages, ADR-796): `/o/:org/pulls/obligations` (the default workgroup) and
+// `/o/:org/w/:wg/pulls/obligations`, the sub-page the landing page's "Merged, reviews or fixes pending" leads to. A
+// merged pull request is no open pull request, so the landing page and its full list (`state=open`) never show it;
+// this page reads exactly the links whose obligation the hub keeps as open (`state=obligation`) and shows each as the
+// other lists do (`PullRow`, with its line "Merged, review pending" or "Merged, fix pending"). In the shared sub-page
+// shell (`FullListPage`): the way back, the heading with the workgroup's name, one sentence what the list is, the level
+// bar of the workgroups the user reads (the same list of another workgroup), a search over the pull requests
+// (`owner/name#n`, in the fragment, D-796-4) and "Load more" while the hub has further pages. The client decides
+// nothing: which links are listed and their state are the hub's (CONTRIBUTING "The frontend shows what the database
+// holds").
+import { useMemo } from 'react';
+import { pullLabel } from '../../../core/pulls/address';
+import { FullListPage } from '../../calm/FullListPage';
+import { useI18n } from '../../i18n';
+import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
+import { Unlocking } from '../../unlock/Unlocking';
+import { sameValue } from '../members/lists';
+import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
+
+export function PullsObligationsScreen() {
+  return <ScopeGate>{(scope) => <Obligations key={scope.wg} scope={scope} />}</ScopeGate>;
+}
+
+/** What the search matches: the pull request's address (a link without details has none). */
+const searchText = (entry: LinkEntry): string => (entry.link.pull === null ? '' : pullLabel(entry.link.pull));
+
+function Obligations({ scope }: { readonly scope: PullsScope }) {
+  const { t } = useI18n();
+  const { org, wg, writer } = scope;
+  const locked = useLocked(org, wg);
+  // read once the workgroup's key is there: a body read without it never opens
+  const links = useLinks(org, wg, null, !locked, true);
+  const { list, items } = links;
+  const entries = useMemo(
+    () => items.map((link): LinkEntry => ({ org, link, writer, showTask: true })),
+    [items, org, writer],
+  );
+  const failedAbove = !locked && list.status === 'error' && items.length > 0;
+  const intro = (
+    <>
+      <p className="text-sm text-gray-700" data-testid="pulls.obligations.explain">
+        {t('pulls.obligations.intro')}
+      </p>
+      {scope.workgroups.length > 1 && <Levels scope={scope} all="obligations" />}
+      {failedAbove && <LinkError links={links} />}
+    </>
+  );
+  return (
+    <FullListPage<LinkEntry>
+      title={t('pulls.obligations.title', { wg: scope.wgName(wg) })}
+      back={{ to: scope.path(wg), label: t('pulls.all.back') }}
+      intro={intro}
+      searchLabel={t('pulls.all.search')}
+      searchPlaceholder={t('pulls.all.search')}
+      listId="pulls"
+      items={entries}
+      getKey={linkKey}
+      Row={LinkRow}
+      same={sameValue}
+      text={searchText}
+      ready={!locked && (list.status === 'ready' || items.length > 0)}
+      empty={
+        locked ? <Unlocking org={org} wg={wg} /> : <LinkState links={links} empty={t('pulls.obligations.empty')} />
+      }
+      hasMore={list.nextCursor !== null}
+      loading={list.status === 'loading'}
+      onLoadMore={links.more}
+      testId="pulls.obligations"
+    />
+  );
+}

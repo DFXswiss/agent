@@ -59,6 +59,28 @@ export interface PullLink {
   /** The hub's decision that the link is older than 24 hours (PR-AGE-RESPONSIBLE, E-58); absent from a hub before it
    *  and from a form of the row without it. */
   readonly stale?: boolean;
+  /** What the merge of the link left open (ADR-1153, `pr_link_obligation`): "merged, review pending" (`review`),
+   *  "merged, fix pending" (`fix`) or `met`; absent for a link without one and from a hub before it. The hub decides
+   *  it (E-58). */
+  readonly obligation?: PullObligation;
+}
+
+/** `pr_link_obligation` of contracts/api/objects.json as a row shows it: the state and the hub's time it opened. */
+export interface PullObligation {
+  readonly state: 'review' | 'fix' | 'met';
+  readonly openedAt: string;
+}
+
+const OBLIGATION_STATES: readonly unknown[] = ['review', 'fix', 'met'];
+
+/** The `obligation` of a row: null when absent or null, the `pr_link_obligation` it carries, or undefined for another
+ *  form (the row is refused). */
+export function parseObligation(value: unknown): PullObligation | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value) || !OBLIGATION_STATES.includes(value.state) || typeof value.opened_at !== 'string') {
+    return undefined;
+  }
+  return { state: value.state as PullObligation['state'], openedAt: value.opened_at };
 }
 
 /** The hub's figures over every open link of a workgroup (PR-AGE-RESPONSIBLE, the first page of the open list), not

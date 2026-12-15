@@ -14,7 +14,7 @@
     "accounts": ["github-actions[bot]", "dfxswiss-pr-guard[bot]"]
   },
   "bases": {
-    "develop": {"heads": "feature", "reviews": "a38", "merge": "agent"},
+    "develop": {"heads": "feature", "reviews": "a38", "merge": "agent", "review2_model": "claude-fable-5-2"},
     "staging": {"heads": ["develop"], "reviews": "none", "merge": "agent"},
     "main": {"heads": ["staging"], "reviews": "none", "merge": "human"}
   },

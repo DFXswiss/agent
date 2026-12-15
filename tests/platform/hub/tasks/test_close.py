@@ -261,6 +261,38 @@ def test_control_rights_and_form(desk: Desk) -> None:
     assert response.status_code == 400
 
 
+def test_close_of_a_task_with_a_session_without_a_device_stops_its_sessions_one_by_one(
+    desk: Desk, published: MemoryPublisher
+) -> None:
+    """A session without a device ends at once (`stopped`), which changes the task's attention record (its active
+    subagents), so such a task stops its sessions one by one in their order (`service.stop_sessions_all`): the waiting
+    main session ends, a subagent that is `stopping` already is left alone and gets no second stop hint."""
+    desk.offline(desk.scene.device)
+    desk.offline(desk.scene.other_device)
+    task, main = desk.started()
+    child = new_id()
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 'stopping', %s)",
+        child,
+        task,
+        desk.org,
+        desk.wg,
+        desk.scene.writer.id,
+        desk.scene.device.id,
+        main,
+        desk.hub.clock(),
+    )
+    published.clear()
+    response = desk.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert response.status_code == 200, response.text
+    states = dict(desk.rows("SELECT id::text, state FROM hub.session WHERE task_id = %s", task))
+    assert states == {main: "stopped", child: "stopping"}
+    assert hints(published, kind="session.control") == []
+    assert [row[0] for row in audit_rows(desk, "session.stopped")] == ["user"]
+    assert audit_rows(desk, "session.stopping") == []
+
+
 def test_close_leaves_a_stopping_session_alone(desk: Desk, published: MemoryPublisher) -> None:
     task, session = desk.started()
     desk.walk(session, "prompt_delivering", "working", "stopping")

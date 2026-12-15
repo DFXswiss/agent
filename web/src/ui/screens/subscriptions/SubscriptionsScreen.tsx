@@ -278,7 +278,7 @@ function Figures({
  *  counts (`waiting`, the rows whose key the hub names in `owner_requests`), the first three in the open, so the action
  *  is not hunted for, the next ten of them behind its own closed line "Show the other waiting ones (n)" (`?waiting=1`
  *  opens it) and, for more, beside it "Show all {n}" to the full list of exactly the waiting ones
- *  (`/subscriptions/all?waiting=1`, `WaitingList`); then the ten
+ *  (`/subscriptions/all?waiting=1`, `WaitingBody`); then the ten
  *  least free of the other subscriptions behind one closed line "Show subscriptions (n)" ("Show the other subscriptions
  *  (n)" below the waiting ones; `?list=1` opens it), with the way to the full list beside it. */
 function Rows({
@@ -538,8 +538,12 @@ function AllBody({ state, view }: { readonly state: PageState; readonly view: Li
   const { page, rows, now, fable } = state;
   // "Sort by" (2026-12-04): alphabetical by default; the search narrows the subscriptions of the second level
   const order: SortOrder = isOrder(view.sort) ? view.sort : 'name';
+  // the hub's keys of the ones that ask their owner: the number "action needed" of every line counts by them
   const shown = useMemo(
-    () => (page === null ? null : { entries: page.entries, order, orders: page.variant.orders, query: view.query }),
+    () =>
+      page === null
+        ? null
+        : { entries: page.entries, order, orders: page.variant.orders, query: view.query, asking: page.asking },
     [page, order, view.query],
   );
   return (
@@ -586,7 +590,7 @@ function WaitingBody({ state, view }: { readonly state: PageState; readonly view
       page === null
         ? []
         : shownEntries(
-            { entries: page.entries, order, orders: page.variant.orders, query: view.query },
+            { entries: page.entries, order, orders: page.variant.orders, query: view.query, asking: page.asking },
             named,
             rowTitle,
             locale,
