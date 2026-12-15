@@ -9,8 +9,10 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+import pytest
 
 from agent_hub.log.platform import PlatformState
+from agent_hub.orgs.logs import platform_state
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.subscriptions.summary import OrgFigure
 from agent_hub.urgency import rule, store
@@ -33,11 +35,23 @@ class Figures:
     at: datetime
     asked: list[tuple[UUID, bool]] = field(default_factory=list)
 
-    def __call__(
-        self, _connection: Connection, org: UUID, _now: datetime, _platform: PlatformState | None, fable: bool
-    ) -> OrgFigure | None:
+    def __call__(self, _connection: Connection, org: UUID, _now: datetime, fable: bool) -> OrgFigure | None:
         self.asked.append((org, fable))
         return None if self.free is None else figure_at(self.free, self.at)
+
+
+def kept_as_computed(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pass of the job `urgency.sweep` right before each decision: the kept figure the rule reads (`rule.Kept`) is
+    the organization's figure as the job computes it now (`rule.org_figures` with the verified platform state), so the
+    suites of the decision follow the hold over the walk through real readings; reading the kept row itself is tested
+    in `test_rule` and the job's pass in `test_jobs`."""
+
+    def computed(_self: rule.Kept, connection: Connection, org: UUID, now: datetime, fable: bool) -> OrgFigure | None:
+        platform = platform_state(connection, keys.hub.config.platform_root_key)
+        general, fabled = rule.org_figures(connection, org, now, platform)
+        return fabled if fable else general
+
+    monkeypatch.setattr(rule.Kept, "__call__", computed)
 
 
 def no_platform(_connection: Connection) -> PlatformState | None:
@@ -81,7 +95,7 @@ def started(keys: Keys, **columns: Any) -> tuple[str, str]:
 def judged(keys: Keys, found: rule.Subject, free: float | None, *, on: bool = True) -> rule.Verdict:
     """The verdict of the rule for `found` with the figure `free`, read in a transaction of its own."""
     with keys.hub.pool.connection() as connection, connection.transaction():
-        return rule.judge(connection, found, on=on, platform=no_platform, figure=Figures(free, found.now))
+        return rule.judge(connection, found, on=on, figure=Figures(free, found.now))
 
 
 def recorded(keys: Keys, found: rule.Subject, free: float | None, *, on: bool = True) -> rule.Verdict:
@@ -89,7 +103,7 @@ def recorded(keys: Keys, found: rule.Subject, free: float | None, *, on: bool = 
     with keys.hub.pool.connection() as connection, connection.transaction():
         task = lock_task(connection, found.task)
         assert task is not None
-        verdict = rule.judge(connection, found, on=on, platform=no_platform, figure=Figures(free, found.now))
+        verdict = rule.judge(connection, found, on=on, figure=Figures(free, found.now))
         store.record(connection, task, found, verdict)
         return verdict
 

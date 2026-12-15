@@ -29,10 +29,16 @@ from agent_hub.urgency import task_fields
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further, _read
 from tests.platform.hub.models.test_choice import _record
-from tests.platform.hub.urgency.support import started
+from tests.platform.hub.urgency.support import kept_as_computed, started
 from tests.platform.hub.usage.support import window
 
 Calls = list[tuple[list[UUID], str, Any, str | None]]
+
+
+@pytest.fixture(autouse=True)
+def kept_now(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pass of the job `urgency.sweep` right before each decision (`kept_as_computed`)."""
+    kept_as_computed(keys, monkeypatch)
 
 
 @pytest.fixture

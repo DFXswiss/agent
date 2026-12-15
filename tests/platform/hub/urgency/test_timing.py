@@ -165,8 +165,8 @@ def test_every_call_and_statement_holds_the_bound(keys: Keys, owner: psycopg.Con
     }
     with keys.hub.pool.connection() as connection:
         statements: dict[str, Callable[[], Any]] = {
-            "urgency.store.task_hold": lambda: urgency.task_hold(connection, task),
-            "urgency.store.summary_holds": lambda: urgency.summary_holds(connection, user),
+            "urgency.store.task_hold": lambda: urgency.task_hold(connection, task, now(keys)),
+            "urgency.store.summary_holds": lambda: urgency.summary_holds(connection, user, now(keys)),
             "attention.store.refresh (held task)": lambda: attention.refresh(connection, task, now(keys), Effects()),
             "urgency.store.held_sessions": lambda: urgency.held_sessions(connection, [UUID(session)]),
             "urgency.store.keep_figure": lambda: urgency.keep_figure(

@@ -3024,10 +3024,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # ADR-1148 section 6, migration 20261214121724_urgency_hold: the holds of a task by time, the open holds of an
         # organization
         ("urgency_hold", "(task_id, held_at)"),
-        ("urgency_hold", "(org_id) WHERE (released_at IS NULL)"),
-        # migration 20261215092422_urgency_figure: the oldest open hold of an organization, in index order
-        ("urgency_hold", "(org_id, held_at) WHERE (released_at IS NULL)"),
-        # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
+        (
+            "urgency_hold",
+            "(org_id) WHERE (released_at IS NULL)",
+        ),  # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),

@@ -114,7 +114,7 @@ def test_switched_off_a_pass_computes_no_figure(keys: Keys, monkeypatch: pytest.
     def computed(*_args: object) -> None:
         raise AssertionError("a figure is computed while the switch is off")
 
-    monkeypatch.setattr(store, "held_figures", computed)
+    monkeypatch.setattr(store, "live_figures", computed)
     monkeypatch.setattr(store, "keep_figures", computed)
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     assert jobs.sweep(keys.hub) == 1

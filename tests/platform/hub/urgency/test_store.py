@@ -29,7 +29,6 @@ from tests.platform.hub.urgency.support import (
     audits,
     figure_at,
     holds,
-    no_platform,
     now,
     recorded,
     started,
@@ -266,7 +265,6 @@ def _computing(monkeypatch: pytest.MonkeyPatch) -> None:
     def computed(*_args: Any) -> None:
         raise AssertionError("a read computes the figure")
 
-    monkeypatch.setattr(rule, "org_figure", computed)
     monkeypatch.setattr(rule, "org_figures", computed)
 
 
@@ -279,11 +277,11 @@ def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None
     task, session = started(keys)
     _computing(monkeypatch)
     with keys.hub.pool.connection() as connection:
-        assert store.task_hold(connection, task) is None
+        assert store.task_hold(connection, task, now(keys)) is None
     held = subject(keys, session, task, fable=True)
     recorded(keys, held, 5.0)
     with keys.hub.pool.connection() as connection:
-        found = store.task_hold(connection, task)
+        found = store.task_hold(connection, task, now(keys))
     # the decision stores no figure: none is shown until the job's next pass stores one
     assert found == {
         "session_id": session,
@@ -296,7 +294,7 @@ def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None
     assert keys.rows("SELECT count(*) FROM hub.urgency_figure") == [(0,)]
     _keep(keys, rule.FABLE, (5.0, held.now), held.now)
     with keys.hub.pool.connection() as connection:
-        shown = store.task_hold(connection, task)
+        shown = store.task_hold(connection, task, now(keys))
     assert shown is not None
     assert shown["figure"] == {"free_percent": 5.0, "measured_at": format_time(held.now)}
     later = held.now + timedelta(minutes=1)
@@ -304,14 +302,14 @@ def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None
     _keep(keys, rule.GENERAL, (1.0, later), later)
     _keep(keys, rule.FABLE, None, later)
     with keys.hub.pool.connection() as connection:
-        assert store.task_hold(connection, task)["figure"] is None  # type: ignore[index]
+        assert store.task_hold(connection, task, now(keys))["figure"] is None  # type: ignore[index]
     # an older computation changes nothing, a newer one replaces the stored figure
     _keep(keys, rule.FABLE, (9.0, held.now), held.now)
     with keys.hub.pool.connection() as connection:
-        assert store.task_hold(connection, task)["figure"] is None  # type: ignore[index]
+        assert store.task_hold(connection, task, now(keys))["figure"] is None  # type: ignore[index]
     _keep(keys, rule.FABLE, (4.5, later), later)
     with keys.hub.pool.connection() as connection:
-        again = store.task_hold(connection, task)
+        again = store.task_hold(connection, task, now(keys))
     assert again is not None
     assert again["figure"] == {"free_percent": 4.5, "measured_at": format_time(later)}
     assert keys.rows("SELECT count(*) FROM hub.urgency_figure") == [(2,)]
@@ -320,7 +318,7 @@ def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None
     for urgency, threshold in (("low", 10.0), ("high", 3.0), ("urgent", None)):
         keys.execute("UPDATE hub.task SET urgency = %s WHERE id = %s", urgency, task)
         with keys.hub.pool.connection() as connection:
-            shown = store.task_hold(connection, task)
+            shown = store.task_hold(connection, task, now(keys))
         if threshold is None:
             assert shown is None
         else:
@@ -331,25 +329,25 @@ def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None
     keys.execute("UPDATE hub.task SET urgency = 'normal' WHERE id = %s", task)
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     with keys.hub.pool.connection() as connection:
-        assert store.task_hold(connection, task) is None
+        assert store.task_hold(connection, task, now(keys)) is None
 
 
 def test_the_holds_of_my_subscriptions(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     _computing(monkeypatch)
     writer = keys.bill.scene.writer.id
     with keys.hub.pool.connection() as connection:
-        empty = store.summary_holds(connection, writer)
+        empty = store.summary_holds(connection, writer, now(keys))
     # an organization that holds no task is left out
     assert empty == {"thresholds": {"low": 10.0, "normal": 6.0, "high": 3.0}, "orgs": []}
     _hold_of(keys)
     with keys.hub.pool.connection() as connection:
-        one = store.summary_holds(connection, writer)
+        one = store.summary_holds(connection, writer, now(keys))
     # no figure stored yet (the job stores it), then each variant as stored
     assert one["orgs"] == [{"org_id": keys.org, "held": 1, "general": None, "fable": None}]
     _keep(keys, rule.GENERAL, (5.0, now(keys)), now(keys))
     _keep(keys, rule.FABLE, (5.5, now(keys)), now(keys))
     with keys.hub.pool.connection() as connection:
-        both = store.summary_holds(connection, writer)
+        both = store.summary_holds(connection, writer, now(keys))
     assert both["orgs"] == [{"org_id": keys.org, "held": 1, "general": 5.0, "fable": 5.5}]
     task, first = _hold_of(keys)
     # a second held session of the same task counts the task once
@@ -365,9 +363,9 @@ def test_the_holds_of_my_subscriptions(keys: Keys, monkeypatch: pytest.MonkeyPat
     _ended_task, ended = _hold_of(keys)
     keys.execute("UPDATE hub.session SET state = 'failed' WHERE id = %s", ended)
     with keys.hub.pool.connection() as connection:
-        assert store.summary_holds(connection, writer)["orgs"][0]["held"] == 2
+        assert store.summary_holds(connection, writer, now(keys))["orgs"][0]["held"] == 2
         # a user of no organization
-        assert store.summary_holds(connection, uuid7())["orgs"] == []
+        assert store.summary_holds(connection, uuid7(), now(keys))["orgs"] == []
 
 
 def test_my_subscriptions_name_the_most_held_organizations_first(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -425,7 +423,7 @@ def test_my_subscriptions_name_the_most_held_organizations_first(keys: Keys, mon
                 keys.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", readable[org], task)
             assert recorded(keys, subject(keys, session, task, org=org), 5.0).hold
     with keys.hub.pool.connection() as connection:
-        orgs = store.summary_holds(connection, writer)["orgs"]
+        orgs = store.summary_holds(connection, writer, now(keys))["orgs"]
     assert [(entry["org_id"], entry["held"]) for entry in orgs] == [
         (str(scene), 2),
         (str(first), 1),
@@ -437,8 +435,9 @@ def test_my_subscriptions_name_the_most_held_organizations_first(keys: Keys, mon
 def test_the_figures_are_computed_for_the_organizations_with_an_open_hold(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`held_figures` and `keep_figures` (the sweep): both variants of every organization with an open hold of a live
-    session, with the one computation of the summary; the reads then name them."""
+    """`live_figures` and `keep_figures` (the sweep): both variants of every organization with a live main session on
+    its subscriptions or an open hold of a live session, with the one computation of the summary; the reads then name
+    them."""
     _further(keys, keys.bill.scene.writer.id, 95.0)
     assert _sweep(keys, now(keys)) == 0
     assert keys.rows("SELECT count(*) FROM hub.urgency_figure") == [(0,)]
@@ -451,8 +450,8 @@ def test_the_figures_are_computed_for_the_organizations_with_an_open_hold(
         ("general", later),
     ]
     with keys.hub.pool.connection() as connection:
-        found = store.task_hold(connection, task)
-        mine = store.summary_holds(connection, keys.bill.scene.writer.id)
+        found = store.task_hold(connection, task, now(keys))
+        mine = store.summary_holds(connection, keys.bill.scene.writer.id, now(keys))
     assert found is not None
     assert found["session_id"] == session
     assert found["figure"]["free_percent"] == pytest.approx(5.0)
@@ -476,11 +475,32 @@ def test_the_figures_are_computed_for_the_organizations_with_an_open_hold(
     # the hold of a session that ended counts no more
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     assert _sweep(keys, later) == 0
+    # a live main session whose current order is on the organization's subscriptions counts without any hold; one on
+    # the owner's own subscription, a subagent and a session that ended do not
+    _task, live = started(keys)
+    keys.execute(
+        "INSERT INTO hub.session_access (session_id, seq, kind, source, cause, applied, decided_at)"
+        " VALUES (%s, 1, 'subscription', 'own', '{}', true, %s)",
+        live,
+        now(keys),
+    )
+    assert _sweep(keys, later) == 0
+    for source in ("shared", "file"):
+        keys.execute("UPDATE hub.session_access SET source = %s WHERE session_id = %s", source, live)
+        assert _sweep(keys, later) == 1
+    keys.execute(
+        "UPDATE hub.session SET depth = 1, parent_session_id = %s, agent_path = '1' WHERE id = %s", session, live
+    )
+    assert _sweep(keys, later) == 0
+    keys.execute("UPDATE hub.session SET depth = 0, parent_session_id = NULL, agent_path = NULL WHERE id = %s", live)
+    assert _sweep(keys, later) == 1
+    keys.execute("UPDATE hub.session SET state = 'failed' WHERE id = %s", live)
+    assert _sweep(keys, later) == 0
 
 
-def test_a_figure_of_an_earlier_period_of_holds_is_never_shown(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-1148 section 7: the reads show no stored figure computed before the organization's oldest open hold of a
-    live session began - the figure of a period of holds that ended days ago is never shown for a new one."""
+def test_a_stale_figure_is_never_shown(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1148 section 7: the reads show no kept figure computed `rule.STALE` ago or earlier - the figure of a period
+    of holds that ended days ago is never shown for a new one, and a figure the job no longer keeps disappears."""
     _computing(monkeypatch)
     writer = keys.bill.scene.writer.id
     task, session = _hold_of(keys)
@@ -494,38 +514,38 @@ def test_a_figure_of_an_earlier_period_of_holds_is_never_shown(keys: Keys, monke
     keys.hub.clock.advance(3 * 24 * 3600)
     again, held = _hold_of(keys)
     with keys.hub.pool.connection() as connection:
-        shown = store.task_hold(connection, again)
-        mine = store.summary_holds(connection, writer)
+        shown = store.task_hold(connection, again, now(keys))
+        mine = store.summary_holds(connection, writer, now(keys))
     assert shown is not None
     assert (shown["session_id"], shown["figure"]) == (held, None)
     assert mine["orgs"] == [{"org_id": keys.org, "held": 1, "general": None, "fable": None}]
-    # the job's pass of the new period counts (computed since the oldest open hold of a live session began)
+    # the job's pass of the new period counts
     _keep(keys, rule.GENERAL, (1.0, now(keys)), now(keys))
     _keep(keys, rule.FABLE, (5.0, now(keys)), now(keys))
     with keys.hub.pool.connection() as connection:
-        shown = store.task_hold(connection, again)
-        mine = store.summary_holds(connection, writer)
+        shown = store.task_hold(connection, again, now(keys))
+        mine = store.summary_holds(connection, writer, now(keys))
     assert shown is not None
     assert shown["figure"]["free_percent"] == pytest.approx(1.0)
     assert mine["orgs"][0]["general"] == pytest.approx(1.0)
     assert mine["orgs"][0]["fable"] == pytest.approx(5.0)
-    # the period starts with the oldest open hold of a live session: a later hold does not move it, an ended one does
+    # a figure just inside the bound is shown, in both reads, for every hold of the organization
     keys.hub.clock.advance(60)
     _later_task, later = _hold_of(keys)
-    between = now(keys) - timedelta(seconds=30)  # between the two holds' starts
-    keys.execute("UPDATE hub.urgency_figure SET computed_at = %s WHERE variant = 'general'", between)
+    inside = now(keys) - rule.STALE + timedelta(seconds=1)
+    keys.execute("UPDATE hub.urgency_figure SET computed_at = %s WHERE variant = 'general'", inside)
     with keys.hub.pool.connection() as connection:
-        assert store.summary_holds(connection, writer)["orgs"][0]["general"] == pytest.approx(1.0)
-        # the task answer of the later hold counts the same period (its organization's oldest open hold)
-        assert store.task_hold(connection, _later_task)["figure"]["free_percent"] == pytest.approx(1.0)  # type: ignore[index]
-    # the second variant follows the same rule
-    keys.execute("UPDATE hub.urgency_figure SET computed_at = %s WHERE variant = 'fable'", first)
+        assert store.summary_holds(connection, writer, now(keys))["orgs"][0]["general"] == pytest.approx(1.0)
+        assert store.task_hold(connection, _later_task, now(keys))["figure"]["free_percent"] == pytest.approx(1.0)  # type: ignore[index]
+    # the second variant follows the same bound
+    keys.execute("UPDATE hub.urgency_figure SET computed_at = %s WHERE variant = 'fable'", now(keys) - rule.STALE)
     with keys.hub.pool.connection() as connection:
-        assert store.summary_holds(connection, writer)["orgs"][0]["fable"] is None
-    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", held)
+        assert store.summary_holds(connection, writer, now(keys))["orgs"][0]["fable"] is None
+    # one more second, and the first variant is stale too
+    keys.hub.clock.advance(1)
     with keys.hub.pool.connection() as connection:
-        assert store.summary_holds(connection, writer)["orgs"][0]["general"] is None
-        assert store.task_hold(connection, _later_task)["figure"] is None  # type: ignore[index]
+        assert store.summary_holds(connection, writer, now(keys))["orgs"][0]["general"] is None
+        assert store.task_hold(connection, _later_task, now(keys))["figure"] is None  # type: ignore[index]
     assert later != held
 
 
@@ -564,7 +584,7 @@ def test_two_holds_of_one_organization_never_deadlock_with_the_audit_chain(keys:
                     time.sleep(0.5)  # the other transaction begins its hold meanwhile and waits for the audit chain
                 else:
                     assert audited.wait(5)
-                verdict = rule.judge(connection, found, on=True, platform=no_platform, figure=Figures(4.0, found.now))
+                verdict = rule.judge(connection, found, on=True, figure=Figures(4.0, found.now))
                 store.record(connection, locked, found, verdict)
         except BaseException as error:
             errors.append(error)
@@ -584,9 +604,9 @@ def test_two_holds_of_one_organization_never_deadlock_with_the_audit_chain(keys:
 
 
 def _sweep(keys: Keys, at: Any) -> int:
-    """What a pass of the sweep stores: the figures computed first (`held_figures`), then kept (`keep_figures`)."""
+    """What a pass of the sweep stores: the figures computed first (`live_figures`), then kept (`keep_figures`)."""
     with keys.hub.pool.connection() as connection, connection.transaction():
-        return store.keep_figures(connection, store.held_figures(connection, at, None), at)
+        return store.keep_figures(connection, store.live_figures(connection, at, None), at)
 
 
 def test_a_hold_is_written_under_the_task_lock_in_the_callers_transaction(keys: Keys) -> None:
@@ -596,7 +616,7 @@ def test_a_hold_is_written_under_the_task_lock_in_the_callers_transaction(keys: 
     with keys.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
         locked = lock_task(connection, task)
         assert locked is not None
-        verdict = rule.judge(connection, found, on=True, platform=no_platform, figure=Figures(1.0, found.now))
+        verdict = rule.judge(connection, found, on=True, figure=Figures(1.0, found.now))
         store.record(connection, locked, found, verdict)
         assert store.open_hold(connection, session) is not None
     assert holds(keys, session) == []

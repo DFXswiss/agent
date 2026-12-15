@@ -18,7 +18,7 @@ from agent_hub.features import Switches
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.summary import OrgFigure
-from agent_hub.urgency import rule
+from agent_hub.urgency import rule, store
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further
@@ -26,7 +26,6 @@ from tests.platform.hub.urgency.support import (
     Figures,
     figure_at,
     judged,
-    no_platform,
     recorded,
     started,
     subject,
@@ -61,7 +60,7 @@ def test_urgent_is_never_held_and_reads_no_figure(keys: Keys) -> None:
     found = subject(keys, urgency="urgent")
     figures = Figures(0.0, found.now)
     with keys.hub.pool.connection() as connection:
-        verdict = rule.judge(connection, found, on=True, platform=no_platform, figure=figures)
+        verdict = rule.judge(connection, found, on=True, figure=figures)
     assert (verdict.hold, verdict.cause, verdict.threshold, verdict.free_percent) == (False, None, None, None)
     assert figures.asked == []
     assert not verdict.differs
@@ -72,7 +71,7 @@ def test_the_variant_of_a_fable_session(keys: Keys) -> None:
     found = subject(keys, fable=True)
     figures = Figures(1.0, found.now)
     with keys.hub.pool.connection() as connection:
-        verdict = rule.judge(connection, found, on=True, platform=no_platform, figure=figures)
+        verdict = rule.judge(connection, found, on=True, figure=figures)
     assert (verdict.hold, verdict.variant) == (True, "fable")
     assert figures.asked == [(found.org, True)]
     assert subject(keys).variant == "general"
@@ -93,7 +92,7 @@ def test_sessions_that_are_never_held(keys: Keys, changes: dict[str, Any]) -> No
     found = subject(keys, **changes)
     figures = Figures(0.0, found.now)
     with keys.hub.pool.connection() as connection:
-        verdict = rule.judge(connection, found, on=True, platform=no_platform, figure=figures)
+        verdict = rule.judge(connection, found, on=True, figure=figures)
     assert (verdict.hold, verdict.cause, verdict.until) == (False, None, None)
     assert figures.asked == []
 
@@ -115,25 +114,22 @@ def test_switched_off_nothing_is_held_and_no_figure_is_read(keys: Keys) -> None:
     found = subject(keys)
     figures = Figures(0.0, found.now)
     with keys.hub.pool.connection() as connection:
-        verdict = rule.judge(connection, found, on=False, platform=no_platform, figure=figures)
+        verdict = rule.judge(connection, found, on=False, figure=figures)
     assert (verdict.hold, verdict.cause) == (False, None)
     assert figures.asked == []
 
 
-def test_the_platform_state_of_the_pass_reaches_the_figure(keys: Keys) -> None:
+def test_the_figure_is_asked_for_the_organization_and_variant_of_the_session(keys: Keys) -> None:
     asked: list[Any] = []
 
-    def platform(connection: Any) -> None:
-        asked.append(connection)
-
-    def figure(connection: Any, org: UUID, now: Any, state: Any, fable: bool) -> OrgFigure:
-        asked.append(("figure", org, now, state, fable))
+    def figure(connection: Any, org: UUID, now: Any, fable: bool) -> OrgFigure:
+        asked.append((connection, org, now, fable))
         return figure_at(50.0, now)
 
-    found = subject(keys)
+    found = subject(keys, fable=True)
     with keys.hub.pool.connection() as connection:
-        rule.judge(connection, found, on=True, platform=platform, figure=figure)
-        assert asked == [connection, ("figure", found.org, found.now, None, False)]
+        rule.judge(connection, found, on=True, figure=figure)
+        assert asked == [(connection, found.org, found.now, True)]
 
 
 # --- an open hold ---
@@ -237,7 +233,7 @@ def test_urgent_ends_a_hold_at_once_without_a_figure(keys: Keys, raised_from: st
     to_urgent = _later(keys, found, 60, urgency="urgent", raised_from=raised_from)
     figures = Figures(0.0, to_urgent.now)
     with keys.hub.pool.connection() as connection:
-        urgent = rule.judge(connection, to_urgent, on=True, platform=no_platform, figure=figures)
+        urgent = rule.judge(connection, to_urgent, on=True, figure=figures)
     assert (urgent.hold, urgent.cause, urgent.free_percent, figures.asked) == (False, "urgency", None, [])
     assert (urgent.threshold, urgent.differs) == (None, True)
 
@@ -283,7 +279,7 @@ def test_an_open_hold_ends_at_once(
 def test_the_verdict_differs_only_when_a_hold_begins_or_ends(keys: Keys) -> None:
     found = _held(keys)
     with keys.hub.pool.connection() as connection:
-        opened = rule.judge(connection, found, on=True, platform=no_platform, figure=Figures(1.0, found.now)).opened
+        opened = rule.judge(connection, found, on=True, figure=Figures(1.0, found.now)).opened
     base = rule.Verdict(False, None, None, "normal", 6.0, "general", None, None, None)
     assert not base.differs
     assert replace(base, hold=True).differs
@@ -307,9 +303,9 @@ def test_the_switch_is_read_from_the_bound_configuration(keys: Keys) -> None:
     assert not rule.enabled()
 
 
-def test_a_pass_computes_each_organizations_figures_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`Figures` (ADR-1148 section 1 point 6): both variants of an organization from one computation per pass, each
-    variant asked for by its own flag; another organization is computed on its own; a new pass computes again."""
+def test_a_pass_of_the_job_computes_each_organizations_figures_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Figures` (the job's computation): both variants of an organization from one computation per pass; another
+    organization is computed on its own; a new pass computes again."""
     asked: list[UUID] = []
     now = FIXED_NOW
 
@@ -321,18 +317,48 @@ def test_a_pass_computes_each_organizations_figures_once(monkeypatch: pytest.Mon
     first, second = UUID(int=1), UUID(int=2)
     figures = rule.Figures()
     connection: Any = None
-    assert figures(connection, first, now, None, False) == figure_at(4.0, now)
-    assert figures(connection, first, now, None, True) == figure_at(8.0, now)
+    assert figures.both(connection, first, now, None) == (figure_at(4.0, now), figure_at(8.0, now))
     assert figures.both(connection, first, now, None) == (figure_at(4.0, now), figure_at(8.0, now))
     assert asked == [first]
-    assert figures(connection, second, now, None, True) == figure_at(8.0, now)
+    assert figures.both(connection, second, now, None)[1] == figure_at(8.0, now)
     assert asked == [first, second]
-    assert rule.Figures()(connection, first, now, None, False) == figure_at(4.0, now)
+    rule.Figures().both(connection, first, now, None)
     assert asked == [first, second, first]
 
 
+def _keep(keys: Keys, org: UUID, general: float | None, fable: float | None, at: Any) -> None:
+    """A pass of the job that kept the organization's figures at `at` (`store.keep_figures`)."""
+    first = None if general is None else figure_at(general, at)
+    second = None if fable is None else figure_at(fable, at)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        store.keep_figures(connection, [(org, first, second)], at)
+
+
+def test_a_decision_reads_the_kept_figure_once_per_organization_and_pass(keys: Keys) -> None:
+    """`Kept` (ADR-1148 section 1 point 4): the row the job keeps, read once per organization and pass, each variant
+    by its flag; no row, a null figure and a row computed `STALE` ago or earlier are no figure (fail open)."""
+    org, other = UUID(keys.org), UUID(int=9)
+    now = keys.hub.clock()
+    _keep(keys, org, 4.0, None, now - rule.STALE + timedelta(seconds=1))
+    _keep(keys, other, 3.0, 3.0, now - rule.STALE)
+    kept = rule.Kept()
+
+    def as_kept(free: float, at: Any) -> OrgFigure:
+        return OrgFigure(free, at, 0)  # the kept row names no count of subscriptions
+
+    with keys.hub.pool.connection() as connection:
+        assert kept(connection, org, now, False) == as_kept(4.0, now - rule.STALE + timedelta(seconds=1))
+        # read once per organization and pass: a newer row reaches the next pass only
+        _keep(keys, org, 8.0, 7.0, now)
+        assert kept(connection, org, now, True) is None  # the null figure the pass read for the second variant
+        assert rule.Kept()(connection, org, now, True) == as_kept(7.0, now)
+        assert kept(connection, other, now, False) is None  # computed `STALE` ago: no figure
+        assert kept(connection, UUID(int=10), now, False) is None  # no row
+        assert rule.kept_figure(connection, org, now, False) == as_kept(8.0, now)
+
+
 def test_the_figure_is_the_one_of_the_summary(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`org_figure` and `org_figures` read the organization's rows once and its headline of a variant where
+    """`org_figures` reads the organization's rows once and its headline of each variant where
     `agent_hub.subscriptions.summary` computes them (section 1 point 2)."""
     asked: list[Any] = []
     rows = [object()]
@@ -350,28 +376,29 @@ def test_the_figure_is_the_one_of_the_summary(keys: Keys, monkeypatch: pytest.Mo
     org, now = UUID(keys.org), keys.hub.clock()
     read = ("rows", org, now, None)
     with keys.hub.pool.connection() as connection:
-        assert rule.org_figure(connection, org, now, None, True) == figure_at(7.0, now)
-        assert rule.org_figure(connection, org, now, None, False) is None
-        assert asked == [read, ("figure", True, True), read, ("figure", True, False)]
-        asked.clear()
         assert rule.org_figures(connection, org, now, None) == (None, figure_at(7.0, now))
         assert asked == [read, ("figure", True, False), ("figure", True, True)]
 
 
 def test_the_rule_through_the_real_figure_of_the_organization(keys: Keys) -> None:
     """Without a stand-in: a further subscription released for the organization whose five-hour window is 95 % full
-    makes the organization's figure 5 %, which holds a task of urgency `normal` and not one of urgency `high`."""
+    makes the organization's figure 5 %, which - once the job kept it - holds a task of urgency `normal` and not one of
+    urgency `high`. Before the job kept it, and once the kept figure is `STALE`, nothing is held."""
     _further(keys, keys.bill.scene.writer.id, 95.0)
     found = subject(keys)
     with keys.hub.pool.connection() as connection:
-        held = rule.judge(connection, found, on=True, platform=no_platform)
-        kept = rule.judge(connection, replace(found, urgency="high"), on=True, platform=no_platform)
+        assert not rule.judge(connection, found, on=True).hold  # nothing kept yet
         general, fable = rule.org_figures(connection, found.org, found.now, None)
-    assert (held.hold, kept.hold) == (True, False)
-    assert held.free_percent == kept.free_percent == pytest.approx(5.0)
     assert general is not None
     assert fable is not None
     assert general.free_percent == fable.free_percent == pytest.approx(5.0)
-    # an organization without a subscription has no figure: nothing is held
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        store.keep_figures(connection, [(found.org, general, fable)], found.now)
     with keys.hub.pool.connection() as connection:
-        assert rule.org_figure(connection, UUID(int=7), found.now, None, False) is None
+        held = rule.judge(connection, found, on=True)
+        kept = rule.judge(connection, replace(found, urgency="high"), on=True)
+        stale = rule.judge(connection, replace(found, now=found.now + rule.STALE), on=True)
+        assert rule.org_figures(connection, UUID(int=7), found.now, None) == (None, None)
+    assert (held.hold, kept.hold, stale.hold) == (True, False, False)
+    assert held.free_percent == kept.free_percent == pytest.approx(5.0)
+    assert stale.free_percent is None

@@ -699,7 +699,7 @@ def _task(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
         if context.config.features.enabled(WORK_MANAGEMENT):
             body["reader"] = reader.readers(connection, user, [task])[0]
         if context.config.features.enabled(URGENCY_QUOTA_PAUSE):
-            body["urgency_hold"] = read.urgency_hold(connection, task)
+            body["urgency_hold"] = read.urgency_hold(connection, task, context.clock())
         return body
 
 

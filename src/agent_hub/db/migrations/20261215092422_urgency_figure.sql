@@ -23,9 +23,5 @@ CREATE TABLE hub.urgency_figure (
   CHECK ((free_percent IS NULL) = (measured_at IS NULL))
 );
 
--- The start of an organization's current period of holds - its oldest open hold of a live session - is read by the
--- task answer in index order (`urgency_hold_since`), so it stays one short index scan however many holds are open.
-CREATE INDEX urgency_hold_since ON hub.urgency_hold (org_id, held_at) WHERE released_at IS NULL;
-
 REVOKE ALL ON hub.urgency_figure FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.urgency_figure TO {writer};

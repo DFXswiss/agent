@@ -254,7 +254,6 @@ def test_my_subscriptions_count_only_the_held_tasks_in_the_workgroups_the_caller
         raise AssertionError("the summary computes the figure at the request")
 
     monkeypatch.setattr(rule, "org_figures", computed)
-    monkeypatch.setattr(rule, "org_figure", computed)
     # one held task in a workgroup the writer reads, one in a workgroup the writer does not read
     [org] = _summary(keys)["urgency_holds"]["orgs"]
     assert (org["org_id"], org["held"]) == (keys.org, 1)
@@ -313,8 +312,8 @@ def test_switched_off_nothing_new_is_answered_and_the_rule_is_not_asked(
 
     for name in ("open_hold", "held_sessions", "task_hold", "summary_holds", "open_counts", "totals"):
         monkeypatch.setattr(urgency, name, asked)
-    monkeypatch.setattr(rule, "org_figure", asked)
     monkeypatch.setattr(rule, "org_figures", asked)
+    monkeypatch.setattr(rule, "kept_figure", asked)
     _derived(keys, task)
     found = _task(keys, task)
     assert "urgency_hold" not in found

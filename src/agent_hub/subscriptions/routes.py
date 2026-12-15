@@ -278,7 +278,7 @@ async def get_subscriptions_summary(
 
     def work(connection: Any) -> tuple[summary.Inputs, dict[str, Any] | None]:
         platform = platform_state(connection, context.config.platform_root_key)
-        holds = urgency.summary_holds(connection, user) if held else None
+        holds = urgency.summary_holds(connection, user, now) if held else None
         return summary.read(connection, user, query, platform, now), holds
 
     # the reads in the transaction; the computation (the course of up to 400 steps) and its encoding after it, off the

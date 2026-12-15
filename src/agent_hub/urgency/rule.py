@@ -1,7 +1,7 @@
 """The rule that holds a main session by its task's urgency while the free subscription quota of its organization is low
 (ADR-1148 sections 2 and 3).
 
-`judge(connection, subject, on=..., platform=...)` reads and decides; it writes nothing
+`judge(connection, subject, on=...)` reads and decides; it writes nothing
 (`agent_hub.urgency.store.record` writes what it decided). The decision of a session's access
 (`agent_hub.models.access`) lays the verdict over the order the walk gave: a held order keeps the access of the walk
 with the wait `{until, dfx_choice: false}` and the reason `REASON`.
@@ -10,8 +10,9 @@ with the wait `{until, dfx_choice: false}` and the reason `REASON`.
   subscriptions (`source` `shared` or `file`) without a wait, on a runner that carries the access orders out
   (`obeys`), and never the hosted orchestrator (`Subject.pooled`). A session on the owner's own subscription or API
   key, on DFX access, in the relay form, a subagent, and a task of urgency `urgent` are never held.
-- **When** (section 3): held while the figure of the session's variant (`org_figure`: `summary.org_figure` over
-  `summary.org_rows`; `fable` for a session on a model of that family) is strictly below the threshold of its task's
+- **When** (section 3): held while the kept figure of the session's variant (`kept_figure`: the row of
+  `hub.urgency_figure` the job `urgency.sweep` keeps with `org_figures`, `summary.org_figure` over `summary.org_rows`,
+  at most `STALE` old; `fable` for a session on a model of that family) is strictly below the threshold of its task's
   urgency (`THRESHOLDS`). An open hold is released once the figure is at the threshold of the task's current urgency or
   above and the hold lasted at least `HOLD_MIN` (cause `figure`); at once, whatever the minimum hold, with the cause
   `urgency` in the decision made for a raise of the task's urgency (`Subject.raised_from`, trigger `TRIGGER`) when the
@@ -73,26 +74,23 @@ POOLED = frozenset({"shared", "file"})
 GENERAL, FABLE = "general", "fable"
 """The variants of a figure (ADR-091 section 3a)."""
 
-Figure = Callable[[Connection, UUID, datetime, "PlatformState | None", bool], "OrgFigure | None"]
-"""How the rule reads the figure of an organization: `(connection, org, now, platform, fable)`."""
-Platform = Callable[[Connection], "PlatformState | None"]
-"""The verified platform state of a pass (`agent_hub.models.access.Verified`)."""
+STALE = timedelta(minutes=5)
+"""How old a kept figure may be for the rule and the reads (five missed passes of the job `urgency.sweep`, which keeps
+it every 60 s): an older one is no figure - nothing is held by it, and an open hold ends with the cause `no_figure`."""
 
+Figure = Callable[[Connection, UUID, datetime, bool], "OrgFigure | None"]
+"""How the rule reads the figure of an organization: `(connection, org, now, fable)`."""
 
-def org_figure(
-    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, fable: bool
-) -> OrgFigure | None:
-    """The figure of an organization in one variant, as `agent_hub.subscriptions.summary` computes it (ADR-1148
-    section 1: the one place of the figure); None without one."""
-    rows = summary.org_rows(connection, org, now, platform)
-    found: OrgFigure | None = summary.org_figure(rows, now, fable=fable)
-    return found
+KEPT = "SELECT variant, free_percent, measured_at FROM hub.urgency_figure WHERE org_id = %s AND computed_at > %s"
+"""The kept figures of an organization computed within `STALE` (the primary key of `hub.urgency_figure`)."""
 
 
 def org_figures(
     connection: Connection, org: UUID, now: datetime, platform: PlatformState | None
 ) -> tuple[OrgFigure | None, OrgFigure | None]:
-    """The figures of an organization in both variants, `(general, fable)`, over its rows read once."""
+    """The figures of an organization in both variants, `(general, fable)`, over its rows read once, as
+    `agent_hub.subscriptions.summary` computes them (ADR-1148 section 1: the one place of the figure); the job
+    `urgency.sweep` keeps them (`agent_hub.urgency.store.live_figures`)."""
     rows = summary.org_rows(connection, org, now, platform)
     general: OrgFigure | None = summary.org_figure(rows, now, fable=False)
     fable: OrgFigure | None = summary.org_figure(rows, now, fable=True)
@@ -100,10 +98,8 @@ def org_figures(
 
 
 class Figures:
-    """The figures of the organizations for the decisions of one pass or request: each organization's rows are read
-    and both variants computed once (`org_figures`), however many of its sessions the pass decides for (ADR-1191
-    section 4). A `Figure` (`judge`'s `figure`); a new one per pass, so every decision still reads a figure computed
-    in its own request (never the stored one of `hub.urgency_figure`)."""
+    """The figures the job `urgency.sweep` computes: each organization's rows are read and both variants computed once
+    (`org_figures`) per pass, however often the pass asks (`agent_hub.urgency.store.live_figures`)."""
 
     def __init__(self) -> None:
         self._found: dict[UUID, tuple[OrgFigure | None, OrgFigure | None]] = {}
@@ -116,11 +112,30 @@ class Figures:
             self._found[org] = org_figures(connection, org, now, platform)
         return self._found[org]
 
-    def __call__(
-        self, connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, fable: bool
-    ) -> OrgFigure | None:
-        general, fabled = self.both(connection, org, now, platform)
-        return fabled if fable else general
+
+class Kept:
+    """The kept figures of the organizations for the decisions of one pass or request (ADR-1148 section 1 point 4): a
+    decision computes no figure (ADR-1191 section 4), it reads the row of `hub.urgency_figure` that the job keeps -
+    each organization's rows once per pass, however many of its sessions the pass decides for. A figure computed
+    before `STALE`, a missing row and a null figure are no figure (fail open). A `Figure` (`judge`'s `figure`)."""
+
+    def __init__(self) -> None:
+        self._found: dict[UUID, dict[str, OrgFigure]] = {}
+
+    def __call__(self, connection: Connection, org: UUID, now: datetime, fable: bool) -> OrgFigure | None:
+        if org not in self._found:
+            rows = connection.execute(KEPT, (org, now - STALE)).fetchall()
+            self._found[org] = {
+                str(variant): summary.OrgFigure(float(free), measured, 0)
+                for variant, free, measured in rows
+                if free is not None
+            }
+        return self._found[org].get(FABLE if fable else GENERAL)
+
+
+def kept_figure(connection: Connection, org: UUID, now: datetime, fable: bool) -> OrgFigure | None:
+    """The kept figure of `org` in one variant for a single decision (`Kept` of its own)."""
+    return Kept()(connection, org, now, fable)
 
 
 @dataclass(frozen=True)
@@ -240,12 +255,11 @@ def judge(
     subject: Subject,
     *,
     on: bool,
-    platform: Platform,
-    figure: Figure = org_figure,
+    figure: Figure = kept_figure,
 ) -> Verdict:
     """The verdict of the rule for `subject` (module docstring); it reads and writes nothing else. `on`: the feature
-    is on; `platform`: the verified platform state of the pass; `figure`: how the figure is read (`org_figure`; a test
-    may give its own)."""
+    is on; `figure`: how the kept figure is read (`kept_figure`, or the `Kept` of the decision's pass; a test may give
+    its own)."""
     from agent_hub.models.access import recheck  # noqa: PLC0415 - the decision of the access imports this module
     from agent_hub.urgency.store import open_hold  # noqa: PLC0415 - the store imports this module
 
@@ -254,7 +268,7 @@ def judge(
     threshold = THRESHOLDS.get(subject.urgency)
     if cause is not None or threshold is None:
         return _verdict(subject, opened, cause=None if opened is None else cause)
-    found = figure(connection, subject.org, subject.now, platform(connection), subject.fable)
+    found = figure(connection, subject.org, subject.now, subject.fable)
     if found is None:
         return _verdict(subject, opened, cause=None if opened is None else NO_FIGURE)
     read = {"free_percent": found.free_percent, "measured_at": found.measured_at}

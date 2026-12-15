@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -28,7 +29,7 @@ from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
-from agent_hub.urgency import rule
+from agent_hub.urgency import rule, store
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     FABLE,
@@ -45,10 +46,13 @@ from tests.platform.hub.models.test_access import (
 )
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.urgency.support import kept_as_computed
 from tests.platform.hub.urgency.test_task_fields import _put
 from tests.platform.hub.usage.support import window
 
 NEXT = rule.HOLD_NEXT
+SPREAD = access.SPREAD
+"""The real bound of the offset (read at import, before `waits_at_the_release` sets it to 0 for each test)."""
 
 
 @pytest.fixture(autouse=True)
@@ -56,6 +60,12 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.bind(keys.hub.config)
     yield
     settings.unbind()
+
+
+@pytest.fixture(autouse=True)
+def kept_now(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pass of the job `urgency.sweep` right before each decision (`kept_as_computed`)."""
+    kept_as_computed(keys, monkeypatch)
 
 
 def _now(keys: Keys) -> datetime:
@@ -539,30 +549,45 @@ def test_without_a_platform_reader_the_figure_has_no_token_files(keys: Keys) -> 
     assert order == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
 
 
-def test_a_batch_computes_each_organizations_figure_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-1148 section 1 point 6 (ADR-1191 section 4): a decision made again for several sessions of one organization
-    reads its rows and computes its figures once, and so does a pass a caller brings (`platform_once`)."""
+def test_a_batch_reads_each_organizations_kept_figure_once_and_computes_none(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1148 section 1 point 4 (ADR-1191 section 4): a decision computes no figure; a decision made again for
+    several sessions of one organization reads its kept figure once, and so does a pass a caller brings
+    (`platform_once`)."""
     _low(keys)
     sessions = [_obeying(keys) for _ in range(3)]
     for session in sessions:
         _placed(keys, session)
-    computed: list[Any] = []
-    org_figures = rule.org_figures
+    monkeypatch.undo()  # the real `Kept`, reading the row the job keeps
+    settings.bind(keys.hub.config)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        general, fable = rule.org_figures(connection, UUID(keys.org), _now(keys), None)
+        store.keep_figures(connection, [(UUID(keys.org), general, fable)], _now(keys))
 
-    def counted(*args: Any) -> Any:
-        computed.append(args[1])
-        return org_figures(*args)
+    def computed(*_args: Any) -> None:
+        raise AssertionError("a decision computes the figure")
 
-    monkeypatch.setattr(rule, "org_figures", counted)
-    _later(keys, 16)
+    read: list[Any] = []
+    call = rule.Kept.__call__
+
+    def counted(self: rule.Kept, connection: Any, org: Any, now: datetime, fable: bool) -> Any:
+        read.append((id(self), org))
+        return call(self, connection, org, now, fable)
+
+    monkeypatch.setattr(rule, "org_figures", computed)
+    monkeypatch.setattr(rule.Kept, "__call__", counted)
+    _later(keys, 1)
     with keys.hub.pool.connection() as connection, connection.transaction():
         access.decide_again(connection, sessions, _now(keys), trigger=access.TIMER, effects=Effects())  # type: ignore[arg-type]
-    assert len(computed) == 1
+    assert len({pass_ for pass_, _org in read}) == 1  # one pass, one memo of the kept rows
+    assert all(_holds(keys, session) == [("normal", None, None)] for session in sessions)
     once = access.platform_once(keys.hub.config.platform_root_key)
+    read.clear()
     with keys.hub.pool.connection() as connection, connection.transaction():
         for session in sessions:
             access.decide_again(connection, [session], _now(keys), trigger=access.TIMER, effects=None, verified=once)  # type: ignore[list-item]
-    assert len(computed) == 2
+    assert {pass_ for pass_, _org in read} == {id(once.figures)}
 
 
 def test_a_pass_is_kept_and_a_reader_is_wrapped_once(keys: Keys) -> None:
@@ -609,6 +634,67 @@ def test_a_lost_decision_of_an_urgency_change_takes_effect_through_the_review(ke
     assert released_at - held_at == rule.HOLD_MIN
     assert occasions.review(keys.hub) >= 1
     assert _holds(keys, other) == [("normal", released_at, "figure")]
+
+
+def _spread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real bound of the offset past a release (the hub suites set it to 0, `waits_at_the_release`)."""
+    monkeypatch.setattr(access, "SPREAD", SPREAD)
+
+
+def test_with_the_real_offset_a_hold_stands_until_the_session_is_released(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1148 section 4 point 2 with the offset of ADR-818 section 6: the next look of a held order carries the
+    session's own offset; a look before it records nothing; a release by the figure at the next look, while the session
+    still waits for its offset, leaves it held - order, reason, open row, attention record and task answer - and the
+    first look past the offset ends the hold (cause `figure`, counted to that moment)."""
+    _spread(monkeypatch)
+    record = _low(keys)
+    session = _obeying(keys)
+    own = access.offset(session)
+    assert own > timedelta(seconds=2)  # a session's offset is 0 only for one ID in about 120,000
+    held_at = _now(keys)
+    assert _placed(keys, session) == Order("subscription", SHARED, record, held_at + NEXT + own, False, rule.REASON)
+    assert _waits(keys, session) == (held_at + NEXT + own, False)
+    # a look before the next one records nothing
+    _later(keys, 5)
+    _again(keys, session)
+    assert len(_decisions(keys, session)) == 1
+    # the figure is back; the hub's next look comes while the session still waits for its offset: held
+    _used(keys, record, 50.0)
+    keys.hub.clock.advance((held_at + NEXT + own / 2 - _now(keys)).total_seconds())
+    _again(keys, session)
+    assert len(_decisions(keys, session)) == 1
+    assert _holds(keys, session) == [("normal", None, None)]
+    assert _current(keys, session)[4] == {"until": format_time(held_at + NEXT + own), "dfx_choice": False}
+    _derived(keys, session)
+    assert _record(keys, session)[:2] == ("blocked", "urgency_hold")
+    task = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0]
+    assert keys.bill.scene.writer.browser.get(f"/v1/tasks/{task}").json()["urgency_hold"]["session_id"] == session
+    # past the offset the hold ends, at that moment
+    released_at = _later(keys, (own / 2 + timedelta(seconds=1)).total_seconds() / 60)
+    _again(keys, session)
+    assert _holds(keys, session) == [("normal", released_at, "figure")]
+    assert _audits(keys, session)[-1][1]["held_seconds"] == int((released_at - held_at).total_seconds())
+    assert _current(keys, session)[1:5] == ("subscription", SHARED, record, None)
+    assert _waits(keys, session) == (None, False)
+
+
+def test_with_the_real_offset_a_raise_releases_at_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1148 section 3 point 3: a raise whose threshold the figure reaches ends the hold at once, also while the
+    session waits for its own offset past the hub's next look - the offset never delays the release of a raise."""
+    _spread(monkeypatch)
+    record = _low(keys)
+    session = _obeying(keys)
+    own = access.offset(session)
+    assert own > timedelta(seconds=2)
+    held_at = _now(keys)
+    _placed(keys, session)
+    keys.hub.clock.advance((held_at + NEXT + own / 2 - _now(keys)).total_seconds())
+    _urgency(keys, session, "high")
+    assert _holds(keys, session) == [("normal", _now(keys), "urgency")]
+    assert _current(keys, session)[1:5] == ("subscription", SHARED, record, None)
+    assert _waits(keys, session) == (None, False)
 
 
 def test_a_decision_writes_no_stored_figure(keys: Keys) -> None:

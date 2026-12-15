@@ -466,14 +466,14 @@ def model_switch(connection: Connection, task: UUID) -> dict[str, Any] | None:
     return {"at": rows.as_json(at), "session_id": rows.as_json(session), **{key: detail[key] for key in SWITCH_FIELDS}}
 
 
-def urgency_hold(connection: Connection, task: UUID) -> dict[str, Any] | None:
+def urgency_hold(connection: Connection, task: UUID, now: datetime) -> dict[str, Any] | None:
     """`urgency_hold` of `GET /v1/tasks/{task}` (ADR-1148 section 7 point 2): the open hold of a live session of the
     task with the stored figure of its organization (`agent_hub.urgency.store.task_hold`, read from the database at
     the request, the figure at most about a minute old), null without one. The route asks only while the switch
     `urgency_quota_pause` is on."""
     from agent_hub.urgency import store as urgency  # noqa: PLC0415 - the urgency area derives tasks through this area
 
-    return urgency.task_hold(connection, task)
+    return urgency.task_hold(connection, task, now)
 
 
 def get_task(connection: Connection, task: UUID) -> dict[str, Any]:

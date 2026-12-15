@@ -44,8 +44,9 @@ chain (`decide_again`).
 **The hold by urgency** (ADR-1148, feature `urgency_quota_pause`; `agent_hub.urgency`). After the walk the rule
 `urgency.rule.judge` is asked (`_over`), with the session as it judges it (`_subject`: its task's urgency,
 `Facts.urgency`; the source of the walk's order and whether that waits of its own; the hosted orchestrator; the variant
-of the figure by the model it runs on a subscription; the verified platform state for the organization's figure,
-`Facts.verified`; and, only in the decision made for a raise of the task's urgency, the urgency before it,
+of the figure by the model it runs on a subscription; the organization's kept figure, read once per pass from what the
+job `urgency.sweep` keeps, `Facts.verified.figures`; and, only in the decision made for a raise of the task's urgency,
+the urgency before it,
 `decide_again(raised_from=...)`). A held order keeps the walk's access (kind, source, key) and waits until the hub's
 next look (`urgency.rule.HOLD_NEXT`, kept while it lies ahead, `recheck`) without the choice of DFX access, with the
 reason `urgency_hold`: a hold never moves a session to another access, and the runner carries it out as every wait. A
@@ -934,10 +935,9 @@ class Facts:
     """The urgency of the session's task (`hub.task.urgency`): the threshold of the hold by urgency (ADR-1148,
     `urgency.rule.THRESHOLDS`)."""
     verified: Pass | None = field(default=None, repr=False, compare=False)
-    """The pass of the decision (`Pass`): how the verified platform state is read for the figure of the organization
-    (`urgency.rule.judge`) - for every device, because the figure counts the operator's token files of a granted
-    organization whatever device the session is on; read only when the rule needs a figure, once per pass - and the
-    figures it computed for the pass. None: no platform state (no token files in the figure)."""
+    """The pass of the decision (`Pass`): how the verified platform state is read (once per pass, for a platform device
+    and for the notice of an outage) and the kept figures of the urgency rule it read (`urgency.rule.Kept`, once per
+    organization and pass). None: facts made without a pass (`_once` gives them one)."""
 
 
 LOGS_READ = (
@@ -1048,13 +1048,13 @@ Verified = Callable[[Connection], PlatformState | None]
 
 class Pass:
     """What the decisions of one pass or request read once, however many sessions they decide for (ADR-1191 section 4):
-    the verified platform state (`read`, called at the first ask) and the organizations' figures of the urgency rule
-    (`figures`, `urgency.rule.Figures`). A `Verified`."""
+    the verified platform state (`read`, called at the first ask) and the organizations' kept figures of the urgency
+    rule (`figures`, `urgency.rule.Kept`: one indexed read per organization, no computation). A `Verified`."""
 
     def __init__(self, read: Verified) -> None:
         self._read = read
         self._found: list[PlatformState | None] = []
-        self.figures = urgency.Figures()
+        self.figures = urgency.Kept()
 
     def __call__(self, connection: Connection) -> PlatformState | None:
         if not self._found:
@@ -1064,7 +1064,7 @@ class Pass:
 
 def platform_once(root_key: bytes) -> Pass:
     """The verified platform state, read and verified once for every decision of one pass (the periodic review
-    decides for many sessions in a row), with the figures of the urgency rule computed once per organization."""
+    decides for many sessions in a row), with the kept figures of the urgency rule read once per organization."""
     return Pass(lambda connection: platform_state(connection, root_key))
 
 
@@ -1698,9 +1698,9 @@ def _no_platform(_connection: Connection) -> PlatformState | None:
 
 
 def _once(facts: Facts) -> Pass:
-    """The pass of the decision (`Facts.verified`); facts made without one get a pass without a platform state, whose
-    figures count no token files. Facts that carry no pass are kept in the facts themselves (`object.__setattr__` on
-    the frozen dataclass), so the rule and the hold of one decision share it."""
+    """The pass of the decision (`Facts.verified`); facts made without one get a pass without a platform state. Facts
+    that carry no pass keep the one made here (`object.__setattr__` on the frozen dataclass), so every look of one
+    decision shares it."""
     if facts.verified is None:
         object.__setattr__(facts, "verified", Pass(_no_platform))
     assert facts.verified is not None
@@ -1715,7 +1715,7 @@ def _over(
     never moves a session to another access; every other order stays as the walk gave it. While the feature is off
     nothing is held (an open hold ends, `switch_off`)."""
     once = _once(facts)
-    verdict = urgency.judge(connection, subject, on=urgency.enabled(), platform=once, figure=once.figures)
+    verdict = urgency.judge(connection, subject, on=urgency.enabled(), figure=once.figures)
     if not verdict.hold:
         return order, verdict
     return Order(order.kind, order.source, order.key, wait_until=verdict.until, reason=urgency.REASON), verdict
@@ -1761,8 +1761,15 @@ def _judge(
         return Judged(order, reader, since, holds=True, changed=False)
     waits = _spreading(facts)
     if current is not None and order.wait_until is None and waits is not None:
-        # the release has passed, the session's own offset has not: it waits on as ordered (`spread`)
-        order = Order(current[0], current[1], current[2], waits, current[3]["dfx_choice"])
+        ends = verdict.opened is not None and not verdict.hold
+        if ends and verdict.cause != urgency.URGENCY:
+            # a hold the look ends while the session still waits for its own offset (`spread`): it stays held - its
+            # order, its reason and its open row - until the session is really released, at the first look past the
+            # offset; a raise of the urgency ends it at once, without the offset (ADR-1148 section 3 point 3)
+            return Judged(order, reader, since, holds=True, changed=False)
+        if not ends:
+            # the release has passed, the session's own offset has not: it waits on as ordered (`spread`)
+            order = Order(current[0], current[1], current[2], waits, current[3]["dfx_choice"])
     decided = (order.kind, order.source, order.key, order.wait(), applies(facts, order))
     changed = current is None or tuple(current) != decided or verdict.differs
     return Judged(order, reader, since, holds=False, changed=changed, subject=subject, verdict=verdict)

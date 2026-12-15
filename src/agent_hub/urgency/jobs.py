@@ -1,10 +1,11 @@
 """The job of the urgency area (ADR-027 section 4; ADR-1148 sections 6 point 3 and 7): `urgency.sweep` every 60 seconds
 ends the open holds of the sessions that ended (cause `ended`), in one transaction
-(`agent_hub.urgency.store.end_ended`), and then, while the feature switch is on, stores the figures of every
-organization with an open hold of a live session (`figures`, `store.keep_figures`) in a transaction of its own, so
-`GET /v1/tasks/{task}` and `GET /v1/me/subscriptions/summary` read a figure at most about a minute old and compute none
-(ADR-1191 section 4). The end runs whatever the feature switch says: a hold kept while the feature was on still ends
-with its session."""
+(`agent_hub.urgency.store.end_ended`), and then, while the feature switch is on, keeps the figures of every
+organization with a live main session on its subscriptions (`figures`, `store.live_figures`, `store.keep_figures`):
+computed in a transaction that locks nothing, stored in one short upsert of its own. The decisions of the rule
+(`agent_hub.urgency.rule.Kept`), `GET /v1/tasks/{task}` and `GET /v1/me/subscriptions/summary` read that figure, at most
+about a minute old, and compute none (ADR-1191 section 4). The end runs whatever the feature switch says: a hold kept
+while the feature was on still ends with its session."""
 
 from __future__ import annotations
 
@@ -21,8 +22,8 @@ INTERVAL_SECONDS = 60.0
 
 
 def figures(context: Any) -> int:
-    """Store the figures of the organizations with an open hold (module docstring); how many organizations - none
-    while the switch is off, when nothing is computed."""
+    """Keep the figures of the organizations with a live main session on their subscriptions (module docstring); how
+    many organizations - none while the switch is off, when nothing is computed."""
     if not context.config.features.enabled(URGENCY_QUOTA_PAUSE):
         return 0
     now = context.clock()
@@ -31,7 +32,7 @@ def figures(context: Any) -> int:
         # for the rest of the pass (ADR-1191 section 3)
         with connection.transaction():
             platform = platform_state(connection, context.config.platform_root_key)
-            computed = store.held_figures(connection, now, platform)
+            computed = store.live_figures(connection, now, platform)
         with connection.transaction():
             return store.keep_figures(connection, computed, now)
 
