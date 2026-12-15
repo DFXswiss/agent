@@ -37,7 +37,10 @@ Interface:
   the other ``STRIPPED_HEADERS`` (hop-by-hop, cookie), nor a name twice
 * ``parse_credential(body) -> Credential`` - raises ``CredentialInvalid(pointer)`` for what the schema cannot state:
   reserved or repeated extra header names, user information, query or fragment in the upstream URL, a bad port, an
-  ``auth_header`` that does not fit the access kind (``x-api-key`` only for ``api_key``, else ``Bearer``)
+  ``auth_header`` that does not fit the access kind (``x-api-key`` only for ``api_key`` of the first program, else
+  ``Bearer``), a ``wire`` that is no direct program wire or comes with the relay form (``/wire``); a direct
+  provisioning of the second program's subscription carries the login's account as ``chatgpt-account-id`` in
+  ``extra_headers``, whose names are removed from the session's own headers
 * ``Credential.upstream_headers(incoming) -> list`` - the request headers for the upstream with the injection of the
   access kind (``x-api-key`` / ``Authorization: Bearer``; the subscription also appends ``oauth-2025-04-20`` to
   ``anthropic-beta``) after removing the session's credential, hop-by-hop and transport headers
@@ -56,6 +59,8 @@ from urllib.parse import urlsplit
 from agent_guest.catalog import ModelPolicy, policy_from
 
 OAUTH_BETA = "oauth-2025-04-20"
+DIRECT_WIRES = frozenset({"openai-responses"})
+"""The program wires a direct provisioning may name (``wire``, ``relay.DIRECT_WIRES``)."""
 RESERVED_HEADERS = frozenset(
     {
         "authorization",
@@ -93,6 +98,10 @@ class Credential:
     relay: bool = False
     """The upstream is the central model relay (ADR-538 section 3a, ``relay_grant``): the header carries the session
     grant, and the relay - not the gateway - injects the provider's headers (no ``oauth`` beta here)."""
+    wire: str | None = None
+    """The program wire of a direct provisioning of a further program's family (``openai-responses``; owner decision
+    of 2026-12-14): only that program's route forwards it (``relay_gateway``), the first program's route never does
+    (``gateway.Gateway._admit``). None: the first program's credential."""
 
     def __repr__(self) -> str:
         return f"Credential(access={self.policy.access!r}, upstream={self.scheme}://{self.host}, auth=<redacted>)"
@@ -114,9 +123,9 @@ class Credential:
                 betas.extend(part.strip() for part in value.split(",") if part.strip())
             elif lower not in STRIPPED_HEADERS and lower not in extra:
                 out.append((name, value))
-        if self.policy.access == "subscription" and not self.relay and OAUTH_BETA not in betas:
+        if self.policy.access == "subscription" and not self.relay and self.wire is None and OAUTH_BETA not in betas:
             betas.append(OAUTH_BETA)
-        if betas:
+        if betas and self.wire is None:  # the first program's header: never sent to another program's upstream
             out.append(("anthropic-beta", ",".join(betas)))
         out.extend(self.extra_headers)
         out.append((self.auth_header, self.auth_value))
@@ -134,9 +143,12 @@ def parse_credential(body: Mapping[str, Any]) -> Credential:
         raise CredentialInvalid("/upstream_base_url")
     access, auth_header, auth_value = str(body["access"]), str(body["auth_header"]), str(body["auth_value"])
     relay = body.get("relay") is True
+    wire = body.get("wire")
+    if wire is not None and (relay or wire not in DIRECT_WIRES):
+        raise CredentialInvalid("/wire")
     if (
-        (not relay and (auth_header == "x-api-key") != (access == "api_key"))
-        or (relay and auth_header != "authorization")
+        (not relay and wire is None and (auth_header == "x-api-key") != (access == "api_key"))
+        or ((relay or wire is not None) and auth_header != "authorization")
         or (auth_header == "authorization" and not auth_value.startswith("Bearer "))
     ):
         raise CredentialInvalid("/auth_header")
@@ -158,6 +170,7 @@ def parse_credential(body: Mapping[str, Any]) -> Credential:
         extra_headers=tuple(extra),
         policy=policy_from(body),
         relay=relay,
+        wire=None if wire is None else str(wire),
     )
 
 

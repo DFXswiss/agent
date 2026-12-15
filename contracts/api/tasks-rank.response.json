@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/tasks-rank.response.json",
+  "title": "POST /v1/tasks/rank response",
+  "description": "The task rows of the moved tasks in the order named (ADR-906 section 3). No rank: the rank is hub-internal; the order is read from a list ordered by rank (order=rank of GET /v1/workgroups/{wg}/tasks, the cards of a board).",
+  "type": "object",
+  "properties": {
+    "tasks": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/task_row"
+      },
+      "minItems": 1,
+      "maxItems": 100
+    }
+  },
+  "required": [
+    "tasks"
+  ],
+  "additionalProperties": false
+}

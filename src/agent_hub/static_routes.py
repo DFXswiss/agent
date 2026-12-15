@@ -53,6 +53,7 @@ SPA_ROUTES = (
     "/o/{org}/w/{wg}",
     "/o/{org}/w/{wg}/all",
     "/o/{org}/t/{task}",
+    "/o/{org}/t/{task}/pulls",
     "/o/{org}/s/{session}",
     "/o/{org}/whiteboard",
     "/o/{org}/w/{wg}/whiteboard",
@@ -64,17 +65,21 @@ SPA_ROUTES = (
     "/o/{org}/workgroups",
     "/o/{org}/pulls",
     "/o/{org}/pulls/all",
+    "/o/{org}/pulls/obligations",
     "/o/{org}/w/{wg}/pulls",
     "/o/{org}/w/{wg}/pulls/all",
+    "/o/{org}/w/{wg}/pulls/obligations",
     "/o/{org}/repos",
     "/o/{org}/repos/all",
-    "/o/{org}/repos/manage",
-    "/o/{org}/repos/{watch}",
+    "/o/{org}/repos/{owner}/{name}",
+    # an address of before (the watched repository, the retired manage page) that the web client leads to `/repos`
+    "/o/{org}/repos/{former}",
     "/o/{org}/starts",
     "/o/{org}/w/{wg}/settings",
     "/o/{org}/devices",
     "/o/{org}/monitoring",
     "/o/{org}/monitoring/unassigned",
+    "/o/{org}/monitoring/runner-usage",
     "/o/{org}/audit",
     "/o/{org}/github",
     "/o/{org}/billing",
@@ -84,6 +89,13 @@ SPA_ROUTES = (
     "/o/{org}/costs/people/{user}/models",
     "/o/{org}/costs/tasks",
     "/o/{org}/costs/models",
+    # the pages of the AI value overview (ADR-1164 section 7); the web client hides them while the feature is off
+    "/o/{org}/costs/value",
+    "/o/{org}/costs/value/tasks",
+    "/o/{org}/costs/value/people",
+    "/o/{org}/costs/value/models",
+    "/o/{org}/costs/value/assumptions",
+    "/o/{org}/costs/value/subscriptions",
     "/o/{org}/skills",
     "/o/{org}/settings/task-handling",
     # the pages of milestones (ADR-1049 section 9); the web client hides them while the feature is off
@@ -109,6 +121,7 @@ SPA_ROUTES = (
     "/settings/connections/vault",
     "/subscriptions",
     "/subscriptions/all",
+    "/subscriptions/limits/{subscription}",
     "/subscriptions/usage",
     "/subscriptions/usage/people",
     "/subscriptions/usage/all",
@@ -121,6 +134,8 @@ SPA_ROUTES = (
     "/platform/fleet/all",
     "/platform/fleet/{device}",
     "/security",
+    # the public page of the offers and prices (rule E-84 point 8), linked from the landing page
+    "/offers",
 )
 
 router = HubRouter()

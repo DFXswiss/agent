@@ -18,7 +18,7 @@ import {
   seriesKey,
   type SeriesRequest,
 } from '../../../core/monitoring/series';
-import { dropSeries, loadChart, pollCharts, selectChart } from '../../../core/store/slices/monitoring';
+import { dropSeries, loadChart, pollCharts, selectChart } from '../../../core/monitoring/charts';
 import { POLL_MS } from './view';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';

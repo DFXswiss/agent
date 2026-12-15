@@ -29,9 +29,11 @@ def test_the_table_holds_exactly_the_owners_combinations() -> None:
         ("antigravity-cli", "google", "api_key"),
     ]
     assert not hasattr(combinations, "DEFAULT")  # the migrated default is the creator's current access (defaults)
-    assert {"openai", "google"} == combinations.RELAYED_FAMILIES
-    # the subscriptions of the relayed families wait for the owner (ADR-1027 section 12 b and c)
-    assert {ALLOWED[3], ALLOWED[5]} == combinations.OPEN
+    # the owner decision of 2026-12-14: the second program's family runs like the first program's, never relayed
+    assert {"google"} == combinations.RELAYED_FAMILIES
+    assert {"openai", "google"} == combinations.PROGRAM_FAMILIES
+    # only the subscription of the relayed family waits for the owner (ADR-1027 section 12 b and c)
+    assert {ALLOWED[5]} == combinations.OPEN
     assert combinations.RUNTIME_FEATURES == {
         "codex-app-server": "agent.codex-app-server",
         "antigravity-cli": "agent.antigravity-cli",
@@ -79,6 +81,11 @@ def test_pointers_carry_a_prefix() -> None:
 
 def test_the_model_of_a_combination() -> None:
     claude_key, platform, relayed = ALLOWED[1], ALLOWED[2], ALLOWED[3]
+    # the second program's family takes a model of its table although it is no relayed family any more
+    assert not relayed.relayed
+    assert relayed.further
+    assert combinations.model_allowed(CATALOG, relayed, "gpt-5.2-codex")
+    assert combinations.model_allowed(CATALOG, ALLOWED[6], "gemini-4-neon-high")
     assert combinations.model_allowed(CATALOG, claude_key, None)
     assert combinations.model_allowed(CATALOG, claude_key, "key-model")
     # a model of another access kind of the same program is not the combination's
@@ -99,6 +106,17 @@ def test_a_combination_as_json_and_its_properties() -> None:
     assert ALLOWED[0].as_json("m")["model_id"] == "m"
     assert (ALLOWED[0].runtime_feature, ALLOWED[0].relayed) == (None, False)
     assert (ALLOWED[6].runtime_feature, ALLOWED[6].relayed) == ("agent.antigravity-cli", True)
+    assert (ALLOWED[4].runtime_feature, ALLOWED[4].relayed, ALLOWED[4].further) == (
+        "agent.codex-app-server",
+        False,
+        True,
+    )
+    assert [item.credential_kind for item in ALLOWED[3:]] == [
+        "openai_subscription",
+        "openai_api_key",
+        "google_subscription",
+        "google_api_key",
+    ]
 
 
 def test_published_lists_every_row_with_its_runtime_and_relay() -> None:
@@ -117,10 +135,11 @@ def test_published_lists_every_row_with_its_runtime_and_relay() -> None:
         "provider_family": "openai",
         "access_kind": "subscription",
         "runtime_feature": "agent.codex-app-server",
-        "relayed": True,
-        "held": "owner_decision_open",
+        "relayed": False,
+        "held": None,
     }
+    assert found[5]["held"] == "owner_decision_open"
     # held exactly where the hub refuses the combination (`OPEN`), from the one table
     held = {(row["agent_program"], row["provider_family"], row["access_kind"]) for row in found if row["held"]}
     assert held == {(item.program, item.family, item.kind) for item in combinations.OPEN}
-    assert [row["held"] for row in found].count(None) == len(ALLOWED) - 2
+    assert [row["held"] for row in found].count(None) == len(ALLOWED) - 1

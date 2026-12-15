@@ -142,8 +142,10 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     body = await request.body()
     now = context.clock()
     hooks = await _in_transaction(context, lambda c: store.active_secrets(c, now))
-    # the HMACs (one per active secret over up to MAX_BODY) and the parse run off the event loop
-    index = await asyncio.to_thread(deliveries.signature_valid, signature, body, [hook.secret for hook in hooks])
+    # the HMACs (one per active secret over up to MAX_BODY) and the parse run off the event loop; GitHub signs with the
+    # text pasted into its form, which is the secret's hex (the create route answers `secret.hex()`), not its raw bytes
+    keys = [deliveries.pasted_key(hook.secret) for hook in hooks]
+    index = await asyncio.to_thread(deliveries.signature_valid, signature, body, keys)
     if index is None:
         raise await _refuse(context, "signature")
     hook = hooks[index]

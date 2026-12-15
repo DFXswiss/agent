@@ -30,6 +30,7 @@ import {
   prepareFollowUp,
   sendFollowUp,
   sendTask,
+  newTaskTarget,
   wrapCredentialKey,
   writableWorkgroups,
 } from '../../../src/core/tasks/send';
@@ -82,6 +83,16 @@ describe('rights and inputs', () => {
       '0190f000-0000-7000-8000-000000000009',
       '0190f000-0000-7000-8000-00000000000a',
     ]);
+  });
+
+  it('leads "New task" to the first writable workgroup, the default first, and nowhere without one', async () => {
+    const t = await taskWorld();
+    expect(newTaskTarget(t.org, null, t.me.id)).toBeNull();
+    await t.world.batch(t.ada, [{ type: 'wg_create', wg: '0190f000-0000-7000-8000-000000000009', epoch: 1 }]);
+    expect(newTaskTarget('o 1', t.world.state, t.ada.id)).toEqual({
+      wg: t.wg,
+      to: `/o/o%201/w/${t.wg}?new=1`,
+    });
   });
 
   it('accepts prompts with text up to the limit', () => {

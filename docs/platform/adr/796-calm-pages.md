@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-08); amended 2026-12-11 by the owner for `/subscriptions` (section 8: the charts open at
 the top, the list closed; C6, C2 and the row of section 5)
+Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md) (section 9): while the feature `start_net_free` is on, the start page of WP-1 is the start page of net free.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -378,6 +379,9 @@ The sub-pages built here:
   - Sub-page: `/subscriptions/all`
   - What it is: every subscription in its category on three levels (the presentation of ADR-091 §3) as the body of the sub-page shell, with "Fable", the order "Sort by" and a search over the names of the subscriptions; its levels are closed when it opens and stand open while a search is set, which narrows the lines of the subscriptions and never a total;
     the subscriptions of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l), are a windowed list per group inside their category (`subscriptions.shared`), so the landing page stays at its ten rows however many are shared
+- Landing page: `/subscriptions`
+  - Sub-page: `/subscriptions/limits/:subscription`
+  - What it is: the refusals and limits of one own subscription, newest first, with what ended each (SUB-LIMITS); reached from the subscription's third level on the full list, so the landing page stays as it is
 - Landing page: `/subscriptions/usage`
   - Sub-page: `/subscriptions/usage/people`
   - What it is: the full list of the people of the period (search, order); since the owner's decision of 2026-12-11 the landing page lists people, the subscriptions are a detail ([ADR-103](103-subscription-usage-per-person.md) §7)
@@ -547,6 +551,15 @@ For this page only, therefore:
 Nothing is removed (section 1, rule 3): every row is one click away or in the open, the full list is unchanged.
 C3
 holds and the guard still checks the route, C2 aside (point 6); its measurement waits for the course of "net free".
+
+### 9. Amendment 2026-12-14: the start page of net free
+
+The owner ordered on 2026-12-14 that the figure "Net free (DFX Workspace)" of "My subscriptions" and its course stand on the start page, and that what the start page showed before can go (quoted in [ADR-1189](1189-start-page-net-free.md)).
+While the feature `start_net_free` (`src/agent_hub/features.json`) is on, the landing page `/o/:org` of WP-1 (section 6) is therefore the start page of net free of ADR-1189: that one figure beside the controls of the chart "Net free over time" and the chart open below them.
+Below the chart stands the summary of the tasks as numbers without a single task (ADR-1189 §9, the owner's order of 2026-12-15).
+The exception of section 8 point 1 to C6 holds for this chart on that page as well.
+The situation view's parts are not removed: ADR-1189 §5 lists each of them with its place, and the sub-pages `/o/:org/situation` and `/o/:org/people` of WP-1 stay.
+While the switch is off, WP-1 holds as built.
 
 ## Consequences
 

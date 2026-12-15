@@ -494,7 +494,10 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 ```
 
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
-`cloudflare_pages`, `telegram_bot`}; `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
+`cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`}; `openai_api_key {key}` and
+`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?}` are the second agent program's API key and subscription login, handled
+exactly like `anthropic_api_key` and `claude_subscription` (the owner decision of 2026-12-14, ADR-1027 and ADR-538:
+the same readers, every device the owner's `CK` reaches); `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
 token for Pages deployments with its account, the owner's list of projects and the release (ADR-524; only the device
 opens it, for `cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
@@ -2038,6 +2041,12 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The hub reads them itself with a read-only GitHub App whose private key lies in the hub's service environment and whose tokens stay in its memory, never in the database.
   Never the text of a pull request, a comment or a review, a diff, a file or a log of a check run
   - Purpose: the current state of every pull request of the core repositories, its counts and lists within 100 ms, the change feed, the task of a pull request
+- Data: Orders to fix a merge conflict of such a pull request (ADR-1088, `hub.pr_fix`, `hub.pr_fix_setting`, `hub.pr_fix_state`), by the owner's decision of 2026-12-14 that the hub keeps the pull requests of the core repositories in the clear (ADR-1137):
+  per order its pull request, task, the head and base commit it was decided on (`head_sha`, `base_sha`), the base branch (`base_ref`) and the instruction text the hub built from them (`text`: repository, number, base branch, the first 12 characters of both commits, the order's ID);
+  its state, reason, priority, the session it was handed to or started, the refusal code and its times;
+  per pull request a person's auto-fix setting, who set it and when, and the version and time of the hub's last decision.
+  Nothing a device sealed: the hub builds every field from the row "Pull requests of the core repositories" and its own state
+  - Purpose: deciding, handing over and showing the fix of a conflict as priority 1 (ADR-1088 §4 to §10), its report to a person
 - Data: GitHub's webhooks (ADR-798 addendum 1): per hook the GitHub owner's login, the hub's own HMAC secret (made by the hub, answered once to the platform operator, never to a device), who created it and when, when it ends;
   per verified delivery its GitHub delivery ID, hook, event, action, the time the payload names and the receipt time, and the daily counts of received deliveries by event and refused ones by reason.
   The body of a delivery passes through the hub's memory while it verifies it (signature, owner) and is never stored; its repository, head commit, pull request number and state are stored only sealed for the platform key (§4.15).

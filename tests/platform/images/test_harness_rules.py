@@ -83,6 +83,8 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-552
     "github.get_job_logs": ({"repo", "number"}, set()),
     "github.rerun": ({"repo", "run_id"}, set()),
+    # ADR-1259
+    "github.workflow_dispatch": ({"repo", "workflow", "ref"}, {"inputs"}),
     # CFP-01 (ADR-524)
     "cloudflare.pages_deploy": (
         {"project", "branch", "commit_hash", "commit_message", "dir"},
@@ -159,6 +161,12 @@ MANDATORY = [
     # HOT-09: a missing or connecting platform tool never ends the turn with an announcement
     "wait a few seconds and call the tool again",
     "Never end your turn with an announcement of what you will do once the tools are there",
+    # 2026-12-15: sessions ended their turn waiting for a work VM job or a CI run, and nothing woke them
+    "Only two things wake a main session that ended its turn: an operation that answered `pending` becoming final,"
+    " and a turn of one of your subagents ending.",
+    "Nothing else wakes you: not a job of your work VM, not a work VM that is still starting,",
+    "Wait for such work inside your turn:",
+    "Never end your turn with an announcement of a next step that waits for something",
     "`per_page` and `page` count issues",
     "Use `mcp__platform__get_notifications`",
     "Every blocked attempt",
@@ -356,6 +364,10 @@ MANDATORY = [
     "Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure),"
     " and re-run a run of your pull request with `github.rerun`",
     "the logs and the re-run need a sign-in at GitHub, so never ask a person for them.",
+    # ADR-1259: an artefact only a workflow produces comes from an allowed workflow on the pull request's branch
+    "started with `github.workflow_dispatch` on your pull request's branch, never from a work VM",
+    "never one whose name holds deploy, release, prd, prod, production or publish, and never a dispatch on develop,"
+    " staging, main or master, a `refs/`, `heads/`, `tags/` or `remotes/` name or a SHA",
     # ADR-692: the repository re-runs a run held for Review 1 itself, a limited number of times
     "Never re-run a run held for Review 1: the repository re-runs it itself once the Review 1 comment of its head"
     " exists",
@@ -380,8 +392,13 @@ MANDATORY = [
     "Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform"
     " refuses every operation of an agent, task, subagent or bot that would add `ci`",
     "So an agent sets `ci` on a draft only after that comment",
-    "a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment"
-    " again.",
+    # ADR-1145: the platform dispatches the gate when it adds ci, and a second Review 1 of the same head is refused
+    "the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI"
+    " controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever"
+    " set the label (ADR-1145).",
+    "The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same"
+    " kind for the same head with the same result (`review_duplicate`, ADR-1145).",
+    "it sets `ci` right before the comment, so the gate finds the label (ADR-1145).",
     "The CI controller polls, so for the checks of `.agent/ci.json` either order works.",
     "Heavy suites never start automatically",
     "the platform command `/agent-ci run <head sha> [<check> ...]`",

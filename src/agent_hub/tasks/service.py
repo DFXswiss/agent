@@ -60,8 +60,8 @@ live session `stopping` (the device gets `session.control {action:"stop"}`), a s
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -74,7 +74,7 @@ from agent_hub.agents import combinations, defaults, hosted, pinning
 from agent_hub.agents.combinations import Combination
 from agent_hub.analysis import request as analysis_request
 from agent_hub.attention import store as attention_store
-from agent_hub.audit.chain import ACTING_AGENT
+from agent_hub.audit.chain import ACTING_AGENT, AuditRow
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
 from agent_hub.capacity import rebalance, room
@@ -105,7 +105,7 @@ from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, 
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, close_task, lock_task, refresh_task
-from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
+from agent_hub.sessions.transitions import SessionRow, Step, allowed, hub_transition, lock_session, record_all
 from agent_hub.stream import presence
 from agent_hub.tasks import fields
 from agent_hub.watchers import changes as watched
@@ -516,7 +516,7 @@ def create_task(
         handling, captured=captured, special=orchestrator or analysis is not None, switches=switches
     )
     with (
-        _concurrent(fields_given.topic_id),
+        _concurrent(),
         context.pool.connection() as connection,
         connection.transaction(),
     ):
@@ -665,12 +665,20 @@ def create_task(
     return outcome
 
 
-def _concurrent(topic_id: UUID | None) -> AbstractContextManager[None]:
-    """The answer of a create with a topic that a concurrent writer of the hierarchy or the keys made impossible
-    (`agent_hub.workitems.store.concurrent`); a task without a topic takes no lock and needs none."""
+@contextmanager
+def _concurrent() -> Iterator[None]:
+    """The answer of a create that a concurrent writer made impossible, never a failure
+    (`agent_hub.workitems.store.concurrent`): a deadlock or a serialization failure the database chose this transaction
+    for is `409 conflict` (`hierarchy`), with or without a topic. A create with a topic takes `KEY_LOCK` and meets the
+    previous hub code's triggers; one without a topic takes no advisory lock of `LOCK_ORDER`, but still the rows of
+    `append_events`, the organization's task counter and the audit lock, so it is answered the same way. The rank of
+    every new task comes from the organization's task counter row, which the insert locks already; once it has no head
+    left, the create is `409 conflict` (`rank`, `agent_hub.boards.ranks.inserting`)."""
+    from agent_hub.boards import ranks  # noqa: PLC0415 - the boards area imports this module
     from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
 
-    return trees.concurrent() if topic_id is not None else nullcontext()
+    with ranks.inserting(), trees.concurrent():
+        yield
 
 
 def _lock_and_check_fields(connection: Connection, org_id: UUID, fields_given: Ticket) -> None:
@@ -698,7 +706,7 @@ def _pin_for_new_task(
     first_only: bool,
 ) -> tuple[Combination | None, str | None]:
     """The combination a new task is pinned to and its model (ADR-1027, `agent_hub.agents.pinning.for_new_task`):
-    none and the model unchanged while the feature `multi_agent` is off. A model of a relayed family
+    none and the model unchanged while the feature `multi_agent` is off. A model of a further program's family
     (`check_model`, `agent_hub.models.allowed.check_task`) only for a task pinned to that family: else `400
     params_invalid` at `/model_id`."""
     found: tuple[Combination | None, str | None] = (None, model_id)
@@ -715,7 +723,7 @@ def _pin_for_new_task(
             window=window,
             first_only=first_only,
         )
-    if found[0] is None or not found[0].relayed:
+    if found[0] is None or not found[0].further:
         check_catalog_model(context.config.model_catalog, found[1])
     return found
 
@@ -976,18 +984,56 @@ def add_prompt(
 
 
 def stop_sessions(connection: Connection, task: TaskRow, now: datetime, actor: Actor, effects: Effects) -> None:
-    """Every live session of a locked task: `stopping` with a stop hint, or `stopped` without a device."""
+    """Every live session of a locked task: `stopping` with a stop hint, or `stopped` without a device
+    (`stop_sessions_all` of the one task)."""
+    stop_sessions_all(connection, [task], now, actor, effects)
+
+
+def stop_sessions_all(
+    connection: Connection,
+    tasks: Sequence[TaskRow],
+    now: datetime,
+    actor: Actor,
+    effects: Effects,
+    *,
+    audits: list[AuditRow] | None = None,
+) -> None:
+    """Every live session of locked, closed tasks (each once) as `stop_sessions` stops those of one, with the session
+    rows locked in one statement (by task in the order given, then by ID) and the transitions to `stopping` stored
+    together (`transitions.record_all`, ADR-1191: the tasks one report of their pull requests completes). A session
+    without a device ends (`stopped`), which may change the task's attention record (its active subagents): a task with
+    such a session stops its sessions one by one in their order, as before. `audits` takes the audit rows instead of
+    appending them."""
+    ids = [task.id for task in tasks]
     found = connection.execute(
-        "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = %s ORDER BY id FOR UPDATE", (task.id,)
+        "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = ANY(%s::uuid[])"
+        " ORDER BY array_position(%s::uuid[], task_id), id FOR UPDATE",
+        (ids, ids),
     ).fetchall()
+    live: dict[UUID, list[SessionRow]] = {task_id: [] for task_id in ids}
     for row in found:
         session = SessionRow(*row)
-        if session.state in FINAL:
+        if session.state not in FINAL:
+            live[session.task_id].append(session)
+    steps: list[Step] = []
+    for task in tasks:
+        sessions = live[task.id]
+        if any(session.device_id is None for session in sessions):
+            for session in sessions:
+                state = STOPPED if session.device_id is None else STOPPING
+                if hub_transition(connection, task, session, state, now, actor=actor, effects=effects, audits=audits):
+                    _stop_hint(session, effects)
             continue
-        if session.device_id is None:
-            hub_transition(connection, task, session, STOPPED, now, actor=actor, effects=effects)
-        elif hub_transition(connection, task, session, STOPPING, now, actor=actor, effects=effects):
-            effects.hint(session.device_id, CONTROL_HINT, {"session_id": str(session.id), "action": "stop"})
+        steps += [Step(task, session, STOPPING, None, now, now) for session in sessions if allowed(session, STOPPING)]
+    record_all(connection, steps, actor=actor, effects=effects, audits=audits)
+    for each in steps:
+        _stop_hint(each.session, effects)
+
+
+def _stop_hint(session: SessionRow, effects: Effects) -> None:
+    """The stop hint to the device of a session that is `stopping` now (nothing for one without a device)."""
+    if session.device_id is not None:
+        effects.hint(session.device_id, CONTROL_HINT, {"session_id": str(session.id), "action": "stop"})
 
 
 def close(context: HubContext, user: UUID, task_id: UUID) -> Outcome:

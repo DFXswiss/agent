@@ -11,6 +11,7 @@
 //
 // The rights (`task:write` = `wg:write` on the task's workgroup) are checked by the UI before it offers a control
 // (section 1: not rendered without the right) and again by the hub.
+import type { PlatformConfig } from '../config/check';
 import type { AttachmentRef } from '../crypto/attachment';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -29,9 +30,16 @@ export const RETRYABLE: ReadonlySet<string> = new Set(['unavailable', 'rate_limi
 
 export type ControlAction = 'interrupt' | 'stop';
 
-/** The paged chat events of a task (with `session`: of one session, the session chat). */
-export function chatList(org: string, wg: string, task: string, session?: string): PagedList {
-  return { org, scope: wg, query: chatQuery(task, session) };
+/** The paged chat events of a task (with `session`: of one session, the session chat), for a hub with the
+ *  configuration `config` (its feature kinds, `chatKinds` of `timeline.ts`). */
+export function chatList(
+  org: string,
+  wg: string,
+  task: string,
+  session?: string,
+  config: PlatformConfig | null = null,
+): PagedList {
+  return { org, scope: wg, query: chatQuery(task, session, config) };
 }
 
 /**
@@ -60,7 +68,7 @@ export async function loadChat(context: TasksContext, task: string): Promise<Tas
   setLoad(context.store, task, 'loading');
   try {
     const row = await loadTask(context, task);
-    const list = chatList(row.org_id, row.wg_id, task);
+    const list = chatList(row.org_id, row.wg_id, task, undefined, context.store.getState().config.config);
     await openNewest(context, list);
     const page = selectPages(list)(context.store.getState());
     if (page.status === 'error') throw new HubError(page.code!, 0);

@@ -90,6 +90,21 @@
       ],
       "description": "the colour of an epic's badge, only on an epic; only while the hub serves work management"
     },
+    "rank": {
+      "type": "object",
+      "description": "write-only: the place the task moves to in the one order of its organization (ADR-906 section 3), before or after another task of the organization the caller reads (400 request_invalid at /rank otherwise); the hub computes the new rank, which is hub-internal and answered nowhere (the answer's task_row carries none; the order is read from a list ordered by rank); with status_id or status in the same request it is the drop of a card on a board, applied whole or not at all; only while the hub serves work management",
+      "properties": {
+        "before_task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "after_task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1
+    },
     "estimate_seconds": {
       "anyOf": [
         {

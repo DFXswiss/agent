@@ -170,6 +170,10 @@
             "mentioned": {
               "type": "boolean",
               "description": "task.mentioned"
+            },
+            "conflict_fixes": {
+              "type": "boolean",
+              "description": "pr.conflict_unfixable (ADR-1088 section 8, contracts/changes/PR-AUTO-FIX.md): only while the feature auto_fix_conflicts is on as well"
             }
           },
           "required": [
@@ -783,7 +787,7 @@
               "type": "null"
             }
           ],
-          "description": "why the combination cannot be chosen now, null when it can: owner_decision_open for access kind subscription of openai and google (ADR-1027 section 12 b and c; a task pin or workgroup default of it is 409 combination_unavailable with detail.reason owner_decision_open). The client shows it and keeps no list of its own"
+          "description": "why the combination cannot be chosen now, null when it can: owner_decision_open for access kind subscription of google (ADR-1027 section 12 b and c; a task pin or workgroup default of it is 409 combination_unavailable with detail.reason owner_decision_open; the subscription of openai is no longer held since the owner decision of 2026-12-14). The client shows it and keeps no list of its own"
         }
       },
       "required": [
@@ -2490,6 +2494,7 @@
         "skills.failed",
         "monitor.alert",
         "host.waiting",
+        "model.access_none",
         "milestone.at_risk",
         "milestone.overdue",
         "milestone.reached",
@@ -2497,7 +2502,8 @@
         "task.status",
         "task.changed",
         "task.mentioned",
-        "message.direct"
+        "message.direct",
+        "pr.conflict_unfixable"
       ]
     },
     "notification_ref": {
@@ -2562,6 +2568,11 @@
           "description": "the kinds of work management (ADR-906 section 9; contracts/changes/WM-16a.md): <by>:<what>, <by> the person who made the change (empty: no person did - the hub, an agent's session, a rule). task.assigned: <by>: ; task.status and task.changed: <by>:<names of the changed task fields, at most 32, separated by commas>; task.mentioned: <by>:<the event that holds the mention>"
         },
         {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+          "description": "model.access_none (2026-12-14): the release until which no subscription of the organization (its further subscriptions and the token files of its pool) is usable; null while nobody knows it"
+        },
+        {
           "type": "null"
         }
       ],
@@ -2612,6 +2623,26 @@
           },
           "required": [
             "operation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "model.access_none (2026-12-14): the release until which no subscription of the organization is usable; until null while nobody knows it (a time of the next try is no release)",
+          "properties": {
+            "until": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "until"
           ],
           "additionalProperties": false
         },
@@ -3040,6 +3071,27 @@
         },
         {
           "type": "null"
+        },
+        {
+          "type": "object",
+          "description": "pr.conflict_unfixable (contracts/changes/PR-AUTO-FIX.md): the order row, its pull request and why",
+          "properties": {
+            "order_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "pull_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "reason": {
+              "$ref": "#/$defs/auto_fix_reason"
+            }
+          },
+          "required": [
+            "order_id",
+            "pull_id",
+            "reason"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -4851,6 +4903,9 @@
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
+            },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
@@ -4932,6 +4987,9 @@
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
+            },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
@@ -5005,6 +5063,9 @@
             },
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
+            },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
             },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -5659,7 +5720,7 @@
     },
     "subscription_need": {
       "type": "object",
-      "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed; derived by the hub without a need of the measuring device: provider_refused - the provider refused a session's use of the record (401/403, a blocked limit of the hub, ADR-818 section 6) and only a new version of the record ends it, since the time of that block; unreadable - an older device reported an unreadable reading, since that reading; both with blocker manual); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something",
+      "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed; derived by the hub without a need of the measuring device: provider_refused - the provider refused a session's use of the record (401/403, a blocked limit of the hub, ADR-818 section 6) and a new version of the record ends it or, unless the block is confirmed, a reading or an answered request that shows its current version works after the block (ADR-818 section 6), since the time of that block; unreadable - an older device reported an unreadable reading, since that reading; both with blocker manual); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something",
       "properties": {
         "cause": {
           "type": "string",
@@ -7094,13 +7155,16 @@
         "base_not_allowed",
         "draft_hold",
         "guard",
+        "review1",
         "review2",
         "checks",
         "migrations",
         "not_mergeable",
         "changes_requested",
+        "pr_text",
         "merge_criteria",
         "protected_path",
+        "merge_method",
         "approvals",
         "named_checks",
         "quiet_time",
@@ -7144,9 +7208,76 @@
       ],
       "additionalProperties": false
     },
+    "pr_link_obligation": {
+      "description": "ADR-1153: what a merge of the link's pull request left open - review (merged, review pending: Review 1 or Review 2 of the merged head is missing), fix (merged, fix pending: Review 2 found a defect and no fix pull request of the task merged yet) or met - with the time the hub opened it and the link or core pull request of the fix pull request; null for a link without one (its reviews were complete and clean at the merge, or it did not merge); in every row of GET /v1/workgroups/{wg}/pr-links, in GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag} and in the link of the involvement read (GET .../pr-involvement/{epoch}/{tag}, GET /v1/me/pr-involvement)",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "review",
+                "fix",
+                "met"
+              ]
+            },
+            "opened_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "fix": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "epoch": {
+                      "$ref": "../common.json#/$defs/epoch"
+                    },
+                    "tag": {
+                      "$ref": "../common.json#/$defs/b64u_32"
+                    }
+                  },
+                  "required": [
+                    "epoch",
+                    "tag"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "description": "ADR-1153 with ADR-1137: the fix pull request as a core pull request of the same repository, by its number",
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "number"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "opened_at",
+            "fix"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "pr_link_auto_merge": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not stopped or merged it), the state (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown, and merging while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken, also instead of waiting with workgroup_off or no_merge_account; a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
+      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: a candidate by default since the owner decision of 2026-12-14, off: the opt-out), its extra conditions, whether the link is a candidate (effective: the setting is not off, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not stopped or merged it), the state (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown, and merging while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken, also instead of waiting with workgroup_off or no_merge_account; a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
       "properties": {
         "setting": {
           "type": "string",
@@ -7227,12 +7358,21 @@
         },
         "facts_key": {
           "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "merge_method": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the merge method of the call, chosen by the hub from the methods GitHub allows on the base (merge before squash, never rebase); an attempt without it is out of form and never carried out",
+          "type": "string",
+          "enum": [
+            "merge",
+            "squash"
+          ]
         }
       },
       "required": [
         "id",
         "head_key",
-        "facts_key"
+        "facts_key",
+        "merge_method"
       ],
       "additionalProperties": false
     },
@@ -7299,7 +7439,11 @@
           "additionalProperties": false
         },
         "by_class": {
-          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: present (true) only for a link that neither its setting nor its task's mode wants and that only the classes of its repository can make a candidate: the device reports change_class with the facts, and the hub decides the conditions only for a head in a class",
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: present (true) only for a link that neither its setting nor its task's mode wants (setting inherit, mode off): the device reports change_class with the facts; since the owner decision of 2026-12-14 the class is reported for the audit only and the hub decides such a link on every head",
+          "const": true
+        },
+        "finished": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (merge by default): present (true) from a hub that decides the owner's rule; the device then reports head_release, review1, guard_source, migration_files, wording, merge_methods, light_missing and red_checks with the facts",
           "const": true
         }
       },
@@ -7355,6 +7499,10 @@
         "base_release_rule": {
           "type": "boolean"
         },
+        "head_release": {
+          "type": "boolean",
+          "description": "the head is a branch of the same repository named in the hub's limits.release_heads (any case); true when the hub names none or the head's repository does not read (ADR-695 addendum of 2026-12-14); only for an item whose assignment carried finished, like review1 and the facts after it, so an older device's report without it is taken and counts as a release (fail closed)"
+        },
         "guard": {
           "type": "string",
           "enum": [
@@ -7365,6 +7513,7 @@
           ]
         },
         "review2": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-15: the newest second run the guard counts on the head - clean only when its block names exactly this head and reports the integer defects 0 (and, where the base names a Review 2 model, that model on every pass lane), defects, or missing (none, one of an older head, one of another model, or one that does not read); waived is the word of an older runner and never lets a head merge (ADR-1153)",
           "type": "string",
           "enum": [
             "clean",
@@ -7374,6 +7523,7 @@
           ]
         },
         "checks": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-15: success only when every check run and status of the head and of GitHub's merge commit ran and concluded success and what the trusted lifecycle requires ran and passed; failure for skipped, neutral, cancelled or any other conclusion and for a list that does not read whole; left out are only the runs of the workflows the trusted .github/pr-guard.json lists in lifecycle.ignored_workflows (matched by check suite, whatever their conclusion), for a run without a check suite the cancellers' skipped nothing to run job, and the unexpanded matrix placeholder; failure also when the workflow runs do not read; pending while one runs or a required one is missing; none when nothing but such runs and the verdicts on the pull request ran",
           "type": "string",
           "enum": [
             "success",
@@ -7430,6 +7580,53 @@
             "tests",
             "none"
           ]
+        },
+        "review1": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: only for an item whose assignment carried finished, like every fact below: the Review 1 comment the guard counts on the head - clean only when its block names exactly this head and reports the integer defects 0 (owner decision of 2026-12-15), defects, or missing (none, a stale one, one of an older head - also with only Markdown changes after it -, or one that does not read)",
+          "type": "string",
+          "enum": [
+            "clean",
+            "defects",
+            "missing"
+          ]
+        },
+        "guard_source": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: where guard comes from - status (the commit status of the repository's guard workflow) or approval (the check run agent/approval of the gate, in a repository whose guard is removed)",
+          "type": "string",
+          "enum": [
+            "status",
+            "approval"
+          ]
+        },
+        "migration_files": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the head changes a .sql file directly in a migration series directory the base declares (both paths of a rename); true when the declaration or the file list does not read",
+          "type": "boolean"
+        },
+        "wording": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the title and text keep the binding rule of the repository (CONTRIBUTING.md, Pull request text); false when the rule or the file list does not read",
+          "type": "boolean"
+        },
+        "merge_methods": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the merge methods GitHub allows on the base - those the repository's settings allow (allow_merge_commit, allow_squash_merge, allow_rebase_merge) and every pull_request rule of the rulesets active on the base allows (allowed_merge_methods); empty when they do not read",
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "merge",
+              "squash",
+              "rebase"
+            ]
+          }
+        },
+        "light_missing": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: a workflow the trusted lifecycle requires has no run at all on the head or GitHub's merge commit (the light checks of ADR-902 never started); false when it requires none or the runs do not read",
+          "type": "boolean"
+        },
+        "red_checks": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: a check run or status of the head or GitHub's merge commit failed other than the verdicts on A38 themselves (the gate's check run agent/approval and the guard's status A38 / report (<base>), which stay red while the light checks are missing); true when the lists do not read whole",
+          "type": "boolean"
         }
       },
       "required": [
@@ -7460,7 +7657,7 @@
     },
     "auto_merge_outcome": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the outcome of an attempt the device carried out or dropped: merged, refused (with the operation error code of the refusal) or outdated (the head or the facts changed before the merge call); code is null unless refused",
+      "description": "contracts/changes/ADR-695.md: the outcome of an attempt the device carried out or dropped: merged, refused (with the operation error code of the refusal) or outdated (the head or the facts changed before the merge call, or a merge call without a clear answer after which GitHub reports no merge of the head); code is null unless refused, except upstream_error on an outdated attempt whose merge call had no clear answer, which the hub counts against the head like a refusal",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -7531,7 +7728,7 @@
     },
     "auto_merge_answer": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (workgroup_off or no_merge_account while the workgroup switch holds a link its setting or its task's mode wants; null when nothing wants the link any more or its pull request ended without the hub's merge) and the merge the hub orders now (null otherwise)",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (workgroup_off or no_merge_account while the workgroup switch holds a link that is not set off; null when nothing wants the link any more or its pull request ended without the hub's merge) and the merge the hub orders now (null otherwise)",
       "properties": {
         "state": {
           "type": "string",
@@ -7556,6 +7753,111 @@
           "anyOf": [
             {
               "$ref": "#/$defs/auto_merge_order"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dispatch": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the start of the light checks the hub orders now, at most once per head (null otherwise): the device starts the named CI gate workflow (workflow_dispatch with the input pr) with the merge account, only while the pull request's head is the one of head_key",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "head_key": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                },
+                "workflow": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]{1,100}\\.ya?ml$"
+                }
+              },
+              "required": [
+                "head_key",
+                "workflow"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ready": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (Ready): the hub orders the device to mark the pull request ready for review now, at most once per head (null otherwise): the device marks it with the merge account, only while the pull request's head is the one of head_key and it is still a draft; absent from a hub before the Ready step",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "head_key": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                }
+              },
+              "required": [
+                "head_key"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tell": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "event": {
+                  "type": "string",
+                  "enum": [
+                    "merged",
+                    "stopped",
+                    "refused",
+                    "readied",
+                    "waiting"
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/auto_merge_reason"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "code": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "rights_denied",
+                        "merge_outdated",
+                        "github_not_connected",
+                        "upstream_error",
+                        "timeout"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "head_key": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                }
+              },
+              "required": [
+                "event",
+                "reason",
+                "code",
+                "head_key"
+              ],
+              "additionalProperties": false
             },
             {
               "type": "null"
@@ -7617,6 +7919,9 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                },
+                "obligation": {
+                  "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
               },
               "required": [
@@ -7671,6 +7976,9 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                },
+                "obligation": {
+                  "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
               },
               "required": [
@@ -7718,6 +8026,9 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                },
+                "obligation": {
+                  "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
               },
               "required": [
@@ -8756,6 +9067,444 @@
       ],
       "additionalProperties": false
     },
+    "auto_fix_state": {
+      "type": "string",
+      "description": "contracts/changes/PR-AUTO-FIX.md: the state of an order to fix a conflict, exactly enums/auto-fix-states.json",
+      "enum": [
+        "ordered",
+        "handed",
+        "taken",
+        "outdated",
+        "superseded",
+        "lost",
+        "blocked"
+      ]
+    },
+    "auto_fix_reason": {
+      "type": "string",
+      "description": "contracts/changes/PR-AUTO-FIX.md: why the hub could not order or deliver the fix of a conflict, exactly enums/auto-fix-reasons.json",
+      "enum": [
+        "fork_unwritable",
+        "branch_protected",
+        "repo_not_allowed",
+        "identity",
+        "not_connected",
+        "merge_unsupported",
+        "no_task",
+        "wake_failed",
+        "undelivered"
+      ]
+    },
+    "pr_link_auto_fix": {
+      "type": "object",
+      "description": "contracts/changes/PR-AUTO-FIX.md: auto-fix of a pull request as the hub decides it on its central pull request state (ADR-1088 section 10), present only while the feature auto_fix_conflicts is on and read by repository and number (GET /v1/orgs/{org}/pulls/auto-fix, the answer of the PUT; no link row carries it): the setting (on without a row), whether it is in effect (the setting is on, the pull request is open, its repository is live and a task is linked to it), the state (idle, or that of the newest order: ordered, handed, taken, blocked), the reason of a blocked state, when the hub last ordered a fix, the newest order and the step that unblocks a blocked state (for fork_unwritable the install link of the platform's App on the fork's owner, else the reason with a null url)",
+      "properties": {
+        "setting": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ]
+        },
+        "effective": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "ordered",
+            "handed",
+            "taken",
+            "blocked"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/auto_fix_reason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_ordered_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "order": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "state": {
+                  "$ref": "#/$defs/auto_fix_state"
+                },
+                "at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "id",
+                "state",
+                "at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "$ref": "#/$defs/auto_fix_reason"
+                },
+                "url": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^https://github\\.com/apps/[a-z0-9-]{1,100}/installations/new/permissions\\?target_id=[0-9]{1,20}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "reason",
+                "url"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "setting",
+        "effective",
+        "state",
+        "reason",
+        "last_ordered_at",
+        "order",
+        "step"
+      ],
+      "additionalProperties": false
+    },
+    "board_column": {
+      "type": "object",
+      "properties": {
+        "column_id": {
+          "type": "string",
+          "maxLength": 36,
+          "description": "the column's ID; on the computed default board the status key of its one status"
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/board_status_key"
+          },
+          "maxItems": 103,
+          "description": "the statuses the column shows, in the order of the topic's workflow; none for an archived column"
+        },
+        "wip_max": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/board_wip"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "column_id",
+        "statuses",
+        "wip_max",
+        "archived_at"
+      ],
+      "additionalProperties": false,
+      "description": "a column of a board (ADR-906 section 3, hub.board_column with its live rows of hub.board_column_status); its name is in the sealed board.profile"
+    },
+    "board": {
+      "type": "object",
+      "properties": {
+        "board_id": {
+          "type": "string",
+          "maxLength": 44,
+          "description": "the board's ID, or default-<topic ID> for the computed default board"
+        },
+        "topic_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "computed": {
+          "type": "boolean",
+          "description": "the computed default board of a topic without a live stored board, stored nowhere"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "scrum",
+            "kanban"
+          ]
+        },
+        "swimlane": {
+          "type": "string",
+          "enum": [
+            "none",
+            "assignee",
+            "epic",
+            "urgency"
+          ]
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "created_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/board_column"
+          },
+          "maxItems": 50
+        },
+        "unmapped": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/board_status_key"
+          },
+          "maxItems": 103,
+          "description": "the live statuses of the topic's workflow that stand in no live column"
+        }
+      },
+      "required": [
+        "board_id",
+        "topic_id",
+        "computed",
+        "mode",
+        "swimlane",
+        "position",
+        "version",
+        "created_by",
+        "created_at",
+        "updated_by",
+        "updated_at",
+        "archived_at",
+        "columns",
+        "unmapped"
+      ],
+      "additionalProperties": false,
+      "description": "a board of a topic (ADR-906 section 3, hub.board): its mode, swimlane, place among the topic's boards, version and every stored column in its order; the computed default board has version 0 and no author. Names and quick filters are the sealed board.profile of ref board_id"
+    },
+    "board_view_column": {
+      "type": "object",
+      "properties": {
+        "column_id": {
+          "type": "string",
+          "maxLength": 36
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/board_status_key"
+          },
+          "maxItems": 103
+        },
+        "wip_max": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/board_wip"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "the hub's number of the column's cards the caller reads under the request's filters (per reader)"
+        },
+        "wip_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "the hub's number of all tasks of the board's topic in the column, in every workgroup and without the request's filters: the same for every reader, the exception of a bound of ADR-906 section 12, invariant 2 (a number, never a task)"
+        },
+        "over_limit": {
+          "type": "boolean",
+          "description": "wip_count is above wip_max: a mark, never a refusal; the same for every reader"
+        },
+        "cards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/task_row"
+          },
+          "maxItems": 10,
+          "description": "the first ten cards by rank"
+        }
+      },
+      "required": [
+        "column_id",
+        "statuses",
+        "wip_max",
+        "count",
+        "wip_count",
+        "over_limit",
+        "cards"
+      ],
+      "additionalProperties": false,
+      "description": "a live column of the board view (ADR-906 section 3)"
+    },
+    "board_lane": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "maxLength": 36,
+          "description": "a user ID (assignee), an epic's task ID (epic), an urgency code (urgency), or none for the cards without a value"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "key",
+        "count"
+      ],
+      "additionalProperties": false,
+      "description": "a lane of a board's swimlane with the number of its cards (ADR-906 section 3)"
+    },
+    "board_summary": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "by_category": {
+          "type": "object",
+          "properties": {
+            "todo": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "inProgress": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "completed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "todo",
+            "inProgress",
+            "completed"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "total",
+        "by_category"
+      ],
+      "additionalProperties": false,
+      "description": "the number of the board's cards and of its cards per category, under the request's filters (ADR-906 section 3)"
+    },
     "task_time": {
       "type": "object",
       "description": "the time of a task (ADR-906 section 9; contracts/changes/WM-16b.md), in seconds: original and remaining the two estimates (null without one), spent the sum of the task's live work logs - voided and replaced logs count nowhere",
@@ -9334,6 +10083,113 @@
         "created_at",
         "outcome",
         "outcome_at"
+      ],
+      "additionalProperties": false
+    },
+    "auto_fix_open": {
+      "type": "object",
+      "description": "contracts/changes/PR-AUTO-FIX.md: the auto_fix of an item of GET /v1/device/pr-watch while the feature auto_fix_conflicts is on: open is true while the link's watching task has an order that is open (ordered, handed) or taken while its turn runs, and fixing names the pull requests (owner/name#n) of those orders; the device holds back a link's conflict notice only for the pull request named in an open order's chat {repo, number} (or in fixing), tells every other conflicting pull request of the task as before, and reports that link told by the session that took the order (told_session_id); the hub cannot read which pull request a link names (ADR-1088 section 6)",
+      "properties": {
+        "open": {
+          "type": "boolean"
+        },
+        "fixing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}#[1-9][0-9]{0,9}$"
+          },
+          "maxItems": 50,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "open",
+        "fixing"
+      ],
+      "additionalProperties": false
+    },
+    "fix_order": {
+      "type": "object",
+      "description": "contracts/changes/PR-AUTO-FIX.md: an order of the hub to hand the instruction 'fix merge conflicts' (v2) as priority 1 (ADR-1088 section 6): its ID, the task and its newest main session, the priority, the prompt ID (derived from the order and the session, so a repeated hand-over to the same session is the same prompt and a session the hub woke for the order gets a prompt of its own), the text the hub built, the facts of the sealed chat event, the seconds after which the device hands a handed, not taken order again (rehand_after_s) and the longest it holds a person's prompt back behind it (hold_s)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "prompt_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "chat": {
+          "type": "object",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$"
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "base_ref": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+            },
+            "base_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "head_sha",
+            "base_ref",
+            "base_sha"
+          ],
+          "additionalProperties": false
+        },
+        "rehand_after_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "hold_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "id",
+        "task_id",
+        "session_id",
+        "priority",
+        "prompt_id",
+        "text",
+        "chat",
+        "rehand_after_s",
+        "hold_s"
       ],
       "additionalProperties": false
     }

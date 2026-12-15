@@ -1,9 +1,11 @@
 // The actions and selectors of the slice `pulls` (`core/store/slices/pulls.ts`, KOR-48): keys of links, lists and
 // statuses, the list load states and pages, a new or removed link in every loaded list, and the statuses of pull
-// requests (a status that is not `ready` keeps the last checked state). Kept apart from the slice registration so
+// requests (a status that is not `ready` keeps the last checked state), and the hub's auto-fix per pull request
+// (ADR-1088). Kept apart from the slice registration so
 // that they load with the pull-request code, not with the first screen (06-web.md section 12.2).
 import '../i18n/lazy/pulls';
 import {
+  type AutoFix,
   type AutoMerge,
   type LinkList,
   type PullCounts,
@@ -13,6 +15,7 @@ import {
   supersede,
 } from '../store/slices/pulls';
 import type { Store } from '../store/store';
+import { type PullRef, pullKey } from './address';
 import type { PullState } from './checks';
 
 /** The newest checked state of a status (its own, or the one it kept), else null. */
@@ -25,6 +28,8 @@ export type { LinkList, LinkListStatus, PullCounts, PullLink, PullsState, PullSt
 
 export const linkId = (wg: string, epoch: number, tag: string): string => `${wg} ${epoch} ${tag}`;
 export const listKey = (wg: string, task: string | null): string => `${wg} ${task ?? ''}`;
+/** The workgroup's list of the links whose merge obligation is open (ADR-1153, `state=obligation`). */
+export const obligationsKey = (wg: string): string => `${wg} obligation`;
 /** `wg` and the pull request's key (`core/pulls/address.ts` `pullKey`). */
 export const statusKey = (wg: string, key: string): string => `${wg} ${key}`;
 
@@ -127,6 +132,36 @@ export function setLinkAutoMerge(store: Store, link: PullLink, autoMerge: AutoMe
     if (known === undefined) return state;
     return { ...state, links: { ...state.links, [id]: { ...known, autoMerge } } };
   });
+}
+
+/** The key of a pull request's auto-fix: the organization and `pullKey` (`owner/name#n`, the repository in lower case,
+ *  as the hub answers `pull`). */
+export const autoFixKey = (org: string, ref: PullRef): string => `${org} ${pullKey(ref)}`;
+
+/** The hub's answers of a read by repository and number or of the setting (ADR-1088 section 13) replace what the
+ *  browser held for those pull requests of `org`: the value, null (the hub holds none), or undefined - no answer (a
+ *  failed read): the entry is removed, so nothing older is shown. */
+export function setAutoFixes(
+  store: Store,
+  org: string,
+  entries: readonly (readonly [PullRef, AutoFix | null | undefined])[],
+): void {
+  if (entries.length === 0) return;
+  store.update('pulls', (state) => {
+    const autoFix = { ...state.autoFix };
+    for (const [ref, value] of entries) {
+      const key = autoFixKey(org, ref);
+      if (value === undefined) delete autoFix[key];
+      else autoFix[key] = value;
+    }
+    return { ...state, autoFix };
+  });
+}
+
+/** The auto-fix of a pull request of `org` as the hub last answered it: the value, null when the hub holds none,
+ *  undefined while it was not read. */
+export function autoFixOf(state: PullsState, org: string, ref: PullRef): AutoFix | null | undefined {
+  return state.autoFix[autoFixKey(org, ref)];
 }
 
 /** A removed link leaves every list. */

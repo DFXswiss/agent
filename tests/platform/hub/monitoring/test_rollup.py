@@ -3,6 +3,8 @@ catching up after an outage and retention on the fake clock (02-data-model.md se
 
 from __future__ import annotations
 
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -11,7 +13,14 @@ import pytest
 
 from agent_hub.jobs import Job
 from agent_hub.monitoring import jobs, rollup
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, RAW_RETENTION, RollupPass, bucket_start, roll_up
+from agent_hub.monitoring.rollup import (
+    BUCKET_SECONDS,
+    LATE_COMMIT_SECONDS,
+    RAW_RETENTION,
+    RollupPass,
+    bucket_start,
+    roll_up,
+)
 from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.conftest import FixedClock, HubHarness
 from tests.platform.hub.monitoring.support import insert_sample
@@ -65,7 +74,11 @@ def test_gauges_average_and_maximum_counters_keep_the_newest_value(hub: HubHarne
     insert_sample(hub, "device", DEVICE, T0 + timedelta(seconds=600), OTHER_DEVICE, cpu_ratio=0.0)
     insert_sample(hub, "vm", "vm-0a1b2c3d", T0, DEVICE, cpu_ratio=7.0)
     result = run(hub)
-    assert result == RollupPass(rolled_up=4, samples_pruned=0, rollups_pruned=0)
+    # the device's two-hour bucket, recomputed by the fill and again by the first back-fill step (metric_rollup_2h); its
+    # steps of 300 s (3 buckets), 1800 s, 7200 s and 21600 s likewise (device_capacity_step)
+    assert result == RollupPass(
+        rolled_up=4, samples_pruned=0, rollups_pruned=0, coarse=1, backfilled=1, steps=6, steps_backfilled=6
+    )
     found = rollups(hub)
     # mem_used_bytes: round(avg(1000, 2001)) = 1501 (PostgreSQL rounds half away from zero)
     assert found[T0] == (UUID(DEVICE), 3, 1.0, 1.5, 1501, 2001, 3.5, 5, 10, 10, 50, 200, 60, False, "stopping")
@@ -109,6 +122,60 @@ def test_the_cursor_skips_samples_seen_long_ago(hub: HubHarness) -> None:
     assert rollups(hub)[T0][1:3] == (3, 3.0)
 
 
+def test_a_pass_that_waited_for_the_lock_starts_after_the_cursor_its_holder_committed(hub: HubHarness) -> None:
+    """Review 1 of #1279: a pass whose locking statement began before another pass committed a later cursor starts
+    after that cursor (`rollup.STARTED` after `rollup.LOCK`): the cursor does not move back, and `received_through` of
+    its rollups ends no earlier than that cursor less `LATE_COMMIT_SECONDS`."""
+    run(hub)
+    sample(hub, 0, cpu_ratio=1.0)
+    passes: list[RollupPass] = []
+    with hub.pool.connection() as holder:
+        holder.execute("SELECT 1 FROM hub.metric_rollup_cursor WHERE id = 1 FOR UPDATE")
+        waiter = threading.Thread(target=lambda: passes.append(run(hub)))
+        waiter.start()
+        while True:  # the waiter's locking statement has begun and waits for this holder, not for another test's lock
+            row = holder.execute(
+                "SELECT count(*) FROM pg_locks w"
+                " WHERE NOT w.granted AND pg_backend_pid() = ANY (pg_blocking_pids(w.pid))"
+            ).fetchone()
+            assert row is not None
+            if row[0]:
+                break
+            time.sleep(0.01)
+        row = holder.execute(
+            "UPDATE hub.metric_rollup_cursor SET received_through = clock_timestamp() WHERE id = 1"
+            " RETURNING received_through"
+        ).fetchone()
+        assert row is not None
+        later = row[0]
+    waiter.join()
+    assert len(passes) == 1
+    with hub.pool.connection() as connection:
+        [(through,)] = connection.execute(
+            "SELECT received_through FROM hub.metric_rollup WHERE entity_id = %s", (DEVICE,)
+        ).fetchall()
+        [(cursor,)] = connection.execute(
+            "SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1"
+        ).fetchall()
+    assert cursor > later
+    assert through >= later - timedelta(seconds=LATE_COMMIT_SECONDS)
+
+
+def test_a_cursor_ahead_of_the_clock_goes_back_to_it(hub: HubHarness) -> None:
+    """A cursor ahead of the database's clock (a clock stepped back) is replaced by the pass's start, so a sample
+    received after that pass is rolled up by the next one."""
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.metric_rollup_cursor (id, received_through)"
+            " VALUES (1, statement_timestamp() + interval '1 hour')"
+            " ON CONFLICT (id) DO UPDATE SET received_through = EXCLUDED.received_through"
+        )
+    run(hub)
+    sample(hub, 0, cpu_ratio=1.0)
+    run(hub)
+    assert rollups(hub)[T0][1:3] == (1, 1.0)
+
+
 def test_a_pass_after_an_outage_catches_up(hub: HubHarness) -> None:
     run(hub)
     # two hours of samples stored while no pass ran (the job's process was down)
@@ -123,8 +190,11 @@ def test_retention_on_the_fake_clock(hub: HubHarness, clock: FixedClock) -> None
     now = clock()
     young, old = RAW_RETENTION - timedelta(hours=1), RAW_RETENTION + timedelta(seconds=1)
     assert timedelta(hours=7) == RAW_RETENTION  # HOT-37: only the rollups are kept for longer
+    # received before the pass's late-commit window (`rollup.TAKEN_IN_THROUGH`): a sample received within it counts as
+    # not taken in until a later pass, and this pass prunes three of them at once
+    received = datetime.now(UTC) - timedelta(minutes=10)
     for age in (young, old, timedelta(days=89), timedelta(days=91)):
-        insert_sample(hub, "device", DEVICE, now - age, DEVICE)
+        insert_sample(hub, "device", DEVICE, now - age, DEVICE, received_at=received)
     result = run(hub)
     assert result.samples_pruned == 3
     assert result.rollups_pruned == 1
@@ -134,8 +204,9 @@ def test_retention_on_the_fake_clock(hub: HubHarness, clock: FixedClock) -> None
     clock.advance(7 * 3600)
     assert run(hub).samples_pruned == 1
     assert count(hub, "metric_sample") == 0
-    # rule E-66: the pass is a move - every pruned sample and rollup is in its archive, typed as it was
-    assert count(hub, "metric_sample_removed") == 4
+    # rule E-66: a pruned rollup is in its archive, typed as it was; the four samples went into their rollups and leave
+    # no copy (decision B, migration 20261214164822_narrow_archives)
+    assert count(hub, "metric_sample_removed") == 0
     assert count(hub, "metric_rollup_removed") == 1
     with hub.pool.connection() as connection:
         [(ts, device)] = connection.execute("SELECT ts, device_id::text FROM hub.metric_rollup_removed").fetchall()
@@ -143,25 +214,26 @@ def test_retention_on_the_fake_clock(hub: HubHarness, clock: FixedClock) -> None
 
 
 def test_the_archives_keep_the_cpu_health_and_the_memory_series(hub: HubHarness, clock: FixedClock) -> None:
-    # rule E-66 with CPU-HEALTH (migration 20261210090918_cpu_health): a pruned sample and rollup keep these columns
+    # rule E-66 with CPU-HEALTH (migration 20261210090918_cpu_health): a pruned sample and rollup keep these columns;
+    # since decision B (migration 20261214164822_narrow_archives) only a sample no rollup took in is archived - here
+    # that of a stopped work VM, while the VM's sample goes into its rollup
     memory = {"guest_mem_total_bytes": 4096, "mem_psi_full_avg60": 3.0, "oom_kills": 2}
     at = clock() - timedelta(days=91)
-    insert_sample(
-        hub,
-        "vm",
-        "vm-0a1b2c3d",
-        at,
-        DEVICE,
-        memory=memory,
-        cpu_busy_ratio=0.25,
-        cpu_job_busy_ratio=0.5,
-        cpu_psi_some_avg10=12.5,
-        cpu_psi_some_total_usec=900,
-        load1=1.5,
-        cpu_probe="ok",
-    )
+    health: dict[str, Any] = {
+        "memory": memory,
+        "cpu_busy_ratio": 0.25,
+        "cpu_job_busy_ratio": 0.5,
+        "cpu_psi_some_avg10": 12.5,
+        "cpu_psi_some_total_usec": 900,
+        "load1": 1.5,
+        "cpu_probe": "ok",
+    }
+    # received before the pass's late-commit window (`rollup.TAKEN_IN_THROUGH`), so its rollup took it in
+    received = datetime.now(UTC) - timedelta(minutes=10)
+    insert_sample(hub, "vm", "vm-0a1b2c3d", at, DEVICE, received_at=received, **health)
+    insert_sample(hub, "workvm", "wvm-0a1b2c3d", at, DEVICE, session_id=new_id(), state="stopped", **health)
     result = run(hub)
-    assert (result.samples_pruned, result.rollups_pruned) == (1, 1)
+    assert (result.samples_pruned, result.rollups_pruned) == (2, 1)
     with hub.pool.connection() as connection:
         archived_sample = connection.execute(
             "SELECT cpu_busy_ratio, cpu_job_busy_ratio, cpu_psi_some_avg10, cpu_psi_some_total_usec, load1, cpu_probe,"

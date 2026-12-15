@@ -106,6 +106,8 @@ def user(hub: HubHarness) -> Actor:
         # ADR-904 stage S4b: a session waits for the owner's laptop
         ("host.waiting", "0193002d-0000-7000-8000-000000000042", "laptop"),
         ("message.direct", "0193002d-0000-7000-8000-000000000042:0193002d-0000-7000-8000-000000000043", "message"),
+        # 2026-12-14: no model access of the organization is usable, to its admins
+        ("model.access_none", "2026-12-14T21:40:00.000Z", "no_access"),
     ],
 )
 def test_variants(kind: str, ref: str | None, expected: str | None) -> None:

@@ -1,0 +1,90 @@
+{
+  "id": "01a2742e-0000-7000-8000-000000000001",
+  "repo": "dfxswiss/agent",
+  "alias": null,
+  "number": 7,
+  "title": "Fix a typo",
+  "author": "someone",
+  "draft": false,
+  "labels": [],
+  "state": "open",
+  "base": "develop",
+  "head": "fix-typo",
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "merged_by": null,
+  "created_at": "2026-12-14T12:00:00.000Z",
+  "updated_at": "2026-12-14T12:00:00.000Z",
+  "merged_at": null,
+  "closed_at": null,
+  "review_decision": null,
+  "mergeable": "clean",
+  "mergeable_for": {
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "base_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "mergeable_current": true,
+  "mergeable_pending_since": null,
+  "ci": "success",
+  "ci_counts": {
+    "success": 3
+  },
+  "review1": {
+    "count": 0,
+    "result": null,
+    "head_sha": null,
+    "on_head": false
+  },
+  "review2": {
+    "count": 0,
+    "result": null,
+    "head_sha": null,
+    "on_head": false
+  },
+  "comments": 0,
+  "comment": null,
+  "class": "waiting",
+  "counted": true,
+  "merge_ready": false,
+  "release": false,
+  "read_at": "2026-12-14T12:00:00.000Z",
+  "written_by": "reconcile",
+  "delivery_seq": null,
+  "task": {
+    "id": "01a273cf-cecc-7e0e-825a-6fe9b223c251",
+    "number": 12,
+    "state": "working",
+    "last_activity_at": "2026-12-14T10:00:00.000Z",
+    "living": true,
+    "via": "working",
+    "source": "operation",
+    "role": "pushed"
+  },
+  "checks": [
+    {
+      "kind": "check_run",
+      "name": "lint",
+      "workflow": "platform-static",
+      "status": "completed",
+      "conclusion": "success",
+      "github_id": 11,
+      "started_at": "2026-12-14T12:00:00.000Z",
+      "completed_at": "2026-12-14T12:00:00.000Z",
+      "updated_at": "2026-12-14T12:00:00.000Z",
+      "heavy": false,
+      "read_at": "2026-12-14T12:00:00.000Z"
+    }
+  ],
+  "reviews": [
+    {
+      "comment_id": 21,
+      "run": 1,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "result": "no_defect",
+      "defects": 0,
+      "author": "someone",
+      "at": "2026-12-14T12:00:00.000Z",
+      "read_at": "2026-12-14T12:00:00.000Z"
+    }
+  ],
+  "ignored": false
+}

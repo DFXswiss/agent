@@ -16,10 +16,21 @@ from agent_hub.contexts.store import STALE_AFTER
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time, parse_time
 from tests.platform.hub.agents.support import agent_client
-from tests.platform.hub.contexts.support import NO_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.autofix.support import without_auto_fix
+from tests.platform.hub.contexts.support import (
+    DEFAULT_AUTO_MERGE,
+    NO_AUTO_MERGE,
+    NOT_CONTRACT,
+    WK,
+    Checkpoints,
+    error,
+)
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import audit_rows
+
+pytestmark = without_auto_fix
+"""The conflict watch as ADR-608 specifies it: auto-fix off (ADR-1088 section 1; `tests.platform.hub.autofix`)."""
 
 TAG = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 17)
 OTHER = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 18)
@@ -55,7 +66,8 @@ def test_a_pull_request_leads_to_its_task(checkpoints: Checkpoints) -> None:
     }
     found["watch"] = None
     found["untold"] = None  # ADR-608 amendment 2026-12-12: within the bound
-    found["auto_merge"] = NO_AUTO_MERGE
+    found["auto_merge"] = DEFAULT_AUTO_MERGE  # every link is a candidate by default (owner decision of 2026-12-14)
+    found["obligation"] = None  # ADR-1153 decision 8: no merge left anything open
     for client in (scene.writer.browser, scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
         assert error(client.get(path)) == (200, found)
     for client in (scene.stranger.browser, agent_client(hub, UUID(scene.stranger.id))):
@@ -134,18 +146,20 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
         "created_at": at,
         "watch": None,
         "untold": None,
-        "auto_merge": NO_AUTO_MERGE,
+        "auto_merge": DEFAULT_AUTO_MERGE,
         **OPEN,
     }
     single = {key: value for key, value in row.items() if key not in ("epoch", "tag")}
-    assert error(scene.reader.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, single)
+    # the single read names what a merge left open too (ADR-1153 decision 8), null without an obligation
+    assert error(scene.reader.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, {**single, "obligation": None})
     # the list adds the link's own responsible person and its age flag (PR-AGE-RESPONSIBLE); the single read does not
     listed = {**row, "assignee_id": None, "stale": False}
     for client in (scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
         # `titles`: the listed task has no title event yet (PR-LIST-OPEN)
         assert error(client.get(links(checkpoints))) == (
             200,
-            {"items": [listed], "next_cursor": None, "titles": {task: None}},
+            # the list adds what a merge left open (ADR-1153), null for a link without an obligation
+            {"items": [{**listed, "obligation": None}], "next_cursor": None, "titles": {task: None}},
         )
     for client in (scene.stranger.browser, agent_client(hub, UUID(scene.stranger.id))):
         assert error(client.get(links(checkpoints))) == (404, {"error": "not_found"})
@@ -311,7 +325,8 @@ def test_the_device_link_replaces_a_persons_link(checkpoints: Checkpoints) -> No
     }
     single["watch"] = None
     single["untold"] = None
-    single["auto_merge"] = NO_AUTO_MERGE
+    single["auto_merge"] = DEFAULT_AUTO_MERGE
+    single["obligation"] = None  # ADR-1153 decision 8
     assert error(scene.writer.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, single)
     assert [(r[0], r[1], r[2], r[3]) for r in audit_rows(desk, "pr.linked")][1:] == [
         ("device", UUID(checkpoints.outbox.device.id), TAG, {"epoch": 1, "replaced": True})
@@ -508,20 +523,35 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
     expected = [{key: names.get(value, value) for key, value in item.items()} for item in shared["items"]]
     # the list and the browser's single read add `watch` (ADR-608), null without a report of the conflict watch, and
     # `auto_merge` (ADR-695 section 10 point 7)
-    watched = [{**item, "watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE} for item in expected]
+    # (an open link waits for the merge account by default, owner decision of 2026-12-14; an ended one shows nothing)
+    watched = [
+        {
+            **item,
+            "watch": None,
+            "untold": None,
+            "auto_merge": DEFAULT_AUTO_MERGE if item["outcome"] is None else NO_AUTO_MERGE,
+        }
+        for item in expected
+    ]
     # the list adds the link's own responsible person and its age flag by the hub's clock (PR-AGE-RESPONSIBLE); the
     # shared fixture keeps the form without them, which the clients read as an older hub's; only an open link (no
     # outcome) is ever flagged as old (Review 2)
     old = checkpoints.outbox.hub.clock() - STALE_AFTER
     listed = [
-        {**item, "assignee_id": None, "stale": item["outcome"] is None and parse_time(item["created_at"]) <= old}
+        {
+            **item,
+            "obligation": None,  # the list adds `obligation` (ADR-1153)
+            "assignee_id": None,
+            "stale": item["outcome"] is None and parse_time(item["created_at"]) <= old,
+        }
         for item in watched
     ]
     status, page = error(scene.reader.browser.get(links(checkpoints), params={"task": task}))
     assert (status, page) == (200, {"items": listed, "next_cursor": None, "titles": {task: None}})
     merged = {key: value for key, value in expected[0].items() if key not in ("epoch", "tag")}
     found = error(scene.reader.browser.get(f"{links(checkpoints)}/1/{expected[0]['tag']}"))
-    assert found == (200, {**merged, "watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE})
+    # the browser's single read adds `obligation` too (ADR-1153 decision 8); the device's read does not
+    assert found == (200, {**merged, "watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE, "obligation": None})
     assert error(checkpoints.client().get(f"/v1/device/pr-links/{scene.wg}/1/{expected[0]['tag']}")) == (200, merged)
     row = error(scene.reader.browser.get(f"/v1/tasks/{task}"))[1]["task"]
     counts = json.loads(COUNTS.read_text())["task"]
@@ -618,7 +648,7 @@ def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints
         "open": 3,
         "conflict": 1,
         "untold": sum(1 for item in every if item["untold"] is not None),
-        "waiting": 0,
+        "waiting": 3,  # every open link waits for the merge by default (owner decision of 2026-12-14)
         "stale": 1,
     }
     assert len(first["items"]) == 1  # the page holds one row, the figures count all three

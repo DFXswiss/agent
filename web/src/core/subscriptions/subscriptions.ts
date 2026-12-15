@@ -85,8 +85,9 @@ export type Status =
 /** Why a subscription cannot be measured (or soon will not be) and what stops the platform (`need` of the hub). */
 export interface Need {
   /** `token_expiring`, `token_expired`, `token_refused`, `renewal_failed`, `provider_refused` (the provider refused
-   *  its use, `401`/`403`: a new login is needed); `unreadable` when only the reading says so (an older hub or
-   *  device). */
+   *  its use, `401`/`403`: a new login is needed, unless for a further record whose block is not confirmed a reading
+   *  or an answered request shows its current version works); `unreadable` when only the reading says so (an older
+   *  hub or device). */
   readonly cause: string;
   /** `mailbox_missing`, `human_check`, `login_failed`, `manual`; null while the platform logs it in itself. */
   readonly blocker: string | null;
@@ -110,6 +111,16 @@ export const needStatus = (found: Need): Status =>
 
 /** A status that asks its owner to act ("Needs your decision"). */
 export const asksOwner = (status: Status): boolean => status === 'login_needed' || status === 'check_needed';
+
+/** The one rule of every number and list of the subscriptions that ask their owner to act: a row whose key the hub
+ *  names in `owner_requests` of its summary (`asking`, `Summary.asking`; the hub counts the tile "Needs a decision" by
+ *  the same rule) - never what the browser derives itself. Only from a hub that names none (`asking` null: an older
+ *  hub, or its summary not read) a row whose status asks (`asksOwner`). */
+export function ownerAsks(asking: readonly string[] | null): (row: SubscriptionRow) => boolean {
+  if (asking === null) return (row) => asksOwner(row.status);
+  const named = new Set(asking);
+  return (row) => named.has(row.key);
+}
 
 export interface Use {
   readonly pool: boolean;
@@ -652,11 +663,11 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
   return openSubscriptions(context, await listSubscriptions(context));
 }
 
-/** The subscriptions that ask their owner to act ("Needs your decision" of the home page), the longest waiting
- *  first. */
-export function ownerRequests(rows: readonly SubscriptionRow[]): SubscriptionRow[] {
+/** The subscriptions that ask their owner to act ("Needs your decision" of the home page): the rows the hub names in
+ *  `asking` (`ownerAsks`), the longest waiting first. */
+export function ownerRequests(rows: readonly SubscriptionRow[], asking: readonly string[] | null): SubscriptionRow[] {
   const since = (row: SubscriptionRow): number => row.need?.since ?? 0;
-  return rows.filter((row) => asksOwner(row.status)).sort((a, b) => since(a) - since(b) || a.key.localeCompare(b.key));
+  return rows.filter(ownerAsks(asking)).sort((a, b) => since(a) - since(b) || a.key.localeCompare(b.key));
 }
 
 /** The search parameter of "My subscriptions" that starts the login of one subscription at once. */

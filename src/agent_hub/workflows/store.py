@@ -51,6 +51,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.boards import store as boards
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.errors import HubError
@@ -545,6 +546,8 @@ def put_workflow(
         (workflow,),
     )
     _repoint(connection, workflow, going)
+    # a board that shows a status that goes is changed in the same transaction (ADR-906 section 3, WM-05)
+    boards.statuses_gone(connection, org, going, user=user, now=now)
     budget = MOVE_MAX
     for status, target in going.items():
         connection.execute(
@@ -972,6 +975,8 @@ def put_topic_workflow(
             now,
         ),
     )
+    # the boards of the topic show the statuses of the new workflow from now on (ADR-906 section 3, WM-05)
+    boards.workflow_changed(connection, org, topic, workflow, stored_map, user=user, now=now)
     # the request moves its share of the tasks; `continue_moves` moves the rest by the stored mapping
     budget = MOVE_MAX
     for status in sorted(holding):

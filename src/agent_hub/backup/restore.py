@@ -9,7 +9,9 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
    so it runs, like `migrate`, as the owner and never inside the hub process); a file that cannot be read is
    `file:read`;
 2. `owner`, `lock`: the login role owns the database and is no superuser; the advisory lock of `migrate` and an
-   `ACCESS EXCLUSIVE` lock on every hub table, so neither a migration nor a running hub writes meanwhile;
+   `ACCESS EXCLUSIVE` lock on every hub table, so neither a migration nor a running hub writes meanwhile (the setting
+   `agent_hub.restoring` then tells the trigger of the core pull requests' claims that no task changes meanwhile, so it
+   takes no lock per task, migration `20261214231556_core_pull_claimed`);
 3. `schema`: the tables of the target are those the export rules know, and the target's applied migrations equal
    those named by every file - or a file lacks `agent_hub.storage.history.ARCHIVES_RESTORED_BY` alone (a file written
    while the drop of #1133 stood, on DEV or STG: it simply has no archive rows, ADR-111 addendum 2026-12-14);
@@ -975,6 +977,8 @@ def _lock(connection: Connection, lock_timeout_ms: int) -> None:
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (MIGRATE_LOCK,))
     names = sorted(schema_tables(connection))
     connection.execute("LOCK TABLE " + ", ".join(f"hub.{name}" for name in names) + " IN ACCESS EXCLUSIVE MODE")
+    # alone on the database now: the claims' trigger takes no lock per task (migration 20261214231556_core_pull_claimed)
+    connection.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
 
 
 def _check_schema(connection: Connection, files: Sequence[ExportFile]) -> None:

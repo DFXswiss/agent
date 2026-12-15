@@ -532,6 +532,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§6 b5](../KONZEPT.md#k-6-b5)
   - Requirement: Absolutely delay-free network synchronisation cannot be guaranteed.
   - Decision / interpretation: Expressed as a latency target: SSE p95 < 300 ms on LAN (the terminal target went with the terminal view, KONZEPT E-46).
+    The target is a percentile above 100 ms and is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
   - Comp: HUB, WEB
   - Spec: 03 §5
   - Tests: PERF-03, E2E-14
@@ -1589,10 +1590,10 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the session's guest makes the hold of `workvm_exec` and `test.run` and hands the runner the refusal code, and the central executor gives the CI controller its answer
 - ID: E-60
   - Ref: [E-60](../KONZEPT.md#e-60)
-  - Rule (short): Auto-merge is set per task (working mode `auto_merge`) and per pull request (on, off, as the task; the pull request wins), switched on only by a person (a session may switch it off); a platform driver, not a model, merges a pull request with auto-merge into an allowed base such as `develop` once every condition holds on exactly its current head;
+  - Rule (short): Auto-merge is on by default since the owner decision of 2026-12-14 (ADR-695, merge by default): a person may set a pull request `off` (the opt-out) or stop the workgroup's switch, and a session may switch it off; a platform driver, not a model, merges every other linked pull request into an allowed base such as `develop` once every condition holds on exactly its current head;
     never into a release branch (`staging`, `main`) and never a change of the merge gate itself; people watch the releases and merge the release pull requests by hand.
-  - Status: offen
-  - Where: concept only, not ordered: [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (proposed; owner decisions §9)
+  - Status: teils
+  - Where: [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (accepted; built as §10 and the addendum "Owner decision of 2026-12-14: merge by default" say; still open there under "Not built"), runbook [auto-merge](../runbooks/auto-merge.md)
 - ID: E-61
   - Ref: [E-61](../KONZEPT.md#e-61)
   - Rule (short): Hard rule: every view of a thing in the web app (an overview, a list, a figure, a form) exists in exactly one place; elsewhere at most a link to it ("Go to your AI subscriptions"), never a second rendering.
@@ -1792,6 +1793,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Status: teilweise
   - Where: [ADR-1106](../adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md): `agent_hub.macbooking`, `agent_hub.billing.mac`, `agent_hub.scheduler.load`, `agent_runner.mac.manager`, `web/src/ui/screens/wg-settings/MacBookingSection.tsx`, `agent-platform wg mac-booking`; behind the feature switch `mac_booking` (`src/agent_hub/features.json`).
     Open: conditions (i) and (iv) of the licence's section 3A in the platform's terms of service
+- ID: E-87
+  - Ref: [E-87](../KONZEPT.md#e-87)
+  - Rule (short): No API call of the hub takes longer than 100 ms at the hub, measured as ADR-1191 section 2 defines it, for every request of every route and every database statement behind it; work that needs longer is rebuilt, the bound is never raised, only the owner exempts a call, and a call over the bound is a bug fixed in its own pull request.
+  - Status: offen
+  - Where: [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (rule, measure, allowed rebuilds, requirements of the enforcement); the open calls and contradictions at the snapshot of ADR-1191 section 6 in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

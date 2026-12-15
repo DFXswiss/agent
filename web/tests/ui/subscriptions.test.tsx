@@ -12,6 +12,7 @@ import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
 import { ed25519KeyPair } from '../../src/core/crypto/keys';
+import { Secret } from '../../src/core/crypto/secret';
 import { buildPlatformEntries } from '../../src/core/log/entries';
 import { appendPlatform } from '../../src/core/log/platform';
 import { setPlatform } from '../../src/core/store/slices/orgs';
@@ -30,6 +31,12 @@ import {
   account as sub,
   answer,
   asked,
+  assertListPair,
+  assertRecordOrder,
+  assertServedPair,
+  isUnchecked,
+  listedReading,
+  type PairOptions,
   entry,
   factor,
   figure,
@@ -40,6 +47,7 @@ import {
   section,
   SUMMARY,
   totals,
+  unchecked,
   variant,
   window as uncounted,
 } from '../core/subscriptions/answer';
@@ -79,7 +87,9 @@ const item = (n: number, overrides: Record<string, unknown> = {}) => ({
   version: 1,
   epoch: 1,
   created_at: iso(FRESH),
-  updated_at: iso(FRESH),
+  // the later the number, the earlier the last change: the list of `n` ascending is the hub's order (`owner_records`:
+  // newest change first, then the ID descending)
+  updated_at: iso(FRESH - n),
   reading: null,
   ...overrides,
 });
@@ -125,8 +135,40 @@ async function operator(t: CredWorld) {
   setPlatform(t.store, await appendPlatform(fresh, entries, t.platform.root));
 }
 
-/** Serves `body` as the summary. */
-const summary = (t: CredWorld, body: unknown) => t.client.on(SUMMARY, () => body);
+/** Serves `body` as the summary. Where the world serves its list already, the pair is one the hub sends
+ *  (`assertListPair`, with `options`); for an answer built `unchecked` only its own records stand in the hub's order
+ *  (`assertRecordOrder`). A malformed answer, a failed list or a list without records is not checked. */
+const summary = (t: CredWorld, body: unknown, options: PairOptions = {}) => {
+  let list: unknown;
+  try {
+    list = t.client.routes.get(LIST)?.(undefined, LIST);
+  } catch {
+    list = undefined; // a list the test lets fail
+  }
+  if (isObject(list) && Array.isArray(list.subscriptions) && isAnswer(body)) {
+    if (isUnchecked(body)) assertRecordOrder(list, body);
+    else assertListPair(list, body, options);
+  }
+  return t.client.on(SUMMARY, () => body);
+};
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/** Serves the list of the records `ns` with the reading each row of the summary `found` comes from (`listedReading`);
+ *  `extra` adds fields of an item (its need, primary). */
+const listWith = (
+  t: CredWorld,
+  found: Record<string, unknown>,
+  ns: readonly number[],
+  extra: Record<number, Record<string, unknown>> = {},
+) =>
+  t.client.on(LIST, () => ({
+    subscriptions: ns.map((n) => item(n, { reading: listedReading(found, id(n)), ...extra[n] })),
+  }));
+/** An answer of the summary's form: a time and a variant with its rows. */
+const isAnswer = (value: unknown): value is Record<string, unknown> =>
+  isObject(value) &&
+  typeof value.at === 'string' &&
+  [value.general, value.fable].some((found) => isObject(found) && Array.isArray(found.subscriptions));
 
 /** The reads of the summary of the variant the page shows (SUB-VARIANT): the other variant is read once behind the
  *  first answer, so the switch shows it at once. */
@@ -242,7 +284,9 @@ async function fullWorld(): Promise<CredWorld> {
       }),
       item(5, { reading: measured() }),
       item(6),
-      item(7, { updated_at: 'never' }),
+      // its reading, which the hub's row of it names (`measured_at`); a time of the last change that is no time - never
+      // the hub's, for the page's robustness: left out of the check of the order (`assertRecordOrder`)
+      item(7, { updated_at: 'never', reading: measured() }),
     ],
   }));
   await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Team', note: 'night shifts', use: { pool: true, orgs: [t.org] } });
@@ -257,7 +301,15 @@ async function fullWorld(): Promise<CredWorld> {
   await serveRecord(t, 6, { ...SUBSCRIPTION, name: 'Delta' });
   // a record that does not verify (an author that is no writer, ADR-082 section 9.14)
   await serveRecord(t, 7, { ...SUBSCRIPTION, name: 'Ghost' }, { author: await actor('no writer') });
-  summary(t, answer(NOW, GENERAL, FABLE));
+  // the hub names Beta as asking its owner (`owner_keys`: a verified record whose need names a blocker); not Ghost,
+  // which it does not verify, nor the token files, which can be read
+  // The summary lists two token files although this world does not hold the role `operator`: the hub sends token files
+  // only to its holder with a granted organization (`operator`). The page shows the rows the hub sends without checking
+  // the role, and the role changes only how the figures are read - with the keys of the names, waiting for the opened
+  // records (`summaryTarget`, `useSubscriptions`) -, which the tests of this world check without it; the test of the
+  // query grants it where it matters ("never tells the hub what the browser could open ...").
+  summary(t, asked(NOW, [id(4)], GENERAL, FABLE));
+  await assertServedPair(t.client);
   return t;
 }
 
@@ -321,7 +373,9 @@ async function oneWorld(body: Record<string, unknown>, figures: Record<string, u
   t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: measured() })] }));
   await serveRecord(t, 1, body);
   const of = variant(NOW, [sub(id(1), figures)], { sections: [section('workspace', [part(id(1), 70)])] });
-  summary(t, answer(NOW, of));
+  // kept as it was, no answer the hub sends (`unchecked`): the section has the part 70 % but no headline and counts
+  // nothing; its test reads only the row, written before the check of `answer`
+  summary(t, unchecked(NOW, of));
   return t;
 }
 
@@ -339,7 +393,6 @@ describe('one figure per subscription, as the hub gives it', () => {
 
   async function threeWorld(): Promise<CredWorld> {
     const t = await world();
-    t.client.on(LIST, () => ({ subscriptions: [item(1), item(2), item(3)] }));
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Nora', use: POOL });
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Otto', use: POOL });
     await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Pia', use: POOL });
@@ -361,15 +414,10 @@ describe('one figure per subscription, as the hub gives it', () => {
     ];
     const parts = [part(id(1), 0), part(id(2), 0), part(id(3), 72)];
     const counts = { headline: headline(24, 3, FRESH), counted: 3, usable: 1, next_release: iso(FIVE_DONE) };
-    summary(
-      t,
-      answer(
-        NOW,
-        variant(NOW, subs, {
-          sections: [section('workspace', parts, counts)],
-        }),
-      ),
-    );
+    const found = answer(NOW, variant(NOW, subs, { sections: [section('workspace', parts, counts)] }));
+    // the list with the readings the hub's rows come from
+    listWith(t, found, [1, 2, 3]);
+    summary(t, found);
     return t;
   }
 
@@ -448,9 +496,11 @@ describe('one figure per subscription, as the hub gives it', () => {
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Dee', use: POOL });
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Eve', use: { pool: false, orgs: [] } });
     await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Fay', use: { pool: false, orgs: [] } });
+    // kept as it was, no answer the hub sends (`unchecked`): "DFX Workspace" names a next release of no row of it
+    // (`totals` takes it from its counted rows), which the test shows in red; written before the check of `answer`
     summary(
       t,
-      answer(
+      unchecked(
         NOW,
         variant(
           NOW,
@@ -572,28 +622,26 @@ describe('the refresh', () => {
 describe('a subscription that does not verify (ADR-082 section 9.14, the incident of 2026-12-02)', () => {
   it('is "not verifiable" with the step that re-signs it, never a nameless usable one, and in no count', async () => {
     const t = await world();
-    t.client.on(LIST, () => ({ subscriptions: [item(1), item(2)] }));
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Team', use: POOL }, { author: await actor('replaced agent') });
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Spare', use: POOL });
     const parts = [part(id(1), null, 'unverifiable'), part(id(2), 90)];
-    summary(
-      t,
-      answer(
+    const found = answer(
+      NOW,
+      variant(
         NOW,
-        variant(
-          NOW,
-          [
-            sub(id(1), { verdict: 'unverifiable', measured_at: iso(FRESH) }),
-            sub(id(2), { measured_at: iso(FRESH), state: 'usable', figure: figure(90, true) }),
+        [
+          sub(id(1), { verdict: 'unverifiable', measured_at: iso(FRESH) }),
+          sub(id(2), { measured_at: iso(FRESH), state: 'usable', figure: figure(90, true) }),
+        ],
+        {
+          sections: [
+            section('workspace', parts, { headline: headline(90, 1, FRESH), counted: 1, usable: 1, unverifiable: 1 }),
           ],
-          {
-            sections: [
-              section('workspace', parts, { headline: headline(90, 1, FRESH), counted: 1, usable: 1, unverifiable: 1 }),
-            ],
-          },
-        ),
+        },
       ),
     );
+    listWith(t, found, [1, 2]);
+    summary(t, found);
     mount(t, ALL, '/subscriptions/all', 'de');
     await openedSection();
     // the hub decides itself that it does not verify: the browser tells it nothing (owner rule 2026-12-10)
@@ -638,9 +686,14 @@ describe('the page', () => {
       part(id(2), null, 'unmeasured'),
       part(id(3), null, 'unmeasured'),
     ];
+    // kept as it was, no answer the hub sends (`unchecked`): the section counts the three verified records not
+    // (`counted` 0); written before the check of `answer`
     summary(
       t,
-      answer(NOW, variant(NOW, [sub(id(1)), sub(id(2)), sub(id(3))], { sections: [section('workspace', unmeasured)] })),
+      unchecked(
+        NOW,
+        variant(NOW, [sub(id(1)), sub(id(2)), sub(id(3))], { sections: [section('workspace', unmeasured)] }),
+      ),
     );
     page();
     expect(await screen.findByTestId('subscriptions.section.none')).toHaveTextContent('not measured yet');
@@ -649,10 +702,11 @@ describe('the page', () => {
     expect(within(account(id(1))).getByTestId('subscriptions.account.none')).toHaveTextContent('not measured yet');
     expect(within(account(id(3))).getByTestId('subscriptions.account.none')).toHaveTextContent(/^not logged in$/);
     cleanup();
-    // measured, but no figure: "no data" on the line and on the subscription with windows
+    // measured, but no figure: "no data" on the line and on the subscription with windows (kept as it was, `unchecked`
+    // as above: nothing counted)
     summary(
       t,
-      answer(
+      unchecked(
         NOW,
         variant(
           NOW,
@@ -668,26 +722,24 @@ describe('the page', () => {
     cleanup();
     // one only to look at, measured: what is left and when it resets in place of "usable", never red
     const later = NOW + 4 * DAY;
-    t.client.on(LIST, () => ({ subscriptions: [item(4)] }));
     await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Look', use: { pool: false, orgs: [] } });
-    summary(
-      t,
-      answer(
+    const viewOnly = answer(
+      NOW,
+      variant(
         NOW,
-        variant(
-          NOW,
-          [
-            sub(id(4), {
-              category: 'view',
-              measured_at: iso(FRESH),
-              state: 'usable',
-              figure: figure(100, true, later),
-            }),
-          ],
-          { sections: [section('view', [part(id(4), 100)], { headline: headline(100, 1, FRESH), view_only: 1 })] },
-        ),
+        [
+          sub(id(4), {
+            category: 'view',
+            measured_at: iso(FRESH),
+            state: 'usable',
+            figure: figure(100, true, later),
+          }),
+        ],
+        { sections: [section('view', [part(id(4), 100)], { headline: headline(100, 1, FRESH), view_only: 1 })] },
       ),
     );
+    listWith(t, viewOnly, [4]);
+    summary(t, viewOnly);
     page();
     toggle(await openedSection(), true);
     const look = within(account(id(4)));
@@ -1051,9 +1103,11 @@ describe('the page', () => {
   it('"Fable": every figure, the order and the totals of the variant `fable`', async () => {
     const t = await fullWorld();
     const fableOrder = [id(2), id(1), 'operator:team-a', id(5), id(3), id(4), id(6), id(7), 'operator:team-b'];
+    // kept as it was, no answer the hub sends (`unchecked`): the order of the variant `fable` puts 24 % before 5 %, so
+    // the test sees the page follow the variant's order and not a figure; written before the check of `answer`
     summary(
       t,
-      answer(NOW, GENERAL, {
+      unchecked(NOW, GENERAL, {
         ...FABLE,
         orders: { least_free: ranked(fableOrder), usable_again: ranked(fableOrder) },
       }),
@@ -1254,6 +1308,12 @@ describe('the page', () => {
       'href',
       '/subscriptions/manage',
     );
+    // the refusals and limits of an own record, the further and the own one alike, have their own page (SUB-LIMITS)
+    expect(within(account(id(1))).getByTestId('subscriptions.account.limits')).toHaveAttribute(
+      'href',
+      `/subscriptions/limits/${id(1)}`,
+    );
+    expect(own.getByTestId('subscriptions.account.limits')).toHaveTextContent('Refusals and limits');
     // the old reading is marked on its line, and in its details with its age
     expect(within(account(id(1))).getByTestId('subscriptions.account.age')).toHaveAttribute('data-old', 'yes');
     expect(within(account(id(1))).getByTestId('subscriptions.account.age')).toHaveTextContent('measured 2 h ago');
@@ -1319,9 +1379,11 @@ describe('the page', () => {
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Ada', use: POOL });
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Bo', use: POOL });
     const parts = [part(id(1), 50), part(id(3), 10)];
+    // kept as it was, no answer the hub sends (`unchecked`): figures without a reading; the test reads which rows the
+    // page shows, written before the check of `answer`
     summary(
       t,
-      answer(
+      unchecked(
         NOW,
         variant(NOW, [sub(id(1), { figure: figure(50, true) }), sub(id(3), { figure: figure(10, true) })], {
           sections: [section('workspace', parts, { headline: headline(30, 2, FRESH), counted: 2, usable: 2 })],
@@ -1411,7 +1473,10 @@ describe('the page', () => {
       [id(70), 50, 'shared'],
       [id(71), 50, 'shared'],
     ];
-    summary(t, figures([[id(1), 100, 'record'], ...others]));
+    const found = figures([[id(1), 100, 'record'], ...others]);
+    // the own record's item with the reading the hub's row of it comes from
+    both.subscriptions = [item(1, { reading: listedReading(found, id(1)) })];
+    summary(t, found);
     // the organization's member list names the owner (ADR-754)
     names(t as never, { [t.ada.id]: 'Ada' });
     mount(t, ALL, '/subscriptions/all');
@@ -1666,15 +1731,18 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       part(id(4), null, 'unreadable'),
     ];
     const counts = { headline: headline(90, 1, FRESH), counted: 4, usable: 1, unreadable: 2 };
+    // the hub names Night, Spare and Own (their needs name a blocker), not Auto, which the platform renews
     summary(
       t,
-      answer(
+      asked(
         NOW,
+        [id(1), id(2), id(3)],
         variant(NOW, subs, {
           sections: [section('workspace', parts, counts)],
         }),
       ),
     );
+    await assertServedPair(t.client);
     return t;
   }
 
@@ -1846,11 +1914,18 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   });
 
   it('shows an unreadable token file among the open ones that need an action, without a button', async () => {
-    const t = await needWorld();
-    // as the hub sends them (`file_row`, `subscription`, `totals`): a file read 30 hours ago that was not readable (its
-    // reading unreadable, no figure, its part "unreadable"), and one no device has read yet (no reading, no figure, its
-    // part "unmeasured"); both in the state `usable`, which the hub counts as usable
+    // the operator without an own record: the page lists the token files of the figures only
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    // as the hub sends them (`file_row`, `subscription`, `totals`), by label: one no device has read yet (no reading,
+    // no figure, its part "unmeasured"), and a file read 30 hours ago that was not readable (its reading unreadable, no
+    // figure, its part "unreadable"); both in the state `usable`, which the hub counts as usable
     const files = [
+      sub('operator:new-file', {
+        source: 'operator',
+        state: 'usable',
+        entry: entry('new-file', { readable: false }),
+      }),
       sub('operator:night-file', {
         source: 'operator',
         measured_at: iso(NOW - 30 * H),
@@ -1858,15 +1933,13 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
         state: 'usable',
         entry: entry('night-file', { readable: false, fetched_at: iso(NOW - 30 * H) }),
       }),
-      sub('operator:new-file', {
-        source: 'operator',
-        state: 'usable',
-        entry: entry('new-file', { readable: false }),
-      }),
     ];
-    const parts = [part('operator:night-file', null, 'unreadable'), part('operator:new-file', null, 'unmeasured')];
+    const parts = [part('operator:new-file', null, 'unmeasured'), part('operator:night-file', null, 'unreadable')];
     const counts = { counted: 2, unreadable: 1, usable: 2 };
-    summary(t, answer(NOW, variant(NOW, files, { sections: [section('workspace', parts, counts)] })));
+    // the hub names both as asking (`owner_keys`: token files that cannot be read), in the order of its rows
+    const keys = ['operator:new-file', 'operator:night-file'];
+    summary(t, asked(NOW, keys, variant(NOW, files, { sections: [section('workspace', parts, counts)] })));
+    await assertServedPair(t.client);
     await operator(t);
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     const acting = await screen.findByTestId('subscriptions.acting.list');
@@ -1890,6 +1963,8 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
 
   it('lists the subscriptions that ask their owner for "Needs your decision", token files of the summary too', async () => {
     const t = await needWorld();
+    // on purpose an answer of an older hub without `owner_requests`: "Needs your decision" of the home page reads only
+    // the token files of the summary (`withFiles`), the records' statuses come from the list
     summary(
       t,
       answer(
@@ -1907,7 +1982,13 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     function Requests() {
       const { rows } = useSubscriptions();
       const read = useSummary(rows, null);
-      return <SubscriptionRequests rows={rows === null ? null : withFiles(rows, read.summary)} now={NOW} />;
+      return (
+        <SubscriptionRequests
+          rows={rows === null ? null : withFiles(rows, read.summary)}
+          asking={read.summary?.asking ?? null}
+          now={NOW}
+        />
+      );
     }
     mount(t, [{ path: '/', element: <Requests /> }], '/');
     await waitFor(() => expect(screen.getAllByTestId('attention.subscription')).toHaveLength(4));
@@ -1918,8 +1999,93 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(found.map((entry_) => entry_.dataset.key)).toEqual([id(3), 'operator:night-file', id(1), id(2)]);
     expect(found[2]).toHaveTextContent('Subscription “Night”Check needed – pass the check now · for 13 h');
     cleanup();
-    render(<SubscriptionRequests rows={null} now={NOW} />);
+    render(<SubscriptionRequests rows={null} asking={null} now={NOW} />);
     expect(screen.queryByTestId('attention.subscriptions')).toBeNull();
+  });
+
+  /** Four records whose needs name a blocker, none read yet, where the browser and the hub see them differently, as
+   *  the hub can send them:
+   *  - One opens, its login ended (a need its device stored, blocker `manual`): the hub names it, its status asks.
+   *  - Two and Four are sealed by the user for the epoch 2 of the `CK`, which the hub holds but this browser has no key
+   *    of yet (no wrap of it): the hub verifies them and names them (`verdict.py` does not ask whether a client holds
+   *    the key of the epoch, step 4; `owner_keys`), the browser cannot open them (`epoch_stale` with its keys loaded),
+   *    so their status is `unverifiable` and asks nobody.
+   *  - Three opens with a check needed (a need its device stored, blocker `human_check`), which the hub does not name:
+   *    the summary was read just before the device stored that need, the list just after - two reads of two instants,
+   *    each as the hub gives it (`need_of`: no stored need, no block and no unreadable reading is no need, so
+   *    `owner_keys` leaves the verified record out; a moment later `rows_for` lists the stored need).
+   *  The hub names three, the browser's statuses ask for two. `named`: false for an older hub without
+   *  `owner_requests`. */
+  async function apartWorld(named: boolean): Promise<CredWorld> {
+    const t = await world();
+    const need = (cause: string, blocker: string, hours: number) => ({ cause, blocker, since: iso(NOW - hours * H) });
+    const list = {
+      subscriptions: [
+        item(1, { need: need('token_expired', 'manual', 1) }),
+        item(2, { need: need('token_expired', 'manual', 2) }),
+        item(3, { need: need('token_expired', 'human_check', 4) }),
+        item(4, { need: need('token_expired', 'manual', 3) }),
+      ],
+    };
+    t.client.on(LIST, () => list);
+    // sealed for an epoch whose key this browser does not hold
+    const later = { epoch: 2, key: Secret.random() };
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'One', use: POOL });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Two', use: POOL }, later);
+    await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Three', use: POOL });
+    await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Four', use: POOL }, later);
+    // every one verified and not read: no state, no figure, its part "unmeasured"; the section ("DFX Workspace", four
+    // counted, none usable, no headline) and the line of the preview (no figure) as the hub gives them (`variant`)
+    const general = variant(NOW, [sub(id(1)), sub(id(2)), sub(id(3)), sub(id(4))]);
+    // two instants: Three's need was stored between the summary's read and the list's
+    summary(t, named ? asked(NOW, [id(1), id(2), id(4)], general) : answer(NOW, general), { instants: 2 });
+    await assertServedPair(t.client, { instants: 2 });
+    return t;
+  }
+
+  it('counts "action needed" of a category by the subscriptions the hub names, not by the browser statuses', async () => {
+    const t = await apartWorld(true);
+    mount(t, ALL, '/subscriptions/all');
+    const category = await openedSection();
+    toggle(category, true);
+    await screen.findByTestId('subscriptions.section.details');
+    // the browser's statuses differ from the hub's set in both directions
+    expect([id(1), id(2), id(3), id(4)].map((key) => account(key).dataset.status)).toEqual([
+      'login_needed',
+      'unverifiable',
+      'check_needed',
+      'unverifiable',
+    ]);
+    // the line counts the hub's three, as the figure "Action needed" of the landing page does
+    expect(within(category).getByTestId('subscriptions.section.asking')).toHaveTextContent(/^action needed: 3$/);
+    cleanup();
+    mount(t, ALL, '/subscriptions');
+    expect(await screen.findByTestId('subscriptions.overview.figure.asking')).toHaveTextContent(/Action needed3$/);
+  });
+
+  it('counts "action needed" of a category by the statuses only from a hub that names none', async () => {
+    const t = await apartWorld(false);
+    mount(t, ALL, '/subscriptions/all');
+    const category = await openedSection();
+    expect(within(category).getByTestId('subscriptions.section.asking')).toHaveTextContent(/^action needed: 2$/);
+  });
+
+  it('lists in "Needs your decision" the subscriptions the hub names, the longest waiting first', async () => {
+    const t = await apartWorld(true);
+    function Requests() {
+      const { rows } = useSubscriptions();
+      const read = useSummary(rows, null);
+      return <SubscriptionRequests rows={rows} asking={read.summary?.asking ?? null} now={NOW} />;
+    }
+    mount(t, [{ path: '/', element: <Requests /> }], '/');
+    // Three, whose status asks but which the hub does not name, is not there; Two and Four are
+    await waitFor(() =>
+      expect(screen.getAllByTestId('attention.subscription').map((found) => found.dataset.key)).toEqual([
+        id(4),
+        id(2),
+        id(1),
+      ]),
+    );
   });
 
   it('loads the overview again at once when a notification says a subscription needs its owner', async () => {
@@ -1947,7 +2113,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   });
 
   /** Refused: a further subscription the provider refused (`401`/`403`, the hub's `need` `provider_refused`): without
-   *  a used-up window the hub sends it not usable without a known release, the figure 0 % until a new login; the own
+   *  a used-up window the hub sends it not usable without a known release, the figure 0 % until a new login (or until a reading or an answered request shows its current version works); the own
    *  subscription, read and refused as well, without a used-up window too; Checked: its login ends soon and the provider asks for a check for humans while its reading
    *  is still usable; Fine: nothing needed; with `expired` also that many further ones whose login ended (a stored need
    *  with the blocker `manual`) before any reading (`id(5)` on). Every answer as the hub computes it from these rows
@@ -2039,6 +2205,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     });
     // the hub names every own record it verifies whose need names a blocker, in the order of its rows
     summary(t, asked(NOW, [id(1), id(2), id(4), ...extra.map((n) => id(n))], general));
+    await assertServedPair(t.client);
     return t;
   }
 
@@ -2264,6 +2431,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       t,
       asked(NOW, [id(1)], variant(NOW, [sub(id(1))], { sections: [section('workspace', parts, { counted: 1 })] })),
     );
+    await assertServedPair(t.client);
     mount(t, ALL, '/subscriptions/all?waiting=1');
     const list = await screen.findByTestId('subscriptions.waiting.list');
     await opened();
@@ -2278,6 +2446,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Fresh', use: POOL });
     const parts = [part(id(1), null, 'unmeasured')];
     summary(t, asked(NOW, [], variant(NOW, [sub(id(1))], { sections: [section('workspace', parts, { counted: 1 })] })));
+    await assertServedPair(t.client);
     mount(t, ALL, '/subscriptions/all?waiting=1');
     expect(await screen.findByTestId('subscriptions.waiting.none')).toHaveTextContent(
       'No subscription is waiting for your login or check.',
@@ -2358,7 +2527,6 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
 
   it('explains the total of "View only" and, with "Fable", only the rule of the figures it counts', async () => {
     const t = await world();
-    t.client.on(LIST, () => ({ subscriptions: [item(1)] }));
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Look', use: { pool: false, orgs: [] } });
     const of = () =>
       variant(
@@ -2368,7 +2536,9 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
           sections: [section('view', [part(id(1), 70)], { headline: headline(70, 1, FRESH), view_only: 1 })],
         },
       );
-    summary(t, answer(NOW, of(), of()));
+    const found = answer(NOW, of(), of());
+    listWith(t, found, [1]);
+    summary(t, found);
     mount(t, ALL, '/subscriptions/all');
     await openedSection();
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
@@ -2485,9 +2655,12 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
         entry: entry('team-c', { state: 'blocked', fetched_at: iso(FRESH) }),
       }),
     ];
+    // kept as it was, no answer the hub sends (`unchecked`): every part 0 % although Bo has no reading
+    // ("unmeasured") and the token file's row is counted; the test reads the (i) of each row, written before the check
+    // of `answer`
     summary(
       t,
-      answer(
+      unchecked(
         NOW,
         variant(NOW, subs, {
           sections: [
@@ -2562,9 +2735,12 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'o1', use: POOL });
     const claude = totals([part(id(1), 80)], { headline: headline(80, 1, FRESH), counted: 1, usable: 1 });
     const openai = totals([part(id(2), 40)], { headline: headline(40, 1, FRESH), counted: 1, usable: 1 });
+    // kept as it was, no answer the hub sends (`unchecked`): today's hub groups every row under one provider
+    // (`groups`), and these figures have no reading; the page's layout for a second provider is tested ahead of it,
+    // written before the check of `answer`
     summary(
       t,
-      answer(
+      unchecked(
         NOW,
         variant(
           NOW,

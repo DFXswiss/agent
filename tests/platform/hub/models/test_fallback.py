@@ -323,6 +323,26 @@ def test_a_continuation_after_a_model_error_shows_in_the_overview_with_its_time(
     assert _attention(keys, task)[1] != "model_retry"
 
 
+def test_a_failed_session_keeps_the_continuation_it_owed(keys: Keys) -> None:
+    """Addendum of 2026-12-14 to ADR-076: an idle main session owed the continuation of a turn a model error ended when
+    its VM stopped and its agent exited. The task is `failed` (the continuation is lost with the session). When the
+    continuation falls due the runner drops it and reports null; the hub keeps the stored time of the ended session, so
+    the task stays `failed` and is not turned `idle` later without a word."""
+    task, session = keys.bill.meter.session("subscription")
+    _transition(keys, session, "working")
+    _transition(keys, session, "idle")
+    until = keys.bill.meter.time(37)
+    assert _retry_wait(keys, session, until, keys.bill.meter.time(-1)) == ("ok", None)
+    _transition(keys, session, "suspended", "device_restart")
+    _transition(keys, session, "failed", "agent_exited")
+    assert keys.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("failed",)]
+    changes = keys.rows("SELECT count(*) FROM hub.task_transition WHERE task_id = %s", task)
+    assert _retry_wait(keys, session, None, keys.bill.meter.time(1)) == ("ok", None)
+    assert keys.rows("SELECT retry_wait_until FROM hub.session WHERE id = %s", session) == [(parse_time(until),)]
+    assert keys.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("failed",)]
+    assert keys.rows("SELECT count(*) FROM hub.task_transition WHERE task_id = %s", task) == changes
+
+
 def test_a_continuation_whose_time_passed_holds_nothing(keys: Keys) -> None:
     task, session = keys.bill.meter.session("subscription")
     _transition(keys, session, "working")

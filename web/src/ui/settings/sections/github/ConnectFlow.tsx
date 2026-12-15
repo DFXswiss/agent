@@ -18,6 +18,7 @@
 // GitHub identities (KOR-47, ADR-078): `options` name the own account to reconnect and ask for a signing key, whose
 // outcome the done step shows. A company account is no connection of a person (ADR-681): it is a GitHub App the agent
 // tool stores, so this flow connects own accounts only.
+import '../../../../core/i18n/lazy/github';
 import { type RefObject, useEffect, useId, useRef, useState } from 'react';
 import {
   connectDevices,

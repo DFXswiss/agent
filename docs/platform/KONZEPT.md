@@ -938,6 +938,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [E-61](#e-61)** (2026-12-04): Die Abos mit ihrem verbleibenden Kontingent stehen nur noch an einem Ort, der Seite
   „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
   ([ADR-642](adr/642-every-view-in-one-place.md) §3).
+  Solange der Schalter `start_net_free` an ist, zeigt die Startseite diesen Link nicht, und der Navigationseintrag „Meine Abos“ führt dorthin ([ADR-1189](adr/1189-start-page-net-free.md) §1).
   Die Abos fremder Inhaber (2026-12-03): gebaut –
   [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von `GET /v1/me/subscriptions`, Seite „Meine Abos“,
   `agent-platform subscriptions list`).
@@ -954,6 +955,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Diagramme („Netto frei im Verlauf“ und „Tokenverbrauch pro Stunde“) offen oben auf der Seite, darunter nur die (bis
   zu drei) Abos, die eine Anmeldung oder Prüfung brauchen; die Liste der Abos ist hinter einer Zeile „Abos anzeigen
   (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahmen von C6 und C2 für diese Seite: die beiden Diagramme stehen untereinander in voller Breite, die Seite darf höher sein).
+  **Ausnahme von [E-61](#e-61)** (2026-12-14): Solange der Schalter `start_net_free` an ist, stehen die Kennzahl „Netto frei (DFX Workspace)“ und das Diagramm „Netto frei im Verlauf“ auch auf der Startseite; alles andere der Abos bleibt auf „Meine Abos“ ([ADR-1189](adr/1189-start-page-net-free.md)).
 
 <a id="e-31"></a>
 
@@ -2277,11 +2279,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, `.github/a38.json`,
   `.agent/ci.json`, den Guard, den Treiber),
   wird nie automatisch gemerged.
-  Auto-Merge ist nie von selbst an.
+  Die Arbeitsweise `auto_merge` ist nie von selbst an; seit dem Entscheid des Owners vom 2026-12-14 merged der Hub aber jeden fertigen Pull Request in `develop` auch ohne sie (Nachtrag unten).
 - **Einstellung:** pro Task als Arbeitsweise `auto_merge` ([E-32](#e-32)), gilt für jeden Pull Request des Tasks; pro
   Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor.
   Einschalten kann nur eine
   Person (im Web, mit dem Agentenwerkzeug oder mit den Worten ihrer Anweisung); eine Session darf nur ausschalten.
+- **Nachtrag (Entscheid des Owners vom 2026-12-14, „merge by default“):** „du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!“
+  Der Hub merged jeden fertigen Pull Request in eine erlaubte Basis (`develop`) von selbst, ohne Einstellung und ohne Arbeitsweise ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md#owner-decision-of-2026-12-14-merge-by-default), „Owner decision of 2026-12-14: merge by default“).
+  „Wie der Task“ ist damit der Normalfall und heisst: der Hub merged, sobald der Pull Request fertig ist.
+  „Aus“ bei einem Pull Request ist der ausdrückliche Verzicht einer Person, und der Schalter der Arbeitsgruppe ist der Notstopp.
+  Releases, Pull Requests aus Forks und Änderungen geschützter Pfade bleiben bei einer Person.
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -2357,6 +2364,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-642](adr/642-every-view-in-one-place.md): der Navigationsbaum mit Kategorien und
   Unterkategorien, jede verschobene oder entfernte Ansicht mit altem und neuem Ort, die Weiterleitungen der alten
   Adressen und die Prüfung `web/tests/ui/one-place.test.tsx`.
+- **Ausnahme (2026-12-14) – Netto frei auf der Startseite:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-14, zur Seite „Meine Abos“): „Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite.“ · „Netto frei im Verlauf als diagramm ebenfalls“ · „das was heute auf der startseite ist kann weg“
+  - **Geltungsbereich:** Solange der Schalter `start_net_free` (`src/agent_hub/features.json`) an ist, stehen die Kennzahl „Netto frei (DFX Workspace)“ und das Diagramm „Netto frei im Verlauf“ auch auf der Startseite `/o/:org`.
+    Beide kommen aus derselben Antwort des Hubs und aus derselben Komponente wie auf „Meine Abos“; nichts wird ein zweites Mal berechnet.
+    Alles andere der Abos bleibt an seinem einen Ort, der Seite „Meine Abos“; dorthin führt ihr Navigationseintrag.
+    Auch „Wann wieder frei – ohne weiteren Verbrauch“ bleibt dort (Auftraggeber, 2026-12-15).
+  - **Umsetzung:** [ADR-1189](adr/1189-start-page-net-free.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module mit diesem Entscheid als Grund.
 
 <a id="e-62"></a>
 
@@ -2547,6 +2561,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   nimmt jetzt auch `device_presence` (wiederhergestellte Geräte gelten als offline, ihr letzter Kontakt bleibt),
   `device_vm_queue`, `ui_health_daily`, `row_history`, jedes Archiv (auch `request_nonce_removed`: die Anfrage-Nonces
   werden nach 600 s ins Archiv verschoben statt gelöscht) und die Zeremonien ohne ihre Geheimnisse mit.
+  Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, unten): Anfrage-Nonces,
+  Outbox-Quittungen, die Chunks eines Checkpoints, den ein neuerer derselben Session ablöst, und Rohmesswerte, die ihr
+  Rollup aufgenommen hat, werden seither ohne Kopie gelöscht; die schon archivierten Zeilen löscht dieser Entscheid
+  nicht (in der Produktion hat `20261215011719_empty_six_archives` die sechs Archive am 2026-12-15 um 03:40 UTC
+  geleert, DFXswiss/agent#1256, Entscheid vom 2026-12-15).
   `src/agent_hub/storage/history.py` nennt
   jede Tabelle des Hubs als erhalten oder ausgenommen mit Grund; ein Test erzwingt das.
   Speicher: ohne Löschen wächst
@@ -2566,6 +2585,38 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   verloren.
   Die engere Bereinigung folgt in einem eigenen Pull Request
   ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14).
+- **Ergänzt am 2026-12-14 (Entscheid B) – der Hub archiviert, was er bekommt, nicht was lokal passiert:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-14): „der hub speichert alles was der hub bekommt, nicht was local passiert“; „diese Dinge löschen“; „wir müssen aufhören dumme sachen zu speichern, dann reicht die platte locker“.
+  - **Anlass:** Die Datenbank der Produktion hatte am 2026-12-14 110 GB, und das nächtliche Backup passte nicht mehr auf seine Platte von 200 GiB.
+    Das Archiv `hub.context_chunk_removed` wuchs von 29 GB (2026-12-12, 09:30 UTC) auf 45 GB (2026-12-14, 10:05 UTC), etwa 7,9 GB pro Tag; `metric_sample_removed` etwa 0,47 GB, `request_nonce_removed` etwa 0,24 GB und `outbox_receipt_removed` etwa 0,16 GB pro Tag.
+  - **Wo das E-66 trifft:** E-66 verbietet, Daten zu löschen, die der Hub bekommt und die informativ oder nützlich sind.
+    Die Archive `hub.<tabelle>_removed` nehmen ab Migration `20261214164822_narrow_archives` vier Klassen gelöschter Zeilen nicht mehr auf, denn keine ist eine Information, die der Hub bekommen hat und behalten muss:
+    - Chunks eines Checkpoints, den ein neuerer vollständiger Checkpoint derselben Session ablöst: Der Nachfolger hält das Gespräch, das er fortsetzt; der alte ist ein lokaler Zwischenstand der Session, keine eigene Information.
+      Der letzte Checkpoint jeder Session, Protokolle und Uploads kommen weiter ins Archiv, ebenso die Metadaten jedes entfernten Objekts (`context_object_removed`).
+    - Outbox-Quittungen, auch die von `dfx_key_state`: Eine Quittung hält nur fest, dass und wann ein Eintrag eines Geräts ankam (Art, Hash, Status); was der Eintrag änderte, steht in den Zeilen, die er schrieb.
+      Eine wiederholte `dfx_key_state`-Meldung hinterlässt keine andere Spur; das nimmt der Entscheid in Kauf.
+    - Anfrage-Nonces: ein Zufallswert des Signierenden, den nur die Replay-Prüfung 600 Sekunden lang braucht.
+    - Rohmesswerte, die der Rollup ihres Fünf-Minuten-Fensters aufgenommen hat: Der Rollup hält Mittel, Maximum und letzten Wert.
+      Rohmesswerte ohne Rollup (eine Arbeits-VM, die nicht lief, ein verspäteter Wert, ein Fenster ohne Rollup) kommen weiter ins Archiv und bleiben 90 Tage (Klasse `sample-unrolled-expired` von `agent-hub storage-cleanup`).
+  - **Bleibt unter E-66:** Anhänge, Rollups, der letzte Checkpoint jeder Session, die Metadaten entfernter Objekte, `hub.row_history`, die Ereignisse und das Audit.
+    Keine Audit-Zeile wird geändert oder entfernt; `audit verify` ist nicht berührt.
+  - **Umsetzung:** Die Migration `20261214164822_narrow_archives` ändert nur, was künftig ins Archiv kommt, und löscht keine gespeicherte Zeile.
+    Die bis dahin gespeicherten Zeilen der sechs Archive hat in der Produktion `20261215011719_empty_six_archives` am 2026-12-15 um 03:40 UTC gelöscht (DFXswiss/agent#1256, gemergt und ausgeliefert, Ergänzung vom 2026-12-15 unten); später archivierte Zeilen entfernt das Werkzeug `agent-hub storage-cleanup` von Hand (DFXswiss/agent#1127).
+    Sie läuft nach `20261214151831_restore_archives` (DFXswiss/agent#1182), die die Archive überall wieder anlegt, wo sie fehlen, und verweigert den Lauf, solange diese nicht angewendet ist ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag B 2026-12-14).
+    `20261215011719_empty_six_archives` wurde ohne diese Migration ausgeliefert: Seit der Leerung füllen die alten Trigger, die jede gelöschte Zeile kopieren, die Archive wieder auf, bis diese Migration ausgeliefert ist.
+    Vorher wuchsen sie um etwa 8,8 GB pro Tag (gemessen 2026-12-12 bis 2026-12-14); in der Nacht des 2026-12-15 hielt `hub.context_chunk_removed` 20 Minuten nach der Leerung wieder 54 MB (etwa 3,9 GB pro Tag in der Nacht).
+    Mit dieser Migration bleiben geschätzt etwa 0,1 bis 1,1 GB pro Tag ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag B).
+    Ihre ID ist älter als die der Leerung, darum wendet `agent-hub migrate` sie überall verspätet an; sie verengt dann die Trigger und löscht keine der seit der Leerung archivierten Zeilen; in welcher Reihenfolge die beiden laufen, das Ergebnis ist dasselbe.
+    Rohmesswerte gelten als aufgenommen, wenn sie zählen und spätestens zum Zeitpunkt `metric_rollup.received_through` empfangen wurden, dem neuesten Empfang, den der Rollup ihres Fensters aufgenommen hat, unter der Spätcommit-Grenze des Laufs; ein Rollup ohne diesen Wert gilt als unbekannt.
+    Die Grenze: `received_through` ist höchstens der Start des Laufs minus `LATE_COMMIT_SECONDS` (300 s), denn `received_at` ist der Start der schreibenden Transaktion, nicht ihr Commit (`agent_hub.monitoring.rollup.TAKEN_IN_THROUGH`).
+- **Ergänzt am 2026-12-15 – die Zeilen der sechs Archive werden gelöscht:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): „löschen“; der Entscheid nimmt zurück, was R2 erhalten hat (die Zeilen); den vollen Abbau führt die Produktion weiterhin nie aus (`RECORDED_ONLY`).
+    Der Entscheid fiel, nachdem in der Produktion gemessen gezeigt wurde, dass keine Seite und keine API des Hubs diese Zeilen liest, nur der Export einer Organisation.
+  - **Was:** eine Löschung gespeicherter Zeilen, vom Auftraggeber entschieden, einmal.
+    Die Migration `20261215011719_empty_six_archives` leert jedes der sechs Archive, das Zeilen hält, mit `TRUNCATE`: `context_chunk_removed` (50 GB), `metric_sample_removed` (2,1 GB), `request_nonce_removed` (1,5 GB), `outbox_receipt_removed` (1,1 GB); `attachment_chunk_removed` und `metric_rollup_removed` sind leer und bleiben unberührt.
+    Auf DEV und STG leert sie ein Archiv, das seit der Wiederherstellung Zeilen gesammelt hat, ebenso; ein leeres berührt sie nicht.
+  - **Bleibt:** die Metadaten entfernter Objekte (`context_object_removed`, `attachment_object_removed`), die Kopier-Trigger der Live-Tabellen, jede Live-Tabelle, `hub.row_history`, die Ereignisse und das Audit; die Audit-Kette wird nicht berührt und bleibt prüfbar (`agent-hub audit verify`).
+  - **Zurück** nur aus einer Kopie von vor der Migration, etwa dem Wiederherstellungspunkt des Releases ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §8).
 
 <a id="e-67"></a>
 
@@ -3841,6 +3892,22 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub entscheidet die Buchung, der Runner des Geräts, in dessen Bestand der Mac steht, führt sie aus ([E-76](#e-76)).
   Ein Agent übernimmt den Mac der Arbeitsgruppe mit `mac.request` und gibt ihn mit `mac.release` frei; ein Mitglied beendet die Buchung frühestens nach der Mindestdauer.
 
+<a id="e-87"></a>
+
+### E-87 – Jeder API-Aufruf des Hubs antwortet innerhalb von 100 ms
+
+- **Datum:** 2026-12-14
+- **Regel:** Kein API-Aufruf des Hubs darf länger als 100 Millisekunden brauchen, für jede einzelne Anfrage jeder Route.
+  Gemessen wird am Hub von dem Moment, in dem sein Server die Anfrage (Anfragezeile und Kopfzeilen) an die Anwendung übergibt, bis zur Übergabe des letzten Bytes der Antwort an den Transport, oder, wenn der Client vorher geht, bis zum Ende der Arbeit des Hubs an der Anfrage; der Empfang des Körpers und jedes Warten im Hub zählen mit.
+  Das gilt für jede Route (Browser-API, Geräte-API, die Aufrufe des Agent-Werkzeugs, die Synchronisierung, die Live-Kanäle) und für jede Datenbankanweisung dahinter: eine Anweisung, die allein länger braucht, bricht die Regel.
+  Was länger braucht, wird umgebaut, sodass der Aufruf trotzdem innerhalb der Grenze antwortet; die Grenze wird nie angehoben, und eine Ausnahme entscheidet nur der Auftraggeber.
+  Ein Aufruf über der Grenze ist ein Bug und wird in einem eigenen Pull Request mit Zahlen vorher und nachher behoben.
+- **Wortlaut:** „es ist ganz simple, ein api call bei agent hub darf nie länger brauchen als 100ms, alle api calls oder datenbank sachen die einen längere verarbeitungszeit benötigen müssen umgebaut werden, alles was länger als 100ms zum antworten braucht ist verboten und muss repariert werden, bitte sicherstellen dass das als regel im projekt verankert wird und das es korrekt umgesetzt wird“
+- **Bezug:** Anlass: Am 2026-12-14 lief eine Abfrage auf `hub.audit` (etwa 11,8 Millionen Zeilen) in 8 Anfragen gleichzeitig 5 bis 16 s, belegte den ganzen Verbindungspool von 10 Verbindungen, und etwa eine Minute lang endeten Anfragen nach 30 s im Pool-Timeout.
+  Ergänzt die Regel „Jede Seite innert 100 ms“ (`CONTRIBUTING.md`, [06-web.md Abschnitt 12.2a](spec/06-web.md#122a-page-budget-100-ms)), die unverändert bleibt und dort, wo sie gilt, strenger ist (50 ms am Hub für die Anfragen einer gehaltenen Seite); diese Regel gilt für jeden Aufruf des Hubs, auch für die, auf die keine Seite wartet.
+  Daten weglassen, um schneller zu sein, ist kein Umbau ([E-66](#e-66)); ein Fehler wird als Fehlerklasse ausgeschlossen ([E-19](#e-19)).
+- **Umsetzung:** offen – [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) (Regel, Messgrösse, erlaubte Umbauten, Anforderungen an die Durchsetzung); die Aufrufe, die ihrer Art nach nicht in 100 ms antworten, und die Stellen des Stands `fc514f6` (ADR-1191 Abschnitt 6), die widersprechen, stehen unter [Offene Abweichungen](#d-offen).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -4135,6 +4202,44 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
     Seit dem Nachtrag vom 2026-12-14 soll Codex genau wie Claude Code laufen (Datensätze unter `CK`, doppelter Weg, ChatGPT-Plan-Login erlaubt, alle Session-Arten ausser dem Fenster); gebaut ist das noch nicht
   - Schließt: [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027, Nachtrag vom 2026-12-14 mit Pull Request #1069); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugang von Google nach ADR-1027 Abschnitt 12 b; Gleichstellung von Codex: die Pull Requests nach #1069
+- Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
+  - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
+    Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
+    `POST /v1/device/host/request` hält die Anfrage des Geräts nach der Zulassung bis zu 20 s, bis die Brücke geantwortet hat (`agent_hub.hostbridge.routes.HOLD`).
+    `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf und wartet bis zu 20 s auf ihn (`agent_hub.loki.client.TIMEOUT_SECONDS`); es ist der einzige Aufruf eines anderen Systems innerhalb einer Anfrage des Hubs.
+    Ganze Dateien in einer Antwort, ohne Grenze ihrer Grösse: `GET /downloads/runner/{name}` und die Auslieferung des Web-Builds (`GET /assets/{name:path}`, `GET /build-manifest.json`, `GET /agents.md`, `GET /manifest.webmanifest`, `GET /sw.js`, `GET /icons/{name}`, die Seite `index.html` für jede Route von `SPA_ROUTES` und die Auffangroute `GET /{rest:path}`).
+    Grosse Körper: die Chunks von Kontexten (bis 2 MiB), Anhängen (bis 1 MiB) und Laufprotokollen (bis 256 KiB), je mit 28 B Versiegelung.
+    Ebenso 17 weitere Routen mit Körpern bis 4 MiB (`EVENT_BATCH_BYTES`), darunter `POST /v1/events`, `POST /v1/device/outbox`, `POST /v1/orgs/{org}/log`, `POST /v1/wraps` und `POST /v1/device/pr-watch`; der Bericht eines Monitor-Laufs (etwa 1,85 MiB).
+    Grosse Antworten: `GET /v1/device/pull` und `GET /v1/scopes/{scope_id}/events` (bis 4 MiB gespeicherter Ereignisbytes je Seite, `agent_hub.events.read.PAGE_BYTES`); die Antwort des Log-Speichers an `POST /v1/device/loki/query` (bis 16 MiB gelesen, `agent_hub.loki.client.MAX_BODY_BYTES`).
+    Listen ohne Seite oder mit grosser Seite und Anfragen, die viele Zeilen schreiben, gehören nicht hierher: sie sind gewöhnliche Aufrufe der Regel (ADR-1191 Abschnitt 4).
+    Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
+    Keine Ausnahme ist erteilt oder angedeutet; jede Route, Grund und Vorschlag stehen in [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5
+  - Schließt: Entscheid des Auftraggebers je Aufruf (Ausnahme oder Umbau)
+- Regel / Stelle: [E-87](#e-87) Grenzen und Timeouts des Hubs, die der Regel widersprechen
+  - Gebauter Stand heute: Eine Anweisung einer Aufgabenabfrage darf 10 s dauern (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md Abschnitt 4.6](spec/03-api.md#46-tasks-and-sessions), [ADR-906](adr/906-work-management.md) §6).
+    Der Pool des Hub-Prozesses hat 10 Verbindungen (die Voreinstellung `max_size` von `agent_hub.db.pool.open_pool`), und eine Anfrage wartet bis zu 30 s auf eine (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, als `timeout` an `open_pool` übergeben).
+    Eine wiederholte Lesung wartet bis zu 30 s, bis die erste Zeile ihres Schlüssels im Leseprotokoll steht (`agent_hub.http.readlog.FIRST_WAIT_SECONDS`); `GET /v1/health` wartet bis zu 2 s auf eine Verbindung (`agent_hub.health.routes.PROBE_TIMEOUT_SECONDS`).
+    `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf und wartet bis zu 20 s auf ihn (`agent_hub.loki.client.TIMEOUT_SECONDS`).
+    Beratende Sperren (`pg_advisory_xact_lock`, 55 Stellen im Python-Code von `src/agent_hub` und zwei Trigger) warten ohne Grenze, denn kein Anfrageweg setzt einen `lock_timeout`; die Audit-Sperre `AUDIT_LOCK` (`agent_hub.audit.chain.append_audit`) nimmt jede schreibende Anfrage und die erste Lesung jedes Schlüssels im Leseprotokoll; alle Stellen stehen in ADR-1191 Abschnitt 9.
+    Aus demselben Grund wartet eine Anfrage ohne Grenze auf jede Zeilensperre (`SELECT ... FOR UPDATE`/`FOR SHARE` ohne `NOWAIT` oder `SKIP LOCKED`, ein widersprechendes `UPDATE` oder `DELETE`); nur die Anweisungen einer Aufgabenabfrage enden bei beiden Sperren nach ihrer Zeitgrenze von 10 s.
+    Während die Speicherbereinigung des Betreibers (`agent-hub storage-cleanup`, [Runbook](runbooks/hub-storage.md)) einen Stapel löscht, warten die Verschiebungen des Hubs in dieses Archiv und jede aufbewahrte Änderung einer Tabelle mit Verlauf auf die Sperre dieser Tabelle, gemessen bis zu 1,3 s.
+    Während `agent-hub storage-reclaim` ohne `--plain` eine Tabelle kopiert ([Runbook](runbooks/hub-storage.md) Abschnitt 4, ACCESS-EXCLUSIVE-Sperre, etwa eine Minute je GB), warten alle Leser und Schreiber dieser Tabelle mit je einer Verbindung des Pools; bei `context_chunk` dauert das 40 Minuten oder mehr, und die wartenden Anfragen können den Pool erschöpfen und den ganzen Hub anhalten.
+    Während `agent-hub rebuild-projections`, auch mit `--check`, bei laufendem Hub neu berechnet ([Runbook](runbooks/export-restore.md) Abschnitt 4, `agent_hub.backup.rebuild`), hält es eine EXCLUSIVE-Sperre auf jeder nicht nur anhängenden Tabelle, und jede schreibende Anfrage auf diese Tabellen wartet ohne Grenze.
+    PERF-06 in [07-testing.md](spec/07-testing.md) lässt für die Gesundheitsprüfung des Hubs 1 s als p95 zu; PERF-03 (und PERF-05, das PERF-03 einhält, wiederholt in ADR-048 und ADR-050) setzt vom Outbox-Eintrag bis zum Browser p95 < 300 ms.
+    Ebenso setzen [03-api.md Abschnitt 5](spec/03-api.md#5-browser-live-channel) vom Empfang bis zum Browser p95 < 300 ms und [05-runner.md Abschnitt 7](spec/05-runner.md#7-terminal-recording-adr-016) vom Fenster bis zum Browser p95 < 1 s; das Terminal und der Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
+    [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (vorgeschlagen) nennt in seiner Zusammenfassung eine Antwort unter 100 ms als p95 und für seine Routen einen Test des p95 unter 100 ms und einen Alarm beim p95; beides ist gebaut.
+    Die Alarmregel `agent-hub-pulls-read-slow` ([08-monitoring.md](spec/08-monitoring.md)) meldet erst, wenn das p95 einer der vier Leserouten der Core-Pull-Requests 10 Minuten über 100 ms liegt, gemessen im Histogramm `agent_hub_pulls_read_seconds`, das weniger als die Messgrösse von E-87 erfasst (ADR-1191 Kontext).
+    [ADR-048](adr/048-outbox-push-pacing-start-to-start.md) wählt seinen Abstand der Pushes so, dass PERF-03 als p95 höchstens 240 ms bleibt.
+    Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/tasks/test_query_cost.py` (5 s) und `tests/platform/hub/contexts/test_pr_links_timing.py`, `test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
+    Ebenso `tests/platform/hub/attention/test_volume.py`, `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
+    Ebenso `tests/platform/hub/pulls/routes/test_pulls_read_timing.py` und `tests/platform/hub/pulls/test_pulls_read_timing.py` (100 ms als p95 von 200 Aufrufen je Leseroute der Core-Pull-Requests oder je Lesung dahinter).
+    Dazu `tests/platform/hub/models/test_subscription_summary_rules.py` (0,5 s, 2 s und 2,5 s für die Berechnung von `GET /v1/me/subscriptions/summary`), `tests/platform/hub/stream/test_latency.py` (300 ms als p95) und `tests/platform/hub/stream/test_terminal_e2e.py` (Median von der Taste bis zum Echo über das Terminal-WebSocket unter 1000 ms).
+    Ebenso die End-to-End-Prüfungen `e2e/platform/perf/perf-03-event-latency.spec.ts` (300 ms als p95, `EVENT_LIMIT_MS`), `perf-03-reconnect-latency.spec.ts` (Nachholen nach dem Wiederverbinden in 5 s, `CATCH_UP_LIMIT_MS`), `perf-05-parallel-vms.spec.ts` und `perf-06-device-capacity.spec.ts` (`GET /v1/health` in 1 s als p95).
+    Die Prüfung `web/e2e/volume/page-budget.ts` liest die Zeit des Hubs aus `Server-Timing` (bis zum Beginn der Antwort) und skaliert ihre 50 ms mit der gemessenen Verlangsamung; die Liste mit Routen steht in ADR-1191 Abschnitt 9.
+    Diese Zeile führt Stellen, offen als Stellen, bis ihre Reparatur gemergt ist oder der Auftraggeber entscheidet.
+    Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
+    Es gibt keine Messung der Dauer jeder Anfrage und jeder Anweisung, keinen Alarm für eine einzelne Anfrage über der Grenze, keine Ansicht für den Betreiber, keinen Test in CI, der fehlschlägt, wenn eine einzelne Anfrage oder Anweisung bei einem Volumen wie in Produktion länger als 100 ms braucht, und kein Verzeichnis der Verstösse (Anforderungen von ADR-1191 Abschnitt 7)
+  - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6 oder ein Entscheid des Auftraggebers
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
   - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions))
@@ -4216,7 +4321,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`,
     dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm.
     Seit 2026-12-14 breiter: Entscheid A, den der Orchestrator des Auftraggebers wählte und mit dessen Worten „entscheide das selbst“ in der von der Plattform bestätigten Anweisung des Auftraggebers vom 2026-12-14 (10:05 UTC) berichtete ([E-78](#e-78), Nachtrag vom 2026-12-14), erweitert die Abweichung auf die Familie `openai`:
-    die Datensätze `openai_api_key` und `openai_subscription` unter dem `CK` des Owners, die der Runner auf dem direkten Weg öffnet und dem Gateway der VM gibt, und Login und Erneuerung von OpenAI auf den Wegen des ersten Programms (vorgesehen, noch nicht gebaut; nur bis P6 und unter den vier Bedingungen des Nachtrags)
+    die Datensätze `openai_api_key` und `openai_subscription` unter dem `CK` des Owners, die der Runner auf dem direkten Weg öffnet und dem Gateway der VM gibt, und Login und Erneuerung von OpenAI auf den Wegen des ersten Programms (gebaut mit #1071 auf der Seite des Hubs und #1070 auf der Seite von Runner und Gast; nur bis P6 und unter den vier Bedingungen des Nachtrags)
   - Schließt: [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a)
 - Regel / Stelle: [E-62](#e-62) Geräte einer Organisation
   - Gebauter Stand heute: Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen,
@@ -4262,7 +4367,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember;
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
-    sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte
+    sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte.
+    Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.

@@ -180,6 +180,9 @@ def test_the_controller_runs_the_gate_for_every_repository(tmp_path: Path) -> No
         async def definition(self, repository: Repository, ref: str) -> bytes | None:
             return None
 
+        async def first_review(self, repository: Repository, number: int, sha: str) -> bool:
+            return False  # no Review 1 comment: the gate of GitHub Actions is not started (ADR-1145)
+
     class Link:
         async def call(self, op: str, **body: Any) -> dict[str, Any]:
             return {"owner": None} if op == "pull" else {}

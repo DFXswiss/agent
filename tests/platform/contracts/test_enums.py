@@ -102,7 +102,9 @@ SPEC_OPERATION_ERRORS = (
     " device_short"  # ADR-631 section 6 (contracts/changes/ADR-631.md)
     " host_offline"  # ADR-904 section 4, stage S4a (contracts/changes/ADR-904.md)
     " label_forbidden"  # ADR-983 (contracts/changes/ADR-983.md)
+    " review_duplicate"  # ADR-1145 (contracts/changes/ADR-1145.md)
     " vm_size_invalid"  # 13-work-vm.md section 2 (contracts/changes/VM-PACKAGES.md)
+    " merge_release_base"  # ADR-695 addendum of 2026-12-14 (contracts/changes/MERGE-RELEASE-BASE.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -290,6 +292,9 @@ WM02_AUDIT = (
 # ADR-906 section 2 (contracts/changes/WM-03.md): an admin wrote, archived or restored an own issue type, changed the
 # types a topic offers or started the keys of a topic; the reads come from INDEX.json.
 WM03_AUDIT = "issue_type.put issue_type.archive issue_type.unarchive topic.types topic.keys_start"
+# ADR-906 section 3 (contracts/changes/WM-05.md): an admin wrote, archived or restored a board, a board's map followed a
+# status that goes, a task's rank changed by a move of many or a spread; the reads come from INDEX.json.
+WM05_AUDIT = "board.put board.archive board.unarchive board.remap task.rank"
 # ADR-715 (contracts/changes/ADR-715.md): a person pinned a task to the top of "Who started whom", or removed the pin.
 ADR715_AUDIT = "task.pin task.unpin"
 # ADR-906 section 9 (contracts/changes/WM-16a.md): a watch of a task opened or ended, a person named as mentioned in
@@ -317,6 +322,9 @@ access."""
 ADR695_AUDIT = "workgroup.auto_merge pr.auto_merge_setting pr.auto_merge"
 """ADR-695 section 10 (contracts/changes/ADR-695.md): an admin switched auto-merge of a workgroup, a person set it on a
 pull-request link, the hub ordered a merge or an attempt ended; the read comes from INDEX.json."""
+ADR1088_AUDIT = "pr.auto_fix_setting pr.auto_fix"
+"""ADR-1088 sections 7 and 10 (contracts/changes/PR-AUTO-FIX.md): a person set auto-fix of a pull request, or an order
+to fix a conflict changed its state; the device's read of its orders comes from INDEX.json."""
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
@@ -411,6 +419,8 @@ SPEC_EVENT_MATRIX = [
     # ADR-906 section 2 (contracts/changes/WM-03.md)
     ("type.profile", "org", "user", "org_admin"),
     ("topic.key", "org", "user", "org_admin"),
+    # ADR-906 section 3 (contracts/changes/WM-05.md)
+    ("board.profile", "org", "user", "org_admin"),
     # ADR-1049 section 2 (contracts/changes/MILESTONES.md): in the scope of their milestone
     ("milestone.profile", "org", "user", "org_member"),
     ("milestone.profile", "wg", "user", "wg_write"),
@@ -461,6 +471,7 @@ SPEC_EVENT_MATRIX = [
     # ADR-325, 17-dedicated-mac.md section 8
     ("mac.state", "wg", "device", "device_assigned_wg_session"),
     ("ci.check", "wg", "device", "device_ci_run"),  # ADR-691 (contracts/changes/CI-03.md)
+    ("pr.fix_instruction", "wg", "device", "device_assigned_wg_session"),  # ADR-1088 section 10
 ]
 # 03-api.md section 10 (event bodies): every kind.
 SPEC_EVENT_KINDS = (
@@ -479,6 +490,8 @@ SPEC_EVENT_KINDS = (
     " filter.profile"  # ADR-906 section 6 (contracts/changes/WM-10.md)
     " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
     " type.profile topic.key"  # ADR-906 section 2 (contracts/changes/WM-03.md)
+    " board.profile"  # ADR-906 section 3 (contracts/changes/WM-05.md)
+    " pr.fix_instruction"  # ADR-1088 section 10 (contracts/changes/PR-AUTO-FIX.md)
     " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
 )
@@ -564,8 +577,13 @@ ADR1027_AUDIT = "workgroup.agent_default"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
 ADR1012_AUDIT = "task.handling org.task_handling"
 """ADR-1012 (contracts/changes/ADR-1012.md): a task's handling and the organization's setting changed."""
+ADR1164_AUDIT = "org.ai_value_settings"
+"""ADR-1164 (contracts/changes/AI-VALUE.md): the prices per subscription tier or the tiers of subscriptions changed."""
 REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
 """ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
+PULL_IGNORE_AUDIT = "pull_ignore.add pull_ignore.remove"
+"""ADR-1035 amendment 1 as ADR-1137 re-keys it (contracts/changes/ADR-1035.md): a member ignores a pull request of a
+core repository in their own reads or no longer does."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"
@@ -756,6 +774,8 @@ def test_enum_files_are_described() -> None:
     assert names == [
         "attention.json",
         "audit-actions.json",
+        "auto-fix-reasons.json",
+        "auto-fix-states.json",
         "auto-merge-reasons.json",
         "error-codes.json",
         "event-kinds.json",
@@ -773,9 +793,9 @@ def test_enum_files_are_described() -> None:
 
 
 SPEC_AUTO_MERGE_REASONS = (
-    "workgroup_off no_merge_account unread closed draft fork release_base base_not_allowed draft_hold guard review2"
-    " checks migrations not_mergeable changes_requested merge_criteria protected_path approvals named_checks quiet_time"
-    " refused outdated stopped"
+    "workgroup_off no_merge_account unread closed draft fork release_base base_not_allowed draft_hold guard review1"
+    " review2 checks migrations not_mergeable changes_requested pr_text merge_criteria protected_path merge_method"
+    " approvals named_checks quiet_time refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons": the conditions in the order the hub checks them, then the outcomes."""
 

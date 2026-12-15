@@ -31,6 +31,7 @@ import psycopg
 
 from agent_hub.attention import store as attention_store
 from agent_hub.auth.fields import Strict, Uuid7
+from agent_hub.boards import ranks
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.handling.settings import TODO
@@ -96,27 +97,29 @@ def create(
     if connection.execute("SELECT 1 FROM hub.task WHERE id = %s", (task_id,)).fetchone() is not None:
         raise HubError("id_conflict")
     # neither topic nor parent: the triggers `task_tree` and `task_key_assign` take no lock on this insert, so it
-    # needs none of `agent_hub.workitems.store.LOCK_ORDER` before its audit row
-    connection.execute(
-        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, status,"
-        " urgency, assignee_id, request_operation_id, handling)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (
-            task_id,
-            task.org_id,
-            task.wg_id,
-            owner,
-            IDLE,
-            now,
-            now,
-            now,
-            fields.TODO,
-            request.urgency or "normal",
-            UUID(request.assignee_id),
-            operation,
-            TODO,  # a captured task is a to-do (ADR-1012 section 1); its first prompt makes it a session
-        ),
-    )
+    # needs none of `agent_hub.workitems.store.LOCK_ORDER` before its audit row; the trigger `task_rank_assign` takes
+    # its head on the row of its organization's task counter, which the insert locks already (`agent_hub.boards.rank`)
+    with ranks.inserting():
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, status,"
+            " urgency, assignee_id, request_operation_id, handling)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                task_id,
+                task.org_id,
+                task.wg_id,
+                owner,
+                IDLE,
+                now,
+                now,
+                now,
+                fields.TODO,
+                request.urgency or "normal",
+                UUID(request.assignee_id),
+                operation,
+                TODO,  # a captured task is a to-do (ADR-1012 section 1); its first prompt makes it a session
+            ),
+        )
     connection.execute(
         "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, %s)",
         (task_id, IDLE, now, owner),

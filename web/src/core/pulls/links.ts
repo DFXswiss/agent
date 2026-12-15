@@ -22,7 +22,10 @@
 //   it (ADR-695, `core/pulls/autoMerge.ts`); a malformed one refuses the row like a malformed outcome. A row may carry
 //   `untold` (ADR-608, the bound): since when and why the hub could not have the link's conflict told, or nobody read
 //   the link; kept as the hub sent it and shown on the situation view's line (`ui/screens/home/PullLine.tsx`); a
-//   malformed one or an unknown reason refuses the row like a malformed `watch`.
+//   malformed one or an unknown reason refuses the row like a malformed `watch`. A row carries nothing of auto-fix
+//   (ADR-1088): with `autoFix` (the lists that show rows, `ui/pulls/LinkList.tsx` `useLinks`) each loaded page, and a
+//   pull request a person linked, is followed by the read of its pull requests' auto-fix by repository and number
+//   (`readAutoFix` of `core/pulls/autoFix.ts`, one request per page while the hub has the feature on).
 // - `findLinks`: the links of a pasted pull request under every epoch of the workgroup the browser holds (the tag of
 //   each epoch, `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`; `404` is none) – a pull request linked already is
 //   shown with its task, never moved silently (idea 40).
@@ -36,6 +39,10 @@
 //   page `counts`, the hub's figures over every open link of the workgroup, kept with the list. A malformed one refuses
 //   the row or the answer. After a link or an unlink on the page `refreshCounts` reads the figures anew. `setAssignee`: `PUT …/pr-links/{epoch}/{tag}/assignee {assignee_id}` (`task:write`), the
 //   answer's person enters the link.
+// - Every row of a list may carry `obligation` (ADR-1153, `pr_link_obligation`): what the merge of the link left open,
+//   as the hub decided it; a malformed one refuses the row. A merged link is no open link, so the workgroup's open list
+//   never holds one: the links whose obligation is open are their own list (`state=obligation`, `obligationsKey`),
+//   which the sub-page "Merged, reviews or fixes pending" reads (`ui/screens/pulls/PullsObligationsScreen.tsx`).
 import { openPrLinkBody, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
 import type { Secret } from '../crypto/secret';
 import { isUuid7 } from '../encoding/ids';
@@ -50,16 +57,25 @@ import {
   listKey,
   listLoading,
   listPage,
+  obligationsKey,
   type PullLink,
   removeLink,
   setLinkAssignee,
   setListCounts,
 } from './state';
-import { parseUntold, type PullCounts, type PullOutcome, type PullUntold, type PullWatch } from '../store/slices/pulls';
+import {
+  parseObligation,
+  parseUntold,
+  type PullCounts,
+  type PullOutcome,
+  type PullUntold,
+  type PullWatch,
+} from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
 import type { PullRef } from './address';
+import { readAutoFix } from './autoFix';
 import { isAutoMergeField, parseAutoMerge } from './autoMerge';
 
 /** Links per page of a list (the hub's default; at most 200). */
@@ -103,6 +119,8 @@ interface LinkRow {
   readonly assignee_id?: string | null;
   /** In a workgroup's list: older than 24 hours by the hub's clock (PR-AGE-RESPONSIBLE). */
   readonly stale?: boolean;
+  /** In a list: what the merge of the link left open (ADR-1153, `pr_link_obligation`), or null. */
+  readonly obligation?: unknown;
 }
 
 const WATCH_STATES: readonly string[] = ['clean', 'conflict', 'checking', 'merged', 'closed'];
@@ -155,7 +173,8 @@ export function isLinkRow(value: unknown): value is LinkRow {
     isUntoldField(value.untold) &&
     (value.watching_task_id === undefined || isUuid7(value.watching_task_id)) &&
     nullableUuid(value.assignee_id) &&
-    (value.stale === undefined || typeof value.stale === 'boolean')
+    (value.stale === undefined || typeof value.stale === 'boolean') &&
+    parseObligation(value.obligation) !== undefined
   );
 }
 
@@ -198,6 +217,7 @@ export async function openLink(
   const autoMerge = parseAutoMerge(row.auto_merge);
   const watch = watchOf(row.watch);
   const untold = parseUntold(row.untold) as PullUntold | null; // `isLinkRow` refused another form
+  const obligation = parseObligation(row.obligation) ?? null;
   const base = {
     wg,
     epoch,
@@ -213,6 +233,7 @@ export async function openLink(
     ...(untold === null ? {} : { untold }),
     ...(typeof row.assignee_id === 'string' && { assigneeId: row.assignee_id }),
     ...(row.stale !== undefined && { stale: row.stale }),
+    ...(obligation === null ? {} : { obligation }),
   };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };
@@ -240,15 +261,20 @@ export async function openLink(
 
 /** The query of a list page: a task's own links (all of them), or the workgroup's open links (`state=open`,
  *  PR-LIST-OPEN: the hub lists only those it keeps as open, so the view reads one page instead of every link the
- *  workgroup ever had). */
-function listQuery(task: string | null, cursor: string | null, limit: number): string {
+ *  workgroup ever had), or with `obligations` the workgroup's links whose merge obligation is open
+ *  (`state=obligation`, ADR-1153: merged, review or fix pending). */
+function listQuery(task: string | null, cursor: string | null, limit: number, obligations = false): string {
   const params = new URLSearchParams();
   if (task !== null) params.set('task', task);
-  else params.set('state', 'open');
+  else params.set('state', obligations ? 'obligation' : 'open');
   if (cursor !== null) params.set('cursor', cursor);
   params.set('limit', String(limit));
   return params.toString();
 }
+
+/** The opened pull requests of links (a link whose body did not open names none). */
+const pullsOf = (links: readonly PullLink[]): PullRef[] =>
+  links.flatMap((link) => (link.pull === null ? [] : [link.pull]));
 
 interface Page {
   readonly items: readonly PullLink[];
@@ -263,8 +289,9 @@ async function readPage(
   task: string | null,
   cursor: string | null,
   limit: number,
+  obligations = false,
 ): Promise<Page> {
-  const query = listQuery(task, cursor, limit);
+  const query = listQuery(task, cursor, limit, obligations);
   const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`);
   const counts = isRecord(body) ? parseCounts(body.counts) : undefined;
   if (
@@ -285,8 +312,10 @@ async function readPage(
 }
 
 /**
- * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`); a list that is
- * loading or has no further page is left alone (module comment).
+ * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`; with `obligations`
+ * the workgroup's links whose merge obligation is open, under `obligationsKey`); a list that is loading or has no
+ * further page is left alone. With `autoFix` the page is followed by the read of its pull requests' auto-fix (module
+ * comment).
  */
 export async function loadLinks(
   context: TasksContext,
@@ -294,19 +323,26 @@ export async function loadLinks(
   wg: string,
   task: string | null,
   more = false,
+  options: { readonly autoFix?: boolean; readonly obligations?: boolean } = {},
 ): Promise<void> {
   const { store } = context;
-  const key = listKey(wg, task);
+  const obligations = options.obligations === true;
+  const key = obligations ? obligationsKey(wg) : listKey(wg, task);
   const known = store.getState().pulls.lists[key];
   if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
   const generation = store.generation;
   listLoading(store, key);
+  let page: Page;
   try {
-    const page = await readPage(context, org, wg, task, more ? known!.nextCursor : null, LIST_LIMIT);
-    if (store.generation === generation) listPage(store, key, page.items, page.nextCursor, !more, page.counts);
+    const cursor = more ? known!.nextCursor : null;
+    page = await readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations);
   } catch (error) {
     if (store.generation === generation) listFailed(store, key, sendErrorCode(error));
+    return;
   }
+  if (store.generation !== generation) return;
+  listPage(store, key, page.items, page.nextCursor, !more, page.counts);
+  if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
 }
 
 /** The epochs of `wg` whose key the browser holds, newest first. */
@@ -393,6 +429,8 @@ export async function linkPull(
   if (answer.created) {
     addLink(store, link);
     await refreshCounts(context, org, wg);
+    // the new row shows its pull request's auto-fix as the hub holds it (module comment)
+    await readAutoFix(context, org, pullsOf([link]));
   }
   return answer.created ? { status: 'created', link } : { status: 'exists', links: [link] };
 }

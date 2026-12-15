@@ -157,17 +157,21 @@ def test_mutations_of_valid_fixtures(contracts: Contracts, rel: str, path: Path)
 
 
 def _required(contracts: Contracts, rel: str, instance: dict[str, object]) -> set[str]:
+    """The required fields along the chain of `$ref` (each resolved against the document that names it, as a part of
+    another file may refer on, `../workflow-dispatch.json#/$defs/params`), of the `oneOf` alternative that fits."""
     schema = SCHEMAS[rel]
-    while "$ref" in schema:
-        target = contracts.resolve(rel, schema["$ref"])
-        assert isinstance(target, dict)
-        schema = target
-    alternatives = schema.get("oneOf") or [schema]
+    resolver = contracts.registry.resolver(base_uri=ID_BASE + rel)
     required: set[str] = set()
-    for alternative in alternatives:
-        if set(alternative.get("required", [])) <= set(instance):
-            required |= set(alternative.get("required", []))
-    return required
+    while True:
+        alternatives = schema.get("oneOf") or [schema]
+        for alternative in alternatives:
+            if set(alternative.get("required", [])) <= set(instance):
+                required |= set(alternative.get("required", []))
+        if "$ref" not in schema:
+            return required
+        resolved = resolver.lookup(schema["$ref"])
+        assert isinstance(resolved.contents, dict)
+        schema, resolver = resolved.contents, resolved.resolver
 
 
 @pytest.mark.parametrize(
@@ -176,7 +180,8 @@ def _required(contracts: Contracts, rel: str, instance: dict[str, object]) -> se
         ({"type": "string", "format": "uuid"}, ["/format"]),
         ({"type": "object", "patternProperties": {}, "additionalProperties": False}, ["/patternProperties"]),
         ({"allOf": [{"type": "string"}]}, ["/allOf"]),
-        ({"not": {"type": "null"}}, ["/not"]),
+        ({"not": {"type": "null"}}, []),
+        ({"not": {"type": "null", "if": {}}}, ["/not/if"]),
         ({"properties": {"a": {"if": {}}}, "additionalProperties": False}, ["/properties/a/if"]),
         ({"$defs": {"x": {"items": {"prefixItems": []}}}}, ["/$defs/x/items/prefixItems"]),
         ({"anyOf": [{"type": "integer", "exclusiveMinimum": 0}]}, ["/anyOf/0/exclusiveMinimum"]),

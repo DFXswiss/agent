@@ -46,12 +46,15 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    limit (`agent_hub.sessions.recovery`, HOT-51), decided before step 4 like the capacity attempt.
 
 The caller sends the effects with `Applied.effects.flush()` **after its commit**. `hub_transition` is the same step for
-changes the hub makes itself (closing a task, stopping a session without device).
+changes the hub makes itself (closing a task, stopping a session without device). `record_all` stores the transitions
+of several sessions with each statement once for all of them (ADR-1191; `agent_hub.tasks.service.stop_sessions_all`,
+the sessions of the tasks one report of their pull requests completes); `record` is `record_all` of one.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, cast
@@ -61,6 +64,8 @@ import psycopg
 
 from agent_hub.agents import hosted, orchestrator
 from agent_hub.agents.keys import key_id_of
+from agent_hub.attention import store as attention
+from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.capacity import rebalance, room
 from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
@@ -69,6 +74,7 @@ from agent_hub.scheduler import load
 from agent_hub.sessions import failover, model_retry, prompts, recovery, retry, rows
 from agent_hub.sessions.derive import (
     ALLOWED,
+    CLOSED,
     FAILED,
     FINAL,
     IDLE,
@@ -81,7 +87,7 @@ from agent_hub.sessions.derive import (
     step,
 )
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit, lock_task, refresh_task
+from agent_hub.sessions.taskstate import Actor, TaskRow, audit_row, lock_task, refresh_task
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
@@ -124,13 +130,58 @@ MODEL_ACCESS = frozenset({"subscription", "api_key", "platform"})
 MODEL_QUOTA = "model_quota_exhausted"
 """The reason of a session paused because no allowed model access is left (ADR-081 section 4)."""
 NO_WAIT: tuple[datetime | None, bool] = (None, False)
-_CLEARS = f"(%s OR (state = '{SUSPENDED}' AND state_reason = '{MODEL_QUOTA}'))"
-"""SQL: the transition ends the session (parameter) or leaves a quota pause (the row's old values)."""
+_CLEARS = f"(k.ends OR (s.state = '{SUSPENDED}' AND s.state_reason = '{MODEL_QUOTA}'))"
+"""SQL: the transition ends the session (`k.ends`) or leaves a quota pause (the row's old values)."""
 _ERROR_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _FAMILY_OF = (
-    "CASE %s::text " + " ".join(f"WHEN '{access}' THEN '{family}'" for access, family in FAMILIES.items()) + " END"
+    "CASE k.model_access "
+    + " ".join(f"WHEN '{access}' THEN '{family}'" for access, family in FAMILIES.items())
+    + " END"
 )
-"""SQL: the family of the reported model access (parameter), NULL when none is reported."""
+"""SQL: the family of the reported model access (`k.model_access`), NULL when none is reported."""
+_STORE_ALL = (
+    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
+    " SELECT k.id, (SELECT COALESCE(MAX(t.seq), 0) + 1 FROM hub.session_transition t WHERE t.session_id = k.id),"
+    " k.state, k.reason, k.at, k.received_at, k.reported_by FROM unnest(%s::uuid[], %s::text[], %s::text[],"
+    " %s::timestamptz[], %s::timestamptz[], %s::uuid[]) WITH ORDINALITY AS k(id, state, reason, at, received_at,"
+    " reported_by, n) ORDER BY k.n"
+)
+"""The transitions of several sessions (each once) in one statement, each after the session's newest."""
+_UPDATE_ALL = (
+    "UPDATE hub.session s SET state = k.state, state_reason = k.reason,"
+    " ready_at = CASE WHEN k.state = 'prompt_delivering' THEN COALESCE(s.ready_at, k.received_at) ELSE s.ready_at END,"
+    " first_working_at = CASE WHEN k.state = 'working' THEN COALESCE(s.first_working_at, k.received_at)"
+    " ELSE s.first_working_at END,"
+    " ended_at = CASE WHEN k.state IN ('stopped', 'failed') THEN k.received_at ELSE s.ended_at END,"
+    " agent_version = COALESCE(k.agent_version, s.agent_version), model_access = COALESCE(k.model_access,"
+    " s.model_access), model_id = COALESCE(k.model_id, s.model_id),"
+    f" bound_family = COALESCE(s.bound_family, {_FAMILY_OF}),"
+    " bound_model_id = CASE WHEN s.bound_family IS NULL AND k.model_access IS NOT NULL THEN k.model_id"
+    " ELSE s.bound_model_id END,"
+    f" wait_until = CASE WHEN k.sets THEN k.wait_until WHEN {_CLEARS} THEN NULL ELSE s.wait_until END,"
+    f" dfx_choice = CASE WHEN k.sets THEN k.dfx_choice WHEN {_CLEARS} THEN false ELSE s.dfx_choice END,"
+    f" wait_at = CASE WHEN k.sets OR {_CLEARS} THEN k.at ELSE s.wait_at END"
+    " FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::timestamptz[], %s::text[], %s::text[], %s::text[],"
+    " %s::boolean[], %s::timestamptz[], %s::boolean[], %s::boolean[], %s::timestamptz[]) AS k(id, state, reason,"
+    " received_at, agent_version, model_access, model_id, sets, wait_until, dfx_choice, ends, at)"
+    " WHERE s.id = k.id RETURNING s.id, s.model_access, s.model_id"
+)
+"""The session rows of several transitions in one statement (module docstring, step 4; the row's old values in every
+`s.` of a `SET` expression, as in an update of one row)."""
+
+
+@dataclass(frozen=True)
+class Step:
+    """One allowed transition of a locked session of a locked task (`record_all`)."""
+
+    task: TaskRow
+    session: SessionRow
+    state: str
+    reason: str | None
+    at: datetime
+    received_at: datetime
+    details: dict[str, str] | None = None
+    wait: tuple[datetime | None, bool] = NO_WAIT
 
 
 class TransitionRefused(HubError):
@@ -197,73 +248,118 @@ def record(
     details: dict[str, str] | None = None,
     derive: bool = True,
     wait: tuple[datetime | None, bool] = NO_WAIT,
+    audits: list[AuditRow] | None = None,
 ) -> None:
     """Store one allowed transition of a locked session of a locked task (module docstring, step 4-5); `derive` False
-    leaves the task derivation to the caller."""
-    reported = details or {}
-    sets, ends = state == SUSPENDED and reason == MODEL_QUOTA, state in FINAL
+    leaves the task derivation to the caller, `audits` takes its audit row instead of appending it (`record_all` of
+    the one step)."""
+    record_all(
+        connection,
+        [Step(task, session, state, reason, at, received_at, details, wait)],
+        actor=actor,
+        effects=effects,
+        derive=derive,
+        audits=audits,
+    )
+
+
+def record_all(
+    connection: Connection,
+    steps: Sequence[Step],
+    *,
+    actor: Actor,
+    effects: Effects,
+    derive: bool = True,
+    audits: list[AuditRow] | None = None,
+) -> None:
+    """Store allowed transitions of locked sessions of locked tasks (module docstring, step 4-5), each session once,
+    with the work every one needs done once for all of them (ADR-1191: a request that ends the sessions of many tasks,
+    `agent_hub.tasks.completion.complete_all`): the transitions and the session rows written in one statement each, the
+    audit rows appended together in the order of the steps (with `audits` handed to the caller, which appends them in
+    its own order), the `session` frames read together. What only some transitions need - an orchestrator that ends,
+    a restore ordered again, the children on other devices - runs per step in their order. With `derive` each task is
+    derived once after all of its steps: a closed task only refreshes its attention record (`refresh_task`), so the
+    records of every closed task are refreshed together (`attention.refresh_all`); `derive` False leaves the derivation
+    to the caller."""
+    if not steps:
+        return
+    sessions = [each.session.id for each in steps]
+    if len(set(sessions)) != len(sessions):
+        raise ValueError("a session may take one transition per call")
+    reported = [each.details or {} for each in steps]
+    sets = [each.state == SUSPENDED and each.reason == MODEL_QUOTA for each in steps]
+    ends = [each.state in FINAL for each in steps]
     connection.execute(
-        "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by) VALUES"
-        " (%s, (SELECT COALESCE(MAX(seq), 0) + 1 FROM hub.session_transition WHERE session_id = %s), %s, %s, %s, %s,"
-        " %s)",
-        (session.id, session.id, state, reason, at, received_at, actor.id if actor.kind == "device" else None),
+        _STORE_ALL,
+        (
+            sessions,
+            [each.state for each in steps],
+            [each.reason for each in steps],
+            [each.at for each in steps],
+            [each.received_at for each in steps],
+            [actor.id if actor.kind == "device" else None for _each in steps],
+        ),
     )
     updated = connection.execute(
-        "UPDATE hub.session SET state = %s, state_reason = %s,"
-        " ready_at = CASE WHEN %s = 'prompt_delivering' THEN COALESCE(ready_at, %s) ELSE ready_at END,"
-        " first_working_at = CASE WHEN %s = 'working' THEN COALESCE(first_working_at, %s) ELSE first_working_at END,"
-        " ended_at = CASE WHEN %s IN ('stopped', 'failed') THEN %s ELSE ended_at END,"
-        " agent_version = COALESCE(%s, agent_version), model_access = COALESCE(%s, model_access),"
-        " model_id = COALESCE(%s, model_id),"
-        f" bound_family = COALESCE(bound_family, {_FAMILY_OF}),"
-        " bound_model_id = CASE WHEN bound_family IS NULL AND %s::text IS NOT NULL THEN %s ELSE bound_model_id END,"
-        f" wait_until = CASE WHEN %s THEN %s::timestamptz WHEN {_CLEARS} THEN NULL ELSE wait_until END,"
-        f" dfx_choice = CASE WHEN %s THEN %s WHEN {_CLEARS} THEN false ELSE dfx_choice END,"
-        f" wait_at = CASE WHEN %s OR {_CLEARS} THEN %s ELSE wait_at END WHERE id = %s RETURNING model_access, model_id",
+        _UPDATE_ALL,
         (
-            state,
-            reason,
-            state,
-            received_at,
-            state,
-            received_at,
-            state,
-            received_at,
-            reported.get("agent_version"),
-            reported.get("model_access"),
-            reported.get("model_id"),
-            reported.get("model_access"),
-            reported.get("model_access"),
-            reported.get("model_id"),
+            sessions,
+            [each.state for each in steps],
+            [each.reason for each in steps],
+            [each.received_at for each in steps],
+            [found.get("agent_version") for found in reported],
+            [found.get("model_access") for found in reported],
+            [found.get("model_id") for found in reported],
             sets,
-            wait[0],
+            [each.wait[0] for each in steps],
+            [each.wait[1] for each in steps],
             ends,
-            sets,
-            wait[1],
-            ends,
-            sets,
-            ends,
-            at,
-            session.id,
+            [each.at for each in steps],
         ),
-    ).fetchone()
-    model_access, model_id = cast(tuple[str | None, str | None], updated)
-    detail: dict[str, Any] = {"reason": reason, "model_access": model_access}
-    if state != FAILED:
-        detail["model_id"] = model_id
-    audit(
-        connection,
-        actor,
-        f"session.{state}",
-        task,
-        received_at,
-        detail=detail,
-        session_id=session.id,
-        device_id=session.device_id,
-        target=("session", session.id),
-    )
-    effects.org_frame(task.org_id, "session", rows.session_frame(connection, session.id))
-    if ends or (state == SUSPENDED and not hosted.keeps_on_suspend(connection, session.id)):
+    ).fetchall()
+    models = {cast(UUID, row[0]): (cast(str | None, row[1]), cast(str | None, row[2])) for row in updated}
+    written = []
+    for each in steps:
+        model_access, model_id = models[each.session.id]
+        detail: dict[str, Any] = {"reason": each.reason, "model_access": model_access}
+        if each.state != FAILED:
+            detail["model_id"] = model_id
+        written.append(
+            audit_row(
+                actor,
+                f"session.{each.state}",
+                each.task,
+                each.received_at,
+                detail=detail,
+                session_id=each.session.id,
+                device_id=each.session.device_id,
+                target=("session", each.session.id),
+            )
+        )
+    if audits is None:
+        append_audits(connection, written)
+    else:
+        audits.extend(written)
+    frames = rows.session_frames(connection, sessions)
+    for each in steps:
+        effects.org_frame(each.task.org_id, "session", frames[each.session.id])
+    for each, ending in zip(steps, ends, strict=True):
+        _after(connection, each, ending=ending, effects=effects)
+    if derive:
+        last = {each.task.id: each for each in steps}  # each task with its last step, in the order of their first
+        closed = [found.task.id for found in last.values() if found.task.state == CLOSED]
+        for found in last.values():
+            if found.task.state != CLOSED:
+                refresh_task(connection, found.task, found.received_at, actor, effects)
+        if closed:
+            attention.refresh_all(connection, closed, steps[-1].received_at, effects)
+
+
+def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effects) -> None:
+    """What one stored transition needs beyond its rows (`record_all`): the orchestrator of a session that ends or is
+    suspended, the restore of a session back from a pause, the children of a session that ends on other devices."""
+    session, received_at = entry.session, entry.received_at
+    if ending or (entry.state == SUSPENDED and not hosted.keeps_on_suspend(connection, session.id)):
         # a suspended VM holds no orchestrator keys either: the place is never held by a dead agent (ADR-082 §9.9);
         # the hosted orchestrator keeps its keys across a pause (ADR-320 section 4)
         for user, agent in orchestrator.end_session(connection, session.id, received_at):
@@ -271,16 +367,14 @@ def record(
             # the guest ends the orchestrator and deletes its keys (`orchestrators` step `revoked`); a session with an
             # orchestrator has run on its device
             effects.hint(cast(UUID, session.device_id), orchestrator.HINT, {"session_id": str(session.id)})
-    if state in orchestrator.RUNNING and session.state not in orchestrator.RUNNING:
+    if entry.state in orchestrator.RUNNING and session.state not in orchestrator.RUNNING:
         # back from a pause: the restore of a missing claim is ordered again and its bound starts anew (ADR-320 §4)
         orchestrator.resumed(connection, session.id, received_at)
-    if ends:
+    if ending:
         # ADR-631 section 7: a child on another device ends with its parent; its parent's device ends only local ones
         from agent_hub.operations import remote  # noqa: PLC0415 - the remote children use this module's transitions
 
-        remote.stopping_children(connection, task, session.id, received_at, effects=effects)
-    if derive:
-        refresh_task(connection, task, received_at, actor, effects)
+        remote.stopping_children(connection, entry.task, session.id, received_at, effects=effects)
 
 
 def _rewait(
@@ -499,6 +593,11 @@ def _continue(
     return found is not None
 
 
+def allowed(session: SessionRow, state: str) -> bool:
+    """Whether the state machine lets the session go to `state` (`derive.step`)."""
+    return step(session.state, state) == ALLOWED
+
+
 def hub_transition(
     connection: Connection,
     task: TaskRow,
@@ -508,10 +607,12 @@ def hub_transition(
     *,
     actor: Actor,
     effects: Effects,
+    audits: list[AuditRow] | None = None,
 ) -> bool:
     """A transition the hub makes itself on a locked session of a locked task (`stopping` when a task closes,
-    `stopped` for a session that never reached a device); False when the session already ended or is there."""
-    if step(session.state, state) != ALLOWED:
+    `stopped` for a session that never reached a device); False when the session already ended or is there.
+    `audits` takes its audit row instead of appending it (`record`)."""
+    if not allowed(session, state):
         return False
-    record(connection, task, session, state, None, at=now, received_at=now, actor=actor, effects=effects)
+    record(connection, task, session, state, None, at=now, received_at=now, actor=actor, effects=effects, audits=audits)
     return True

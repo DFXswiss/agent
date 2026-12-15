@@ -72,6 +72,15 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/repo-watches": "capped:50",
     "/v1/orgs/{org}/repo-overview": "capped:1000",
     "/v1/device/repo-overview": "structural: the active entries of the organizations this device reads, 50 each",
+    # ADR-1137 section 7: the listed core repositories of `core_repos.json` (a closed list of the document), at most
+    # 1000 pull requests or changes per page (`agent_hub.pulls.read.PULLS_MAX`, `CHANGES_MAX`, `more`, `next`), one
+    # pull request with the checks of one head and its review comments
+    "/v1/orgs/{org}/pulls/summary": "structural: the listed core repositories of docs/a38.md (a closed list)",
+    "/v1/orgs/{org}/pulls": "capped:1000",
+    "/v1/orgs/{org}/pulls/changes": "capped:1000",
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}": ONE,
+    # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
+    "/v1/orgs/{org}/pulls/ignores": "capped:500",
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup
@@ -106,6 +115,8 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
+    # SUB-LIMITS: at most refusals.PAGE limits a page, the older ones with `next_cursor`
+    "/v1/subscriptions/{id}/limits": "capped:50",
     "/v1/mailboxes/{id}": ONE,
     "/v1/personal-rules/{id}": ONE,
     "/v1/modes": "structural: the catalogue of working modes, fixed by the contract (at most 64 entries, ADR-098)",
@@ -186,8 +197,17 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/support": "structural: one release per workgroup at most, the support roster (administrative)",
     "/v1/monitoring/series": "capped:20000",
     "/v1/monitoring/job": "capped:4320",  # JOB-TIMELINE: the points of one job's timeline (folded by the helper)
+    # 08-monitoring.md section 6.3: devices x steps - at most the devices of the device list (DEVICES_MAX, 10 000)
+    # times their points, which only DEVICE_LINES (3) devices carry (`device_points`), so at most 3 x 360 device
+    # points beside the 2 x 360 of the total and the available devices; the largest list is the devices
+    "/v1/monitoring/capacity": "capped:10000",
+    "/v1/monitoring/runner-usage": (
+        "structural: one entry per person whose sessions of the organization measured CPU in the window (the people"
+        " behind the organization's sessions, complete by design)"
+    ),
     "/v1/monitors": "capped:100",  # agent_hub.monitor.routes.LIST_MAX, the answer says `truncated` (ADR-940)
     "/v1/tasks/{task}/monitor": ONE,  # the one monitor of a task (ADR-940)
+    "/v1/tasks/{task}/glance": "capped:100",  # the task at a glance: at most 100 pull requests (TASK-GLANCE)
     "/v1/notifications": "paged",
     "/v1/operations/{id}": "capped:100",
     "/v1/orgs/{org}": "structural: the membership and the workgroups, complete by design (ADR-086 section 2)",
@@ -215,6 +235,13 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/issue-types": "capped:100",  # STORED_TYPES, the query's LIMIT
     "/v1/orgs/{org}/topics/{topic}/types": "capped:105",  # TOPIC_TYPES_MAX: one entry per built-in and stored type
     "/v1/orgs/{org}/topics/{topic}/keys/{number}": ONE,
+    # ADR-906 section 3 (WM-05), agent_hub.boards: the stored bound of boards per topic, archived ones included, one
+    # board with its stored columns, the view's ten columns of ten cards and ten lanes, and two paged lists
+    "/v1/orgs/{org}/topics/{topic}/boards": "capped:51",  # STORED_BOARDS (the query's LIMIT) and the computed board
+    "/v1/orgs/{org}/boards/{board}": "capped:50",  # STORED_COLUMNS: the columns of one board
+    "/v1/orgs/{org}/boards/{board}/view": "capped:100",  # LIVE_COLUMNS columns of CARDS cards (the window's LIMIT)
+    "/v1/orgs/{org}/boards/{board}/columns/{column}/cards": "paged",
+    "/v1/orgs/{org}/boards/{board}/lanes": "paged",
     # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
     "/v1/orgs/{org}/milestones": "paged",
     # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items
@@ -230,6 +257,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/costs": "capped:10000",
     # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX)
     "/v1/orgs/{org}/costs/people/{user}": "capped:1000",
+    # ADR-1164: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks, models and subscriptions
+    "/v1/orgs/{org}/costs/value": "capped:10000",
+    # ADR-1164: one price per tier, the newest tier of each subscription an admin assigned (administrative set)
+    "/v1/orgs/{org}/costs/value/settings": "structural: the AI value settings (administrative set)",
     # ADR-1012: the organization's task handling, its four values
     "/v1/orgs/{org}/task-handling": ONE,
     "/v1/orgs/{org}/devices": "paged",
@@ -266,6 +297,9 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/placement": "structural: the workgroup's one default device and VM",
     # ADR-695 section 10: the workgroup's one switch (`hub.auto_merge_release`, keyed by the workgroup)
     "/v1/workgroups/{wg}/auto-merge": "structural: the workgroup's one auto-merge switch and merge account",
+    # ADR-1106: the one live booking (`hub.mac_booking_live`) with its newest HOLDERS_MAX (100) holders and at most 200
+    # agents (`agent_hub.macbooking.store.agents`, LIMIT 200)
+    "/v1/workgroups/{wg}/mac-booking": "capped:200",
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
     # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag

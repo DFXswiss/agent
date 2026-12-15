@@ -16,7 +16,9 @@ either.
 
 For the same reason a read is allowed only while every session of the task that has not ended
 (`sessions.records.FINAL`) runs on an Anthropic access (`task_outside`, checked by `loki.access.check`): a session
-whose model access is not yet known counts as outside, and so does a session in state `resuming` whatever its
+whose model access is not yet known counts as outside, and so does a session of another agent program than the first
+or of none recorded yet (`runner.session.agent_program`, fail closed: the second program's access kinds have the same
+names as the first program's), and a session in state `resuming` whatever its
 `model_access`: a resume (`prompts.resume`, also the suspend and resume of a fallback move) writes the new access only
 once the session runs again, so while it resumes the column may still name the old Anthropic access.
 """
@@ -47,12 +49,20 @@ async def task_read(conn: AsyncConnection[Any], task_id: str) -> bool:
     return await cursor.fetchone() is not None
 
 
-async def task_outside(conn: AsyncConnection[Any], task_id: str, accesses: Collection[str]) -> bool:
-    """A session of the task that has not ended runs on a model access outside `accesses`, on none known yet, or is
-    resuming (module docstring)."""
+FIRST_PROGRAM = "claude-code"
+"""The agent program whose access kinds `api_key` and `subscription` are Anthropic's (not imported, as `TYPE`)."""
+
+
+async def task_outside(
+    conn: AsyncConnection[Any], task_id: str, accesses: Collection[str], program: str = FIRST_PROGRAM
+) -> bool:
+    """A session of the task that has not ended runs on a model access outside `accesses`, on none known yet, for
+    another agent program than `program` or for none known yet (`runner.session.agent_program`: the access kinds of
+    every provider family have the same names, owner decision of 2026-12-14), or is resuming (module docstring)."""
     cursor = await conn.execute(
         "SELECT 1 FROM runner.session WHERE task_id = %s AND state <> ALL(%s)"
-        " AND (state = %s OR model_access IS NULL OR model_access <> ALL(%s)) LIMIT 1",
-        (task_id, sorted(FINAL), RESUMING, sorted(accesses)),
+        " AND (state = %s OR model_access IS NULL OR model_access <> ALL(%s)"
+        " OR agent_program IS NULL OR agent_program <> %s) LIMIT 1",
+        (task_id, sorted(FINAL), RESUMING, sorted(accesses), program),
     )
     return await cursor.fetchone() is not None

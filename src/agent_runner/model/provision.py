@@ -11,6 +11,22 @@ which keeps it in memory only. This module builds that request for every access 
 - `subscription` (the owner's `claude_subscription`): upstream `MODEL_UPSTREAM_ANTHROPIC`, header `Authorization:
   Bearer <token>` (the gateway adds `oauth-2025-04-20` to `anthropic-beta`), the catalog's subscription models.
 
+The second agent program (`codex-app-server`, provider family `openai`) takes the same direct path (owner decision of
+2026-12-14, ADR-1027 and ADR-538 as amended): its records are owner records under `CK` like the first program's
+(`CREDENTIAL_KINDS` per family), and the body names the program's wire (`wire: "openai-responses"`), so the guest
+gateway forwards it only on that program's route (`agent_guest.relay_gateway`). The upstreams are fixed in the code, no
+device setting (`model.access.UPSTREAMS`):
+
+- `api_key` (the owner's `openai_api_key`): upstream `https://api.openai.com` (`config.PROGRAM_API_UPSTREAM`, the
+  relay's default of `relay.program_families.UPSTREAMS`), header `Authorization: Bearer <key>`;
+- `subscription` (the owner's `openai_subscription`, the program's device-code login, `login.program_login`): upstream
+  `https://chatgpt.com/backend-api/codex` (`config.PROGRAM_SUBSCRIPTION_UPSTREAM`), header `Authorization:
+  Bearer <access token>` and `chatgpt-account-id: <account>` - what the pinned program sends for such a login
+  (openai/codex tag `rust-v0.166.0`, `codex-rs/model-provider/src/bearer_auth_provider.rs` lines 34-50, the header
+  name `codex-rs/http-client/src/openai_headers.rs` line 3). As for the first program's subscription token, the token
+  never enters the program's sandbox: the gateway injects it on the program's route (security exception kept, PR-0).
+  The model allow-list of such a session is the hub's for the family (`Desired.program`), never the catalog's.
+
 - `read_platform_key(path)`: the key in `AGENT_RUNNER_OPENROUTER_KEY_FILE`. The file must be a regular file of this
   user, not a symbolic link, readable by nobody else (0600 or stricter) and contain one printable token; otherwise
   `None` (the session then fails with `model_access_unavailable`). The value is read for each provisioning and kept
@@ -41,10 +57,52 @@ from agent_runner.model.catalog import Catalog
 
 MAX_KEY_BYTES = 4096
 WITHDRAWN = "withdrawn"
-# the credential kind of the owner behind an access kind
-CREDENTIAL_KINDS = {"api_key": "anthropic_api_key", "subscription": "claude_subscription"}
-SECRET_FIELDS = {"anthropic_api_key": "key", "claude_subscription": "token"}
+CLAUDE, OPENAI = "claude", "openai"
+FIRST_PROGRAM = "claude-code"
+PROGRAM_FAMILIES = {FIRST_PROGRAM: CLAUDE, "codex-app-server": OPENAI}
+"""Agent program -> the provider family of its direct path. A program without an entry (`antigravity-cli`, family
+`google`) has no direct path: it runs only through the central relay (`model.ordered.provide` refuses it)."""
+CREDENTIAL_KINDS = {
+    CLAUDE: {"api_key": "anthropic_api_key", "subscription": "claude_subscription"},
+    OPENAI: {"api_key": "openai_api_key", "subscription": "openai_subscription"},
+}
+"""Per provider family: the credential kind of the owner behind an access kind."""
+ACCESS_KINDS = frozenset(CREDENTIAL_KINDS[CLAUDE])
+"""The access kinds of an owner's own record (`api_key`, `subscription`), the same for every family."""
+SECRET_FIELDS = {
+    "anthropic_api_key": "key",
+    "claude_subscription": "token",
+    "openai_api_key": "key",
+    "openai_subscription": "token",
+}
+OPENAI_WIRE = "openai-responses"
+"""The wire a family-`openai` provisioning names (`agent_guest.wires`, the guest's `/model/openai` route)."""
+ACCOUNT_HEADER = "chatgpt-account-id"
+ACCOUNT_FIELD = "account_id"
+"""The account of an `openai_subscription` login (its ID token's `chatgpt_account_id`, `codex-rs/login/src/server.rs`
+lines 866-871 of the pinned tag), sent with every request of such a login."""
 _TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
+_ACCOUNT_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+
+def family_of(program: str | None) -> str | None:
+    """The provider family of the direct path of an agent program: `claude` for the first program and for a session
+    that names none, `openai` for the second; None for a program that has no direct path (module docstring)."""
+    return CLAUDE if program is None else PROGRAM_FAMILIES.get(program)
+
+
+def credential_kind(family: str, kind: str) -> str:
+    """The owner's credential kind behind the access kind `kind` of `family` (`KeyError` for one that has none)."""
+    return CREDENTIAL_KINDS[family][kind]
+
+
+def family_of_kind(credential: str) -> tuple[str, str] | None:
+    """`(family, access kind)` of an owner's credential kind, None for any other kind."""
+    for family, kinds in CREDENTIAL_KINDS.items():
+        for kind, found in kinds.items():
+            if found == credential:
+                return family, kind
+    return None
 
 
 def read_platform_key(path: Path | None) -> str | None:
@@ -147,33 +205,71 @@ def owner_secret(credential_kind: str, body: Mapping[str, Any]) -> str | None:
     if further(credential_kind, body):
         return None
     value = body.get(SECRET_FIELDS[credential_kind])
-    return value if isinstance(value, str) and _TOKEN_RE.fullmatch(value) else None
+    if not isinstance(value, str) or not _TOKEN_RE.fullmatch(value):
+        return None
+    if credential_kind == CREDENTIAL_KINDS[OPENAI]["subscription"] and owner_account(credential_kind, body) is None:
+        return None  # a login without its account cannot be sent (module docstring)
+    return value
 
 
-def owner_credential(*, kind: str, secret: str, upstream: str, catalog: Catalog) -> dict[str, Any]:
-    """The `PUT /v1/sessions/{id}/credential` body of the `api_key` or `subscription` access kind."""
-    api_key = kind == "api_key"
+def owner_account(credential_kind: str, body: Mapping[str, Any]) -> str | None:
+    """The account of an `openai_subscription` body (`ACCOUNT_FIELD`), None for any other kind or a malformed one."""
+    if credential_kind != CREDENTIAL_KINDS[OPENAI]["subscription"]:
+        return None
+    value = body.get(ACCOUNT_FIELD)
+    return value if isinstance(value, str) and _ACCOUNT_RE.fullmatch(value) else None
+
+
+def owner_credential(
+    *,
+    kind: str,
+    secret: str,
+    upstream: str,
+    catalog: Catalog,
+    family: str = CLAUDE,
+    models: list[dict[str, Any]] | None = None,
+    account: str | None = None,
+) -> dict[str, Any]:
+    """The `PUT /v1/sessions/{id}/credential` body of the `api_key` or `subscription` access kind of `family`
+    (module docstring); `models` replaces the catalog's allow-list (a session of a further program), `account` is the
+    account of a family-`openai` subscription."""
+    body = _injection(kind, family, secret, account)
+    body.update(
+        {
+            "upstream_base_url": upstream.rstrip("/"),
+            "access": kind,
+            "models_allowed": _models(catalog, kind) if models is None else list(models),
+        }
+    )
+    return body
+
+
+def _injection(kind: str, family: str, secret: str, account: str | None) -> dict[str, Any]:
+    """The header fields of a provisioning: `x-api-key` for the first program's API key, else `Authorization:
+    Bearer`; a family-`openai` body names its wire, and its subscription carries the login's account."""
+    if family == CLAUDE:
+        api_key = kind == "api_key"
+        return {
+            "auth_header": "x-api-key" if api_key else "authorization",
+            "auth_value": secret if api_key else f"Bearer {secret}",
+            "extra_headers": [],
+        }
+    if family != OPENAI:
+        raise ValueError(family)
+    extra = [] if kind == "api_key" else [{"name": ACCOUNT_HEADER, "value": account or WITHDRAWN}]
     return {
-        "upstream_base_url": upstream.rstrip("/"),
-        "auth_header": "x-api-key" if api_key else "authorization",
-        "auth_value": secret if api_key else f"Bearer {secret}",
-        "extra_headers": [],
-        "access": kind,
-        "models_allowed": _models(catalog, kind),
+        "auth_header": "authorization",
+        "auth_value": f"Bearer {secret}",
+        "extra_headers": extra,
+        "wire": OPENAI_WIRE,
     }
 
 
-def withdrawn_credential(*, kind: str, upstream: str) -> dict[str, Any]:
+def withdrawn_credential(*, kind: str, upstream: str, family: str = CLAUDE) -> dict[str, Any]:
     """A provisioning without secret and without allowed models (the access was taken away)."""
-    api_key = kind == "api_key"
-    return {
-        "upstream_base_url": upstream.rstrip("/"),
-        "auth_header": "x-api-key" if api_key else "authorization",
-        "auth_value": WITHDRAWN if api_key else f"Bearer {WITHDRAWN}",
-        "extra_headers": [],
-        "access": kind,
-        "models_allowed": [],
-    }
+    body = _injection(kind, family, WITHDRAWN, None)
+    body.update({"upstream_base_url": upstream.rstrip("/"), "access": kind, "models_allowed": []})
+    return body
 
 
 def budget_exhausted(budget: Mapping[str, Any] | None) -> bool:

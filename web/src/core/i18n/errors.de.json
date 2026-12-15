@@ -454,6 +454,11 @@
     "body": "Ein Merge ist nicht gepusht.",
     "action": "Die KI pusht ihn."
   },
+  "merge_release_base": {
+    "title": "Releases merget eine Person",
+    "body": "Die Plattform merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
+    "action": "Eine Person merget das Release bei GitHub."
+  },
   "merge_unsupported": {
     "title": "Nicht möglich",
     "body": "Geschlossen, gemergt oder Fork.",
@@ -683,6 +688,11 @@
     "title": "Ungültige Anfrage",
     "body": "Der Server hat eine Anfrage abgelehnt, die nicht dem erwarteten Format entspricht.",
     "action": "Lade die Seite neu und versuche es noch einmal."
+  },
+  "review_duplicate": {
+    "title": "Dieser Review steht schon im Pull Request",
+    "body": "Die Plattform postet einen Review-1- oder Review-2-Kommentar einmal je Head eines Pull Requests. Der Pull Request hat für den Head, den er nennt, schon einen Review derselben Art mit demselben Ergebnis: derselben Zahl an Mängeln, bei Review 2 auch demselben blocks_merge, oder die Plattform konnte nicht lesen, ob er einen hat.",
+    "action": "Poste einen neuen Review nur für einen neuen Head oder mit einem anderen Ergebnis; die Meldung nennt den bestehenden Kommentar."
   },
   "rights_denied": {
     "title": "Nicht erlaubt",

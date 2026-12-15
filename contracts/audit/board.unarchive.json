@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/board.unarchive.json",
+  "title": "audit detail board.unarchive",
+  "description": "detail of audit rows with action board.unarchive: an admin took back the archive of a board (ADR-906 section 3); the target is the board. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "$ref": "../common.json#/$defs/empty"
+}

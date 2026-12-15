@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pulls-changes.request.json",
+  "title": "GET /v1/orgs/{org}/pulls/changes request",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/changes (03-api.md section 4.20, ADR-1137 section 7): the change feed of the core pull requests of the organization, also of repositories no longer listed (E-66), oldest first by time and ID, at most 1000 per page, after the time `since` or after the change `after` of the organization (one of them; another `after` is 400); the pull requests the caller ignores (ADR-1035 amendment 1) are left out with ignored=0 (the default), ignored=1 lists only them",
+  "type": "object",
+  "properties": {
+    "since": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "ignored": {
+      "type": "string",
+      "enum": [
+        "0",
+        "1"
+      ]
+    },
+    "after": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

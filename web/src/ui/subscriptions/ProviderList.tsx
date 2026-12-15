@@ -39,6 +39,7 @@ import {
   asksOwner,
   freeLevel,
   loginPath,
+  ownerAsks,
   providerName,
   sharedGroups,
   sharedOrg,
@@ -68,6 +69,7 @@ import { OLD_MS, OwnerNames, useTexts, useWhen } from './texts';
 import { OrgName } from './UseEditor';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
 import '../../core/i18n/lazy/subscription-login';
+import '../../core/i18n/lazy/sublimits';
 
 const LEVEL_CLASS = { ok: 'bg-green-600', warn: 'bg-amber-500', low: 'bg-red-600' } as const;
 // One line: texts | bar | share left. On a phone the bar takes a second row of its own below the texts, so nothing is
@@ -494,6 +496,16 @@ function Account({
                 {t(row.primary ? 'subscriptions.manage.own' : 'subscriptions.manage')}
               </Link>
             )}
+            {row.source === 'record' && (
+              <Link
+                // when the provider or the platform refused it, and what ended that (SUB-LIMITS): its own page
+                to={`/subscriptions/limits/${encodeURIComponent(row.key)}`}
+                className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
+                data-testid="subscriptions.account.limits"
+              >
+                {t('sublimits.link')}
+              </Link>
+            )}
           </div>
         )}
       </div>
@@ -509,6 +521,10 @@ export interface Shown extends Ordering {
    *  second level only: the totals of the first level and every (i) stay the hub's figures of all their
    *  subscriptions, and the levels that hold the lines stand open while it is set. */
   readonly query: string;
+  /** The hub's keys of the subscriptions that ask their owner to act (`Summary.asking`, its `owner_requests`; null from
+   *  an older hub): the number "action needed" of every line of a total counts its subscriptions among them
+   *  (`ownerAsks`), as the figure "Action needed" of the landing page does. */
+  readonly asking: readonly string[] | null;
 }
 
 /** The entries of `keys` in the order of "Sort by" (`sorted`), narrowed by the search of the page (`Shown.query`): by
@@ -745,8 +761,10 @@ function TotalLine({
   const { open, button, id } = useOpen(shown.query);
   const held = members(totals, shown);
   const measured = held.some((entry) => entry.account.measuredAt !== null);
-  // what the browser knows: how many of them ask their owner to act (a login or a check for humans)
-  const asking = held.filter((entry) => asksOwner(entry.row.status)).length;
+  // how many of them ask their owner to act (a login or a check for humans): those the hub names (`Shown.asking`),
+  // never a count of the statuses this browser opened - one rule with the figure "Action needed" (`ownerAsks`)
+  const asks = ownerAsks(shown.asking);
+  const asking = held.filter((entry) => asks(entry.row)).length;
   const headlineAt = totals.headline?.measuredAt ?? null;
   // the line stands for every subscription it holds, never for one of them (one may carry its name)
   const total = held.length === 1 ? t('subscriptions.total.one') : t('subscriptions.total.many', { n: held.length });

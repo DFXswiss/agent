@@ -28,7 +28,16 @@ from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.platform.conftest import Platform
 from tests.platform.hub.tasks.support import Desk as TaskDesk
 
-KINDS = ("anthropic_api_key", "claude_subscription", "github", "mailbox", "personal_rules")
+KINDS = (
+    "anthropic_api_key",
+    "claude_subscription",
+    "github",
+    "mailbox",
+    "openai_api_key",
+    "openai_subscription",
+    "personal_rules",
+)
+"""Sorted; the second agent program's records like the first program's (the owner decision of 2026-12-14)."""
 
 
 def account_agent(browser: FakeBrowser) -> tuple[Account, TestAgent]:

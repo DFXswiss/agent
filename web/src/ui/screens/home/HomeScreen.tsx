@@ -31,15 +31,19 @@
 // - In the head the link "Go to your AI subscriptions": the subscriptions are shown in one place only, the overview of the
 //   category "AI subscriptions" (rule E-61, ADR-642; until then the card "My subscriptions" repeated it here).
 // Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
+// While the hub has the start page of net free on (ADR-1189) the route shows `NetFreeScreen.tsx` instead (`routes.tsx`);
+// this page's sub-pages stay, the situations linked from the numbers of that page, every person from the landing page
+// of the tasks.
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { refreshAcross } from '../../../core/attention/load';
-import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../core/attention/tiles';
+import { FIRST_TILE, isTile, type Tile, TILE_FIELD, tileList } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
+import { startNetFreeOn } from '../../../core/work/features';
 import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { OVERVIEW_LIMIT } from '../../calm/Overview';
@@ -49,11 +53,13 @@ import { useI18n } from '../../i18n';
 import { Composer } from '../../composer/Composer';
 import { AnalysisButton } from '../../analysis/AnalysisButton';
 import { useAppEnv } from '../../shell/context';
+import { workgroupLabel } from '../tasks/FirstTask';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
+import { useSituationBack } from './hooks';
 import { MilestoneLine } from './MilestoneLine';
-import { type GroupBy, Overview } from './Overview';
+import { ElsewhereList, type GroupBy, Overview, TileHint, tileHint, tileScope, useAcross } from './Overview';
 import { PeopleView } from './people/PeopleView';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
@@ -128,32 +134,22 @@ export function HomeScreen() {
   if (userId === null) return loading;
   const writable = writableWorkgroups(state, userId);
   const wg = chosen !== null && writable.includes(chosen) ? chosen : writable[0];
-  const wgName = (id: string) =>
-    directory.workgroups.get(id) ?? (id === state.defaultWg ? t('home.wg.default') : t('home.wg.unnamed'));
+  const wgName = (id: string) => workgroupLabel(t, directory, state, id);
   const list = tileList(show, userId, now);
   // the subscriptions that need their owner: first in the list of "Needs a decision" and counted in its tile – the
   // number is the hub's, from the database (owner rule 2026-12-10), never a count of the rows this browser opened
   const requests = across?.subscription_requests ?? 0;
   // the tile counts every org, the list only this one: where they differ the list names the split right at its head
-  // (the subscriptions stand in both, so they count on both sides)
-  const split = tileSplit(show, org, across, show === 'decision' ? requests : 0);
-  // the hub's number of the list's tasks in this organization: what "Show all {n}" names and its sub-page lists
-  const tasks = tileSplit(show, org, across)?.here ?? null;
+  // (`line`; the subscriptions stand in both, so they count on both sides), and "Show all {n}" names the hub's number
+  // of the list's tasks in this organization (`tasks`), which its sub-page lists
+  const { line, here: tasks } = tileScope(t, locale, show, org, across);
   // the subscriptions that need their owner, the longest waiting first: the first ones stand above the tasks
-  const asking = owned === null ? [] : ownerRequests(owned);
+  // the list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`)
+  // the tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names
+  const named = summary.summary?.asking ?? null;
+  const asking = owned === null ? [] : ownerRequests(owned, named);
   // below the heading of the list: what the shown situation means (its hint), and the split where it differs
-  const scope = [
-    t(`attention.overview.hint.${show}`),
-    ...(split !== null && split.total > split.here
-      ? [
-          t('attention.overview.list.scope', {
-            here: formatNumber(split.here, locale),
-            other: formatNumber(split.total - split.here, locale),
-            total: formatNumber(split.total, locale),
-          }),
-        ]
-      : []),
-  ].join(' · ');
+  const scope = [tileHint(t, show), ...(line === null ? [] : [line])].join(' · ');
   const allTasks = (
     <Link
       className="flex min-h-11 items-center text-sm underline"
@@ -274,7 +270,7 @@ export function HomeScreen() {
           {...(show === 'decision' && {
             lead: (
               <>
-                <SubscriptionRequests rows={asking.slice(0, REQUESTS_LIMIT)} now={now} />
+                <SubscriptionRequests rows={asking.slice(0, REQUESTS_LIMIT)} asking={named} now={now} />
                 {/* the others at their one place (rule E-61), with the hub's number of them all */}
                 {requests > REQUESTS_LIMIT && (
                   <Link
@@ -297,6 +293,50 @@ export function HomeScreen() {
   );
 }
 
+/**
+ * What the start page said at the list of the situation `show` and beside its tiles, for its sub-page while the start
+ * page of net free is on (ADR-1189), with the same hub counters (`useAcross`): the split of the tile's number into this
+ * organization and the others where the others have some (`tileScope`, worded without the tile, which this page has
+ * not), else the hub's number of the situation's tasks here, which "Show all {n}" named (nothing while the counters are
+ * unknown); for "Needs a decision" the link to the user's subscriptions that need their owner with the hub's number of
+ * them, which the number "Needs a decision" of the start page counts beside the tasks and this list does not list
+ * (their one place is "My subscriptions", rule E-61); then the other organizations with tasks of the situation and the
+ * hub's number of each (`ElsewhereList` of the start page's overview), each a link to the same situation there –
+ * nothing while there is none.
+ */
+function SituationScope({ org, show }: { readonly org: string; readonly show: Tile }) {
+  const { t, locale } = useI18n();
+  const across = useAcross();
+  const { line, here } = tileScope(t, locale, show, org, across, true);
+  const text = line ?? (here === null ? null : t('mainagent.situation.here', { count: formatNumber(here, locale) }));
+  const requests = show === 'decision' ? (across?.subscription_requests ?? 0) : 0;
+  return (
+    <>
+      {text !== null && (
+        <p className="text-sm text-gray-700" data-testid="home.situation.scope" data-count={here}>
+          {text}
+        </p>
+      )}
+      {requests > 0 && (
+        <Link
+          className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+          to="/subscriptions"
+          data-testid="home.situation.subscriptions"
+          data-total={requests}
+        >
+          {t('attention.subscriptions.all', { count: formatNumber(requests, locale) })}
+        </Link>
+      )}
+      <ElsewhereList
+        org={org}
+        across={across}
+        count={(summary) => summary[TILE_FIELD[show]]}
+        to={(other) => `/o/${encodeURIComponent(other)}/situation?show=${show}`}
+      />
+    </>
+  );
+}
+
 /** The orders of the full list of a situation: the hub's (the default) and by title. */
 const SITUATION_SORTS = ['hub', 'title'] as const;
 
@@ -315,6 +355,12 @@ export function HomeSituationScreen() {
   const [search] = useSearchParams();
   const show = shownTile(search.get('show'));
   const sorts = useMemo(() => SITUATION_SORTS.map((id) => ({ id, label: t(`attention.sort.${id}`) })), [t]);
+  const { app } = useAppEnv();
+  const netFree = useStore(startNetFreeOn, app.store);
+  // back to the start page with this situation shown, or to the start page of net free itself, whose numbers link it
+  // (ADR-1189 section 9; decided here, in the lazy chunk of this page, not in `useSituationBack` of the first load)
+  const before = useSituationBack(org, `?show=${show}`);
+  const back = netFree ? { to: `/o/${encodeURIComponent(org)}`, label: t('home.nav') } : before;
   const loading = (
     <p className="p-4" data-testid="home.loading">
       {t('home.loading')}
@@ -326,7 +372,19 @@ export function HomeSituationScreen() {
   return (
     <FullListPage
       title={t(`attention.overview.list.${show}`)}
-      back={{ to: `/o/${encodeURIComponent(org)}?show=${show}`, label: t('home.nav') }}
+      back={back}
+      // what the situation means, its numbers here and elsewhere and the other organizations with tasks of it, which the
+      // start page named at its list and beside its tiles: here while the start page of net free is on (ADR-1189),
+      // whose page names only the number of each situation over every organization (and what the situations behind
+      // "More situations" mean)
+      {...(netFree && {
+        intro: (
+          <>
+            <TileHint name={show} testId="home.situation.hint" />
+            <SituationScope org={org} show={show} />
+          </>
+        ),
+      })}
       search
       searchLabel={t('attention.search')}
       sorts={sorts}

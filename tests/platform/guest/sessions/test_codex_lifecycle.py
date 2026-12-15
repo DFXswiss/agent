@@ -182,7 +182,10 @@ def enable(manager: sessions.SessionManager, launcher: FakeLauncher) -> None:
 
 
 def test_normal_session_create_route_accepts_only_the_explicit_capability(
-    manager: sessions.SessionManager, control_client: ControlClient, context: ControlContext
+    manager: sessions.SessionManager,
+    control_client: ControlClient,
+    context: ControlContext,
+    session_paths: sessions.Paths,
 ) -> None:
     def require_authorized_turn() -> None:
         assert state_of(context) == "working"
@@ -192,8 +195,7 @@ def test_normal_session_create_route_accepts_only_the_explicit_capability(
     reply = control_client.request("POST", "/v1/sessions", codex_request())
     assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready")  # with the guest's boot key (ADR-538 P3)
     assert sessions.manager(context).agent_kind(SESSION) == "codex"
-    # E-62, ADR-1027: a plaintext provider key for the session is refused and never kept; the relay form (#1030) is
-    # the only provisioning of this family, so the start is driven directly here.
+    # E-62, ADR-1027: a plaintext provider key in another form than the program's own is refused and never kept
     credential = {
         "upstream_base_url": "https://api.example.test",
         "auth_header": "authorization",
@@ -204,9 +206,25 @@ def test_normal_session_create_route_accepts_only_the_explicit_capability(
     }
     provisioned = control_client.request("PUT", f"/v1/sessions/{SESSION}/credential", credential)
     assert (provisioned.status, provisioned.json()["error"]) == (400, "request_invalid")
-    assert manager.start(SESSION) is True
+    # the program's own direct form (owner decision of 2026-12-14) is taken - by the gateway's process only: the key
+    # and the login's account never reach the program's process (its command line, its environment) or a file of the
+    # session, as for the first program (`test_sessions.test_the_token_is_only_stored_as_hash`)
+    direct = {
+        **credential,
+        "auth_value": "Bearer test-direct-key-not-real",
+        "extra_headers": [{"name": "chatgpt-account-id", "value": "acct-direct-not-real"}],
+        "access": "subscription",
+        "wire": "openai-responses",
+    }
+    provisioned = control_client.request("PUT", f"/v1/sessions/{SESSION}/credential", direct)
+    assert (provisioned.status, provisioned.json()) == (200, {})
     wait_for(lambda: state_of(context) == "idle")
-    assert "test-key-not-real" not in repr(launcher.calls)
+    shown = repr(launcher.calls) + json.dumps(launcher.process.transport.requests if launcher.process else [])
+    base = Path(session_paths.sessions_root, SESSION)
+    files = [path for path in (*base.rglob("*"), *Path(session_paths.meta_dir).rglob("*")) if path.is_file()]
+    shown += "".join(path.read_text(errors="replace") for path in files)
+    for secret in ("test-key-not-real", "test-direct-key-not-real", "acct-direct-not-real"):
+        assert secret not in shown
     stopped = control_client.request("POST", f"/v1/sessions/{SESSION}/control", {"action": "stop"})
     assert (stopped.status, stopped.json()) == (200, {})
     assert state_of(context) == "stopped"

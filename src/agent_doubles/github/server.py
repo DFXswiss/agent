@@ -11,7 +11,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   requests (``GET …/pulls`` filters by ``state``, ``head``, ``base`` and sorts by ``sort``/``direction``;
   ``PATCH …/pulls/{number}`` changes ``title``, ``body`` and ``state``, HOT-30), issues
   (``GET …/issues``: issues and pull requests in issue form, filtered by ``state`` and ``labels``, sorted by
-  ``sort``/``direction``; ``GET``/``PATCH …/issues/{number}``, ``POST …/issues``) and issue comments. A repository
+  ``sort``/``direction``; ``GET``/``PATCH …/issues/{number}``, ``POST …/issues``, ``POST …/issues/{number}/labels``
+  adds labels, ADR-1145) and issue comments. A repository
   with ``has_issues: false`` answers the issue routes ``410 Issues are disabled for this repo`` (comments too, unless
   the number is a pull request).
 - Forks (HOT-33): ``GET``/``POST …/forks`` and ``POST …/merge-upstream`` as `agent_doubles.github.repos` describes
@@ -49,7 +50,11 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   …/actions/runs/{id}/rerun`` and ``…/rerun-failed-jobs`` (``201 {}``; ``403`` for a run that has not finished, for a
   user who may only read the repository and, of ``rerun-failed-jobs``, for a run without a failed job). An App token
   needs the installation permission ``actions`` for the reads and ``actions: write`` for a re-run (``403`` otherwise).
-  Tests add the runs to `Repo.workflow_runs`, as they add check runs.
+  Tests add the runs to `Repo.workflow_runs`, as they add check runs. ``POST …/actions/workflows/{workflow}/dispatches``
+  (ADR-1259, ``actions: write``) adds a queued run of the branch's tip, ``200`` with its ID with
+  ``return_run_details``, else ``204``; ``422`` for a missing branch or a workflow without ``workflow_dispatch``.
+  ``POST …/actions/runs/{id}/cancel`` (``actions: write``) ends an unfinished run ``cancelled`` (``202``; ``409`` for a
+  finished run).
 - GitHub Apps of organizations (ADR-681, seeded under ``apps``, `agent_doubles.github.repos`): with the App's JWT
   (`agent_doubles.github.appjwt`; a JWT that does not verify is ``401`` with GitHub's text, a JWT on any other route
   ``403 Resource not accessible by integration``) ``GET /app``, ``GET /app/installations``, ``GET
@@ -257,6 +262,7 @@ _PARAM_PATTERNS = {
     "login": r"[^/]+",
     "run_id": r"[0-9]+",
     "job_id": r"[0-9]+",
+    "workflow": r"[^/]+",
 }
 
 
@@ -338,12 +344,15 @@ ROUTES = (
     Route("GET", "/repos/{owner}/{repo}/actions/runs/{run_id}/jobs", "api", "list_jobs"),
     Route("POST", "/repos/{owner}/{repo}/actions/runs/{run_id}/rerun", "api", "rerun_run"),
     Route("POST", "/repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs", "api", "rerun_failed_jobs"),
+    Route("POST", "/repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches", "api", "dispatch_workflow"),
+    Route("POST", "/repos/{owner}/{repo}/actions/runs/{run_id}/cancel", "api", "cancel_run"),
     Route("GET", "/repos/{owner}/{repo}/actions/jobs/{job_id}/logs", "api", "job_logs"),
     Route("GET", "/actions-logs/{owner}/{repo}/{job_id}", "logs", "job_log_text"),
     Route("GET", "/repos/{owner}/{repo}/issues", "api", "list_issues"),
     Route("POST", "/repos/{owner}/{repo}/issues", "api", "create_issue"),
     Route("GET", "/repos/{owner}/{repo}/issues/{number}", "api", "get_issue"),
     Route("PATCH", "/repos/{owner}/{repo}/issues/{number}", "api", "update_issue"),
+    Route("POST", "/repos/{owner}/{repo}/issues/{number}/labels", "api", "add_labels"),
     Route("GET", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "list_comments"),
     Route("POST", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "create_comment"),
     Route("POST", "/credentials/revoke", "revoke", "revoke_credentials"),
@@ -371,6 +380,8 @@ WRITE_PERMISSIONS = {
     "update_issue": "issues",
     "rerun_run": "actions",
     "rerun_failed_jobs": "actions",
+    "dispatch_workflow": "actions",
+    "cancel_run": "actions",
 }
 ACTIONS_READS = frozenset({"list_runs", "get_run", "list_jobs", "job_logs"})
 """The reads of GitHub Actions (ADR-552): an App token needs the installation permission ``actions`` (read or write)."""
@@ -2430,6 +2441,66 @@ class _Handler(DoubleHandler):
     def _r_rerun_failed_jobs(self, call: Call) -> Result:
         return self._rerun(call, failed_only=True)
 
+    def _r_cancel_run(self, call: Call) -> Result:
+        """``POST …/actions/runs/{id}/cancel`` (ADR-1259): ``202 {}``, the run ends ``cancelled``; ``403`` for a user
+        who may only read the repository, ``409`` for a run that has finished."""
+        repo, run = call.the_repo, self._run(call)
+        if repo.key in call.the_user.readonly:
+            raise Reply(403, render.error_body(403, "Must have admin rights to Repository."))
+        if run.status == "completed":
+            raise Reply(409, render.error_body(409, "Cannot cancel a workflow run that is completed."))
+        run.status, run.conclusion = "completed", "cancelled"
+        return 202, {}, []
+
+    @staticmethod
+    def _dispatch_ref(repo: Repo, ref: str) -> tuple[str | None, str]:
+        """The commit and the run's branch name of a dispatch's ``ref`` (``_r_dispatch_workflow``)."""
+        for prefix in ("refs/heads/", "refs/tags/"):
+            if ref.startswith(prefix):
+                return repo.refs.get(ref), ref.removeprefix(prefix)
+        tag = repo.refs.get(f"refs/tags/{ref}")
+        return (tag, ref) if tag is not None else (repo.branch(ref), ref)
+
+    def _r_dispatch_workflow(self, call: Call) -> Result:
+        """``POST …/actions/workflows/{workflow}/dispatches`` (ADR-1259): refused for a user who may only read the
+        repository (``403``), ``422`` for a branch the repository does not have or a workflow file that is not on it
+        or names no ``workflow_dispatch``; otherwise a queued run of the ref's commit (event ``workflow_dispatch``),
+        answered ``200`` with its ID and URLs when the body asks ``return_run_details``, else ``204``.
+
+        ``ref`` is resolved as git and GitHub resolve a name: ``refs/heads/x`` is branch ``x``, ``refs/tags/x`` tag
+        ``x``, and a bare name a tag before a branch of the same name (git's order ``refs/tags/`` before
+        ``refs/heads/``), which is why the platform names the full ref (ADR-1259)."""
+        repo, workflow = call.the_repo, call.params["workflow"]
+        if repo.key in call.the_user.readonly:
+            raise Reply(403, render.error_body(403, "Must have admin rights to Repository."))
+        body = call.json_body()
+        named = body.get("ref")
+        sha, branch = self._dispatch_ref(repo, named) if isinstance(named, str) else (None, "")
+        if sha is None:
+            raise unprocessable(f"No ref found for: {named}")
+        files = repo.objects.files(repo.tree_of(sha))
+        path = f".github/workflows/{workflow}"
+        if path not in files or b"workflow_dispatch" not in repo.objects.blob(files[path].sha):
+            raise unprocessable("Workflow does not have 'workflow_dispatch' trigger")
+        run_id = max([9_000_000, *(item.id for item in repo.workflow_runs)]) + 1
+        created = max([0, *(item.created for item in repo.workflow_runs)]) + 1
+        run = WorkflowRun(
+            run_id, workflow, sha, branch, event="workflow_dispatch", status="queued", conclusion=None, created=created
+        )
+        repo.workflow_runs.append(run)
+        if body.get("return_run_details") is not True:
+            return 204, b"", []
+        urls = self.double.urls
+        return (
+            200,
+            {
+                "workflow_run_id": run_id,
+                "run_url": f"{urls.api}/repos/{repo.full_name}/actions/runs/{run_id}",
+                "html_url": f"{urls.web}/{repo.full_name}/actions/runs/{run_id}",
+            },
+            [],
+        )
+
     def _issue_number(self, call: Call) -> int:
         """The number of an existing issue or pull request; issue comments of a repository without issues are
         ``410``."""
@@ -2526,6 +2597,17 @@ class _Handler(DoubleHandler):
         if labels is not None:
             item.labels = labels
         return 200, render.issue(self.double.urls, world, call.the_repo, item), []
+
+    def _r_add_labels(self, call: Call) -> Result:
+        """`POST …/issues/{n}/labels {labels}`: the labels are added to those of the issue or pull request (ADR-1145:
+        the label `ci` before the platform's Review 1); the answer is every label it carries then."""
+        item = self._issue(call)
+        labels = self._label_names(call, call.json_body())
+        if labels is None:
+            raise not_a("labels", None, "an array of strings")
+        item.labels = [*item.labels, *(name for name in labels if name not in item.labels)]
+        item.updated = self.double.world.stamp()
+        return 200, [{"name": name} for name in item.labels], []
 
     def _r_list_comments(self, call: Call) -> Result:
         repo = call.the_repo

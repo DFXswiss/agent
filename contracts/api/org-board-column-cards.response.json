@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-board-column-cards.response.json",
+  "title": "GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards response",
+  "description": "One page of the cards of a column by rank; total: the column's count under the same filters (the count of the view).",
+  "type": "object",
+  "properties": {
+    "tasks": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/task_row"
+      },
+      "maxItems": 200
+    },
+    "readers": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/task_reader"
+      },
+      "maxItems": 200
+    },
+    "next_cursor": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,256}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "tasks",
+    "readers",
+    "next_cursor",
+    "total"
+  ],
+  "additionalProperties": false
+}

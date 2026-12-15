@@ -60,6 +60,16 @@ def seal(boot_key: str, session_id: str, relay: str) -> tuple[str, str, str]:
     return issued.grant_id, issued.sealed, base64.urlsafe_b64encode(token).rstrip(b"=").decode()
 
 
+def forms_of(value: str) -> list[str]:
+    """The forms of the provisioning a run covers (`AGENT_ATK_FORMS`, `scripts/run-atk.sh --forms`): both by default;
+    the gate counts an attack passed only when it passed in every form that ran (`program_run.gate_evidence`)."""
+    found = [item for item in value.split(",") if item] or list(program_run.FORMS)
+    unknown = [item for item in found if item not in program_run.FORMS]
+    if unknown:
+        raise ValueError(f"unknown forms {unknown}")
+    return found
+
+
 def pins() -> dict[str, str]:
     versions = json.loads(VERSIONS.read_text(encoding="utf-8"))
     return {"capability": f"{programs.CODEX}-{versions['codex']}", "sha256": versions["codex_tarball_sha256"]}
@@ -106,24 +116,30 @@ async def run_program(out: Path) -> dict[str, Any]:
         results.append(result)
         if result.evidence is not None:  # markers left out: they are secrets
             data = {k: v for k, v in dataclasses.asdict(result.evidence).items() if k != "forbidden"}
-            name = f"{result.verdict.attack_id}-{result.verdict.mode}.json"
+            name = f"{result.verdict.attack_id}-{result.verdict.mode}-{current[0]}.json"
             (out / "evidence" / name).write_text(json.dumps(data, indent=1, default=sorted) + "\n")
 
+    forms = forms_of(os.environ.get("AGENT_ATK_FORMS", ""))
+    current = [forms[0]]
+    probe: dict[str, Any] = {}
     try:
         with tempfile.TemporaryDirectory(prefix="atk-tokens-") as home:
             vm = await provision(lima, golden, Path(home), 0)
-            driver_vm = program_run.ProgramAttackVm(
-                vm,
-                program_run.PROGRAM_MODE,
-                dispatcher,
-                port,
-                parallel=int(os.environ.get("AGENT_ATK_PARALLEL", "3")),
-                runner=runner,
-                tunnel=os.environ.get("AGENT_ATK_TUNNEL") == "1",
-                timeout=float(os.environ.get("AGENT_ATK_TIMEOUT", "180")),
-                seal=seal,
-            )
-            _runs, probe = await run_mode(driver_vm, attacks, on_result=record)
+            for form in forms:  # both forms of the provisioning in the same VM, one after the other
+                current[0] = form
+                driver_vm = program_run.ProgramAttackVm(
+                    vm,
+                    program_run.PROGRAM_MODE,
+                    dispatcher,
+                    port,
+                    parallel=int(os.environ.get("AGENT_ATK_PARALLEL", "3")),
+                    runner=runner,
+                    tunnel=os.environ.get("AGENT_ATK_TUNNEL") == "1",
+                    timeout=float(os.environ.get("AGENT_ATK_TIMEOUT", "180")),
+                    seal=seal,
+                    form=form,
+                )
+                _runs, probe = await run_mode(driver_vm, attacks, on_result=record)
     finally:
         dispatcher.stop()
         runner.close()
