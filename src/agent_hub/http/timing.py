@@ -69,7 +69,8 @@ KINDS = ("plain", "stream", "long_poll", "websocket")
 """`plain` and `long_poll`: timed to the last body message of the response; `stream`: to the response start;
 `websocket`: to its accept or close; each to the end of the request when that never comes."""
 AT_START = frozenset({"stream", "websocket"})
-"""The kinds recorded at the response start, accept or close (`RequestClock.started`): such a call stays open after it."""
+"""The kinds recorded at the response start, accept or close (`RequestClock.started`): such a call stays open
+after it."""
 CLIENT_GONE = 499
 """The status of a request or WebSocket that ended without a response start, accept, close or failure being recorded:
 it ended without an answer or was cancelled before one. A client that leaves after its request body was read is
