@@ -354,7 +354,8 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    owner's decision of 2026-12-11; `CONTRIBUTING.md` carries the merge rule.
 
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
-owner must do to switch it on is in `docs/platform/runbooks/auto-merge.md`.
+owner must do to set it up - since 2026-12-14 the merge account, as the switch is on by default - is in
+`docs/platform/runbooks/auto-merge.md`.
 
 ## Addendum of 2026-12-14: Markdown-only and tests-only pull requests
 
@@ -411,7 +412,7 @@ This addendum replaces the opt-in of §1, §8 and §9 decision D2 and the class 
 A pull request of a watched link into an allowed base (`develop`) is finished when, at exactly its current head:
 
 - a Review 1 comment the A38 guard counts names that head (or an older one with only Markdown changes after it) and reports no defect (`review1` clean);
-- a Review 2 comment the guard counts names that head and reports no defect (`review2` clean; waived only for an opener in `one_review_authors`, until [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) removes that waiver);
+- a Review 2 comment the guard counts names that head and reports no defect (`review2` clean; waived only for an opener in `one_review_authors`, until ADR-1153 of pull request #1153 removes that waiver);
 - every check of the head and of GitHub's merge commit is green as Ready reads it, the light checks of the trusted `lifecycle` included (`platform-pr-check`);
 - GitHub reports it mergeable and clean, it is no draft, no person holds it as a draft, and no `CHANGES_REQUESTED` is current;
 - its title and text keep CONTRIBUTING.md "Pull request text" (`wording`, the reason `pr_text`);

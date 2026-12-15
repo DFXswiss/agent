@@ -904,8 +904,10 @@ This feature changes readiness only; it creates no
 review approvals and never bypasses review requirements, branch protection or
 human merge.
 Auto-merge of agent.dfx.swiss (ADR-695) is no bypass either: it
-merges only what a person switched it on for, only on a head whose guard status
-is `success`, and never a release pull request or a protected path.
+merges by default (owner decision of 2026-12-14) every linked pull request no
+person set `off` (the opt-out), only on a head whose A38 verdict is `success` and
+whose Review 1 and Review 2 are clean, and never a release pull request or a
+protected path.
 
 The first successful approve of a current-head or merge-commit run in a guard invocation POSTs a new visible
 EN/DE comment (`PR-GUARD:CI-AUTH:v1`).
