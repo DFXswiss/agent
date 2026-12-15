@@ -454,6 +454,10 @@ agent-platform task wait --task <task_id> [--timeout 600]        # blocks until 
 # the answer is a main session's output, never a subagent's
 # an idle task is waited for up to 300 s more until the main session's final message of its last turn reached the hub
 # timed_out true: the answer may be an older one
+# agent_state and next_action as task show names them; next_action answer or approve: the task waits for a person
+# a task that no longer works and waits for a person's answer returns at once, without the 300 s
+# a prompt still in its queue is waited for there too (prompt_pending), question or not
+# while the task still works with an open question, it is waited for as every task
 agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 
@@ -589,7 +593,7 @@ agent-platform task overview --overview no-agent   # open tasks: working | waiti
 ```
 
 **Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
-tells them at once (notification, "Waiting for me" on the start page) and they answer on the task's whiteboard or
+tells them at once (notification, "Waiting for me" on "Tasks") and they answer on the task's whiteboard or
 complete the task.
 Read the answer here; never use GitHub comments to reach a person – GitHub carries only review
 findings and decisions about the content of a pull request.
@@ -1057,6 +1061,11 @@ pull request, or one nobody reported, such as a person's link) and the task's `l
 `last_change_at`).
 The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
+`task wait` answers with the same `agent_state` and `next_action`.
+A question or an approval of the agent stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
+While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
+A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.
+While the agent still works with the question open, `task wait` waits as for every task and names the two fields once the task settled.
 
 Markdown you write in a repository whose rules ask for it - DFXswiss/agent does (ADR-1040) - has one sentence per line.
 No line is longer than 400 characters, and a table holds short facts only; a table whose cells hold prose is a list with one entry per row.
@@ -1442,14 +1451,16 @@ scores.
 ```sh
 agent-platform credentials list
 printf '%s' "$KEY" | agent-platform credentials set-api-key
+printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the second agent program's key
+printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # its subscription login's token
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
 agent-platform credentials rotate                                # only when owed; --force always
-agent-platform credentials provider list                            # OpenAI and Gemini access: version, usable (ADR-1027)
-printf '%s' "$KEY" | agent-platform credentials provider set --kind openai_api_key  # sealed to the central executors only
-agent-platform credentials provider check --kind openai_api_key     # the central executor tests it; --request <id>
-agent-platform credentials provider remove --kind openai_api_key
+agent-platform credentials provider list                            # Gemini access: version, usable (ADR-1027)
+printf '%s' "$KEY" | agent-platform credentials provider set --kind google_api_key  # sealed to the central executors only
+agent-platform credentials provider check --kind google_api_key     # the central executor tests it; --request <id>
+agent-platform credentials provider remove --kind google_api_key    # also a kept row of openai_api_key
 agent-platform claude sync                                       # store the local Claude login again (own account only)
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync
@@ -1981,6 +1992,7 @@ agent-platform credentials release-dfx-debug --wg <wg_id>        # only the rele
 The debug sign-in of the DFX API (ADR-110, rule E-31): `--address` is the address of a wallet with the Debug role,
 the signature of the API's sign-in message comes from stdin only, never from the command line; `--api-url` is the
 API's base URL with its version (`https` only).
+Use a wallet whose role is exactly Debug: while the API requires a YubiKey proof for staff roles (switch `hardwareKeyLogin`), the signature of a Support, Compliance, Admin or SuperAdmin wallet gives only an Account token, and the platform holds no YubiKey, so `dfx.debug` answers `upstream_error`.
 The record is sealed under your user's credential key like every credential: the hub, the
 sessions and the VMs never see address, signature or token.
 `--release` (repeatable, workgroup IDs) releases it; a new
@@ -2125,6 +2137,7 @@ agent-platform subscriptions list                                # every Claude 
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
 agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days (per line its points, milestones, held)
+agent-platform subscriptions limits --id <subscription_id>       # every limit the hub made of a refusal or hold-back, the answer (401, 403, 429 ...), what ended it
 agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
 agent-platform subscriptions workspace-hours --org <org_id> --range 24h   # the whole workspace per hour: per person, per access kind (hub's sums)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
@@ -2539,6 +2552,9 @@ agent-platform task prompt --task <task_id> --text "Use PostgreSQL."      # answ
 agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or --decline
 agent-platform task model-consent --task <task_id>                       # quota_choice: continue on DFX access
 ```
+
+While the web client's start page shows net free of DFX Workspace (feature `start_net_free`), its situation view,
+tiles and numbers are reached from "Tasks" instead.
 
 `blocked/quota_wait` waits for model quota and continues by itself at `wait_until` (no agent works on it meanwhile; a
 session waits only while no subscription it may use is usable).

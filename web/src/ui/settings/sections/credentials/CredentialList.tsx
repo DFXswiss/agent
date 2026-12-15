@@ -51,8 +51,40 @@ function useDetail(): (summary: Summary) => string | null {
       case 'telegram_bot':
         // the Telegram bot shows nothing here: its one place is the section "Telegram" (rule E-61)
         return null;
+      case 'openai_api_key':
+        return null;
+      case 'openai_subscription':
+        // the second agent program's login: only its expiry (`ProgramExpiry`), like the first program's token
+        return null;
     }
   };
+}
+
+/** Expiry of the second agent program's subscription login (the owner decision of 2026-12-14: its records are handled
+ *  like the first program's); an expired token is highlighted, as `SubscriptionOrigin` does it. */
+function ProgramExpiry({
+  summary,
+  now,
+}: {
+  readonly summary: Extract<Summary, { kind: 'openai_subscription' }>;
+  readonly now: number;
+}) {
+  const { t, locale } = useI18n();
+  if (summary.expiresAt === null) return null;
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const expires = Date.parse(summary.expiresAt);
+  const expired = expires <= now;
+  const time = formatEventTime(expires, { locale, timeZone, now });
+  return (
+    <span
+      className={expired ? 'font-semibold text-red-800' : 'text-sm text-gray-700'}
+      role={expired ? 'alert' : undefined}
+      data-testid="credentials.item.openai_subscription.expiry"
+      data-expired={expired}
+    >
+      {t(expired ? 'credentials.list.expired' : 'credentials.list.expires', { time })}
+    </span>
+  );
 }
 
 /** Origin ("long-lived token" / "from the Claude Code login", ADR-056 section 7) and expiry of a subscription token;
@@ -153,6 +185,7 @@ export function CredentialList({
                 {entry.summary?.kind === 'claude_subscription' && (
                   <SubscriptionOrigin summary={entry.summary} now={now} />
                 )}
+                {entry.summary?.kind === 'openai_subscription' && <ProgramExpiry summary={entry.summary} now={now} />}
                 {entry.status === 'unverifiable' && (
                   <span
                     role="alert"

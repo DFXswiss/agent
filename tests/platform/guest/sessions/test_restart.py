@@ -306,6 +306,28 @@ def test_without_the_run_the_end_is_seen_when_the_tmux_session_is_gone(
     assert failure(context) == "agent_start_failed"  # no start time known: counted from now
 
 
+def test_after_a_vm_restart_an_idle_session_without_its_pane_is_reported_exited(
+    manager: sessions.SessionManager, context: ControlContext, tmux_runner: TmuxRunner
+) -> None:
+    """The report the runner passes on unchanged and the hub judges (2026-12-14, task 01a27503; ADR-076, addendum of
+    2026-12-14): the VM of an idle session stopped and started again, so no tmux pane is left; the restarted control
+    process still holds the session `idle` (nobody could tell it of the runner's suspend while the VM was down),
+    watches it again and reports `failed` / `agent_exited` (one of `agent_runner.sessions.journal.GUEST_FAILURES`)."""
+    manager.create(request())
+    manager.start(SESSION)
+    session = context.state.session(SESSION)
+    assert session is not None
+    manager._transition(session, "idle")  # its turn ended; the agent waits in its pane
+    again = restarted(manager)
+    context.journal.clock.advance(60)  # type: ignore[attr-defined]  # the VM was down for a minute
+    tmux_runner.codes["has-session"] = 1  # a boot leaves no tmux session
+    assert again.reattach() == {SESSION: "watched"}
+    wait_for(lambda: "failed" in states(context))
+    found = states(context)
+    assert found[found.index("failed") - 1] == "idle"
+    assert failure(context) == "agent_exited"
+
+
 def test_a_lost_pending_start_fails_and_an_interrupted_stop_is_finished(
     manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
 ) -> None:

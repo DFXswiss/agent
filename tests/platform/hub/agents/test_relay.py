@@ -1,9 +1,10 @@
-"""U-HUB-agents (ADR-1027 section 7): the owner's record the access order of a relayed family asks for.
+"""U-HUB-agents (ADR-1027 section 7): the owner's record the access order of the relayed family asks for.
 
-The hub names the relay for a session of the families `openai` and `google` only when the owner holds a usable record
-of exactly the pinned kind (`agent_hub.agents.relay.has_record`, through the credential store's `has_usable`): live and
-sealed to a valid central executor. A record of the family's other kind, of the other relayed family or a Claude record
-never counts.
+The hub names the relay for a session of the family `google` only when the owner holds a usable record of exactly the
+pinned kind (`agent_hub.agents.relay.has_record`, through the credential store's `has_usable`): live and sealed to a
+valid central executor. A record of the family's other kind, a record of the second program's family or a Claude record
+never counts. The family `openai` is no relayed family since the owner decision of 2026-12-14: nothing here decides its
+access (`tests/platform/hub/models/test_pinned.py` walks its own record under `CK`).
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from agent_hub.agents.combinations import Combination
 from agent_hub.central import relay as central_relay
 from agent_hub.central import store as central_store
 from agent_hub.crypto.ids import uuid7
-from agent_hub.model_credentials.store import KINDS
+from agent_hub.model_credentials.store import WRITE_KINDS
 from tests.platform.hub.central.test_central import root_public
 from tests.platform.hub.credentials.conftest import desk
 from tests.platform.hub.credentials.support import Desk
@@ -46,11 +47,13 @@ def _has(desk: Desk, owner: str, combination: Any) -> bool:
 
 
 def test_the_credential_kind_of_each_relayed_combination() -> None:
-    found = [relay.credential_kind(item) for item in (OPENAI_KEY, OPENAI_LOGIN, GOOGLE_KEY, GOOGLE_LOGIN)]
-    assert found == ["openai_api_key", "openai_subscription", "google_api_key", "google_subscription"]
-    assert set(found) == set(KINDS)  # exactly the kinds of the central executor's records
-    with pytest.raises(AssertionError):
-        relay.credential_kind(combinations.ALLOWED[0])  # the first program's families have no relayed record
+    found = [relay.credential_kind(item) for item in (GOOGLE_KEY, GOOGLE_LOGIN)]
+    assert found == ["google_api_key", "google_subscription"]
+    assert set(found) == set(WRITE_KINDS)  # exactly the kinds the central executor's store still takes
+    for item in (combinations.ALLOWED[0], OPENAI_KEY, OPENAI_LOGIN):
+        # the first program's families and the second program's family have no relayed record
+        with pytest.raises(AssertionError):
+            relay.credential_kind(item)
 
 
 ONLINE = central_relay.Online(datetime(2026, 12, 12, 12, 0, tzinfo=UTC), 60)
@@ -63,13 +66,13 @@ def test_the_relay_serves_an_api_key_only_with_a_serving_executor_and_a_device_t
 ) -> None:
     """`deployed`: a valid central executor serves the relay (#1030's `serves`) and the session's device announced
     `model.relay`; a subscription kind is never served (the credential store's `relay_serves`, ADR-1027 section 12
-    points b and c)."""
+    points b and c). The second program's family is never "deployed" here: its access is its own record."""
     monkeypatch.setattr(relay, "serving", lambda _connection, _root, _online: serving)
     monkeypatch.setattr(relay, "runs_relay", lambda _connection, _device: runs)
     rows = (OPENAI_KEY, OPENAI_LOGIN, GOOGLE_KEY, GOOGLE_LOGIN)
     found = [relay.deployed(None, item, DEVICE, b"root", ONLINE) for item in rows]  # type: ignore[arg-type]
     both = serving and runs
-    assert found == [both, False, both, False]
+    assert found == [False, False, both, False]
     assert (relay.CENTRAL_FEATURE, relay.RUNNER_FEATURE) == (central_relay.FEATURE, central_relay.RUNNER_FEATURE)
     names = (relay.CENTRAL_FEATURE, relay.RUNNER_FEATURE, relay.RELAY_FUNCTION)
     assert names == ("central.relay", "model.relay", "relay")
@@ -110,20 +113,22 @@ def test_only_a_platform_device_that_announced_model_relay_reaches_the_relay(des
 
 def test_only_a_usable_record_of_exactly_the_pinned_kind_counts(desk: Desk) -> None:
     owner, other = desk.scene.writer, desk.scene.reader
-    assert not _has(desk, owner.id, OPENAI_KEY)
-    central = executor(desk)
-    assert put(owner, record(desk, owner, [central], kind="openai_api_key"), 0).json() == {"version": 1}
-    assert _has(desk, owner.id, OPENAI_KEY)
-    # the family's other kind, the other relayed family and another owner: no record
-    assert not _has(desk, owner.id, OPENAI_LOGIN)
     assert not _has(desk, owner.id, GOOGLE_KEY)
-    assert not _has(desk, other.id, OPENAI_KEY)
-    # a Claude record of the owner never stands in for a relayed kind
+    central = executor(desk)
+    assert put(owner, record(desk, owner, [central], kind="google_api_key"), 0, "google_api_key").json() == {
+        "version": 1
+    }
+    assert _has(desk, owner.id, GOOGLE_KEY)
+    # the family's other kind and another owner: no record
+    assert not _has(desk, owner.id, GOOGLE_LOGIN)
+    assert not _has(desk, other.id, GOOGLE_KEY)
+    # a Claude record or a second-program record of the owner under `CK` never stands in for a relayed kind
     with desk.hub.pool.connection() as connection:
-        connection.execute(
-            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, 'anthropic_api_key', 1, 1, 'h', %s, %s, now(), now(), true)",
-            (uuid7(), owner.id, b"ct", bytes(64)),
-        )
-    assert not _has(desk, owner.id, OPENAI_LOGIN)
-    assert _has(desk, owner.id, OPENAI_KEY)
+        for kind in ("anthropic_api_key", "openai_api_key"):
+            connection.execute(
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, now(), now(), true)",
+                (uuid7(), owner.id, kind, b"ct", bytes(64)),
+            )
+    assert not _has(desk, owner.id, GOOGLE_LOGIN)
+    assert _has(desk, owner.id, GOOGLE_KEY)
