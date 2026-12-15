@@ -551,8 +551,10 @@ _TOLD = (
 without a wait (`_SERVED`; `hub.access_decision`, `agent_hub.models.access.record`) since it was written. The
 candidates of a decision (`agent_hub.models.access._shared`, `_files`) read the same whole-subscription rule
 (`agent_hub.models.quotas.subscription_state`) and the same limits the hub keeps as the state of the organization
-(`agent_hub.models.access.org_outage`), and a used-up or blocked candidate gives no such order. So while that state
-is an outage no new one is recorded, and the next one marks a moment the organization's subscriptions served again.
+(`agent_hub.models.access.org_outage`; a token file on several devices by its newest reading in both,
+`agent_hub.subscriptions.summary.newest_files`), and a used-up or blocked candidate gives no such order. So while
+that state is an outage no new one is recorded, and the next one marks a moment the organization's subscriptions
+served again.
 A time of the next try or a passed release alone ends no outage. Orders of the hosted orchestrator are logged under
 its own organization and end none of the organization whose subscriptions it uses."""
 

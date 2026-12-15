@@ -6,6 +6,7 @@ the organization is used up as a whole (`access.org_outage`) - tells the organiz
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -22,6 +23,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.push import sender
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
+from agent_hub.subscriptions import summary
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     FABLE,
@@ -451,3 +453,79 @@ def test_an_organization_without_subscriptions_for_the_session_has_no_outage(key
     assert order is not None
     assert order.wait_until == T0 + timedelta(hours=1) + access.offset(session)
     assert _notices(keys) == []
+
+
+def test_a_sample_stored_before_the_rule_gives_the_same_figure_as_a_new_one() -> None:
+    """2026-12-15, Review 2 (REVIEW.md, a new formula and old data): a sample stored before a whole window at 100 %
+    counted as used up holds the state `usable` - for a record in `hub.subscription_sample` (`history.record_reading`)
+    and for a token file in `hub.operator_sample` (`history.record_operator`). The figure "net free" of such a sample is
+    0 % under the old and the new state alike, so the course of "My subscriptions" shows the same; no stored sample
+    is rewritten (E-66)."""
+    full = [window("five_hour", 100, None)]
+    now = summary.ms_of(T0)
+    reading = summary.reading_of({"fetched_at": format_time(T0), "unreadable": False, "windows": full})
+    old_state = {"usable": True, "binding": "five_hour", "release": None}
+    new_state = quotas.subscription_usage(full, T0)
+    assert new_state["usable"] is False
+    entry = {
+        "name": "herni",
+        "state": "usable",
+        "readable": True,
+        "windows": full,
+        "limited_at": None,
+        "until": None,
+        "fetched_at": format_time(T0),
+    }
+    old_file = summary.file_row(quotas.operator_entry(entry, T0))
+    new_file = summary.file_row(quotas.operator_entry(quotas.used_up_file(entry, T0), T0))
+    assert new_file.usage is not None
+    assert new_file.usage.state == "exhausted"
+    old_record = replace(old_file, reading=reading, usage=summary.usage_of(old_state), fable_usage=None)
+    new_record = replace(old_file, reading=reading, usage=summary.usage_of(new_state), fable_usage=None)
+    for old, new in ((old_record, new_record), (old_file, new_file)):
+        assert summary.variant_free(old, now, False) == summary.variant_free(new, now, False) == 0.0
+        assert summary.part_free(old, now) == summary.part_free(new, now) == 0.0
+
+
+def test_a_file_on_two_devices_is_judged_by_its_newest_reading(keys: Keys) -> None:
+    """2026-12-15, Review 2: a token file on two platform devices is one subscription, judged by its newest reading
+    as the decision judges it - an older snapshot of the other device that still reads it free is no subscription
+    that serves."""
+    _platform(keys)
+    keys.bill.platform(keys.issuer)
+    release = T0 + timedelta(hours=1)
+    used = window("five_hour", 100, format_time(release))
+    older = window("five_hour", 95, format_time(release))
+    _files(keys, keys.device, _subscription("herni", "usable", windows=[used], fetched_at=format_time(T0)))
+    stale = format_time(T0 - timedelta(minutes=10))
+    _files(keys, keys.issuer, _subscription("herni", "usable", windows=[older], fetched_at=stale))
+    with keys.hub.pool.connection() as connection:
+        platform = platform_state(connection, keys.hub.config.platform_root_key)
+        assert access.org_outage(connection, UUID(keys.org), T0, platform) == Outage(release)
+    order = _decide(keys, _session(keys, keys.device), T0)
+    assert order is not None
+    assert order.wait_until is not None
+    assert _notices(keys) == [(admin, keys.org, format_time(release)) for admin in _admins(keys)]
+
+
+def test_an_outage_seen_only_later_is_told_with_an_order_that_stays(keys: Keys) -> None:
+    """2026-12-15, Review 2: the organization's subscriptions run out only after the session's order was made - the
+    other device reports its file used up later -, and the decision made again keeps the order as it is: the notice is
+    written all the same, once."""
+    _platform(keys)
+    keys.bill.platform(keys.issuer)
+    release = T0 + timedelta(hours=1)
+    _used_up(keys, release)
+    _files(keys, keys.issuer, _subscription("max-01", "usable", fetched_at=format_time(T0)))
+    session = _session(keys, keys.device)
+    order = _decide(keys, session, T0, applied=True)
+    assert order is not None
+    assert order.wait_until is not None
+    assert _notices(keys) == []  # the organization's other file is free: no outage
+    seq = _current(keys, session)[0]
+    full = window("five_hour", 100, format_time(release))
+    _files(keys, keys.issuer, _subscription("max-01", "usable", windows=[full], fetched_at=format_time(T0)))
+    for minutes in (1, 2):
+        _decide(keys, session, T0 + timedelta(minutes=minutes), again=True)
+    assert _current(keys, session)[0] == seq  # the order stays as it is
+    assert _notices(keys) == [(admin, keys.org, format_time(release)) for admin in _admins(keys)]

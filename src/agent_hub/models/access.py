@@ -489,9 +489,9 @@ def offset(session: UUID | str) -> timedelta:
 
 def _spreading(facts: Facts) -> datetime | None:
     """The time the session's current order waits until while the time it waits for (`Facts.waiting`, without the
-    offset) has passed and its own offset has not, else None: a decision made now that finds an access free keeps
-    the waiting order, so the sessions of one release are freed one after the other at their own times (`spread`;
-    the periodic job looks at every session on a subscription of the organization in each pass,
+    offset) has passed and its own offset has not, else None: a decision made now keeps the waiting order, whatever it
+    finds (an access free, or none), so the sessions of one release are freed one after the other at their own times
+    (`spread`; the periodic job looks at every session on a subscription of the organization in each pass,
     `agent_hub.models.occasions`) - not all in the first pass after the release."""
     if facts.waiting is None:
         return None
@@ -1482,25 +1482,28 @@ def decide(
     task = lock_task(connection, facts.task) if again and facts.task is not None else None
     current = connection.execute(CURRENT, (facts.session,)).fetchone() if again else None
     judged = _judge(connection, facts, catalog, current, adopting=adopting)
-    if judged.holds:
-        assert current is not None  # only a current order holds
-        return Order(current[0], current[1])
     order, reader = judged.order, judged.reader
+    found: list[Notification] = []
     if judged.changed:
         former = reader.former(current)
         record(connection, facts, order, reader.candidates, trigger=trigger, former=former, since=judged.since)
         bind(connection, facts, order, catalog)
         found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects)
-        found += _outage(connection, facts, order, reader, verified or (lambda held: platform_state(held, root_key)))
-        if notices is not None:
-            notices.extend(found)
-        elif effects is not None:
-            # a caller without a list of its own (a placement, a child, a runner that starts to obey): the rows go out
-            # after its commit through the notification worker (`agent_hub.notifications.signals.on_written`)
-            for written in found:
-                effects.signal(rules.WRITTEN, notification_id=written.id)
-        if again and effects is not None:
-            effects.hint(facts.device, RECONCILE_HINT, {})
+    # also for an order that stays as it is: the organization's subscriptions may be out only now (a device that
+    # reported its reading later), and the notice of the outage is written once all the same (`rules._TOLD`)
+    found += _outage(connection, facts, order, reader, verified or (lambda held: platform_state(held, root_key)))
+    if notices is not None:
+        notices.extend(found)
+    elif effects is not None:
+        # a caller without a list of its own (a placement, a child, a runner that starts to obey): the rows go out
+        # after its commit through the notification worker (`agent_hub.notifications.signals.on_written`)
+        for written in found:
+            effects.signal(rules.WRITTEN, notification_id=written.id)
+    if judged.holds:
+        assert current is not None  # only a current order holds
+        return Order(current[0], current[1])
+    if judged.changed and again and effects is not None:
+        effects.hint(facts.device, RECONCILE_HINT, {})
     return order
 
 
@@ -1515,8 +1518,9 @@ class Outage:
 def org_outage(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> Outage | None:
     """The state of an organization's subscriptions as a whole, whatever any session runs or asks: an outage when it
     has at least one subscription - a further subscription the one rule releases for it that the hub's verdict
-    verifies (`released_in`, `summary.shared_rows`), and the token files it is granted (`quotas.operator_files`; a
-    file its device cannot read is none) - and every one of them is used up by a window of the whole subscription
+    verifies (`released_in`, `summary.shared_rows`), and the token files it is granted (`quotas.operator_files`, each
+    label once by its newest reading on any device, `summary.newest_files`; a file its device cannot read is none) -
+    and every one of them is used up by a window of the whole subscription
     (`quotas.whole_used_up`) or exhausted or blocked by a limit the hub keeps (`limits.state`). A deferral, a record
     on probation, a refused model, a refusal of a runner and a week per model are no outage; None without one."""
     ends: list[datetime | None] = []
@@ -1538,7 +1542,9 @@ def org_outage(connection: Connection, org: UUID, now: datetime, platform: Platf
             return None
         ends.append(until)
     granted = platform is not None and platform.operator_subscribed(str(org))
-    for entry in quotas.operator_files(connection, org, now) if granted else []:
+    files = _readings(quotas.operator_files(connection, org, now), now) if granted else []
+    # a label on several devices is one subscription, judged by its newest reading as the decision does (`_files`)
+    for entry in summary.newest_files([files]):
         state = entry["state"]
         if state in ("usable", limits.DEFERRED):
             return None
