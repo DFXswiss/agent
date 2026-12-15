@@ -532,7 +532,7 @@ def test_the_figure_counts_the_token_files_of_a_granted_organization(keys: Keys)
 
 
 def test_without_a_platform_reader_the_figure_has_no_token_files(keys: Keys) -> None:
-    """`Facts.verified` absent: the rule reads the figure without a platform state (the further subscriptions only)."""
+    """`Facts.verified` absent: the rule still reads the kept figure, through a pass without a platform state."""
     record = _low(keys)
     session = _obeying(keys)
     with keys.hub.pool.connection() as connection:
@@ -545,6 +545,11 @@ def test_without_a_platform_reader_the_figure_has_no_token_files(keys: Keys) -> 
         walked = Order("subscription", SHARED, record)
         subject = access._subject(connection, bare, reader, None, walked)
         order, verdict = access._over(connection, bare, subject, walked)
+        # `_once`: the pass made for the bare facts carries no platform state and stays for every look
+        made = bare.verified
+        assert made is not None
+        assert made(connection) is None
+        assert access._once(bare) is made
     assert verdict.hold
     assert order == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
 
