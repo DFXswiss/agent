@@ -5552,8 +5552,10 @@ It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold f
   The runner hands a session's credential operations over only while its guest reported a boot key (`runner.session.boot_key`) and runs the guest change `ADR-538-P4-transfer`, and only towards a hub with `limits.api` 6, which it then announces `central.handover` to.
   Every other session keeps the pipeline of §12 unchanged.
   No session is handed over before the transport of large archives is built (open decision D-538-6 of ADR-538 §9).
-- **Keys for the guest.**
-  The runner hands the guest the device keys of the valid central executors - from the central certificates of the desired state, each checked against its own verified platform log - with a guest control route of the guest change, at the session's start and whenever the list changes.
+- **The executor of an operation.**
+  The runner chooses no executor (rule E-76): at an operation's request it asks the hub for the route (`POST /v1/device/central-checks/route`), which names one executor and its certification `seq`, or none.
+  It checks that executor's central certificate and device key at `seq` against its own verified platform log and hands that one key to the guest with a guest control route of the guest change; the guest seals the operation's item and archive to it.
+  A route naming none sends the operation down the pipeline of §12 without hand-over; a named executor that goes offline before its answer makes the pre-check `check_lost`, retryable, and a new attempt asks for a new route.
 - **The workspace.**
   The runner takes no workspace export of a handed-over operation (step 3 of §12 takes one today for `github.commit` and `github.merge_base`).
   The guest takes the one snapshot or export at the operation's request and hands the runner its metadata: the number of files and bytes, the workspace digest of `merge_prep.digest` (paths, blob SHAs and modes) and the outcome of the secret scan with the patterns of step 3.
@@ -5563,7 +5565,7 @@ It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold f
   Step 3 of §12 keeps every check that needs no credential.
   The checks that need one (the GitHub identity, the holds for a connection and for access, the facts of the registration) go to the central executor: the runner sends `POST /v1/device/central-checks` with the guest's `params` item and its own `gitstate` item, then reads the executor's answer (`kind` `check`) with `peek`, opens it with its device key and takes it.
   For `github.commit` the answer names the local tree SHA, the tracked artefacts and `no_changes`, for `github.merge_base` `workspace_dirty` or the pass, as the runner's own pre-check named them.
-  It holds, rejects or registers by that answer exactly as by its own checks today; an answer `executor_id` null sends the operation down the pipeline of §12 without hand-over; a lost answer (`check_lost`, `params_lost`) fails the pre-check retryable, since nothing ran.
+  It holds, rejects or registers by that answer exactly as by its own checks today; a lost answer (`check_lost`, `params_lost`) fails the pre-check retryable, since nothing ran.
 - **Registration.**
   Step 5 of §12 with `handover: true` and the session's boot key, without content; the dedupe tag from the dedupe fields of the pre-check answer (for `github.commit` the local tree SHA, as today).
 - **Execution and result.**
@@ -5571,11 +5573,12 @@ It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold f
   When the section `central.routed` of its desired state shows it ended, it reads the result (`kind` `result`) with `peek`, hands the sealed result to the guest, which opens it and answers the session, and takes it only then.
   It writes the git metadata of the stored form (`runner.merge_prep`, `runner.workspace_state`, the base commit and the modes of a checkout) into its store as after its own execution.
   A lost result (`result_lost`, also a seal the guest's current boot key cannot open) is asked for again with `redeliver` and the session's current boot key: the operation ran, so it is never failed as retryable.
-  Only when no re-delivery comes within 30 minutes, or the executor answers that its copy is gone, does the runner fail the operation `answer_lost`, whose message says that it ran and that its effect is checked before it is asked again.
+  Only when no re-delivery comes within 30 minutes, or the executor answers `result_gone` (it keeps its copy at least 30 minutes after the operation ended), does the runner fail the operation `answer_lost`, whose message says that it ran and that its effect is checked before it is asked again.
 - **Archives.**
   The trees and bundles downwards and the commit snapshot, the workspace listing and the keeper's export upwards take the chunked form of 04-crypto.md §4.15f; the runner carries the parts and opens none, over the transport D-538-6 decides.
 - **Outcome reads.**
-  Once the hub names `pull_outcomes`, the runner stops reading outcomes (`contexts/outcomes.py`) and hands nothing new: the central executor opens the link bodies the hub holds under the workgroup key (`POST /v1/device/pr-links`, 04-crypto.md §4.11a).
+  Once the hub names `pull_outcomes`, the runner stops reading outcomes (`contexts/outcomes.py`) and hands nothing new: the central executor opens the link bodies the hub holds under the workgroup key (`POST /v1/device/pr-links`, 04-crypto.md §4.11a) and reports the outcomes with the review facts of ADR-1153 (`reviews` on the hub's `read_reviews`).
+  The obligation's instruction stays with the runner of the task's newest main session: for every entry of `central.obligations` in its desired state it hands the instruction to that session as it does today after its own report, and reports `instructed` with an item of `POST /v1/device/pr-outcomes` for that session that repeats the entry's `outcome`.
 - **Branch keeper.**
   For a handed-over session the hub times the round and the central executor reads, merges, signs and pushes; the runner only carries the sealed export and import.
   The keeper of §12.1 runs as today for every other session.

@@ -692,7 +692,7 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 
 - The session's runner marks a registration `handover: true` only for a session whose guest reported a boot key (section 3) and runs a guest with the guest change of P4, `ADR-538-P4-transfer`.
 - Such a registration also names the boot key the runner holds for the session, the key the result of point 3 is sealed to.
-- That guest change brings the guest's part of this section: it holds the central executors' keys the runner hands it, seals the items of point 2 and opens the results of point 3.
+- That guest change brings the guest's part of this section: it takes the key of the executor the hub named for an operation from the runner, seals the items of point 2 to it and opens the results of point 3.
 - The hub routes a credential operation to a central executor only when its registration names `handover: true` and the registering runner announced `central.handover`; the executor is the one that answered the operation's pre-check, chosen by the rule of P1 (03-api.md §8.3).
 - A registration without `handover` is executed by the session's device as before, also from a runner that announced `central.handover`.
 - So a guest without a boot key, or without the guest change of P4, keeps the old path, as section 4 says: the runner "does not switch that session".
@@ -701,15 +701,20 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 
 **2. Content up: sealed to the central executors.**
 
-- What the stored form of an operation leaves out (03-api.md §10, "Stored forms": for example the `body` of `web.request`) is sealed by the guest to the central executors (04-crypto.md §4.15g) and carried with the pre-check request.
+- What the stored form of an operation leaves out (03-api.md §10, "Stored forms": for example the `body` of `web.request`) is sealed by the guest to the central executor the hub named (04-crypto.md §4.15g) and carried with the pre-check request.
 - The executor that answers the pre-check keeps that content sealed to itself, and the registration routes the operation to that executor (03-api.md §8.3); the registration itself carries no content.
 - The workspace content an operation needs goes up as an archive (point 3, point 5).
 - The hub keeps such an item only in its memory and never stores it.
-- An item is sealed once under a fresh data key, and only that key is sealed to each executor, so its size does not grow with the number of executors.
-- Before P5 the recipients are one key entry per valid central executor, as section 1 defines "sealed to the central executor", at most 8 of them.
+- The hub, not the device, decides which central executor takes an operation (rule E-76): before the pre-check the session's device asks the hub for the operation's route, and the hub names one executor by the rule of P1 (03-api.md §4.16a, `central-checks/route`).
+- The device only checks that executor's central certificate and device key against its own verified platform log, and the guest seals the item and every archive of the operation to exactly that executor; the registration routes the operation to it.
+- An item is sealed once under a fresh data key, and only that key is sealed to the executor, so the format stays the same when an item later has more recipients (from P5 the central platform key).
+- This narrows "sealed to the central executor" of section 1 for the content of one operation: before P5 one recipient, the executor the hub named, instead of one entry per valid central executor.
+- What section 1 protects - that a replaced executor loses nothing - holds for what is stored; the content of an operation is never stored, and a replaced executor loses only an open operation, as follows.
+- When the named executor goes offline or loses its certificate before it answered the pre-check, the pre-check fails `check_lost`; when that happens between the answer and the registration, the registration is `rejected` with `params_lost`; both mean that nothing ran, both are retryable, and a new attempt starts with a new route.
+- An operation the executor accepted and then lost keeps the rule of P1: it waits until the session's device reports it `expired` (03-api.md §4.16a).
 - Every request and every answer of the protocol stays within the hub's default body limit of 1 MiB, so no call of it is a large transfer of ADR-1191 §5; what is larger is an archive of point 3.
-- The executors' keys come from the central certificates of the desired state and the device keys of the runner's verified platform log; the runner hands them to the guest.
-- For the guest they are unauthenticated exactly as 04-crypto.md §4.15b says for the boot key: a runner whose host is compromised can name a key of its own, and gains only what it reads in plaintext until P7 anyway (section 4a).
+- The named executor's key comes from its central certificate in the desired state and the device key of the runner's verified platform log; the runner hands it to the guest.
+- For the guest it is unauthenticated exactly as 04-crypto.md §4.15b says for the boot key: a runner whose host is compromised can name a key of its own, and gains only what it reads in plaintext until P7 anyway (section 4a).
 - The executor executes only parameters whose stored form equals the `params` of the operation's `operation.params` event, so an item cannot change what the hub registered.
 
 **3. Results down: sealed to the boot key.**
@@ -721,7 +726,8 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - A restart of the hub loses what it held, and what that means depends on whether the operation ran, as for the laptop bridge (`params_lost`, `answer_lost`):
   - lost parameters or a lost pre-check answer: nothing ran, so the executor answers the pre-check `params_lost`, or the session's device fails it `check_lost`, both retryable;
   - a lost result: the operation ran, so it is never failed as retryable; the session's device asks for the result again, and the executor answers from its own sealed copy, sealed anew to the session's current boot key;
-  - only when that re-delivery fails too (the executor's copy is gone or it does not answer within the relay's time) does the session's device fail the operation `answer_lost`, whose message says that it ran and that its effect must be checked before it is asked again.
+  - the executor keeps its own sealed copy at least 30 minutes after the operation ended (the relay's time), and answers a re-delivery it can no longer serve with `result_gone` (03-api.md §4.16a);
+  - only when that re-delivery fails too (`result_gone`, or no answer within the relay's time) does the session's device fail the operation `answer_lost`, whose message says that it ran and that its effect must be checked before it is asked again.
 - A large archive takes the chunked form of 04-crypto.md §4.15f: one random data key per transfer, sealed once to each recipient, and parts bound to the operation, the session and their number.
 - Large archives downwards are the trees of `github.checkout` and `github.merge_base`, the bundle of `github.bundle` and the branch keeper's import.
 - Large archives upwards are the commit snapshot of `github.commit`, the workspace listing of `github.merge_base` (point 5) and the keeper's export.
@@ -731,7 +737,7 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 **4. Git metadata of a session.**
 
 - The facts the runner keeps per session and repository today are paths, blob SHAs, counts and commit IDs, no copies of code (E-67): the preparation of a merge (`runner.merge_prep`), the workspace digest, the base commit (`checkout.base_sha`) and whether the directory holds git's modes (`checkout.modes_kept`).
-- For a handed-over operation the session's runner seals them with the parameters to the central executors (04-crypto.md §4.15g, kind `gitstate`).
+- For a handed-over operation the session's runner seals them with the parameters to the executor the hub named (04-crypto.md §4.15g, kind `gitstate`).
 - The executor returns the new values in clear inside the stored form of the result, which the result event seals under the workgroup key as every event, so the session's device keeps them in its store as today.
 
 **5. Pre-checks and the facts of the registration.**
@@ -742,7 +748,7 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - The runner then registers with those facts, holds or rejects as today; registration, rights and dedupe at the hub do not change.
 - The workspace: the runner of a handed-over session reads no workspace for an operation; the guest takes the one snapshot or export at the operation's request, before the pre-check, as the runner takes it today (05-runner.md §12 step 3).
 - The guest hands the runner its metadata for the checks that need no credential: the number of files and bytes, the workspace digest of `runner.merge_prep` (paths, blob SHAs and modes, E-67) and the outcome of the secret scan with the same patterns.
-- `github.commit`: the snapshot goes up sealed to the executors (kind `commit_snapshot`) with the pre-check request; the executor compares it with the parent tree and answers the local tree SHA, the tracked artefacts and `no_changes` in the pre-check answer, and the runner takes the tree SHA as the dedupe field as today.
+- `github.commit`: the snapshot goes up sealed to the named executor (kind `commit_snapshot`) with the pre-check request; the executor compares it with the parent tree and answers the local tree SHA, the tracked artefacts and `no_changes` in the pre-check answer, and the runner takes the tree SHA as the dedupe field as today.
 - The executor keeps that snapshot for the execution, so the commit uses exactly the snapshot the checks saw.
 - `github.merge_base`: the guest's export goes up as a listing of paths, blob SHAs and modes without content (kind `workspace_listing`); the executor compares it with the head's tree and the stored digest of the `gitstate` item and answers `workspace_dirty` or passes.
 - On execution it sends down only the files that differ from that listing (kind `merge_base`), as the runner's import of only the changes does today.
@@ -751,15 +757,19 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 
 - Following REVIEW.md "Use what already exists", the outcome reads use the links the hub already holds: the bodies of `hub.pr_link` and `hub.pr_involvement`, sealed under the workgroup key (04-crypto.md §4.11a) and registered by the session's device with `POST /v1/device/pr-links` (03-api.md §6.1).
 - The central executor holds the workgroup key of every organization with platform access (section 4a), so it opens these bodies itself; nothing new is handed to it.
-- The hub names to it the links of sessions on platform devices whose outcome is not final, at most one page (`PAGE`) per desired state, oldest read first (03-api.md §4.16a, E-87 and ADR-1191 §6).
-- The central executor reads the outcome with the acting person's identity and reports it with `POST /v1/device/pr-outcomes` (03-api.md §6.1, accepted from P1).
-- A runner stops reading outcomes itself once the hub names `pull_outcomes` in the flag of the desired state.
+- The hub names to it the links of sessions on platform devices whose outcome is not final or whose review facts it orders read (`read_reviews`), at most one page (`PAGE`) per desired state, least recently read first (03-api.md §4.16a, E-87 and ADR-1191 §6).
+- The central executor reads the outcome with the acting person's identity and reports it with `POST /v1/device/pr-outcomes` (03-api.md §6.1, accepted from P1), with everything ADR-1153 asks of the reporting device.
+- For a merged pull request that is the review facts `reviews {review1, review2}` at the merged head when the hub orders them (`read_reviews`), and `pull {repo, number}` in clear for a core repository the hub names in `core_repos`.
+- The obligation of ADR-1153 (`hub.merge_obligation`) opens from those facts as today.
+- Its instruction (`obligation.instruct`) goes to the task's newest main session, which runs on a runner device, not on the executor: the hub names the obligation to that session's device in its desired state (`obligations`, at most `PAGE`), and that device hands the instruction to the session as the reporting device does today.
+- That device then reports `instructed` with an item of `POST /v1/device/pr-outcomes` for its own session that repeats the link's stored outcome, as a device reports it today.
+- A runner stops reading outcomes itself once the hub names `pull_outcomes` in the flag of the desired state; it keeps handing the obligation's instruction to its sessions.
 
 **7. Branch keeper.**
 
 - The timing of the keeper's round is the hub's, by the amendment of ADR-820 to section 6 (header of this decision).
 - That amendment supersedes "the runner keeps only the timing of the round" of section 2, "the keeper's timing stays" of section 6 and "the runner keeps the timing of the round" of section 10.
-- The hub names the round of a handed-over session to the central executor; the executor reads, merges, signs with the identity's key or the organization's App and moves the branch.
+- The hub names the round of a handed-over session to one central executor, which the export is sealed to; the executor reads, merges, signs with the identity's key or the organization's App and moves the branch.
 - The export of the workspace goes up as in point 2 (kind `keeper_export`) and the merged files come down as in point 3 (kind `keeper_import`), both in the chunked form and over the transport of Q1.
 - A session that is not handed over keeps the keeper of today.
 

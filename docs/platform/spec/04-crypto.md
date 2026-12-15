@@ -1335,6 +1335,7 @@ The same section defines the pre-check answer for the session's runner and the c
   The executor's own copy is the same seal to its own device `kem`, with its device ID as `recipient`; from P5 to the central platform key (ADR-538 §5).
 - **Re-delivery.**
   When the session's device asks for a result again (03-api.md §4.16a), the executor opens its own copy and seals the same body anew to the boot key the request names, the session's current one; the operation is not run again.
+  The executor keeps its own copy at least 30 minutes after the operation ended; a re-delivery it can no longer serve is answered `result_gone`, without a seal.
 - **At the guest.**
   The guest opens it with the boot key of this start and takes it only when `fields` name this operation and this session and the body names the operation's type; any other form is `request_invalid`.
   A seal the boot key of this start cannot open (`hpke_short`, `decrypt_failed`: a result for an earlier boot key) is treated as a lost result: the session's device asks for its re-delivery to the current boot key, and fails the operation `answer_lost` (it ran; its effect is checked before it is asked again) only when the re-delivery fails as well.
@@ -1346,7 +1347,7 @@ The same section defines the pre-check answer for the session's runner and the c
   The sender draws a data key `K` of 32 random bytes for one transfer and never uses it for another.
   `header = {"bytes", "direction", "kind", "operation_id", "parts", "session_id", "sha256", "v": 1}`: `direction` `down` (executor to guest) or `up` (guest to executor), `kind` one of `checkout`, `bundle`, `merge_base`, `keeper_import` (`down`) or `commit_snapshot`, `workspace_listing`, `keeper_export` (`up`), `bytes` and `sha256` (b64u) of the whole plaintext archive, `parts` its number of parts.
   `commit_snapshot` is the plain tar of the one snapshot of a `github.commit` with its modes, `workspace_listing` the export of a `github.merge_base` as canonical lines `path\0blob\0mode` without content, `keeper_export` the plain tar of the keeper's export (ADR-538 §4b points 5 and 7).
-  `K` is sealed once to each recipient: the single-shot HPKE seal of §1 to the boot key (`down`) or to the device `kem` of each central executor, at most 8 (`up`, §4.15g), `info = P‖"transfer-key\0"‖canonical(header + {"recipient"})`, empty AAD, body `K`.
+  `K` is sealed once to each recipient: the single-shot HPKE seal of §1 to the boot key (`down`) or to the device `kem` of the central executor the hub named for the operation or the keeper's round (`up`, §4.15g), `info = P‖"transfer-key\0"‖canonical(header + {"recipient"})`, empty AAD, body `K`.
   Part `i` (from 0) is `nonce(12) ‖ AES-256-GCM(K, nonce, part plaintext, AAD = P‖"transfer-part\0"‖canonical(header + {"part": i}))`, each part's plaintext at most 1 MiB.
   The receiver writes nothing before every part opened in order and the whole plaintext matches `bytes` and `sha256`.
 - **Transport.**
@@ -1355,29 +1356,30 @@ The same section defines the pre-check answer for the session's runner and the c
 - **Vectors.**
   The step that builds this format adds its vectors to `contracts/vectors/`: a boot key, a sealed result and its body, a re-delivered result, a pre-check answer, an archive of two parts with its key items, and a result under another operation's `info`, a changed byte, a missing and a reordered part, each with its error.
 
-### 4.15g Item sealed by the guest to the central executors **(new, ADR-538 §4b, step P4, rule E-62)**
+### 4.15g Item sealed by the guest to the central executor **(new, ADR-538 §4b, step P4, rule E-62)**
 
-Content a handed-over operation needs and the stored form leaves out, sealed "to the central executor" (ADR-538 §1): before P5 one key entry per valid central executor, sealed to its device `kem`; from P5 to the central platform key.
+Content a handed-over operation needs and the stored form leaves out, sealed to the one central executor the hub named for the operation (03-api.md §4.16a, `central-checks/route`): before P5 to its device `kem`; from P5 to the central platform key.
+This narrows "sealed to the central executor" of ADR-538 §1 (one entry per valid executor) for the content of one operation, which is never stored (ADR-538 §4b point 2).
 The guest seals the parameters; the session's runner seals with the same form the git metadata it keeps itself.
 The workspace content goes up in the chunked form of §4.15f (`commit_snapshot`, `workspace_listing`, `keeper_export`), never as such an item.
 
-- **Recipients.**
-  The runner names them to the guest from the central certificates of the desired state (§4.15a) and the device keys of its own verified platform log, and seals only for executors whose certificate it verified itself; at most 8.
-  The guest cannot check them: as §4.15b says for the boot key, a runner whose host is compromised can name a key of its own, and gains only what it reads in plaintext until P7 anyway (ADR-538 §4a).
+- **Recipient.**
+  The hub names it; the runner checks its central certificate (§4.15a) and its device key at the named `seq` against its own verified platform log, and hands that key to the guest; it chooses no recipient.
+  The guest cannot check it: as §4.15b says for the boot key, a runner whose host is compromised can name a key of its own, and gains only what it reads in plaintext until P7 anyway (ADR-538 §4a).
 - **Fields.**
   `fields = {"kind", "operation_id", "sender", "session_id", "v": 1}`: `kind` `params` (the whole parameters, `sender` `guest`) or `gitstate` (the session's git metadata of ADR-538 §4b point 4, `sender` `runner`).
 - **Body.**
   Body JSON: `params` `{"params"}`; `gitstate` `{"base_sha", "merge_prep", "modes_kept", "workspace_digest"}`, each null when the runner holds none.
-- **Sealing: content once, the key per executor.**
+- **Sealing: the content once, the key to the recipient.**
   The sender draws a data key `K` of 32 random bytes for one item and never uses it for another.
-  `content = nonce(12) ‖ AES-256-GCM(K, nonce, body, AAD = P‖"central-item\0"‖canonical(fields))`, at most 256 KiB, sealed once whatever the number of executors.
-  `keys = [{device, seq, sealed}]`, one entry per recipient: the single-shot HPKE seal of §1 of `K` to the recipient's device `kem` of certification `seq`, `enc(32) ‖ ct`, empty AAD, `info = P‖"central-item-key\0"‖canonical(fields + {"executor": device})`.
-  An item is `{fields, content, keys}`; the items of one request together stay within the hub's default body limit of 1 MiB (03-api.md §4.16a, ADR-1191 §5).
+  `content = nonce(12) ‖ AES-256-GCM(K, nonce, body, AAD = P‖"central-item\0"‖canonical(fields))`, at most 256 KiB.
+  `keys = [{device, seq, sealed}]` with exactly one entry before P5, the named executor: the single-shot HPKE seal of §1 of `K` to its device `kem` of certification `seq`, `enc(32) ‖ ct`, empty AAD, `info = P‖"central-item-key\0"‖canonical(fields + {"executor": device})`.
+  An item is `{fields, content, keys}`; the items of one request together stay within the hub's default body limit of 1 MiB (03-api.md §4.16a, ADR-1191 §5), and the hub refuses an item whose key entry names another device or certification than the route (`params_invalid`).
 - **At the executor.**
-  It opens only its own key entry and takes an item only when `fields` name the operation the hub routed to it and that operation's session, and refuses any other with `params_invalid`.
+  It opens its key entry and takes an item only when `fields` name the operation the hub named it for and that operation's session, and refuses any other with `params_invalid`.
   It executes only parameters whose stored form (03-api.md §10) equals the `params` of the operation's `operation.params` event, else it fails the operation `params_invalid`: an item can carry content, never change what the hub registered.
 - **Vectors.**
-  The step that builds this format adds its vectors to `contracts/vectors/`: two executor keys, an item of each kind with both key entries, and an item of another operation, a key entry under another executor's `info` and a changed byte of the content and of a key, each with its error.
+  The step that builds this format adds its vectors to `contracts/vectors/`: two executor keys, an item of each kind sealed to the first, and an item of another operation, a key entry under the second executor's `info` and a changed byte of the content and of a key, each with its error.
 
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
