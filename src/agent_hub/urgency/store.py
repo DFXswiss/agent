@@ -7,8 +7,9 @@
   with the audit `session.urgency_released` and the log line `urgency.released` (actor `hub`, with the task and the
   session; logger `agent_hub.scheduler`, beside `access.chosen`). The caller holds the task's row lock and writes in
   the transaction that records the order (`agent_hub.models.access.decide`, section 6 point 4).
-- `end_ended` ends the open holds of sessions that ended (cause `ended`; the job `urgency.sweep`), `end_switched_off`
-  those of live sessions while the switch is off (cause `switch_off`; the same job).
+- `end_ended` ends the open holds of sessions that ended (cause `ended`; the job `urgency.sweep`), one task per short
+  transaction (`holds_by_task`, `end_task`); the same job ends those of live sessions while the switch is off (cause
+  `switch_off`, `agent_hub.urgency.jobs.switched_off`).
 - `open_counts` (the open holds of live sessions) and `totals` (every hold so far), per urgency, for the hub's
   textfile (`agent_hub_urgency_holds`, `agent_hub_urgency_holds_total`, section 8 point 3).
 - `task_hold` is the open hold of a task for `GET /v1/tasks/{task}` (section 7 point 2), `summary_holds` the line of
@@ -29,6 +30,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Sequence
+from itertools import groupby
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -230,29 +232,6 @@ ENDED = (
 )
 
 
-def end_ended(connection: Connection, now: datetime) -> int:
-    """End the open holds of the sessions that ended (cause `ended`, no figure); how many ended here. The holds are
-    read without a lock, then the task rows are locked, in the order of their IDs, before the first audit row takes the
-    lock of the audit chain; a hold the periodic review released in between (`_end`) is not counted."""
-    found = [_hold(row) for row in connection.execute(ENDED, (list(ENDED_STATES),)).fetchall()]
-    return len(_end_all(connection, found, cause=rule.ENDED, now=now))
-
-
-def _end_all(connection: Connection, found: Sequence[OpenHold], *, cause: str, now: datetime) -> list[OpenHold]:
-    """End the holds `found` (in the order of their tasks and IDs) with `cause` and no figure; the ones ended here. The
-    task rows are locked first, in that order, before the first audit row takes the lock of the audit chain; a hold
-    another transaction ended in between (`_end`) is left out."""
-    tasks: dict[UUID, TaskRow] = {}
-    for opened in found:
-        if opened.task_id not in tasks:
-            locked = lock_task(connection, opened.task_id)
-            assert locked is not None  # the hub never deletes a task
-            tasks[opened.task_id] = locked
-    return [
-        opened for opened in found if _end(connection, tasks[opened.task_id], opened, cause=cause, free=None, now=now)
-    ]
-
-
 LIVE_HELD = (
     f"SELECT {', '.join(f'h.{name.strip()}' for name in COLUMNS.split(','))} FROM hub.urgency_hold h"
     " JOIN hub.session s ON s.id = h.session_id WHERE h.released_at IS NULL AND s.state <> ALL(%s)"
@@ -261,13 +240,39 @@ LIVE_HELD = (
 """The open holds of live sessions (the partial index of the open holds), in the order of their tasks and IDs."""
 
 
-def end_switched_off(connection: Connection, now: datetime) -> list[UUID]:
-    """End the open holds of live sessions while the switch is off (cause `switch_off`, no figure; section 9 point 2),
-    as `end_ended` does; the sessions whose hold ended here. Their orders still wait as held: the job decides again for
-    these sessions afterwards (`agent_hub.urgency.jobs.sweep`), and that decision, which finds no hold, gives the
-    walk's order, clears the session's wait and derives the task again."""
-    found = [_hold(row) for row in connection.execute(LIVE_HELD, (list(ENDED_STATES),)).fetchall()]
-    return [opened.session_id for opened in _end_all(connection, found, cause=rule.SWITCH_OFF, now=now)]
+def holds_by_task(connection: Connection, *, live: bool) -> list[list[OpenHold]]:
+    """The open holds of the sessions that ended (`ENDED`), or with `live` of the live ones (`LIVE_HELD`), grouped by
+    task in the order of the tasks' and the holds' IDs; read in a short transaction of its own that locks nothing."""
+    with connection.transaction():
+        rows = connection.execute(LIVE_HELD if live else ENDED, (list(ENDED_STATES),)).fetchall()
+    return [list(found) for _task, found in groupby((_hold(row) for row in rows), key=lambda opened: opened.task_id)]
+
+
+def end_task(connection: Connection, found: Sequence[OpenHold], *, cause: str, now: datetime) -> list[OpenHold]:
+    """End the open holds `found` of one task with `cause` and no figure; the ones ended here. The task row is locked
+    once, before the first audit row takes the lock of the audit chain; a hold another transaction ended in between
+    (`_end`) is left out. The caller holds the transaction: one per task (`end_ended`, `agent_hub.urgency.jobs`)."""
+    task = lock_task(connection, found[0].task_id)
+    assert task is not None  # the hub never deletes a task
+    return [opened for opened in found if _end(connection, task, opened, cause=cause, free=None, now=now)]
+
+
+def end_ended(connection: Connection, now: datetime) -> int:
+    """End the open holds of the sessions that ended (cause `ended`, no figure); how many ended here. The holds are
+    read without a lock (`holds_by_task`), then each task's holds end in a short transaction of their own
+    (`end_task`), so the job holds a task row and the lock of the audit chain only for the holds of one task at a time
+    (ADR-1191 section 3); a task that fails is logged and stops no other. A hold the periodic review released in between
+    (`_end`) is not counted."""
+    ended = 0
+    for found in holds_by_task(connection, live=False):
+        try:
+            with connection.transaction():
+                ended += len(end_task(connection, found, cause=rule.ENDED, now=now))
+        except Exception as error:
+            LOG.warning(
+                "urgency.end_failed task=%s cause=%s error=%s", found[0].task_id, rule.ENDED, type(error).__name__
+            )
+    return ended
 
 
 LIVE_OPEN = (
