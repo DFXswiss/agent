@@ -6,7 +6,7 @@ Extends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (its revi
 - [KONZEPT](../KONZEPT.md): [E-80](../KONZEPT.md#e-80)
 - Deviates from DESIGN.md: no
 - Summary: No path of the platform takes a pull request out of draft unless a valid Review 1 and a clean Review 2 comment of exactly its current head exist, and never on a repository whose A38 guard owns Ready.
-  A new pull request is always a draft.
+  The pull requests of a task are always opened as drafts; only the release pull requests of the CI controller are not (decision 6).
   The pre-check, the executor and the GitHub client each refuse every other Ready with `rights_denied` and `ready_rule=<code>`.
 
 (Numbered after its pull request, `adr/README.md`.)

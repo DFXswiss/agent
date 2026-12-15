@@ -31,6 +31,7 @@ from agent_runner.github.client import (
     graphql_url,
     refused_here,
 )
+from agent_runner.github.label_names import DECODE_ROUNDS
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.vaultuse import web
@@ -770,6 +771,82 @@ def test_the_client_sends_writes_whose_path_only_ends_in_pulls() -> None:
 
     asyncio.run(main())
     assert sent == [f"{method} {path.partition('?')[0]}" for method, path, _body in NOT_ROUTES]
+
+
+# --- a path still escaped after decoding counts as a create (fail closed) ----------------------------------------------
+
+
+DEEP = "%" + "25" * (DECODE_ROUNDS + 1)
+"""An escape that is still an escape after `label_names.DECODE_ROUNDS` decodings (also after one decoding more, as
+`web.request` reads the path of its URL decoded)."""
+ESCAPED = [f"/repos/o/r/{DEEP}41", f"/repos/o/r/{DEEP}70ulls", f"/repositories/7/{DEEP}70ulls/1"]
+
+
+@pytest.mark.parametrize("path", ESCAPED)
+def test_a_path_still_escaped_after_decoding_is_a_create(path: str) -> None:
+    """`_rest`: a write whose path does not decode to the end is judged as a create, whatever it names: refused unless
+    its body asks for a draft; no permit names `create:escaped`."""
+    assert ready_shapes.pull_routes(path)[1] is True
+    for body in ({"title": "t"}, {"draft": False}, None, "draft=true"):
+        found = ready_shapes.shape("POST", path, body)
+        assert found is not None and found.kind == "create" and "create:escaped" in found.ids
+        assert ready_shapes.refusal("PATCH", path, body) == ready_shapes.MESSAGE
+    assert ready_shapes.shape("POST", path, {"draft": True}) is None
+    token = ready_shapes.PERMIT.set(frozenset({ready_shapes.pull_key("o/r", 1), "create:escaped:other"}))
+    try:
+        assert ready_shapes.refusal("PATCH", path, {"draft": False}) == ready_shapes.MESSAGE
+    finally:
+        ready_shapes.PERMIT.reset(token)
+
+
+@pytest.mark.parametrize("path", ESCAPED)
+def test_a_draft_in_the_query_of_a_path_still_escaped_is_refused(path: str) -> None:
+    """`query_refusal`: on a path that does not decode to the end, `draft` with anything but `true` is refused."""
+    assert ready_shapes.query_refusal("PATCH", path, "draft=false") == ready_shapes.MESSAGE
+    assert ready_shapes.query_refusal("POST", path, "a=1&draft=0") == ready_shapes.MESSAGE
+    assert ready_shapes.query_refusal("POST", path, "draft=true") is None
+    assert ready_shapes.query_refusal("POST", path, "a=1") is None
+    assert ready_shapes.query_refusal("GET", path, "draft=false") is None
+
+
+def test_the_client_sends_nothing_on_a_path_still_escaped() -> None:
+    """The client refuses such a write before anything is sent."""
+    sent: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(f"{request.method} {request.url.path}")
+        return httpx.Response(200, json={})
+
+    async def main() -> None:
+        async with mock_client(handle) as client:
+            for path in ESCAPED:
+                with pytest.raises(ReadyRefused):
+                    await client.request("POST", path, body={"title": "t"})
+                with pytest.raises(ReadyRefused):
+                    await client.request("PATCH", path, body={"title": "t"}, params={"draft": "false"})
+
+    asyncio.run(main())
+    assert sent == []
+
+
+@pytest.mark.parametrize("path", ESCAPED)
+@pytest.mark.parametrize("body", [json.dumps({"title": "t"}), json.dumps({"draft": False}), "title=t", "[1]"])
+def test_a_web_request_to_a_path_still_escaped_is_refused(path: str, body: str) -> None:
+    """`web.check`: the same path in a web request is refused, with a JSON body and with one that is no JSON object."""
+    with pytest.raises(CheckFailed) as failed:
+        web.check(web_params("POST", f"{GH}{path}", body))
+    assert failed.value.code == "rights_denied"
+    assert failed.value.message == ready_shapes.MESSAGE
+
+
+def test_web_refusal_judges_a_path_still_escaped() -> None:
+    """`web_refusal` on its own: the escaped path with a body that is no JSON object, with a JSON object without a
+    draft, and with `draft` false in its query is refused; a draft passes."""
+    path, drafted = ESCAPED[1], json.dumps({"draft": True})
+    assert ready_shapes.web_refusal("POST", path, "title=t", None) == ready_shapes.MESSAGE
+    assert ready_shapes.web_refusal("POST", path, json.dumps({"title": "t"}), None) == ready_shapes.MESSAGE
+    assert ready_shapes.web_refusal("POST", path, drafted, None, "draft=false") == ready_shapes.MESSAGE
+    assert ready_shapes.web_refusal("POST", path, drafted, None) is None
 
 
 def test_a_client_refusal_is_raised_on_past_the_handlers_of_github_answers() -> None:
