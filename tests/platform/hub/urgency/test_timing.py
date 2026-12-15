@@ -13,9 +13,14 @@ does every statement behind them.
   `store.task_hold`, `store.summary_holds`, `attention.store.refresh`, the decision's read `rule.kept_figure`), each on
   its own, and the
   job's pass of one organization (reported, not bound).
-- The calls that decide accesses (`test_every_decision_call_holds_the_bound`): placement, consent, a change of the
-  task's model, of the owner's settings, a credential store and an outbox push, with several live sessions of one
-  owner in one organization.
+- The calls that decide accesses: placement, consent, a change of the task's model, of the owner's settings, a
+  credential store and an outbox push, with several live sessions of one owner in one organization, in two scenarios
+  (ADR-1191 section 6: an open call must not become slower). STEADY, every session's order stays as it is in the
+  call: with nothing held (`test_steady_decision_calls_with_nothing_held`) and with every session held and staying
+  held (`test_steady_decision_calls_with_every_session_held`). CHANGE, the outbox push changes the order of every
+  session (`test_change_decision_call`): a reading that uses the subscription up begins a quota wait of every session
+  and the next one ends it - on the base's own code by that mechanism alone, with the rule the hold of every session
+  ends and begins with it. Each row also names the access rows and the audit rows a request writes.
 
 The volume (`VOLUME`) is that of the largest workgroup: `TASKS` tasks with `SESSIONS_PER_TASK` main sessions each
 (200,000 sessions), a hold that ended for every second session (100,000 rows of `hub.urgency_hold`), `OPEN` live main
@@ -243,13 +248,16 @@ def _new_record(keys: Keys, writer: Actor, record_id: str) -> dict[str, Any]:
     return {"record": sealed, "expected_version": 0}
 
 
-def _pushes(keys: Keys, writer: Actor, sessions: list[str]) -> tuple[Callable[[], None], Callable[[], None]]:
+def _pushes(
+    keys: Keys, writer: Actor, sessions: list[str], readings: tuple[float, float]
+) -> tuple[Callable[[], None], Callable[[], None]]:
     """The two calls whose decisions run after their commit, through their routes: `POST /v1/device/outbox` with a
-    reading of the subscription the sessions run on (100 % and 99 % in turn, so the hub decides again for all of them)
-    and `PUT /v1/subscriptions/{id}` with a new record of the owner (the hub decides again for the owner's sessions)."""
+    reading of the subscription the sessions run on (`readings` in turn, so the hub decides again for all of them:
+    `STEADY_READINGS` leave every order as it is, `CHANGE_READINGS` begin and end a quota wait of every session) and
+    `PUT /v1/subscriptions/{id}` with a new record of the owner (the hub decides again for the owner's sessions)."""
     [(record,)] = keys.rows("SELECT DISTINCT key FROM hub.session_access WHERE session_id = ANY(%s)", sessions)
     meter = keys.bill.meter
-    used = iter([100.0, 99.0] * ROUNDS)
+    used = iter(list(readings) * ROUNDS)
 
     def push_reading() -> None:
         meter.desk.online(meter.low)  # the polling device is online at its reading
@@ -285,18 +293,50 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.unbind()
 
 
-@pytest.mark.usefixtures("bound")
-def test_every_decision_call_holds_the_bound(keys: Keys, owner: psycopg.Connection[Any]) -> None:
-    """ADR-1148 section 4 under ADR-1191: the hub calls that decide a session's access, at production's volume, with
-    `LIVE` + `MAINS` live sessions of one owner in one organization whose figure is below every threshold (each
-    session held by the rule once the job kept the figure), the figure over `SUBSCRIPTIONS` subscriptions. The
-    credential store and the outbox push are measured through their routes, `PUT /v1/subscriptions/{id}` (a new
-    record of the owner: the hub decides again for every live session of the owner after the commit) and
-    `POST /v1/device/outbox` (a reading of the subscription the sessions run on, 100 % and 99 % in turn: the hub decides
-    again for every session on it after the commit of the push)."""
+STEADY_READINGS = (40.0, 41.0)
+"""Readings of the outbox push that leave every session's order as it is."""
+CHANGE_READINGS = (100.0, 99.0)
+"""Readings of the outbox push that begin (the subscription used up) and end a quota wait of every session."""
+HELD_USED = 95.0
+"""Use of each further subscription that puts the organization's figure below every threshold but `high`'s (5 %)."""
+FREE_USED = 50.0
+"""Use of each further subscription that puts the figure above every threshold (50 %): nothing is held."""
+WRITES = "SELECT (SELECT count(*) FROM hub.session_access), (SELECT count(*) FROM hub.audit)"
+"""The access rows and the audit rows written so far."""
+
+
+def _writes(keys: Keys, call: Callable[[], Any]) -> tuple[list[float], float, float]:
+    """`measured(call)` with the access rows and the audit rows a measured request writes, on average."""
+    [before] = keys.rows(WRITES)
+    times = measured(call)
+    [after] = keys.rows(WRITES)
+    return times, (after[0] - before[0]) / (ROUNDS + 1), (after[1] - before[1]) / (ROUNDS + 1)
+
+
+def _held(keys: Keys, sessions: list[str]) -> int:
+    """How many of `sessions` have an open hold."""
+    [(count,)] = keys.rows(
+        "SELECT count(*) FROM hub.urgency_hold WHERE session_id = ANY(%s) AND released_at IS NULL", sessions
+    )
+    return int(count)
+
+
+def _report(figures: dict[str, tuple[list[float], float, float]]) -> str:
+    return "\n".join(
+        f"| `{name}` | {ROUNDS} | {sorted(times)[len(times) // 2]:.1f} | {max(times):.1f} | {rows:.1f} | {audits:.1f} |"
+        for name, (times, rows, audits) in figures.items()
+    )
+
+
+def _scene(
+    keys: Keys, owner: psycopg.Connection[Any], used: float, subscriptions: int = SUBSCRIPTIONS
+) -> tuple[Actor, str, list[str]]:
+    """The scene of the decision calls at production's volume: `LIVE` + `MAINS` live sessions of one owner in one
+    organization on its subscriptions, `subscriptions` further subscriptions each used `used` percent, every order
+    decided and - with the rule - the figure kept by the job and the decisions made again on it."""
     writer = keys.bill.scene.writer
-    for _ in range(SUBSCRIPTIONS):
-        _further(keys, writer.id, 95.0)
+    for _ in range(subscriptions):
+        _further(keys, writer.id, used)
     first = _live(keys)
     keys.execute(
         "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
@@ -317,11 +357,19 @@ def test_every_decision_call_holds_the_bound(keys: Keys, owner: psycopg.Connecti
     assert jobs.figures(keys.hub) == 1  # urgency only: the job keeps the figure the decisions read
     with keys.hub.pool.connection() as connection, connection.transaction():  # urgency only
         access.decide_again(connection, sessions, keys.hub.clock(), trigger=access.TIMER, effects=Effects())  # type: ignore[arg-type]  # urgency only
-    push_reading, store_record = _pushes(keys, writer, sessions)
+    return writer, str(task), sessions
+
+
+def _steady(keys: Keys, writer: Actor, task: str, sessions: list[str]) -> dict[str, tuple[list[float], float, float]]:
+    """The calls that decide accesses with every session's order staying as it is: the settings and the model in turn,
+    the urgency between `low` and `normal` (both above the figure of `HELD_USED`, so a held task stays held), a
+    credential store and readings `STEADY_READINGS` of the subscription the sessions run on; then consent and
+    placement of new sessions."""
+    push_reading, store_record = _pushes(keys, writer, sessions, STEADY_READINGS)
     browser = writer.browser
     fallbacks = iter([True, False] * ROUNDS)
     models = iter([OPUS, None] * ROUNDS)
-    urgencies = iter(["low", "high"] * ROUNDS)
+    urgencies = iter(["low", "normal"] * ROUNDS)
 
     def put_settings() -> None:
         fallback = next(fallbacks)
@@ -329,16 +377,16 @@ def test_every_decision_call_holds_the_bound(keys: Keys, owner: psycopg.Connecti
         fallback_body = {"own_to_dfx": fallback, "operator_to_platform": fallback}
         _ok(browser.put("/v1/me/settings", json={**body, "fallback": fallback_body}))
 
-    figures: dict[str, list[float]] = {
-        f"PUT /v1/me/settings ({len(sessions)} live sessions of the owner)": measured(put_settings),
-        f"PUT /v1/tasks/{{task}}/model ({MAINS} live sessions)": measured(
-            lambda: _ok(browser.put(f"/v1/tasks/{task}/model", json={"model_id": next(models)}))
+    figures = {
+        f"PUT /v1/me/settings ({len(sessions)} live sessions of the owner)": _writes(keys, put_settings),
+        f"PUT /v1/tasks/{{task}}/model ({MAINS} live sessions)": _writes(
+            keys, lambda: _ok(browser.put(f"/v1/tasks/{task}/model", json={"model_id": next(models)}))
         ),
-        f"PUT /v1/tasks/{{task}}/fields (urgency, {MAINS} live sessions)": measured(
-            lambda: _ok(browser.put(f"/v1/tasks/{task}/fields", json={"urgency": next(urgencies)}))
+        f"PUT /v1/tasks/{{task}}/fields (urgency, {MAINS} live sessions)": _writes(
+            keys, lambda: _ok(browser.put(f"/v1/tasks/{task}/fields", json={"urgency": next(urgencies)}))
         ),
-        f"PUT /v1/subscriptions/{{id}} (credential store, {len(sessions)} live sessions)": measured(store_record),
-        f"POST /v1/device/outbox (reading, {len(sessions)} sessions on it)": measured(push_reading),
+        f"PUT /v1/subscriptions/{{id}} (credential store, {len(sessions)} live sessions)": _writes(keys, store_record),
+        f"POST /v1/device/outbox (reading, {len(sessions)} sessions on it)": _writes(keys, push_reading),
     }
     consents = iter([_live(keys) for _ in range(ROUNDS + 1)])
 
@@ -346,7 +394,7 @@ def test_every_decision_call_holds_the_bound(keys: Keys, owner: psycopg.Connecti
         [(of,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", next(consents))
         _ok(browser.post(f"/v1/tasks/{of}/model-consent", json={}))
 
-    figures["POST /v1/tasks/{task}/model-consent"] = measured(consent)
+    figures["POST /v1/tasks/{task}/model-consent"] = _writes(keys, consent)
     placed = iter([_live(keys) for _ in range(ROUNDS + 1)])
 
     def placement() -> None:
@@ -356,24 +404,63 @@ def test_every_decision_call_holds_the_bound(keys: Keys, owner: psycopg.Connecti
             lock_task(connection, of)
             access.decide_placed(connection, session, keys.hub.clock(), trigger=access.START)
 
-    figures["placement (decide_placed)"] = measured(placement)
-    # the decision a change of the urgency leaves for after the answer, on the notification worker: no call (ADR-1191
-    # section 4, accept and return), reported, not bound
+    figures["placement (decide_placed)"] = _writes(keys, placement)
+    return figures
+
+
+def _bound(figures: dict[str, tuple[list[float], float, float]], report: str) -> None:
+    """The calls that hold the bound on the base's own code hold it (the others do not there either: the pull request
+    text names the figures)."""
+    bound_calls = {
+        name: times
+        for name, (times, _rows, _audits) in figures.items()
+        if name.startswith(("PUT /v1/tasks/{task}/fields", "POST /v1/tasks", "placement"))
+    }
+    assert all(max(times) < BOUND_MS for times in bound_calls.values()), report
+
+
+@pytest.mark.usefixtures("bound")
+def test_steady_decision_calls_with_nothing_held(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+    """STEADY with the figure above every threshold: the rule holds nothing, each call leaves every order as it is."""
+    writer, task, sessions = _scene(keys, owner, FREE_USED)
+    assert _held(keys, sessions) == 0  # urgency only
+    figures = _steady(keys, writer, task, sessions)
+    assert _held(keys, sessions) == 0  # urgency only
+    report = _report(figures)
+    print("\nTIMING steady, nothing held\n" + report)
+    _bound(figures, report)
+
+
+@pytest.mark.usefixtures("bound")
+def test_steady_decision_calls_with_every_session_held(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+    """STEADY with the figure below the thresholds of `low` and `normal`: every session is held and stays held in each
+    call. Beside it the decision a change of the urgency leaves for after the answer (on the notification worker: no
+    call, ADR-1191 section 4, reported, not bound) and the job's pass."""
+    writer, task, sessions = _scene(keys, owner, HELD_USED)
+    assert _held(keys, sessions) == len(sessions)  # urgency only
+    figures = _steady(keys, writer, task, sessions)
+    assert _held(keys, sessions) == len(sessions)  # urgency only
     after = {
         f"decision after the answer of the urgency change ({MAINS} live sessions)": measured(
-            lambda: urgency_signals.on_changed_work(UUID(str(task)), None)(keys.hub)
+            lambda: urgency_signals.on_changed_work(UUID(task), None)(keys.hub)
         )
     }
     after.update(_job(keys))  # urgency only
-    report = "\n".join(
-        f"| `{name}` | {ROUNDS} | {sorted(times)[len(times) // 2]:.1f} | {max(times):.1f} |"
-        for name, times in {**figures, **after}.items()
-    )
-    print("\nTIMING\n" + report)
-    bound_calls = {
-        name: times
-        for name, times in figures.items()
-        if name.startswith(("PUT /v1/tasks/{task}/fields", "POST /v1/tasks", "placement"))
-    }
-    # the other calls do not hold the bound on develop's own code either (the pull request text names the figures)
-    assert all(max(times) < BOUND_MS for times in bound_calls.values()), report
+    report = _report({**figures, **{name: (times, 0.0, 0.0) for name, times in after.items()}})
+    print("\nTIMING steady, every session held\n" + report)
+    _bound(figures, report)
+
+
+@pytest.mark.usefixtures("bound")
+def test_change_decision_call(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+    """CHANGE: the outbox push whose readings (`CHANGE_READINGS`) begin and end a quota wait of every session in turn
+    - on the base's own code the order change of every session by that mechanism, with the rule also the end and the
+    beginning of the hold of every session (the figure of `HELD_USED`). One subscription, so the used-up one leaves the
+    sessions none to move to."""
+    writer, _task, sessions = _scene(keys, owner, HELD_USED, subscriptions=1)
+    assert _held(keys, sessions) == len(sessions)  # urgency only
+    push_reading, _store = _pushes(keys, writer, sessions, CHANGE_READINGS)
+    figures = {f"POST /v1/device/outbox (reading, {len(sessions)} sessions on it)": _writes(keys, push_reading)}
+    assert _held(keys, sessions) in {0, len(sessions)}  # urgency only
+    report = _report(figures)
+    print("\nTIMING change\n" + report)
