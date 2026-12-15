@@ -212,8 +212,9 @@ PROGRAM_LOGIN_KIND = "program.login"
 def program_login_ready(context: Any) -> bool:
     """Whether this device runs `program.login`: the login area registers its handler (`login.requests.HANDLERS`) and
     the program's login command (`OPENAI_LOGIN_ARGV`, by default the pinned build the installation puts on the host)
-    resolves in the daemon's `PATH` exactly as the login would start it (`login.relay.resolved`, the lookup of the
-    doctor check `program_login_cli`). A context without the login settings (no `config`) runs no login."""
+    resolves exactly as the login starts it: the absolute pinned build by default, looked up in the daemon's `PATH`
+    only for a different command named without a path (`login.relay.resolved`, the lookup of the doctor check
+    `program_login_cli`). A context without the login settings (no `config`) runs no login."""
     argv = getattr(getattr(context, "config", None), "openai_login_argv", None)
     if not argv:
         return False

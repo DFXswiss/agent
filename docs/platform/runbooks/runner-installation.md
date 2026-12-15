@@ -280,7 +280,9 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
   - ok: the login command (`OPENAI_LOGIN_ARGV`, default the pinned build the installation put at `<payload>/host/bin/codex`, an absolute path) runs; for the default command its `--version` equals the golden's `codex` pin (value: the version)
   - Typical fail / warn and remedy: `program_login_cli_missing` – missing, not executable or `--version` fails:
     on an own Mac the installation (root helper or maintenance run) downloads the pinned build for the Mac's architecture from the signed manifest and verifies its SHA-256 (`host_tools` in `state.json` names a failure such as `host_tools_invalid`);
-    run the installation again or wait for the next maintenance run, never install the program by hand; a platform device updated by `scripts/release/runner_update.py` does not get the build yet;
+    run the installation again or wait for the next maintenance run, never install the program by hand;
+    on a platform device the release's host step installs it, and its log shows `release.host ... program=...`;
+    there an exit 4 (`program_download`, `program_digest`, `program_architecture`, `program_not_pinned`, `program_install`) means running the same release again; nothing is installed by hand;
     warn `version_mismatch`, `version_unknown` or `pin_missing` as for `login_cli`.
     A different `OPENAI_LOGIN_ARGV` (test double) is only checked for being executable: ok `executable`
 - Check: `hardware_only`
