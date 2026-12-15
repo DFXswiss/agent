@@ -12,11 +12,12 @@
   textfile (`agent_hub_urgency_holds`, `agent_hub_urgency_holds_total`, section 8 point 3).
 - `task_hold` is the open hold of a task for `GET /v1/tasks/{task}` (section 7 point 2), `summary_holds` the line of
   "My subscriptions" (section 7 point 3): per organization of the caller the figure of each variant and how many tasks
-  are held now. Both read the stored figure (`hub.urgency_figure`, migration `20261215092422_urgency_figure`) and
-  compute nothing (ADR-1191 section 4). Only the job `urgency.sweep` writes it, every 60 seconds while the switch is
-  on, in a transaction of its own without the lock of the audit chain: `held_figures` computes both variants of every
-  organization with an open hold where the rule computes them (`rule.org_figures`), `keep_figures` stores them in one
-  upsert. A decision never writes it (`record`), so the first hold of a period shows no figure until the next pass.
+  are held now. Both read the kept figure (`hub.urgency_figure`, migration `20261215092422_urgency_figure`), none
+  older than `rule.STALE`, and compute nothing (ADR-1191 section 4); so does the rule's decision (`rule.Kept`). Only
+  the job `urgency.sweep` writes it, every 60 seconds while the switch is on, in a transaction of its own without the
+  lock of the audit chain: `live_figures` computes both variants of every organization with a live main session on
+  its subscriptions or an open hold (`rule.Figures`, `rule.org_figures`), `keep_figures` stores them in one upsert. A
+  decision never writes it (`record`).
 
 The audit holds no fractions (`agent_hub.audit.chain`): a figure is written there as text with two decimals, cut off
 (`percent_text`), so a figure below its threshold never reads as the threshold. The rows are never deleted (E-66).

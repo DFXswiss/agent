@@ -1,13 +1,14 @@
 -- 20261215092422_urgency_figure: the figure of an organization per variant as the hub last computed it for the urgency hold (ADR-1148 section 7)
 -- requires: 20261214121724_urgency_hold
 --
--- One row per organization and variant (`general`, `fable`; `agent_hub.urgency.store.keep_figure`): the figure of
+-- One row per organization and variant (`general`, `fable`; `agent_hub.urgency.store.keep_figures`): the figure of
 -- the organization's free subscription quota in percent (`free_percent`) with the time of its oldest reading
--- (`measured_at`), both null when the organization has no figure, and when the hub computed it (`computed_at`). The
--- hub computes the figure where the rule decides - a hold that begins writes the figure it was held at - and the job
--- `urgency.sweep` every 60 seconds for every organization with an open hold of a live session, with the one
--- computation of `agent_hub.subscriptions.summary`; `GET /v1/tasks/{task}` and `GET /v1/me/subscriptions/summary` only
--- read the stored row (ADR-1191 section 4: a figure the hub keeps up to date instead of computing it per request).
+-- (`measured_at`), both null when the organization has no figure, and when the hub computed it (`computed_at`). Only
+-- the job `urgency.sweep` writes it, every 60 seconds, for every organization with a live main session on its
+-- subscriptions or an open hold of a live session, with the one computation of `agent_hub.subscriptions.summary`.
+-- The decisions of the urgency rule, `GET /v1/tasks/{task}` and `GET /v1/me/subscriptions/summary` only read the row,
+-- and none older than five minutes (`agent_hub.urgency.rule.STALE`; ADR-1191 section 4: a figure the hub keeps up to
+-- date instead of computing it per request).
 --
 -- The hub does not delete (E-66): the grants hold no DELETE, the writer inserts a row and overwrites it with a newer
 -- computation. Organizations are plain IDs without a foreign key. Additive: the previous hub code starts on this schema
