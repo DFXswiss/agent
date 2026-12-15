@@ -33,8 +33,9 @@ no runner device holds or reads anything for it.
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): where this decision bounds a declared work VM size by the device's setting, that setting is `WORKVM_MAX_CPUS`, the number of cores, instead of `WORKVM_MAX_SIZE`.
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): §1 - a runner device takes orders only to run CI jobs, sessions and VMs; §6 - the branch keeper's round, which §6 keeps on the runner, moves to the hub, and so does every other coordination job.
 Amended 2026-12-15 (pull request #1320, step P4 part 0): section 4b fixes the protocol of the operations that run centrally - the hand-over per session, the items sealed between the guest and the central executors, the results and the pre-checks, and what of the outcome reads and the branch keeper is left to the central executor; the transport of large archives is D-538-6 (section 9).
-The same amendment narrows "sealed to the central executor" of section 1 for the content of one operation, which is never stored: before P5 it is sealed only to the one executor the hub names (section 4b point 2).
+The same amendment narrows "sealed to the central executor" of section 1 for the content of one operation, which is never stored at the hub: before P5 it is sealed only to the one executor the hub names, which alone keeps it (section 4b point 2).
 Amended 2026-12-15 (owner order of 2026-12-15, 22:15 CET, pull request #1320): D-538-6 is decided - large archives travel directly between the session's runner and the central executor (section 4b point 3, section 9); the GitHub reads of Q2, the CI controller's loop (Q3), `rules.set` of the level `personal` (Q4) and the Telegram bridge (Q5, variant A) are part of P4 (section 2, section 7 step 5).
+Variant A of Q5 was chosen by the task under that order's "decide yourself".
 Amended 2026-12-15 (pull request #1320, rule E-88): the outcome reads and the branch keeper leave the central executor's part of P4 for the hub of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (section 4b points 6 and 7).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -159,7 +160,8 @@ sentence names devices of an organization itself, that sentence holds.
   device keys (the orchestrator state of section 2, the operator's secrets).
   Never the platform key of ADR-470, which
   every runner device holds until P6.
-  Narrowed 2026-12-15 (pull request #1320): the content of one operation, which is never stored, is sealed before P5 only to the one central executor the hub names for that operation (section 4b point 2), not to every certified central executor.
+  Narrowed 2026-12-15 (pull request #1320): the content of one operation, which is never stored at the hub, is sealed before P5 only to the one central executor the hub names for that operation (section 4b point 2), not to every certified central executor.
+  Only that executor keeps it, sealed to its device key, for the execution and at least 30 minutes after the operation ended; a replaced executor loses its open operations and the re-delivery of its ended ones, which then end `answer_lost`.
 - **The hub stays blind.**
   The central executor shares no key, account or process with the hub application; the hub
   stores what it stores today (ciphertext, wraps, signatures, metadata) and routes work to the central executor by
@@ -730,7 +732,8 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - The device only checks that executor's central certificate and device key against its own verified platform log, and the guest seals the item and every archive of the operation to exactly that executor; the registration routes the operation to it.
 - An item is sealed once under a fresh data key, and only that key is sealed to the executor, so the format stays the same when an item later has more recipients (from P5 the central platform key).
 - This narrows "sealed to the central executor" of section 1 for the content of one operation: before P5 one recipient, the executor the hub named, instead of one entry per valid central executor.
-- What section 1 protects - that a replaced executor loses nothing - holds for what is stored; the content of an operation is never stored, and a replaced executor loses only an open operation, as follows.
+- What section 1 protects - that a replaced executor loses nothing - does not hold for this content: it is never stored at the hub, and only the named executor keeps it, sealed to its own device key, for the execution (the parameters, the git metadata and the snapshot) and at least 30 minutes after the operation ended (the whole result, point 3).
+- A replaced executor therefore loses its open operations, as follows, and the re-delivery of its ended ones, which then end `answer_lost` (point 3); nothing stored at the hub is lost.
 - When the named executor goes offline or loses its certificate before it answered the pre-check, the pre-check fails `check_lost`; when that happens between the answer and the registration, the registration is `rejected` with `params_lost`; both mean that nothing ran, both are retryable, and a new attempt starts with a new route.
 - An operation the executor accepted and then lost keeps the rule of P1: it waits until the session's device reports it `expired` (03-api.md §4.16a).
 - Every request and every answer of the protocol stays within the hub's default body limit of 1 MiB, so no call of it is a large transfer of ADR-1191 §5; what is larger is an archive of point 3.
@@ -755,11 +758,14 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
   - the hub decides when a re-delivery has failed: it answers the session's device `gone` once the executor answered `result_gone` or 30 minutes passed since the recorded request for re-delivery, and only on that answer does the device fail the operation `answer_lost`, whose message says that it ran and that its effect must be checked before it is asked again.
 - A large archive takes the chunked form of 04-crypto.md §4.15f: one random data key per transfer, sealed once to each recipient, and parts bound to the operation, the session and their number.
 - Large archives downwards are the trees of `github.checkout` and `github.merge_base` and the bundle of `github.bundle`; upwards the commit snapshot of `github.commit` and the workspace listing of `github.merge_base` (point 5).
+- A sealed result above the relay's bound of 256 KiB that carries no archive (for example `github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies) takes the same chunked form with the kind `result`, at most 64 MiB, over the same channel; so every result type has a path.
 - The archives of the branch keeper (`keeper_export`, `keeper_import`) are defined in the same form; whether they are used depends on ADR-1316 D-4 (point 7).
 - **The transport of such an archive is decided (D-538-6, section 9, owner decision of 2026-12-15): directly between the session's runner and the central executor through the executor's TLS front, as the gateway reaches the relay (section 3a).**
 - The runner carries only ciphertext and the hub sees only metadata (the operation, the kind, the size); small results stay on the transfer relay.
-- The channel (03-api.md §4.16a, "The archive channel"): the runner authenticates with the session device's identity (a request signed with its device key, as every device request), the executor with its central certificate and the TLS name of its front; the executor takes or gives only parts of an operation the hub routed to it from that device, or of a pre-check the hub named it for.
-- Its bounds: an archive at most 512 MiB (05-runner.md §12.1), parts of at most 1 MiB in order, one transfer per operation and direction at a time.
+- The channel (03-api.md §4.16a, "The archive channel"): the runner authenticates with the session device's identity (a request signed with its device key, as every device request), the executor with its central certificate and the TLS name of its front; the executor takes only parts of an operation the hub routed to it from that device, or of a pre-check the hub named it for.
+- It gives the parts of a result only to the device that registered the operation, or to the device a request for re-delivery came from (the session's current device, also after a move of the session), and only while it keeps its copy of that result.
+- Its bounds: an archive at most 512 MiB (05-runner.md §12.1), a large result at most 64 MiB, parts of at most 1 MiB in order, one transfer per operation and direction at a time.
+- These are the target of step P4 and not built; until they are, no session is handed over.
 
 **4. Git metadata of a session.**
 
@@ -1157,6 +1163,7 @@ path is removed only after every running session moved over by itself.
    between the central executor and the guest's boot key for every guest that has one (section 4); a guest without a
    boot key keeps the old path until its VM moves to a golden of P3 or later.
    By the owner's decisions of 2026-12-15 P4 also contains: the GitHub reads with a credential of Q2 (section 2), the CI controller's loop with its GitHub and registry calls (Q3, an amendment of its own within P4), `rules.set` of the level `personal` (Q4) and the Telegram bridge with `telegram.link` (Q5, variant A).
+   For Q5 the owner gave no recommendation; the task chose variant A under the owner's order "decide yourself", as KONZEPT part D records.
    Moving live credentials - the App key and registry token of the CI controller, the bot token of the Telegram bridge - is left out of P4.
    By rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)) the outcome reads, the branch keeper's reads and the moved-target check named above go to the hub instead (section 4b points 6 and 7), and so does every item of this list ADR-1316 places on the hub.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and

@@ -5576,6 +5576,8 @@ It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold f
   The runner applies no time of its own (rule E-76): it fails the operation `answer_lost` only when the hub's `peek` answers `gone`, and the message says that it ran and that its effect is checked before it is asked again.
 - **Archives.**
   The trees and bundles downwards and the commit snapshot and the workspace listing upwards take the chunked form of 04-crypto.md §4.15f; the runner carries the parts and opens none, over the archive channel to the central executor's TLS front (03-api.md §4.16a), signing each request with its device key.
+  A result above 256 KiB that is no archive comes the same way (kind `result`, at most 64 MiB); the relay then holds only its key item.
+  The executor gives a result's parts only to the device that registered the operation or to the device that asked for its re-delivery; after a move of the session, the new device asks with `redeliver` first and then fetches the parts.
 - **Outcome reads and the branch keeper.**
   They are coordination and run on the hub by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9; ADR-538 §4b points 6 and 7); this section gives the runner no part in them.
   Until those packages are built, the runner reports outcomes and runs the keeper of §12.1 as today; who writes the keeper's merge commit is ADR-1316 D-4, and only if it is the central executor does the runner carry the keeper's sealed export and import over the archive channel.
