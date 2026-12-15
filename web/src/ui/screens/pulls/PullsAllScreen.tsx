@@ -3,7 +3,8 @@
 // shared sub-page shell (`FullListPage`): the way back, the heading with the workgroup's name, the level bar of the
 // workgroups the user reads (the same list of another workgroup), a search over the pull requests (`owner/name#n`), the
 // filters "Age" (older than 24 hours, the hub's `stale`, PR-AGE-RESPONSIBLE), "Responsible" (mine, nobody, or one
-// person: the person of the link, else of its task, `core/pulls/person.ts`), "State" (a merge state the platform keeps,
+// person: the person of the link, else of its task, `core/pulls/person.ts`; no "nobody" while the hub has the feature
+// `pulls_stale_by_person` on, which names a person for every row), "State" (a merge state the platform keeps,
 // past the bound of ADR-608, or none kept yet) and "Auto-merge" (the hub's states of ADR-695), the order ("Needs action
 // first", the default and the order of the landing page, "Newest first", the hub's order, or "Oldest first"), and every
 // loaded row (`PullRow`) in the shared windowed list – only the rendered rows read their state through a device –, with
@@ -18,7 +19,8 @@
 import { useEffect, useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
 import { AGE_FILTERS, AUTO_FILTERS, byAge, matchesFilters, needRank, STATE_FILTERS } from '../../../core/pulls/order';
-import { matchesPerson, readPeople, selectLinkPeople } from '../../../core/pulls/person';
+import { matchesPerson, readPeople, selectLinkPeople, STALE_BY_PERSON } from '../../../core/pulls/person';
+import { featureOn } from '../../../core/work/features';
 import { idOf } from '../../../core/pulls/state';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import type { FilterDef } from '../../calm/FilterBar';
@@ -50,6 +52,8 @@ function All({ scope }: { readonly scope: PullsScope }) {
   const links = useLinks(org, wg, null, !locked);
   const { list, items } = links;
   const me = useStore((state) => state.me.userId, app.store);
+  // while the hub names the person of every row (PR-STALE-BY-PERSON) no link is without one: "nobody" is no choice
+  const everyHasPerson = useStore((state) => featureOn(state.config.config, STALE_BY_PERSON), app.store);
   const people = usePeople(org);
   const { state: log } = useOrgView(org);
   const directory = useDirectory(org, log !== null);
@@ -103,7 +107,7 @@ function All({ scope }: { readonly scope: PullsScope }) {
         label: t('pulls.filter.person'),
         options: [
           { value: 'mine', label: t('pulls.filter.person.mine') },
-          { value: 'nobody', label: t('pulls.filter.person.nobody') },
+          ...(everyHasPerson ? [] : [{ value: 'nobody', label: t('pulls.filter.person.nobody') }]),
           ...people.map((person) => ({ value: person.id, label: person.name })),
           // a person in the address who is no option (left the organization, or the log is not read yet) is named as
           // the rows name them, never shown as an ID (C9, Review 2)
@@ -123,7 +127,7 @@ function All({ scope }: { readonly scope: PullsScope }) {
         options: AUTO_FILTERS.map((value) => ({ value, label: t(`pulls.filter.auto.${value}`) })),
       },
     ],
-    [t, people, personFilter, directory],
+    [t, people, personFilter, directory, everyHasPerson],
   );
   const sorts = useMemo(
     (): SortDef<LinkEntry>[] => [

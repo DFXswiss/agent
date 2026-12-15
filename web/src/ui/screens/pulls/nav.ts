@@ -10,6 +10,12 @@ export const nav: NavEntry[] = [
     to: '/o/:org/pulls',
     labelKey: 'pullnav.nav',
     category: 'work',
-    also: ['/o/:org/w/:wg/pulls', '/o/:org/pulls/all', '/o/:org/w/:wg/pulls/all'],
+    also: [
+      '/o/:org/w/:wg/pulls',
+      '/o/:org/pulls/all',
+      '/o/:org/w/:wg/pulls/all',
+      '/o/:org/pulls/people',
+      '/o/:org/w/:wg/pulls/people',
+    ],
   },
 ];

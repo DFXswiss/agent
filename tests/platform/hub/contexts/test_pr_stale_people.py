@@ -6,10 +6,12 @@ answer of a change of a link's person - by the hub's one rule (`agent_hub.contex
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
+from agent_hub.contexts import store
 from agent_hub.contexts.store import STALE_AFTER, stale_people
 from agent_hub.crypto import context
 from tests.platform.hub.agents.support import agent_client
@@ -146,7 +148,7 @@ def test_the_old_open_pull_requests_per_responsible_person(checkpoints: Checkpoi
 
 
 def test_the_breakdown_orders_by_number_then_by_person() -> None:
-    """`stale_people` of the rows of `_open_links`: the most first, a tie by the person's ID; exactly 24 hours old is
+    """`stale_people` of the rows of every open link (`list_links`): the most first, a tie by the person's ID; exactly 24 hours old is
     old (the line of `open_counts`), a second younger is not."""
     now = datetime(2026, 12, 15, 12, tzinfo=UTC)
     a, b, c = (f"01930033-0000-7000-8000-00000000000{digit}" for digit in (1, 2, 3))
@@ -169,10 +171,59 @@ def test_the_breakdown_orders_by_number_then_by_person() -> None:
     assert stale_people([], now=now) == []
 
 
+class Interleaved:
+    """A connection that runs `change` - a write committed elsewhere - right after its first read of the links, as a
+    concurrent request would."""
+
+    def __init__(self, connection: Any, change: Callable[[], object]) -> None:
+        self.connection, self.change, self.done = connection, change, False
+
+    def execute(self, query: Any, params: Any = None) -> Any:
+        found = self.connection.execute(query, params)
+        if not self.done and "FROM hub.pr_link WHERE" in str(query):
+            self.done = True
+            self.change()
+        return found
+
+
+def test_one_answer_is_the_state_of_one_moment(checkpoints: Checkpoints) -> None:
+    """The rows of the first open page, `counts` and `stale_people` come from one statement: a link's person changed by
+    another request while the answer is built changes none of them, so a row and the breakdown never disagree within
+    one answer, also when the page holds fewer rows than the workgroup has open links."""
+    scene, desk, hub = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub
+    task = checkpoints.outbox.session()[0]
+    opener = owner(checkpoints, task)
+    hand = scene.reader.id if opener != scene.reader.id else scene.writer.id
+    newest = linked(checkpoints, task, 1)
+    linked(checkpoints, task, 2, age=STALE + 120)
+
+    def change() -> None:
+        desk.execute("UPDATE hub.pr_link SET assignee_id = %s WHERE tag = %s", hand, newest)
+
+    with hub.pool.connection() as connection:
+        answer = store.list_links(
+            cast(Any, Interleaved(connection, change)),
+            UUID(scene.wg),
+            task_id=None,
+            cursor=None,
+            limit=1,
+            now=hub.clock(),
+            online_seconds=60,
+            open_only=True,
+            by_person=True,
+        )
+    assert [(row["tag"], row["person_id"]) for row in answer["items"]] == [(newest, opener)]
+    assert (answer["counts"]["stale"], answer["stale_people"]) == (2, [{"person_id": opener, "count": 2}])
+    # the change is there for the next answer
+    assert every_page(checkpoints, 1)[0]["stale_people"] == sorted(
+        [{"person_id": opener, "count": 1}, {"person_id": hand, "count": 1}], key=lambda item: item["person_id"]
+    )
+
+
 @switched_off
 def test_with_the_switch_off_the_hub_answers_as_before(checkpoints: Checkpoints) -> None:
     """Off, no row carries `person_id`, the first page of the open list no `stale_people` (its `counts` stay), and the
-    answer of a change of a link's person only `assignee_id`."""
+    answer of a change of a link's person only `assignee_id`, and the link a person makes carries no `person_id`."""
     task = checkpoints.outbox.session()[0]
     link = linked(checkpoints, task, 1)
     first, rows = every_page(checkpoints, 200)
@@ -180,3 +231,6 @@ def test_with_the_switch_off_the_hub_answers_as_before(checkpoints: Checkpoints)
     assert first["counts"]["stale"] == 1
     assert ["person_id" in row for row in rows] == [False]
     assert put_person(checkpoints, link, None) == (200, {"assignee_id": None})
+    body = {"epoch": 1, "tag": tag(2), "sealed": BODY, "task_id": task}
+    status, answer = error(checkpoints.scene.writer.browser.post(path(checkpoints), json=body))
+    assert (status, "person_id" in answer["link"]) == (201, False)

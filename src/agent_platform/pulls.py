@@ -868,7 +868,7 @@ def fix_conflicts(
 
 
 def _seconds(args: argparse.Namespace) -> int:
-    seconds = int(args.wait)
+    seconds = WAIT_DEFAULT if args.wait is None else int(args.wait)
     if not 0 <= seconds <= 600:
         raise PlatformError("invalid_argument")
     return seconds
@@ -876,7 +876,8 @@ def _seconds(args: argparse.Namespace) -> int:
 
 def _list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.by_person:
-        if args.all:
+        # the breakdown reads no link and no state: an option of the list of links is refused, never ignored
+        if args.all or args.fresh or args.no_status or args.wait is not None:
             raise PlatformError("invalid_argument", reason="by_person")
         return pr_by_person(account, (args.wg, args.task, args.org))
     return pr_list(
@@ -928,12 +929,12 @@ def register(tree: Tree) -> None:
     sub.add_argument("--all", action="store_true", help="every link, also of pull requests that ended")
     sub.add_argument("--no-status", action="store_true", help="without any state")
     sub.add_argument("--fresh", action="store_true", help=LIST_FRESH_HELP)
-    sub.add_argument("--wait", type=int, default=WAIT_DEFAULT, help="with --fresh: " + WAIT_HELP)
+    sub.add_argument("--wait", type=int, default=None, help="with --fresh: " + WAIT_HELP)
     sub.add_argument(
         "--by-person",
         action="store_true",
         help="instead of the links: the open pull requests older than 24 hours per responsible person, as the hub"
-        " counts them (--wg or --org)",
+        " counts them (--wg or --org; not with --task, --all, --fresh, --no-status or --wait)",
     )
     sub = tree.command(
         group,

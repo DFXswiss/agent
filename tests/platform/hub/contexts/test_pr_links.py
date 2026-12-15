@@ -246,6 +246,8 @@ def test_a_person_links_a_pull_request_by_its_address(checkpoints: Checkpoints) 
         "linked_by": scene.writer.id,
         "created_at": at,
         **OPEN,
+        # PR-STALE-BY-PERSON: the link's responsible person, the task's opener here
+        "person_id": owner(checkpoints, task),
     }
     assert link(checkpoints, task, sealed=body) == (201, {"created": True, "link": row})
     hub.clock.advance(5)

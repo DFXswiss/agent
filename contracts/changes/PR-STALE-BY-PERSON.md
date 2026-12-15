@@ -18,23 +18,30 @@ There is therefore no entry without a person and no reason code.
 - `GET /v1/workgroups/{wg}/pr-links` (`api/workgroup-pr-links.response.json`, `objects.json#/$defs/pr_link_row`):
   - every row of the list adds `person_id`, the link's responsible person by the rule above, optional in the row (the single and the device reads do not carry it);
   - the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `stale_people` `[{person_id, count}]` next to `counts`: per person the number of open links older than 24 hours, the most first, then by `person_id`.
-  - `stale_people` is counted from the very rows `counts` is counted from, with the same line (`STALE_AFTER`) and the same clock, so its numbers add up to `counts.stale` exactly.
-  - The rows of the open list that are `stale` and carry a person are exactly the links that `stale_people` counts for that person.
+  - That first page is one statement: its rows, `counts` and `stale_people` are read at one moment, so the numbers add up to `counts.stale` exactly and a row's `person_id` agrees with them also while other requests change links.
+  - A later page is read at its own, later moment: a link changed in between may show another person or age there than the first page counted.
+  - The rows of the open list that are `stale` and carry a person are the links that `stale_people` counts for that person, as of the moment of each page.
+- `POST /v1/workgroups/{wg}/pr-links` (`api/workgroup-pr-links-post.response.json`): the `link` of the answer adds `person_id`, so a client shows a new link with the hub's person at once.
 - `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` (`api/workgroup-pr-link-assignee-put.response.json`): the answer adds `person_id`, the link's responsible person after the change.
 - `GET /v1/config`: `features.pulls_stale_by_person` (`api/config.response.json`).
-- Fixtures: `workgroup-pr-links.response/valid/stale-people.json`, `invalid/stale-people-zero.json`, `invalid/stale-people-without-person.json`, `invalid/person-not-uuid.json`; `workgroup-pr-link-assignee-put.response/valid/person.json`, `invalid/person-null.json`.
+- Fixtures: `workgroup-pr-links.response/valid/stale-people.json`, `invalid/stale-people-zero.json`, `invalid/stale-people-without-person.json`, `invalid/person-not-uuid.json`; `workgroup-pr-links-post.response/valid/person.json`, `invalid/person-null.json`; `workgroup-pr-link-assignee-put.response/valid/person.json`, `invalid/person-null.json`.
 
 ## Hub
 
-- One query: the person is a column of the reads the list makes anyway (the page's rows and, for the first page of the open list, every open link), one lookup of the task's primary key and of an agent's per row; no new index and no migration.
-- `tests/platform/hub/contexts/test_pr_stale_people_timing.py` (marked `timing`) holds every single read of the first open page to 100 ms with 620 open links, 400 of them older than 24 hours, over 1000 tasks and beside 6000 ended links, with the switch on and off.
+- The person is a column of the reads the list makes anyway, one lookup of the task's primary key and of an agent's per row; no new index and no migration.
+- The first page of a workgroup's open list reads every open link in that one statement and takes the page from its first rows.
+- `tests/platform/hub/contexts/test_pr_stale_people_timing.py` (marked `timing`) holds every single request to 100 ms with 620 open links, 400 of them older than 24 hours, over 1000 tasks and beside 6000 ended links, with the switch on and off: the first open page, a change of a link's person and a new link.
 
 ## Clients
 
-- The web client (`/o/:org/pulls`, `ui/screens/pulls/StalePeople.tsx`) shows, directly below the figures, the table "Older than 24 h by responsible person" in the hub's order; each person leads to the full list filtered to their pull requests older than 24 hours (`?age=stale&person=<user>`).
+- The web client (`/o/:org/pulls`, `ui/screens/pulls/StalePeople.tsx`) shows directly below the figures "By responsible person", closed until asked for (`?people=1` opens it).
+- Opened, it shows the first ten persons in the hub's order with their numbers, each leading to the full list filtered to their pull requests older than 24 hours (`?age=stale&person=<user>`), and "Show all {n}" when there are more.
+- "Show all {n}" leads to the sub-page `/o/:org/pulls/people` (`/o/:org/w/:wg/pulls/people`, `ui/screens/pulls/PullsPeopleScreen.tsx`) with every person of `stale_people` as the hub sent them, a search over the names and the orders "Most first" and "By name".
 - A row with `person_id` shows that person and the filter "Responsible" takes it (`core/pulls/person.ts`), so the table, the rows and the filter agree; a row without it keeps the client's rule of PR-AGE-RESPONSIBLE.
+- While the hub has the switch on every row has a person, so the filter "Responsible" offers no "nobody".
 - `agent-platform pr list --by-person --wg|--org` prints `stale_people` with the names of the member directory from one read of one row per workgroup; without `stale_people` the workgroup's `people` is null.
+- It reads no link and no state, so `--task`, `--all`, `--fresh`, `--no-status` and `--wait` are refused with it (`invalid_argument`, `by_person`).
 
 ## Rollout
 
-An older hub, or one with the switch off, sends neither field: the page shows no table and the rows keep the client's rule.
+An older hub, or one with the switch off, sends none of the fields: the page shows no table, the sub-page names no person and the rows keep the client's rule.

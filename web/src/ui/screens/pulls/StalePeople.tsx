@@ -1,13 +1,13 @@
-// The open pull requests older than 24 hours per responsible person, at the figure "Older than 24 h" of the page "Pull
-// requests" (contracts/changes/PR-STALE-BY-PERSON.md; only while the hub sends `stale_people`, the feature
-// `pulls_stale_by_person`): a compact table "responsible person - number" in the hub's order (the most first), the
-// numbers the hub's, which add up to the figure - the client counts and sorts nothing (CONTRIBUTING "The frontend shows
-// what the database holds"). A calm block (ADR-796): the first ten persons (`OVERVIEW_LIMIT`), the others closed until
-// asked for (C6). Every person is named as the rows name them (`personName`: the decrypted name of the member
+// The open pull requests older than 24 hours per responsible person (contracts/changes/PR-STALE-BY-PERSON.md; only
+// while the hub sends `stale_people`, the feature `pulls_stale_by_person`), at the figure "Older than 24 h" of the page
+// "Pull requests": closed until asked for (C6), behind "By responsible person" (`?people=1` opens it, so a link leads to
+// it), a compact table "responsible person - number" of the first ten persons in the hub's order (the most first) and,
+// when there are more, "Show all {n}" to the sub-page of every person (`PullsPeopleScreen`, C3/C4). The numbers are the
+// hub's and add up to the figure - the client counts and sorts nothing (CONTRIBUTING "The frontend shows what the
+// database holds"). Every person is named as the rows name them (`personName`: the decrypted name of the member
 // directory, never an ID) and leads to the full list filtered to their pull requests older than 24 hours
 // (`?age=stale&person=<id>`), whose rows carry the same person by the hub's rule (`personId`, `core/pulls/person.ts`):
 // exactly the counted ones.
-import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import type { StalePerson } from '../../../core/pulls/state';
@@ -18,9 +18,14 @@ import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 
-const PERSON_LINK =
+export const PERSON_LINK =
   'inline-flex min-h-11 items-center text-blue-800 underline underline-offset-4 ' +
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+
+const MORE = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
+
+/** The key of the address that opens the table (`?people=1`). */
+export const PEOPLE_KEY = 'people';
 
 /** The address of the full list filtered to the pull requests of `person` older than 24 hours. */
 export const staleOf = (all: string, person: string): string => `${all}?age=stale&person=${encodeURIComponent(person)}`;
@@ -31,9 +36,21 @@ export interface StalePeopleProps {
   readonly people: readonly StalePerson[];
   /** The address of the full list. */
   readonly all: string;
+  /** The address of the sub-page of every person. */
+  readonly every: string;
 }
 
-export function StalePeople({ org, people, all }: StalePeopleProps) {
+export function StalePeople(props: StalePeopleProps) {
+  const { t } = useI18n();
+  return (
+    <Disclosure summary={t('pulls.stale.people.open')} urlKey={PEOPLE_KEY} testId="pulls.stale.people">
+      <PeopleTable {...props} />
+    </Disclosure>
+  );
+}
+
+/** The first ten persons and the way to all of them (module comment); built only while the disclosure is open. */
+function PeopleTable({ org, people, all, every }: StalePeopleProps) {
   const { t, locale } = useI18n();
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
@@ -59,49 +76,20 @@ export function StalePeople({ org, people, all }: StalePeopleProps) {
       cell: (row) => formatNumber(row.count, locale),
     },
   ];
-  const table = (rows: readonly StalePerson[], testId: string) => (
-    <ResponsiveTable
-      label={t('pulls.stale.people.title')}
-      columns={columns}
-      rows={rows}
-      getKey={(row) => row.person}
-      limit={OVERVIEW_LIMIT}
-      testId={testId}
-    />
-  );
-  const rest = people.slice(OVERVIEW_LIMIT);
-  return (
-    <section className="flex min-w-0 flex-col gap-1" data-testid="pulls.stale.people">
-      <h2 className="text-sm font-medium text-gray-700">{t('pulls.stale.people.title')}</h2>
-      {table(people.slice(0, OVERVIEW_LIMIT), 'pulls.stale.people.table')}
-      {rest.length > 0 && (
-        <Disclosure
-          summary={t('pulls.stale.people.more', { count: formatNumber(rest.length, locale) })}
-          testId="pulls.stale.people.more"
-        >
-          <StaleRest rest={rest} table={table} />
-        </Disclosure>
-      )}
-    </section>
-  );
-}
-
-type Table = (rows: readonly StalePerson[], testId: string) => ReactNode;
-
-/** The persons beyond the first ten (C6): the next ten, and the others again closed until asked for, ten at a time. */
-function StaleRest({ rest, table }: { readonly rest: readonly StalePerson[]; readonly table: Table }) {
-  const { t, locale } = useI18n();
-  const further = rest.slice(OVERVIEW_LIMIT);
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      {table(rest.slice(0, OVERVIEW_LIMIT), 'pulls.stale.people.rest')}
-      {further.length > 0 && (
-        <Disclosure
-          summary={t('pulls.stale.people.more', { count: formatNumber(further.length, locale) })}
-          testId="pulls.stale.people.further"
-        >
-          <StaleRest rest={further} table={table} />
-        </Disclosure>
+      <ResponsiveTable
+        label={t('pulls.stale.people.title')}
+        columns={columns}
+        rows={people}
+        getKey={(row) => row.person}
+        limit={OVERVIEW_LIMIT}
+        testId="pulls.stale.people.table"
+      />
+      {people.length > OVERVIEW_LIMIT && (
+        <Link className={MORE} to={every} data-testid="pulls.stale.people.all" data-total={people.length}>
+          {t('calm.overview.show-all', { count: formatNumber(people.length, locale) })}
+        </Link>
       )}
     </div>
   );

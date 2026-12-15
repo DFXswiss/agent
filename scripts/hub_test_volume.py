@@ -1069,10 +1069,12 @@ class Seeder:
         return "\n".join(lines)[:BIG]
 
     def pr_links(self, founder: Actor, org: Org, tasks: Sequence[str], count: int) -> None:
-        """`count` pull requests linked by the founder (`link_by_user`, sealed bodies), 3 of 4 to the big task."""
+        """`count` pull requests linked by the founder (`link_by_user`, sealed bodies), 3 of 4 to the big task; the
+        first half older than 24 hours, so the pages of the old ones per responsible person (PR-STALE-BY-PERSON) have
+        rows, the other half not."""
         key = org.keys[("wg", org.wg, 1)]
         link_key, body_key = context_format.pr_link_key(key), context_format.pr_link_body_key(key)
-        start = now() - timedelta(days=1)
+        start = now() - timedelta(days=1, seconds=count // 2)
         with self.pool.connection() as connection, connection.transaction():
             for index in range(count):
                 repo, number = f"volume-org/repository-{index % 20:02d}", index + 1

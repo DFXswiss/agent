@@ -563,6 +563,7 @@ def _link(context: HubContext, user: UUID, wg: UUID, body: LinkRequest, now: dat
             task_id=body.task_id,
             now=now,
             effects=effects,
+            by_person=_by_person(context),
         )
     effects.flush()
     return found

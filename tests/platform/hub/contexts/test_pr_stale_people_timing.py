@@ -1,7 +1,8 @@
 """The first page of a workgroup's open pull requests with the old ones per responsible person answers within 100 ms
 (KONZEPT E-87, ADR-1191; contracts/changes/PR-STALE-BY-PERSON.md): `GET /v1/workgroups/{wg}/pr-links?state=open` as the
 page "Pull requests" reads it, on the volume production showed - 620 open links of which 400 are older than 24 hours,
-over 1000 tasks of several persons and agents, beside 6000 links that ended.
+over 1000 tasks of several persons and agents, beside 6000 links that ended - and on the same volume the two writes
+whose answers name a link's person, a change of its person and a new link of a person (ADR-1191 section 6).
 
 Every single read of a round must stay within the bound (the bound is per request, ADR-1191 section 2); a round slowed
 by the other workers of the parallel CI run is measured again, at most three rounds, the bound unchanged. Measured with
@@ -10,6 +11,7 @@ it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
+import itertools
 import statistics
 import time
 from collections.abc import Callable
@@ -18,10 +20,14 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto import context
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.conftest import SWITCHED_OFF
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints
+
+BODY = "S" * 378 + "Q"
+"""A sealed body of the contract's form (the hub only checks its form)."""
 
 TASKS = 1000
 OPEN, OLD, ENDED = 620, 400, 6000
@@ -130,9 +136,47 @@ def test_the_first_open_page_with_the_old_ones_per_person_answers_within_100_ms(
         assert sum(item["count"] for item in first["stale_people"]) == OLD
         assert len(first["stale_people"]) > 2
     took = measured(read)
-    p95 = took[-(-len(took) * 95 // 100) - 1]
-    print(
-        f"first open page ({'on' if on else 'off'}): p50 {statistics.median(took):.1f} ms, p95 {p95:.1f} ms,"
-        f" max {took[-1]:.1f} ms"
-    )
+    report(f"first open page ({'on' if on else 'off'})", took)
     assert took[-1] <= BUDGET_MS, f"the first open page took up to {took[-1]:.1f} ms"
+
+
+def report(name: str, took: list[float]) -> None:
+    """The figures of a measurement in the test's output (`pytest -s`)."""
+    p95 = took[-(-len(took) * 95 // 100) - 1]
+    print(f"{name}: p50 {statistics.median(took):.1f} ms, p95 {p95:.1f} ms, max {took[-1]:.1f} ms")
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("switches", [None, SWITCHED_OFF], ids=["on", "off"])
+def test_a_change_of_a_links_person_and_a_new_link_answer_within_100_ms(checkpoints: Checkpoints) -> None:
+    """ADR-1191 section 6: the two writes whose answers name the link's person (`PUT .../assignee`, `POST
+    .../pr-links`) on the same volume - each a change (the person set and cleared in turn), each a new link."""
+    scene = checkpoints.scene
+    seed(checkpoints)
+    path = f"/v1/workgroups/{scene.wg}/pr-links"
+    first = scene.reader.browser.get(path, params={"state": "open"}, extensions=NOT_CONTRACT).json()
+    link, task = first["items"][0]["tag"], first["items"][0]["task_id"]
+    persons = itertools.cycle([scene.reader.id, None])
+    numbers = itertools.count(100_000)
+    named: list[bool] = []
+
+    def change() -> None:
+        response = scene.writer.browser.put(
+            f"{path}/1/{link}/assignee", json={"assignee_id": next(persons)}, extensions=NOT_CONTRACT
+        )
+        assert response.status_code == 200, response.text
+        named.append("person_id" in response.json())
+
+    def add() -> None:
+        tag = context.pr_link_tag(context.pr_link_key(WK), "o/r", next(numbers))
+        body = {"epoch": 1, "tag": tag, "sealed": BODY, "task_id": task}
+        response = scene.writer.browser.post(path, json=body, extensions=NOT_CONTRACT)
+        assert response.status_code == 201, response.text
+        named.append("person_id" in response.json()["link"])
+
+    on = "stale_people" in first
+    for name, call in (("PUT assignee", change), ("POST link", add)):
+        took = measured(call)
+        report(f"{name} ({'on' if on else 'off'})", took)
+        assert took[-1] <= BUDGET_MS, f"{name} took up to {took[-1]:.1f} ms"
+    assert set(named) == {on}

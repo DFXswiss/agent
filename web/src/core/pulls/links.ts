@@ -426,10 +426,10 @@ export async function linkPull(
   return answer.created ? { status: 'created', link } : { status: 'exists', links: [link] };
 }
 
-/** The hub's figures of the workgroup's open list read anew after a link or an unlink on the page: its first page of
- *  one row, of which only `counts` is taken (the client computes no figure, CONTRIBUTING "The frontend shows what the
- *  database holds"). Nothing is read for a list that is not loaded or has no figures (an older hub); a failed read
- *  keeps the figures it had. */
+/** The hub's figures of the workgroup's open list read anew after a link, an unlink or a change of a link's person on
+ *  the page: its first page of one row, of which only the figures are taken - `counts` and, while the hub sends them,
+ *  `stale_people` (the client computes no figure, CONTRIBUTING "The frontend shows what the database holds"). Nothing
+ *  is read for a list that is not loaded or has no figures (an older hub); a failed read keeps the figures it had. */
 export async function refreshCounts(context: TasksContext, org: string, wg: string): Promise<void> {
   const key = listKey(wg, null);
   if (context.store.getState().pulls.lists[key]?.counts === undefined) return;

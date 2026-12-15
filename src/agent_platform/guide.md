@@ -1272,6 +1272,8 @@ The responsible person of a pull request is the person set for its link, else th
 task (an agent account counts for its person).
 `people` is null while the platform has the feature `pulls_stale_by_person` off (see `features` of the hub's
 configuration).
+`--by-person` reads no link and no state, so `--task`, `--all`, `--fresh`, `--no-status` and `--wait` are refused with it
+(`invalid_argument`, `reason: by_person`).
 
 `pr who` answers "who made this pull request" in one read across every workgroup your user reads, without `--wg`:
 `creator` is the task whose session created it (or `adopted` it) with its number, title, state, the creating session
