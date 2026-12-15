@@ -23,8 +23,9 @@
   those directories, each under its lock (`_clear_leftovers`), so the parent holds only backups. The partial file of a
   killed `--out` run (`.<name>.<16 hex>.partial`, a file) holds no lock that tells it from a running one: it is never
   refused or removed. It prints `exported <file> <rows>` per file. `--split`
-  and `--out-dir` go together and exclude `--out`, and `--clean-leftovers` needs `--split` (`failed out_dir`); an org
-  named twice is `failed org`, and without `--split` exactly one `--org` is named (`failed org`).
+  and `--out-dir` go together and exclude `--out`, and `--clean-leftovers` needs `--split` (`failed out_dir`, also
+  for a `<dir>` named like a leftover); an org named twice is `failed org`, and without `--split` exactly one `--org`
+  is named (`failed org`).
 - A database error during an export of either form (a lost connection, a statement the database refuses) is `failed
   database` (exit code 1), never its message; a table lock the export does not get within its lock timeout, or a
   deadlock over one (`agent_hub.db.migrate.LOCK_TIMEOUT_MS`), is `failed lock`. The partial file or directory is
@@ -191,9 +192,9 @@ def _lock_dir(path: Path) -> int | None:
     return descriptor
 
 
-def _stale(path: Path) -> bool:
-    """The `.creating` directory `path` is older than `CREATING_STALE_SECONDS`."""
-    return time.time() - path.lstat().st_mtime > CREATING_STALE_SECONDS
+def _stale(info: os.stat_result) -> bool:
+    """The `.creating` directory of `info` (its `fstat`) is older than `CREATING_STALE_SECONDS`."""
+    return time.time() - info.st_mtime > CREATING_STALE_SECONDS
 
 
 def _clear_leftovers(target: Path, own: Path, *, clean: bool) -> None:
@@ -225,7 +226,9 @@ def _clear_leftovers(target: Path, own: Path, *, clean: bool) -> None:
                 raise _Refused(f"failed running {path}")
             if descriptor is None:  # a starting run holds it: it renames it to `.partial` next
                 continue
-            if creating and not _stale(path):  # its run may be between its creation and its lock
+            info = os.fstat(descriptor)
+            # removed by another run between the open and the lock, or its run may be between its creation and its lock
+            if info.st_nlink == 0 or (creating and not _stale(info)):
                 os.close(descriptor)
                 continue
             held.append((path, descriptor))
@@ -289,7 +292,10 @@ def _write_dir(config: HubConfig, orgs: list[UUID], target: Path, *, clean: bool
     file and then the partial directory are written to the disk before the rename to `target`, and that rename before
     the run ends, so a crash of the host leaves no complete-looking name with incomplete data. An existing target is
     refused, a directory another process removed before its rename is `failed partial_gone`, and the directory of this
-    run is always removed."""
+    run is always removed. A target named like a leftover (`LEFTOVER`) is refused (`failed out_dir`): a later run with
+    `--clean-leftovers` would remove it."""
+    if LEFTOVER.fullmatch(target.name):
+        raise _Refused("failed out_dir")
     if target.exists():
         raise _Refused("failed out_exists")
     signer = config.signer()

@@ -1130,6 +1130,54 @@ def test_a_leftover_that_is_gone_before_its_lock_is_skipped(
 
 
 @pytest.mark.usefixtures("source_env")
+@pytest.mark.parametrize("suffix", [".creating", ".partial"])
+def test_a_leftover_removed_between_its_open_and_its_lock_is_skipped(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    """Another run removes a leftover after this run opened it and before this run got its lock: no refusal, and the
+    descriptor is closed."""
+    gone = tmp_path / f".exports.0123456789abcdef{suffix}"
+    gone.mkdir()
+    aged(gone)
+    real_lock, real_close = backup_cli._lock_dir, os.close
+    opened: list[int] = []
+    closed: list[int] = []
+
+    def removed_meanwhile(path: Path) -> int | None:
+        descriptor = real_lock(path)
+        if path == gone and descriptor is not None:
+            os.rmdir(path)
+            opened.append(descriptor)
+        return descriptor
+
+    def close(descriptor: int) -> None:
+        closed.append(descriptor)
+        real_close(descriptor)
+
+    monkeypatch.setattr(backup_cli, "_lock_dir", removed_meanwhile)
+    monkeypatch.setattr(os, "close", close)
+    out = tmp_path / "exports"
+    assert main_cli.main(["export", "--split", "--out-dir", str(out), "--clean-leftovers"]) == 0
+    assert capsys.readouterr().err == ""
+    assert [path.name for path in tmp_path.iterdir()] == ["exports"]
+    assert len(opened) == 1
+    assert opened[0] in closed
+
+
+@pytest.mark.usefixtures("source_env")
+@pytest.mark.parametrize("suffix", [".creating", ".partial"])
+def test_a_directory_named_like_a_leftover_is_refused(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], suffix: str
+) -> None:
+    """A backup under a leftover's name would be removed by the next run with `--clean-leftovers`: refused, nothing is
+    created."""
+    out = tmp_path / f".night.0123456789abcdef{suffix}"
+    assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 1
+    assert capsys.readouterr().err == "failed out_dir\n"
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.usefixtures("source_env")
 def test_every_file_and_the_directory_are_on_the_disk_before_the_name_appears(
     estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

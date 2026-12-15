@@ -108,6 +108,7 @@ The self-contained form with `--out` writes `.<file name>.<16 hex digits>.partia
 The backup directory of the deployment is a local disk of the hub's VM, so its backups run on one host; do not point `--out-dir` of calls from several hosts at one shared directory.
 An existing `<dir>` is refused (`failed out_exists`), also one that appears during the call and is not empty.
 A partial directory another process removed before its rename is `failed partial_gone`.
+A `<dir>` whose name has the form of a leftover (`.<name>.<16 hex digits>.creating` or `.partial`) is refused (`failed out_dir`), since a later call with `--clean-leftovers` would remove it.
 `--split` and `--out-dir` go together and exclude `--out`, and `--clean-leftovers` needs `--split` (`failed out_dir`); an organization named twice is `failed org`, and without `--split` exactly one `--org` is named (`failed org`).
 The files are not compressed: the caller compresses them after the call, and needs the room of the uncompressed set for that time.
 

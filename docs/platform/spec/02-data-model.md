@@ -1598,6 +1598,7 @@ It moves the sequence of the `bigserial` ID of `relay_key` past the highest rest
   other orgs' entries – so it is an operator backup, not an org data takeout (DR-01 decision 1,
   `runbooks/export-restore.md`).
   In the split form of a backup the hub-wide file holds them instead.
+  An org file of the split form stays an operator file, not an org data takeout: it still holds the platform devices, the platform invitations, the hub's request nonces, the `row_history` rows of kind `hub` and the rows of principals of several orgs.
   Split form of a backup of every org (`runbooks/export-restore.md` §1a): `agent-hub export --split --out-dir <dir> [--org <id> …]` writes, from ONE `REPEATABLE READ, READ ONLY` snapshot while the hub runs, `hub-wide.jsonl` and `org-<id>.jsonl` of every named org (every org when none is named) into a directory that exists only once every file is complete.
   `hub-wide.jsonl` holds the tables every self-contained export selects completely once, as `agent-hub-export-hub-wide-v1` (header `format`, `exported_at`, `hub_key_id`, `schema`, `platform_head`, `audit_head`, `orgs`; the rows; a trailer `trailer`, `rows`, `sha256`, `signature`, the signature over `agent-hub-export-hub-wide-v1`, the hub key ID, the rows and the digest).
   Its `orgs` are the sorted IDs of the orgs of the backup.
