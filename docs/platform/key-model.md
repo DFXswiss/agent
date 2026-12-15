@@ -414,7 +414,8 @@ For keys it means: the
 hub stores public keys, the two logs, wraps and signatures, the sealed bundle slots and the agent's sealed handover;
 it never holds or derives a scope key, a private key, a PRF output, a code or a credential value (enforced by the
 zero-knowledge canary scan, KM-36); its own operator settings aside, the credentials it holds are its read login
-at the log store of the production logs ([ADR-775](adr/775-production-logs-through-the-hub.md)) and the private key of its read-only GitHub App ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule [E-83](KONZEPT.md#e-83)), and for a
+at the log store of the production logs ([ADR-775](adr/775-production-logs-through-the-hub.md)), the private key of its read-only GitHub App ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule [E-83](KONZEPT.md#e-83)),
+the private key of its GitHub App that writes for coordination ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), decision D-1 of 2026-12-15, rule [E-88](KONZEPT.md#e-88)), and for a
 `loki.query` it sees the query text and relays the result in memory only.
 It sees the metadata of rights and key distribution (who is entitled to which
 epoch, who wrapped for whom, when a rotation happened) and the counters of [A4](KONZEPT.md#a-4).
