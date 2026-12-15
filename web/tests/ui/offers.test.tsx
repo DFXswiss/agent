@@ -190,10 +190,12 @@ describe('the page of the offers and prices', () => {
   it.each([
     {
       languages: ['en-US'],
+      locale: 'en' as const,
       task: 'A Mac mini is held for one task or session, without a minimum duration',
     },
     {
       languages: ['de-CH'],
+      locale: 'de' as const,
       task: 'Ein Mac mini gehört einem Task oder einer Session, ohne Mindestdauer',
     },
   ])('shows the Mac of a task or session without a minimum while mac_booking is off ($languages)', async (row) => {
@@ -204,7 +206,7 @@ describe('the page of the offers and prices', () => {
     expect(within(macOffer).queryByTestId('offers.mac.booking')).toBeNull();
     expect(within(macOffer).queryByTestId('offers.mac.minimum')).toBeNull();
     expect(macOffer.textContent).not.toMatch(/24/);
-    expect(within(macOffer).getByTestId('offers.mac.price')).toHaveTextContent('0.8640');
+    expect(within(macOffer).getByTestId('offers.mac.price')).toHaveTextContent(money(MAC.hour, row.locale));
   });
 
   it.each([
@@ -272,6 +274,45 @@ describe('the page of the offers and prices', () => {
       expect(offerRequests(made)).toHaveLength(2);
     },
   );
+
+  it('sends nothing when the form is submitted by Enter with an invalid number of agents', async () => {
+    const made = await openOffers(['en-US']);
+    const calc = await screen.findByTestId('offers.calc');
+    fireEvent.change(within(calc).getByTestId('offers.calc.agents'), { target: { value: '0' } });
+    // the button is disabled, but Enter in the field still submits the form (`noValidate`)
+    fireEvent.submit(within(calc).getByTestId('offers.calc.agents').closest('form')!);
+    expect(within(calc).getByTestId('offers.calc.invalid')).toBeInTheDocument();
+    expect(offerRequests(made)).toEqual([['8', '10']]);
+  });
+
+  it('shows the answer of the newest calculation when an older answer comes later', async () => {
+    const made = await openOffers(['en-US']);
+    // the answer for 20 agents is held back until the answer for 30 agents is shown
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    made.hub.override.set(OFFERS, async () => {
+      const target = made.hub.log.filter((entry) => entry.target.startsWith(OFFERS_PATH)).at(-1)!.target;
+      const agents = Number(new URL(target, ORIGIN).searchParams.get('agents'));
+      if (agents === 20) await held;
+      return offersAnswer(8, agents);
+    });
+    const calc = await screen.findByTestId('offers.calc');
+    for (const agents of ['20', '30']) {
+      fireEvent.change(within(calc).getByTestId('offers.calc.agents'), { target: { value: agents } });
+      fireEvent.click(within(calc).getByTestId('offers.calc.submit'));
+      await waitFor(() => expect(offerRequests(made).at(-1)).toEqual(['8', agents]));
+    }
+    // 30 agents of 4 packages each
+    await waitFor(() => expect(within(calc).getByTestId('offers.calc.total')).toHaveTextContent(/^120$/));
+    release();
+    await held;
+    // the held answer passes the simulated hub, the client and the parser
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // the older answer (80 packages) never replaces the newer one
+    expect(within(calc).getByTestId('offers.calc.total')).toHaveTextContent(/^120$/);
+  });
 
   it.each([
     ['second', true],

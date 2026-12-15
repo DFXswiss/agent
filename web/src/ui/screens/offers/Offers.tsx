@@ -105,7 +105,11 @@ function Estimate({ estimate }: { readonly estimate: VmEstimate }) {
               label: t('offers.calc.hour'),
               value: figure('hour', formatMoney(estimate.costPerHourUsd, locale)),
             },
-            { id: 'day', label: t('offers.calc.day'), value: figure('day', formatMoney(estimate.costPerDayUsd, locale)) },
+            {
+              id: 'day',
+              label: t('offers.calc.day'),
+              value: figure('day', formatMoney(estimate.costPerDayUsd, locale)),
+            },
           ]}
         />
       </Disclosure>

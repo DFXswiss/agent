@@ -147,7 +147,9 @@ describe('landing page', () => {
     expect(within(features).getByRole('heading', { level: 2 })).toHaveTextContent('Dozens of agents at once');
     expect(features.textContent).toContain('A laptop runs a handful.');
     const cards = within(features).getAllByRole('listitem');
-    expect(cards.map((card) => card.getAttribute('data-testid'))).toEqual(FEATURES.map((id) => `landing.feature.${id}`));
+    expect(cards.map((card) => card.getAttribute('data-testid'))).toEqual(
+      FEATURES.map((id) => `landing.feature.${id}`),
+    );
     expect(screen.getByTestId('landing.feature.vms')).toHaveTextContent('a browser you can watch live');
     expect(screen.getByTestId('landing.feature.live')).toHaveTextContent('Live, also on your phone');
     // no price and no calculator on the landing page: they are the page `/offers`
