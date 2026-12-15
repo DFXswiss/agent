@@ -20,7 +20,8 @@ There is therefore no entry without a person and no reason code.
   - the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `stale_people` `[{person_id, count}]` next to `counts`: per person the number of open links older than 24 hours, the most first, then by `person_id`.
   - That first page is one statement: its rows, `counts` and `stale_people` are read at one moment, so the numbers add up to `counts.stale` exactly and a row's `person_id` agrees with them also while other requests change links.
   - A later page is read at its own, later moment: a link changed in between may show another person or age there than the first page counted.
-  - The rows of the open list that are `stale` and carry a person are the links that `stale_people` counts for that person, as of the moment of each page.
+  - `counts.stale` and `stale_people` come from one statement and always agree with each other.
+  - A row's `stale` flag is derived with the kept watch state, which is read separately, so a watch state written between the two reads can make a single row differ from `stale_people` for that answer, as on `develop`.
 - `POST /v1/workgroups/{wg}/pr-links` (`api/workgroup-pr-links-post.response.json`): the `link` of the answer adds `person_id`, so a client shows a new link with the hub's person at once.
 - `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` (`api/workgroup-pr-link-assignee-put.response.json`): the answer adds `person_id`, the link's responsible person after the change.
 - `GET /v1/config`: `features.pulls_stale_by_person` (`api/config.response.json`).
