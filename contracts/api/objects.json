@@ -4872,7 +4872,7 @@
             },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
-              "description": "contracts/changes/PR-STALE-BY-PERSON.md: only in the list and in the link of the answer of POST /v1/workgroups/{wg}/pr-links, and only while the feature pulls_stale_by_person is on -the responsible person of the link by the hub's rule (assignee_id, else the task's assignee_id, else its owner_id, an agent read as its user), the person stale_people counts the link for"
+              "description": "contracts/changes/PR-STALE-BY-PERSON.md: only in the list and in the link of the answer of POST /v1/workgroups/{wg}/pr-links, and only while the feature pulls_stale_by_person is on - the responsible person of the link by the hub's rule (assignee_id, else the task's assignee_id, else its owner_id, an agent read as its user), the person stale_people counts the link for"
             }
           },
           "required": [
@@ -4957,7 +4957,7 @@
             },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
-              "description": "contracts/changes/PR-STALE-BY-PERSON.md: only in the list and in the link of the answer of POST /v1/workgroups/{wg}/pr-links, and only while the feature pulls_stale_by_person is on -the responsible person of the link by the hub's rule (assignee_id, else the task's assignee_id, else its owner_id, an agent read as its user), the person stale_people counts the link for"
+              "description": "contracts/changes/PR-STALE-BY-PERSON.md: only in the list and in the link of the answer of POST /v1/workgroups/{wg}/pr-links, and only while the feature pulls_stale_by_person is on - the responsible person of the link by the hub's rule (assignee_id, else the task's assignee_id, else its owner_id, an agent read as its user), the person stale_people counts the link for"
             }
           },
           "required": [
@@ -5035,7 +5035,7 @@
             },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
-              "description": "contracts/changes/PR-STALE-BY-PERSON.md: only in the list and in the link of the answer of POST /v1/workgroups/{wg}/pr-links, and only while the feature pulls_stale_by_person is on -the responsible person of the link by the hub's rule (assignee_id, else the task's assignee_id, else its owner_id, an agent read as its user), the person stale_people counts the link for"
+              "description": "contracts/changes/PR-STALE-BY-PERSON.md: only in the list and in the link of the answer of POST /v1/workgroups/{wg}/pr-links, and only while the feature pulls_stale_by_person is on - the responsible person of the link by the hub's rule (assignee_id, else the task's assignee_id, else its owner_id, an agent read as its user), the person stale_people counts the link for"
             }
           },
           "required": [

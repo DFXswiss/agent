@@ -3111,6 +3111,7 @@ Every frame
   It is the person a member set for the link by hand (`assignee_id`), else the task's `assignee_id`, else the signed opener of the task; "nobody" only when it can never be known.
   While the hub sends the person of each row (`person_id`, PR-STALE-BY-PERSON) the row shows that person and "Responsible" filters by it, so a row, the filter and the table of the landing page agree; the client then applies no rule of its own to the row.
   While the hub has the feature `pulls_stale_by_person` on every row has a person, so "Responsible" offers no "nobody".
+  Such a row shows the hub's person as of the read of its list; a change of the person of its task shows there only when the list is read again, while a change of the link's own person on the page takes the answer's `person_id` at once.
   While "Responsible" is set the page reads the task rows and openers of every loaded link without such a person, so the filter takes every loaded row.
   After a change of the person by hand the page reads the hub's figures anew.
   A row is two short lines: the state in words with its tone, the conflict state, `owner/name#n` as the link to GitHub, the title and the actions.

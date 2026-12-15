@@ -19,8 +19,8 @@
 import { useEffect, useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
 import { AGE_FILTERS, AUTO_FILTERS, byAge, matchesFilters, needRank, STATE_FILTERS } from '../../../core/pulls/order';
-import { matchesPerson, readPeople, selectLinkPeople, STALE_BY_PERSON } from '../../../core/pulls/person';
-import { featureOn } from '../../../core/work/features';
+import { matchesPerson, readPeople, selectLinkPeople } from '../../../core/pulls/person';
+import { featureOn, PULLS_STALE_BY_PERSON } from '../../../core/work/features';
 import { idOf } from '../../../core/pulls/state';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import type { FilterDef } from '../../calm/FilterBar';
@@ -53,7 +53,7 @@ function All({ scope }: { readonly scope: PullsScope }) {
   const { list, items } = links;
   const me = useStore((state) => state.me.userId, app.store);
   // while the hub names the person of every row (PR-STALE-BY-PERSON) no link is without one: "nobody" is no choice
-  const everyHasPerson = useStore((state) => featureOn(state.config.config, STALE_BY_PERSON), app.store);
+  const everyHasPerson = useStore((state) => featureOn(state.config.config, PULLS_STALE_BY_PERSON), app.store);
   const people = usePeople(org);
   const { state: log } = useOrgView(org);
   const directory = useDirectory(org, log !== null);

@@ -23,7 +23,7 @@ converted with that rule get these routes:
 - Landing page: `/o/:org/w/:wg`
   - Sub-pages: `/o/:org/w/:wg/all` (every task of one workgroup with its filters; under the view type `tasks`)
 - Landing page: `/o/:org/pulls` and `/o/:org/w/:wg/pulls`
-  - Sub-pages: `/o/:org/pulls/all` and `/o/:org/w/:wg/pulls/all` (every open pull request of the workgroup with search, order and filters; under the view type `pulls`)
+  - Sub-pages: `/o/:org/pulls/all` and `/o/:org/w/:wg/pulls/all` (every open pull request of the workgroup with search, order and filters; under the view type `pulls`), `/o/:org/pulls/people` and `/o/:org/w/:wg/pulls/people` (every responsible person of the open pull requests older than 24 hours, PR-STALE-BY-PERSON; under the view type `pulls`)
 
 - `enums/ui-views.json`: the patterns of the sub-pages, each under the view type of its landing page (`settings` for
   the pages of "AI subscriptions", `platform-fleet` for the platform overview), so the UI health report names them instead of counting them as `other`.

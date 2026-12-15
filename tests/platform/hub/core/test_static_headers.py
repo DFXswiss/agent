@@ -281,8 +281,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # 06-web.md section 9.3): its six routes; the organization's task handling (ADR-1012, 06-web.md section 8.6); the
     # full lists of the pull requests of the default and of a workgroup (calm pages WP-6); and the page "Monitors" and
     # its full list (ADR-940, 06-web.md section 5.1d); the refusals and limits of one own subscription (SUB-LIMITS);
-    # the full list of the runner usage of the monitoring page (08-monitoring.md section 6.3)
-    assert len(SPA_ROUTES) == 83
+    # the full list of the runner usage of the monitoring page (08-monitoring.md section 6.3); every responsible person
+    # of the old pull requests of the default and of a workgroup (PR-STALE-BY-PERSON)
+    assert len(SPA_ROUTES) == 85
     assert "/subscriptions/limits/{subscription}" in SPA_ROUTES
     assert "/o/{org}/repos/{watch}" in SPA_ROUTES
     assert {"/monitors", "/monitors/all"} <= set(SPA_ROUTES)
@@ -300,6 +301,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     assert {"/o/{org}/situation", "/o/{org}/people", "/o/{org}/tasks/all", "/o/{org}/w/{wg}/all"} <= set(SPA_ROUTES)
     # the full lists of the pull requests of a workgroup (calm pages WP-6)
     assert {"/o/{org}/pulls/all", "/o/{org}/w/{wg}/pulls/all"} <= set(SPA_ROUTES)
+    # and every responsible person of their pull requests older than 24 hours (PR-STALE-BY-PERSON)
+    assert {"/o/{org}/pulls/people", "/o/{org}/w/{wg}/pulls/people"} <= set(SPA_ROUTES)
     assert "/o/{org}/messages/{member}/all" in SPA_ROUTES
     assert "/settings/connections/vault" in SPA_ROUTES
     assert "/o/{org}/skills" in SPA_ROUTES

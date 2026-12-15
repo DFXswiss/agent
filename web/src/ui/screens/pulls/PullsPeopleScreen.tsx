@@ -35,7 +35,7 @@ interface PersonEntry {
   readonly to: string;
 }
 
-function PersonRow({ item }: RowProps<PersonEntry>) {
+function StalePersonRow({ item }: RowProps<PersonEntry>) {
   const { locale } = useI18n();
   return (
     <div
@@ -92,7 +92,7 @@ function People({ scope }: { readonly scope: PullsScope }) {
       listId="pulls.people"
       items={entries}
       getKey={keyOf}
-      Row={PersonRow}
+      Row={StalePersonRow}
       text={nameOf}
       ready={!locked && (list.status === 'ready' || entries.length > 0)}
       empty={

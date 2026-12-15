@@ -18,6 +18,7 @@ import pytest
 
 from agent_platform import devicereq, involvement, pulls, pullstate, tickets
 from agent_platform import state as tool_state
+from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.ids import uuid7
@@ -25,6 +26,7 @@ from agent_runner.crypto.log.state import WG
 
 from .conftest import Tool
 from .fakes import pulls as pulls_fake
+from .test_admit import paired, team
 from .fakes.pulls import device_link, index
 from .fakes.relay import opened, relay
 from .hubfake import HubFake, User
@@ -672,6 +674,39 @@ def test_the_old_open_pull_requests_per_person_as_the_hub_counts_them(
     ):
         found = tool.run("pr", "list", *refused, "--by-person")[1]
         assert (found["error"], found["reason"]) == ("invalid_argument", "by_person"), refused
+
+
+def test_the_old_open_pull_requests_per_person_are_named_from_the_member_directory(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """PR-STALE-BY-PERSON through the real name lookup (`tickets.person_names` over the organization's verified log and
+    its sealed `member.name` events): a member admitted with a name is named, a person the directory does not know is
+    null."""
+    hub.anchor_user(account)
+    org = team(tool)
+    bob, _bob_tool = paired(hub, tmp_path, "Bob")
+    assert tool.run("org", "admit", "--org", org, "--user", bob.id, "--name", "Bob Example")[0] == 0
+    stranger = uuid7()
+    wg = pulls._readable(Account.open(tool_state.Home.from_env(tool.env)), org)[0]
+    answer = {
+        "items": [],
+        "next_cursor": None,
+        "counts": {"open": 3, "conflict": 0, "untold": 0, "waiting": 0, "stale": 3},
+        "stale_people": [{"person_id": bob.id, "count": 2}, {"person_id": stranger, "count": 1}],
+    }
+    hub.hooks[("GET", f"/v1/workgroups/{wg}/pr-links")] = lambda _body, _request: (200, answer)
+    found = tool.run("pr", "list", "--org", org, "--by-person")[1]["workgroups"]
+    assert found == [
+        {
+            "org_id": org,
+            "wg_id": wg,
+            "stale": 3,
+            "people": [
+                {"person_id": bob.id, "count": 2, "name": "Bob Example"},
+                {"person_id": stranger, "count": 1, "name": None},
+            ],
+        }
+    ]
 
 
 def test_the_listed_tasks_are_named_from_the_hubs_titles_each_verified_once(

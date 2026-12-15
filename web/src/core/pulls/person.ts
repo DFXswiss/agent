@@ -27,10 +27,6 @@ import { idOf, type PullLink } from './state';
 
 const PENDING: Attribution = { kind: 'pending' };
 
-/** The hub's feature switch under which every row of a list carries the hub's person (module comment): while it is
- *  on every link has a person, so the filter "Responsible" offers no "nobody". */
-export const STALE_BY_PERSON = 'pulls_stale_by_person';
-
 /** The responsible person of `link` (module comment). */
 export function linkPerson(state: StoreState, link: PullLink): Attribution {
   const known = link.personId ?? link.assigneeId;
