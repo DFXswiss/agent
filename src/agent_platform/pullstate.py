@@ -23,8 +23,9 @@ for the core repositories of its organization and keeps every pull request of th
   with the time it was read (`pull.read_at`) and `FRESH_NOTE`.
 
 `merge_state` is what a person reads off the row: `merged`, `closed`, `checking` while the hub holds no answer of
-GitHub's merge state (`mergeable` null: never "no conflict"), else the hub's `conflict` or `clean`; `state_current`
-false while GitHub computes it again for a new head or base. `fixable` is a conflict on an open pull request. The hub
+GitHub's merge state (`mergeable` null: never "no conflict") or one that is not current for the head and base
+(`state_current` false: GitHub computes it again), else the hub's `conflict` or `clean`. `fixable` is a current
+conflict on an open pull request. The hub
 keeps no head repository, so a conflict of a pull request from a fork is fixable here as well; its session finds out
 when it pushes (ADR-084 section 4).
 """
@@ -115,14 +116,19 @@ def valid_pull(value: object) -> bool:
 
 
 def merge_state(pull: dict[str, Any]) -> str:
-    """One of `MERGE_STATES` for a row of the hub (module docstring)."""
+    """One of `MERGE_STATES` for a row of the hub (module docstring): an open pull request whose merge state is not
+    current for its head and base (`mergeable_current` false, GitHub computes it again) is `checking`, never the last
+    `conflict` or `clean` (the hub's rule I-2, `agent_hub.autofix.core_state`; the web's `checks.fromHub`)."""
     if pull["state"] != "open":
         return str(pull["state"])
-    return "checking" if pull["mergeable"] is None else str(pull["mergeable"])
+    if pull["mergeable"] is None or not pull["mergeable_current"]:
+        return "checking"
+    return str(pull["mergeable"])
 
 
 def fixable(pull: dict[str, Any] | None) -> bool:
-    """A conflict "Fix conflicts" may address: an open pull request whose merge state the hub holds as `conflict`."""
+    """A conflict "Fix conflicts" may address: an open pull request whose current merge state the hub holds as
+    `conflict`."""
     return pull is not None and merge_state(pull) == "conflict"
 
 

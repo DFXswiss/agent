@@ -9,7 +9,7 @@
       "$ref": "../common.json#/$defs/uuid"
     },
     "kind": {
-      "$ref": "../common.json#/$defs/request_kind"
+      "$ref": "../common.json#/$defs/stored_request_kind"
     },
     "device_id": {
       "$ref": "../common.json#/$defs/uuid"

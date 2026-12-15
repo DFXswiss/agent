@@ -24,12 +24,11 @@
 //   own account or a company account – null when the device did not name one;
 // - `canFix`: only for a conflict of a pull request in the same repository and only for a user who may write prompts
 //   to the task (`task:write`);
-// - the migration check of an open or draft pull request (HOT-54, ADR-386 section 2, ADR-504 section 6) when the device
-//   sent one: blocked ("not mergeable") with the findings and the number or ID each file has to take, else its new
-//   migrations (a late one with the ID it applies after), and the other pull requests that take one of its numbers or
-//   IDs as a hint; null for a closed or merged one and without a check.
+// - the migration check of an open or draft pull request (HOT-54, ADR-386 section 2): the commit status
+//   `agent/migrations` of its head from the hub's row (`checks.migrationStatus`: passed, failed - "not mergeable" -
+//   or running); null for a closed or merged one and for a head without the status.
 import { httpsUrl } from '../operations/view';
-import { FIRST_MIGRATION_ID, type MigrationCheck, type PullCode } from './checks';
+import type { MigrationStatus } from './checks';
 import type { PullOutcome, PullWatch } from '../store/slices/pulls';
 import type { PullStatus } from './state';
 import { type PullRef, pullUrl } from './address';
@@ -56,7 +55,6 @@ export type PullDisplay =
     }
   | { readonly kind: 'checking' }
   | { readonly kind: 'failed'; readonly code: string }
-  | { readonly kind: 'missing'; readonly code: PullCode }
   | {
       readonly kind: 'found';
       readonly state: 'open' | 'draft' | 'merged' | 'closed';
@@ -66,13 +64,13 @@ export type PullDisplay =
       readonly headRef: string;
       readonly url: string;
       readonly openedBy: string | null;
-      readonly migrations: MigrationCheck | null;
+      readonly migrations: MigrationStatus | null;
     };
 
 /** A device read that runs, or that found the pull request merged or closed: it shows over the hub's outcome. */
 const readsEnd = (status: PullStatus | null): boolean =>
   status?.status === 'checking' ||
-  (status?.status === 'ready' && status.state.found && (status.state.merged || status.state.state === 'closed'));
+  (status?.status === 'ready' && (status.state.merged || status.state.state === 'closed'));
 
 /** The display of the state the platform keeps (`watch`): `merged`/`closed` as such, any other state as an open pull
  *  request with that conflict state. */
@@ -106,7 +104,6 @@ export function displayOf(
   if (status.status === 'checking') return { kind: 'checking' };
   if (status.status === 'failed') return { kind: 'failed', code: status.code };
   const read = status.state;
-  if (!read.found) return { kind: 'missing', code: read.code };
   const state = read.merged ? 'merged' : read.state === 'closed' ? 'closed' : read.draft ? 'draft' : 'open';
   const live = state === 'open' || state === 'draft';
   const conflict = !live
@@ -144,13 +141,6 @@ export const endedOf = (link: {
   readonly outcome: PullOutcome | null;
   readonly outcomeAt: string | null;
 }): Ended | null => (link.outcome === null ? null : { outcome: link.outcome, at: link.outcomeAt! });
-
-/** A migration number or ID as the files spell it: four digits for a number, fourteen for an ID (ADR-504). */
-export const migrationNumber = (version: number): string =>
-  String(version).padStart(version >= FIRST_MIGRATION_ID ? 14 : 4, '0');
-
-/** Whether a version is a migration ID (ADR-504), not a number. */
-export const isMigrationId = (version: number | null): boolean => version !== null && version >= FIRST_MIGRATION_ID;
 
 /** Whether "Fix conflicts" is offered (module comment). */
 export const canFix = (display: PullDisplay, writer: boolean): boolean =>

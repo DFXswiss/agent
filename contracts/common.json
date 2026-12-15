@@ -3979,7 +3979,7 @@
           "$ref": "#/$defs/uuid"
         },
         "kind": {
-          "$ref": "#/$defs/request_kind"
+          "$ref": "#/$defs/stored_request_kind"
         },
         "follows": {
           "$ref": "#/$defs/uuid_or_empty"
@@ -4022,7 +4022,7 @@
           "$ref": "#/$defs/uuid"
         },
         "kind": {
-          "$ref": "#/$defs/request_kind"
+          "$ref": "#/$defs/stored_request_kind"
         },
         "in_reply_to": {
           "$ref": "#/$defs/uuid"

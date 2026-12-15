@@ -163,6 +163,9 @@ def test_the_hubs_rows() -> None:
         ({}, "conflict", True),
         ({"mergeable": "clean"}, "clean", False),
         ({"mergeable": None}, "checking", False),
+        # a conflict that is not current for the head and base (GitHub computes it again): checking, not fixable
+        ({"mergeable_current": False}, "checking", False),
+        ({"mergeable": "clean", "mergeable_current": False}, "checking", False),
         ({"state": "merged"}, "merged", False),
         ({"state": "closed", "mergeable": "conflict"}, "closed", False),
     ):
@@ -868,6 +871,7 @@ def test_fix_conflicts_needs_a_conflict(tool: Tool, hub: HubFake, account: User)
     for changes, reason in (
         ({"mergeable": "clean"}, "clean"),
         ({"mergeable": None}, "checking"),
+        ({"mergeable_current": False}, "checking"),  # a stale conflict is no conflict to fix (Review 1 of 79eb338)
         ({"state": "closed"}, "closed"),
         ({"state": "merged"}, "merged"),
     ):

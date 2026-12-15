@@ -81,7 +81,7 @@ function queueOf(store: Store): Queue {
 
 /** An open pull request whose `mergeable` GitHub has not computed yet. */
 export const beingChecked = (state: PullState): boolean =>
-  state.found && state.state === 'open' && !state.merged && state.mergeable === null;
+  state.state === 'open' && !state.merged && state.mergeable === null;
 
 const groupKey = (target: StatusTarget): string => `${target.org} ${target.wg}`;
 
@@ -176,7 +176,7 @@ export function refreshAfterFix(
 ): void {
   const queue = queueOf(context.store);
   const status = pullStatus(context.store.getState().pulls, target.wg, pullKey(ref));
-  if (status?.status !== 'ready' || !status.state.found || status.state.head_sha === commit) return;
+  if (status?.status !== 'ready' || status.state.head_sha === commit) return;
   const id = `${target.wg} ${commit}`;
   if (queue.fixes.has(id)) return;
   queue.fixes.add(id);

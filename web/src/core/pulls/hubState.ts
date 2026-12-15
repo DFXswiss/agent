@@ -12,6 +12,16 @@ import type { StatusTarget } from './status';
 export const NOT_KEPT = 'not_kept';
 export const NO_ROW = 'no_row';
 export const RESPONSE_INVALID = 'response_invalid';
+/** The prefix of a repository's `read_error` as the failure of its pull requests (`read_not_installed`,
+ * `read_forbidden`, `read_alias_unmapped`): GitHub's refusal of the hub's App, never a refusal of the hub itself. */
+export const READ_ERROR = 'read_';
+/** The failures of the hub's state that have words of their own (`pulls.hub.<code>`). */
+export const HUB_CODES: readonly string[] = [
+  NOT_KEPT,
+  NO_ROW,
+  RESPONSE_INVALID,
+  ...['not_installed', 'forbidden', 'alias_unmapped'].map((code) => `${READ_ERROR}${code}`),
+];
 
 /** The `read_error` of every core repository the hub keeps for `org`, by its full name in lower case. */
 async function keptRepos(context: TasksContext, org: string): Promise<Map<string, string | null>> {
@@ -55,7 +65,7 @@ export async function readStatuses(
     const repo = ref.repo.toLowerCase();
     const error = kept.get(repo);
     if (!kept.has(repo)) states.set(pullKey(ref), NOT_KEPT);
-    else if (error !== null && error !== undefined) states.set(pullKey(ref), error);
+    else if (error !== null && error !== undefined) states.set(pullKey(ref), `${READ_ERROR}${error}`);
     else states.set(pullKey(ref), await readOne(context, target.org, ref));
   }
   return states;

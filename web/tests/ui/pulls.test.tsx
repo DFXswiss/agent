@@ -17,6 +17,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { type PullRef, pullKey } from '../../src/core/pulls/address';
 import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
 import type { PullState } from '../../src/core/pulls/checks';
+import { HUB_CODES } from '../../src/core/pulls/hubState';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import pullsDe from '../../src/core/i18n/lazy/pulls.de.json';
 import pullsEn from '../../src/core/i18n/lazy/pulls.en.json';
@@ -400,13 +401,13 @@ describe('row variants', () => {
     return t;
   }
 
-  it('shows forks, drafts, closed, missing and unreadable pull requests', async () => {
+  it('shows forks, drafts, closed and unreadable pull requests', async () => {
     const refs = [1, 2, 3, 4, 5].map((number) => ({ repo: 'o/r', number }));
     await rows([
       [refs[0]!, ready(refs[0]!, { head_repo: 'someone/r' })],
       [refs[1]!, ready(refs[1]!, { draft: true, mergeable_state: 'draft' })],
       [refs[2]!, ready(refs[2]!, { state: 'closed' })],
-      [refs[3]!, { status: 'ready', at: 1, state: { repo: 'o/r', number: 4, found: false, code: 'repo_not_allowed' } }],
+      [refs[3]!, { status: 'failed', code: 'not_kept' }],
       [refs[4]!, { status: 'checking' }],
     ]);
     const fork = item(refs[0]!);
@@ -416,7 +417,7 @@ describe('row variants', () => {
     expect(item(refs[1]!)).toHaveAttribute('data-state', 'draft');
     expect(within(item(refs[1]!)).getByTestId('pulls.fix')).toBeInTheDocument();
     expect(item(refs[2]!)).toHaveAttribute('data-state', 'closed');
-    expect(within(item(refs[3]!)).getByTestId('pulls.missing')).toHaveAttribute('data-code', 'repo_not_allowed');
+    expect(item(refs[3]!)).toHaveAttribute('data-state', 'failed');
     expect(within(item(refs[3]!)).queryByTestId('pulls.github')).toBeNull();
     expect(item(refs[4]!)).toHaveAttribute('data-state', 'checking');
     // while a read runs nothing is offered: no "Check again", no menu at all (a device's link is never unlinked)
@@ -587,111 +588,43 @@ describe('row variants', () => {
     expect(hubReads(t)).toHaveLength(0);
   });
 
-  it('shows the migration check: not mergeable with what to rename, the numbers, the overlaps (HOT-54)', async () => {
-    const refs = [1, 2, 3].map((number) => ({ repo: 'o/r', number }));
-    const blocked = {
-      blocked: true,
-      findings: [
-        { series: 'runner', code: 'taken', file: '0049_quota.sql', free: 50 },
-        { series: 'hub', code: 'changed', file: '0001_hub.sql', free: null },
-      ],
-      added: [{ series: 'runner', version: 49 }],
-      overlaps: [],
-    };
-    const fine = {
-      blocked: false,
-      findings: [],
-      added: [{ series: 'runner', version: 50 }],
-      overlaps: [{ number: 3, series: 'runner', version: 50 }],
-    };
-    const none = { blocked: false, findings: [], added: [], overlaps: [] };
+  it('shows the migration check: the commit status agent/migrations of the head (HOT-54, ADR-1316)', async () => {
+    const refs = [1, 2, 3, 4].map((number) => ({ repo: 'o/r', number }));
     await rows([
-      [refs[0]!, ready(refs[0]!, { migrations: blocked })],
-      [refs[1]!, ready(refs[1]!, { migrations: fine })],
-      [refs[2]!, ready(refs[2]!, { migrations: none })],
+      [refs[0]!, ready(refs[0]!, { migrations: 'failed' })],
+      [refs[1]!, ready(refs[1]!, { migrations: 'passed' })],
+      [refs[2]!, ready(refs[2]!, { migrations: 'pending' })],
+      [refs[3]!, ready(refs[3]!)],
     ]);
-    // the check in one sentence on the row, in full in its details (calm pages WP-6)
+    // the check in one sentence on the row (calm pages WP-6)
     const summary = within(item(refs[0]!)).getByTestId('pulls.migrations.summary');
-    expect(summary).toHaveAttribute('data-blocked', 'yes');
-    expect(summary).toHaveTextContent('Not mergeable: migration numbers or IDs');
-    expect(within(item(refs[1]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migrations: runner 0050');
-    expect(within(item(refs[2]!)).queryByTestId('pulls.migrations.summary')).toBeNull();
-    expect(within(item(refs[0]!)).queryByTestId('pulls.migrations.finding')).toBeNull();
-    for (const ref of refs) details(item(ref));
-    const first = within(item(refs[0]!)).getByTestId('pulls.migrations');
-    expect(first).toHaveAttribute('data-blocked', 'yes');
-    expect(first).toHaveTextContent('Not mergeable: migration numbers or IDs');
-    const findings = within(first).getAllByTestId('pulls.migrations.finding');
-    expect(findings[0]).toHaveTextContent(
-      'runner: the number of 0049_quota.sql is taken on the base branch; use 0050.',
-    );
-    expect(findings[1]).toHaveTextContent('hub: 0001_hub.sql is on the base branch already and must not change.');
-    const second = within(item(refs[1]!)).getByTestId('pulls.migrations');
-    expect(second).toHaveAttribute('data-blocked', 'no');
-    expect(second).toHaveTextContent('Migrations: runner 0050');
-    expect(within(second).getByTestId('pulls.migrations.overlap')).toHaveTextContent(
-      '#3 takes runner 0050 as well – whichever is merged second takes the next number.',
-    );
-    expect(within(item(refs[2]!)).queryByTestId('pulls.migrations')).toBeNull();
+    expect(summary).toHaveAttribute('data-status', 'failed');
+    expect(summary).toHaveTextContent('Not mergeable: the migration check agent/migrations fails');
+    expect(within(summary).getByTestId('pulls.migrations.state')).toBeInTheDocument();
+    expect(within(item(refs[1]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migration check passed');
+    expect(within(item(refs[2]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migration check running');
+    expect(within(item(refs[3]!)).queryByTestId('pulls.migrations.summary')).toBeNull();
   });
 
-  it('shows the migration check of a series with IDs: suggested IDs, requirements, late IDs (ADR-504)', async () => {
-    const refs = [1, 2].map((number) => ({ repo: 'o/r', number }));
-    const blocked = {
-      blocked: true,
-      findings: [
-        { series: 'runner', code: 'name', file: '0066_quota.sql', free: 20261203130001 },
-        { series: 'runner', code: 'duplicate', file: '20261203130000_x.sql', free: 20261203130002 },
-        { series: 'hub', code: 'requires', file: '20261203130000_y.sql', free: null },
-        // a code that has one text keeps it, also with an ID
-        { series: 'hub', code: 'gap', file: '0009_z.sql', free: 20261203130003 },
-        // a numbered series keeps its texts for name and duplicate
-        { series: 'hub', code: 'name', file: 'bad.sql', free: 50 },
-        // an ID series without a suggestion (no ID exists yet)
-        { series: 'hub', code: 'name', file: '0010_y.sql', free: null },
-        { series: 'hub', code: 'duplicate', file: '20261203130000_w.sql', free: null },
-      ],
-      added: [{ series: 'runner', version: 20261203130000 }],
-      overlaps: [{ number: 4, series: 'runner', version: 20261203130000 }],
-    };
-    const late = {
-      blocked: false,
-      findings: [],
-      added: [
-        { series: 'hub', version: 20261203110000, late: 20261203120000 },
-        { series: 'hub', version: 20261203130000 },
-      ],
-      overlaps: [],
-    };
-    await rows([
-      [refs[0]!, ready(refs[0]!, { migrations: blocked })],
-      [refs[1]!, ready(refs[1]!, { migrations: late })],
-    ]);
-    for (const ref of refs) details(item(ref));
-    const first = within(item(refs[0]!)).getByTestId('pulls.migrations');
-    const findings = within(first).getAllByTestId('pulls.migrations.finding');
-    expect(findings[0]).toHaveTextContent(
-      'runner: 0066_quota.sql is not named <id>_<name>.sql – a new migration of this series takes an ID (scripts/new_migration.py, --convert for a numbered one), for example 20261203130001.',
-    );
-    expect(findings[1]).toHaveTextContent('runner: the ID of 20261203130000_x.sql is not unique');
-    expect(findings[1]).toHaveTextContent('for example 20261203130002.');
-    expect(findings[2]).toHaveTextContent('hub: 20261203130000_y.sql requires a migration that is missing');
-    expect(findings[3]).toHaveTextContent('hub: 0009_z.sql leaves a gap; use 20261203130003.');
-    expect(findings[4]).toHaveTextContent('hub: bad.sql is not named NNNN_<name>.sql; use 0050.');
-    expect(findings[5]).toHaveTextContent(
-      'hub: 0010_y.sql is not named <id>_<name>.sql – a new migration of this series takes an ID (scripts/new_migration.py, --convert for a numbered one).',
-    );
-    expect(findings[6]).toHaveTextContent('give it a new ID (scripts/new_migration.py --restamp).');
-    expect(within(first).getByTestId('pulls.migrations.overlap')).toHaveTextContent(
-      '#4 adds runner 20261203130000 as well – the pull request with the lower number keeps the ID',
-    );
-    expect(within(first).queryByTestId('pulls.migrations.late')).toBeNull();
-    const second = within(item(refs[1]!)).getByTestId('pulls.migrations');
-    expect(second).toHaveTextContent('Migrations: hub 20261203110000, hub 20261203130000');
-    expect(within(second).getAllByTestId('pulls.migrations.late')).toHaveLength(1);
-    expect(within(second).getByTestId('pulls.migrations.late')).toHaveTextContent(
-      'hub 20261203110000 applies after 20261203120000 on existing databases.',
-    );
+  it.each([
+    ['not_kept', 'The hub does not keep this repository: it is no core repository of the organization'],
+    ['no_row', 'The hub keeps this repository but holds no pull request of this number yet.'],
+    ['read_not_installed', "The hub's GitHub App is not installed on this repository"],
+    ['read_forbidden', "GitHub refuses the hub's GitHub App this repository"],
+    ['read_alias_unmapped', "The hub cannot map this repository's alias to a repository on GitHub"],
+    ['response_invalid', 'The hub answered the state of this pull request in another form.'],
+  ])("says in the hub's words why it cannot show the state: %s (ADR-1316)", async (code, words) => {
+    await rows([[A, { status: 'failed', code }]]);
+    expect(within(item(A)).getByTestId('pulls.state')).toHaveTextContent(words);
+  });
+
+  it("has German words for every failure of the hub's state (ADR-1316)", () => {
+    const german = pullsDe as Record<string, string>;
+    const english = pullsEn as Record<string, string>;
+    for (const code of HUB_CODES) {
+      expect(german[`hub.${code}`], code).toMatch(/Hub/);
+      expect(german[`hub.${code}`]).not.toBe(english[`hub.${code}`]);
+    }
   });
 
   it('offers "Connect GitHub" when the device has no usable GitHub account', async () => {

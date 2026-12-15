@@ -453,3 +453,54 @@ def test_a_response_to_a_follow_up_locks_the_root_first(desk: Desk) -> None:
     response = _respond(desk.client(device), follow_up, desk.response(device, writer, follow_up, "claude.login"))
     assert response.status_code == 200
     assert (desk.state(root), desk.state(follow_up)) == ("pending", "delivered")
+
+
+def _stored(desk: Desk, user: Actor, device: Actor, kind: str) -> str:
+    """A request of `kind` the hub took before the kind was removed (the browser API refuses it now, so the request is
+    sent outside its contract)."""
+    envelope = desk.request(user, device, kind)
+    response = desk.send(user, envelope, extensions=NO_CONTRACT)
+    assert response.status_code == 200, response.text
+    return str(envelope["header"]["id"])
+
+
+def test_a_stored_pull_status_request_still_ends_and_is_audited(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1316 work package P2: a `github.pull_status` request stored before the kind was removed (the hub of that
+    time took it; `stored_request_kind`) is still delivered, answered, read, expired and audited on real PostgreSQL -
+    only a new one is refused."""
+    writer, device = desk.scene.writer, desk.scene.device
+    kind = "github.pull_status"
+    with monkeypatch.context() as before:  # the hub before the change
+        before.setattr(store, "request_kinds", lambda switches: store.REQUEST_KINDS | {kind})
+        answered = _stored(desk, writer, device, kind)
+    client = desk.client(device)
+    assert _requests(client) == [answered]
+    assert client.get(f"/v1/device/requests/{answered}").json()["envelope"]["header"]["kind"] == kind
+    refused = {"step": "failed", "code": "forbidden"}
+    progress = desk.response(device, writer, answered, kind, seq=1, body=refused)
+    final = desk.response(device, writer, answered, kind, seq=2, final=True, body=refused)
+    assert _respond(client, answered, progress).status_code == 200
+    assert _respond(client, answered, final).status_code == 200
+    view = writer.browser.get(f"/v1/device-requests/{answered}").json()
+    assert (view["kind"], view["state"], len(view["responses"])) == (kind, "answered", 2)
+    assert view["responses"][-1]["envelope"]["header"]["kind"] == kind
+    # a second one stored before the change ends without an answer
+    with monkeypatch.context() as before:
+        before.setattr(store, "request_kinds", lambda switches: store.REQUEST_KINDS | {kind})
+        expiring = _stored(desk, writer, device, kind)
+    desk.hub.clock.advance(FIFTEEN_MINUTES + 1)
+    assert _expire(desk) == 1
+    expired = writer.browser.get(f"/v1/device-requests/{expiring}").json()
+    assert (expired["kind"], expired["state"]) == (kind, "expired")
+    audited = desk.world.rows(
+        "SELECT action, detail->>'kind' FROM hub.audit WHERE action LIKE 'device_request.%%' AND target_id IN (%s, %s)"
+        " ORDER BY seq",
+        answered,
+        expiring,
+    )
+    assert {row[1] for row in audited} == {kind}
+    ends = {"device_request.pending", "device_request.answered", "device_request.expired"}
+    assert {row[0] for row in audited} >= ends
+    # a new one is refused like every unknown kind
+    response = desk.send(writer, desk.request(writer, device, kind), extensions=NO_CONTRACT)
+    assert (response.status_code, response.json()) == (400, {"error": "header_invalid"})

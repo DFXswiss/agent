@@ -15,7 +15,7 @@ import {
   refreshAfterFix,
   type Timer,
 } from '../../../src/core/pulls/status';
-import { pullStatus, setStatuses } from '../../../src/core/pulls/state';
+import { pullStatus } from '../../../src/core/pulls/state';
 import { taskWorld, type TaskWorld } from '../tasks/world';
 
 const SHA = 'a'.repeat(40);
@@ -136,7 +136,7 @@ describe('readStatuses', () => {
     ]);
     expect(Object.fromEntries(states)).toEqual({
       'x/y#1': 'not_kept',
-      'c/d#1': 'not_installed',
+      'c/d#1': 'read_not_installed',
       'a/b#2': 'response_invalid',
       'a/b#3': 'response_invalid',
       'a/b#9': 'no_row',
@@ -284,16 +284,6 @@ describe('refreshAfterFix', () => {
     await Promise.resolve();
     expect(hub.reads).toHaveLength(2);
   });
-
-  it('does not read a pull request whose state names none', async () => {
-    const { w, hub } = await world();
-    const ref = { repo: 'a/b', number: 1 };
-    const missing: PullState = { repo: 'a/b', number: 1, found: false, code: 'not_found' };
-    setStatuses(w.store, w.wg, [['a/b#1', { status: 'ready', state: missing, at: 0 }]]);
-    refreshAfterFix(w.context, target(w), ref, 'b'.repeat(40));
-    await Promise.resolve();
-    expect(hub.reads).toHaveLength(0);
-  });
 });
 
 describe('beingChecked', () => {
@@ -310,6 +300,5 @@ describe('beingChecked', () => {
     expect(beingChecked({ ...open, state: 'closed' } as PullState)).toBe(false);
     expect(beingChecked({ ...open, merged: true } as PullState)).toBe(false);
     expect(beingChecked({ ...open, mergeable: true } as PullState)).toBe(false);
-    expect(beingChecked({ repo: 'a/b', number: 1, found: false, code: 'not_found' })).toBe(false);
   });
 });

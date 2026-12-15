@@ -16,8 +16,8 @@ end tracks them.
 
 - **End-to-end sealed content** the hub cannot read ([KONZEPT](KONZEPT.md), zero trust): titles and `task.meta`,
   prompts, questions and approvals, `operation.params/result`, chat and tool timelines, work VM, test run, Mac and
-  browser events (`workvm.*`, `test.run`, `mac.state`, `browser.*`), the pull-request state a device reads
-  (`github.pull_status`) and the sealed link bodies, review verdicts, subscription names and tokens (matching token
+  browser events (`workvm.*`, `test.run`, `mac.state`, `browser.*`), the pull-request state the hub keeps
+  (ADR-1137; until ADR-1316 a device read it, `github.pull_status`) and the sealed link bodies, review verdicts, subscription names and tokens (matching token
   files to records by name, `not_logged_in`), workgroup settings (`settings.workgroup`), whiteboard and community
   texts, names of devices, workgroups, organizations and agents (and any order by those names), attachments.
 - **Verification independent of the hub**: opening, sealing, signing and verifying the verified log and every right
@@ -259,7 +259,7 @@ end tracks them.
 ### M10 Pull-request links
 
 - Where (web): `core/pulls/status.ts`
-  - What: asked a device even for merged/closed links (until #699); still reads the state of a link without an outcome fresh through a device and does not show `watch` (ADR-608)
+  - What: asked a device even for merged/closed links (until #699); reads the state of a link without an outcome from the hub's row of the core repository's pull request (ADR-1137, ADR-1316 work package P2), no device
   - Hub data: `hub.pr_link.outcome`, served since #699 as `outcome` and `outcome_at` on the link rows; the stored state of a link without an outcome is served since ADR-608 as `watch` on the link rows (state, `current`), once a link has a report
   - CLI twin: `cli/pulls.py`: it takes the outcome and reads no device for it, and follows `watch` while `current` is true
   - Target: `outcome`, `outcome_at` on link rows

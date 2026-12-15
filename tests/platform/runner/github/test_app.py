@@ -262,7 +262,6 @@ SCOPES = {
 
 
 READERS = {
-    ops.READ_PULL_STATUS: {**META, "contents": "read", "pull_requests": "read"},  # the pull and its migration check
     ops.READ_PULLS: {**META, "pull_requests": "read"},  # `GET /pulls/{n}`: outcomes, the moved-target check
     # `GET /pulls/{n}` and a git ref: the fork watch, the conflict watch
     ops.READ_CONTENTS: {**META, "contents": "read", "pull_requests": "read"},

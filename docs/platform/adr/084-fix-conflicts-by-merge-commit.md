@@ -76,6 +76,8 @@ devices of an organization keep this decision until D-538-1 (§6).
 - The backward query stays in the client (ADR-072 §8).
 
 ### 2. A fresh read of the pull-request state (device request `github.pull_status`)
+
+Superseded in part by ADR-1316 (2026-12-15, work package P2): no device reads the state of a pull request any more - the device request `github.pull_status` of §2 is removed, and the agent tool and the web client read the state the hub keeps of the core repositories' pull requests ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 - Repositories, numbers and states are confidential and tokens never leave a device, so the client asks a device:
   device request kind `github.pull_status`, HPKE body `{org_id, wg_id, task_id?, pulls: [{repo, number}] 1..50}`,
   sent to the device assigned to the workgroup (the task's device when known), answered once `{step:"done",

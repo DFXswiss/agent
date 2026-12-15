@@ -11,16 +11,7 @@ import { fixConflicts } from '../../../src/core/pulls/fix';
 import { conflictsFixed, selectFixed } from '../../../src/core/pulls/fixed';
 import { fixConflictsInstruction } from '../../../src/core/pulls/instruction';
 import { reviewVerdict, selectVerdict, verdictApplies } from '../../../src/core/pulls/verdict';
-import {
-  canFix,
-  displayOf,
-  endedOf,
-  isMigrationId,
-  levelCurrent,
-  migrationNumber,
-  readsByItself,
-  stateOf,
-} from '../../../src/core/pulls/view';
+import { canFix, displayOf, endedOf, levelCurrent, readsByItself, stateOf } from '../../../src/core/pulls/view';
 import type { PullWatch } from '../../../src/core/store/slices/pulls';
 import type { PullState } from '../../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
@@ -32,7 +23,6 @@ import {
   lastState,
   listPage,
   type PullLink,
-  type PullStatus,
   pullStatus,
   removeLink,
   setStatuses,
@@ -123,13 +113,6 @@ describe('displayOf', () => {
     expect(displayOf(REF, null)).toEqual({ kind: 'unchecked' });
     expect(displayOf(REF, { status: 'checking' })).toEqual({ kind: 'checking' });
     expect(displayOf(REF, { status: 'failed', code: 'timeout' })).toEqual({ kind: 'failed', code: 'timeout' });
-    expect(
-      displayOf(REF, {
-        status: 'ready',
-        at: 1,
-        state: { repo: 'Org/Repo', number: 4, found: false, code: 'not_found' },
-      }),
-    ).toEqual({ kind: 'missing', code: 'not_found' });
     expect(displayOf(REF, ready())).toEqual({
       kind: 'found',
       state: 'open',
@@ -146,15 +129,12 @@ describe('displayOf', () => {
   });
 
   it('passes the migration check of an open pull request on (HOT-54), never of a closed one', () => {
-    const migrations = { blocked: true, findings: [], added: [{ series: 'runner', version: 49 }], overlaps: [] };
-    expect(displayOf(REF, ready({ migrations }))).toMatchObject({ migrations });
-    expect(displayOf(REF, ready({ migrations, draft: true }))).toMatchObject({ migrations });
-    expect(displayOf(REF, ready({ migrations, state: 'closed', merged: true }))).toMatchObject({ migrations: null });
-    expect(migrationNumber(49)).toBe('0049');
-    expect(migrationNumber(12345)).toBe('12345');
-    // ADR-504: an ID has 14 digits
-    expect(migrationNumber(20261203101530)).toBe('20261203101530');
-    expect([isMigrationId(20261203101530), isMigrationId(49), isMigrationId(null)]).toEqual([true, false, false]);
+    // the commit status `agent/migrations` of the head, from the hub's row (ADR-386, ADR-1316)
+    for (const migrations of ['failed', 'passed', 'pending'] as const) {
+      expect(displayOf(REF, ready({ migrations }))).toMatchObject({ migrations });
+      expect(displayOf(REF, ready({ migrations, draft: true }))).toMatchObject({ migrations });
+      expect(displayOf(REF, ready({ migrations, state: 'closed', merged: true }))).toMatchObject({ migrations: null });
+    }
   });
 
   it('takes the conflict from mergeable alone and shows closed and merged pull requests by their state', () => {
@@ -201,15 +181,11 @@ describe('displayOf', () => {
       kind: 'found',
       state: 'merged',
     });
-    // an earlier read that still saw it open, a failed read or a missing one never hide the hub's outcome
+    // an earlier read that still saw it open or a failed read (also one the hub could not answer) never hide the
+    // hub's outcome
     expect(stateOf(displayOf(REF, ready(), ended))).toBe('merged');
     expect(stateOf(displayOf(REF, { status: 'failed', code: 'timeout' }, ended))).toBe('merged');
-    const missing = {
-      status: 'ready',
-      at: 1,
-      state: { repo: 'Org/Repo', number: 4, found: false, code: 'repo_not_allowed' },
-    };
-    expect(stateOf(displayOf(REF, missing as PullStatus, ended))).toBe('merged');
+    expect(stateOf(displayOf(REF, { status: 'failed', code: 'no_row' }, ended))).toBe('merged');
     expect(stateOf(displayOf(REF, ready()))).toBe('open');
     expect(stateOf(displayOf(REF, null))).toBe('unchecked');
     expect(endedOf({ outcome: null, outcomeAt: null })).toBeNull();

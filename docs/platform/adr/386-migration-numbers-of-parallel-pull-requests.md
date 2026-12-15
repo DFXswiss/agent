@@ -165,6 +165,7 @@ Until a release cut after the seed is listed in `released.txt`, such a rename st
   as the base takes the number.
   A status is posted only when it changes.
 - **"Pull requests" page**: `github.pull_status` adds `migrations` to an open pull request of a declaring base
+  Superseded in part by ADR-1316 (2026-12-15, work package P2): the device request is removed; the page shows the commit status `agent/migrations` of the head from the hub's row of the pull request instead.
   (`contracts/requests/objects.json` `migration_check`): `blocked`, the findings with the number to take, the new
   migrations and the overlaps with the other pull requests of the same request.
   The web row shows "Not mergeable:
