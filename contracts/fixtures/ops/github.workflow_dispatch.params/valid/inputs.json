@@ -1,0 +1,10 @@
+{
+  "repo": "realunitch/APP",
+  "workflow": "golden-regenerate.yaml",
+  "ref": "fix-goldens",
+  "inputs": {
+    "update": "all",
+    "platform_name": ""
+  },
+  "github_identity": "0193002d-0000-7000-8000-0000000000c3"
+}

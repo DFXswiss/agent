@@ -1143,6 +1143,47 @@
       "owner": "ADR-695"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/auto-fix",
+      "name": "org-pulls-auto-fix",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-pulls-auto-fix.request.json",
+      "response": "api/org-pulls-auto-fix.response.json",
+      "read_resource": "org.pulls_auto_fix",
+      "streaming": false,
+      "owner": "ADR-1088"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix",
+      "name": "org-pull-auto-fix-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "body",
+      "request": "api/org-pull-auto-fix-put.request.json",
+      "response": "api/org-pull-auto-fix-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1088"
+    },
+    {
       "method": "PUT",
       "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee",
       "name": "workgroup-pr-link-assignee-put",
@@ -2183,6 +2224,42 @@
       "owner": "ADR-695"
     },
     {
+      "method": "GET",
+      "path": "/v1/device/fix-orders",
+      "name": "device-fix-orders",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-fix-orders.request.json",
+      "response": "api/device-fix-orders.response.json",
+      "read_resource": "device.fix_orders",
+      "streaming": false,
+      "owner": "ADR-1088"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/fix-orders/{id}",
+      "name": "device-fix-order-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-fix-order-post.request.json",
+      "response": "api/device-fix-order-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1088"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/platform-join",
       "name": "device-platform-join-post",
@@ -3141,6 +3218,63 @@
       "read_resource": "org.costs.person",
       "streaming": false,
       "owner": "ADR-1010"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/costs/value",
+      "name": "org-costs-value",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-costs-value.request.json",
+      "response": "api/org-costs-value.response.json",
+      "read_resource": "org.costs.value",
+      "streaming": false,
+      "owner": "ADR-1164"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/costs/value/settings",
+      "name": "org-costs-value-settings",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-costs-value-settings.request.json",
+      "response": "api/org-costs-value-settings.response.json",
+      "read_resource": "org.costs.value.settings",
+      "streaming": false,
+      "owner": "ADR-1164"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/costs/value/settings",
+      "name": "org-costs-value-settings-put",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-costs-value-settings-put.request.json",
+      "response": "api/org-costs-value-settings-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1164"
     },
     {
       "method": "GET",

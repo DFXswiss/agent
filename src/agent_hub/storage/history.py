@@ -487,6 +487,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
         "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
+        # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
+        "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
+        "pr_fix": (Kept(ORG, ("id",), bumped=("checked_at",)),),
         "pr_involvement": (Kept(WG, ("id",)),),
         # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
@@ -609,6 +613,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "event_pruned": ("E-46", "the counts of the removed terminal and browser events; only grows"),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
+        "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),

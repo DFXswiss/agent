@@ -59,6 +59,10 @@ on later must already have its history."""
 COST_MONITORING = "cost_monitoring"
 """The cost monitoring of an organization (ADR-1010 section 6): its two routes `GET /v1/orgs/{org}/costs` and
 `GET /v1/orgs/{org}/costs/people/{user}`. The recording of `hub.cost_hour` is not behind it."""
+AI_VALUE = "ai_value"
+"""The AI value overview of an organization (ADR-1164 section 6): its three routes `GET /v1/orgs/{org}/costs/value`,
+`GET /v1/orgs/{org}/costs/value/settings` and `PUT /v1/orgs/{org}/costs/value/settings`. It reads the tables of the
+cost monitoring but does not depend on the switch `cost_monitoring`; its settings tables exist whatever the switch."""
 MULTI_AGENT = "multi_agent"
 """The agent programs, provider families and access kinds of a task (ADR-1027, `agent_hub.agents.combinations`): while
 it is off every task runs as before - no combination is stored or answered, its routes do not exist, no device is
@@ -101,12 +105,17 @@ DEVICE_CAPACITY_CHARTS = "device_capacity_charts"
 """The two charts of the monitoring page (08-monitoring.md section 6.3): the routes `GET /v1/monitoring/capacity` and
 `GET /v1/monitoring/runner-usage` of `agent_hub.monitoring.capacity`. They only read the stored samples and rollups,
 so nothing is recorded behind the switch."""
+AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
+"""The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
+`agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
+ADR-608 works as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
     REPO_OVERVIEW,
     WORKSPACE_USAGE,
     COST_MONITORING,
+    AI_VALUE,
     MULTI_AGENT,
     TASK_HANDLING,
     DIRECT_MESSAGES,
@@ -117,6 +126,7 @@ FEATURES = (
     TASK_GLANCE,
     VM_CLASSES,
     DEVICE_CAPACITY_CHARTS,
+    AUTO_FIX_CONFLICTS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -130,6 +140,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "milestone.profile": MILESTONES,
         "milestone.item": MILESTONES,
         "task.worklog": WORK_MANAGEMENT,
+        "pr.fix_instruction": AUTO_FIX_CONFLICTS,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

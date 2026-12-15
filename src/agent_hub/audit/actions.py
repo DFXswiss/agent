@@ -113,6 +113,8 @@ AUDIT_ACTIONS = frozenset(
         "workgroup.agent_default",
         "pr.auto_merge_setting",
         "pr.auto_merge",
+        "pr.auto_fix_setting",  # ADR-1088 section 7
+        "pr.auto_fix",  # ADR-1088 section 10
         "task.github_identity",
         "task.fields",
         "milestone.create",
@@ -176,6 +178,7 @@ AUDIT_ACTIONS = frozenset(
         "task.model",
         "task.handling",
         "org.task_handling",
+        "org.ai_value_settings",
         "read.org.task_handling",
         "session.model_switched",
         "session.continued",
@@ -328,6 +331,8 @@ AUDIT_ACTIONS = frozenset(
         "read.device.context.chunk",
         "read.device.pr_link",
         "read.device.pr_watch",
+        "read.device.fix_orders",  # ADR-1088 section 6
+        "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_repos",
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",
@@ -381,6 +386,8 @@ AUDIT_ACTIONS = frozenset(
         "read.org.usage.hours",
         "read.org.costs",
         "read.org.costs.person",
+        "read.org.costs.value",
+        "read.org.costs.value.settings",
         "read.org.catch_up",
         "read.org.devices",
         "read.org.invites",
