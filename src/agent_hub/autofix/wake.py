@@ -9,7 +9,10 @@ head already, the order ends `blocked/wake_failed` and a person is told once, so
 task is never woken. An order of a pull request no longer in effect (the setting `off`, or the feature off;
 `store.in_effect`) is not woken: it ends `outdated` (section 7), also when a device reports a handed one `lost` after
 `off`. The task's prompt lock and its row are only tried (`_prompt_lock`, `contexts.watch._task_free`),
-never waited for; when another writer holds one of them, the next pass wakes it.
+never waited for; when another writer holds one of them, the next pass wakes it. The sweep (`detect.sweep_pass`) is the
+only caller: a device's `lost` re-opens the order and the next pass wakes the task (ADR-1191 section 4). The global
+audit lock is tried only after the new session's placement is decided, right before the session is created and
+audited (`watch._start`'s `placed`), so the sweep holds it from there to its commit.
 """
 
 from __future__ import annotations
@@ -65,6 +68,9 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
         online_seconds=online_seconds,
         effects=decision.effects,
         reason=CONFLICT_FIX_REASON,
+        # the session's own audit rows are appended as it is created: the sweep tries the audit lock only there, after
+        # the placement's reads, and gives the step up when another transaction holds it (`store.AuditHeld`)
+        placed=(lambda: store.try_audit_lock(connection)) if decision.try_lock else None,
     )
     session = cast(tuple[object, str, object], store.newest_session(connection, order.task))
     decision.audit(store.set_row(connection, order, started_session_id=session[0]), "started")

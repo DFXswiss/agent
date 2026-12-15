@@ -11,21 +11,29 @@ not. The bound is the rule's own (ADR-1191 section 1: one request over 100 ms br
 measured calls of each route, its maximum, stays below 100 ms. The 99th percentile and the median are printed only as
 an aid for reports (section 2). Noise the routes do not cause is kept out of the measurement, never out of the bound:
 `WARM` calls of each route first, then a full collection of the garbage of the seeding (`gc.collect`), the same timer
-for every call."""
+for every call.
+
+`POST /v1/device/fix-orders/{id}` is measured on every path of an outcome, each call from the order's state that path
+starts from, set through the owner's connection before the call and outside the timer (`Bench.resets`): a first
+`handed`, a repeated one, `taken`, `lost` (ordered again; the request wakes nothing, the sweep does) and `refused`
+(`lost/undelivered`, told). A second test measures how long a step of the sweep holds the global audit lock."""
 
 from __future__ import annotations
 
 import gc
+import secrets
 import statistics
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
 import psycopg
 import pytest
 
-from agent_hub.autofix import detect
+from agent_hub.autofix import detect, store
+from agent_hub.db.pool import transaction as pool_transaction
 from agent_hub.http import limits
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.pulls_double import BASE, HEAD
@@ -85,16 +93,24 @@ class Bench:
     checkpoints: Checkpoints
     timer: Timer
     routes: dict[str, Callable[[], Any]] = field(default_factory=dict)
+    resets: dict[str, Callable[[], Any]] = field(default_factory=dict)
+    """Per route, what brings the order to the state its path starts from, run before each call, outside the timer."""
+    pull_id: Any = None
+    task: str = ""
+    session: str = ""
+    order_id: str = ""
 
     def measure(self, name: str, calls: int = CALLS, warm: int = WARM) -> list[float]:
         """The durations of `calls` calls of a route in seconds, after `warm` calls not counted and a full collection of
         the garbage left before the loop (module docstring)."""
-        call = self.routes[name]
+        call, reset = self.routes[name], self.resets.get(name, lambda: None)
         for _ in range(warm):
+            reset()
             call()
         gc.collect()
         found = []
         for _ in range(calls):
+            reset()
             before = len(self.timer.seen)
             call()
             assert len(self.timer.seen) == before + 1, name
@@ -153,6 +169,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     assert ok(device.post(outcome, json={"outcome": "handed", "session_id": session, "code": None})) == {
         "state": "handed"
     }
+    assert ok(device.get("/v1/device/fix-orders"))["orders"][0]["session_id"] == session
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     reader, writer = scene_.reader.browser, scene_.writer.browser
@@ -163,7 +180,29 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         hub.clock.advance(1)
         return ok(device.post(TARGET, json={"items": [item()]}, extensions=NOT_CONTRACT))
 
-    bench = Bench(checkpoints, timer)
+    def post(kind: str, state: str) -> Callable[[], Any]:
+        def call() -> Any:
+            hub.clock.advance(1)
+            body = {"outcome": kind, "session_id": session, "code": "guest_unsupported" if kind == "refused" else None}
+            assert ok(device.post(outcome, json=body, extensions=NOT_CONTRACT)) == {"state": state}
+
+        return call
+
+    def reset(state: str) -> Callable[[], Any]:
+        """The order back to `state` (`ordered`: never handed; `handed`: handed to the session now), through the
+        owner's connection - no call of the hub, so outside the timer."""
+
+        def run() -> None:
+            handed = state == "handed"
+            owner.execute(
+                "UPDATE hub.pr_fix SET state = %s, session_id = %s, handed_at = %s, taken_at = NULL, ended_at = NULL,"
+                " reason = NULL, error_code = NULL, notified_at = NULL WHERE id = %s",
+                (state, session if handed else None, hub.clock() if handed else None, order["id"]),
+            )
+
+        return run
+
+    bench = Bench(checkpoints, timer, pull_id=pull_id, task=task, session=session, order_id=order["id"])
     bench.routes = {
         "GET /v1/orgs/{org}/pulls/auto-fix (1 pull)": lambda: ok(
             reader.get(f"/v1/orgs/{org}/pulls/auto-fix", params=[("pull", f"{REPO}#{NUMBER}")])
@@ -175,11 +214,21 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
             writer.put(f"/v1/orgs/{org}/pulls/{REPO}/{NUMBER}/auto-fix", json={"setting": next(flips)})
         ),
         "GET /v1/device/fix-orders": lambda: ok(device.get("/v1/device/fix-orders", extensions=NOT_CONTRACT)),
-        "POST /v1/device/fix-orders/{id}": lambda: ok(
-            device.post(outcome, json={"outcome": "handed", "session_id": session, "code": None})
-        ),
         "GET /v1/device/pr-watch": lambda: ok(device.get(TARGET, extensions=NOT_CONTRACT)),
         "POST /v1/device/pr-watch": report,
+        # every path of an outcome, each from its own starting state (ADR-1088 section 6)
+        "POST /v1/device/fix-orders/{id} handed (first)": post("handed", "handed"),
+        "POST /v1/device/fix-orders/{id} handed (repeated)": post("handed", "handed"),
+        "POST /v1/device/fix-orders/{id} taken": post("taken", "taken"),
+        "POST /v1/device/fix-orders/{id} lost": post("lost", "ordered"),
+        "POST /v1/device/fix-orders/{id} refused": post("refused", "lost"),
+    }
+    bench.resets = {
+        "POST /v1/device/fix-orders/{id} handed (first)": reset("ordered"),
+        "POST /v1/device/fix-orders/{id} handed (repeated)": reset("handed"),
+        "POST /v1/device/fix-orders/{id} taken": reset("handed"),
+        "POST /v1/device/fix-orders/{id} lost": reset("handed"),
+        "POST /v1/device/fix-orders/{id} refused": reset("handed"),
     }
     return bench
 
@@ -205,3 +254,83 @@ def test_every_route_of_auto_fix_stays_below_100_ms(
     }
     assert not any(over.values()), {name: found for name, found in over.items() if found}
     assert all(max(durations) < BOUND_SECONDS for durations in measured.values())
+
+
+STEPS = 100
+"""Sweep steps of each kind whose audit-lock hold is measured."""
+
+
+@pytest.mark.timing
+def test_a_sweep_step_holds_the_audit_lock_far_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 3 (ADR-1088 sections 11 and 14): a step of `autofix.sweep` holds the global audit lock, which
+    every write of the hub waits for, only from the moment it takes it (`store.try_audit_lock`: before its held rows
+    are appended, or before a wake creates the session) to the end of its commit. At the test's volume that hold is
+    measured for `STEPS` decide steps that order (each pass a new head: the old order `superseded`, a new one
+    `ordered`) and `STEPS` wake steps (the task's newest main session failed: a new main session is started); every
+    hold stays below 100 ms."""
+    bench = prepare(checkpoints, owner, monkeypatch)
+    hub = checkpoints.outbox.hub
+    holds: dict[str, list[float]] = {"decide": [], "wake": []}
+    step: dict[str, Any] = {"kind": None, "locked": None}
+    tried, opened = store.try_audit_lock, pool_transaction
+
+    def try_audit_lock(connection: Any) -> None:
+        tried(connection)
+        if step["locked"] is None:
+            step["locked"] = time.perf_counter()
+
+    @contextmanager
+    def transaction(pool: Any) -> Iterator[Any]:
+        step["locked"], step["kind"] = None, None
+        with opened(pool) as connection:
+            yield connection
+        if step["locked"] is not None and step["kind"] is not None:
+            holds[step["kind"]].append(time.perf_counter() - step["locked"])
+
+    def kind(name: str, original: Callable[..., None]) -> Callable[..., None]:
+        def run(*args: Any) -> None:
+            step["kind"] = name  # the step's transaction ends after it: its hold is counted for this kind
+            original(*args)
+
+        return run
+
+    monkeypatch.setattr(store, "try_audit_lock", try_audit_lock)
+    monkeypatch.setattr(detect, "transaction", transaction)
+    monkeypatch.setattr(detect, "_pull", kind("decide", detect._pull))
+    monkeypatch.setattr(detect, "_wake", kind("wake", detect._wake))
+    switches, online = hub.config.features, hub.config.device_online_seconds
+    where = "id = %(pull)s"
+
+    def sweep() -> None:
+        hub.clock.advance(1)
+        detect.sweep_pass(hub.pool, switches=switches, now=hub.clock(), online_seconds=online)
+
+    gc.collect()
+    for _ in range(STEPS):  # decide steps that order: a new head each pass
+        owner.execute(
+            "UPDATE hub.core_pull SET head_sha = %(head)s, mergeable_head_sha = %(head)s, read_at = %(now)s"
+            f" WHERE {where}",
+            {"head": secrets.token_hex(20), "now": hub.clock(), "pull": bench.pull_id},
+        )
+        sweep()
+    for _ in range(STEPS):  # wake steps: the newest main session failed, the order waits
+        owner.execute(
+            "UPDATE hub.session SET state = 'failed', state_reason = 'guest_unreachable' WHERE task_id = %s",
+            (bench.task,),
+        )
+        owner.execute(
+            "UPDATE hub.pr_fix SET started_session_id = NULL, checked_at = NULL WHERE pull_id = %s", (bench.pull_id,)
+        )
+        sweep()
+    for name, found in holds.items():
+        print(
+            "audit-lock hold of a sweep step, ms max/p99/median",
+            name,
+            len(found),
+            [round(value, 1) for value in figures(found)],
+        )
+    assert len(holds["decide"]) >= STEPS, len(holds["decide"])
+    assert len(holds["wake"]) >= STEPS, len(holds["wake"])
+    assert max(max(found) for found in holds.values()) < BOUND_SECONDS

@@ -53,7 +53,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit, append_audits
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, append_audits
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import busy
@@ -131,6 +131,19 @@ sweep (`jobs.sweep`) or another such request."""
 METRIC = "agent_auto_fix_total"
 COUNTS: Counter[str] = Counter()
 _lock = threading.Lock()
+
+
+class AuditHeld(Exception):
+    """A step of the sweep found the audit lock held by another transaction: the step's transaction is rolled back and
+    the pass ends (`detect.sweep_pass`); nothing waits for the lock."""
+
+
+def try_audit_lock(connection: Connection) -> None:
+    """Take the global audit lock (`audit.chain.AUDIT_LOCK`) without waiting, else raise `AuditHeld`. The sweep takes it
+    only right before its first audit row, so it holds it from there to its commit (ADR-1191 section 3)."""
+    taken = connection.execute("SELECT pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone()
+    if not cast(tuple[bool], taken)[0]:
+        raise AuditHeld
 
 
 def enabled(switches: Switches | None) -> bool:
@@ -223,8 +236,10 @@ class Decision:
     actor: tuple[str, UUID | None, UUID | None] = ("hub", None, None)
     events: list[str] = field(default_factory=list)
     held: list[AuditRow] | None = None
-    """None: every row is appended at once; a list: the rows wait there until `flush`, so a request takes the audit lock
-    (`append_audits`) last and once, held only until its commit (ADR-1191)."""
+    """None: every row is appended at once; a list: the rows wait there until `flush`, so a request or a step of the
+    sweep takes the audit lock (`append_audits`) last and once, held only until its commit (ADR-1191)."""
+    try_lock: bool = False
+    """`flush` tries the audit lock (`try_audit_lock`, the sweep) instead of waiting for it (a request)."""
 
     def audit(self, order: Order, event: str, code: str | None = None) -> None:
         """`pr.auto_fix` on the order's task (actor `(kind, id, device)`; target the pull request)."""
@@ -263,8 +278,11 @@ class Decision:
             self.held.append(row)
 
     def flush(self) -> None:
-        """Append the held rows in their order with one take of the audit lock (`append_audits`)."""
+        """Append the held rows in their order with one take of the audit lock (`append_audits`; tried first with
+        `try_lock`, `AuditHeld` when another transaction holds it)."""
         if self.held:
+            if self.try_lock:
+                try_audit_lock(self.connection)
             append_audits(self.connection, self.held)
             self.held = []
 

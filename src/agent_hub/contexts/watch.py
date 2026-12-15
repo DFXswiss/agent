@@ -135,7 +135,7 @@ itself. It decides centrally **who** watches what and keeps the result:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast, get_args
@@ -629,11 +629,14 @@ def _start(
     online_seconds: int,
     effects: Effects,
     reason: str = WAKE_REASON,
+    placed: Callable[[], None] | None = None,
 ) -> str:
     """A new main session of the task for the notice (or, `reason` `platform_conflict_fix`, for an order of auto-fix,
     ADR-1088 section 6a), created at least one tick after the task's newest main session
     (as `agent_hub.tasks.service._prompt_time`: the order of the sessions never depends on a clock read before the
-    locks were taken)."""
+    locks were taken). `placed` runs after the placement is decided and before the session is created and audited: the
+    sweep of auto-fix takes the audit lock there (`autofix.wake`), so the placement's reads run without it; it may
+    raise to give the start up."""
     from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
 
     newest = connection.execute(
@@ -650,6 +653,8 @@ def _start(
         task=task.id,
         model=load.task_model(connection, task.id),
     )
+    if placed is not None:
+        placed()
     created = UUID(uuid7(int(at.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`
     create_main_session(connection, task, created, decision, at, actor=HUB, effects=effects, reason=reason)
     return "started"

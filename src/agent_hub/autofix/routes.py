@@ -132,20 +132,12 @@ async def post_fix_order(context: Context, principal: ActiveDevice, id: str, bod
     from agent_hub.contexts.routes import _device_work  # noqa: PLC0415 - the contexts routes import this package
 
     order_id, now, effects = path_id(id), context.clock(), Effects()
-    switches, online = context.config.features, context.config.device_online_seconds
+    switches = context.config.features
     answer, events = await _device_work(
         context,
         principal,
         lambda connection, view, device: delivery.outcome(
-            connection,
-            view,
-            device,
-            order_id,
-            body,
-            now=now,
-            switches=switches,
-            effects=effects,
-            online_seconds=online,
+            connection, view, device, order_id, body, now=now, switches=switches, effects=effects
         ),
     )
     effects.flush()

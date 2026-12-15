@@ -528,10 +528,17 @@ def test_the_outcomes_move_the_order(checkpoints: Checkpoints, pulls: PullsDoubl
     ):
         status, _body = answer(checkpoints, order["id"], outcome, contract=False, **wrong)
         assert status == 400, wrong
+    # a session that is neither the task's newest main session nor the order's is no outcome of the order
+    assert answer(checkpoints, order["id"], "handed")[0] == 400
     assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
     assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    assert answer(checkpoints, order["id"], "taken")[0] == 400
     assert answer(checkpoints, order["id"], "lost", session_id=session) == (200, {"state": "ordered"})  # no wake
-    assert answer(checkpoints, order["id"], "refused", code="client_outdated") == (200, {"state": "lost"})
+    assert answer(checkpoints, order["id"], "refused", code="client_outdated")[0] == 400
+    assert answer(checkpoints, order["id"], "refused", code="client_outdated", session_id=session) == (
+        200,
+        {"state": "lost"},
+    )
     assert answer(checkpoints, order["id"], "taken") == (200, {"state": "lost"})
     assert [event for event, _ in events(checkpoints)] == ["ordered", "handed", "lost", "lost", "notified"]
     [(recipient, ref)] = notified(checkpoints)
@@ -1218,12 +1225,15 @@ def test_a_person_is_told_once_per_head_and_reason(checkpoints: Checkpoints, pul
     """Section 8: a second refused order of the same head and reason is not told again (`notified_at` of the first);
     a person who switched the kind off is told nothing, and the occasion counts as told all the same."""
     scene_ = checkpoints.scene
-    pull, task, _session = linked(checkpoints, pulls)
+    pull, task, session = linked(checkpoints, pulls)
     assert owner(checkpoints, task) == str(scene_.writer.id)
     for base in (BASE, BASE2):
         assert decide(checkpoints, pulls.put(pull, base_sha=base, base_tip=base)) == ["ordered"]
         [order] = fetch(checkpoints)
-        assert answer(checkpoints, order["id"], "refused", code="client_outdated") == (200, {"state": "lost"})
+        assert answer(checkpoints, order["id"], "refused", code="client_outdated", session_id=session) == (
+            200,
+            {"state": "lost"},
+        )
         later(checkpoints, store.SAME_HEAD_S)  # a refused order holds its head for the hour (decision 4)
     assert len(notified(checkpoints)) == 1
     # the second occasion is not told again: it counts as told, and nothing is audited as told (Review 2 note)
@@ -1237,7 +1247,10 @@ def test_a_person_is_told_once_per_head_and_reason(checkpoints: Checkpoints, pul
     )
     assert decide(checkpoints, pulls.put(pull, head_sha=HEAD2)) == ["ordered"]
     [order] = fetch(checkpoints)
-    assert answer(checkpoints, order["id"], "refused", code="client_outdated") == (200, {"state": "lost"})
+    assert answer(checkpoints, order["id"], "refused", code="client_outdated", session_id=session) == (
+        200,
+        {"state": "lost"},
+    )
     assert len(notified(checkpoints)) == 1
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.pr_fix WHERE notified_at IS NOT NULL") == [(3,)]
     assert [event for event, _reason in events(checkpoints)].count("notified") == 1  # switched off: nobody was told
@@ -1290,7 +1303,12 @@ def test_the_assignment_reads_only_the_unsettled_orders(
     jobs.sweep(job(checkpoints))
     assert desk.rows("SELECT state, settled_at IS NOT NULL FROM hub.pr_fix") == [("taken", True)]
     read: list[UUID] = []
-    monkeypatch.setattr(store, "_turn_ended", lambda _connection, found: read.append(found.id) or True)
+
+    def turn_read(_connection: Any, found: store.Order) -> bool:
+        read.append(found.id)
+        return True
+
+    monkeypatch.setattr(store, "_turn_ended", turn_read)
     assert watched(checkpoints)["items"][0]["auto_fix"] == {"open": False, "fixing": []}
     assert read == []
     monkeypatch.undo()
@@ -1383,6 +1401,56 @@ def test_the_sweep_holds_no_lock_beyond_one_pull_request(
     assert seen == [([], 0), ([True], 1)]
     with hub.pool.connection() as other, other.transaction():  # nothing of the pass is held after it
         assert other.execute("SELECT pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone() == (True,)
+
+
+def test_the_sweep_takes_the_audit_lock_only_for_its_append(
+    checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 at ff5a76c (ADR-1191 section 3): a step of the sweep holds its audit rows and takes the global audit
+    lock only to append them, after its reads - and a wake only right before it creates the session, after the
+    placement's reads: during the decision and during the placement another transaction takes the audit lock at once.
+    When another transaction holds it at the append, the step is rolled back and the pass ends."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    _pull, task, session = linked(checkpoints, pulls)
+    free: list[str] = []
+
+    def other_takes_it(where: str) -> None:
+        with hub.pool.connection() as other, other.transaction():
+            if other.execute("SELECT pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone() == (True,):
+                free.append(where)
+
+    decide_ = store.decide
+
+    def deciding(decision: store.Decision, *args: Any, **kwargs: Any) -> None:
+        other_takes_it("before the decision")
+        decide_(decision, *args, **kwargs)
+        other_takes_it("after the decision")
+
+    monkeypatch.setattr(store, "decide", deciding)
+    with hub.pool.connection() as holder, holder.transaction():  # held at the append: rolled back, nothing kept
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert jobs.sweep(job(checkpoints)) == 0
+    assert rows(checkpoints) == []
+    free.clear()
+    assert jobs.sweep(job(checkpoints)) == 1
+    assert free == ["before the decision", "after the decision"]
+    assert [event for event, _ in events(checkpoints)] == ["ordered"]
+    # the wake: the placement's reads run without the audit lock, the session's creation with it
+    failed(checkpoints, session, "guest_unreachable")
+    from agent_hub.scheduler import load  # noqa: PLC0415 - the placement `contexts.watch._start` decides with
+
+    placing = load.decide
+
+    def placed(*args: Any, **kwargs: Any) -> Any:
+        other_takes_it("during the placement")
+        return placing(*args, **kwargs)
+
+    monkeypatch.setattr(load, "decide", placed)
+    free.clear()
+    later(checkpoints, 1)
+    assert jobs.sweep(job(checkpoints)) == 1  # started
+    assert "during the placement" in free
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
 
 
 def test_the_sweep_skips_what_changed_since_its_read(

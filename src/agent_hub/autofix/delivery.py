@@ -13,10 +13,13 @@ feature `auto_fix_conflicts`).
 - `POST /v1/device/fix-orders/{id}` (`device:wg`): `{outcome, session_id, code}`, the outcome of an order of the
   device's sessions with the order's session every time: `handed`, `taken` (the device reports the one link of the
   order's pull request told by that session in ADR-608's report, `told_session_id`; the hub marks no link), `lost`
-  (ordered again for the next session, which the hub wakes, `wake.wake`; while the pull request is no longer in effect,
-  `off` or the feature off, it ends `outdated` instead), `refused` (only it with the guest's `code`,
-  e.g. `guest_unsupported`: the order ends `lost/undelivered`, told once); answers `{state}`. An order of another
-  device's session is `404 not_found`; an order that is not open, or a repeated outcome, changes nothing.
+  (ordered again for the next session, `lost`; the sweep wakes the task when its newest main session ended,
+  `wake.wake`, never the request; while the pull request is no longer in effect, `off` or the feature off, it ends
+  `outdated` instead), `refused` (only it with the guest's `code`, e.g. `guest_unsupported`: the order ends
+  `lost/undelivered`, told once); answers `{state}`. An order of another device's session is `404 not_found`; a
+  `session_id` that is neither the task's newest main session nor the one the order was handed to is `400
+  request_invalid` at `/session_id`; an order that is not open, or a repeated outcome, changes nothing. The audit rows
+  are appended last (`store.Decision.held`).
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from agent_hub.features import Switches
 from agent_hub.sessions.effects import Effects
 
 from . import pulls as port
-from . import store, wake
+from . import store
 from .models import OutcomeRequest
 
 OPEN_OF_DEVICE = (
@@ -99,7 +102,6 @@ def outcome(
     now: datetime,
     switches: Switches,
     effects: Effects,
-    online_seconds: int,
 ) -> tuple[dict[str, Any], list[str]]:
     """`POST /v1/device/fix-orders/{id}` (module docstring): the answer and the events audited."""
     order = store.order_of(connection, order_id)
@@ -111,11 +113,16 @@ def outcome(
     wg_id = None if wg is None else cast(tuple[Any, ...], wg.fetchone())[0]
     if order is None or newest is None or newest[2] != device or not view.reads_wg(str(wg_id)):
         raise HubError("not_found")
-    decision = store.Decision(connection, now, switches, effects, actor=("device", device, device))
     if order.state not in store.OPEN or (body.outcome == "handed" and order.state == store.HANDED):
         unchanged()  # a repeated outcome, or one of an order that is not open: nothing changes, nothing is audited
         return {"state": order.state}, []
     session = UUID(body.session_id)  # the order's session, with every outcome (ADR-1088 section 13)
+    if session not in (newest[0], order.session_id):
+        # an outcome names the session the order was handed to, which is the task's newest main session or, after a
+        # newer one started, the one it was handed to before: another session is no outcome of this order
+        raise HubError("request_invalid", detail={"pointers": ["/session_id"]})
+    # the audit rows are held and appended last, so the request holds the audit lock only until its commit
+    decision = store.Decision(connection, now, switches, effects, actor=("device", device, device), held=[])
     if body.outcome == "handed":
         order = store.set_row(connection, order, state=store.HANDED, session_id=session, handed_at=now)
         decision.audit(order, store.HANDED)
@@ -125,14 +132,27 @@ def outcome(
         )
         decision.audit(order, store.TAKEN)
     elif body.outcome == "lost":
-        order = store.set_row(connection, order, state=store.ORDERED, session_id=None, handed_at=None)
-        decision.audit(order, store.LOST)
-        wake.wake(decision, order, online_seconds=online_seconds)
-        order = cast(store.Order, store.order_of(connection, order.id))
+        order = lost(decision, order)
     else:  # refused
         order = store.set_row(
             connection, order, state=store.LOST, reason=store.UNDELIVERED, error_code=body.code, ended_at=now
         )
         decision.audit(order, store.LOST, body.code)
         store.notify(decision, order)
+    decision.flush()
     return {"state": order.state}, decision.events
+
+
+def lost(decision: store.Decision, order: store.Order) -> store.Order:
+    """`lost`: the order is `ordered` again for the next session, audited `lost`, and marked never checked
+    (`checked_at` null), so the sweep's next pass looks at it first and wakes the task when its newest main session
+    ended (`wake`, ADR-1088 section 6a); the request starts no session (ADR-1191 section 4). While the pull request is
+    no longer in effect (`off`, or the feature off) it ends `outdated` instead (section 7)."""
+    connection = decision.connection
+    reopened = store.set_row(connection, order, state=store.ORDERED, session_id=None, handed_at=None, checked_at=None)
+    decision.audit(reopened, store.LOST)
+    if not store.in_effect(connection, decision.switches, order.pull_id):
+        store.end(decision, [reopened], (store.ORDERED,), store.OUTDATED)
+        return cast(store.Order, store.order_of(connection, order.id))
+    store.hint(decision, order.task)  # a session that runs already (a newer one) fetches it at once
+    return reopened

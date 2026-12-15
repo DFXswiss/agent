@@ -11,8 +11,9 @@
   moves `decided_at`, so the next pass takes the next ones: no row starves the others. Then the wakes (section 6a) and
   the refusals of taken orders (section 8). A person is told in the transaction that blocks the order (`store.notify`),
   so nothing is left for a later pass to tell. Every lock is tried and every row taken `SKIP LOCKED`; the pass never
-  waits. Each pull request and each order is a transaction of its own, so the pass holds the audit lock and a pull
-  request's lock only as long as one decision (ADR-1191 section 3).
+  waits. Each pull request and each order is a transaction of its own, so the pass holds a pull request's lock only as
+  long as one decision, and the global audit lock only from its step's append (or a wake's session start) to that
+  step's commit (ADR-1191 section 3).
 
 Nothing runs while the feature is off or no central state is bound (`pulls.bound`, I-7).
 """
@@ -27,7 +28,6 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.db.pool import transaction
 from agent_hub.features import Switches
 from agent_hub.sessions.effects import Effects
@@ -51,6 +51,13 @@ def decide_pulls(
     if state is None or not wanted:
         return []
     decision = store.Decision(connection, now, switches, effects)
+    _decide(decision, state, wanted)
+    return decision.events
+
+
+def _decide(decision: store.Decision, state: port.PullState, wanted: list[UUID]) -> None:
+    """`decide_pulls` with the transaction's decision (its held audit rows, the sweep's)."""
+    connection = decision.connection
     known = state.pulls(connection, wanted)
     tasks = state.tasks_of(connection, list(known))
     for pull_id in wanted:
@@ -59,7 +66,6 @@ def decide_pulls(
             continue
         found = tasks.get(pull_id, [])
         store.decide(decision, pull, found, installed=blocked.installed(connection, state, pull))
-    return decision.events
 
 
 def _signalled(connection: store.Connection, state: port.PullState, now: datetime) -> list[UUID]:
@@ -93,9 +99,7 @@ def _pull(decision: store.Decision, state: port.PullState, pull_id: UUID) -> Non
     `outdated` (it can never be decided)."""
     connection = decision.connection
     if state.pulls(connection, [pull_id]):
-        decision.events.extend(
-            decide_pulls(connection, [pull_id], switches=decision.switches, now=decision.now, effects=decision.effects)
-        )
+        _decide(decision, state, [pull_id])
         return
     found = store.orders(connection, pull_id)  # a candidate it does not know has an order (`_candidates`)
     if not found or not store.hold(connection, pull_id, found[0].org_id):
@@ -138,10 +142,12 @@ def sweep_pass(pool: Pool, *, switches: Switches, now: datetime, online_seconds:
     """One pass of the job (module docstring): the events audited, each step's counted after its own commit.
 
     Every step is a transaction of its own - the read of a phase's candidates, then one per pull request or order - so
-    no lock a request needs, the audit lock above all, is held longer than one pull request's decision (ADR-1191
-    section 3). A step tries the audit lock first and never waits: when another transaction holds it, the pass ends at
-    once and the next one, a minute later, goes on (the oldest first, so nothing starves). Each step sends its effects
-    after its commit."""
+    no lock a request needs is held longer than one pull request's decision (ADR-1191 section 3). A step holds its audit
+    rows (`store.Decision.held`) and appends them last, so it takes the global audit lock only from its append to its
+    commit; a wake takes it right before the new session is created and audited (`wake.wake`), after its reads. The
+    audit lock is only tried (`store.try_audit_lock`): when another transaction holds it, the step's transaction is
+    rolled back, the pass ends at once and the next one, a minute later, goes on (the oldest first, so nothing starves).
+    Each step sends its effects after its commit."""
     found = port.bound() if store.enabled(switches) else None
     events: list[str] = []
     if found is None:
@@ -154,13 +160,13 @@ def sweep_pass(pool: Pool, *, switches: Switches, now: datetime, online_seconds:
             items = read(connection)
         for item in items:
             effects = Effects()
-            with transaction(pool) as connection:
-                taken = connection.execute("SELECT pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone()
-                if not cast(tuple[bool], taken)[0]:
-                    return False
-                decision = store.Decision(connection, now, switches, effects)
-                step(decision, item)
-            effects.flush()
+            try:
+                with transaction(pool) as connection:
+                    decision = store.Decision(connection, now, switches, effects, held=[], try_lock=True)
+                    step(decision, item)
+                    decision.flush()
+            except store.AuditHeld:
+                return False  # rolled back: nothing of the step is kept, the next pass takes it again
             for event in decision.events:
                 store.count(event)
             events.extend(decision.events)

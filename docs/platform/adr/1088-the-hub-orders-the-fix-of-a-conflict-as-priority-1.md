@@ -48,7 +48,7 @@ The hub binds the adapter at its start (`pulls.bound`); the unit suites bind the
 
 - The row: `core_pull` with its `core_repo` and the listed `core_branch` of its base.
 - `repo` is `core_repo.full_name` (lower case), `repo_id` its `github_id`, `head_ref` `head`, `base_ref` `base`, `version` and `synced_at` the row's `read_at` (ADR-1137 keeps no version).
-- `wg_id`: ADR-1137 keeps no workgroup; this side takes the workgroup of the task of the pull request's newest task link (I-3), and a pull request without one has none (its setting is `404`, section 7).
+- `wg_id`: ADR-1137 keeps no workgroup; this side takes the workgroup of the task of the pull request's newest task link (I-3), and a pull request without one has none (an admin of the organization sets it, section 7; `404` means only that the central state does not hold the pull request in the organization).
 - Fork, head owner and maintainer edits: ADR-1137 keeps none, so every head counts as no fork (I-6).
 - Clients name a pull request by repository and number, which they hold in the clear (they open a link's sealed body); the hub finds it by `(full_name, number)` in the organization (`find`).
   No link tag of a task is mapped to a pull request.
@@ -161,9 +161,13 @@ The hub hands an order to the device of the responsible task's newest main sessi
   - `idle`, `suspended`: at once with `first: true`, resumed when suspended (`watch._hand`).
     Unlike a notice it does not yield to a person's waiting prompt: it waits for the deliverer's lock instead of skipping the round, and the deliverer (`agent_runner.prompts.deliver`) registers no person's prompt for a session while a priority-1 platform prompt of it is handed and not accepted, until the end of the order's `hold_s` (`runner.platform_prompt.priority` and `hold_until`).
     The person's prompt follows right after the fix's turn, in its own order.
-  - `failed`, `stopped`, `stopping`: nothing is handed; the device reports `lost`, and the hub wakes the task (section 6a).
+  - `failed`, `stopped`, `stopping`: nothing is handed; the device reports `lost`, and the hub's sweep wakes the task (section 6a).
 - `POST /v1/device/fix-orders/{id}` takes the outcome `handed` (with `session_id`), `taken` (its platform prompt was accepted, `watch._accepted`), `lost` (the session ended before its agent took it) or `refused` (with the guest's code).
-  The hub takes an outcome only for an open order: `lost` makes the order `ordered` again for the next session (section 6a), audited `lost`; `refused` ends it in state `lost`, audited `lost` with the guest's `code`.
+  The hub takes an outcome only for an open order and only for the session it was handed to: `session_id` must be the task's newest main session or the session the order names, else `400 request_invalid` at `/session_id`.
+  `lost` makes the order `ordered` again for the next session, audited `lost`, and marks it never checked (`checked_at` null), so the next pass of the sweep (section 11) looks at it first and wakes the task (section 6a); the request itself starts no session (ADR-1191 section 4: a session start is no work of a 100 ms call), and it sends `fix_order_now` to the device of the newest main session, which fetches the order at once when that session runs.
+  While the pull request is no longer in effect (section 7) `lost` ends the order `outdated` instead.
+  `refused` ends it in state `lost`, audited `lost` with the guest's `code`.
+  The audit rows of an outcome are appended last, so the request holds the global audit lock only from its append to its commit.
 - Before the hand-over the device asks nothing of GitHub; the hub outdates an order whose head or base moved (section 4 point 2) and the device's next fetch no longer lists it.
 
 The device also writes the chat entry of point 8 (section 10) with the hand-over.
@@ -173,7 +177,7 @@ For such a link the device reports `told_session_id` with the session that took 
 
 #### 6a. Wake (point 5)
 
-A task whose newest main session ended while an order of it is `ordered` (never handed, or `lost`) is woken by the hub like a person's prompt would wake it (`agent_hub.autofix.wake`, from the outcome and from the job of section 11):
+A task whose newest main session ended while an order of it is `ordered` (never handed, or `lost`) is woken by the hub like a person's prompt would wake it (`agent_hub.autofix.wake`, only from the job of section 11; a device's `lost` re-opens the order and the next pass wakes the task, within a minute):
 
 - the hub starts a new main session of the open task (`contexts.watch._start` with the reason `platform_conflict_fix`, one of `prompts.RETRY_REASONS`, so it takes over the prompts its predecessor did not deliver), also after a person's stop and after a failure HOT-51 would not retry, because a person's prompt starts one then too;
 - at most once per pull request and `head_sha` (`hub.pr_fix.started_session_id`, decision 5): once the hub started a session for an order of that head, it starts no other one for that head, whether or not the started session took its order, so a failing task never loops; the order then is `blocked` with reason `wake_failed` and reported (section 8), and no new order is made for that head;
@@ -261,9 +265,11 @@ Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref
 ### 11. Hub job
 
 `autofix.sweep` (every 60 seconds, `agent_hub/autofix/jobs.py`) decides every consistent conflicting pull request of `conflicting()` and every pull request with an open order (a lost signal, another hub process).
-It also wakes the tasks of section 6a whose device does not report and reads the operation outcomes of section 8; a person is told in the transaction that blocks the order, so the job has no notification left to write.
-Each pull request and each order is a transaction of its own, after a short transaction that reads the candidates of the path, so the pass holds the audit lock and a pull request's lock only as long as one decision (section 14).
-Each of these transactions tries the audit lock first and ends the pass at once when another transaction holds it; it then tries the pull request's lock and takes its rows `FOR UPDATE SKIP LOCKED` (the task's prompt lock is tried too), so it never waits for a lock.
+It also wakes the tasks of section 6a (the only place that wakes them: also those whose device reported `lost`) and reads the operation outcomes of section 8; a person is told in the transaction that blocks the order, so the job has no notification left to write.
+Each pull request and each order is a transaction of its own, after a short transaction that reads the candidates of the path, so the pass holds a pull request's lock only as long as one decision (section 14).
+Each of these transactions tries the pull request's lock and takes its rows `FOR UPDATE SKIP LOCKED` (the task's prompt lock and row are tried too), so it never waits for a lock.
+It holds its audit rows (`store.Decision.held`) and appends them last; the global audit lock is only tried (`store.try_audit_lock`), right before that append, or - for a wake - right before the new session is created and audited, after the placement's reads (`contexts.watch._start`'s `placed`).
+So the step holds the audit lock only from there to its commit, never during its reads, its decision or the placement; when another transaction holds it, the step's transaction is rolled back and the pass ends at once, and the next pass takes the same items again (the oldest first).
 It takes at most `SWEEP_LIMIT` (200) rows per path and pass, and each path orders its rows in SQL so that no row starves the others:
 
 - the changed and conflicting pull requests and those with an open order, the one decided longest ago first (`hub.pr_fix_state.decided_at`, which every decision moves; a pull request never decided, or only held for a wake or a read, carries the epoch and comes first);
@@ -316,9 +322,11 @@ The four routes of this decision and the changed read of `GET /v1/device/pr-watc
 The read behind `auto_fix.fixing` of `GET /v1/device/pr-watch` (`store.fixing`) reads only the orders of the watching task that are open or taken and not settled (`settled_at IS NULL`), by the partial index `pr_fix_task_unsettled`: a taken order whose turn ended is settled by the sweep and never read again, so the read does not grow with the orders a task took over time.
 The PUT and `POST /v1/device/fix-orders/{id}` wait for the pull request's advisory lock and its decision row at most `store.LOCK_WAIT_MS` (50 ms) together (`lock_timeout` of these two statements, restored afterwards); after that they answer `503 unavailable` with `Retry-After: 1`, as other requests of the hub refuse a held lock (`agent_hub.workflows.status`), and change nothing.
 Every other holder of these locks is one short transaction: a decision of one pull request, one item of the sweep or another such request.
-The sweep (section 11) runs one transaction per pull request and per order, so it holds the global audit lock, which every write of the hub takes with its audit row, only as long as one decision, never for a whole pass.
-The write audit of the two writing routes waits for that audit lock like every write of the hub; that wait is a place of ADR-1191 section 9, and this decision adds no holder of it beyond one decision.
-The pull request that brings this decision names the figures of each route, measured as ADR-1191 section 2 says.
+No request of this decision starts a session: a device's `lost` re-opens the order and the sweep wakes the task (section 6a).
+The PUT and `POST /v1/device/fix-orders/{id}` append their audit rows last (`store.Decision.held`), so each holds the global audit lock, which every write of the hub takes with its audit row, only from its append to its commit.
+The sweep (section 11) runs one transaction per pull request and per order and takes the global audit lock only for its append, or for a wake from the session's creation, to its commit (section 11); the test `tests/platform/hub/autofix/test_autofix_timing.py` measures that hold for decide and wake steps at the volume of its routes and holds it below 100 ms.
+The write audit of the two writing routes waits for that audit lock like every write of the hub; that wait is a place of ADR-1191 section 9, and this decision adds no holder of it beyond one such append.
+The pull request that brings this decision names the figures of each route and of every path of an outcome (`handed`, a repeated `handed`, `taken`, `lost`, `refused`), measured as ADR-1191 section 2 says.
 
 ## Decisions on the open points (2026-12-14)
 
