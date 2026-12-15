@@ -15,7 +15,8 @@ Both routes read the stored samples and rollups (`hub.metric_sample`, `hub.metri
 
 ## Storage of the runner usage (migration `20261215032233_runner_usage`, follow-up of #1234)
 
-- New table `hub.runner_usage_entity`: per session or work VM that measured CPU the session it counts for, that session's owner and workgroup, and its first and last measured 5-minute bucket; indexes `runner_usage_entity_window` (`wg_id`, `last_at`) INCLUDE (`first_at`, `owner_id`, `entity_kind`), `runner_usage_entity_first` (`wg_id`, `first_at`) INCLUDE (`owner_id`, `entity_kind`) and `runner_usage_entity_session` (`session_id`).
+- New table `hub.runner_usage_entity`: per session or work VM that measured CPU the session it counts for, that session's owner and workgroup, and its first and last measured 5-minute bucket.
+  Its indexes: `runner_usage_entity_window` (`wg_id`, `last_at`) INCLUDE (`first_at`, `owner_id`, `entity_kind`), `runner_usage_entity_first` (`wg_id`, `first_at`) INCLUDE (`owner_id`, `entity_kind`) and `runner_usage_entity_session` (`session_id`).
 - New table `hub.runner_usage_last`: per workgroup, UTC day, owner and kind how many entities of `runner_usage_entity` have their last measured bucket on that day (`integer`).
 - New table `hub.runner_usage_2h`: per workgroup, two-hour bucket, owner and kind the sums of `metric_rollup_2h.cpu_core_seconds` (numeric) and `cpu_seconds` (bigint); index `runner_usage_2h_ts` (`ts`).
 - New table `hub.runner_usage_day`: the same sums per workgroup, UTC day, owner and kind.
