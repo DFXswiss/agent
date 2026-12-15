@@ -2887,8 +2887,8 @@ Follow-up requests
 Neither list - nor the device's audit read of a workgroup for a process analysis (§6.1) - answers the rows `task.rank`
 with `cause` `spread`: the one spread row of each move request of the hub-internal rank (§4.6.12,
 `agent_hub.audit.query.HIDDEN`), whose `shifted` depends on tasks the reader may not read (ADR-906 §12, invariant 2).
-The row is kept like every other (invariant 5): in the chain, in `…/audit/verify`, whose job verifies the whole chain at
-the hub (a client receives no hash field and verifies no chain of its own), and in the export.
+The row is kept like every other (invariant 5): in the chain, in `…/audit/verify` and in the export.
+The hub job behind `…/audit/verify` verifies the whole chain, this row included (a client receives no hash field and verifies no chain of its own).
 Rows that no list answers exist already: a row without an organization whose actor is the hub or a device
 (`invite.release`, `relay_grant.put`) reaches neither list.
 `seq` is the row's place in the hub's one chain, and one request's rows stand together in it (the audit lock is held
