@@ -1185,19 +1185,19 @@ agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or 
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 ```
 
-**Repositories** (ADR-1035, while the hub has `repo_overview` on): the state of an organization's watched
-repositories - every open pull request of every author, open issues, the CI of `develop`, `staging` and `main` - kept
-current by the platform from GitHub's webhooks.
-One call answers it within a second; you need no GitHub token and never
-ask GitHub per repository.
+**Repositories** (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its read): the state of the
+organization's core repositories - every open pull request of every author, open issues, the CI of `develop`,
+`staging` and `main` - kept current by the hub itself from GitHub's webhooks and its own reconciliation.
+One call answers it within a second; you need no GitHub token and never ask GitHub per repository.
 Open pull requests are those from a feature branch into `develop` (the default branch where
 there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release`.
 A red CI on `develop` or `staging` (`blocked`) blocks every merge there.
-While the hub has the switch off, every `repo overview`
-and `repo watch` command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
+Each repository names its newest read and the hub's reader state: `ok`, `throttled` with `reset_at`, or
+`not_configured` (the hub's GitHub App is not set up, so nothing is read).
+`repo overview` reads no switch; only `repo watch`, the watched list of ADR-1035 that ADR-1137 retires, still ends as
+`hub_refused` `repo_overview_off` while the hub has that switch off.
 Pull requests of the core repositories you ignore (`repo ignore add`, ADR-1035 amendment 1) leave your own lists,
-counts and changes of the hub's pull request reads (`/v1/orgs/{org}/pulls`), and only yours; these commands need no
-switch.
+counts and changes of the hub's pull request reads (`/v1/orgs/{org}/pulls`), and only yours.
 
 ```sh
 agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]   # --fields, --class, --author, --no-task, --release
