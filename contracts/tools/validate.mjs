@@ -35,6 +35,7 @@ export const ALLOWED_KEYWORDS = new Set([
   "$defs",
   "oneOf",
   "anyOf",
+  "not",
   "$schema",
   "$id",
   "title",
@@ -71,7 +72,7 @@ export function keywordViolations(schema, pointer = "") {
       found.push(...keywordViolations(child, `${pointer}/${key}/${name}`));
     }
   }
-  for (const key of ["items", "additionalProperties", "propertyNames"]) {
+  for (const key of ["items", "additionalProperties", "propertyNames", "not"]) {
     found.push(...keywordViolations(schema[key], `${pointer}/${key}`));
   }
   for (const key of ["oneOf", "anyOf"]) {

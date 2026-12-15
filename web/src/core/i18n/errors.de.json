@@ -454,6 +454,11 @@
     "body": "Ein Merge ist nicht gepusht.",
     "action": "Die KI pusht ihn."
   },
+  "merge_release_base": {
+    "title": "Releases merget eine Person",
+    "body": "Die Plattform merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
+    "action": "Eine Person merget das Release bei GitHub."
+  },
   "merge_unsupported": {
     "title": "Nicht möglich",
     "body": "Geschlossen, gemergt oder Fork.",

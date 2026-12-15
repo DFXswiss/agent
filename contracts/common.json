@@ -433,7 +433,8 @@
         "host_offline",
         "label_forbidden",
         "review_duplicate",
-        "vm_size_invalid"
+        "vm_size_invalid",
+        "merge_release_base"
       ],
       "description": "enums/operation-error-codes.json"
     },

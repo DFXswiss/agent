@@ -1156,6 +1156,12 @@ packages that add them.
     the head is no longer `head_sha`, its base branch changed while the merge was prepared, or the pull request's migrations do not fit the current tip of its base - a number taken, used twice, a gap or a changed base migration, named with the number to take (ADR-855)
   - Handling: the step the platform starts (E-05): the agent calls `github.merge_base` again; for `github.merge` it reads the pull request again and decides on its head and base, and for a migration finding it renames its own new migrations as the message says, commits with `merge: true`, pushes and merges the new head
   - Started by: agent
+- Code: `merge_release_base`
+  - Where: operation (`github.merge`; hub, check H3c)
+  - Class: `rights`
+  - Why it is needed: the pull request is a release - its base is `staging` or `main`, or its head is the branch `develop`, `staging` or `main` of the same repository - or its base or head could not be read, and a person merges releases (ADR-695 addendum of 2026-12-14)
+  - Handling: the step the platform starts (E-05): nothing is merged; a person merges the release at GitHub
+  - Started by: person
 - Code: `merge_pending`
   - Where: operation (GitHub)
   - Class: `third_party`

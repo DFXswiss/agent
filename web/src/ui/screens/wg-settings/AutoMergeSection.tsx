@@ -85,9 +85,11 @@ export function AutoMergeSection({
       {release !== null && (
         <>
           <p data-testid="wg-settings.auto-merge.state" data-enabled={String(release.enabled)}>
-            {release.enabled
-              ? t('wg-settings.auto-merge.on', { since: since(release.setAt) })
-              : t('wg-settings.auto-merge.off')}
+            {!release.enabled
+              ? t('wg-settings.auto-merge.off')
+              : release.setAt === null
+                ? t('wg-settings.auto-merge.on-default')
+                : t('wg-settings.auto-merge.on', { since: since(release.setAt) })}
           </p>
           {release.enabled && release.identityId === null && (
             <p className="text-sm text-amber-900" data-testid="wg-settings.auto-merge.no-account">

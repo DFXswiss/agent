@@ -487,6 +487,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("charge_cover", ORG_ROWS, append_only=True),
     TableRule("referral_paid", ORG_ROWS, append_only=True),
     TableRule("referral_earning", ORG_ROWS),
+    # the AI value overview (ADR-1164): an organization's monthly prices per subscription tier and the tiers of its
+    # subscriptions, each change a row of its own
+    TableRule("subscription_tier_price", ORG_ROWS, append_only=True),
+    TableRule("subscription_tier_assignment", ORG_ROWS, append_only=True),
     # the consumption per person (KOR-46; the nil UUID is the unattributed consumption)
     TableRule("charge_person_daily", ORG_ROWS),
     # The community is hub-wide (ADR-069): every export carries it completely; its user columns have no foreign key.

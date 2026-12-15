@@ -169,6 +169,27 @@
     },
     {
       "fields": {
+        "head_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "inputs": "d507fcfae2150bf8978fd2ca47d6e73278d41271993cde9346df8b4fea0a66f5",
+        "ref": "feature/x",
+        "repo": "example-org/example-repo",
+        "workflow": "visual-update.yml"
+      },
+      "params": {
+        "head_sha": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+        "inputs": {
+          "mode": "full",
+          "update": "alle Bilder, auch ä"
+        },
+        "ref": "refs/heads/feature/x",
+        "repo": "Example-Org/Example-Repo",
+        "workflow": "visual-update.yml"
+      },
+      "tag": "cD9xFv85JBHZ_67Vw35axIVGmMAWG3pdYQq4hZF7Z4Y",
+      "type": "github.workflow_dispatch"
+    },
+    {
+      "fields": {
         "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
         "number": 12,
         "repo": "example-org/example-repo",

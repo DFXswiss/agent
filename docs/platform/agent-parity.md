@@ -144,6 +144,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/costs (one person's tasks `/o/:org/costs/people/:user` with their real and computed costs, 50 per page in the hub's order, every model of that person `/o/:org/costs/people/:user/models` in the hub's order; ADR-1010)
   - Command: `costs person --org --user --period --from --to --bucket --tz --sort --models-sort --before`
   - State: done
+- Action: costs-value
+  - Screen: screens/costs (AI value overview `/o/:org/costs/value`, API value and subscription value; every task, person and model on `…/tasks`, `…/people`, `…/models` in the hub's order; the prices per tier `…/assumptions`; the counted subscriptions for admins `…/subscriptions`; ADR-1164)
+  - Command: `costs value --org --period --from --to --bucket --tz --all-people --all-tasks --people-sort --tasks-sort --models-sort`
+  - State: done
+- Action: costs-value-settings
+  - Screen: screens/costs (the monthly price per subscription tier on `/o/:org/costs/value/assumptions` and the tier of each subscription on `/o/:org/costs/value/subscriptions`, for admins; ADR-1164)
+  - Command: `costs value-settings --org`, `costs value-settings --org --price --tier`
+  - State: done
 - Action: credential-list
   - Screen: settings/credentials
   - Command: `credentials list`
@@ -871,8 +879,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `pr fix-conflicts --task --wg --anyway --wait`
   - State: done
 - Action: pr-auto-merge
-  - Screen: screens/pulls, screens/task (the auto-merge of a linked pull request: on, off or as the task, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10)
+  - Screen: screens/pulls, screens/task (the auto-merge of a linked pull request: on, off (the opt-out) or by default, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10)
   - Command: `pr auto-merge --task --pr --approvals --check --quiet-minutes`, `pr show` (its links' field auto_merge)
+  - State: done
+- Action: pr-auto-fix
+  - Screen: screens/pulls, screens/task (the automatic fix of merge conflicts of a linked pull request: the line "Conflict auto-fix: <state>" as the hub decided it and, for a person with write access, its switch on or off, ADR-1088 sections 7 and 10)
+  - Command: `pr auto-fix --wg`, `pr show` (its links' field auto_fix)
   - State: done
 - Action: pr-assignee
   - Screen: screens/pulls (the responsible person of a linked pull request, set by hand: a member of the organization, or "As the task", contracts/changes/PR-AGE-RESPONSIBLE.md)
@@ -1530,6 +1542,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: costs-overview
 - Route: `GET /v1/orgs/{org}/costs/people/{user}`
   - Actions: costs-person
+- Route: `GET /v1/orgs/{org}/costs/value`
+  - Actions: costs-value
+- Route: `GET /v1/orgs/{org}/costs/value/settings`
+  - Actions: costs-value-settings
+- Route: `PUT /v1/orgs/{org}/costs/value/settings`
+  - Actions: costs-value-settings
 - Route: `GET /v1/orgs/{org}/quotas`
   - Actions: model-quotas, subscriptions-list
 - Route: `GET /v1/orgs/{org}/models`
@@ -1692,6 +1710,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: pr-unlink
 - Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`
   - Actions: pr-auto-merge
+- Route: `GET /v1/orgs/{org}/pulls/auto-fix`
+  - Actions: pr-auto-fix
+- Route: `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix`
+  - Actions: pr-auto-fix
 - Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`
   - Actions: pr-assignee
 - Route: `GET /v1/workgroups/{wg}/auto-merge`
