@@ -253,6 +253,9 @@ def test_the_app_calls_answer_what_github_answers(tmp_path: Path) -> None:
         assert ready_shapes.refusal("POST", PULLS, {"title": "t", "head": "develop", "base": "staging"}) is None
         for head, base in (("feature", "staging"), ("develop", "main"), ("other-org:develop", "staging")):
             assert ready_shapes.refusal("POST", PULLS, {"title": "t", "head": head, "base": base}), (head, base)
+        # a GraphQL create is never permitted, also not under the release permit
+        create = 'mutation { createPullRequest(input: {headRefName: "develop", baseRefName: "staging"}) { a } }'
+        assert ready_shapes.refusal("POST", "/graphql", {"query": create}) == ready_shapes.MESSAGE
     assert ready_shapes.refusal("POST", PULLS, {"title": "t", "head": "develop", "base": "staging"})
     with pytest.raises(GitHubUnavailable, match="unprocessable"):  # GitHub keeps one open per head and base
         asyncio.run(app.open_release(repository, "develop", "staging", title="t", body="b"))

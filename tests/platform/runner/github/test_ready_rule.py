@@ -420,6 +420,18 @@ TWO = CREATE + CREATE_INLINE % ""
 """Two creates in one query, only one of them a draft (with `DRAFTED`)."""
 BOTH = CREATE_INLINE % "" + pull_update.TO_READY
 """A create that is no draft beside the Ready mutation: never permitted, whatever permit names the pull request."""
+HIDDEN = "mutation($i:CreatePullRequestInput!){ # open\n createPullRequest(input:$i){pullRequest{id}} }"
+"""Review 1's finding: a comment before the create (it hid the call from the earlier field reading)."""
+FAKE_DRAFT = 'mutation { createPullRequest(input: {repositoryId: "R"}) { clientMutationId } } # draft: true'
+"""A `draft: true` that is only a comment."""
+UNUSED = 'mutation($d: Boolean = true) { createPullRequest(input: {repositoryId: "R"}) { clientMutationId } }'
+"""A draft variable that no input uses."""
+QUOTED = 'mutation { # say "hi\n createPullRequest(input: {repositoryId: "R", draft: true}) { clientMutationId } }'
+"""A quote in a comment, which pairs wrongly with the literals after it."""
+NAMED = {"b": "createPullRequest"}
+"""The mutation's name in `variables` only: web.request refuses it too (every decoded text)."""
+READY_HIDDEN = 'mutation { # "\n markPullRequestReadyForReview(input: {pullRequestId: "PR_1"}) { clientMutationId } }'
+"""The Ready mutation after a comment with a quote: still found on the raw text."""
 
 
 def test_a_ready_refusal_of_the_client_is_rights_denied() -> None:
@@ -437,8 +449,18 @@ def test_a_ready_refusal_of_the_client_is_rights_denied() -> None:
         ("PATCH", "/repos/o/r/pulls/7", {"draft": False}, "update"),
         ("PUT", "/repos/o/r/pulls/7//", {"draft": 0}, "update"),
         ("POST", "/graphql", [{"query": "query { viewer { login } }"}, {"query": pull_update.TO_READY}], "graphql"),
-        # GraphQL createPullRequest without a draft opens a ready pull request, like a REST create without draft
+        ("POST", "/graphql", {"query": READY_HIDDEN}, "graphql"),
+        # every GraphQL write that names createPullRequest: the platform opens pull requests over REST only
         ("POST", "/graphql", {"query": CREATE, "variables": {"i": INPUT}}, "create"),
+        ("POST", "/graphql", {"query": HIDDEN, "variables": {"i": INPUT}}, "create"),
+        ("POST", "/graphql", {"query": FAKE_DRAFT}, "create"),
+        ("POST", "/graphql", {"query": UNUSED, "variables": {"d": True}}, "create"),
+        ("POST", "/graphql", {"query": QUOTED}, "create"),
+        ("POST", "/graphql", {"query": "mutation { a } # createPullRequest"}, "create"),  # named in a comment only
+        ("POST", "/graphql", {"query": CREATE, "variables": DRAFTED}, "create"),  # also as a draft
+        ("POST", "/graphql", {"query": CREATE_INLINE % ", draft: true"}, "create"),
+        ("POST", "/graphql", {"query": CREATE_VAR, "variables": {"d": True}}, "create"),
+        ("POST", "/graphql", {"query": 'mutation { addComment(input: {body: "createPullRequest"}) { a } }'}, "create"),
         ("POST", "/graphql", {"query": CREATE, "variables": {"i": {**INPUT, "draft": False}}}, "create"),
         ("POST", "/graphql", {"query": CREATE, "variables": {"i": {**INPUT, "draft": "true"}}}, "create"),
         ("POST", "/api/graphql", {"query": CREATE_INLINE % ""}, "create"),
@@ -469,11 +491,8 @@ def test_the_shapes_of_a_ready_request(method: str, path: str, body: Any, kind: 
         ("PATCH", "/repos/o/r/pulls/7", {"body": "text"}),
         ("POST", "/repos/o/r/pulls/7/reviews", {"event": "COMMENT"}),
         ("POST", "/repos/o/r/issues/7/comments", {"body": "x"}),
-        # GraphQL createPullRequest that asks for a draft, every way GitHub takes it
-        ("POST", "/graphql", {"query": CREATE, "variables": DRAFTED}),
-        ("POST", "/graphql", {"query": CREATE_INLINE % ", draft: true"}),
-        ("POST", "/graphql", {"query": CREATE_VAR, "variables": {"d": True}}),
-        ("POST", "/graphql", {"query": 'mutation { addComment(input: {body: "createPullRequest"}) { a } }'}),
+        # a GraphQL write whose query does not name it (the name in variables only is judged by web.request)
+        ("POST", "/graphql", {"query": "mutation($b: String!) { addComment(input: {body: $b}) { a } }"}),
     ],
 )
 def test_other_requests_are_no_ready_request(method: str, path: str, body: Any) -> None:
@@ -553,6 +572,14 @@ def web_params(method: str, url: str, body: str | None = None) -> dict[str, Any]
         web_params("POST", f"{GH}/graphql", json.dumps({"query": CREATE, "variables": {"i": INPUT}})),
         web_params("POST", f"{GH}/graphql", json.dumps({"query": CREATE_INLINE % ", draft: false"})),
         web_params("POST", f"{GH}/graphql", json.dumps([{"query": CREATE_VAR, "variables": {"d": False}}])),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": HIDDEN, "variables": {"i": INPUT}})),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": "mutation($b:String!){a(b:$b)}", "variables": NAMED})),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": FAKE_DRAFT})),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": UNUSED, "variables": {"d": True}})),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": QUOTED})),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": READY_HIDDEN})),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": CREATE, "variables": DRAFTED})),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": CREATE_INLINE % ", draft: true"})),
         web_params("POST", f"{GH}/graphql?query=mutation%7BcreatePullRequest(input%3A%7B%7D)%7D", "{}"),
     ],
 )
@@ -571,8 +598,7 @@ def test_a_web_request_never_takes_a_pull_request_out_of_draft(params: dict[str,
         web_params("POST", "https://api.github.com/repos/o/r/pulls", json.dumps({"title": "t", "draft": True})),
         web_params("PATCH", "https://api.github.com/repos/o/r/pulls/7", json.dumps({"title": "t"})),
         web_params("POST", "https://api.example.com/v1/items", json.dumps({"name": "x"})),
-        web_params("POST", f"{GH}/graphql", json.dumps({"query": CREATE, "variables": DRAFTED})),
-        web_params("POST", f"{GH}/graphql", json.dumps({"query": CREATE_INLINE % ", draft: true"})),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": pull_update.TO_DRAFT, "variables": {"id": "PR_1"}})),
     ],
 )
 def test_other_web_requests_pass_the_ready_check(params: dict[str, Any]) -> None:

@@ -51,11 +51,12 @@ with its own token. A query with REST as its fallback (`graphql_try`) never wait
 the running step's note as it was when it fails; such a refusal counts no hold of its lane (ADR-1051 section 5: its
 caller reads with REST at once, nobody waits).
 
-ADR-1298: a write that would take a pull request out of draft or open one that is no draft (the GraphQL mutations
-`markPullRequestReadyForReview` and `createPullRequest` without a draft, a REST create without `draft: true`, a REST
-update with `draft` other than `true`; `ready_shapes`) is refused before it is sent (`ReadyRefused`), unless the Ready
-rule passed for exactly that pull request and its permit is active (`ready_rule.permit`), or, for the REST create of a
-release pull request of the CI controller only, its sealed release permit (`ready_shapes.release_create`).
+ADR-1298: a write that would take a pull request out of draft or open one (the GraphQL mutation
+`markPullRequestReadyForReview`, any GraphQL write whose query text names `createPullRequest`, a REST create without
+`draft: true`, a REST update with `draft` other than `true`; `ready_shapes`) is refused before it is sent
+(`ReadyRefused`), unless the Ready rule passed for exactly that pull request and its permit is active
+(`ready_rule.permit`), or, for the REST create of a release pull request of the CI controller only, its sealed release
+permit (`ready_shapes.release_create`). A GraphQL create is never permitted: the platform opens pull requests over REST.
 
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,
 OAuth App), the GitHub App's URL name, the clocks, the rate gates per account, the meter and the response cache; tests

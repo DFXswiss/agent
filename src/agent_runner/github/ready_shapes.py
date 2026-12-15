@@ -16,13 +16,14 @@ current head. Three places use this module:
 **The shapes** (`shape`):
 
 - GraphQL: a write whose JSON body has a `query` text that names the mutation `markPullRequestReadyForReview`
-  (`names_ready`: in any case and with any whitespace inside, also under an alias or beside other mutations). Its
-  `ids` are every text of its `variables` (at any depth) and every string literal of the query: the pull requests it
-  may name. A body that is a list (a batch of operations) counts when one of its operations does.
-- GraphQL create: a write whose `query` names the mutation `createPullRequest` (any case, whitespace, alias, batch)
-  and does not ask for a draft for every one of them (`drafted`: `draft: true` inline, as a scalar variable that is
-  `true`, or inside an input object of `variables`; any other `draft` refuses). It opens a ready pull request like a
-  REST create without `draft: true` and is never permitted (the release permit covers only its REST create).
+  (`names_ready`: a substring of the raw query with its comments and strings, in any case and with any whitespace
+  inside, also under an alias or beside other mutations). Its `ids` are every text of its `variables` (at any depth)
+  and every string literal of the query: the pull requests it may name; text a comment adds only adds ids, which the
+  permit then does not cover. A body that is a list (a batch of operations) counts when one of its operations does.
+- GraphQL create: a write whose `query` text contains `createPullRequest` anywhere (`names_create`: the same
+  substring test, so also in a comment, a string or the input type's name). The platform opens pull requests over REST
+  only, so such a write is refused whether or not it asks for a draft, and never permitted, also not by the release
+  permit: a GraphQL query's comments and strings defeat any reading of its `draft` fields short of a parser.
 - REST create: `POST /repos/{o}/{r}/pulls` whose body does not ask for `draft: true` (GitHub opens a pull request
   without `draft` as ready). A new pull request of a task is never permitted (its head carries no review comment
   yet); its id is `release_key` of its head and base, for the one exception below.
@@ -59,13 +60,6 @@ READY = "markpullrequestreadyforreview"
 """The GraphQL mutation that marks a pull request ready, case-folded (`names_ready`)."""
 CREATE = "createpullrequest"
 """The GraphQL mutation that opens a pull request, case-folded (`names_create`)."""
-CREATE_CALL_RE = re.compile(r"(?<![\w$])createpullrequest\(")
-"""A call of the mutation in a query without literals and whitespace, case-folded (not its input type's name)."""
-DRAFT_FIELD_RE = re.compile(r"(?<![\w$])draft:")
-"""The field `draft` of an input in a query without whitespace, case-folded (not a variable `$draft:` or `isdraft:`)."""
-DRAFT_TRUE_RE = re.compile(r"(?<![\w$])draft:true(?![\w])")
-DRAFT_VAR_RE = re.compile(r"(?<![\w$])draft:\$([a-z_][a-z0-9_]*)")
-"""`draft` given as a scalar variable, in a query without whitespace and case-folded (`drafted`)."""
 WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 PULLS_RE = re.compile(r"/repos/([^/?#]+)/([^/?#]+)/pulls(?:/([0-9]+))?/*$", re.IGNORECASE)
 """The REST routes that create (`/pulls`) or update (`/pulls/{n}`) a pull request, at the end of a path."""
@@ -121,48 +115,14 @@ def shape(method: str, path: str, body: object) -> Shape | None:
 
 
 def names_create(text: str) -> bool:
-    """Whether `text` names the mutation `createPullRequest`, in any case and with any whitespace inside."""
+    """Whether `text` names `createPullRequest` anywhere - in any case, with any whitespace inside, also in a comment, a
+    string or a type name (`CreatePullRequestInput`): over-refusing is the point (module docstring, "The shapes")."""
     return CREATE in _SPACE.sub("", text).casefold()
 
 
-def _bare(query: str) -> str:
-    """A GraphQL query without its string literals and whitespace, case-folded: its names and fields only."""
-    return _SPACE.sub("", LITERAL_RE.sub('""', query)).casefold()
-
-
-def _drafts(value: object) -> Iterator[object]:
-    """The value of every key `draft` (any case) inside the objects of a variable's value, at any depth."""
-    if isinstance(value, Mapping):
-        for key, item in value.items():
-            if str(key).casefold() == "draft":
-                yield item
-            yield from _drafts(item)
-    elif isinstance(value, list | tuple):
-        for item in value:
-            yield from _drafts(item)
-
-
-def drafted(query: str, variables: object) -> bool:
-    """Whether every `createPullRequest` of a GraphQL query asks for a draft (module docstring, "The shapes"): no
-    `draft` other than `true`, and at least as many `draft: true` as the query names the mutation - inline (string
-    literals left out), as a scalar variable `draft: $name` whose value is `true`, or as a key `draft` inside an input
-    object given in `variables`. Anything else is no draft (fail closed)."""
-    bare = _bare(query)
-    wanted = len(CREATE_CALL_RE.findall(bare))
-    top = {str(key).casefold(): item for key, item in variables.items()} if isinstance(variables, Mapping) else {}
-    names = DRAFT_VAR_RE.findall(bare)
-    inline = len(DRAFT_TRUE_RE.findall(bare))
-    if len(DRAFT_FIELD_RE.findall(bare)) != inline + len(names) or any(top.get(name) is not True for name in names):
-        return False
-    nested = [item for value in top.values() for item in _drafts(value)]
-    if any(item is not True for item in nested):
-        return False
-    return inline + len(names) + len(nested) >= wanted
-
-
 def _graphql(body: object) -> Shape | None:
-    """The GraphQL shapes (module docstring); a list is a batch of operations, and a batch that holds a create of a
-    pull request that is no draft is such a create."""
+    """The GraphQL shapes (module docstring), judged on the raw query text with its comments and strings; a list is a
+    batch of operations, and a batch that holds a create is a create."""
     if isinstance(body, list):
         found = [item for item in (_graphql(part) for part in body) if item is not None]
         if any(item.kind == "create" for item in found):
@@ -171,8 +131,8 @@ def _graphql(body: object) -> Shape | None:
     query = body.get("query") if isinstance(body, Mapping) else None
     if not isinstance(body, Mapping) or not isinstance(query, str):
         return None
-    if CREATE_CALL_RE.search(_bare(query)) and not drafted(query, body.get("variables")):
-        return Shape("create", frozenset())  # never permitted: the release permit covers only its REST create
+    if names_create(query):
+        return Shape("create", frozenset())  # never permitted: the platform opens pull requests over REST only
     if not names_ready(query):
         return None
     return Shape("graphql", frozenset({*_strings(body.get("variables")), *LITERAL_RE.findall(query)}))
@@ -258,7 +218,8 @@ def web_refusal(method: str, path: str, body: str, texts: list[str] | None) -> s
     (`review_once.web_texts`; None when they do not decode to the end, then the raw body is judged)."""
     if method.upper() not in WRITES:
         return None
-    if any(names_ready(text) for text in (texts if texts is not None else [body, path])):
+    every = [*(texts or []), body, path]  # the raw texts too, also when the decoded ones read
+    if any(names_ready(text) or names_create(text) for text in every):
         return MESSAGE
     try:
         parsed: Any = json.loads(body) if body.strip() else {}
@@ -266,14 +227,4 @@ def web_refusal(method: str, path: str, body: str, texts: list[str] | None) -> s
         parsed = None
     if PULLS_RE.search(path) is not None and not isinstance(parsed, Mapping):
         return MESSAGE  # a pull request route with a body that is no JSON object: fail closed
-    named = any(names_create(text) for text in (texts if texts is not None else [body, path]))
-    if named and not _creates_in(parsed):
-        return MESSAGE  # `createPullRequest` outside the body's own queries (the URL, a nested text): fail closed
     return MESSAGE if shape(method, path, parsed) is not None else None
-
-
-def _creates_in(parsed: object) -> bool:
-    """Whether the JSON body's own GraphQL queries (`query`, also of a batch) name `createPullRequest`, where `drafted`
-    judges them."""
-    parts = parsed if isinstance(parsed, list) else [parsed]
-    return any(isinstance(part, Mapping) and names_create(str(part.get("query", ""))) for part in parts)
