@@ -149,7 +149,7 @@ def set_read_failure(connection: Any, repo: Repo, failure: Failure, now: datetim
     status = failure.status if failure.status is not None and 100 <= failure.status <= 599 else None
     remaining = None if failure.remaining is None else max(failure.remaining, 0)
     connection.execute(
-        "UPDATE hub.core_repo SET read_failure = %s, read_failure_status = %s, read_failure_message = %s,"
+        "UPDATE hub.core_repo SET read_failure = %s, read_failure_status = %s, read_failure_words = %s,"
         " read_failure_at = %s, read_failure_remaining = %s, read_failure_reset_at = %s WHERE id = %s",
         (code, status, failure.message, now, remaining, failure.reset_at, repo.id),
     )
@@ -178,7 +178,7 @@ def write_repo(
     connection.execute(
         "UPDATE hub.core_repo SET github_id = %s, private = %s, default_branch = %s, open_issues = %s,"
         " read_error = NULL, one_review_authors = %s, read_at = %s, read_failure = NULL, read_failure_status = NULL,"
-        " read_failure_message = NULL, read_failure_at = NULL, read_failure_remaining = NULL,"
+        " read_failure_words = NULL, read_failure_at = NULL, read_failure_remaining = NULL,"
         " read_failure_reset_at = NULL WHERE id = %s",
         (github_id, private, default_branch, open_issues, authors, now, repo.id),
     )

@@ -116,7 +116,7 @@ def reason_of(read: Read) -> tuple[str, Detail]:
 
 _ROWS = (
     "SELECT w.wg, w.epoch, w.tag, c.repo_id IS NOT NULL, r.unlisted_at IS NULL, r.reader, r.reader_reset_at,"
-    " r.reconcile_seconds, r.read_error, r.read_failure, r.read_failure_status, r.read_failure_message,"
+    " r.reconcile_seconds, r.read_error, r.read_failure, r.read_failure_status, r.read_failure_words,"
     " r.read_failure_at, r.read_failure_remaining, r.read_failure_reset_at, p.id IS NOT NULL"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     # the newest involvement row of the link that carries a task link of a core pull request (one probe of

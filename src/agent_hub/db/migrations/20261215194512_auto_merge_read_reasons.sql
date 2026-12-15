@@ -22,8 +22,8 @@ ALTER TABLE hub.core_repo ADD COLUMN read_failure text
   CHECK (read_failure IN ('unauthorized', 'forbidden', 'not_found', 'rate_limited', 'unavailable', 'timeout',
     'unreachable', 'invalid_answer', 'refused'));
 ALTER TABLE hub.core_repo ADD COLUMN read_failure_status integer CHECK (read_failure_status BETWEEN 100 AND 599);
-ALTER TABLE hub.core_repo ADD COLUMN read_failure_message text
-  CHECK (octet_length(read_failure_message) BETWEEN 1 AND 200);
+ALTER TABLE hub.core_repo ADD COLUMN read_failure_words text
+  CHECK (octet_length(read_failure_words) BETWEEN 1 AND 200);
 ALTER TABLE hub.core_repo ADD COLUMN read_failure_at timestamptz;
 ALTER TABLE hub.core_repo ADD COLUMN read_failure_remaining integer CHECK (read_failure_remaining >= 0);
 ALTER TABLE hub.core_repo ADD COLUMN read_failure_reset_at timestamptz;

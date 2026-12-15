@@ -1084,6 +1084,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("readied", T),  # 20261214182732_auto_merge_finished
         ("told_key", T),  # 20261214182732_auto_merge_finished
         ("ordered", U),  # 20261214182732_auto_merge_finished
+        ("reason_detail", J),  # 20261215194512_auto_merge_read_reasons (ADR-1316 P5)
     ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
@@ -1270,6 +1271,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # the one-review waiver list of the repository's `.github/pr-guard.json` (ADR-1137 sections 4 and 5, migration
         # 20261214152049_core_repo_one_review)
         ("one_review_authors", A),
+        # the reader's newest failed read with GitHub's code, status and words and its budget then (ADR-1316 P5,
+        # migration 20261215194512_auto_merge_read_reasons)
+        ("read_failure", T),
+        ("read_failure_status", INT),
+        ("read_failure_words", T),
+        ("read_failure_at", TS),
+        ("read_failure_remaining", INT),
+        ("read_failure_reset_at", TS),
     ],
     "core_branch": [
         ("id", U),

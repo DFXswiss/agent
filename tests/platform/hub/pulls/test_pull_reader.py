@@ -634,7 +634,7 @@ def test_a_failed_read_is_logged_with_its_code_only(scene: Scene, caplog: pytest
 
 
 FAILURE = (
-    "SELECT read_failure, read_failure_status, read_failure_message, read_failure_at, read_failure_remaining,"
+    "SELECT read_failure, read_failure_status, read_failure_words, read_failure_at, read_failure_remaining,"
     " read_failure_reset_at FROM hub.core_repo WHERE full_name = %s"
 )
 """The newest failed read of a repository the reader records (ADR-1316 P5)."""
