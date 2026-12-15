@@ -5001,6 +5001,7 @@ Pipeline for every `request_operation`:
     (a path of pull requests: one that names `pulls` in any case in any normalised reading of its percent escapes, `/repos/{o}/{r}/pulls[/{n}]` and `/repositories/{id}/pulls[/{n}]` alike, `ready_shapes.pull_paths`)
     are refused before they are sent, unless the permit of the Ready rule names exactly that pull request (its node id, `owner/name#n` of `/repos/{o}/{r}/pulls/{n}`),
     and a REST create only under the CI controller's sealed release permit of exactly its repository, head and base, which `ready_shapes.release_permit` gives only for a release rule of the repository from its own branch (`ready_shapes.release_create`, 16-ci-runners.md section 18.2);
+    the query string of every write (of its path or URL and its `params`, every decoded reading, keys and values; `ready_shapes.query_refusal`, shared with `web.request`) refuses when it names either mutation, or `draft` other than `true` on a path of pull requests;
     every GraphQL write whose query text contains `createPullRequest` anywhere (any case, also in a comment or a string) is refused and never permitted, draft or not: the platform opens pull requests over REST only;
     an operation's refusal is `rights_denied` with `ready_rule=ready_not_permitted`; `web.request` refuses the same shapes in its formal check on any host (`vaultuse.web.ready_refusal`)
 - Type: `github.list_pull_requests`

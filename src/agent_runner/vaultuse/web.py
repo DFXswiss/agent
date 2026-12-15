@@ -241,7 +241,7 @@ def ready_refusal(params: Mapping[str, Any]) -> str | None:
     texts = web_texts(body, query)
     readings, _escaped = label_names.readings(path)
     for reading in readings:
-        refused = ready_shapes.web_refusal(method, reading, body, texts)
+        refused = ready_shapes.web_refusal(method, reading, body, texts, query)
         if refused is not None:
             return refused
     return None

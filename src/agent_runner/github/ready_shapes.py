@@ -40,6 +40,12 @@ dot segments, a trailing slash). A path still escaped after `label_names.DECODE_
 closed). The routes (`ROUTE_RE`) are matched at the end of a reading, so an API prefix (`/api/v3` of a GitHub
 Enterprise server) is matched too.
 
+**The query string** (`query_refusal`): of every write, in every reading of its percent escapes and as its keys and
+values (split on `&` and `;`, as `label_names` reads a query): a text that names either mutation refuses, and on a path
+of pull requests so does a key `draft` with anything but `true`; a query still escaped after the decoding rounds refuses
+(fail closed). The GitHub client judges the query of its path or URL and its `params`, `web.request` the query of its
+URL, with this one function.
+
 **The permit** (`PERMIT`, set only by `ready_rule.permit` after the Ready rule passed): the node id and the
 `pull_key` of exactly one pull request. A GraphQL write passes only when it names at least one id and every id it names
 is permitted; a REST update only when its `pull_key` is permitted; a REST create only under the release permit below.
@@ -257,7 +263,30 @@ def refusal(method: str, path: str, body: object) -> str | None:
     return MESSAGE
 
 
-def web_refusal(method: str, path: str, body: str, texts: list[str] | None) -> str | None:
+def query_refusal(method: str, path: str, query: str) -> str | None:
+    """`MESSAGE` for a write whose query string (module docstring, "The query string") names either mutation, or, on a
+    path of pull requests, sends `draft` with anything but `true`; also for a query still escaped after
+    `label_names.DECODE_ROUNDS` (fail closed). The one check of the GitHub client (`client.outgoing`: the query of its
+    path or URL and its `params`) and of `web.request` (`web_refusal`), so the two cannot drift."""
+    from agent_runner.github.label_names import params, readings  # noqa: PLC0415 - the client imports this module early
+
+    if method.upper() not in WRITES or not query:
+        return None
+    found, escaped = readings(query)
+    if escaped:
+        return MESSAGE
+    pairs = [pair for reading in found for pair in params(reading)]
+    texts = [*found, *(text for pair in pairs for text in pair)]
+    if any(names_ready(text) or names_create(text) for text in texts):
+        return MESSAGE
+    named, path_escaped = pull_paths(path)
+    drafts = [value for key, value in pairs if key.strip().casefold() == "draft"]
+    if (named or path_escaped) and any(value.strip().casefold() != "true" for value in drafts):
+        return MESSAGE
+    return None
+
+
+def web_refusal(method: str, path: str, body: str, texts: list[str] | None, query: str = "") -> str | None:
     """`MESSAGE` for a `web.request` of a shape (never permitted: a request with a vault item does not pass the Ready
     rule): `path` the decoded path of its URL, `body` its text, `texts` every decoded text of its body and query
     (`review_once.web_texts`; None when they do not decode to the end, then the raw body is judged)."""
@@ -265,6 +294,8 @@ def web_refusal(method: str, path: str, body: str, texts: list[str] | None) -> s
         return None
     every = [*(texts or []), body, path]  # the raw texts too, also when the decoded ones read
     if any(names_ready(text) or names_create(text) for text in every):
+        return MESSAGE
+    if query_refusal(method, path, query) is not None:
         return MESSAGE
     try:
         parsed: Any = json.loads(body) if body.strip() else {}

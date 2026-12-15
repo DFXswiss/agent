@@ -15,6 +15,7 @@ import asyncio
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 
@@ -397,6 +398,23 @@ def test_the_client_sends_no_ready_request_without_a_permit(store_dsn: str, gith
             ):
                 with pytest.raises(ReadyRefused):
                     await client.request(method, path, body=body)
+            # the query string goes out too: of the path, of an absolute URL and as `params`, in every decoding
+            twice = quote(quote("mutation { markPullRequestReadyForReview(input: {}) { a } }", safe=""), safe="")
+            for path, params in (
+                ("/graphql?query=mutation%7BmarkPullRequestReadyForReview(input%3A%7B%7D)%7Ba%7D%7D", None),
+                ("/graphql?query=mutation%7BCreatePullRequest(input%3A%7B%7D)%7Ba%7D%7D", None),
+                (f"/graphql?query={twice}", None),
+                ("/graphql", {"query": "mutation { markPullRequestReadyForReview(input: {}) { a } }"}),
+                ("/graphql", {"query": "mutation { createPullRequest(input: {}) { a } }"}),
+                ("/graphql", {"q": quote("mutation{createPullRequest}", safe="")}),
+                (f"/repos/{REPO}/pulls/1", {"draft": "false"}),
+                (f"/repos/{REPO}/pulls/1?Draft=0", None),
+                ("/repositories/77/pulls/1", {"draft": 0}),
+            ):
+                with pytest.raises(ReadyRefused):
+                    await client.request("PATCH" if "/pulls/" in path else "POST", path, body={}, params=params)
+            with pytest.raises(ReadyRefused):
+                await client.request("POST", "", body={}, url=f"{graphql_url(github.url)}?query={twice}")
             no_mutation(github)
             assert not any(line.startswith(("PATCH", "POST")) for line in github.paths())
             # a permit of another pull request lets nothing through
@@ -530,6 +548,20 @@ def test_other_requests_are_no_ready_request(method: str, path: str, body: Any) 
     assert ready_shapes.refusal(method, path, body) is None
 
 
+def test_the_query_string_of_a_write_is_judged() -> None:
+    """`query_refusal`, the one check of the client and of `web.request`: a write's query names neither mutation and
+    sends no `draft` other than `true` on a path of pull requests; reads and other queries pass."""
+    refused = ready_shapes.query_refusal
+    assert refused("POST", "/graphql", "query=mutation%7BmarkPullRequestReadyForReview%7D") == ready_shapes.MESSAGE
+    assert refused("POST", "/graphql", "a=1;q=createpullrequest") == ready_shapes.MESSAGE
+    assert refused("PATCH", "/repositories/1/pulls/2", "draft=no") == ready_shapes.MESSAGE
+    assert refused("POST", "/x", "%" + "25" * 9 + "41") == ready_shapes.MESSAGE  # escaped past the decoding rounds
+    assert refused("GET", "/graphql", "query=markPullRequestReadyForReview") is None  # a read
+    assert refused("POST", "/graphql", "") is None
+    assert refused("PATCH", "/repos/o/r/pulls/2", "draft=true&per_page=1") is None
+    assert refused("POST", "/repos/o/r/issues/2/comments", "draft=false") is None  # no path of pull requests
+
+
 def test_a_permit_lets_exactly_its_pull_request_through() -> None:
     mutation = {"query": pull_update.TO_READY, "variables": {"id": "PR_1"}}
     permit = frozenset({"PR_1", ready_shapes.pull_key("O/R", 7)})
@@ -604,6 +636,7 @@ def web_params(method: str, url: str, body: str | None = None) -> dict[str, Any]
         web_params("POST", f"{GH}/repositories/123/pulls", json.dumps({"title": "t", "head": "h", "base": "b"})),
         web_params("POST", f"{GH}/repositories/123/pulls/?draft=true", json.dumps({"title": "t"})),
         web_params("PATCH", f"{GH}/repositories/123/pulls/7", json.dumps({"draft": False})),
+        web_params("PATCH", f"{GH}/repos/o/r/pulls/7?draft=false", json.dumps({"title": "t"})),
         web_params("POST", f"{GH}/REPOSITORIES/123/%2570ulls", json.dumps({"title": "t"})),
         web_params("PUT", f"{GH}/repos/o/r/pulls/7/..", json.dumps({"title": "t"})),
         web_params("POST", f"{GH}/graphql", json.dumps({"query": CREATE, "variables": {"i": INPUT}})),

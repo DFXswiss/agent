@@ -66,6 +66,7 @@ Why it passed:
    That covers `/repos/{o}/{r}/pulls[/{n}]` and `/repositories/{id}/pulls[/{n}]` (where GitHub redirects a renamed repository), with any API prefix, case, repeated slash, dot segment, trailing slash or query.
    Any write to the list is a create, and a path still escaped after the decoding rounds counts as one (fail closed).
    Only `/repos/{o}/{r}/pulls/{n}` can be named by a permit; every other spelling is refused.
+   The query string of every write - of its path or URL and its `params` - is judged too, in every decoded reading and as its keys and values (`ready_shapes.query_refusal`, the one function the client and `web.request` share): a text that names either mutation refuses, and so does `draft` other than `true` on a path of pull requests.
    The platform opens pull requests over REST only: every GraphQL write whose query text contains `createPullRequest` anywhere (in any case, also in a comment, a string or a type name) is refused, also in a batch and also when it asks for a draft, and never permitted, not even by the release permit.
    A reading of a query's `draft` fields short of a GraphQL parser is defeated by its comments and strings, so over-refusing is the rule here.
    Both mutation names are found as substrings of the raw query text, comments included.
