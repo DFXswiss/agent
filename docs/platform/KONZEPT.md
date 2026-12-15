@@ -938,6 +938,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [E-61](#e-61)** (2026-12-04): Die Abos mit ihrem verbleibenden Kontingent stehen nur noch an einem Ort, der Seite
   „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
   ([ADR-642](adr/642-every-view-in-one-place.md) §3).
+  Solange der Schalter `start_net_free` an ist, zeigt die Startseite diesen Link nicht, und der Navigationseintrag „Meine Abos“ führt dorthin ([ADR-1189](adr/1189-start-page-net-free.md) §1).
   Die Abos fremder Inhaber (2026-12-03): gebaut –
   [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von `GET /v1/me/subscriptions`, Seite „Meine Abos“,
   `agent-platform subscriptions list`).

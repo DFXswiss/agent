@@ -186,15 +186,15 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: anon
 - Route: `/o/:org`
   - Screen: home: the summary of all tasks, "New task" (the first-task composer, §4) and the first ten tasks of the shown situation (§4.0, ADR-796)
-  - Screen while the feature `start_net_free` is on: the start page of net free: the figure "Net free (DFX Workspace)" and the chart "Net free over time" (§4.0 "Start page of net free", ADR-1189)
+  - Screen while the feature `start_net_free` is on: the start page of net free: the figure "Net free (DFX Workspace)", the chart "Net free over time" and the overview of the tasks as the hub's numbers per situation, without a single task (`home.netfree.tasks`; §4.0 "Start page of net free", ADR-1189)
   - Right: org:member
 - Route: `/o/:org/situation`
   - Screen: its full list: every task of one situation (`?show=`) with search and order (§4.0, ADR-796)
-  - Way back while the feature `start_net_free` is on: "All tasks" to `/o/:org/tasks`, which links this sub-page then (§5.1a, ADR-1189)
+  - Way back while the feature `start_net_free` is on: "Home" to `/o/:org`, whose numbers link this sub-page (§4.0, ADR-1189 §9)
   - Right: org:member
 - Route: `/o/:org/people`
   - Screen: the full list of its view "By person": every person with open main agents, with search and order (§4.0a, ADR-796)
-  - Way back while the feature `start_net_free` is on: `/o/:org/tasks`, as for `/o/:org/situation` (ADR-1189)
+  - Way back while the feature `start_net_free` is on: "All tasks" to `/o/:org/tasks`, which links this sub-page with "By person" (§5.1a, ADR-1189)
   - Right: org:member
 - Route: `/o/:org/tasks`
   - Screen: the tasks of the readable workgroups: the summary and the ten newest tasks (§5.1a, KOR-32, ADR-796)
@@ -811,6 +811,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
   ([E-61](../KONZEPT.md#e-61), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
   first two levels).
+  While the feature `start_net_free` is on, the start page shows no such link, and the navigation entry "My subscriptions" leads there (ADR-1189 §1).
   By the owner's order of 2026-12-14 its figure "Net free (DFX Workspace)" and its chart "Net free over time" also stand on the start page of net free while the feature `start_net_free` is on, as the same components from the same reads (ADR-1189 §2 and §7).
   **A calm page with its full list** ([ADR-796](../adr/796-calm-pages.md), §12.3c).
   The navigation entry and the
@@ -1661,13 +1662,14 @@ While that feature is on, the pages around it also keep what the start page offe
 - the sub-page `/o/:org/situation?show=<tile>` names below what the situation means the split line of the situation view's list (`tileScope`) where other organizations have tasks of the situation (`home.situation.scope`, `data-count`);
 - that split line names no tile, which the sub-page has not, in the words of the start page's line without its end: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`), while the start page keeps "…, as in the tile";
 - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
-- on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions` with the hub's `subscription_requests`, while there is one: the number of the link "Needs a decision" counts these subscriptions beside the tasks;
+- on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions` with the hub's `subscription_requests`, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
 - the sub-page `/o/:org/people` names above its list the other organizations with open tasks and the hub's `open_total` of each (`overview.elsewhere`), each a link to `/o/<other>/people`, as the view "By person" of the situation view did.
 
 The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
 The task list of every workgroup the user may read and that is not archived is a link in the sidebar's list of workgroups (`shell.sidebar.workgroup`, from `lg`, §12.1), and on the page "Workgroups" (`/o/:org/workgroups`, every width, §7.2) the name of every workgroup the user has an access to is such a link (`workgroups.item.name`).
 
-The sub-pages of the situations and of "By person" lead back to this page ("All tasks").
+The sub-page of "By person" leads back to this page ("All tasks").
+The sub-page of a situation leads back to the start page ("Home"), whose numbers link it (§4.0).
 
 The full list is the sub-page `/o/:org/tasks/all` (`FullListPage`: heading "All tasks", the way back): everything the
 rest of this section describes.
@@ -4639,7 +4641,8 @@ The long-task monitor
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
   The badge of the decisions on the user's own tasks (`needs_decision_mine`) stands on the entry Home, and on the entry Tasks instead while the feature `start_net_free` is on (§4.0, §5.1a, ADR-1189 §6).
-  The sub-pages `/o/:org/situation` and `/o/:org/people` belong to the entry Home, which is their current item in both states of that feature (the fixed list `also` of `screens/home/nav.ts`; `isCurrent` reads no switch of the hub), although their way back leads to "Tasks" while it is on (open decision D-1189-4 of ADR-1189).
+  The sub-pages `/o/:org/situation` and `/o/:org/people` belong to the entry Home, which is their current item in both states of that feature (the fixed list `also` of `screens/home/nav.ts`; `isCurrent` reads no switch of the hub).
+  While it is on, the sub-page of a situation leads back to Home, and the one of every person leads back to "Tasks" (open decision D-1189-4 of ADR-1189).
   Pages outside the tree are reached from the page they belong to, each named with how it is reached in the list of
   pages outside the main navigation of `one-place.test.tsx`; among them the page "Monitors" and its full list (§5.1d),
   reached from the link "All monitors" of a task's monitor block.

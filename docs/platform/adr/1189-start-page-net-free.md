@@ -204,6 +204,6 @@ The start page sets the compact form of `NetFreeChart` (`compact`, `lead`), whic
   Alternative: such notifications open "Tasks".
 - **D-1189-3 – The code of the situation view.**
   Whether the start page of the situation view (`HomeScreen`) is removed once the switch is on in every environment, keeping its sub-pages, or stays as the page of the switch off.
-- **D-1189-4 – The current navigation entry of the sub-pages.**
+- **D-1189-4 – The current navigation entry of the sub-page of every person.**
   On the sub-page `/o/:org/people` the navigation entry "Home" is the current one in both states of the switch (its fixed list `also` in `web/src/ui/screens/home/nav.ts`), although its way back leads to "Tasks" while the switch is on.
   Making "Tasks" current there needs a change of the shell's fixed `also` lists, which `isCurrent` of `web/src/ui/nav.ts` reads without the hub's switches, and of the rule that each route belongs to exactly one navigation entry (ADR-642 §2, `web/tests/ui/one-place.test.tsx`).

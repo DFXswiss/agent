@@ -586,7 +586,7 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org',
     // every task of one situation of the start page: the attention list with its window, searched and ordered. While
     // the start page of net free is on (ADR-1189) its landing page links it from the number of the situation and its
-    // way back leads there as well (`useSituationBack`; `LINKS` names every place that links it)
+    // way back leads there as well (decided in `HomeSituationScreen`; `LINKS` names every place that links it)
     module: 'src/ui/screens/home/HomeScreen.tsx',
   },
   '/o/:org/people': {

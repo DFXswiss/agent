@@ -539,6 +539,7 @@ subscriptions of the operator, records measured by the central executor, and end
    (Since [ADR-642](642-every-view-in-one-place.md), 2026-12-04: the card on the home page and in the
    settings is gone; the page `/subscriptions`, the overview of the category "AI subscriptions", is the one place, and
    the home page shows the link "Go to your AI subscriptions" instead.)
+   While the feature `start_net_free` is on, the home page shows no such link, and the navigation entry "My subscriptions" leads there ([ADR-1189](1189-start-page-net-free.md) §1).
 5. **Only the owner.**
    The data are the caller's own records; the token files only for the operator.
    Organizations,
