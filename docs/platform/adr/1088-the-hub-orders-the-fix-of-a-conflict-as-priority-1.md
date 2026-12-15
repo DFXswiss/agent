@@ -15,7 +15,7 @@ In short: the hub notices that a linked pull request turned conflicting and send
 It wakes a task that is not running, reports what cannot be done, and a person can switch it off per pull request; the owner excluded DFXswiss/agent#842 and DFXswiss/agent#947.
 (Numbered after its pull request, `adr/README.md`.)
 
-The owner's decision of 2026-12-14, verbatim: "the hub itself keeps the complete, current state of every pull request of the DFX core repositories (task 01a273cf builds it; webhooks and reconciliation at the hub, no device reads GitHub for it).
+The owner's decision of 2026-12-14, verbatim except for the organization's name: "the hub itself keeps the complete, current state of every pull request of the [organization's] core repositories (task 01a273cf builds it; webhooks and reconciliation at the hub, no device reads GitHub for it).
 Build the automatic conflict resolution of #1088 on that central state, and coordinate the interface with task 01a273cf."
 
 ## Context

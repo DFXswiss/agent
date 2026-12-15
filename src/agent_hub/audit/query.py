@@ -20,11 +20,13 @@ user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, pass
 written by a request of one of the user's agents (`agent_id`), in an org or not; the time window applies as for the
 org audit.
 
-**Verify.** `GET /v1/orgs/{org}/audit/verify` (admin) recomputes the whole chain from `seq` 1 to the head
-(`agent_hub.audit.anchor.verify_anchored`) and checks the newest checkpoint of the hub key (`audit_checkpoint`,
-written hourly by `agent_hub.audit.jobs`): its signature verifies under the hub key and its hash equals the stored
-hash at its `seq`. Without an anchor every hash and link from `seq` 1 is checked; since the owner's decision of
-2026-12-15 (ADR-063 §6) the audit may have a signed anchor (`agent_hub.audit.anchor`): then the chain is verified from
+**Verify.** `verify` is the full check of the operator's `agent-hub audit verify` (`agent_hub.audit.cli`); the route
+`GET /v1/orgs/{org}/audit/verify` (admin) answers the stored verification of `agent_hub.audit.verification` instead,
+which a job prepares in bounded steps with the same per-row check (ADR-1191). `verify` recomputes the whole chain from
+`seq` 1 to the head (`agent_hub.audit.anchor.verify_anchored`) and checks the newest checkpoint of the hub key
+(`audit_checkpoint`, written hourly by `agent_hub.audit.jobs`): its signature verifies under the hub key and its hash
+equals the stored hash at its `seq`. Without an anchor every hash and link from `seq` 1 is checked; since the owner's
+decision of 2026-12-15 (ADR-063 §6) the audit may have a signed anchor (`agent_hub.audit.anchor`): then the chain is verified from
 the anchor on without a gap and before it as the anchor sealed it, the anchor's signature must verify under the hub
 key, and a checkpoint whose row the anchor's removal took verifies by its signature alone. `ok` is true when all of
 it holds (or no checkpoint exists yet). `proof` says which proof it is: `full` (every row from `seq` 1) or

@@ -1021,8 +1021,30 @@ class Estate:
                 # the capacity a VM reserved for the session at the market price of the migration, and the session's
                 # egress (ADR-477 section 7)
                 "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
-                " VALUES (%s, 'vm-0000abcd', 'session', 'vcpu', 1, 120000), (%s, %s, 'session', 'egress', 4, 4096)",
-                (self.session, self.session, str(self.session)),
+                " VALUES (%s, 'vm-0000abcd', 'session', 'vcpu', 1, 120000), (%s, %s, 'session', 'egress', 4, 4096),"
+                " (%s, 'wvm-0000c1c1', 'ci', 'vcpu', 1, 60000)",
+                (self.session, self.session, str(self.session), self.session),
+            ),
+            # the hours of the runner usage and a CI VM the session reserved (migration
+            # 20261215132200_runner_usage_hour)
+            (
+                "INSERT INTO hub.runner_usage_hour (wg_id, ts, owner_id, kind, core_seconds)"
+                " SELECT wg_id, '2026-11-21T12:00:00Z', owner_id, 'ci', 12.25 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.runner_usage_hour_kind (wg_id, ts, kind, core_seconds)"
+                " SELECT wg_id, '2026-11-21T12:00:00Z', 'ci', 12.25 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.runner_usage_person_day (wg_id, day, owner_id, core_seconds)"
+                " SELECT wg_id, '2026-11-21', owner_id, 12.25 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.ci_vm (vm_id, session_id, recorded_at) VALUES ('wvm-0000c1c1', %s, %s)",
+                (self.session, now),
             ),
             (
                 # the computed costs of the session per UTC hour (ADR-1010 section 4)

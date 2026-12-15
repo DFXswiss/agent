@@ -1348,6 +1348,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The chart stands in its compact form: no milestones "When free again – without further use", and the control "Data table" out of sight (`sr-only`) until it has the keyboard focus or the table is open.
   So the page opens with six figures (C14): the figure of net free and five situations; the open total is the sentence beside the heading, as on the situation view, not a figure of the summary.
 
+  While the feature `start_device_capacity` is on as well (and `device_capacity_charts`, [ADR-1291](../adr/1291-device-capacity-on-the-start-page.md); the owner, 2026-12-15: „das sind die 2 wichtigsten Kernmarken“), the page names its two parts by headings of level 2 and shows the devices between the chart and the overview of the tasks.
+  The heading "Subscriptions: net free" (`home.netfree.heading`) stands above item 2.
+  After item 3 stands the part `home.devices`: the heading "Devices: net free" (`home.devices.heading`) with the link "Open monitoring" to `/o/:org/monitoring` (`home.devices.link`), the chart "Net free over time" of the devices and below it the two hourly charts of the used device capacity.
+  Each is the component of the monitoring page (§9.1) with its read, its range switch and its range in the address, open.
+  The part belongs to the lazily loaded chunk of the screens like the start page (§12.2), and its chart code loads on first use; it reads `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-hours` with the rights of the monitoring page, and shows nothing while the organization's log is not verified for the user.
+
   The page reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range), and the counters of the situation view (`GET /v1/me/attention/summary`), and nothing more.
   The components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", and nothing is computed in the browser.
   The numbers of the tasks are those of the tiles of the situation view (`useAcross`, `tileCount`).
@@ -3078,13 +3084,13 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - **Auto-merge** (ADR-695 §10, `ui/pulls/AutoMerge.tsx`, `core/pulls/autoMerge.ts`): a row whose link carries the
   hub's `auto_merge` (`pr_link_auto_merge`; a hub before it sends none, a malformed one refuses the row) shows the line
   "Auto-merge: <state> – <reason>" exactly as the hub decided it - the state (waiting, merging, merged automatically,
-  stopped) or, without one, the setting (on, off, as the task), the reason of the closed list
+  stopped) or, without one, the setting (on, off, by default), the reason of the closed list
   `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
   "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
-  The line
-  is left out for a link that only follows its task (`inherit`) while the hub has it not in effect and gives no state.
+  `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, with or without the task's working mode `auto_merge`.
+  The line is left out for a link with the setting `inherit` only while the hub has it not in effect and gives no state (for example its task is closed or its pull request ended without the hub's merge); an open link the hub decides on always shows its state.
   Writers of the workgroup get "Auto-merge settings" in the row of an open link, closed until asked for (C6): on,
-  off or as the task (the working mode `auto_merge`), the optional extra conditions (GitHub approvals of the head 0-10,
+  off or by default (the hub merges once the pull request is finished), the optional extra conditions (GitHub approvals of the head 0-10,
   at most 20 named checks one per line, a quiet time after the last push of 0-1440 minutes; an out-of-range field is
   named and nothing is sent), and the sentence that the platform never merges into staging or main nor a change of a
   protected path.
@@ -4339,6 +4345,10 @@ the client shows nothing of this section and sends no `handling`.
   "Show all n" leads to the full list `/o/:org/monitoring/runner-usage` (windowed list `monitoring.runners`, search by name, order "used most" or by name, the range kept in the address, a link back to the opened chart).
   View type of the UI health report: `monitoring.runners`.
   The client computes no figure: core hours are the hub's core-seconds shown in hours.
+- Used device capacity per hour (`08-monitoring.md` §6.3a, feature `start_device_capacity`, ADR-1291): while the switch is on, the page shows below the two charts "Used device capacity per hour", closed until asked for like them (`hours`, its range `hours_range`).
+  Opened, one range switch (as above) and two stacked bar charts of `GET /v1/monitoring/runner-hours`, one bar per UTC hour in core hours: "Per hour by person" (each person named by the member list, "you" for oneself; beyond four people the three who used most and "n further people") and "Per hour by kind" ("Claude sessions", "Ubuntu VMs", "CI").
+  No figure of their own stands above them (C14); the tooltip and the data table name each part and the hub's total of the hour; an hour the hub has not computed yet is a gap, and one sentence names from when the hours are complete.
+  The same component stands open on the start page of net free (§4.0, ADR-1291).
 
 ### 9.2 Audit
 
@@ -4348,6 +4358,10 @@ the client shows nothing of this section and sends no `handling`.
   name, action, result, target names (decrypted where available), link to the referenced event.
   Admin: "Verify chain"
   (`GET /v1/orgs/{org}/audit/verify`) with result.
+  The result shows what the hub's job `audit.verify` stored (ADR-1191), from the answer's fields only.
+  Its statement is the hub's `state`, each with its catalog text and colour: `intact` (the chain is intact), `pending` (no broken row found so far, not every row verified yet), `broken` (the chain is broken) and `broken_row` (broken at the row of `broken_seq`).
+  An answer without `state` (an older hub) shows what `ok` says, as before.
+  Below that it shows the last verified row with the time of `verified.at`, the number of rows not verified yet, and the newest complete re-check from row 1 (`swept`) or that there was none yet.
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
   "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the

@@ -1,7 +1,8 @@
-"""U-HUB-audit (verification and checkpoints): `GET /v1/orgs/{org}/audit/verify` with the chain from `seq` 1 to the
-head (`verify_anchored`: every hash and link, or from the signed anchor on and the sealed rows before it, ADR-063 §6)
-and the newest checkpoint, in one snapshot; tampering in the database and in a copy, and the hourly checkpoint job
-(03-api.md section 4.11, 02-data-model.md section 2.9; R-6.7)."""
+"""U-HUB-audit (verification and checkpoints): `GET /v1/orgs/{org}/audit/verify` with the stored verification of the
+job `audit.verify` (ADR-1191) and the newest checkpoint, also from a signed anchor on (ADR-063 §6); the full check
+`verify` of `agent-hub audit verify` (`verify_anchored`: every hash and link, or from the anchor on and the sealed rows
+before it), tampering in the database and in a copy, and the hourly checkpoint job (03-api.md section 4.11,
+02-data-model.md section 2.9; R-6.7)."""
 
 from __future__ import annotations
 
@@ -17,8 +18,10 @@ from agent_hub.audit.chain import AuditRow, append_audit, audit_hash, read_audit
 from agent_hub.audit.checkpoint import checkpoint_signature_valid, newest_checkpoint
 from agent_hub.audit.jobs import CHECKPOINT_INTERVAL, hourly_checkpoint
 from agent_hub.audit.query import EMPTY_HASH, verify
+from agent_hub.audit.verification import CHECK_SECONDS, PASS_SECONDS, run_verify
 from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.jobs import Job
+from agent_hub.jobs.runner import STOP_GRACE_SECONDS
 from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
@@ -46,11 +49,24 @@ def test_an_intact_chain_verifies(watch: Watch) -> None:
     seq, digest = head(watch)
     assert verification(watch) == {
         "ok": True,
+        "state": "pending",
         "head": {"seq": seq, "hash": digest},
         "checkpoint": None,
+        "verified": {"seq": 0, "hash": EMPTY_HASH, "at": None},
+        "unverified": seq,
+        "broken_seq": None,
+        "swept": None,
         "proof": "full",
         "anchor": None,
     }
+    watch.hub.flush_read_log()
+    seq, digest = head(watch)
+    # one step of the tail to the head moved; the sweep's one step completed it, which ends the pass
+    assert run_verify(watch.hub.app.state.hub) == 1
+    body = verification(watch)
+    assert body["verified"] == {"seq": seq, "hash": digest, "at": format_time(watch.now())}
+    assert (body["ok"], body["state"], body["unverified"], body["broken_seq"]) == (True, "intact", 0, None)
+    assert body["swept"] == {"started_at": format_time(watch.now()), "seq": seq}
     written = checkpoint_now(watch)
     assert written is not None
     body = verification(watch)
@@ -77,7 +93,17 @@ def test_tampering_in_the_database_is_detected(watch: Watch, migrated_db: HubDat
     with migrated_db.admin() as admin:
         admin.execute("ALTER TABLE hub.audit DISABLE TRIGGER audit_no_change")
         admin.execute("UPDATE hub.audit SET result = 'denied' WHERE seq = 2")
-    assert verification(watch)["ok"] is False
+    assert verification(watch)["ok"] is True  # nothing verified yet: the answer recomputes no hash
+    run_verify(watch.hub.app.state.hub)
+    body = verification(watch)
+    assert (body["ok"], body["broken_seq"], body["verified"]["seq"]) == (False, 2, 1)
+
+
+def test_the_verification_job_is_registered() -> None:
+    found = {job.name: job for job in concat_sequences(JOBS) if isinstance(job, Job)}
+    assert found["audit.verify"].run is run_verify
+    assert found["audit.verify"].interval_seconds == CHECK_SECONDS == 10.0
+    assert PASS_SECONDS < STOP_GRACE_SECONDS  # a pass ends before the hub's stop gives up on it
 
 
 def test_a_rehashed_chain_is_caught_by_the_checkpoint(watch: Watch, migrated_db: HubDatabase) -> None:

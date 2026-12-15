@@ -429,6 +429,12 @@ RULES: tuple[TableRule, ...] = (
     TableRule("runner_usage_last", WG_ROWS),
     TableRule("runner_usage_2h", WG_ROWS),
     TableRule("runner_usage_day", WG_ROWS),
+    # per workgroup, UTC hour, person and kind the core-seconds of the hourly charts (migration
+    # 20261215132200_runner_usage_hour), and the CI VMs the org's sessions bore
+    TableRule("runner_usage_hour", WG_ROWS),
+    TableRule("runner_usage_hour_kind", WG_ROWS),
+    TableRule("runner_usage_person_day", WG_ROWS),
+    TableRule("ci_vm", SESSION_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),
     # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)
@@ -595,6 +601,11 @@ EXCLUDED: Mapping[str, str] = {
         " with the IDs of other orgs it could not fill yet: no org's data; the job's first pass writes its row (no row:"
         " the fill has not started), so a restore starts without one and the hub's first start fills again, which"
         " writes the span rows the restore holds already"
+    ),
+    "audit_verify": (
+        "the hub-wide stored verification of the audit chain (migration 20261215151724_audit_verify), derived from"
+        " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
+        " hub verifies its restored chain again from the start"
     ),
 }
 

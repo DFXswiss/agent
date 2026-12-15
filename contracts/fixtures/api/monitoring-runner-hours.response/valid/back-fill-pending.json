@@ -1,0 +1,45 @@
+{
+  "since": "2026-12-15T10:00:00.000Z",
+  "until": "2026-12-15T11:05:00.000Z",
+  "complete_from": null,
+  "total": null,
+  "hours": [
+    {
+      "start": "2026-12-15T10:00:00.000Z",
+      "core_seconds": null
+    },
+    {
+      "start": "2026-12-15T11:00:00.000Z",
+      "core_seconds": null
+    }
+  ],
+  "people": [],
+  "people_count": 0,
+  "people_rest": null,
+  "kinds": [
+    {
+      "kind": "session",
+      "total": null,
+      "core_seconds": [
+        null,
+        null
+      ]
+    },
+    {
+      "kind": "workvm",
+      "total": null,
+      "core_seconds": [
+        null,
+        null
+      ]
+    },
+    {
+      "kind": "ci",
+      "total": null,
+      "core_seconds": [
+        null,
+        null
+      ]
+    }
+  ]
+}
