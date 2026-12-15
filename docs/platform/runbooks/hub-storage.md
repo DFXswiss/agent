@@ -171,6 +171,8 @@ A live class moves what it removes into the archives through the copy triggers, 
 - `checkpoint-oversized-archive` (`context_chunk_removed`): the archived chunks of a context checkpoint above 32 MiB; the object's row stays.
 - `log-archive` (`context_chunk_removed`): the archived chunks of a log; the object's row stays.
 
+The checkpoint classes take only checkpoints sealed (`completed_at`) before 2026-12-11T00:00Z, the log classes only logs taken (`created_at`) before 2026-12-13T00:00Z; a later one stays, whatever bound the hub runs with.
+
 A live class removes one object per transaction, like the job `storage.context_retention`, and repeats its condition in the delete under a share lock on the task's row: a task reopened meanwhile keeps its object, and a task row another transaction holds longer than `--lock-timeout-ms` skips the class (`"skipped": "lock_timeout"`, exit 1, run it again).
 Its line counts objects; `bytes` is the stored size of each object's row and its chunks.
 Then give the space back with `storage-reclaim --table context_chunk --table context_chunk_removed` (section 4).

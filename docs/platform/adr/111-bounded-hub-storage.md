@@ -987,6 +987,9 @@ The classes of `agent_hub.storage.classes`:
 - `checkpoint-oversized-archive` and `log-archive`: the archived chunks of such checkpoints and of logs in `context_chunk_removed`.
   The live classes move what they remove into the archives through the copy triggers like every removal of the hub, so the operator names the archive class with its live class.
 
+Each class also checks the time: a checkpoint only when it was sealed (`completed_at`) before 2026-12-11T00:00Z, a log only when the hub took it (`created_at`) before 2026-12-13T00:00Z.
+So a checkpoint sealed later stays, also on a hub with a higher configured bound or after a change of the default; the cutoff of the logs is a safety net, since the hub takes no log since 2026-12-12.
+
 What stays: the metadata of every removed object (`context_object_removed`, with its manifest and signature), every event (also `test.run` and `workvm.run`), the audit and its chain, `hub.row_history`.
 These classes change or remove no event and no audit row, so `agent-hub audit verify` and the restore check of the events are not touched by them.
 The space returns to the file system only with `agent-hub storage-reclaim --table context_chunk --table context_chunk_removed` (runbook section 4).
