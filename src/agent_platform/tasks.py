@@ -910,10 +910,11 @@ def _listed(
     account: Account, org: str, wg: str, query: ListQuery, checker: stalled.Checker
 ) -> tuple[list[dict[str, Any]], bool, dict[str, Any]]:
     """The task rows of one workgroup for `query` (at most `LIST_LIMIT`, in its order) with their titles, main agents,
-    ticket fields and `stalled` (`checker`), whether rows were cut off or pages left unread, and what "not unique"
-    could check."""
+    ticket fields and, for `--overview stalled` only, `stalled` (`checker`), whether rows were cut off or pages left
+    unread, and what "not unique" could check."""
     wanted = query.filters or tickets.Filters()
-    only = wanted.overview == tickets.STALLED  # the category alone: idle rows the checker finds stalled
+    # the category alone: idle rows the checker finds stalled, in the list's order; any other list checks nothing
+    only = wanted.overview == tickets.STALLED
     extra = tickets.list_query(account, org, query.filters) + f"&order={query.order}"
     meta = tickets.ticket_meta(account, org, wg) if wanted.sealed() else None
     custom = tickets.row_filter(account, org, query.filters, strict=True)
@@ -956,7 +957,7 @@ def _listed(
             **tickets.row_fields(row, topic_names),
             "created_at": row.get("created_at"),
             "last_activity_at": row.get("last_activity_at"),
-            **({stalled.STALLED: found} if (found := checker.of(org, wg, row)) is not None else {}),
+            **({stalled.STALLED: found} if only and (found := checker.of(org, wg, row)) is not None else {}),
         }
         for row in rows
         if isinstance(row, dict)
@@ -970,13 +971,15 @@ def task_list(account: Account, wg: str, query: ListQuery | None = None) -> dict
     """The tasks of a workgroup with their verified titles, their main agents (`<name> #<number>`, ADR-095) and their
     ticket fields (ADR-107), filtered by the query (status, urgency, person and topic at the hub, GitHub organisation,
     repository and the title search here on the opened events), in its order; with "not unique" also `complete` and
-    `unchecked` (`tickets.RowFilter`); an idle task whose agent announced further work of its own carries `stalled`,
-    and the answer counts them (`agent_platform.stalled`)."""
+    `unchecked` (`tickets.RowFilter`); with `--overview stalled` only the idle tasks whose agent announced further work
+    of its own, each with `stalled`, and the answer counts them (`agent_platform.stalled`)."""
     wanted = (query or ListQuery()).checked()
     org = find_org(account, _id(wg))
     checker = stalled.Checker(account)
     tasks, truncated, checked = _listed(account, org, wg, wanted, checker)
-    return {"org_id": org, "wg_id": wg, "tasks": tasks, "truncated": truncated, **checked, **checker.counts()}
+    only = wanted.filters is not None and wanted.filters.overview == tickets.STALLED
+    counted = checker.counts() if only else {}
+    return {"org_id": org, "wg_id": wg, "tasks": tasks, "truncated": truncated, **checked, **counted}
 
 
 def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str, Any]:

@@ -16,13 +16,16 @@ A task is `stalled` when all of these hold:
    captured (its verified `operation.result` names it, ADR-351) that is not closed yet;
 4. and an own operation of the task is not final (`OPEN_STATES`) - reason `operation` -, a subagent of the task still
    works (the record's `subagents_active`) - reason `subagent` -, or the newest text of the main session announces
-   further work of its own in its closing lines (`announced`: the English and German phrases of `ANNOUNCES`) - reason
+   further work of its own in its closing lines (`announced`: the English and German phrases of `ANNOUNCES`, and those
+   of `ANNOUNCES_OWN_SUBJECT` such as "once ... passes" only in a sentence with a first-person subject) - reason
    `announced`, with the line it `said`.
 
-The next step of a stalled task is a prompt (`NEXT`). A check reads the task's row (`GET /v1/tasks/{task}`), its newest
-operations (`GET /v1/tasks/{task}/operations`) and the main session's newest output; one list checks at most
-`CHECK_MAX` candidates, the newest activity first (`Checker`), and says so (`stalled_complete` false) when it left one
-unchecked.
+The next step of a stalled task is a prompt (`NEXT`). The checks run only for `--overview stalled` (a plain list or
+overview reads nothing more and carries no `stalled` fields). A check reads the task's row (`GET /v1/tasks/{task}`), its
+newest operations (`GET /v1/tasks/{task}/operations`) and the main session's newest output; one list checks at most
+`CHECK_MAX` candidates in the list's order (`--order`: the newest activity first by default) (`Checker`) and says so
+(`stalled_complete` false) when it left one unchecked - past the bound, or because a read of its check failed
+(`PlatformError`: 404, 429, 5xx, `response_invalid`), which never breaks the list.
 """
 
 from __future__ import annotations
@@ -56,29 +59,51 @@ CLOSING_LINES = 3
 NEXT = "agent-platform task prompt --task {task} --text 'continue'"
 
 _ANNOUNCES = (
-    # English: "I'll continue once ...", "I will post the comment, then ...", "once the checks finish", "waiting for"
+    # English: "I'll continue once ...", "I will post the comment, then ...", "I'm waiting for", "waiting for"
     r"\b(?:i'?ll|i will|i'm going to|i am going to)\s+(?:\S+\s+){0,8}?(?:once|when|after|as soon as)\b",
     r"\b(?:i'?ll|i will)\s+(?:\S+\s+){0,8}?then\b",
     r"\bthen\s+i(?:'ll| will)\b",
     r"\b(?:i'?ll|i will)\s+(?:continue|resume|proceed|follow up|report back|check back|come back|get back)\b",
-    r"\b(?:once|as soon as)\b[^.!?\n]{0,80}?\b(?:finish(?:es|ed)?|completes?|completed|is done|are done|is ready|are"
-    r" ready|pass(?:es)?|is green|are green|arrives?|lands?|is merged|returns?|ends?)\b",
-    r"\b(?:i'?m|i am|still|now)\s+waiting\s+for\b(?!\s+(?:you|your)\b)",
-    r"^\s*waiting\s+for\b(?!\s+(?:you|your)\b)",
-    # German: "sobald ... fertig", "danach ... ich", "ich warte auf", "ich mache ... weiter"
-    r"\bsobald\b[^.!?\n]{0,80}?\b(?:fertig|durch|abgeschlossen|grün|bereit|da|gemergt|vorliegt|vorliegen|beendet)\b",
+    r"\b(?:i'?m|i am)\s+waiting\s+for\b(?!\s+(?:you|your)\b)",
+    r"^\s*waiting\s+for\b(?!\s+(?:you|your)\b)",  # the agent's own elliptic status line
+    # German: "danach ... ich", "ich warte auf", "ich mache ... weiter"
     r"\bdanach\s+(?:\S+\s+){0,3}?(?:ich|werde)\b",
     r"\bich\s+warte\s+(?:noch\s+)?auf\b(?!\s+(?:dich|deine|deinen|ihre|ihren|sie|eure)\b)",
     r"\bich\s+(?:mache|fahre|arbeite)\s+(?:\S+\s+){0,4}?weiter\b",
     r"\bich\s+werde\s+(?:\S+\s+){0,8}?(?:dann|sobald|wenn|nachdem)\b",
     r"\bich\s+melde\s+mich\b",
 )
+_ANNOUNCES_OWN_SUBJECT = (
+    # "once the checks finish, I ...", "still waiting for", "sobald ... fertig": only with a first-person subject
+    r"\b(?:once|as soon as)\b[^.!?\n]{0,80}?\b(?:finish(?:es|ed)?|completes?|completed|is done|are done|is ready|are"
+    r" ready|pass(?:es)?|is green|are green|arrives?|lands?|is merged|returns?|ends?)\b",
+    r"\b(?:still|now)\s+waiting\s+for\b(?!\s+(?:you|your)\b)",
+    r"\bsobald\b[^.!?\n]{0,80}?\b(?:fertig|durch|abgeschlossen|grün|bereit|da|gemergt|vorliegt|vorliegen|beendet)\b",
+)
 ANNOUNCES = tuple(re.compile(pattern, re.IGNORECASE) for pattern in _ANNOUNCES)
 """The phrases of further own work (English and German), matched case-insensitively per closing line."""
+ANNOUNCES_OWN_SUBJECT = tuple(re.compile(pattern, re.IGNORECASE) for pattern in _ANNOUNCES_OWN_SUBJECT)
+"""The phrases that name no subject of their own ("once the checks finish", "sobald ... grün"): they announce further
+own work only in a sentence with a first-person subject (`FIRST_PERSON`), so "Auto-merge merges it once Review 2
+passes." is none."""
+FIRST_PERSON = re.compile(r"\b(?:i|i'll|i will|we|we'll|we will|ich|wir)\b", re.IGNORECASE)
+"""A first-person subject (English and German) - the agent itself."""
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def _announces(words: str) -> bool:
+    """Whether one closing line announces further own work (`ANNOUNCES`, or `ANNOUNCES_OWN_SUBJECT` in a sentence
+    with a first-person subject)."""
+    if any(pattern.search(words) for pattern in ANNOUNCES):
+        return True
+    return any(
+        FIRST_PERSON.search(sentence) is not None and any(pattern.search(sentence) for pattern in ANNOUNCES_OWN_SUBJECT)
+        for sentence in _SENTENCE_END.split(words)
+    )
 
 
 def announced(text: str | None) -> str | None:
-    """The closing line of `text` that announces further work of the agent itself (`ANNOUNCES`), None without one.
+    """The closing line of `text` that announces further work of the agent itself (`_announces`), None without one.
     Only the last `CLOSING_LINES` non-empty lines count: a plan early in a long answer is no announcement."""
     if not text:
         return None
@@ -86,7 +111,7 @@ def announced(text: str | None) -> str | None:
     for line in reversed(lines[-CLOSING_LINES:]):
         # a list item or a quote counts with its words, not its markers
         words = line.lstrip("#>*-+ ").replace(chr(0x2019), "'")  # a typographic apostrophe counts as "'"
-        if any(pattern.search(words) for pattern in ANNOUNCES):
+        if _announces(words):
             return line
     return None
 
@@ -187,7 +212,15 @@ class Checker:
         if len(self.seen) >= CHECK_MAX:
             self.complete = False
             return None
-        found = self.seen[task] = check(self.account, org, wg, row)
+        try:
+            found = check(self.account, org, wg, row)
+        except PlatformError:
+            # a read the hub refused or answered badly (404, 429, 5xx, `response_invalid`) leaves this task unchecked;
+            # the list itself stays whole
+            self.seen[task] = None
+            self.complete = False
+            return None
+        self.seen[task] = found
         if found is not None:
             self.found[task] = found
         return found

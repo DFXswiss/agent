@@ -445,7 +445,8 @@ agent-platform task show --task <task_id>                        # the task and 
 agent-platform task prompt --task <task_id> --text "…"           # a further prompt to its session
 # the same as `task start --text` on a started task: an idle or paused session takes it (resumed when paused), an ended
 # one is followed by a new session that takes it; never send it again because no answer came yet - `diagnose --task`
-# names a prompt that has not reached the agent (prompt_undelivered) and the platform moves it on after five minutes
+# names a prompt an idle or paused session has not taken (prompt_undelivered; one that waits behind a running turn is
+# no finding) and the platform moves it on after five minutes
 agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
 agent-platform task create --wg <wg_id> --text "…" --attach attachments/<event_id>/1-photo.jpg   # pass a file on
 agent-platform task prompt --task <task_id> --text "…" --attach <other_task_id>:attachments/<event_id>/2-report.pdf
@@ -591,11 +592,14 @@ agent-platform topic create --org <org_id> --name "Payments"
 agent-platform task overview --status todo --urgency high --order urgency
 agent-platform task overview --overview no-agent   # open tasks: working | waiting (a question) | no-agent
 agent-platform task overview --overview stalled    # idle tasks whose agent announced further work of its own
-# `stalled` is read here in the task's chat (the hub cannot): an idle task that waits for no person and whose last
-# answer ends with "I'll continue once ...", "waiting for ...", "sobald ... fertig", "ich warte auf ..." (or that left
-# an operation or a subagent running) carries `stalled` {reason, said, next} on its row of task overview and task list;
+# `stalled` is read here in the task's chat (the hub cannot), only with `--overview stalled` (task overview and task
+# list; a plain list reads nothing more and carries no `stalled` fields): an idle task that waits for no person and
+# whose last answer ends with its own announcement - "I'll continue once ...", "waiting for ...", "ich warte auf ...",
+# or "once ... passes" / "sobald ... fertig" in a sentence with "I", "we", "ich" or "wir" ("Auto-merge merges it once
+# Review 2 passes." is none) - or that left an operation or a subagent running, carries `stalled` {reason, said, next};
 # its next step is `agent-platform task prompt --task <task_id> --text 'continue'`; at most 20 tasks are checked per
-# list (`stalled_complete` false when one was left out)
+# list, in the list's order (`--order`, newest activity first by default); `stalled_complete` is false when one was
+# left out or a read of its check failed (the list itself never fails for it)
 # the task dashboard: every task you may read in all organizations (or --org / --wg), with the counters per status
 # and urgency (counts, over several organizations summed by the hub); the same filters, --search and --order work
 # for task list --wg|--org

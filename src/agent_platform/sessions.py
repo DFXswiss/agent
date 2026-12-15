@@ -500,15 +500,18 @@ def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
     wanted = search_text(query.search)
     # "My tasks" is the hub's filter of every list read above (`MINE_QUERY`): nothing of it is decided here
     rows = [row for row in merged if not wanted or (row["title"] is not None and wanted in search_text(row["title"]))]
-    # the category `stalled`: found here in the opened chat, the newest activity first (`agent_platform.stalled`)
-    checker = stalled.Checker(account)
-    for row in rows:
-        org, wg, listed = reading.places[str(row["task_id"])]
-        found = checker.of(org, wg, listed)
-        if found is not None:
-            row[stalled.STALLED] = found
+    # the category `stalled` alone (`--overview stalled`): found here in the opened chat, in the list's order
+    # (`agent_platform.stalled`); a plain overview reads nothing more for it
+    counted: dict[str, Any] = {}
     if _stalled_only(query):
+        checker = stalled.Checker(account)
+        for row in rows:
+            org, wg, listed = reading.places[str(row["task_id"])]
+            found = checker.of(org, wg, listed)
+            if found is not None:
+                row[stalled.STALLED] = found
         rows = [row for row in rows if stalled.STALLED in row]
+        counted = checker.counts()
     return {
         "org_id": query.org,
         "organizations": [org for org, _wgs in places],
@@ -519,7 +522,7 @@ def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
         "complete": reading.complete and reading.checked and not reading.unchecked,
         "read": reading.read,
         **({"unchecked": len(reading.unchecked)} if query.filters is not None and query.filters.not_unique else {}),
-        **checker.counts(),
+        **counted,
     }
 
 

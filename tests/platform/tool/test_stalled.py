@@ -24,8 +24,17 @@ ANNOUNCING = (
     "Danach poste ich den Review-Kommentar.",
     "Ich warte auf die CI des Pull Requests.",
     "- I will continue when the subagent returns.",
+    "Once the checks finish, I'll post the Review 1 comment.",
+    "We merge it as soon as the checks are green.",
+    "I'm still waiting for the checks of head 4c1f0e6.",
+    "Sobald die Checks grün sind, poste ich den Review.",
 )
 FINISHED = (
+    # "once ... passes" about work that is not the agent's own (no first-person subject in its sentence)
+    "Auto-merge merges it once Review 2 passes.",
+    "I opened the pull request. Auto-merge merges it once Review 2 passes.",
+    "The pull request is still waiting for Review 2.",
+    "Auto-Merge mergt ihn, sobald Review 2 durch ist.",
     "Done: the pull request is merged.",
     "Here is the summary.\n\nNothing is open any more.",
     "Erledigt: alles gemergt, die Aufgabe ist abgeschlossen.",
@@ -84,6 +93,10 @@ class Board:
         assert code == 0, found
         return found
 
+    def stalled(self) -> dict[str, Any]:
+        """`task overview --overview stalled`: the category alone."""
+        return self.overview("--overview", "stalled")
+
 
 def _stalled(found: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {row["task_id"]: row["stalled"] for row in found["tasks"] if row.get("stalled")}
@@ -92,11 +105,11 @@ def _stalled(found: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def test_an_idle_task_that_announced_its_next_step_is_stalled(tool: Tool, hub: HubFake, account: User) -> None:
     board = Board(tool, hub, account)
     waiting = board.task("Pushed the fix.\nI'll continue once the checks finish.")
-    finished = board.task("Done: the pull request is merged.")
-    silent = board.task(None)
+    board.task("Done: the pull request is merged.")
+    board.task(None)
     merge = board.task("Sobald die Checks grün sind, poste ich den Review.", situation="merge")
-    asked = board.task("I'll continue once you answered.", situation="answer")
-    found = board.overview()
+    board.task("I'll continue once you answered.", situation="answer")
+    found = board.stalled()
     marked = _stalled(found)
     assert set(marked) == {waiting, merge}
     assert marked[waiting] == {
@@ -105,11 +118,8 @@ def test_an_idle_task_that_announced_its_next_step_is_stalled(tool: Tool, hub: H
         "next": f"agent-platform task prompt --task {waiting} --text 'continue'",
     }
     assert (found["stalled"], found["stalled_complete"]) == (2, True)
-    # its own category: only the stalled tasks; the other categories are unchanged
-    only = board.overview("--overview", "stalled")
-    assert [row["task_id"] for row in only["tasks"]] == [merge, waiting]
-    idle = {row["task_id"] for row in board.overview("--state", "idle")["tasks"]}
-    assert idle == {waiting, finished, silent, merge, asked}
+    # its own category: only the stalled tasks, in the list's order (the newest activity first)
+    assert [row["task_id"] for row in found["tasks"]] == [merge, waiting]
     # `task list --wg` names it on the row and lists the category alone
     code, listed = tool.run("task", "list", "--wg", board.wg, "--overview", "stalled")
     assert code == 0, listed
@@ -117,10 +127,47 @@ def test_an_idle_task_that_announced_its_next_step_is_stalled(tool: Tool, hub: H
     assert (listed["tasks"][1]["stalled"]["reason"], listed["stalled"]) == ("announced", 2)
     # a working task, or one whose main session works again, is not stalled
     hub.tasks[waiting]["task"]["state"] = "working"
-    assert waiting not in _stalled(board.overview())
+    assert waiting not in _stalled(board.stalled())
     hub.tasks[waiting]["task"]["state"] = "idle"
     state_of(hub).rows[board.sessions[waiting]]["state"] = "working"
-    assert waiting not in _stalled(board.overview())
+    assert waiting not in _stalled(board.stalled())
+
+
+def test_a_plain_list_checks_nothing(tool: Tool, hub: HubFake, account: User) -> None:
+    """Without `--overview stalled` neither `task overview` nor `task list` reads a task's chat or operations, and no
+    row or answer carries `stalled` - the other categories are unchanged."""
+    board = Board(tool, hub, account)
+    waiting = board.task("I'll continue once the checks finish.")
+    finished = board.task("Done: the pull request is merged.")
+    hub.requests.clear()
+    idle = board.overview("--state", "idle")
+    code, listed = tool.run("task", "list", "--wg", board.wg)
+    assert code == 0, listed
+    assert {row["task_id"] for row in idle["tasks"]} == {waiting, finished}
+    assert {row["task_id"] for row in listed["tasks"]} == {waiting, finished}
+    for answer in (board.overview(), idle, listed):
+        assert stalled.STALLED not in answer
+        assert "stalled_complete" not in answer
+        assert all(stalled.STALLED not in row for row in answer["tasks"])
+    assert [request.path for request in hub.requests if request.path.endswith("/operations")] == []
+
+
+def test_a_failed_read_leaves_the_task_unchecked(tool: Tool, hub: HubFake, account: User) -> None:
+    """A check whose read the hub refuses (404, 429, 5xx) or answers badly (`response_invalid`) counts the task as
+    unchecked (`stalled_complete` false); the list and the other checks go on."""
+    board = Board(tool, hub, account)
+    waiting = board.task("I'll continue once the checks finish.")
+    refused = board.task("I'll continue once the checks finish.")
+    garbled = board.task("I'll continue once the checks finish.")
+    hub.hooks[("GET", f"/v1/tasks/{refused}/operations")] = lambda body, request: (404, {"error": "not_found"})
+    other = {"task": {"task_id": waiting, "wg_id": board.wg, "state": "idle"}, "sessions": [], "transitions": []}
+    hub.hooks[("GET", f"/v1/tasks/{garbled}")] = lambda body, request: (200, other)
+    found = board.stalled()
+    assert set(_stalled(found)) == {waiting}
+    assert (found["stalled"], found["stalled_complete"]) == (1, False)
+    code, listed = tool.run("task", "list", "--wg", board.wg, "--overview", "stalled")
+    assert code == 0, listed
+    assert ([row["task_id"] for row in listed["tasks"]], listed["stalled_complete"]) == ([waiting], False)
 
 
 def test_a_wait_for_a_person_is_not_stalled(tool: Tool, hub: HubFake, account: User) -> None:
@@ -133,10 +180,10 @@ def test_a_wait_for_a_person_is_not_stalled(tool: Tool, hub: HubFake, account: U
     result = {"operation_id": operation, "status": "succeeded", "result": {"task_id": other}}
     place = {"wg": board.wg, "task": requested, "session": board.sessions[requested], "ref": operation}
     device_event(hub, account, board.device, "operation.result", result, **place)
-    assert _stalled(board.overview()) == {}
+    assert _stalled(board.stalled()) == {}
     # the person closed the task captured for them: nothing waits for a person any more
     hub.tasks[other]["task"]["state"] = "closed"
-    assert set(_stalled(board.overview())) == {requested}
+    assert set(_stalled(board.stalled())) == {requested}
 
 
 def test_an_open_operation_or_a_working_subagent_is_stalled(tool: Tool, hub: HubFake, account: User) -> None:
@@ -146,7 +193,7 @@ def test_an_open_operation_or_a_working_subagent_is_stalled(tool: Tool, hub: Hub
     helper = board.task("Here is what I did.", subagents_active=1)
     done = board.task("Here is what I did.")
     board.operation(done, "github.get_checks", "succeeded")
-    marked = _stalled(board.overview())
+    marked = _stalled(board.stalled())
     assert {task: found["reason"] for task, found in marked.items()} == {pending: "operation", helper: "subagent"}
 
 
@@ -157,5 +204,5 @@ def test_a_list_checks_a_bounded_number_of_tasks(
     for _ in range(3):
         board.task("I'll continue once the checks finish.")
     monkeypatch.setattr(stalled, "CHECK_MAX", 2)
-    found = board.overview()
+    found = board.stalled()
     assert (found["stalled"], found["stalled_complete"]) == (2, False)
