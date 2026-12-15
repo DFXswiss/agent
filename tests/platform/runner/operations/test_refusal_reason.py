@@ -76,6 +76,26 @@ def test_a_pointer_outside_the_contract_leaves_the_reason_whole(rig: Rig) -> Non
     run(rig, body)
 
 
+def test_the_guest_reason_reaches_the_result_event(rig: Rig) -> None:
+    """The guest answered the session itself (`local_check: "rejected"`); the result event that `task operations`
+    reads names the same message and pointers (Review 2 of #1301)."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        kit_.hub.decisions.append({"state": "rejected", "error_code": "params_invalid"})
+        guest = {"code": "params_invalid", "message": "The parameters do not match the operation type."}
+        rejected = {**guest, "pointers": ["/params/title", "no-slash"]}
+        op = await kit_.run(sid, "task.set_title", {"title": "x"}, rejected=rejected)
+        assert (op.state, op.error_code) == ("rejected", "params_invalid")
+        assert kit_.answers() == []  # the guest answered already
+        (event,) = await result_events(kit_)
+        assert event["error"] == {**guest, "pointers": ["/params/title"]}
+        await kit_.kit.pushed_events()
+
+    run(rig, body)
+
+
 def test_the_pointers_of_the_contract() -> None:
     rule = json.loads((CONTRACTS / "ops" / "objects.json").read_text(encoding="utf-8"))["$defs"]["error"]
     pointer = rule["properties"]["pointers"]

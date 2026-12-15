@@ -2297,9 +2297,6 @@
   "src/agent_runner/github/merge_base.py": {
    "text.format(number=number, fork=fork or DELETED_FORK)[:1024]": "size"
   },
-  "src/agent_runner/operations/journal.py": {
-   "pointers[:32]": "answer"
-  },
   "src/agent_runner/operations/pipeline.py": {
    "f'{text} {error['message']}'[:1024]": "size"
   },
