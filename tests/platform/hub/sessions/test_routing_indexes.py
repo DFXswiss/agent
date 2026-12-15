@@ -166,9 +166,7 @@ def test_an_interrupted_build_is_built_again(hub_db: HubDatabase, tmp_path: Path
     assert rebuilt["audit_session_action"][2] != left["audit_session_action"][2]
 
 
-def test_the_outcome_index_is_built_again_under_a_name_of_no_pull_request(
-    hub_db: HubDatabase, tmp_path: Path
-) -> None:
+def test_the_outcome_index_is_built_again_under_a_name_of_no_pull_request(hub_db: HubDatabase, tmp_path: Path) -> None:
     """A hub that applied `STEM` holds `OLD_NAME`; `RENAMED` builds the same index as `NEW_NAME`, valid, outside a
     transaction, and then drops `OLD_NAME`; a second run changes nothing."""
     migration = next(item for item in load_migrations() if item.stem == RENAMED)
