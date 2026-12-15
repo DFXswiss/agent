@@ -1,8 +1,10 @@
 """U-HUB-audit (timing, rule E-87, ADR-1191 sections 2 and 6): `GET /v1/orgs/{org}/audit/verify` and every statement
-behind it answer within 100 ms each over an audit chain of production's length (`ROWS`, production held about 11.8
-million rows on 2026-12-14), while the stored verification is behind the head; and one step of the job `audit.verify`
-holds its connection and lock for less than 100 ms at that length. The answer reads the head and the stored row by
-their keys and recomputes no hash, so its time does not grow with the chain.
+behind it answer within 100 ms each over a long audit chain (`ROWS`), while the stored verification is behind the head
+and once it caught up; and one step of the job `audit.verify` holds its connection and lock for less than 100 ms. The
+answer reads the head (by the primary key backwards, which the plan check asserts), the stored row and the checkpoint
+by their keys and recomputes no hash, so its time does not grow with the chain: the same test with `ROWS` at 12
+million (production held about 11.8 million rows on 2026-12-14) measured 13.1 ms for the route and 41.5 ms for a step
+of 1000 rows (pull request #1312), but its insert alone takes longer than a test may run (180 s, `pytest.ini`).
 
 The rows of the long chain are written by SQL with stand-in hashes (each links to the one before, but the hashes are
 no audit hashes): the route reads no row but the head and the checkpoint's, and the job's steps are measured on valid
@@ -25,9 +27,9 @@ from tests.platform.hub.monitoring.support import Watch
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
-ROWS = 12_000_000
-"""The stand-in rows of the chain (production: about 11.8 million on 2026-12-14, ADR-1191)."""
-APPENDED = 5_000
+ROWS = 2_000_000
+"""The stand-in rows of the chain (module docstring)."""
+APPENDED = 2_500
 """Valid rows after them, which the job's steps verify (five steps of `STEP_ROWS`)."""
 
 _CHAIN = """

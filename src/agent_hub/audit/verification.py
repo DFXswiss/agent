@@ -61,11 +61,12 @@ Connection = psycopg.Connection[Any]
 
 VERIFY_LOCK = 742180105
 """Advisory lock of the verification job (next to the checkpoint and event-batch locks 742180103 and 742180104)."""
-STEP_ROWS = 1000
-"""The most rows one step verifies: one batch of `read_audit`."""
+STEP_ROWS = 500
+"""The most rows one step verifies (half a batch of `read_audit`): about 20 ms of the hub's work at production's length
+(`tests/platform/hub/audit_api/test_verify_timing.py`)."""
 CHECK_SECONDS = 10.0
 PASS_SECONDS = 5.0
-PAUSE_SECONDS = 0.1
+PAUSE_SECONDS = 0.05
 SWEEP_INTERVAL = timedelta(hours=24)
 
 _COLUMNS = (

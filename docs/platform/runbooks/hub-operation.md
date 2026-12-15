@@ -196,6 +196,10 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 - `agent-hub audit verify` checks the global audit chain and the newest checkpoint of the hub key (exit 0 ok, 1 broken,
   2 configuration error, 3 database unavailable).
   Run it daily and after every incident or restore.
+- The verification an org admin sees (`GET /v1/orgs/{org}/audit/verify`, the web's "Verify chain") is the result the hub's job `audit.verify` stored (ADR-1191): it names the last verified row, the rows not verified yet and the first row that did not verify.
+  After a release with migration `20261215151724_audit_verify`, and after a restore, the job first verifies the whole chain in the background, at about 2,000 rows per second (about 100 minutes for 12 million rows, then as long again for its first sweep).
+  Until then `unverified` is large, which is no fault.
+  A `broken_seq` is an incident like a failed `agent-hub audit verify`.
 - **Operator commands run in a container of their own, never in the hub.**
   `agent-hub audit verify` and
   `agent-hub export` read the whole audit chain or a whole organization.
