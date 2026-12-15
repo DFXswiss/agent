@@ -93,6 +93,16 @@ def test_the_pointers_of_the_contract() -> None:
 def test_clean_error_keeps_the_contract_pointers() -> None:
     error = {"code": "params_invalid", "message": "M.", "pointers": ["/ok", "bad", "/" + "q" * POINTER_MAX]}
     assert clean_error(error) == {"code": "params_invalid", "message": "M.", "pointers": ["/ok"]}
+    # a pointer that is no text is left out alone, never the valid ones next to it
+    assert clean_error({"code": "params_invalid", "message": "M.", "pointers": [7, "/ok"]}) == {
+        "code": "params_invalid",
+        "message": "M.",
+        "pointers": ["/ok"],
+    }
+    assert clean_error({"code": "params_invalid", "message": "M.", "pointers": "/ok"}) == {
+        "code": "params_invalid",
+        "message": "M.",
+    }
     assert clean_error({"code": "params_invalid", "message": "M.", "pointers": ["bad"]}) == {
         "code": "params_invalid",
         "message": "M.",

@@ -372,8 +372,7 @@ def clean_error(error: Mapping[str, Any]) -> dict[str, Any]:
     message, pointers, retryable = message_text(error.get("message")), error.get("pointers"), error.get("retryable")
     if message is not None:
         out["message"] = message
-    if isinstance(pointers, list) and pointers and all(isinstance(p, str) for p in pointers):
-        out.update(failures.contract_pointers(pointers))
+    out.update(failures.contract_pointers(pointers))
     if isinstance(retryable, bool):
         out["retryable"] = retryable
     return out
