@@ -639,13 +639,14 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
     for source, condition, _ in parts:
         if source == "fine":
             # the rows of the edge by their time (`metric_rollup_ts`, fenced as the raw part below: on the primary key
-            # the edge read every session's rollups), each row's person by its key, never a hash of every entity
+            # the edge read every session's rollups), each row's person by its key (fenced too: flattened into a hash
+            # join, it read all 200 000 entities at 150 000 sessions, measured)
             sums.append(
                 f"SELECT u.owner_id, r.entity_kind, {_USAGE['fine'][0]} AS core, {_USAGE['fine'][1]} AS secs"
                 f" FROM (SELECT * FROM hub.metric_rollup r WHERE {condition} OFFSET 0) r"
                 " CROSS JOIN LATERAL (SELECT u.owner_id FROM hub.runner_usage_entity u"
                 " WHERE u.entity_kind = r.entity_kind AND u.entity_id = r.entity_id"
-                " AND u.wg_id = ANY(%(wgs)s::uuid[])) u WHERE r.entity_kind = ANY(%(kinds)s)"
+                " AND u.wg_id = ANY(%(wgs)s::uuid[]) OFFSET 0) u WHERE r.entity_kind = ANY(%(kinds)s)"
             )
     sums.append("SELECT t.owner_id, t.entity_kind, t.core, t.secs FROM tail t")
     # the samples of the raw part by their time (`metric_sample_ts`), fenced: the newest minutes lie past the
@@ -670,7 +671,7 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
         " FROM hub.runner_usage_entity u WHERE u.entity_kind = x.entity_kind AND u.entity_id = x.entity_id OFFSET 0) u"
         f" WHERE {counted}) AS before FROM o x"
         " CROSS JOIN LATERAL (SELECT g.owner_id, g.created_at, g.ended_at FROM hub.session g WHERE g.id = x.session_id"
-        " AND g.org_id = %(org)s AND g.wg_id = ANY(%(wgs)s::uuid[])) g"
+        " AND g.org_id = %(org)s AND g.wg_id = ANY(%(wgs)s::uuid[]) OFFSET 0) g"
         " WHERE (x.entity_kind = 'workvm' OR (g.created_at < %(end)s"
         " AND (g.ended_at IS NULL OR g.ended_at >= %(start)s)"
         f" AND (g.ended_at IS NULL OR g.ended_at >= %(edge)s - make_interval(secs => {SESSION_GRACE}))))),"
