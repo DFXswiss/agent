@@ -249,9 +249,10 @@ def test_the_app_calls_answer_what_github_answers(tmp_path: Path) -> None:
     assert number == 100
     # opened as GitHub opens it under its release permit (ADR-1298), and only that pair: another create is refused
     assert setup.double.pulls[REPO][-1]["draft"] is False
-    with ready_shapes.release_create(REPO, "develop", "staging"):
+    with ready_shapes.release_create(ready_shapes.release_permit(repository, "develop", "staging")):
         assert ready_shapes.refusal("POST", PULLS, {"title": "t", "head": "develop", "base": "staging"}) is None
-        assert ready_shapes.refusal("POST", PULLS, {"title": "t", "head": "feature", "base": "staging"})
+        for head, base in (("feature", "staging"), ("develop", "main"), ("other-org:develop", "staging")):
+            assert ready_shapes.refusal("POST", PULLS, {"title": "t", "head": head, "base": base}), (head, base)
     assert ready_shapes.refusal("POST", PULLS, {"title": "t", "head": "develop", "base": "staging"})
     with pytest.raises(GitHubUnavailable, match="unprocessable"):  # GitHub keeps one open per head and base
         asyncio.run(app.open_release(repository, "develop", "staging", title="t", body="b"))
@@ -261,6 +262,17 @@ def test_the_app_calls_answer_what_github_answers(tmp_path: Path) -> None:
         asyncio.run(app.open_release(repository, "nowhere", "staging", title="t", body="b"))
     with pytest.raises(GitHubUnavailable, match="unprocessable"):
         asyncio.run(app.open_release(repository, "develop", "nowhere", title="t", body="b"))
+    # a pair the release rules do not name, or a head of another repository, gets no permit: nothing is sent
+    sent = setup.posts()
+    for head, base in (("feature", "staging"), ("develop", "main"), ("other-org:develop", "staging")):
+        with pytest.raises(ValueError, match="release rule"):
+            ready_shapes.release_permit(repository, head, base)
+        with pytest.raises(GitHubUnavailable, match="unprocessable"):
+            asyncio.run(app.open_release(repository, head, base, title="t", body="b"))
+    assert setup.posts() == sent
+    # a permit that release_permit did not seal is refused
+    with pytest.raises(ValueError, match="only from ready_shapes.release_permit"):
+        ready_shapes.release_create(ready_shapes.ReleasePermit(REPO, "develop", "staging")).__enter__()
     # the double refuses a request without title, head and base as GitHub does
     token = {"Authorization": f"Bearer {next(iter(setup.double.tokens))}"}
     for body in (b"", b"{}", b'{"title": "t", "head": "develop", "base": 1}'):

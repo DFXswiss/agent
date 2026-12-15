@@ -227,8 +227,8 @@ def check(params: Mapping[str, Any]) -> None:
 def ready_refusal(params: Mapping[str, Any]) -> str | None:
     """The Ready rule's refusal of a web request (ADR-1298, `ready_shapes.web_refusal`): a write that would take a pull
     request out of draft - the GraphQL mutation `markPullRequestReadyForReview` in any decoded text of its body or
-    query, or a REST create or update of a pull request that is not `draft: true` - on any host and in any reading of
-    the path's percent escapes. A request with a vault item never passes the Ready rule, so it is always refused."""
+    query, a GraphQL `createPullRequest` that is no draft, or a REST create or update of a pull request that is not
+    `draft: true` - on any host and in any reading of the path's percent escapes. A request with a vault item never passes the Ready rule, so it is always refused."""
     from agent_runner.github import label_names, ready_shapes  # noqa: PLC0415 - the vault keeps GitHub's imports lazy
     from agent_runner.github.review_once import web_texts  # noqa: PLC0415
 

@@ -364,6 +364,8 @@ def test_the_client_sends_no_ready_request_without_a_permit(store_dsn: str, gith
                 await client.graphql(pull_update.TO_READY.replace("$id", f'"{node}"'), {})
             with pytest.raises(ReadyRefused):  # a query that only reads, sent as one
                 await client.graphql_read(pull_update.TO_READY, {"id": node})
+            with pytest.raises(ReadyRefused):  # GraphQL's create of a pull request that is no draft
+                await client.graphql(CREATE, {"i": INPUT})
             for method, path, body in (
                 ("PATCH", f"/repos/{REPO}/pulls/1", {"draft": False}),
                 ("PATCH", f"/repos/{REPO.upper()}/pulls/1/", {"title": "x", "draft": None}),
@@ -403,6 +405,25 @@ INLINE = 'mutation{markpullrequestreadyforreview(input:{pullRequestId:"PR_1"}){c
 """The mutation in lower case, with its node id inline instead of in `variables`."""
 
 
+CREATE = (
+    "mutation($i: CreatePullRequestInput!) { createPullRequest(input: $i) { pullRequest { number isDraft } } }"
+)
+"""GitHub's `createPullRequest` with its input object in `variables`."""
+CREATE_INLINE = (
+    'mutation { p: CreatePullRequest ( input: {repositoryId: "R", baseRefName: "main", headRefName: "h"%s} )'
+    " { clientMutationId } }"
+)
+"""`createPullRequest` with an alias, another case and whitespace, its input inline (`%s`: more input fields)."""
+CREATE_VAR = 'mutation($d: Boolean!) { createPullRequest(input: {repositoryId: "R", draft: $d}) { clientMutationId } }'
+"""`createPullRequest` with `draft` as a scalar variable `$d`."""
+INPUT = {"repositoryId": "R", "baseRefName": "main", "headRefName": "h", "title": "t"}
+DRAFTED = {"i": {**INPUT, "draft": True}}
+TWO = CREATE + CREATE_INLINE % ""
+"""Two creates in one query, only one of them a draft (with `DRAFTED`)."""
+BOTH = CREATE_INLINE % "" + pull_update.TO_READY
+"""A create that is no draft beside the Ready mutation: never permitted, whatever permit names the pull request."""
+
+
 def test_a_ready_refusal_of_the_client_is_rights_denied() -> None:
     failed = ops.failure(ReadyRefused(ready_shapes.MESSAGE))
     assert (failed.code, failed.message, failed.retryable) == ("rights_denied", ready_shapes.MESSAGE, False)
@@ -418,6 +439,18 @@ def test_a_ready_refusal_of_the_client_is_rights_denied() -> None:
         ("PATCH", "/repos/o/r/pulls/7", {"draft": False}, "update"),
         ("PUT", "/repos/o/r/pulls/7//", {"draft": 0}, "update"),
         ("POST", "/graphql", [{"query": "query { viewer { login } }"}, {"query": pull_update.TO_READY}], "graphql"),
+        # GraphQL createPullRequest without a draft opens a ready pull request, like a REST create without draft
+        ("POST", "/graphql", {"query": CREATE, "variables": {"i": INPUT}}, "create"),
+        ("POST", "/graphql", {"query": CREATE, "variables": {"i": {**INPUT, "draft": False}}}, "create"),
+        ("POST", "/graphql", {"query": CREATE, "variables": {"i": {**INPUT, "draft": "true"}}}, "create"),
+        ("POST", "/api/graphql", {"query": CREATE_INLINE % ""}, "create"),
+        ("POST", "/graphql", {"query": CREATE_INLINE % ", draft: false"}, "create"),
+        ("POST", "/graphql", {"query": CREATE_INLINE % ', title: "draft: true"'}, "create"),  # a literal is no field
+        ("POST", "/graphql", {"query": CREATE_VAR, "variables": {"d": False}}, "create"),
+        ("POST", "/graphql", {"query": CREATE_VAR, "variables": {}}, "create"),
+        ("POST", "/graphql", {"query": TWO, "variables": DRAFTED}, "create"),
+        ("POST", "/graphql", [{"query": pull_update.TO_DRAFT}, {"query": CREATE, "variables": {"i": INPUT}}], "create"),
+        ("POST", "/graphql", {"query": BOTH, "variables": {"id": "PR_1"}}, "create"),
     ],
 )
 def test_the_shapes_of_a_ready_request(method: str, path: str, body: Any, kind: str) -> None:
@@ -438,6 +471,11 @@ def test_the_shapes_of_a_ready_request(method: str, path: str, body: Any, kind: 
         ("PATCH", "/repos/o/r/pulls/7", {"body": "text"}),
         ("POST", "/repos/o/r/pulls/7/reviews", {"event": "COMMENT"}),
         ("POST", "/repos/o/r/issues/7/comments", {"body": "x"}),
+        # GraphQL createPullRequest that asks for a draft, every way GitHub takes it
+        ("POST", "/graphql", {"query": CREATE, "variables": DRAFTED}),
+        ("POST", "/graphql", {"query": CREATE_INLINE % ", draft: true"}),
+        ("POST", "/graphql", {"query": CREATE_VAR, "variables": {"d": True}}),
+        ("POST", "/graphql", {"query": 'mutation { addComment(input: {body: "createPullRequest"}) { a } }'}),
     ],
 )
 def test_other_requests_are_no_ready_request(method: str, path: str, body: Any) -> None:
@@ -460,6 +498,27 @@ def test_a_permit_lets_exactly_its_pull_request_through() -> None:
         assert ready_shapes.refusal("POST", "/repos/o/r/pulls", {"title": "t"}) == ready_shapes.MESSAGE
     finally:
         ready_shapes.PERMIT.reset(token)
+
+
+SRC = Path(__file__).resolve().parents[4] / "src"
+
+
+def test_only_the_ci_controllers_release_code_obtains_a_release_permit() -> None:
+    """The release permit (`ready_shapes.release_permit`, `release_create`) is taken in exactly one place of the code:
+    `AppGitHub.open_release`; a new caller has to change this test and say why (ADR-1298)."""
+    callers = sorted(
+        f"{path.relative_to(SRC)}:{name}"
+        for path in SRC.rglob("*.py")
+        if path.name != "ready_shapes.py"
+        for name in ("release_permit(", "release_create(")
+        if name in path.read_text("utf-8")
+    )
+    assert callers == ["agent_runner/ci/github.py:release_create(", "agent_runner/ci/github.py:release_permit("]
+    source = (SRC / "agent_runner/ci/github.py").read_text("utf-8")
+    opened = source.index("    async def open_release(")
+    following = source.index("\n    async def ", opened + 1)
+    assert source.count("release_permit(") == source.count("release_create(") == 1
+    assert opened < source.index("release_permit(") < source.index("release_create(") < following
 
 
 def test_the_graphql_endpoint_is_judged_by_its_url() -> None:
@@ -493,6 +552,10 @@ def web_params(method: str, url: str, body: str | None = None) -> dict[str, Any]
         web_params("PATCH", f"{GH}/repos/o/r/%70ulls/7", json.dumps({"draft": False})),
         web_params("POST", "https://ghe.example/api/v3/repos/o/r/pulls", json.dumps({"title": "t", "head": "h"})),
         web_params("POST", f"{GH}/repos/o/r/pulls", "title=t"),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": CREATE, "variables": {"i": INPUT}})),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": CREATE_INLINE % ", draft: false"})),
+        web_params("POST", f"{GH}/graphql", json.dumps([{"query": CREATE_VAR, "variables": {"d": False}}])),
+        web_params("POST", f"{GH}/graphql?query=mutation%7BcreatePullRequest(input%3A%7B%7D)%7D", "{}"),
     ],
 )
 def test_a_web_request_never_takes_a_pull_request_out_of_draft(params: dict[str, Any]) -> None:
@@ -510,6 +573,8 @@ def test_a_web_request_never_takes_a_pull_request_out_of_draft(params: dict[str,
         web_params("POST", "https://api.github.com/repos/o/r/pulls", json.dumps({"title": "t", "draft": True})),
         web_params("PATCH", "https://api.github.com/repos/o/r/pulls/7", json.dumps({"title": "t"})),
         web_params("POST", "https://api.example.com/v1/items", json.dumps({"name": "x"})),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": CREATE, "variables": DRAFTED})),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": CREATE_INLINE % ", draft: true"})),
     ],
 )
 def test_other_web_requests_pass_the_ready_check(params: dict[str, Any]) -> None:

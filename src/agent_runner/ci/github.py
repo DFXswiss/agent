@@ -1014,12 +1014,18 @@ class AppGitHub:
 
     async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int:
         """Open the pull request `head` -> `base` from the repository's own branch; its number (module docstring). The
-        GitHub client refuses every new pull request that is no draft, except this one under its release permit
-        (`ready_shapes.release_create`, ADR-1298: release pull requests keep their own rules)."""
+        GitHub client refuses every new pull request that is no draft, except this one under its release permit, which
+        `ready_shapes.release_permit` gives only for a release rule of `repository` from its own branch (ADR-1298:
+        release pull requests keep their own rules); any other pair is `GitHubUnavailable` `unprocessable`, nothing
+        sent."""
+        try:
+            permit = ready_shapes.release_permit(repository, head, base)
+        except ValueError:
+            raise GitHubUnavailable("unprocessable") from None
 
         async def post(client: GitHubClient) -> int:
             payload = {"title": title, "head": head, "base": base, "body": body}
-            with ready_shapes.release_create(repository.repo, head, base):
+            with ready_shapes.release_create(permit):
                 answer = await client.request("POST", f"/repos/{repository.repo}/pulls", body=payload)
             number = answer.data.get("number") if isinstance(answer.data, dict) else None
             if not isinstance(number, int) or isinstance(number, bool) or number < 1:

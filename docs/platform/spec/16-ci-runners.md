@@ -2444,7 +2444,8 @@ A restarted controller follows a head again under a new run; the page lists the 
   body with the commit count and the checklist of the old workflows: review all changes, verify CI passes, approve and
   merge when ready for the base - "production" for `main`).
   The runner's GitHub client refuses every new pull request that is no draft (ADR-1298); this request goes out under the
-  release permit of exactly its repository, head and base (`ready_shapes.release_create`).
+  release permit of exactly its repository, head and base (`ready_shapes.release_create`), which
+  `ready_shapes.release_permit` gives only for a release rule of the repository from its own branch.
   The next poll serves it by its release rule: attributed to
   the fixed task and its session, billed there (D-13), not held for Review 1, its checks as in 18.1.
   The controller
