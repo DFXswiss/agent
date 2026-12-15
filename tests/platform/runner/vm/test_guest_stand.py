@@ -15,9 +15,10 @@ import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.vm import guest_stand
+from agent_runner.vm.capacity import allocated_bytes
 from agent_runner.vm.golden import BUILD_LOCK
 from agent_runner.vm.golden_cleanup import INTERVAL_S, GoldenCleanup
-from agent_runner.vm.guest_stand import Stand, allocated_bytes, below, previous_of
+from agent_runner.vm.guest_stand import Stand, below, previous_of
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.records import VmRow
 
