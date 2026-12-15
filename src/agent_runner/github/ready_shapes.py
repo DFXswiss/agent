@@ -34,10 +34,13 @@ document it cannot classify (a fragment spread at the top of a mutation, a text 
 is refused. It judges only writes to a GraphQL endpoint (`graphql_path`: a path whose last segment in any decoded
 reading is `graphql`, `/graphql` or `/api/graphql`, on any host; a body whose queries do not read is refused there),
 which is where `graphql` and `graphql_read` post; a query of `graphql_read` only when its text contains the word
-`mutation`. A REST body that merely contains the word goes out. A `web.request` to a GraphQL endpoint on any host is
+`mutation`. A REST body that merely contains the word goes out. A `web.request` to a GitHub GraphQL endpoint
+(`github_graphql`: `api.github.com` with the path `/graphql`, or any host with the path `/api/graphql` of a GitHub
+Enterprise server, in any decoded reading; a path still escaped after the decoding rounds counts, fail closed) is
 refused when one of its texts names the word `mutation` outside its body's query texts, or a query text names a
-mutation off `WEB_MUTATIONS` (`web_mutation`); the three names of the shapes above are refused in any text on any
-host and path either way.
+mutation off `WEB_MUTATIONS` (`web_mutation`); the GraphQL API of another service (Linear's `/graphql`) is no such
+endpoint, so its mutations go out. The three names of the shapes above are refused in any text on any host and path
+either way.
 - REST create: any write to the list of pull requests (`/repos/{o}/{r}/pulls`, `/repositories/{id}/pulls`) whose
   body does not ask for `draft: true` (GitHub opens a pull request without `draft` as ready). A new pull request of a
   task is never permitted (its head carries no review comment yet); the id of `/repos/{o}/{r}/pulls` is `release_key`
@@ -97,8 +100,12 @@ ALLOWED_MUTATIONS = frozenset({"convertPullRequestToDraft", "markPullRequestRead
 """The GraphQL mutations the runner itself sends (module docstring, "The allowlist of mutations"): `TO_DRAFT`
 (`pull_update.py:47`) and `TO_READY` (`pull_update.py:48`), the latter only under the Ready rule's permit (`shape`)."""
 WEB_MUTATIONS = ALLOWED_MUTATIONS - {"markPullRequestReadyForReview"}
-"""The mutations a `web.request` to a GraphQL endpoint may name: a request with a vault item never passes the Ready
-rule."""
+"""The mutations a `web.request` to a GitHub GraphQL endpoint (`github_graphql`) may name: a request with a vault item
+never passes the Ready rule."""
+GITHUB_GRAPHQL_HOST = "api.github.com"
+"""The host of GitHub's own GraphQL endpoint `/graphql` (`github_graphql`)."""
+GITHUB_GRAPHQL_PATHS = ("/graphql", "/api/graphql")
+"""GitHub's GraphQL path on `GITHUB_GRAPHQL_HOST`, and a GitHub Enterprise server's on any host (`github_graphql`)."""
 _MUTATION_WORD = "mutation"
 WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 ROUTE_RE = re.compile(
@@ -198,6 +205,19 @@ def graphql_path(path: str) -> bool:
     found, escaped = readings(path.partition("?")[0].partition("#")[0])
     ends = (posixpath.normpath("/" + reading).rsplit("/", 1)[-1].casefold() == "graphql" for reading in found)
     return escaped or any(ends)
+
+
+def github_graphql(host: str, path: str) -> bool:
+    """Whether a `web.request` goes to a GitHub GraphQL endpoint (module docstring, "The allowlist of mutations"):
+    `GITHUB_GRAPHQL_HOST` with the path `/graphql`, or any host with the path `/api/graphql` (a GitHub Enterprise
+    server), in any case and in any reading of its percent escapes, without query and fragment, normalised as
+    `pull_routes` normalises; or a path still escaped after the decoding rounds (fail closed)."""
+    from agent_runner.github.label_names import readings  # noqa: PLC0415 - the client imports this module early
+
+    found, escaped = readings(path.partition("?")[0].partition("#")[0])
+    normal = {("/" + posixpath.normpath(reading).lstrip("/")).casefold() for reading in found}
+    github = host.casefold().rstrip(".") == GITHUB_GRAPHQL_HOST
+    return escaped or GITHUB_GRAPHQL_PATHS[1] in normal or (github and GITHUB_GRAPHQL_PATHS[0] in normal)
 
 
 def unallowed(text: str, allowed: frozenset[str]) -> bool:
@@ -369,7 +389,7 @@ def query_refusal(method: str, path: str, query: str) -> str | None:
 
 
 def web_mutation(body: str, parsed: object, every: list[str]) -> bool:
-    """Whether a `web.request` to a GraphQL endpoint names a mutation off `WEB_MUTATIONS` (module docstring, "The
+    """Whether a `web.request` to a GitHub GraphQL endpoint names a mutation off `WEB_MUTATIONS` (module docstring, "The
     allowlist of mutations"): any of its texts names the word `mutation` and is not a query text of its JSON body or
     the body itself, or a query text of the body that names the word is off the allowlist or cannot be classified.
     A body whose queries do not read counts when any text names the word (fail closed)."""
@@ -384,11 +404,14 @@ def web_mutation(body: str, parsed: object, every: list[str]) -> bool:
     return any(_MUTATION_WORD in text.casefold() and unallowed(text, WEB_MUTATIONS) for text in found)
 
 
-def web_refusal(method: str, path: str, body: str, texts: list[str] | None, query: str = "") -> str | None:
+def web_refusal(
+    method: str, path: str, body: str, texts: list[str] | None, query: str = "", *, host: str = ""
+) -> str | None:
     """`MESSAGE` for a `web.request` of a shape (never permitted: a request with a vault item does not pass the Ready
     rule): `path` the decoded path of its URL, `body` its text, `texts` every decoded text of its body and query
-    (`review_once.web_texts`; None when they do not decode to the end, then the raw body is judged). On a GraphQL
-    endpoint of any host (`graphql_path`) a mutation off `WEB_MUTATIONS` is refused too (`web_mutation`)."""
+    (`review_once.web_texts`; None when they do not decode to the end, then the raw body is judged), `host` the host of
+    its URL. On a GitHub GraphQL endpoint (`github_graphql`) a mutation off `WEB_MUTATIONS` is refused too
+    (`web_mutation`); on any other host and path only the names of the shapes are."""
     if method.upper() not in WRITES:
         return None
     every = [*(texts or []), body, path]  # the raw texts too, also when the decoded ones read
@@ -400,7 +423,7 @@ def web_refusal(method: str, path: str, body: str, texts: list[str] | None, quer
         parsed: Any = json.loads(body) if body.strip() else {}
     except ValueError:
         parsed = None
-    if graphql_path(path) and web_mutation(body, parsed, every):
+    if github_graphql(host, path) and web_mutation(body, parsed, every):
         return MESSAGE
     routes, escaped = pull_routes(path)
     if (routes or escaped) and not isinstance(parsed, Mapping):

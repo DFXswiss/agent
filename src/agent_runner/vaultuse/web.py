@@ -228,9 +228,10 @@ def ready_refusal(params: Mapping[str, Any]) -> str | None:
     """The Ready rule's refusal of a web request (ADR-1298, `ready_shapes.web_refusal`): a write that would take a pull
     request out of draft - the GraphQL mutation `markPullRequestReadyForReview` in any decoded text of its body or
     query, `createPullRequest` or `revertPullRequest` named in any of them, or a REST create or update of a pull
-    request that is not `draft: true` - on any host and in any reading of the path's percent escapes; and, on a GraphQL
-    endpoint of any host (`ready_shapes.graphql_path`), a mutation off the allowlist (`ready_shapes.web_mutation`). A
-    request with a vault item never passes the Ready rule, so it is always refused."""
+    request that is not `draft: true` - on any host and in any reading of the path's percent escapes; and, on a GitHub
+    GraphQL endpoint (`ready_shapes.github_graphql`: `api.github.com/graphql`, `/api/graphql` on any host), a mutation
+    off the allowlist (`ready_shapes.web_mutation`); another service's GraphQL mutations go out. A request with a vault
+    item never passes the Ready rule, so it is always refused."""
     from agent_runner.github import label_names, ready_shapes  # noqa: PLC0415 - the vault keeps GitHub's imports lazy
     from agent_runner.github.review_once import web_texts  # noqa: PLC0415
 
@@ -242,7 +243,7 @@ def ready_refusal(params: Mapping[str, Any]) -> str | None:
     texts = web_texts(body, query)
     readings, _escaped = label_names.readings(path)
     for reading in readings:
-        refused = ready_shapes.web_refusal(method, reading, body, texts, query)
+        refused = ready_shapes.web_refusal(method, reading, body, texts, query, host=found.host)
         if refused is not None:
             return refused
     return None
