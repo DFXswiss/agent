@@ -9,7 +9,8 @@
     "board.profile": "work_management",
     "milestone.profile": "milestones",
     "milestone.item": "milestones",
-    "task.worklog": "work_management"
+    "task.worklog": "work_management",
+    "pr.fix_instruction": "auto_fix_conflicts"
   },
   "resync": {
     "on": [
@@ -26,6 +27,7 @@
       "operation.result",
       "org.profile",
       "platform.read",
+      "pr.fix_instruction",
       "prompt",
       "rules.org",
       "rules.workgroup",

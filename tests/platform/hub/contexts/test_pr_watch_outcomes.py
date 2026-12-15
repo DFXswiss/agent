@@ -21,6 +21,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.operations import limits
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
+from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, TAG, done, involve
 from tests.platform.hub.contexts.test_pr_outcomes import idle, task_row
@@ -28,6 +29,9 @@ from tests.platform.hub.contexts.test_pr_watch import checkpoints_wg, item, repo
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
+
+pytestmark = without_auto_fix
+"""The conflict watch as ADR-608 specifies it: auto-fix off (ADR-1088 section 1; `tests.platform.hub.autofix`)."""
 
 AT = "2026-12-12T10:00:00.000Z"
 

@@ -878,6 +878,14 @@
       "group": "read"
     },
     {
+      "action": "read.org.costs.value",
+      "group": "read"
+    },
+    {
+      "action": "read.org.costs.value.settings",
+      "group": "read"
+    },
+    {
       "action": "read.org.catch_up",
       "group": "read"
     },
@@ -1011,6 +1019,14 @@
     },
     {
       "action": "read.device.pr_watch",
+      "group": "read"
+    },
+    {
+      "action": "read.device.fix_orders",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pulls_auto_fix",
       "group": "read"
     },
     {
@@ -1218,6 +1234,14 @@
       "group": "pr"
     },
     {
+      "action": "pr.auto_fix_setting",
+      "group": "pr"
+    },
+    {
+      "action": "pr.auto_fix",
+      "group": "pr"
+    },
+    {
       "action": "read.workgroup.auto_merge",
       "group": "read"
     },
@@ -1363,6 +1387,10 @@
     },
     {
       "action": "org.task_handling",
+      "group": "org"
+    },
+    {
+      "action": "org.ai_value_settings",
       "group": "org"
     },
     {

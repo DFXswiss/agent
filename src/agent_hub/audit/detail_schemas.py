@@ -772,6 +772,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.state",
                         "mac.state",
                         "ci.check",
+                        "pr.fix_instruction",
                     ],
                 }
             ],
@@ -2196,6 +2197,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
+    "org.ai_value_settings": {
+        "properties": {
+            "prices": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "assignments": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "tiers": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^(pro|max_5x|max_20x|team_standard|team_premium|enterprise)(,(pro|max_5x|max_20x"
+                        "|team_standard|team_premium|enterprise)){0,5}$"
+                    ),
+                }
+            ],
+        },
+        "required": ["prices", "assignments"],
+    },
     "org.task_handling": {
         "properties": {
             "orchestrator_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
@@ -2434,6 +2451,60 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "assignee_id"],
     },
+    "pr.auto_fix": {
+        "properties": {
+            "pull_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "event": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "ordered",
+                        "handed",
+                        "taken",
+                        "outdated",
+                        "superseded",
+                        "lost",
+                        "blocked",
+                        "started",
+                        "notified",
+                    ],
+                }
+            ],
+            "order_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "fork_unwritable",
+                        "branch_protected",
+                        "repo_not_allowed",
+                        "identity",
+                        "not_connected",
+                        "merge_unsupported",
+                        "no_task",
+                        "wake_failed",
+                        "undelivered",
+                    ],
+                },
+                {"type": "null"},
+            ],
+            "code": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+        },
+        "required": ["pull_id", "event", "order_id", "reason", "code"],
+    },
+    "pr.auto_fix_setting": {
+        "properties": {
+            "pull_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "setting": [{"type": "string", "enum": ["on", "off"]}],
+        },
+        "required": ["pull_id", "setting"],
+    },
     "pr.auto_merge": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -2610,6 +2681,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.context": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
+    "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
@@ -2691,6 +2763,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.catch_up": {"properties": {}, "required": []},
     "read.org.costs": {"properties": {}, "required": []},
     "read.org.costs.person": {"properties": {}, "required": []},
+    "read.org.costs.value": {"properties": {}, "required": []},
+    "read.org.costs.value.settings": {"properties": {}, "required": []},
     "read.org.devices": {"properties": {}, "required": []},
     "read.org.invites": {"properties": {}, "required": []},
     "read.org.issue_types": {"properties": {}, "required": []},
@@ -2704,6 +2778,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_changes": {"properties": {}, "required": []},
     "read.org.pull_ignores": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
+    "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
     "read.org.repo_overview": {"properties": {}, "required": []},
@@ -3606,6 +3681,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.state",
                         "mac.state",
                         "ci.check",
+                        "pr.fix_instruction",
                     ],
                 }
             ],
