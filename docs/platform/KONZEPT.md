@@ -2595,7 +2595,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Rohmesswerte ohne Rollup (eine Arbeits-VM, die nicht lief, ein verspäteter Wert, ein Fenster ohne Rollup) kommen weiter ins Archiv und bleiben 90 Tage (Klasse `sample-unrolled-expired` von `agent-hub storage-cleanup`).
   - **Bleibt unter E-66:** Anhänge, Rollups, der letzte Checkpoint jeder Session, die Metadaten entfernter Objekte, `hub.row_history`, die Ereignisse und das Audit.
     Keine Audit-Zeile wird geändert oder entfernt; `audit verify` ist nicht berührt.
-    Einzige Ausnahme seither: die Audit-Zeilen der Ergänzung vom 2026-12-15 „Löschen mit neuem Ankerpunkt“ (unten).
+    Für das Audit ist die Ergänzung „Löschen mit neuem Ankerpunkt“ vom 2026-12-15 (unten) seither seine einzige Ausnahme davon; was weitere Ergänzungen vom 2026-12-15 entfernen, nennen sie selbst.
   - **Umsetzung:** Die Migration `20261214164822_narrow_archives` ändert nur, was künftig ins Archiv kommt, und löscht keine gespeicherte Zeile.
     Die bis dahin gespeicherten Zeilen der sechs Archive hat in der Produktion `20261215011719_empty_six_archives` am 2026-12-15 um 03:40 UTC gelöscht (DFXswiss/agent#1256, gemergt und ausgeliefert, Ergänzung vom 2026-12-15 unten); später archivierte Zeilen entfernt das Werkzeug `agent-hub storage-cleanup` von Hand (DFXswiss/agent#1127).
     Sie läuft nach `20261214151831_restore_archives` (DFXswiss/agent#1182), die die Archive überall wieder anlegt, wo sie fehlen, und verweigert den Lauf, solange diese nicht angewendet ist ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag B 2026-12-14).
@@ -2612,7 +2612,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Die Migration `20261215011719_empty_six_archives` leert jedes der sechs Archive, das Zeilen hält, mit `TRUNCATE`: `context_chunk_removed` (50 GB), `metric_sample_removed` (2,1 GB), `request_nonce_removed` (1,5 GB), `outbox_receipt_removed` (1,1 GB); `attachment_chunk_removed` und `metric_rollup_removed` sind leer und bleiben unberührt.
     Auf DEV und STG leert sie ein Archiv, das seit der Wiederherstellung Zeilen gesammelt hat, ebenso; ein leeres berührt sie nicht.
   - **Bleibt:** die Metadaten entfernter Objekte (`context_object_removed`, `attachment_object_removed`), die Kopier-Trigger der Live-Tabellen, jede Live-Tabelle, `hub.row_history`, die Ereignisse und das Audit; die Audit-Kette wird nicht berührt und bleibt prüfbar (`agent-hub audit verify`).
-    Einzige Ausnahme: die Audit-Zeilen der Ergänzung „Löschen mit neuem Ankerpunkt“ (nächster Punkt).
+    Für das Audit ist die Ergänzung „Löschen mit neuem Ankerpunkt“ (unten) seine einzige Ausnahme davon; was weitere Ergänzungen vom 2026-12-15 entfernen, nennen sie selbst.
   - **Zurück** nur aus einer Kopie von vor der Migration, etwa dem Wiederherstellungspunkt des Releases ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §8).
 - **Ergänzt am 2026-12-15 – Löschen mit neuem Ankerpunkt:**
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): „Audit: Die Zeilen read.device.pull sowie read.session.get_operation und read.session.get_subagent_result aus der Zeit vor den Fixes #1128 und #1019 werden gelöscht,
@@ -2620,7 +2620,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Was:** eine Löschung von Audit-Zeilen, vom Auftraggeber entschieden, einmal je Hub, von Hand mit `agent-hub audit prune-reads --apply`; erwartet sind etwa 3 GB von `hub.audit`.
     Es gehen nur Zeilen von `read.session.get_operation` und `read.session.get_subagent_result` vor 2026-12-14T07:04:42Z und von `read.device.pull` vor 2026-12-14T23:32:57Z (die Zeiten, zu denen #1019 und #1128 mit den Releases #1047 und #1152 auf `main` kamen); die Datenbank lässt keine andere Zeile gehen und keine mehr, sobald der Anker steht (Migration `20261215135608_audit_anchor`).
   - **Der Anker:** eine mit dem Hub-Schlüssel signierte Zeile in `hub.audit_anchor`; ab ihm prüft `agent-hub audit verify` die Kette lückenlos, davor nur so, wie der Anker sie versiegelt hat (`proof` `from_anchor`).
-  - **Bleibt:** jede andere Audit-Zeile, auch Zeilen dieser drei Aktionen nach ihrem Stichtag; die Ereignisse, `hub.row_history` und jede andere Tabelle.
+  - **Bleibt:** jede andere Audit-Zeile, auch Zeilen dieser drei Aktionen nach ihrem Stichtag.
+    Diese Ergänzung entfernt nur Audit-Zeilen; was mit anderen Tabellen geschieht, regeln die übrigen Ergänzungen von E-66.
   - **Begründung und Ablauf:** [ADR-063](adr/063-audit-completeness-and-volume.md) §6; Schritt des Betriebs: [Runbook hub-storage](runbooks/hub-storage.md) §9.
 
 <a id="e-67"></a>

@@ -389,6 +389,12 @@ def _changes(table: str) -> list[sql.Composed]:
     ]
 
 
+ROW_GUARDS = {"audit": "refuse_audit_change"}
+"""The append-only tables whose row trigger runs a guard of their own instead of `hub.refuse_change()`: `hub.audit`
+(migration 20261215135608_audit_anchor, ADR-063 section 6). Every other append-only table, and every TRUNCATE trigger,
+keeps `hub.refuse_change()`."""
+
+
 def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg.Connection[Any]) -> None:
     rows = owner.execute(
         "SELECT c.relname, t.tgname, t.tgenabled, t.tgtype, p.proname FROM pg_trigger t"
@@ -398,7 +404,7 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected = []
     for table in sorted(APPEND_ONLY):
         # tgtype bits: 1 row, 2 before, 8 delete, 16 update, 32 truncate.
-        expected.append((table, f"{table}_no_change", "A", 1 | 2 | 8 | 16, "refuse_change"))
+        expected.append((table, f"{table}_no_change", "A", 1 | 2 | 8 | 16, ROW_GUARDS.get(table, "refuse_change")))
         expected.append((table, f"{table}_no_truncate", "A", 2 | 32, "refuse_change"))
     # the other triggers: the guard of the kept presence rows before every update and delete, also against the
     # previous hub code (migration 0095_device_presence_kept);

@@ -181,12 +181,13 @@ Recorded as a residual risk.
   The fixed code writes no such row before its release, so no row of the fixed code goes; rows written after the cut-off
   stay, also of these actions.
   The times are fixed in the code (`agent_hub.audit.anchor.REMOVABLE`) and in the database
-  (`hub.refuse_change()`, migration `20261215135608_audit_anchor`): the operator chooses no date.
+  (`hub.refuse_audit_change()`, migration `20261215135608_audit_anchor`): the operator chooses no date.
 - **How**: `agent-hub audit prune-reads` (`agent_hub.audit.prune`), a dry run by default; `--apply` as the owner role,
   in one transaction: it verifies the whole chain while it reads it (a chain that does not verify is refused, nothing is
   removed), removes the rows through `hub.prune_audit_reads` and writes the anchor.
   The removal and the anchor commit together or not at all; the hub keeps running and appending meanwhile.
-- **What the database enforces** (`hub.refuse_change()`, migration `20261215135608_audit_anchor`): a DELETE of a row of
+- **What the database enforces** (`hub.refuse_audit_change()`, the row trigger `audit_no_change` of `hub.audit`,
+  migration `20261215135608_audit_anchor`; every other append-only table keeps `hub.refuse_change()`): a DELETE of a row of
   `hub.audit` passes only while the transaction-local setting `hub.prune` is `audit.legacy_reads`, only for a row of the
   three actions written before its cut-off, and only while `hub.audit_anchor` holds no row; every other change of a row
   of `hub.audit` or `hub.audit_anchor` is refused, by every role, also with the setting set.

@@ -321,8 +321,8 @@ def test_after_the_anchor_no_row_leaves_the_audit(migrated_db: HubDatabase, writ
 def test_a_direct_delete_with_the_setting_passes_only_before_the_anchor(
     migrated_db: HubDatabase, writer: psycopg.Connection[Any]
 ) -> None:
-    """The trigger, not the function, decides: a session that sets `hub.prune` itself may delete a named row before
-    the anchor exists (the removal's own path) and no row at all once it exists."""
+    """The trigger (`hub.refuse_audit_change()`), not the function, decides: a session that sets `hub.prune` itself
+    may delete a named row before the anchor exists (the removal's own path) and no row at all once it exists."""
     _fill(writer)
     with _owner(migrated_db) as owner:
         with owner.transaction(force_rollback=True):
