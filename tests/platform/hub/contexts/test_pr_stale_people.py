@@ -17,6 +17,8 @@ from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.contexts.support import WK, Checkpoints, error
 
 STALE = STALE_AFTER.total_seconds()
+BODY = "S" * 378 + "Q"
+"""A sealed body of the contract's form (a person's link carries one; the hub only checks its form)."""
 
 
 def tag(number: int) -> str:
@@ -27,17 +29,28 @@ def path(checkpoints: Checkpoints) -> str:
     return f"/v1/workgroups/{checkpoints.scene.wg}/pr-links"
 
 
-def linked(checkpoints: Checkpoints, task: str, number: int, *, age: float = STALE + 60, **row: Any) -> str:
-    """A person's link of `task` made `age` seconds before the hub's time (`outcome` optional); its tag."""
+def linked(
+    checkpoints: Checkpoints,
+    task: str,
+    number: int,
+    *,
+    age: float = STALE + 60,
+    session: str | None = None,
+    outcome: str | None = None,
+) -> str:
+    """A link of `task` made `age` seconds before the hub's time - a person's, or with `session` a device's, which may
+    carry an `outcome` -; its tag."""
     desk, found, now = checkpoints.outbox.desk, tag(number), checkpoints.outbox.hub.clock()
-    ended = row.get("outcome")
+    ended = outcome
     desk.execute(
-        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at, outcome, outcome_at,"
-        " outcome_seen_at) VALUES (%s, 1, %s, %s, %s, %s - make_interval(secs => %s), %s, %s, %s)",
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, sealed, created_at, outcome,"
+        " outcome_at, outcome_seen_at) VALUES (%s, 1, %s, %s, %s, %s, %s, %s - make_interval(secs => %s), %s, %s, %s)",
         checkpoints.scene.wg,
         found,
         task,
-        checkpoints.scene.writer.id,
+        session,
+        None if session else checkpoints.scene.writer.id,
+        BODY,
         now,
         age,
         ended,
@@ -82,7 +95,8 @@ def test_the_old_open_pull_requests_per_responsible_person(checkpoints: Checkpoi
     person's ID; the numbers add up to `counts.stale`, and the rows of the open list that are `stale` carry exactly the
     persons and numbers of `stale_people`, on one page as on many."""
     scene, desk, hub = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub
-    plain, assigned, by_agent, closed = (checkpoints.outbox.session()[0] for _ in range(4))
+    (plain, session), *others = (checkpoints.outbox.session() for _ in range(4))
+    assigned, by_agent, closed = (task for task, _session in others)
     opener = owner(checkpoints, plain)
     desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", scene.reader.id, assigned)
     # a task an agent opened counts for the agent's user (`PERSON_SQL`)
@@ -97,7 +111,7 @@ def test_the_old_open_pull_requests_per_responsible_person(checkpoints: Checkpoi
     linked(checkpoints, by_agent, 4)
     linked(checkpoints, closed, 5)
     linked(checkpoints, plain, 6, age=STALE - 60)  # open, not yet a day old
-    linked(checkpoints, plain, 7, outcome="merged")  # ended
+    linked(checkpoints, plain, 7, session=session, outcome="merged")  # ended
     watched = linked(checkpoints, plain, 8)  # ended by its kept state
     desk.execute(
         "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"

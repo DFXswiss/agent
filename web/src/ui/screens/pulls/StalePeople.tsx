@@ -23,8 +23,7 @@ const PERSON_LINK =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 
 /** The address of the full list filtered to the pull requests of `person` older than 24 hours. */
-export const staleOf = (all: string, person: string): string =>
-  `${all}?age=stale&person=${encodeURIComponent(person)}`;
+export const staleOf = (all: string, person: string): string => `${all}?age=stale&person=${encodeURIComponent(person)}`;
 
 export interface StalePeopleProps {
   readonly org: string;

@@ -686,7 +686,6 @@ def pr_by_person(account: Account, where: tuple[str | None, str | None, str | No
     wg, task, org = where
     if task is not None:
         raise PlatformError("invalid_argument", reason="by_person")
-    names: dict[str, dict[str, str]] = {}
     found: list[dict[str, Any]] = []
     for place_org, place_wg in _groups(account, wg, org):
         try:
@@ -701,9 +700,8 @@ def pr_by_person(account: Account, where: tuple[str | None, str | None, str | No
         if sent is not None and (people is None or not _count(stale, 2**53 - 1)):
             raise unverified("response_invalid")
         if people is not None:
-            if place_org not in names:
-                names[place_org] = tickets.person_names(account, place_org)
-            people = [{**item, "name": names[place_org].get(item["person_id"])} for item in people]
+            names = tickets.person_names(account, place_org)
+            people = [{**item, "name": names.get(item["person_id"])} for item in people]
         found.append({"org_id": place_org, "wg_id": place_wg, "stale": stale, "people": people})
     return {"workgroups": found}
 

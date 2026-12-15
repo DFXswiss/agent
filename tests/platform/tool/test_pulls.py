@@ -16,7 +16,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import devicereq, involvement, pulls, pullstate
+from agent_platform import devicereq, involvement, pulls, pullstate, tickets
 from agent_platform import state as tool_state
 from agent_platform.errors import PlatformError
 from agent_runner.crypto import context as crypto
@@ -594,7 +594,7 @@ def test_the_old_open_pull_requests_per_person_as_the_hub_counts_them(
     org, wg, _device, task = setup(tool, hub, account)
     shared = json.loads(STALE_PEOPLE.read_text())
     named, unnamed = (item["person_id"] for item in shared["stale_people"])
-    monkeypatch.setattr(pulls.tickets, "person_names", lambda _account, _org: {named: "Ada"})
+    monkeypatch.setattr(tickets, "person_names", lambda _account, _org: {named: "Ada"})
     path = f"/v1/workgroups/{wg}/pr-links"
     answer: dict[str, Any] = {"value": shared}
     queries: list[dict[str, str]] = []
@@ -614,10 +614,10 @@ def test_the_old_open_pull_requests_per_person_as_the_hub_counts_them(
             {"person_id": unnamed, "count": 1, "name": None},
         ],
     }
-    assert tool.run("pr", "list", "--wg", wg, "--by-person")[1] == {"workgroups": [expected]}
+    assert tool.run("pr", "list", "--wg", wg, "--by-person")[1]["workgroups"] == [expected]
     assert queries == [{"state": "open", "limit": "1"}]
     # the same for every workgroup of the org the user reads
-    assert tool.run("pr", "list", "--org", org, "--by-person")[1] == {"workgroups": [expected]}
+    assert tool.run("pr", "list", "--org", org, "--by-person")[1]["workgroups"] == [expected]
     # no `stale_people`: the switch is off (the figure stays) or the hub is older (it refuses `state`)
     answer["value"] = {key: value for key, value in shared.items() if key != "stale_people"}
     assert tool.run("pr", "list", "--wg", wg, "--by-person")[1]["workgroups"] == [{**expected, "people": None}]
