@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import agent_runner
+from agent_runner.github import autofix as github_autofix
 
 SOURCE = Path(agent_runner.__file__).resolve().parent
 
@@ -30,7 +31,10 @@ def test_a_prompt_reaches_a_guest_only_through_the_speaker() -> None:
     autofix = _modules()["github/autofix.py"]
     assert "speaker.platform_line(LINE, order.text)" in autofix
     assert "register_prompt(session_id, order.prompt_id, order.text, line, first=True)" in autofix
-    assert "actor_id, cause, actor_typed, priority, handed_at, hold_until) VALUES (%s, %s, NULL, %s, false," in autofix
+    # the stored row names no person (`actor_id` NULL, not typed): the order is the platform's own
+    assert "actor_id, cause, actor_typed, priority, handed_at, hold_until) VALUES (%s, %s, NULL, %s, false," in (
+        github_autofix.HAND
+    )
 
 
 def test_every_platform_prompt_records_the_person_of_its_turn() -> None:
