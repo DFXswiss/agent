@@ -119,15 +119,13 @@ def test_the_old_open_pull_requests_per_responsible_person(checkpoints: Checkpoi
         scene.wg,
         watched,
     )
-    # the answer of a change names the person now: the one set, or again the task's
-    assert put_person(checkpoints, set_by_hand, scene.writer.id) == (
-        200,
-        {"assignee_id": scene.writer.id, "person_id": scene.writer.id},
-    )
-    assert put_person(checkpoints, own, scene.writer.id)[1]["person_id"] == scene.writer.id
+    # the answer of a change names the person now: the one set (a member who did not open the task), or again the task's
+    hand = scene.reader.id if opener != scene.reader.id else scene.writer.id
+    assert put_person(checkpoints, set_by_hand, hand) == (200, {"assignee_id": hand, "person_id": hand})
+    assert put_person(checkpoints, own, hand)[1]["person_id"] == hand
     assert put_person(checkpoints, own, None) == (200, {"assignee_id": None, "person_id": opener})
     # `own`, the link set by hand, the assigned task's, the agent's task's and the closed task's link
-    persons = Counter([opener, scene.writer.id, scene.reader.id, scene.reader.id, owner(checkpoints, closed)])
+    persons = Counter([opener, hand, scene.reader.id, scene.reader.id, owner(checkpoints, closed)])
     expected = [
         {"person_id": person, "count": count}
         for person, count in sorted(persons.items(), key=lambda item: (-item[1], item[0]))
@@ -139,12 +137,12 @@ def test_the_old_open_pull_requests_per_responsible_person(checkpoints: Checkpoi
         assert first["stale_people"] == expected
         # the rows the figure leads to: the stale ones of each person, exactly
         assert Counter(row["person_id"] for row in rows if row["stale"]) == persons
-        assert {row["tag"]: row["person_id"] for row in rows}[set_by_hand] == scene.writer.id
+        assert {row["tag"]: row["person_id"] for row in rows}[set_by_hand] == hand
     # the list of every link and a task's list carry the person on every row, and no breakdown
     for query in ({}, {"task": plain}):
         found = error(scene.reader.browser.get(path(checkpoints), params=query))[1]
         assert "stale_people" not in found
-        assert {row["person_id"] for row in found["items"] if row["task_id"] == plain} <= {opener, scene.writer.id}
+        assert {row["person_id"] for row in found["items"] if row["task_id"] == plain} == {opener, hand}
 
 
 def test_the_breakdown_orders_by_number_then_by_person() -> None:
