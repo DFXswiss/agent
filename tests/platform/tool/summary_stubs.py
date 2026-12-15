@@ -6,7 +6,7 @@ answer of the real hub for fixed readings (`tests/platform/hub/models/test_subsc
 (`seed`). `hold` shapes a subscription as the hub sends one it holds, `beside` gives the list beside an answer and the
 answer's `owner_requests` from the list's needs (`requested`), and `assert_hub_order` checks what the hub's order of
 rows allows and, with the list, that both answers come from the same readings (`assert_list_pair`) - so a test's pair
-of answers is one the hub can send."""
+of answers passes these checks of what the hub can send (`assert_hub_order` names what they leave out)."""
 
 from __future__ import annotations
 
@@ -121,12 +121,12 @@ def hold(answer: Json, key: str, *, source: str = "record", category: str = "vie
     the rows of `subscriptions[]`; `outlook` holds only one with a figure, `_part`): verified and read, not usable at
     0 % (`account_free`), counted in its section (`category`, for one that is not in the answer yet), whose figures
     follow (`_settle`). Blocked (`blocked`): a record or a shared one `exhausted` (`usage_of` of its
-    `further_state`/`own_usage` with the block) with the release the hub's rule gives for its listed windows
-    (`blocked_usage`: the latest later reset of a used-up counted window, none without one - the block itself has no
-    end), the same as the figure's `at`; a token file `other` with its entry `blocked` and no release (`file_row`). Not
-    usable without a known end (`unknown_release`, only `FILE`): a token file whose entry is
-    `exhausted` without `until` (`file_row`: `exhausted`, no release) and whose window is not used up, so `outlook`
-    finds no reset that frees it. A new row goes where the hub puts it (`subscription_rows`: the records, newest change
+    `further_state`/`own_usage` with the block) with the release the hub's rule gives for its listed windows and the
+    block alone (`blocked_usage`; the block itself has no end, and the stubs give the row no other limit), the same as
+    the figure's `at`; a token file `other` with its entry `blocked` and no release (`file_row`). Not usable without a
+    known end (`unknown_release`, only `FILE`): a token file whose entry is `exhausted` without `until` (`file_row`:
+    `exhausted`, no release) and whose window, also its part for Fable, is not used up, so `outlook` finds no reset that
+    frees it in either variant. A new row goes where the hub puts it (`subscription_rows`: the records, newest change
     first, then the token files by label, then the shared ones), and its section keeps the order of the rows; a token
     file's entry and item agree as `operator_entry`, `file_row` and `subscription()` give them (a file that is not
     exhausted with an `until` is released at the reset of its fullest window).
@@ -164,6 +164,8 @@ def hold(answer: Json, key: str, *, source: str = "record", category: str = "vie
                 window = {"binds": True, "free": 50.0, "reset": False, "used_percent": 50.0}
                 item["factors"] = [{**window, "resets_at": entry["resets_at"], "window": "fullest"}]
                 entry.update(state="exhausted", until=None, used_percent=50.0, free_percent=50.0)
+                # its part for Fable as `operator_entry` gives it for the same window: not used up, no release
+                entry["fable"] = {"used_percent": 50.0, "resets_at": entry["resets_at"], "release": None}
             entry["release_at"] = entry["resets_at"]
             item["entry"] = entry
         section = next(found for found in variant["sections"] if found["category"] == item["category"])
@@ -188,8 +190,11 @@ def blocked_usage(windows: list[Json], at: str, variant: str, *, blocked: bool =
     """The `state` (`fable_state` in the variant `fable`) the hub gives a further subscription with these listed windows
     at the time of the answer `at`, with a `blocked` limit without an end (`blocked`) or none: `further_usage` - the
     rule of `subscription_state`: the latest of the block's "now" and every later reset of a used-up counted window
-    (with `fable` also the week of Fable), shown as none when that is "now". The primary record's `own_usage` follows
-    the same rule with its block (`own_release`)."""
+    (with `fable` also the week of Fable; with `fable` "now" whenever a used-up counted window names no reset), shown
+    as none when that is "now". The primary record's `own_usage` (`own_release`) gives the same for its block as long
+    as the device reported no limit (`hub.quota_limit`), else the later release of both. The stubs keep no other limit
+    - a streak or `retry_after` mark, a deferral, the primary record's device limit (`quota_limit`) - which would
+    exhaust a record with that limit's end."""
     now = parse_time(at)
     limit = limits.Limit("blocked", limits.BLOCKED, now, None, None, UUID(int=0)) if blocked else None
     return further_usage(windows, now, limit, fable=variant == "fable")
@@ -252,9 +257,9 @@ def listed_reading(answer: Json, key: str, *, device: bool = True) -> Json | Non
 
 
 def _limit(item: Json, windows: list[Json], now: datetime, *, fable: bool) -> limits.Limit | None:
-    """The limit the hub keeps for a shared subscription `hold` shapes as blocked: a `blocked` limit without an end for
-    an `exhausted` one its windows alone do not make so (`further_usage` without a limit is usable); None for any
-    other."""
+    """The limit the stubs give a shared subscription: a `blocked` limit without an end for an `exhausted` one its
+    windows alone do not make so (`further_usage` without a limit is usable); None for any other - also for one `hold`
+    blocks whose windows alone exhaust it, which the hub would hold as `blocked` only with such a limit."""
     if item["state"] != "exhausted" or not further_usage(windows, now, None, fable=fable)["usable"]:
         return None
     return limits.Limit(item["key"], limits.BLOCKED, now, None, None, UUID(int=0))
@@ -298,7 +303,9 @@ def _assert_record_state(item: Json, reading: Json | None, at: str, variant: str
     """The `state` and `release` of a verified own record of the summary as the hub's functions give them for its
     listed windows (`further_state`, `own_usage`, `usage_of`): none without a reading and a limit; `usable` only where
     its windows alone leave it usable; `exhausted` with the release `blocked_usage` gives - the same with or without a
-    block wherever the windows alone exhaust it, and with a block the only way to exhaust it otherwise."""
+    block wherever the windows alone exhaust it, and with a block otherwise. The stubs keep no other limit - a streak
+    or `retry_after` mark, a deferral, the primary record's device limit (`quota_limit`) - which would exhaust a record
+    with that limit's end; such a stub fails this check."""
     windows = [] if reading is None else reading["windows"]
     if item["state"] is None:
         assert reading is None, item["key"]
@@ -317,8 +324,9 @@ def assert_list_pair(answer: Json, hub: HubFake, account: User) -> None:
     the hub's own functions give exactly the item's `measured_at`, `unreadable`, `factors` and `uncounted` -; a shared
     one's comes without the measuring device, and its `state` and `fable_state` give the item's `state` and `release`
     (`usage_of`); a verified own record's `state` and `release` are the ones the hub's functions give for its listed
-    windows with or without a block (`_assert_record_state`); an exhausted row's figure is free again at its release.
-    The fake list names no `state` of an own record (the tool reads none), so that is checked against the windows."""
+    windows with or without a block (`_assert_record_state`: the stubs keep no other limit that would exhaust a record
+    with its end, and such a stub fails this check); an exhausted row's figure is free again at its release. The fake
+    list names no `state` of an own record (the tool reads none), so that is checked against the windows."""
     found = state_of(hub)
     # the own records in the hub's order (`owner_records`: newest change first, then the ID descending), which
     # `rows_for` keeps in the list and `_records`, `subscription_rows` and `owner_keys` keep in the summary
@@ -364,17 +372,79 @@ def assert_list_pair(answer: Json, hub: HubFake, account: User) -> None:
             assert view == {name: item[name] for name in view}, item["key"]
 
 
+def _item_row(item: Json, *, blocked: bool) -> hub_summary.Row:
+    """The hub's row behind a record's or a shared one's item of one variant (as `for_fable` gave it): its reading
+    from `measured_at`, `unreadable` and the windows of `factors` and `uncounted`, its state and release; `blocked` as
+    the caller names it (the fake keeps no limits)."""
+    windows = tuple(
+        hub_summary.Window(window["window"], float(window["used_percent"]), hub_summary.ms(window["resets_at"]))
+        for window in [*item["factors"], *item["uncounted"]]
+    )
+    at = hub_summary.ms(item["measured_at"])
+    return hub_summary.Row(
+        key=item["key"],
+        source=item["source"],
+        category=item["category"],
+        verdict=item["verdict"],
+        reading=None if at is None else hub_summary.Reading(at, item["unreadable"], windows),
+        usage=None
+        if item["state"] is None
+        else hub_summary.Usage(item["state"], None, hub_summary.ms(item["release"])),
+        fable_usage=None,
+        fable_windows=None,
+        name=None,
+        entry=None,
+        by_file=item["by_file"],
+        blocked=blocked,
+    )
+
+
+def assert_files_and_held(answer: Json) -> None:
+    """In both variants: every token file's item is exactly the one the hub's own functions make of its `entry`
+    (`file_row`, `for_fable`, `subscription()`: its state, release, figure, factors and every other field), and its row
+    is held by the hub's `outlook` exactly when `held` of the preview names it, with that reason. Every record or shared
+    one `held` names is held by `outlook` for that reason, from the row of its item (`_item_row`): one named `blocked`
+    has a part (`_part`: verified, read, readable, a figure) - why it is blocked is a limit the fake does not keep -,
+    one named `unknown_release` is not usable without a release and without a used-up counted window that resets."""
+    now = hub_summary.ms(answer["at"])
+    assert now is not None
+    for name in ("general", "fable"):
+        variant = answer[name]
+        held = {
+            key: item["reason"]
+            for line in variant["preview"]["lines"]
+            for item in line["held"]
+            for key in item.get("subscriptions", [])
+        }
+        for item in variant["subscriptions"]:
+            if item["source"] == "operator":
+                row = hub_summary.for_fable([hub_summary.file_row(item["entry"])], name == "fable")[0]
+                assert hub_summary.subscription(row, now) == item, (name, item["key"])
+            elif item["key"] in held:
+                row = _item_row(item, blocked=held[item["key"]] == hub_summary.HELD_BLOCKED)
+            else:
+                continue
+            found = hub_summary.outlook(row, now)
+            assert (None if found is None else found.held) == held.get(item["key"]), (name, item["key"])
+
+
 def assert_hub_order(answer: Json, hub: HubFake | None = None, account: User | None = None) -> None:
     """What the hub's order allows in both variants: the rows by source (`SOURCES`), the token files by label; every
     section's parts and every list of `held` keep the order of the rows (`held_of` walks them). With the fake hub and
     its user (`hub`, `account`; every test but the robustness ones) also the list beside it: `owner_requests` is exactly
     the keys `requested` gives from the needs of the list, in the order of the rows, with their number, and the
-    readings of the list are those of the answer (`assert_list_pair`)."""
+    readings of the list are those of the answer (`assert_list_pair`); and every token file's row and every row `held`
+    names are the hub's (`assert_files_and_held`).
+
+    Not checked here: why a record or a shared one is blocked (a limit, of which the fake keeps none); whether `outlook`
+    holds a record or a shared one that `held` does not name; the totals and headlines of the sections; `orders`; the
+    values and milestones of `preview`; `ahead`; `history`; the category of a record (its sealed use)."""
     if hub is not None:
         assert account is not None
         keys = requested(answer, state_of(hub).needs)
         assert answer["owner_requests"] == {"count": len(keys), "subscriptions": keys}
         assert_list_pair(answer, hub, account)
+        assert_files_and_held(answer)
     for variant in (answer["general"], answer["fable"]):
         rows = variant["subscriptions"]
         order = [row["key"] for row in rows]
@@ -394,9 +464,9 @@ def beside(hub: HubFake, account: User, answer: Json, *, grant: bool = True) -> 
     summary gets the reading its item comes from (`listed_reading`; the primary record's under its owner): none for one
     without a measurement or with a token file's reading (`by_file`). Every row of source `shared` is a row of
     `shared`, usable through the pool, with its reading without the measuring device and the `state` and `fable_state`
-    the hub derives from it (`listed_state`; `hold`'s blocked one: not usable, `release` null). The fake list names no
-    `state` of an own record (the tool reads none). The summary's `owner_requests` is the hub's from the same rows and
-    the needs of the list (`requested`), so the pair is one the hub can send (`assert_list_pair`); call it once the
+    the hub derives from it (`listed_state`; `hold`'s blocked one: not usable, with the release `blocked_usage` gives).
+    The fake list names no `state` of an own record (the tool reads none). The summary's `owner_requests` is the hub's
+    from the same rows and the needs of the list (`requested`), so the pair passes `assert_hub_order`; call it once the
     needs are set (`grant` false for a later answer of the same test: the platform log grants the role once)."""
     if grant:
         operator(hub, account)

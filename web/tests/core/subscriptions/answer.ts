@@ -500,9 +500,10 @@ export function assertListItems(list: Json): void {
  * - what the list allows on its own (`assertListItems`);
  * - the order of the own records in both (`assertRecordOrder`);
  * - a verified record with a reading and the need `provider_refused` is refused by its provider, so the summary shows
- *   it `exhausted` at 0 % (`usage_of` with the block), its release and the figure's `at` the latest later reset of a
- *   used-up counted window of its listed reading, none without one (`blockedRelease`: `subscription_state` of
- *   `further_usage`/`own_usage` with a block without an end); one the hub does not verify has no state;
+ *   it `exhausted` at 0 % (`usage_of` with the block), its release and the figure's `at` the one `blockedRelease`
+ *   gives for its listed reading (`subscription_state` of `further_usage`/`own_usage` with a block without an end); the
+ *   stubs keep no other limit - the primary record's device limit (`quota_limit`), which `own_release` adds with its
+ *   own end - and such a stub fails this check; one the hub does not verify has no state;
  * - a verified record's `state` (`fable_state` in the variant `fable`) of the list, where the stub names one, is the
  *   summary row's: `usable` or `exhausted`, with its release (`usage_of`);
  * - a record of the summary has the list's reading: `measured_at` its `fetched_at` (none without one), unless it takes
@@ -613,7 +614,8 @@ const isFable = (window: string): boolean =>
  * windows at `at`, in ms, null for none (`subscription_state` with `limited` and no `until`, `_usage`): the latest of
  * "now" and every later reset of a used-up counted window - the 5 hours and the week, with `fable` also the week of
  * Fable -, shown as none when that is "now". With `fable` a used-up counted window without a known reset blocks for an
- * unknown time: none.
+ * unknown time: none. For the primary record this holds while its device reported no limit (`quota_limit`, which
+ * `own_release` adds with its own end); the stubs keep none.
  */
 export function blockedRelease(windows: readonly Json[], at: number, fable: boolean): number | null {
   const counted = (window: string) => window === 'five_hour' || window === 'seven_day' || (fable && isFable(window));

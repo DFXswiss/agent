@@ -54,8 +54,8 @@ export class SubHub {
     };
     t.client.on('GET /v1/me/subscriptions', () => this.list());
     // the figures of "My subscriptions" as the hub builds them from the same rows (the figures themselves are the
-    // subject of tests/ui/subscriptions.test.tsx), checked with the list beside them, so this hub never serves a pair
-    // the real one cannot send (`assertListPair`)
+    // subject of tests/ui/subscriptions.test.tsx), checked with the list beside them, so this hub serves no pair that
+    // `assertListPair` refuses
     t.client.on(SUMMARY, () => {
       const found = this.summary();
       assertListPair(this.list(), found);
@@ -69,14 +69,16 @@ export class SubHub {
     return [...this.rows.entries()].sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0));
   }
 
-  /** Whether the hub verifies the record (`verdict.py`, step 2): its author is the user or the world's device. */
+  /** Whether the hub verifies the record, as this hub decides it: by step 2 of `verdict.py` alone (its author is a
+   *  writer of the owner's records - here the user or the world's device); steps 1 and 3 are not modelled. */
   private verified(row: Row): boolean {
     const header = (row.record as Sealed | undefined)?.header as Record<string, unknown> | undefined;
     return header?.author === this.t.me.id || header?.author === this.t.device.id;
   }
 
   /** `GET /v1/me/subscriptions` (`rows_for`): the rows in the hub's order with their readings and the need the hub
-   *  names (`need_of`): an unreadable reading without a stored need asks for a login since that reading. */
+   *  names (`need_of`): an unreadable reading without a stored need and without a block asks for a login since that
+   *  reading; this hub keeps neither a stored need nor a block. */
   list() {
     return {
       subscriptions: this.ordered().map(([id, row]) => ({
@@ -98,7 +100,8 @@ export class SubHub {
   /** `GET /v1/me/subscriptions/summary` from the same rows: each in the hub's order, its `measured_at` and
    *  `unreadable` from its reading, `unverifiable` where the hub does not verify it, and `owner_requests` the verified
    *  ones whose need names a blocker (`owner_keys`: here the unreadable ones). Every record stands in "DFX Workspace"
-   *  and no state or figure is named (the category of a verified record follows its sealed use, its state its windows;
+   *  and no state or figure is named (the category of a verified record follows its sealed use, its state its windows
+   *  and the limits the hub keeps;
    *  the tests of this hub read neither, and the checks do not ask for them). */
   summary() {
     const at = Date.parse(TS);
