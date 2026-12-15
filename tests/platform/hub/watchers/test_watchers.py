@@ -9,7 +9,6 @@ from __future__ import annotations
 from typing import Any
 
 from agent_hub.orgs import logs
-from agent_hub.platform import log as platform_log
 from agent_hub.watchers import store
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -263,7 +262,7 @@ def test_nothing_tells_of_a_task_the_caller_cannot_read(board: Board) -> None:
 def test_a_support_person_reads_the_task_and_does_not_watch_it(board: Board) -> None:
     """Watching is for the members of the workgroup: nothing of work management is released to support (invariant
     16)."""
-    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS, platform_log.CACHE):
+    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS):
         cache.clear()
     scene = board.scene
     person = scene.world.user()
