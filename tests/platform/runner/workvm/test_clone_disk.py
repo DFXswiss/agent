@@ -14,9 +14,10 @@ from psycopg.rows import dict_row
 from agent_runner import vm_size
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
+from agent_runner.vm import capacity
 from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import manager as manager_module
-from agent_runner.workvm import records
+from agent_runner.workvm import records, service
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.records import Pooled
 
@@ -158,6 +159,27 @@ def test_the_disk_check_counts_a_pool_entry_with_the_disk_of_its_base(world: Wor
         return await vms.can_start(1)
 
     assert world.run(again) is True
+
+
+def test_the_room_of_the_device_counts_a_pool_entry_with_the_disk_of_its_base(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #1304 (ADR-1085 D3, no quota): with a 70 GiB base the pool entry holds 70 GiB and a 1-core clone
+    needs 70 GiB; a volume of 40 (reserve) + 70 + 69 GiB leaves 69 GiB, so the clone does not fit - counted with the
+    60 GiB of the pool's cores it would. The report of the slots counts the same disk."""
+    on_class(world, vm_size.M6)
+    assert world.image is not None
+    image = world.image
+    world.known_bases[image] = 70
+    monkeypatch.setattr(service, "disk_total_gib", lambda _home: capacity.HOST_DISK_RESERVE_GIB + 70 + 69)
+
+    async def body(vms: WorkVms) -> tuple[bool, int, int]:
+        vms.deps.disk_room_gib = service.disk_room_of(vm_size.M6, vms.deps.db, lambda: "/home")
+        await records.pool_add(vms.deps.db, Pooled("wp-t-pool", 0, image, 8192, "ready", START))
+        fits = await vms.can_start(1)
+        return fits, vms.pool_gib, (await vms.slot_state()).disk_used_gib
+
+    assert world.run(body) == (False, 70, 70)
 
 
 def test_a_pool_entry_assigned_books_the_disk_of_the_base(world: World) -> None:

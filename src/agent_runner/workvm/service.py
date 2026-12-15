@@ -68,7 +68,7 @@ from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import POOL_CPUS, VOLUME_POLL, Deps, Identity, Settings, WorkVms
+from agent_runner.workvm.manager import VOLUME_POLL, Deps, Identity, Settings, WorkVms
 from agent_runner.workvm.manager import port_free as manager_port_free
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
@@ -695,19 +695,19 @@ class VolumeCheck:
             self.log("runner.workvm volume_restored")
 
 
-def disk_room_of(vm_class: str, db: Any, home: Callable[[], str]) -> Callable[[], Awaitable[int | None]]:
+def disk_room_of(vm_class: str, db: Any, home: Callable[[], str]) -> Callable[[int], Awaitable[int | None]]:
     """`Deps.disk_room_gib` of the device: the disk a new VM may still be promised (ADR-1085 D3,
     `vm.capacity.disk_room_gib`) - the volume of the workgroup VMs `home()` (its APFS container, which the volume of the
     slot homes shares) less the host reserve, less the disks of every workgroup VM, work VM and pool entry that is not
-    deleted, also of a stopped one. None (no bound) on a device of a class that is not sold (M5): only the sold class
-    never overbooks the disk, so such a device holds as many VMs as before the packages."""
+    deleted, also of a stopped one; each pool entry with `pool_gib`, the disk a pool clone holds (`WorkVms.pool_gib`).
+    None (no bound) on a device of a class that is not sold (M5): only the sold class never overbooks the disk, so such
+    a device holds as many VMs as before the packages."""
 
-    async def disk_room_gib_now() -> int | None:
+    async def disk_room_gib_now(pool_gib: int) -> int | None:
         if vm_size.overcommit(vm_class):
             return None
         total = await asyncio.to_thread(disk_total_gib, home())
-        pool_disk = vm_size.disk_gib(POOL_CPUS, vm_class)
-        promised = await vm_records.disk_promised(db) + await records.disk_in_use(db, pool_disk)
+        promised = await vm_records.disk_promised(db) + await records.disk_in_use(db, pool_gib)
         return disk_room_gib(total, promised)
 
     return disk_room_gib_now

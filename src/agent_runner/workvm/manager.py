@@ -654,9 +654,10 @@ class Deps:
     device_name: Callable[[str], Awaitable[str | None]] = field(default_factory=lambda: _no_name)
     """The name of this device in an organization (its ID): the label of its `device.profile`, as `list_members`
     shows the device (`service.DeviceName`); None while it has none."""
-    disk_room_gib: Callable[[], Awaitable[int | None]] = field(default_factory=lambda: _no_disk_room)
+    disk_room_gib: Callable[[int], Awaitable[int | None]] = field(default_factory=lambda: _no_disk_room)
     """The disk a new VM of any kind may still be promised on this device (`vm.capacity.disk_room_gib`: the VM volume
-    less its host reserve less the disks of every VM that is not deleted); None: unknown, no bound."""
+    less its host reserve less the disks of every VM that is not deleted, each pool entry with the GiB given, the disk a
+    pool clone holds: `WorkVms.pool_gib`); None: unknown, no bound."""
     spawn: Callable[[WorkVm, Sequence[str]], Awaitable[Any]] = field(default_factory=lambda: _no_spawn)
     """Starts a long-lived process in a VM (the relay of a job's SSH agent socket, ADR-904 stage S1d); default: none."""
     audit: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None
@@ -897,7 +898,7 @@ async def _no_name(_org_id: str) -> str | None:
     return None
 
 
-async def _no_disk_room() -> int | None:
+async def _no_disk_room(_pool_gib: int) -> int | None:
     return None
 
 
@@ -943,6 +944,10 @@ class WorkVms:
 
     def __init__(self, deps: Deps) -> None:  # noqa: PLR0915 - one statement per piece of the manager's state
         self.deps = deps
+        self.pool_gib = deps.settings.sizes[POOL_CPUS][2]
+        """The disk a pool entry holds: a pool clone of the current image's base (`_clone_disks`, set before every
+        pool fill and every disk check), until then that of the pool's cores; the disk sums count each entry with it
+        (`_disk_fits`, `Deps.disk_room_gib`, `slot_state`, `capacity.usage`)."""
         self.locks: dict[str, asyncio.Lock] = {}
         self.queue: list[Waiter] = []
         self.released = asyncio.Event()
@@ -2045,7 +2050,7 @@ class WorkVms:
             len(self.queue),
             memory_free_mib=max(0, await self.deps.free_memory_mib()),
             cpu_load=await self.deps.admission.cpu_load(),
-            disk_used_gib=await records.disk_in_use(self.deps.db, self.deps.settings.sizes[POOL_CPUS][2]),
+            disk_used_gib=await records.disk_in_use(self.deps.db, self.pool_gib),
             kinds=await self.deps.admission.summary(),
             unresponsive=self.unresponsive(),
             cpu_idle_cores=None if self.deps.admission.sample is None else self.deps.admission.sample.idle_cores,
@@ -2107,9 +2112,10 @@ class WorkVms:
 
     async def _clone_disks(self, cpus: int, image: str) -> tuple[int, int]:
         """The disk of a new clone of `cpus` cores and the disk of a pool entry, both clones of the base of `image`
-        (`_clone_gib`); asked before `slot_lock`."""
+        (`_clone_gib`, kept as `pool_gib`); asked before `slot_lock`."""
         base_gib = await self.deps.base_disk_gib(image)
-        return self._clone_gib(cpus, base_gib), self._clone_gib(POOL_CPUS, base_gib)
+        self.pool_gib = self._clone_gib(POOL_CPUS, base_gib)
+        return self._clone_gib(cpus, base_gib), self.pool_gib
 
     async def _insert(self, row: WorkVm) -> WorkVm:
         try:
@@ -2285,7 +2291,7 @@ class WorkVms:
                 await self._step("pool_pass", "pool_entry", self._drop(entry))
         if image is None or self.queue:
             return 0
-        disk_gib = self._clone_gib(POOL_CPUS, await self.deps.base_disk_gib(image))  # before `slot_lock`
+        disk_gib, _pooled = await self._clone_disks(POOL_CPUS, image)  # before `slot_lock`
         async with self.slot_lock:
             slot = await self._free_slot()
             if (
@@ -2334,24 +2340,23 @@ class WorkVms:
         except Exception as error:  # the sweep deletes the instance as an orphan later (HOT-59)
             self.deps.log(f"runner.workvm pool_delete_failed slot={entry.slot} {self._unexpected(error)}")
 
-    async def _disk_fits(self, disk_gib: int, cpus: int, count: int = 1, *, pool_gib: int | None = None) -> bool:
+    async def _disk_fits(self, disk_gib: int, cpus: int, count: int = 1, *, pool_gib: int) -> bool:
         """The disk of `count` new VMs of `cpus` cores (`disk_gib` together) fits the device (the disks of every VM that
         is not deleted, of every kind, stay within the VM volume less its host reserve: `Deps.disk_room_gib`, ADR-1085
         D3 - only on a device of the sold class) and the work VMs' own quota (`WORKVM_DISK_QUOTA_GIB`, when configured).
-        The quota counts each pool entry with `pool_gib`, the disk a pool clone of the current image's base holds
-        (`_clone_gib`, asked by the caller before `slot_lock`; entries of another image go in `pool_pass`), else with
-        the disk of the pool's cores. On a device of a class that is not sold (M5) the quota counts every VM with the
-        disk of its former size (`vm_size.former_disk_gib`, `records.former_disk_in_use`): the disks follow the cores
-        now, and the quota must not hold back a VM it let through before the packages."""
-        room = await self.deps.disk_room_gib()
+        Both count each pool entry with `pool_gib`, the disk a pool clone of the current image's base holds
+        (`_clone_disks`, asked by the caller before `slot_lock`; entries of another image go in `pool_pass`). On a
+        device of a class that is not sold (M5) the quota counts every VM with the disk of its former size
+        (`vm_size.former_disk_gib`, `records.former_disk_in_use`): the disks follow the cores now, and the quota must
+        not hold back a VM it let through before the packages."""
+        room = await self.deps.disk_room_gib(pool_gib)
         if room is not None and room < disk_gib:
             return False
         settings = self.deps.settings
         if settings.disk_quota_gib == 0:
             return True
         if not vm_size.overcommit(settings.vm_class):
-            pooled = settings.sizes[POOL_CPUS][2] if pool_gib is None else pool_gib
-            used, need = await records.disk_in_use(self.deps.db, pooled), disk_gib
+            used, need = await records.disk_in_use(self.deps.db, pool_gib), disk_gib
         else:
             used, need = await records.former_disk_in_use(self.deps.db), count * vm_size.former_disk_gib(cpus)
         return used + need <= settings.disk_quota_gib

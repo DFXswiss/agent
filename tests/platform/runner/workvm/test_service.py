@@ -32,6 +32,7 @@ from agent_runner import admission, vm_size
 from agent_runner.sessions import moving
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
+from agent_runner.vm import capacity
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lima import Lima, LimactlRun
 from agent_runner.workvm import accounts, firewall, records, service
@@ -1210,6 +1211,27 @@ def workvm_row(workvm_id: str, *, slot: int, state: str, memory_mib: int) -> Wor
 
 async def insert_workvm(db: Any, vm: WorkVm) -> None:
     await records.insert(db, vm)
+
+
+def test_the_disk_room_counts_each_pool_entry_with_the_disk_given(
+    monkeypatch: pytest.MonkeyPatch, store_dsn: str
+) -> None:
+    """ADR-1085 D3, review of #1304: the room of the device (`disk_room_of`) counts a pool entry with the disk a pool
+    clone holds (`WorkVms.pool_gib`, 70 GiB from a larger base), not the 60 GiB of the pool's cores; none on M5."""
+    monkeypatch.setattr(service, "disk_total_gib", lambda _home: 300)
+
+    async def run() -> list[int | None]:
+        db = await open_pool(store_dsn)
+        try:
+            await records.pool_add(db, records.Pooled("agent-pool", 0, "img", 8192, "ready", AT))
+            room = service.disk_room_of(vm_size.M6, db, lambda: "/home")
+            unbound = service.disk_room_of(vm_size.M5, db, lambda: "/home")
+            return [await room(70), await room(60), await unbound(70)]
+        finally:
+            await db.close()
+
+    reserve = capacity.HOST_DISK_RESERVE_GIB
+    assert asyncio.run(run()) == [300 - reserve - 70, 300 - reserve - 60, None]
 
 
 def test_free_memory_counts_held_workgroup_vms_and_work_vms(
