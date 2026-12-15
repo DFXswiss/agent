@@ -6,9 +6,10 @@ RAM (`records.MEMORY_STATES`) and the warm pool entries count against the VM bud
 task and session VMs (`WorkVms.idle`) are reported as *yielding* (they hold no room another VM needs, a workgroup VM
 gets their room at once; before ADR-364 only the pool did, so 18 idle work VMs held the room of a busy host), and
 `RECLAIM` gives a workgroup VM the room of the pool and of the idle VMs (`WorkVms.give_way`). A work VM with running
-work keeps its RAM - running work is never ended - so it counts as held. The VMs and pool entries that boot or started
-less than `vm.capacity.SETTLE_S` ago are reported as *settling* (`records.settling_mib`): the measured room of a
-measured host is cut by them, because their guests have not touched their memory yet (ADR-364 addendum of 2026-12-15).
+work keeps its RAM - running work is never ended - so it counts as held. The pool entries that still boot are reported
+as *settling* (`records.settling_mib`): the room of a measured host is cut by them, because their guests have not
+touched their memory yet; the VMs started for a request settle in the device's admission (`Admission.settling_mib`,
+ADR-364 addendum of 2026-12-15).
 
 The disks of every work VM that is not deleted (also a stopped one) and of the pool entries are the area's `disk_gib`:
 the work VMs' side of the device's disk sum (`vm.capacity.disk_room_gib`, ADR-1085 D3).
@@ -16,7 +17,6 @@ the work VMs' side of the device's disk sum (`vm.capacity.disk_room_gib`, ADR-10
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner import vm_size
@@ -46,7 +46,7 @@ async def usage(context: Any) -> Usage:
         yielding_vms=len(pooled) + len(idle),
         yielding_mib=sum(entry.memory_mib for entry in pooled) + sum(vm.memory_mib for vm in idle),
         disk_gib=await records.disk_in_use(db, vm_size.disk_gib(POOL_CPUS, _vm_class(context))),
-        settling_mib=records.settling_mib(live, pooled, datetime.now(UTC)),
+        settling_mib=records.settling_mib(pooled),
     )
 
 

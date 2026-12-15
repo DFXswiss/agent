@@ -469,14 +469,16 @@ class VmEnv:
         return deleted
 
     async def capacity(self, in_flight: int = 0) -> Capacity:
-        """The device's capacity now: the VM rows, the other areas and the memory the host really uses (ADR-364)."""
+        """The device's capacity now: the VM rows, the other areas, the VMs of every kind still settling in the
+        device's admission (`Admission.settling_mib`, ADR-364 addendum of 2026-12-15) and the memory the host really
+        uses (ADR-364)."""
         return compute(
             physical_mib=self.physical_mib(),
             reserve_mib=self.settings.memory_reserve_mib,
             vm_memory_mib=self.settings.memory_mib,
             vms=await records.slot_rows(self.db),
             in_flight=in_flight,
-            other=await self.other_usage(),
+            other=await self.other_usage() + Usage(settling_mib=self.admission.settling_mib()),
             measured_used_mib=await self.blocking(self.measured_used_mib),
         )
 

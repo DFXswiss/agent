@@ -8,7 +8,8 @@ for 38 VMs) and every task that started a subprocess failed with `EMFILE`.
 its libraries, logs and hub connections, one per store connection (`store.pool.store_size`, write and read lane
 together), and `FILES_PER_VM` for every VM the host may ever run (`max_vms`: the count ceiling of `vm.capacity`,
 `MEMORY_OVERCOMMIT` times the memory in VMs of `MIN_VM_MIB` with their host share, which the admission keeps also on
-a measured host; session and work VMs alike). Measured: 38 VMs held about 100 descriptors beside the store, under 3 per VM; `FILES_PER_VM` is 16.
+a measured host; session and work VMs alike). Measured: 38 VMs held about 100 descriptors beside the store, under 3
+per VM; `FILES_PER_VM` is 16.
 **Limit** (`limit_for`): `RESERVE_FACTOR` times the need, at least `FLOOR`, rounded up to `STEP`.
 
 The limit is set three times: both writers of the LaunchDaemon put it into `SoftResourceLimits` (`plist_limit`, from

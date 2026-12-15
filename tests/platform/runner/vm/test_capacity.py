@@ -249,18 +249,35 @@ def test_a_measured_host_keeps_the_count_ceiling_the_open_files_are_sized_for() 
     assert mixed.fits(1) is False
 
 
-def test_work_vms_settle_for_a_while_after_their_start() -> None:
-    """The work VMs and pool entries that boot, or started less than `SETTLE_S` ago, are settling with their whole
-    memory and host share (`workvm.records.settling_mib`)."""
+def test_every_started_vm_settles_in_the_admission_for_a_while() -> None:
+    """Review of DFXswiss/agent#1313: a VM settles from its real start - a new VM and a stopped one started again alike,
+    of every kind - for `SETTLE_S` (`Admission.started`, `Admission.settling_mib`); the warm pool entries of the work
+    VMs, which start without the admission, settle while they boot (`workvm.records.settling_mib`)."""
+    from agent_runner import admission  # noqa: PLC0415 - the device's admission, only here
     from agent_runner.workvm import records as workvm_records  # noqa: PLC0415 - the work VM area, only here
 
-    def vm(state: str, age_s: float) -> SimpleNamespace:
-        return SimpleNamespace(state=state, created_at=NOW - timedelta(seconds=age_s), memory_mib=8192)
+    now = [1000.0]
 
-    live = [vm("running", 60), vm("running", capacity.SETTLE_S + 1), vm("starting", 3600), vm("stopping", 30)]
-    pooled = [vm("starting", 5), vm("ready", capacity.SETTLE_S + 60)]
-    assert workvm_records.settling_mib(live, pooled, NOW) == 4 * VM  # type: ignore[arg-type]
-    assert workvm_records.settling_mib([], [], NOW) == 0
+    async def idle() -> float:
+        return 0.0
+
+    gate = admission.Admission(cpu_load=idle, clock=lambda: now[0])
+    asyncio.run(gate.started(admission.SESSION, memory_mib=VM))
+    now[0] += 60
+    asyncio.run(gate.started(admission.WORK, memory_mib=VM))  # e.g. a stopped work VM started again
+    asyncio.run(gate.started(admission.WORK))  # a start that names no memory settles nothing
+    assert gate.settling_mib() == 2 * VM
+    now[0] += capacity.SETTLE_S - 60
+    assert gate.settling_mib() == VM  # the first one settled
+    now[0] += 60
+    assert gate.settling_mib() == 0
+
+    def entry(state: str) -> SimpleNamespace:
+        return SimpleNamespace(state=state, created_at=NOW, memory_mib=8192)
+
+    pooled: Any = [entry("starting"), entry("running"), entry("starting")]
+    assert workvm_records.settling_mib(pooled) == 2 * VM
+    assert workvm_records.settling_mib([]) == 0
 
 
 def test_the_host_memory_is_read_from_vm_stat() -> None:

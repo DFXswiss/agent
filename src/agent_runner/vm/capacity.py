@@ -108,9 +108,10 @@ class Usage:
     """The disks of every VM of the area that is not deleted - running, stopped or in a warm pool (`disk_room_gib`,
     ADR-1085 D3)."""
     settling_mib: int = 0
-    """Of `memory_mib`, the memory and host share of the VMs admitted but not settled yet (booting, or started less than
-    `SETTLE_S` ago): a guest touches its memory lazily, so the measurement does not show them yet and the real room is
-    cut by them while the host is measured (ADR-364 addendum of 2026-12-15)."""
+    """The memory and host share of the VMs not settled yet (started less than `SETTLE_S` ago,
+    `admission.Admission.settling_mib`, or a work VM pool entry that boots): a guest touches its memory lazily, so the
+    measurement does not show them yet and the real room is cut by them while the host is measured (ADR-364 addendum
+    of 2026-12-15)."""
 
     def __add__(self, other: Usage) -> Usage:
         return Usage(

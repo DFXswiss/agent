@@ -675,12 +675,12 @@ def workvms_for(context: Any) -> WorkVms | None:
 
     async def free_memory_mib() -> int:
         """The RAM a new VM may take now (ADR-364), negative when the host is short: the memory the host really has
-        free beyond its base need, less the work VMs still settling (`records.settling_mib`; `vm.capacity.compute`,
-        addendum of 2026-12-15; without a measurement the bounded promise of the VMs of every kind counts), less a
-        workgroup VM admitted and in flight."""
+        free beyond its base need, less the VMs of every kind still settling (`Admission.settling_mib`) and the pool
+        entries that boot (`records.settling_mib`; `vm.capacity.compute`, ADR-364 addendum of 2026-12-15; without a
+        measurement the bounded promise of the VMs of every kind counts), less a workgroup VM admitted and in flight."""
         live = await records.live(db, *records.MEMORY_STATES)
         pooled = await records.pool(db)
-        settling = records.settling_mib(live, pooled, datetime.fromtimestamp(wall(), UTC))
+        settling = records.settling_mib(pooled) + device_admission.settling_mib()
         found = compute(
             physical_mib=int(physical_memory_mib()),
             reserve_mib=config.memory_reserve_mib,

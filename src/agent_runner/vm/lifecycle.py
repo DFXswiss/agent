@@ -1340,7 +1340,7 @@ class VmManager:
                     await self._give_room(short, wg_id, size, evict=evict)
             # the boot: the core counts from now, and a cancellation below gives this booking back (review 2, 70b85912)
             booked = self.env.admission.rebook(booked)
-            await self.env.admission.started(SESSION, booked=True)
+            await self.env.admission.started(SESSION, booked=True, memory_mib=footprint)
         except BaseException:
             self.reserved -= 1
             self.reserved_mib -= footprint

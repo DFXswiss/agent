@@ -1566,7 +1566,8 @@ class WorkVms:
                         row = build(slot)
                         waiter.workvm_id = row.id
                         inserted = await self._insert(row)
-                        await self.deps.admission.started(kind)  # it boots: the next one sees its cores taken
+                        # it boots: the next one sees its cores taken and its memory settling
+                        await self.deps.admission.started(kind, memory_mib=vm_footprint_mib(memory_mib))
                         # only a VM whose row exists; an implicit start names the earlier time of its call
                         self.requested.setdefault(inserted.id, requested)
                         return inserted
@@ -2914,7 +2915,8 @@ class WorkVms:
                         raise _Gone
                     if fits:
                         mine = True  # from here on an exit before `_start_stopped` puts the row back
-                        await self.deps.admission.started(waiter.kind)  # it boots: the next one sees its cores taken
+                        # it boots: the next one sees its cores taken and its memory settling
+                        await self.deps.admission.started(waiter.kind, memory_mib=vm_footprint_mib(vm.memory_mib))
                         return current
                 # no pool entry goes while the volume is away: its deletion would count as done (`volume_away`)
                 if not await self.volume_away() and (
