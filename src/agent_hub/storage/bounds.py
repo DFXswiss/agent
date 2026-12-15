@@ -14,8 +14,9 @@ of four kinds:
 
 Rule E-66 (the hub does not delete, `agent_hub.storage.history`): a row the hub removes from a live table is kept -
 the bulk tables move it to their archive `<table>_removed`, the others copy it into `row_history`; both are records
-that no reader loads, removed only by hand with `agent-hub storage-cleanup` (#1127) and, for the six bulk archives,
-once by `20261215011719_empty_six_archives`, so the bounds above are bounds on what the readers load. Decision B
+that no reader loads, removed only by hand with `agent-hub storage-cleanup` (#1127) where a class names the table,
+and for the six archives `20261215011719_empty_six_archives` names (not `context_object_removed`,
+`attachment_object_removed`) once by it, so the bounds above are bounds on what the readers load. Decision B
 of 2026-12-14 (`history.NARROWED_BY`): the chunks of a checkpoint a newer complete checkpoint of its session
 supersedes and the samples a rollup took in go without a copy, every other chunk and sample still moves
 (`history.ARCHIVED_WHEN`); receipts and nonces are deleted without a copy (`history.NOT_ARCHIVED`) - for these two
@@ -35,6 +36,22 @@ from agent_hub.storage.history import ARCHIVED, NOT_ARCHIVED
 KINDS = ("retention", "latest", "entity", "record")
 _ARCHIVE_CLASS = {"outbox_receipt": "receipt-archive", "request_nonce": "nonce-archive"}
 """The class of `agent-hub storage-cleanup` that removes the rows of each archive of `NOT_ARCHIVED`."""
+_EMPTIED = "once by 20261215011719_empty_six_archives"
+_ARCHIVE_REMOVAL = {
+    "context_object": "never removed",
+    "context_chunk": f"removed only by hand by the class checkpoint-superseded (#1127), and {_EMPTIED}",
+    "attachment_object": "never removed",
+    "attachment_chunk": f"removed only {_EMPTIED}; no class removes them",
+    "metric_sample": (
+        f"removed only by hand by the classes sample-archive and sample-unrolled-expired (#1127), and {_EMPTIED}"
+    ),
+    "metric_rollup": f"removed only {_EMPTIED}; no class removes them",
+}
+"""How the rows of each archive of `ARCHIVED` go (`agent_hub.storage.classes.CLASSES` and the migration
+`20261215011719_empty_six_archives`, which empties six archives, not `context_object_removed` and
+`attachment_object_removed`)."""
+if set(_ARCHIVE_REMOVAL) != set(ARCHIVED) or set(_ARCHIVE_CLASS) != set(NOT_ARCHIVED):
+    raise RuntimeError("bounds: every archive of history.ARCHIVED and NOT_ARCHIVED needs its removal")
 
 GROWING = frozenset(
     {
@@ -157,8 +174,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         **{
             f"{table}_removed": (
                 "record",
-                f"E-66: the rows the retention of {table} removed, removed only by hand with agent-hub storage-cleanup"
-                " (#1127), and once by 20261215011719_empty_six_archives; no reader loads them",
+                f"E-66: the rows the retention of {table} removed, {_ARCHIVE_REMOVAL[table]}; no reader loads them",
             )
             for table in ARCHIVED
         },
@@ -166,7 +182,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             f"{table}_removed": (
                 "record",
                 f"E-66: the rows the retention of {table} moved here until 20261214164822_narrow_archives; no new"
-                f" rows; removed only by hand by the class {_ARCHIVE_CLASS[table]}; no reader loads them",
+                f" rows; removed only by hand by the class {_ARCHIVE_CLASS[table]}, and {_EMPTIED}; no reader loads"
+                " them",
             )
             for table in NOT_ARCHIVED
         },
