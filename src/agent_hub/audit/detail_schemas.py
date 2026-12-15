@@ -2608,6 +2608,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.central_secrets": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
+    "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},

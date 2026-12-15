@@ -14,7 +14,6 @@ import pytest
 from agent_hub.glance import read
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.orgs.support import new_id
 
 REPOS, PULLS, CALLS = 50, 1000, 200
 P95_SECONDS = 0.100
@@ -57,8 +56,20 @@ def test_a_glance_stays_below_100_ms_at_the_95th_percentile(ops: Ops) -> None:
     created, _session = ops.session()
     task = UUID(created)
     [(org,)] = ops.desk.rows("SELECT org_id FROM hub.task WHERE id = %s", created)
-    # the links of another task (a task ID only: the rows name no task by a foreign key)
-    other = new_id()
+    # the links of another task of the organization, with other first eight hex digits (a row of a task the hub does
+    # not know is skipped by the rule of ADR-1137 section 6, so the other task exists)
+    other = f"0bbbbbbb{created[8:]}"
+    columns = [
+        str(row[0])
+        for row in ops.desk.rows(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = 'task'"
+            " ORDER BY ordinal_position"
+        )
+    ]
+    copied = ", ".join("%s" if c == "id" else "number + 100000" if c == "number" else c for c in columns)
+    ops.desk.execute(
+        f"INSERT INTO hub.task ({', '.join(columns)}) SELECT {copied} FROM hub.task WHERE id = %s", other, created
+    )
     params = {"org": org, "now": FIXED_NOW, "task": task, "other": other, "prefix": f"{created[:8]} - "}
     with ops.hub.pool.connection() as connection, connection.transaction():
         for statement in SEED.split(";"):

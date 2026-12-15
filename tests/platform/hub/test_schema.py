@@ -1302,6 +1302,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("read_at", TS),
         ("written_by", T),
         ("delivery_seq", BI),
+        ("claimed", BOOL),
     ],
     "core_check": [
         ("id", U),
@@ -2667,9 +2668,12 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # subject of the one hold of a send, also for an insert of the previous hub code (ADR-904 stages S2a and S2b,
     # migration 20261212090949_hold_subjects), and the guard that keeps a retired device retired (ADR-1006, migration
     # 20261212091414_device_retirement), and the hierarchy and keys of tasks (ADR-906 section 2, migration
-    # 20261212172315_issue_types: the level of a type, the guard of a tree, the topic of a sub-task, the next key)
+    # 20261212172315_issue_types: the level of a type, the guard of a tree, the topic of a sub-task, the next key), and
+    # the claim of a core pull request by its links (ADR-1137 section 7, migration 20261214231556_core_pull_claimed)
     assert functions == sorted(
         [
+            ("core_pull_claimed",),
+            ("core_pull_claimed_now",),
             ("device_presence_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
@@ -3457,6 +3461,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "session_binding_fixed",
         "task_combination_fixed",
         "device_retired_final",
+        "core_pull_claimed",
+        "core_pull_claimed_now",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

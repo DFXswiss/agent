@@ -489,7 +489,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # `core_pull_change` and `core_pull_task` are append-only
         "core_repo": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
-        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq")),),
+        # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed)
+        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq", "claimed")),),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job

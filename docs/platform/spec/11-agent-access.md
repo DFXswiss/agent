@@ -864,7 +864,15 @@ commands and options as `agent-platform <group> --help` lists them):
     Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`), `state_damaged` (`host.json`).
     The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6)
 - Command: `diagnose [--task <id>]`
-  - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry), last transition, with `reason` and `next` from fixed lists
+  - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry), last transition, with `reason` and `next` from fixed lists;
+    a running task is `session_start_stuck` while its newest session has waited more than ten minutes in its start,
+    and `prompt_undelivered` while its queue (`GET /v1/tasks/{task}/queue`) holds a prompt for a session that runs no turn (`idle`, `suspended` or `resuming`, by the row's `session_id` among the task's sessions)
+    that the hub marks `undelivered` for the reason `not_taken` or `session_paused`,
+    or that has waited more than two minutes while its device is online and its session does not hold its prompts on purpose -
+    a follow-up behind a running turn (`session_working`), an offline device (`device_offline`),
+    a session that holds its prompts on purpose (its `state_reason` `model_quota_exhausted`, `credit_exhausted` or `budget_exceeded`,
+    or a model-quota wait the task's attention record names with the reason `quota_wait` or `quota_choice` and the session as `ref_id` - the hub's `wait_until`, which the session rows do not carry -,
+    which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -, else `task_running`
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)
   - Effect: the task's model: `models` prints the hub's one list (`GET /v1/orgs/{org}/models`; without `--org` the only organization, else `org_ambiguous`): the default of the settings, every model of the list with label, `model_id`, its `provider_family` as the hub names it (null when the hub names none or a malformed one;
     ADR-1027 §4), `retires`, context window, output limit, list prices and per access (`subscription`, `operator`, `api_key`, `platform`) whether it offers the model now and why not (`not_offered`, `no_access`, `quota_used_up` with `until`, `not_preferred` when the access preference does not use that access, `dfx_setting` when the fallback settings bar that DFX access, each also as a sentence;
@@ -892,6 +900,22 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: `usage --task` (ADR-477): what the task consumed (`GET /v1/tasks/{task}/consumption`) plus the work VM and Mac runtime and the test runs and jobs with their waiting and run time from the task's sealed events (`machines`;
     a run's cores and memory from the hub's `sizes`), the reserved capacity as the hub's `vcpu` and `memory` quantities of the USD equivalent (`total.equivalent.resources`), and the USD equivalent at market prices; per session also the Claude subscriptions that served it, named as in `session show` (ADR-103 §5);
     `--order` by a consumption figure lists the largest first with the six figures per row (`core_time` and `memory_peak` null when never measured, last).
+    The category `stalled` (DFXswiss/agent#1258, `agent_platform.stalled`) is found by the person's own client, never by a device or the hub (ADR-820):
+    an `idle` task whose main session is `idle` or `suspended`, whose attention record names the situation `result` or `merge` (or no record),
+    that has no `human.question`, `human.approval` or `person.request` that is not final, no question the hub keeps open and no task captured by its `person.request` that is not closed,
+    and either an own operation that is not final (`operation`) or a newest main-session text whose last three lines announce further own work
+    (`announced`, English and German phrases such as "I'll continue once", "waiting for", "ich warte auf",
+    and "once ... finishes" or "sobald ... fertig" only in a sentence with a first-person subject - I, we, ich, wir -, so "Auto-merge merges it once Review 2 passes." is none;
+    a wait on the reader, where "once", "when", "after", "then", "sobald", "wenn", "nachdem" or "dann" is followed by you or your -
+    du, dich, dir, dein..., euch, euer..., and Sie, Ihnen, Ihr... only capitalised; a lowercase ihr or sie also means its, their or they and is not the reader -, is none either).
+    A subagent is no reason: an idle task never has a working subagent, and one left over idle is no further own work.
+    Only `--overview stalled` of `task overview` and `task list` checks for it and lists that category alone
+    (the hub is asked for `idle` tasks only, nothing of `stalled` is sent to it; a saved view does not take it);
+    a plain list or overview makes no extra read and carries no `stalled` field.
+    Each listed row carries `stalled` `{reason, said?, next}` with the next step `agent-platform task prompt --task <id> --text 'continue'`, the answer `stalled` (the count) and `stalled_complete`:
+    false when a candidate was left unchecked - more than 20 candidates, checked in the list's order (`--order`, newest activity first by default),
+    or a read of its check that the hub refused or answered badly (404, 429, 5xx, `response_invalid`), which never fails the list.
+    Every other category is unchanged.
     Tasks sealed and opened on the user's computer like the web client (`task.meta` with the derived title and `prompt` under the workgroup's current epoch, signed by the identity; reading runs the reader checks and opens with the user's own workgroup key; `--text -` reads stdin;
     the chat includes the work VM runs and states and the guest's `session.error` events, and folds the `waiting` status events of held operations into one card per reason and addressee (`for_user`, else the task owner) with its state and, for that person, the next step:
     `github connect`, or for a repository the connection does not reach (`github_access`, KOR-65) the `action` and the link (`url`) of the one step (install the GitHub App, request an organisation's approval, authorise SSO, create a token, open the repository) (ADR-066); `show` gives the task's runtime;

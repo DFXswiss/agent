@@ -13,7 +13,9 @@ change of a pull request's state, head, draft, CI or class is a row of `hub.core
   merged), base and head branch, head SHA, who merged it and GitHub's four times - when the payload's `updated_at` is
   not older than the stored one. A new head or base makes the merge state not current and the CI of the new head is
   computed from `hub.core_check`; a new pull request is inserted with the fields the payload lacks at their defaults
-  (the reader fills them). A payload without one of these fields writes nothing.
+  (the reader fills them). A payload without one of these fields writes nothing. A new pull request or a changed
+  title also writes the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the
+  repository's claim lock taken before the row's (`tasks.lock_claims`).
 - `check_run`, `check_suite`, `status`: one row of `hub.core_check` per run, suite or status context of a head that is
   the head of a pull request or a listed branch, or that the payload names a pull request for; the newer `updated_at`
   wins (a run's completion, else its start). A run or suite the hub already holds is matched by GitHub's ID, so a
@@ -72,7 +74,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.pulls import derive
+from agent_hub.pulls import derive, tasks
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
 from agent_hub.webhooks import store
@@ -445,7 +447,10 @@ def store_pull(
 
 
 def write_pull(connection: Any, repo: Repo, number: int, *, fields: Mapping[str, Any], seq: int, now: datetime) -> bool:
-    """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer."""
+    """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer. A new pull
+    request or a changed title writes the title's task link in the same transaction (`tasks.link_title`); the
+    repository's claim lock is taken before the row's (`tasks.lock_claims`)."""
+    tasks.lock_claims(connection, repo.id)
     found = _pulls(connection, repo, "number = %s", (number,))
     old = found[0] if found else None
     if old is not None and old["updated_at"] > fields["updated_at"]:
@@ -457,6 +462,8 @@ def write_pull(connection: Any, repo: Repo, number: int, *, fields: Mapping[str,
     if old is not None and (moved or old["base"] != fields["base"]):
         values["mergeable_current"] = False
     store_pull(connection, repo, number, old, values=values, seq=seq, now=now)
+    if old is None or old["title"] != fields["title"]:
+        tasks.link_title(connection, org_id=repo.org_id, pull=(repo.id, number), title=fields["title"], now=now)
     return True
 
 
