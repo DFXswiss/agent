@@ -39,7 +39,10 @@ _ARCHIVE_CLASS = {"outbox_receipt": "receipt-archive", "request_nonce": "nonce-a
 _EMPTIED = "once by 20261215011719_empty_six_archives"
 _ARCHIVE_REMOVAL = {
     "context_object": "never removed",
-    "context_chunk": f"removed only by hand by the class checkpoint-superseded (#1127), and {_EMPTIED}",
+    "context_chunk": (
+        "removed only by hand by the class checkpoint-superseded (#1127) and the classes checkpoint-oversized-archive"
+        f" and log-archive (owner decision of 2026-12-15), and {_EMPTIED}"
+    ),
     "attachment_object": "never removed",
     "attachment_chunk": f"removed only {_EMPTIED}; no class removes them",
     "metric_sample": (
@@ -80,8 +83,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
             " (storage.context_retention); uploads without a chunk for 6 h (contexts.expire); no log and no workspace"
-            " copy is taken any more (owner decision of 2026-12-12), those stored before stay (KONZEPT E-66);"
-            " live rows move to context_object_removed",
+            " copy is taken any more (owner decision of 2026-12-12), those stored before stay (KONZEPT E-66) except"
+            " what the classes checkpoint-oversized, checkpoint-oversized-idle and log-stored remove by hand (owner"
+            " decision of 2026-12-15); live rows move to context_object_removed",
         ),
         "context_chunk": (
             "retention",

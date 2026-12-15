@@ -65,7 +65,7 @@ On 2026-12-12, before the release, `hub.context_chunk` held 28 GB live
 (39,161 complete checkpoints of 1,076 tasks, the largest 454 MB) and `hub.context_chunk_removed` 33 GB.
 The checkpoints
 sealed before stay (rule E-66) until a newer one of their task moves them into the archive under section 1.
-No class of `storage-cleanup` (section 3) touches a live checkpoint; `checkpoint-superseded` takes archived chunks of a
+No class of `storage-cleanup` (section 3) touches a live checkpoint, except `checkpoint-oversized` and `checkpoint-oversized-idle` for those above 32 MiB (owner decision of 2026-12-15); `checkpoint-superseded` takes archived chunks of a
 checkpoint superseded within its session only, and the newest checkpoint of each session always stays.
 
 ## 2. Rollout
@@ -119,7 +119,7 @@ The classes here clean the rows that already sit in the archives, by hand, after
 An archive class works on whichever schema the hub has: where a table it reads does not exist (a hub on which the
 drop ran before `20261214151831_restore_archives`), it reports 0 rows and its line names the missing table
 (`"blocked"`).
-No class deletes attachments, rollups, live checkpoints or `context_object_removed`.
+No class deletes attachments, rollups or `context_object_removed`; only the classes of the stored legacy (below) delete live checkpoints, those above 32 MiB.
 
 The classes (`agent_hub.storage.classes`, in the order an apply takes them):
 
@@ -159,6 +159,19 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
   of `hub.device_response`, not cleaned, E-66) and the pictures inside the context checkpoints stored before that day
   (ADR-072 addendum).
 - `terminal` (`event`): every stored `session.terminal` event through `hub.prune_terminal` (rule E-46, ADR-111 §2).
+
+The classes of the stored legacy follow the owner's decision of 2026-12-15 (ADR-111, second addendum 2026-12-15).
+A live class moves what it removes into the archives through the copy triggers, so name its archive class with it; an apply takes the live classes first:
+
+- `checkpoint-oversized` (`context_object`): a live complete context checkpoint above 32 MiB of a closed or failed task, with its chunks; a reopened task starts from its messages (`context_missing`).
+- `checkpoint-oversized-idle` (`context_object`): the same for an idle task; its next prompt starts from the task's messages.
+- `log-stored` (`context_object`): a stored complete log of a closed, failed or idle task; the run's event stays.
+- `checkpoint-oversized-archive` (`context_chunk_removed`): the archived chunks of a context checkpoint above 32 MiB; the object's row stays.
+- `log-archive` (`context_chunk_removed`): the archived chunks of a log; the object's row stays.
+
+A live class removes one object per transaction, like the job `storage.context_retention`, and repeats its condition in the delete under a share lock on the task's row: a task reopened meanwhile keeps its object, and a task row another transaction holds longer than `--lock-timeout-ms` skips the class (`"skipped": "lock_timeout"`, exit 1, run it again).
+Its line counts objects; `bytes` is the stored size of each object's row and its chunks.
+Then give the space back with `storage-reclaim --table context_chunk --table context_chunk_removed` (section 4).
 
 The former `--phase terminal` and `--phase browser` name the classes `terminal` and `browser-pictures`; without
 `--apply` they are a dry run too.

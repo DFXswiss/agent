@@ -2612,6 +2612,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Auf DEV und STG leert sie ein Archiv, das seit der Wiederherstellung Zeilen gesammelt hat, ebenso; ein leeres berührt sie nicht.
   - **Bleibt:** die Metadaten entfernter Objekte (`context_object_removed`, `attachment_object_removed`), die Kopier-Trigger der Live-Tabellen, jede Live-Tabelle, `hub.row_history`, die Ereignisse und das Audit; die Audit-Kette wird nicht berührt und bleibt prüfbar (`agent-hub audit verify`).
   - **Zurück** nur aus einer Kopie von vor der Migration, etwa dem Wiederherstellungspunkt des Releases ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §8).
+- **Ergänzt am 2026-12-15 (zweiter Entscheid) – die Altlasten der Checkpoints und Protokolle werden gelöscht:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15, in seiner Session): „mach es selbst“, auf die Vorlage, die vor den Grenzen gespeicherten Altlasten zu löschen, soweit Signaturen, Audit-Kette und Wiederherstellbarkeit gewahrt bleiben.
+  - **Was:** Klassen von `agent-hub storage-cleanup`, die der Betrieb von Hand und nur namentlich anwendet.
+    Live-Checkpoints über 32 MiB geschlossener oder gescheiterter Tasks (`checkpoint-oversized`), dieselben ruhender Tasks als eigene Klasse (`checkpoint-oversized-idle`), gespeicherte Protokolle von Tasks, an denen keine Session arbeitet (`log-stored`), und die archivierten Chunks beider (`checkpoint-oversized-archive`, `log-archive`).
+  - **Bleibt:** die Metadaten jedes entfernten Objekts (`context_object_removed`), jedes Ereignis, das Audit und seine Kette, `hub.row_history`.
+  - **Nicht entschieden:** die alten, ungekürzten Inhalte von Ereignissen und die Audit-Zeilen der behobenen Fehler (#1128, #1019); Gründe in [ADR-111](adr/111-bounded-hub-storage.md), zweiter Nachtrag 2026-12-15.
 
 <a id="e-67"></a>
 

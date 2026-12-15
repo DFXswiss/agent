@@ -961,3 +961,39 @@ Migration `20261215011719_empty_six_archives` empties each of the six archives t
 `hub.context_object_removed` and `hub.attachment_object_removed` (the metadata of removed objects), the copy triggers on the live tables, every live table, the audit, the events and `hub.row_history` stay as they are; the audit chain is not touched and stays verifiable.
 On DEV and STG an archive that has collected rows since its restore is emptied as well; an empty one and a fresh database are not touched.
 The rows come back only from a copy taken before, such as the restore point of the release (ADR-618 section 1).
+
+## Addendum 2026-12-15 (second): the stored legacy of live checkpoints and logs is deleted
+
+The owner decided on 2026-12-15, in the owner's session ("mach es selbst"), on the proposal to delete the legacy the hub stored before its bounds, as far as signatures, the audit hash chain and the restore stay intact.
+It is a deviation from rule E-66 for the rows named here, removed by hand with `agent-hub storage-cleanup` and only for the classes the operator names ([runbook hub-storage](../runbooks/hub-storage.md) section 3).
+
+Measured on production on 2026-12-15 (read only):
+
+- Live context checkpoints larger than the bound of 32 MiB (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`), all sealed from 2026-12-03 to 2026-12-10, before the hub refused them: 71 of closed tasks (8.5 GB), 1 of a failed task (0.16 GB), 12 of idle tasks (1.6 GB).
+  The hub refuses such a checkpoint since 2026-12-08; the old ones stay live for 30 days after their task closed, those of an idle task for ever.
+- Stored logs of test runs and work VM jobs (the hub takes none since 2026-12-12): 27,394 of closed tasks (1.4 GB), 683 of failed tasks (75 MB), 15,003 of idle tasks (0.8 GB), 1,259 of working tasks (43 MB).
+  The logs of an idle task never expire.
+
+The classes of `agent_hub.storage.classes`:
+
+- `checkpoint-oversized`: a live complete context checkpoint above 32 MiB of a closed or failed task.
+  A reopened task then starts from its messages (`context_missing`, ADR-072 section 7), as it does 30 days after its close.
+- `checkpoint-oversized-idle`: the same for an idle task, a class of its own so that it is decided apart: the task's next prompt starts from its messages instead of the conversation.
+- `log-stored`: a stored complete log of a task that is closed, failed or idle; the logs of a task a session works on stay until it is idle.
+  The run's event (`test.run`, `workvm.run`) stays; the full output is no longer readable.
+- `checkpoint-oversized-archive` and `log-archive`: the archived chunks of such checkpoints and of logs in `context_chunk_removed`.
+  The live classes move what they remove into the archives through the copy triggers like every removal of the hub, so the operator names the archive class with its live class.
+
+What stays: the metadata of every removed object (`context_object_removed`, with its manifest and signature), every event (also `test.run` and `workvm.run`), the audit and its chain, `hub.row_history`.
+No event and no audit row is changed or removed, so `agent-hub audit verify` and the restore check of the events are not touched.
+The space returns to the file system only with `agent-hub storage-reclaim --table context_chunk --table context_chunk_removed` (runbook section 4).
+
+Not part of this addendum:
+
+- The stored contents of events from before the caps of 2026-12-12 and 2026-12-14 (about 8.5 GB measured by the operator).
+  The hub cannot shorten a sealed event, only remove it, and it cannot tell from a sealed row whether its content was cut; removing whole tool, operation or run records changes what the task history shows.
+  It needs a database function of its own per kind (like `hub.prune_terminal`) and the owner's choice of the kinds and the date or size that select them.
+- The audit rows of the bugs fixed by #1128 (`read.device.pull`) and #1019 (`read.session.get_operation`, `read.session.get_subagent_result`).
+  Each row's hash covers the hash of the row before (ADR-063); removing rows inside the chain breaks `agent-hub audit verify` for every later row.
+  The hourly signed heads (`hub.audit_checkpoint`) attest a head of the chain, they do not stand in for removed rows, and no ADR names a signed summary that may.
+  They stay until the owner decides on such a replacement of the chain.
