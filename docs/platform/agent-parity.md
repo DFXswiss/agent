@@ -59,6 +59,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/landing (the public page at `/` before sign-in, 06-web.md §2.4a: it presents the platform and reads nothing of a user)
   - Command: (a page for people who have not signed in yet; an agent is paired with `pair` and reads its own state with `status`)
   - State: n/a
+- Action: offers-read
+  - Screen: screens/offers (the public page of the offers and prices at `/offers`, 06-web.md §2.4b, rule E-84 point 8: the VM sizes with their prices and the cost calculator, read without sign-in)
+  - Command: (a public page for people who have not signed in yet; its route `GET /v1/public/vm-offers` takes no sign-in, so an agent reads the same figures from it directly)
+  - State: n/a
 - Action: register
   - Screen: screens/invite
   - Command: `register`
@@ -1420,6 +1424,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: notifications-list
 - Route: `POST /v1/notifications/read`
   - Actions: notifications-read
+- Route: `GET /v1/public/vm-offers`
+  - Actions: offers-read
 - Route: `GET /v1/push/key`
   - Actions: push-subscribe
 - Route: `GET /v1/me/push-subscriptions`
