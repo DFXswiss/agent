@@ -134,7 +134,8 @@ A check of the hub that needs a field or a behaviour of a newer runner requires 
 The registration of an older runner without that field passes as it did before the check existed.
 Where letting an older runner pass would be unsafe, the hub refuses it with the code `runner_outdated`, never with a bare `params_invalid`.
 A device whose runner does not know `runner_outdated` reads `params_invalid`, whose sentence names the missing facts; a runner that knows it names the missing registration field.
-`src/agent_hub/compat.py` lists every optional field of a registration with what the hub does without it, and `tests/platform/hub/operations/test_compat_window.py` fails on a field that is not listed or that is required without a feature gate.
+`src/agent_hub/compat.py` lists every optional field of a registration with what the hub does without it.
+`tests/platform/hub/operations/test_compat_window.py` fails on a field that is not listed, on a listed field without which the hub rejects the registration of a device that announced no feature (unless the list says the field is refused with `runner_outdated` or comes with its operation types), on a gated field the hub does not require from a device that announced its feature, and on a refusal without such a field that is not `runner_outdated`.
 The reason: on 2026-12-15 a hub released before its runners refused every `github.comment` of the older runners for 30 minutes with a bare `params_invalid`.
 
 A hub release that drops the compatibility with an older runner (a check that refuses its operations with `runner_outdated`, or a raised runner version, §1.2 where it exists) needs every device of the environment on a runner that has the feature first.

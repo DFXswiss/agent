@@ -8,13 +8,18 @@ released before its runners refused every `github.comment` of the older runners 
 
 `FACTS` is the register of every optional field of a registration
 (`agent_hub.operations.register.RegistrationRequest`) with what the hub does when a registration lacks it, so a field
-a newer runner names is never required by accident (`tests/platform/hub/operations/test_compat_window.py` fails on a
-field that is not in the register):
+a newer runner names is never required by accident. `tests/platform/hub/operations/test_compat_window.py` fails on a
+field that is not in the register; it registers, for every `OPTIONAL` and `GATED` field, an operation of a type that
+carries the field without it from a device that announced no feature and fails when the hub rejects it; for a `GATED`
+field it also fails when the hub accepts that registration from a device that announced the feature, and for an
+`OUTDATED` field when the hub's refusal is not `CODE`:
 
 - `OPTIONAL`: its absence is a registration every runner may send, and the hub decides without it as it did before the
-  field existed;
+  field existed (`mac_booking`: a `mac.request` without it books the default duration; the feature `mac.booking` only
+  decides whether the answer names the booking order);
 - `GATED`: the hub needs it only from a device that announced `feature`, the token of the runner that sends it; the
-  registration of an older runner without it passes as before the field existed;
+  registration of an older runner without it passes as before the field existed (`review_once` with `review.once`,
+  the gate of #1293, on which this register depends);
 - `OUTDATED`: the hub cannot judge the operation without it and letting it pass would be unsafe, so a registration
   without it is `rejected` with `CODE`;
 - `WITH_TYPE`: the runner names it since the change that brought the operation types that carry it; an older runner
@@ -81,7 +86,7 @@ FACTS: dict[str, Fact] = {
     "milestone_link": Fact(WITH_TYPE, "ADR-1049"),
     "label_ci": Fact(OUTDATED, "ADR-983"),
     "review_once": Fact(GATED, "ADR-1145", "review.once"),
-    "mac_booking": Fact(GATED, "ADR-1106", "mac.booking"),
+    "mac_booking": Fact(OPTIONAL, "ADR-1106"),
     "dispatch_pull": Fact(WITH_TYPE, "ADR-1259"),
 }
 """The register of the module docstring, by field name; `error_code` names the runner's own refusal and comes exactly

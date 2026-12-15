@@ -224,6 +224,40 @@ def test_through_the_pipeline_the_refusal_of_1128_names_its_reason(store_dsn: st
     pipeline_run(store_dsn, github, body)
 
 
+@pytest.mark.parametrize(
+    ("decision", "named"),
+    [
+        (
+            {"state": "rejected", "error_code": "runner_outdated", "runner_outdated": {"needs": "label_ci"}},
+            "does not send the registration field label_ci (runner_outdated)",
+        ),
+        ({"state": "rejected", "error_code": "runner_outdated"}, "does not send what the hub needs to judge it"),
+    ],
+)
+def test_through_the_pipeline_runner_outdated_names_the_missing_field(
+    store_dsn: str, github: Double, decision: dict[str, Any], named: str
+) -> None:
+    """The hub's compatibility window (`agent_hub.compat`): the hub answers `runner_outdated` with the field it needs
+    (`runner_outdated.needs`) to a runner that knows the code; the pipeline passes it to the sentence
+    (`failures.hub_reason`, `needs=`), and a guest without the change RUNNER-OUTDATED reads `params_invalid` with the
+    same sentence."""
+
+    async def body(kit: OKit) -> None:
+        kit.pipeline.env.desired = {"limits": {"api": 3}}
+        sid = await kit.session()
+        kit.hub.decisions.append(dict(decision))
+        op = await kit.run(sid, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": ["bug"]})
+        assert (op.state, op.error_code) == ("rejected", "runner_outdated")
+        assert op.answer is not None
+        error = op.answer["error"]
+        assert error["code"] == "runner_outdated"
+        assert named in error["message"]
+        assert "the device needs the runner of the hub's release" in error["message"]
+        assert guest_features.without_outdated_codes(op.answer)["error"] == {**error, "code": "params_invalid"}
+
+    pipeline_run(store_dsn, github, body)
+
+
 def test_through_the_pipeline_a_registration_the_hub_refuses_without_facts_names_why(
     store_dsn: str, github: Double
 ) -> None:

@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub import compat
 from agent_hub.analysis import reads as analysis_reads
 from agent_hub.crypto.encoding import format_time
 from tests.platform.hub.analysis.support import NOT_FOUND, Reads, invalid
@@ -93,6 +94,75 @@ def test_the_counts_per_type_state_and_error(reads: Reads, monkeypatch: pytest.M
     assert reads.ok("operations", group_by="type", before="abc") == body  # counts are not paged
     monkeypatch.setattr(analysis_reads, "LIST_MAX", 2)
     assert reads.ok("operations", group_by="type") == {"groups": body["groups"][:2], "truncated": True}
+
+
+def _outdated_scene(reads: Reads) -> dict[str, str]:
+    """One `github.update_pull_request` refused `runner_outdated`, two refused `params_invalid` (the hub's compatibility
+    window, `agent_hub.compat`)."""
+    task = reads.task(reads.ago(hours=4))
+    session = reads.session(task, reads.ago(hours=4))
+    pr = "github.update_pull_request"
+    return {
+        "outdated": reads.operation(session, reads.ago(hours=3), op_type=pr, state="rejected", error="runner_outdated"),
+        "invalid": reads.operation(session, reads.ago(hours=2), op_type=pr, state="rejected", error="params_invalid"),
+        "again": reads.operation(session, reads.ago(hours=1), op_type=pr, state="rejected", error="params_invalid"),
+    }
+
+
+def _knows(reads: Reads, known: bool) -> None:
+    features = [compat.KNOWS_CODE] if known else []
+    reads.execute("UPDATE hub.device SET features = %s WHERE id = %s", features, reads.scene.device.id)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_runner_outdated_is_listed_in_the_form_the_device_knows(reads: Reads, known: bool) -> None:
+    """A device whose runner does not know `runner_outdated` reads `params_invalid` (`compat.device_code`)."""
+    ids = _outdated_scene(reads)
+    _knows(reads, known)
+    codes = {row["operation_id"]: row["error_code"] for row in reads.ok("operations")["operations"]}
+    assert codes[ids["outdated"]] == ("runner_outdated" if known else "params_invalid")
+    assert codes[ids["invalid"]] == codes[ids["again"]] == "params_invalid"
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_the_counts_merge_runner_outdated_into_params_invalid_for_a_device_that_does_not_know_it(
+    reads: Reads, known: bool
+) -> None:
+    """One group per translated key, with the summed count: a device that does not know the code never reads the same
+    type, state and error code twice."""
+    _outdated_scene(reads)
+    _knows(reads, known)
+    pr = "github.update_pull_request"
+    expected = (
+        [
+            {"type": pr, "state": "rejected", "error_code": "params_invalid", "count": 2},
+            {"type": pr, "state": "rejected", "error_code": "runner_outdated", "count": 1},
+        ]
+        if known
+        else [{"type": pr, "state": "rejected", "error_code": "params_invalid", "count": 3}]
+    )
+    assert reads.ok("operations", group_by="type") == {"groups": expected, "truncated": False}
+
+
+def test_the_merged_groups_keep_the_order_of_the_statement() -> None:
+    """Count descending, then the values ascending with null last, as `_groups` orders them."""
+    groups = [
+        {"type": "a.b", "state": "rejected", "error_code": "runner_outdated", "count": 2},
+        {"type": "a.b", "state": "succeeded", "error_code": None, "count": 2},
+        {"type": "a.b", "state": "rejected", "error_code": "params_invalid", "count": 1},
+        {"type": "a.b", "state": "rejected", "error_code": "timeout", "count": 2},
+    ]
+    assert analysis_reads.device_groups(groups, knows=False) == [
+        {"type": "a.b", "state": "rejected", "error_code": "params_invalid", "count": 3},
+        {"type": "a.b", "state": "rejected", "error_code": "timeout", "count": 2},
+        {"type": "a.b", "state": "succeeded", "error_code": None, "count": 2},
+    ]
+    assert analysis_reads.device_groups(groups, knows=True) == [
+        {"type": "a.b", "state": "rejected", "error_code": "runner_outdated", "count": 2},
+        {"type": "a.b", "state": "rejected", "error_code": "timeout", "count": 2},
+        {"type": "a.b", "state": "succeeded", "error_code": None, "count": 2},
+        {"type": "a.b", "state": "rejected", "error_code": "params_invalid", "count": 1},
+    ]
 
 
 def test_the_operations_of_a_workgroup_the_device_does_not_serve_are_not_found(reads: Reads) -> None:

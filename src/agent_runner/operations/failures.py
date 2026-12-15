@@ -93,8 +93,8 @@ def outdated_reason(op_type: str, needs: str | None) -> str:
     `runner_outdated.needs`), and that the device needs the runner of the hub's release."""
     missing = f"the registration field {needs}" if needs else "what the hub needs to judge it"
     return (
-        f"The hub refused this {op_type}: the runner of this device is older than the hub's release and sends no"
-        f" {missing} (runner_outdated); the device needs the runner of the hub's release, nothing was done."
+        f"The hub refused this {op_type}: the runner of this device is older than the hub's release and does not"
+        f" send {missing} (runner_outdated); the device needs the runner of the hub's release, nothing was done."
     )
 
 

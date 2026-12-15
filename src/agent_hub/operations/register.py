@@ -493,6 +493,7 @@ def _replay(
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
     child = children.child_of(connection, operation)
+    knows = compat.knows_code(connection, row[11])  # one lookup for the code and its field
     body = _answer(
         connection,
         decision[0],
@@ -504,9 +505,9 @@ def _replay(
         lookups=announced(connection, row[11], ORCHESTRATOR_LOOKUPS),
         tools=announced(connection, row[11], PROFILE_TOOLS),
         with_cpus=announced(connection, row[11], VM_CPUS),
-        knows_outdated=compat.knows_code(connection, row[11]),
+        knows_outdated=knows,
     )
-    body.update(compat.refusal_field(decision[1], request, knows=compat.knows_code(connection, row[11])))
+    body.update(compat.refusal_field(decision[1], request, knows=knows))
     captured = requests.request_task(connection, operation)
     if captured is not None:
         body["request_task_id"] = str(captured)
@@ -598,7 +599,7 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
 
 def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
     """H3, H3a and H3b (module docstring): `unknown_type` (also a type of a feature that is off here),
-    `label_forbidden` or `params_invalid` (`labels.refusal`), `review_duplicate` or `params_invalid`
+    `label_forbidden` or `runner_outdated` (`labels.refusal`), `review_duplicate` or `params_invalid`
     (`reviews.refusal`), None when all pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
@@ -1106,6 +1107,7 @@ def register(
         if device_of_child is not None
         else None
     )
+    knows = compat.knows_code(connection, device)  # one lookup for the code and its field
     outcome.body = _answer(
         connection,
         state,
@@ -1117,9 +1119,9 @@ def register(
         lookups=announced(connection, device, ORCHESTRATOR_LOOKUPS),
         tools=announced(connection, device, PROFILE_TOOLS),
         with_cpus=announced(connection, device, VM_CPUS),
-        knows_outdated=compat.knows_code(connection, device),
+        knows_outdated=knows,
     )
-    outcome.body.update(compat.refusal_field(error_code, request, knows=compat.knows_code(connection, device)))
+    outcome.body.update(compat.refusal_field(error_code, request, knows=knows))
     _announce_executor(outcome, executor)
     if (state, error_code) == ("rejected", dispatch.CODE):
         outcome.body.update(dispatch.refused_field(dispatched))

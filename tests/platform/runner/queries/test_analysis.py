@@ -279,6 +279,29 @@ def test_a_guest_without_adr_983_sees_label_forbidden_as_params_invalid(rig: Rig
     analysis(rig, body)
 
 
+def test_a_guest_without_runner_outdated_sees_it_as_params_invalid(rig: Rig) -> None:
+    """`subagents.guest_features.OUTDATED`: a guest with every other change but without RUNNER-OUTDATED knows no
+    `runner_outdated` (the hub's compatibility window, `agent_hub.compat`); one with it reads the code as it is."""
+
+    async def body(k: RKit, hub: AnalysisHub) -> None:
+        sid = await k.session(1)
+        await k.instruct(sid, ALICE)
+        group = {"type": "github.update_pull_request", "state": "rejected", "error_code": "runner_outdated", "count": 1}
+        others = ["ADR-631", "HOST-BRIDGE", "ADR-983", "ADR-1145"]
+        found: list[object] = []
+        for changes in (others, [*others, "RUNNER-OUTDATED"]):
+            async with k.env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", ("0.33.0", changes)
+                )
+            hub.raw["operations"] = (200, {"groups": [dict(group)], "truncated": False})
+            groups = (await k.ok(sid, "list_workgroup_operations", {"group_by": "type"}))["groups"]
+            found.append(groups[0]["error_code"])
+        assert found == ["params_invalid", "runner_outdated"]
+
+    analysis(rig, body)
+
+
 def test_get_metrics_reads_a_series_of_an_entity_of_the_workgroup(rig: Rig) -> None:
     async def body(k: RKit, hub: AnalysisHub) -> None:
         sid = await k.session(1)

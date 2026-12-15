@@ -294,9 +294,7 @@ def operations(
     knows = compat.knows_code(connection, view.device_id)
     if grouped:
         found_groups = _groups(connection, "hub.operation", ("type", "state", "error_code"), clauses, params)
-        for group in found_groups["groups"]:
-            group["error_code"] = compat.device_code(group["error_code"], knows=knows)
-        return found_groups
+        return {**found_groups, "groups": device_groups(found_groups["groups"], knows=knows)}
     if before is not None:
         at, op_id = decode_cursor(before)
         clauses.append("(created_at, id) < (%s, %s)")
@@ -321,6 +319,20 @@ def operations(
     ]
     last = found[limit - 1] if len(found) > limit else None
     return {"operations": rows, "next_before": None if last is None else encode_cursor(last[6], last[0])}
+
+
+def device_groups(groups: list[dict[str, Any]], *, knows: bool) -> list[dict[str, Any]]:
+    """The groups of `operations` with `runner_outdated` in the form the device knows (`compat.device_code`): a group
+    whose translated key equals another one's is merged into it with the sum of both counts, so a device that does not
+    know the code reads each (type, state, error code) once; the order of the largest count first (ties by the
+    values) holds again."""
+    merged: dict[tuple[Any, Any, Any], int] = {}
+    for group in groups:
+        key = (group["type"], group["state"], compat.device_code(group["error_code"], knows=knows))
+        merged[key] = merged.get(key, 0) + int(group["count"])
+    # as the statement orders them: count descending, then the values ascending with null last
+    ordered = sorted(merged.items(), key=lambda item: (-item[1], *((v is None, str(v)) for v in item[0])))
+    return [{"type": key[0], "state": key[1], "error_code": key[2], "count": count} for key, count in ordered]
 
 
 def _groups(
