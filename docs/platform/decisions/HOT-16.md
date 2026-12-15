@@ -29,7 +29,7 @@ Two stages: a temporary tolerance, then a smaller first load.
 3. **Frame while loading, failure inside the shell.**
    The screen area shows `screen.loading` at once (a busy status
    with a hidden "Loading…" and three placeholder bars, never an empty page).
-   The header, navigation and footer of the
+   The header and navigation of the
    shell stay, because the layout is in the first load.
    This also holds on the first client-side switch to the screen
    (Vitest test with navigation, Playwright `e2e/lazy-screen.spec.ts` with a held chunk).

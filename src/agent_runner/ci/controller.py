@@ -8,6 +8,22 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    ends: its checks are cancelled (`closed`). A pull request whose head moved on ends the old head's checks at once,
    in the same poll, also the running ones (`superseded`; their statuses become `error` "superseded by a newer
    head"): a new commit cancels the CI of the older commit (ADR-889 rule 5).
+1b. **The gate of GitHub Actions** (`_gate`, ADR-1145): a pull request whose light checks may start (no draft, or a
+   draft that carries the label `ci`) and whose current head has the defect-free Review 1 comment the A38 guard counts
+   (`AppGitHub.first_review`) gets the gate `.github/workflows/ci-after-review-1.yml` started once per pull request
+   and head (`AppGitHub.dispatch_gate`, kept in the ledger as `gated`) - also when a person set the label on GitHub
+   after the comment, which no workflow trigger sees, and for a comment whose spaced JSON the gate's job condition
+   skipped. It is not started when a light workflow has a run on the head already (`AppGitHub.gate_started`: the
+   gate dispatched them), and only when the comment's own gate cannot have started them (`AppGitHub.gate_due`: the
+   label `ci` came after the Review 1 comment and no dispatched run of the gate since it, named `gate pr <n>
+   dispatch`, is still queued or running, or the gate's own run of that comment, named `gate pr <n> comment <id>`, has
+   ended without a dispatch; while that run is not listed within `GATE_RUN_CREATED_S` (600 s) of the comment, or
+   still runs, nothing is started, and a run not listed once that window has passed never comes, so the gate is
+   dispatched once for the head; only a block of the first review run counts as the Review 1 comment),
+   so never in the window between the comment and the dispatch of its gate - also not for the platform's own Review 1,
+   whose label comes right before the comment, nor while the platform's own start of the gate after it added the
+   label (`pull_update.start_gate`) has not dispatched yet. A repository without the gate answers `404` (`absent`);
+   every outcome is logged (`ci.gate`).
 2. **A new head** is attributed (`attribution.attribute`, the runner's records of this device, else the hub's link of
    a pull request another device's session created; spec 16 section 18.6): a pull request that no session of the
    platform created is refused - audited when it is refused (`ci.job` `refused` under the repository's fixed task,
@@ -354,6 +370,8 @@ UNBLOCKS_TITLE = re.compile(r"(?:[0-9a-f]{8} - )?unblocks develop\b", re.IGNOREC
 CI_LABEL = "ci"
 """The label that lets the light checks of a draft start (ADR-889; GitHub keeps label names with their case, the
 controller compares without it, as GitHub Actions does)."""
+SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+"""A full commit ID (`gated` of the ledger)."""
 PAUSED = "waiting for the label ci or ready for review"
 """The pending status of a light check whose pull request became a draft without the label `ci` before it started."""
 ALL_HEAVY = "*"
@@ -398,6 +416,12 @@ class GitHub(Protocol):
     async def definition(self, repository: Repository, ref: str) -> bytes | None: ...
 
     async def first_review(self, repository: Repository, number: int, sha: str) -> bool: ...
+
+    async def gate_started(self, repository: Repository, sha: str) -> bool: ...
+
+    async def gate_due(self, repository: Repository, number: int, sha: str, draft: bool) -> bool: ...
+
+    async def dispatch_gate(self, repository: Repository, number: int, ref: str) -> str: ...
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int: ...
 
@@ -1185,6 +1209,12 @@ class Controller:
     """Check ID -> reason: cancels the runner has not taken yet, sent again every tick (`_send_cancels`)."""
     advanced_at: float | None = None
     """When the last tick began (`advance`); a long poll ticks between its heads (`_between`)."""
+    gated: dict[tuple[str, int, str], None] = field(default_factory=dict)
+    """`(repository key, number, head sha)` whose gate of GitHub Actions was started or found started (`_gate`, at most
+    `ORDERS_SEEN_MAX`, oldest out first); kept in the ledger, so a restart starts none again."""
+    gate_read_at: dict[tuple[str, int, str], float] = field(default_factory=dict)
+    """When `_gate` last read GitHub for a head without a Review 1 comment found (its clock); only the current heads of
+    open pull requests are kept (`_prune_gate_reads`)."""
     ledger_loaded: bool = False
     ledger_text: str | None = None
     """The ledger as last written (`_save_ledger` writes only a change)."""
@@ -1289,9 +1319,11 @@ class Controller:
         for repository, pulls in listed:
             for pull in pulls:
                 await self._pull(repository, pull)
+                await self._gate(repository, pull)
                 await self._between()
             await self._settle(repository, pulls)
             self._prune_ended(repository, pulls)
+            self._prune_gate_reads(repository, pulls)
             if self.migrations is not None:
                 await self.migrations.poll(repository, pulls)
             await self._releases(repository, pulls)
@@ -1301,6 +1333,58 @@ class Controller:
             self.metrics.polled_at = self.clock()
         self.sweep_spool()
         self._save_ledger()
+
+    async def _gate(self, repository: Repository, pull: Pull) -> None:
+        """Step 1b of the module docstring (ADR-1145): the gate of the light checks of GitHub Actions for a pull request
+        whose light checks may start (`light_allowed`: no draft, or a draft that carries the label `ci`) and whose
+        current head has the defect-free Review 1 comment the A38 guard counts (`first_review`), once per pull request
+        and head (`gated`, kept in the ledger). It is not started when a light workflow has a run on the head already
+        (`gate_started`: the gate dispatched them), and only when the comment's own gate cannot have started them
+        (`gate_due`: the label `ci` came after the Review 1 comment and no dispatched run of the gate since it is
+        still queued or running, or the gate's own run of that comment ended without a dispatch) - never in the window
+        between the comment, or the platform's own start after the label, and the dispatch of its gate. For a head the
+        controller follows, its own finding of the Review 1 comment counts (`Head.reviewed`); GitHub is read at most
+        once per `poll_seconds` per head while the gate is not due."""
+        key = (repository.key, pull.number, pull.head_sha)
+        if not light_allowed(pull) or key in self.gated:  # the label compared as the gate compares it
+            return
+        if release_attribution(repository, pull.number, pull.head_ref, pull.base_ref, pull.same_repository) is not None:
+            return  # a release pull request keeps its light checks without Review 1 and without the gate (ADR-957)
+        followed = self.heads.get((repository.key, pull.number))
+        known = followed is not None and followed.sha == pull.head_sha
+        if known and not followed.reviewed:  # type: ignore[union-attr]
+            return  # the controller reads the Review 1 comment of a head it follows itself (`_reviewed`)
+        now = self.clock()
+        read_at = self.gate_read_at.get(key)
+        if read_at is not None and now - read_at < self.config.poll_seconds:
+            return
+        self.gate_read_at[key] = now
+        outcome = await self._gate_outcome(repository, pull, known)
+        if outcome is None:
+            return
+        self.gated[key] = None
+        self.gate_read_at.pop(key, None)
+        while len(self.gated) > ORDERS_SEEN_MAX:
+            del self.gated[next(iter(self.gated))]
+        self.log(f"ci.gate number={pull.number} sha={pull.head_sha[:12]} outcome={outcome}")
+
+    async def _gate_outcome(self, repository: Repository, pull: Pull, known: bool) -> str | None:
+        """The reads and the start of `_gate` at GitHub: `ran` (a light workflow has a run on the head), `dispatched`
+        or `absent` (`dispatch_gate`); None when nothing is to be started now - no Review 1 comment of the head (read
+        here for a head the controller does not follow), the comment's gate may still dispatch (`gate_due`), or GitHub
+        did not answer (logged)."""
+        try:
+            if not known and not await self.github.first_review(repository, pull.number, pull.head_sha):
+                return None
+            if await self.github.gate_started(repository, pull.head_sha):
+                return "ran"
+            if not await self.github.gate_due(repository, pull.number, pull.head_sha, pull.draft):
+                return None  # asked again on a later poll
+            return await self.github.dispatch_gate(repository, pull.number, pull.base_ref)
+        except GitHubUnavailable as error:
+            self.metrics.github["gate"] += 1
+            self.log(f"ci.github_failed call=gate error={error.kind}")
+            return None
 
     async def _supersede(self, repository: Repository, pull: Pull) -> None:
         """End the head the controller follows for `pull` when the pull request has a newer head (`superseded`)."""
@@ -1349,6 +1433,7 @@ class Controller:
             self.log("ci.ledger_invalid")
             return
         self._load_commands(orders, pending)
+        self._load_gated(data.get("gated", []))
         self._load_ended(data.get("ended", []))
         if "orders" not in data:
             # a ledger of a start before #895 knows no handled command: the first successful and complete read of each
@@ -1375,6 +1460,21 @@ class Controller:
         )
         dropped = len(heads) - len(self.orphans)
         self.log(f"ci.ledger_loaded heads={len(self.orphans)} cancels={len(self.cancels)} dropped={dropped}")
+
+    def _load_gated(self, gated: object) -> None:
+        """The heads whose gate was started (`_gate`, ADR-1145); an entry that does not fit is left out."""
+        for entry in gated if isinstance(gated, list) else []:
+            if not isinstance(entry, list) or len(entry) != 3:
+                continue
+            repo, number, sha = entry
+            if (
+                isinstance(repo, str)
+                and isinstance(number, int)
+                and not isinstance(number, bool)
+                and isinstance(sha, str)
+                and SHA_RE.fullmatch(sha) is not None
+            ):
+                self.gated[(repo, number, sha)] = None
 
     def _load_commands(self, orders: list[Any], pending: list[Any]) -> None:
         """The manual commands of the ledger (module docstring, step 2a): a handled one is never applied again, a
@@ -1524,6 +1624,14 @@ class Controller:
                 )
                 self.ended_runs[(repo.lower(), number, sha, version, name)] = ended
 
+    def _prune_gate_reads(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """Forget when `_gate` last read GitHub for a head of the repository that is no longer the current head of an
+        open pull request (closed, or superseded by a newer head), so `gate_read_at` never grows past the open heads
+        (Review 2 of #1145)."""
+        current = {(repository.key, pull.number, pull.head_sha) for pull in pulls}
+        for key in [key for key in self.gate_read_at if key[0] == repository.key and key not in current]:
+            del self.gate_read_at[key]
+
     def _prune_ended(self, repository: Repository, pulls: Sequence[Pull]) -> None:
         """Forget the ended runs of an earlier start whose pull request is closed or has another head now. One whose
         retry decision still waited (`pending`) gets the last word `_end_head` gives such a check (Review 1 of #1181):
@@ -1661,6 +1769,8 @@ class Controller:
             "pending": pending,
             "seeding": sorted(self.seeding),
         }
+        if self.gated:  # ADR-1145 (`_gate`); absent while empty, as in a ledger of an older start
+            data["gated"] = [[repo, number, sha] for repo, number, sha in self.gated]
         ended = self._ended_entries()
         if ended:  # absent while no ended run needs its key kept (and in a ledger of an older start)
             data["ended"] = ended

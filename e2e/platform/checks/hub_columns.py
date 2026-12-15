@@ -193,9 +193,14 @@ metric_rollup_2h: metrics | entity_kind:code entity_id:code ts:time device_id:uu
   cpu_sum:number mem_used_samples:number mem_used_sum:number mem_limit_samples:number mem_limit_sum:number
   cpu_seconds:number cpu_core_seconds:number
 metric_rollup_cursor: metrics | id:number received_through:time folded_through:time coarse_before:time
-  steps_before:time
+  steps_before:time usage_before:time
 device_capacity_step: metrics | device_id:uuid step:number ts:time cpu_ratio:number mem_used_bytes:number
   mem_limit_bytes:number
+runner_usage_entity: metrics | entity_kind:code entity_id:code session_id:uuid owner_id:uuid wg_id:uuid first_at:time
+  last_at:time
+runner_usage_last: metrics | wg_id:uuid day:time owner_id:uuid entity_kind:code entities:number
+runner_usage_day: metrics | wg_id:uuid day:time owner_id:uuid entity_kind:code core_seconds:number cpu_seconds:number
+runner_usage_2h: metrics | wg_id:uuid ts:time owner_id:uuid entity_kind:code core_seconds:number cpu_seconds:number
 metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
   measured_seconds:number cpu_seconds:number cpu_core_seconds:number cpu_peak:number mem_seconds:number
   mem_byte_seconds:number mem_peak_bytes:number first_at:time last_at:time net_tx_last:number
@@ -221,6 +226,8 @@ org: logs | id:uuid@ids private:flag platform_access:flag default_wg:uuid create
 org_device: logs | org_id:uuid device_id:uuid assigned_seq:number unassigned_seq:number
 org_member: logs | org_id:uuid principal_id:uuid kind:code role:code joined_seq:number removed_seq:number
   consented:flag
+org_member_span: logs | org_id:uuid principal_id:uuid kind:code joined_seq:number removed_seq:number
+org_member_span_fill: logs | id:number after_org:uuid done:flag pending:uuids
 outbox_receipt: events | device_id:uuid origin_seq:number item_kind:code item_sha256:bytes status:code error:code
   received_at:time
 passkey: auth | credential_id:bytes user_id:uuid@ids public_key:bytes sign_count:number transports:codes

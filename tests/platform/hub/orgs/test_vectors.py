@@ -262,6 +262,7 @@ def _tables(hub: HubHarness) -> dict[str, list[tuple[Any, ...]]]:
         "org": "SELECT id, private, platform_access, default_wg, log_head_seq, log_head_hash, rotation_pending FROM"
         " hub.org",
         "org_member": "SELECT * FROM hub.org_member ORDER BY 1, 2",
+        "org_member_span": "SELECT * FROM hub.org_member_span ORDER BY 1, 2, 4",
         "wg": "SELECT * FROM hub.wg ORDER BY 1",
         "wg_access": "SELECT * FROM hub.wg_access ORDER BY 1, 2",
         "wg_device": "SELECT * FROM hub.wg_device ORDER BY 1, 2",
@@ -285,6 +286,13 @@ def test_valid_vector_log_is_accepted_and_rebuilds_identically(vector_hub: HubHa
     expected = VECTORS["valid"]["projections"][-1]
     members = {row[1]: (row[3], row[5]) for row in incremental["org_member"]}
     assert members == {item["principal_id"]: (item["role"], str(item["removed_seq"])) for item in expected["members"]}
+    # every membership has its span; the newest one of each member is its `org_member` row
+    spans: dict[str, list[tuple[Any, ...]]] = {}
+    for row in incremental["org_member_span"]:
+        spans.setdefault(row[1], []).append((row[3], row[4]))
+    assert {principal: found[-1] for principal, found in spans.items()} == {
+        row[1]: (row[4], row[5]) for row in incremental["org_member"]
+    }
     access = {(row[0], row[1]): row[2] for row in incremental["wg_access"] if row[4] == "None"}
     assert access == {
         (wg["wg_id"], user): level for wg in expected["workgroups"] for user, level in wg["access"].items()

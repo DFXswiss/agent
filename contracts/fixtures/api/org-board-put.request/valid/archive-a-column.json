@@ -1,0 +1,11 @@
+{
+  "expected_version": 2,
+  "mode": "scrum",
+  "swimlane": "epic",
+  "columns": [
+    {
+      "column_id": "0193a000-0000-7000-8000-000000000052",
+      "archived": true
+    }
+  ]
+}

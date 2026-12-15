@@ -4,6 +4,7 @@ section 4 `prompt_delivery`)."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from unittest import mock
 
@@ -502,8 +503,6 @@ def test_rows_without_a_place_are_refused_as_stale(rig: Rig) -> None:
 
 
 def test_unknown_delivery_states_are_refused() -> None:
-    import asyncio  # noqa: PLC0415
-
     import pytest  # noqa: PLC0415
 
     with pytest.raises(ValueError, match="unknown prompt delivery state"):
@@ -531,5 +530,84 @@ def test_a_row_the_journal_ended_meanwhile_is_never_reopened(rig: Rig) -> None:
         await pk.deliverer._guest_refused(session, head, "id_conflict")
         await pk.deliverer._guest_refused(session, head, "not_found")
         assert (await pk.row(event_id)).state == "failed"
+
+    run(rig, body)
+
+
+async def _sent_within(pk: Any, event_id: str, seconds: float) -> bool:
+    for _ in range(int(seconds / 0.05)):
+        if event_id in pk.guest.sent():
+            return True
+        await asyncio.sleep(0.05)
+    return event_id in pk.guest.sent()
+
+
+def test_a_slow_session_does_not_hold_back_the_prompt_of_another_session(rig: Rig) -> None:
+    """2026-12-15: two prompts to idle main sessions of a device waited almost five minutes and were delivered in the
+    same instant - the round waited for a slow session (a resume with a restore, a lock another holder kept), and a
+    prompt routed meanwhile was looked at only in the next round. Now every session has its own delivery task: the
+    idle session gets its prompt at once, the slow one keeps its single task, and the loop's end cancels it."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        slow = await pk.add_session(1)
+        idle = await pk.add_session(2)
+        first = add_prompt(env, 1, "slow")
+        await pull(env)
+        await pk.route(slow, 1, first)
+        held = pk.deliverer.lock(slow)
+        await held.acquire()  # another holder works on the slow session
+        stopping = asyncio.Event()
+        loop = asyncio.create_task(pk.deliverer.loop(stopping, asyncio.sleep))
+        await asyncio.sleep(0.2)
+        task = pk.deliverer.running[slow]
+        second = add_prompt(env, 2, "idle")
+        await pull(env)
+        await pk.route(idle, 2, second)
+        pk.deliverer.wake()
+        assert await _sent_within(pk, second, 10.0)
+        assert first not in pk.guest.sent()
+        # rounds go on while the slow session waits: still the one task of the round that started it
+        await pk.deliverer.run_once()
+        assert pk.deliverer.running == {slow: task}
+        stopping.set()
+        pk.deliverer.wake()
+        await asyncio.wait_for(loop, 10.0)
+        assert task.cancelled()
+        assert pk.deliverer.running == {}
+        held.release()
+
+    run(rig, body)
+
+
+def test_a_failed_delivery_task_is_logged_and_tried_again(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session()
+        event_id = add_prompt(env, 1, "p")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        with mock.patch.object(pk.deliverer, "advance", side_effect=RuntimeError("boom")):
+            await pk.deliverer.run_once()
+        assert any(f"advance_failed session_id={sid} error=RuntimeError" in line for line in pk.lines)
+        assert pk.guest.sent() == []
+        await pk.deliverer.run_once()
+        assert pk.guest.sent() == [event_id]
+        assert pk.deliverer.running == {}
+
+    run(rig, body)
+
+
+def test_the_idle_suspension_never_waits_for_a_held_session_lock(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=0)
+        sid = await pk.add_session()
+        held = pk.deliverer.lock(sid)
+        await held.acquire()
+        await asyncio.wait_for(pk.deliverer.suspend_idle(), 5.0)
+        assert (await pk.session(sid)).state == "idle"
+        held.release()
+        await pk.deliverer.suspend_idle()
+        assert (await pk.session(sid)).state == "suspended"
 
     run(rig, body)

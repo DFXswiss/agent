@@ -982,8 +982,10 @@ async def _notice_vm(deliverer: Any, session_id: str) -> Any:
     return None if current is None else await vm_running(env, current)
 
 
-async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> bool:
-    """Hand the notice to the session (module docstring, "The notice"); False when it must wait for a later round."""
+async def notify(deliverer: Any, session_id: str, notice_id: str, text: str, line: str = LINE) -> bool:
+    """Hand the notice to the session (module docstring, "The notice") with the sender `line` (the keeper's by
+    default; the instruction of a merge obligation names its own, `contexts.obligations`); False when it must wait for
+    a later round."""
     env: SessionEnv = deliverer.env
     row = await _notice_vm(deliverer, session_id)
     if row is None:
@@ -994,7 +996,7 @@ async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> 
                 await acting.continue_turn(env.context, conn, session_id=session_id, prompt_id=notice_id, cause=CAUSE)
             async with await env.client(row) as guest:
                 await speaker.register(
-                    env, guest, vm_id=row.id, session_id=session_id, prompt_id=notice_id, text=text, line=LINE
+                    env, guest, vm_id=row.id, session_id=session_id, prompt_id=notice_id, text=text, line=line
                 )
     except Skip:
         return False  # a prompt of a person comes first; the notice follows in a later round

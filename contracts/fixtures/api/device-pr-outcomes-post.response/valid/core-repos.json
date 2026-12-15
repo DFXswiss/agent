@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "epoch": 2,
+      "tag": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo",
+      "found": true,
+      "task": {
+        "task_id": "01930033-0000-7000-8000-000000000004",
+        "state": "open",
+        "waiting": "pulls_open"
+      }
+    }
+  ],
+  "core_repos": [
+    "example-org/example-repo"
+  ]
+}

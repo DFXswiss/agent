@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-board-archive.request.json",
+  "title": "POST /v1/orgs/{org}/boards/{board}/archive request",
+  "description": "Body of POST /v1/orgs/{org}/boards/{board}/archive (03-api.md section 4.6.12, ADR-906 section 3): empty; it archives a board.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

@@ -59,7 +59,12 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   release it last ran with, and Claude Code
   on the host (`npm install -g` as the administrator `sudo` names) when its version is not the release's pin or, on a
   device of the legacy path (its login browser exists), when it is missing; a stripped host without it gets none (rule
-  E-62, a device stripped per ADR-538 has none); a failure is exit 4.
+  E-62, a device stripped per ADR-538 has none); and the login program of the second agent program (`program_login`,
+  by the same rule: its login takes the first program's paths only, so a stripped host without it gets none) when the
+  host's copy is not the release's pin for the device's architecture (`scripts/macos-package/lock.json` `codex`, the
+  pin the package installs as well), downloaded, checked against its SHA-256 and installed root-owned at
+  `HOST_TOOLS/bin/codex`, the runner's fixed login command (`config.PROGRAM_LOGIN_ARGV`, no device setting); a failure
+  is exit 4.
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
@@ -77,20 +82,29 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import hashlib
+import io
 import json
 import os
+import platform
 import plistlib
+import posixpath
 import pwd
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
+import tarfile
 import time
+import urllib.request
+import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
+from urllib.parse import urlsplit
 
 DEFAULT_BASE = "agent-release"
 """The release layout of a device `adopt` switches over: this directory beside the runner home (`AGENT_RUNNER_HOME`)."""
@@ -116,6 +130,24 @@ stripped (rule E-62, ADR-538): a release gives it neither the extra nor the brow
 WORKVM_INSTALLED = ".workvm-installed"
 """Below the base: the release `workvm install` last ran with (`host`)."""
 CLAUDE_PACKAGE = "@anthropic-ai/claude-code"
+HOST_TOOLS = Path("/Library/Application Support/DFXAgentRunner/host")
+"""The login programs of the host (`install/layout.py` `Layout.host_tools`; this script cannot import the runner): the
+second agent program goes to `<HOST_TOOLS>/codex-<sha12>/codex`, linked as `<HOST_TOOLS>/bin/codex`, the absolute
+path of the runner's fixed login command (`config.PROGRAM_LOGIN_ARGV`), as `install/hosttools.py` puts it."""
+PROGRAM = "codex"
+"""The second agent program: its binary, its directory prefix and its entry of `PROGRAM_LOCK`."""
+PROGRAM_LOCK = "scripts/macos-package/lock.json"
+"""The pinned builds of the second agent program per system and architecture (`{version, <system>-<arch>: {url,
+sha256}}`), read from the release commit: the same pin the package installs (`install/build.py` `program_builds`)."""
+PROGRAM_SUFFIX = ".tar.gz"
+PROGRAM_MEMBER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+"""The one member of a release tarball: its file name without `.tar.gz` (`install/hosttools.py` `program_member`)."""
+ARCHITECTURES = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86-64", "amd64": "x86-64"}
+"""`platform.machine()` -> the architecture of a pinned build (`install/hosttools.py` `ARCHITECTURES`)."""
+DIGEST = re.compile(r"[0-9a-f]{64}")
+MAX_TARBALL = 512 * 1024 * 1024
+"""The largest download of a login program (`install/hosttools.py` `MAX_TARBALL`)."""
+FETCH_TIMEOUT_S = 300
 VERSION = re.compile(r"[0-9]+(\.[0-9]+){1,3}")
 ACCOUNT = re.compile(r"[a-z_][a-z0-9_.-]*")
 MARKER = ".release-prepared"
@@ -235,6 +267,20 @@ def _account(name: str) -> dict[str, str]:
     return {"HOME": entry.pw_dir, "USER": entry.pw_name, "LOGNAME": entry.pw_name, "SHELL": entry.pw_shell}
 
 
+def _fetch(url: str, limit: int) -> bytes:
+    """The body of an `https` download of at most `limit` bytes; anything else is red `program_download` (exit 4)."""
+    if not url.startswith("https://"):
+        raise Red("program_download", EXIT_IMAGES)
+    try:
+        with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_S) as response:  # https only (above)
+            body: bytes = response.read(limit + 1)
+    except (OSError, ValueError):
+        raise Red("program_download", EXIT_IMAGES) from None
+    if len(body) > limit:
+        raise Red("program_download", EXIT_IMAGES)
+    return body
+
+
 def _out(line: str) -> None:
     """A line to the device's release log (`LOG_PATH`) and to the caller. A caller that went away (the SSH connection
     of the release command dropped) costs nothing: the step goes on and its lines stay in the log."""
@@ -283,6 +329,12 @@ class System:
     """The administrator the release command signs in as (`sudo` names it): Claude Code on the host is theirs."""
     account: Callable[[str], dict[str, str]] = _account
     """What launchd sets for the runner account before the plist's variables (`_account`)."""
+    fetch: Callable[[str, int], bytes] = _fetch
+    """A download of a pinned login program (`program_login`)."""
+    machine: Callable[[], str] = platform.machine
+    system_name: Callable[[], str] = platform.system
+    """The device's architecture and system: which pinned build of the second program it gets (`program_build`)."""
+    host_tools: Path = HOST_TOOLS
 
 
 @dataclass
@@ -1115,7 +1167,8 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     own code changed since the release it last ran with (`Plan.workvm_host`, `WORKVM_INSTALLED`), with the command of
     `current`, and Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the
     release or, on a device of the legacy path (`Device.login_path`), when it is missing; a stripped host without it
-    gets none (`claude_code`). A failure is exit 4: the runner runs."""
+    gets none (`claude_code`); and the second agent program's login program by the same rule when it is not the
+    release's pin of the device's build (`program_login`). A failure is exit 4: the runner runs."""
     started = device.system.clock()
     if planned and not (plan(device, sha).needed or plan(device, sha).host):
         # `all` decided before its switch: a device the release does not change keeps its host as it is (the release
@@ -1140,15 +1193,17 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
         record(device, WORKVM_INSTALLED, running)
         workvm = "installed"
     claude = claude_code(device, sha)
-    device.say("host", started, workvm=workvm, claude=claude)
+    program = program_login(device, sha)
+    device.say("host", started, workvm=workvm, claude=claude, program=program)
 
 
 def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
     """Whether `host` has something to do for this release (part of `plan`): the work VM installation's own code
-    changed (`workvm_host`, only on a device with work VMs), or the host's Claude Code is not the release's pin - also
-    a missing one on a device of the legacy path (an unreadable pin counts: `host` reports it; a stripped host without
-    Claude Code needs none, `claude_code`)."""
-    if workvm_host:
+    changed (`workvm_host`, only on a device with work VMs), the second program's login program is not the release's
+    pin (`program_wanted`), or the host's Claude Code is not the release's pin - also a missing one on a device of the
+    legacy path (an unreadable pin counts: `host` reports it; a stripped host without Claude Code needs none,
+    `claude_code`)."""
+    if workvm_host or program_wanted(device, sha):
         return True
     found = host_claude(device)
     if found is None and not device.login_path:
@@ -1205,6 +1260,159 @@ def host_claude(device: Device) -> str | None:
     done = device.system.run(device.with_env(["claude", "--version"]))
     words = done.stdout.split()
     return words[0] if done.returncode == 0 and words else ""
+
+
+@dataclass(frozen=True)
+class ProgramPin:
+    """The release's pinned build of the second agent program for this device (`program_pin`)."""
+
+    version: str
+    url: str
+    sha256: str
+    member: str
+
+    def binary(self, tools: Path) -> Path:
+        """Where the build goes: a directory named by its digest (`install/hosttools.py` `_install`)."""
+        return tools / f"{PROGRAM}-{self.sha256[:12]}" / PROGRAM
+
+
+def program_build(device: Device) -> str | None:
+    """`<system>-<arch>` of the device (`darwin-arm64`; `install/hosttools.py` `device_build`); None for an
+    architecture no release is built for."""
+    arch = ARCHITECTURES.get(device.system.machine().lower())
+    return None if arch is None else f"{device.system.system_name().lower()}-{arch}"
+
+
+def program_member(url: str) -> str | None:
+    """The one member of a release tarball: its file name without `.tar.gz`; None for another URL."""
+    name = posixpath.basename(urlsplit(url).path)
+    member = name[: -len(PROGRAM_SUFFIX)] if name.endswith(PROGRAM_SUFFIX) else ""
+    return member if PROGRAM_MEMBER.fullmatch(member) else None
+
+
+def program_pin(device: Device, sha: str) -> ProgramPin:
+    """The second agent program's build for this device in `PROGRAM_LOCK` of the release commit, read from the
+    device's clone like `claude_pin`. Red (exit 4): `program_architecture` for an architecture no release is built
+    for, `program_not_pinned` when the release has no build for it, `program_pin_unreadable` for a malformed lock."""
+    build = program_build(device)
+    if build is None:
+        raise Red("program_architecture", EXIT_IMAGES)
+    done = device.system.run(device.as_user(["git", "-C", str(device.repo), "show", f"{sha}:{PROGRAM_LOCK}"]))
+    try:
+        program = json.loads(done.stdout)[PROGRAM] if done.returncode == 0 else None
+    except (ValueError, KeyError, TypeError):
+        program = None
+    if not isinstance(program, dict):
+        raise Red("program_pin_unreadable", EXIT_IMAGES)
+    item, version = program.get(build), program.get("version")
+    if item is None:
+        raise Red("program_not_pinned", EXIT_IMAGES)
+    url = item.get("url") if isinstance(item, dict) else None
+    digest = item.get("sha256") if isinstance(item, dict) else None
+    member = program_member(url) if isinstance(url, str) and url.startswith("https://") else None
+    if not isinstance(version, str) or not VERSION.fullmatch(version) or member is None:
+        raise Red("program_pin_unreadable", EXIT_IMAGES)
+    if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
+        raise Red("program_pin_unreadable", EXIT_IMAGES)
+    assert isinstance(url, str)
+    return ProgramPin(version, url, digest, member)
+
+
+def host_program(device: Device, pin: ProgramPin) -> bool:
+    """Whether `<HOST_TOOLS>/bin/codex` points at the pin's build (`ProgramPin.binary`), a regular file, and it answers
+    `--version` as the runner account with the pin's version (a broken install is not a current one)."""
+    tools = device.system.host_tools
+    binary = pin.binary(tools)
+    try:
+        if os.readlink(tools / "bin" / PROGRAM) != str(binary) or not stat.S_ISREG(binary.lstat().st_mode):
+            return False
+    except OSError:
+        return False
+    done = device.system.run(device.with_env([str(tools / "bin" / PROGRAM), "--version"]))
+    return done.returncode == 0 and pin.version in done.stdout.split()
+
+
+def program_found(device: Device) -> bool:
+    """Whether the host has the second program's login command at all: `<HOST_TOOLS>/bin/codex` exists, also as a
+    broken link or another file (a broken install is not an absent one; a path that cannot be examined counts as
+    there, never as absent)."""
+    try:
+        (device.system.host_tools / "bin" / PROGRAM).lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def program_wanted(device: Device, sha: str) -> bool:
+    """Whether `program_login` has something to do (an unreadable or missing pin counts: `host` reports it); a stripped
+    host without the program needs none, as for Claude Code (`claude_code`)."""
+    if not device.login_path and not program_found(device):
+        return False
+    try:
+        return not host_program(device, program_pin(device, sha))
+    except Red:
+        return True
+
+
+def program_binary(tarball: bytes, member: str) -> bytes:
+    """The bytes of `member` in a gzip tarball, a regular file; red `program_archive` (exit 4) otherwise."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as archive:
+            found = archive.getmember(member)
+            handle = archive.extractfile(found) if found.isreg() else None
+            if handle is None:
+                raise Red("program_archive", EXIT_IMAGES)
+            return handle.read()
+    except (KeyError, tarfile.TarError, OSError, EOFError, zlib.error):
+        raise Red("program_archive", EXIT_IMAGES) from None
+
+
+def install_program(tools: Path, pin: ProgramPin, content: bytes) -> None:
+    """`content` as the pin's binary (root-owned 0755: this script runs as root), `bin/codex` pointed at it
+    atomically, older builds removed (`install/hosttools.py` `_install`). Red `program_install` (exit 4)."""
+    binary = pin.binary(tools)
+    link = tools / "bin" / PROGRAM
+    try:
+        binary.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        temporary = binary.with_name(f".{PROGRAM}.tmp")
+        temporary.write_bytes(content)
+        temporary.chmod(0o755)
+        os.replace(temporary, binary)
+        link.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        fresh = link.with_name(f".{PROGRAM}.link")
+        fresh.unlink(missing_ok=True)
+        fresh.symlink_to(binary)
+        os.replace(fresh, link)
+        for old in tools.iterdir():
+            if old.name.startswith(f"{PROGRAM}-") and old != binary.parent:
+                shutil.rmtree(old)
+    except OSError:
+        raise Red("program_install", EXIT_IMAGES) from None
+
+
+def program_login(device: Device, sha: str) -> str:
+    """The second agent program's login program on the host at the release's pin for the device's build
+    (`program_pin`), on the devices where the first program's login program is provisioned (decision A of the
+    ADR-1027 amendment: the login takes the first program's paths only, `claude_code`): `absent` when a stripped device
+    (no login browser, `Device.login_path`: rule E-62, a device stripped per ADR-538 never gets a login part back) has
+    none (`program_found`), `current` when the host has it (`host_program`), else downloaded, its SHA-256 checked
+    against the pin (`program_digest` otherwise: nothing is installed), the member extracted and installed
+    (`install_program`), checked afterwards. So the login program follows the pin with every release, never by hand
+    (KONZEPT E-50), as the package installs it (`install/hosttools.py` `ensure_program`)."""
+    if not device.login_path and not program_found(device):
+        return "absent"
+    pin = program_pin(device, sha)
+    if host_program(device, pin):
+        return "current"
+    tarball = device.system.fetch(pin.url, MAX_TARBALL)
+    if hashlib.sha256(tarball).hexdigest() != pin.sha256:
+        raise Red("program_digest", EXIT_IMAGES)
+    install_program(device.system.host_tools, pin, program_binary(tarball, pin.member))
+    if not host_program(device, pin):
+        raise Red("program_install", EXIT_IMAGES)
+    return f"installed_{pin.version}"
 
 
 def recorded(device: Device, name: str) -> str:

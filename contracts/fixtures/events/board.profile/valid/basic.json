@@ -1,0 +1,14 @@
+{
+  "name": "Team board",
+  "columns": {
+    "0193a000-0000-7000-8000-000000000051": "Doing"
+  },
+  "quick_filters": [
+    {
+      "id": "0193a000-0000-7000-8000-000000000051",
+      "name": "Mine",
+      "query": "assignee = currentUser()",
+      "pinned": true
+    }
+  ]
+}

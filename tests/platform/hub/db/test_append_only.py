@@ -260,6 +260,39 @@ def _row(table: str) -> dict[str, Any]:
             "by_number": 2,
             "found_at": NOW,
         },
+        # what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)
+        "merge_obligation": {
+            "id": new(),
+            "org_id": new(),
+            "wg_id": new(),
+            "task_id": new(),
+            "epoch": 1,
+            "tag": "t",
+            "repo_id": None,
+            "number": None,
+            "opened_at": NOW,
+        },
+        "merge_obligation_step": {
+            "obligation_id": new(),
+            "seq": 1,
+            "at": NOW,
+            "kind": "facts",
+            "source": "device",
+            "review1": "ok",
+            "review2": "missing",
+            "epoch": None,
+            "tag": None,
+            "number": None,
+        },
+        "merge_review": {
+            "wg_id": new(),
+            "epoch": 1,
+            "tag": "t",
+            "seq": 1,
+            "at": NOW,
+            "review1": None,
+            "review2": None,
+        },
     }
     return rows[table]
 
@@ -357,6 +390,10 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("task", "task_key_assign", "O", 1 | 4 | 16, "task_key_assign"))
     expected.append(("task", "task_subtask_topic", "O", 1 | 16, "task_subtask_topic"))
     expected.append(("task", "task_tree", "O", 1 | 2 | 4 | 16, "task_tree"))
+    # and the rank of a new task from the sequence before every insert, also for an insert of the previous hub code, and
+    # the sequence moved above a rank of a new task's form written explicitly, before an insert or an update of the rank
+    # (ADR-906 section 3, migration 20261214072649_boards; 16 = update)
+    expected.append(("task", "task_rank_assign", "O", 1 | 2 | 4 | 16, "task_rank_assign"))
     # rule E-66: the keep tables are append-only as well (migrations 20261210092540_row_history,
     # 20261210092541_removed_archives); the history of a deleted or overwritten row after the change
     # (`agent_hub.storage.history`, 0 = after) ...
@@ -394,6 +431,12 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # and a work log that is only voided, once, never changed or deleted, also under replication (ADR-906 section 9,
     # migration 20261214072516_work_logs; 8 = delete, 16 = update)
     expected.append(("work_log", "work_log_kept", "A", 1 | 2 | 8 | 16, "work_log_kept"))
+    # and the claim of a core pull request by its links: before the insert of the pull request, after the insert of a
+    # link and after a task is closed or opened again (ADR-1137 section 7, migration 20261214231556_core_pull_claimed;
+    # 4 = insert, 16 = update)
+    expected.append(("core_pull", "core_pull_claimed", "O", 1 | 2 | 4, "core_pull_claimed"))
+    expected.append(("core_pull_task", "core_pull_task_claims", "O", 1 | 4, "core_pull_claimed"))
+    expected.append(("task", "task_core_pull_claims", "O", 1 | 16, "core_pull_claimed"))
     assert sorted(rows) == sorted(expected)
 
 

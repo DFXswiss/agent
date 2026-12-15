@@ -197,7 +197,9 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/support": "structural: one release per workgroup at most, the support roster (administrative)",
     "/v1/monitoring/series": "capped:20000",
     "/v1/monitoring/job": "capped:4320",  # JOB-TIMELINE: the points of one job's timeline (folded by the helper)
-    # 08-monitoring.md section 6.3: the devices of the device list (DEVICES_MAX), each with at most 360 steps
+    # 08-monitoring.md section 6.3: devices x steps - at most the devices of the device list (DEVICES_MAX, 10 000)
+    # times their points, which only DEVICE_LINES (3) devices carry (`device_points`), so at most 3 x 360 device
+    # points beside the 2 x 360 of the total and the available devices; the largest list is the devices
     "/v1/monitoring/capacity": "capped:10000",
     "/v1/monitoring/runner-usage": (
         "structural: one entry per person whose sessions of the organization measured CPU in the window (the people"
@@ -233,6 +235,13 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/issue-types": "capped:100",  # STORED_TYPES, the query's LIMIT
     "/v1/orgs/{org}/topics/{topic}/types": "capped:105",  # TOPIC_TYPES_MAX: one entry per built-in and stored type
     "/v1/orgs/{org}/topics/{topic}/keys/{number}": ONE,
+    # ADR-906 section 3 (WM-05), agent_hub.boards: the stored bound of boards per topic, archived ones included, one
+    # board with its stored columns, the view's ten columns of ten cards and ten lanes, and two paged lists
+    "/v1/orgs/{org}/topics/{topic}/boards": "capped:51",  # STORED_BOARDS (the query's LIMIT) and the computed board
+    "/v1/orgs/{org}/boards/{board}": "capped:50",  # STORED_COLUMNS: the columns of one board
+    "/v1/orgs/{org}/boards/{board}/view": "capped:100",  # LIVE_COLUMNS columns of CARDS cards (the window's LIMIT)
+    "/v1/orgs/{org}/boards/{board}/columns/{column}/cards": "paged",
+    "/v1/orgs/{org}/boards/{board}/lanes": "paged",
     # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
     "/v1/orgs/{org}/milestones": "paged",
     # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items

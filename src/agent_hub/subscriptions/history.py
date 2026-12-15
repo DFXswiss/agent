@@ -6,6 +6,12 @@ as of 2026-12-04) for every point of the chart, from what this module keeps per 
 reading and the hub's states as `GET /v1/me/subscriptions` gives them at the reading's time. No figure is stored, so a
 change of the rule applies to every stored sample at the next read.
 
+A sample keeps the states it was stored with. Since 2026-12-15 (ADR-818 section 6, amendment) a whole window at
+100 % or more without a known reset makes a subscription used up for an unknown time, and a token file its device calls
+usable at 100 % of a whole window is `exhausted` (`agent_hub.models.quotas.subscription_state`, `used_up_file`); a
+sample stored before holds `usable` there. Its figure is 0 % free under both states (the window leaves no share,
+`agent_hub.subscriptions.summary.window_product`), so the course shows the same; no sample is rewritten (E-66).
+
 - `record_reading(connection, owner, subscription)`: after a `quota` item (`agent_hub.usage.outbox`) the sample of the
   subscription it measured - the further one (`subscription`), or the owner's primary record (`None`): its reading
   (`agent_hub.subscriptions.store.reading_of`), `state` and `fable_state` at the reading's `fetched_at` (the rule of

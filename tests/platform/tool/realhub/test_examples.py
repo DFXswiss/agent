@@ -53,6 +53,8 @@ EXCEPTIONS = {
     "mailbox signin": "opens the user's browser for the sign-in at the mail provider and waits for its answer "
     "(test_mailsignin)",
     "workflow save": "reads the admin's workflow file of this computer (test_workflows_realhub)",
+    "board save": "its `--columns` is a JSON list, whose brackets this suite reads as an optional part of the example "
+    "(test_boards_realhub: a board saved with its columns, changed and archived)",
     "task move": "names a status of a workflow of its own, which no topic of the prepared account uses: under the "
     "built-in default workflow every status name is unknown (test_workflows_realhub)",
     "host on": "serves the laptop bridge until it is switched off (test_hostbridge_realhub)",
@@ -300,7 +302,7 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<next_before>": "1",
         "<owner>": "octo-org",  # a pull request address: https://github.com/<owner>/<name>/pull/<n>
         "<n>": "7",
-        "<owner/name>": "octo-org/demo",  # a repository of the overview (ADR-1035): not watched, refused on the merits
+        "<owner/name>": "octo-org/demo",  # not a core repository (ADR-1137), not watched (`repo watch`, ADR-1035)
         "<time>": "2026-12-01T00:00:00.000Z",  # `repo overview --since`: the hub's time form
         "<YYYY-MM-DD>": "2027-03-31",  # `milestone create --target`, `milestone edit --target`: a day (ADR-1049)
         "<seq>": "0",

@@ -1,36 +1,31 @@
-"""The central repository overview in the agent tool (ADR-1035 section 8; twin of the web client's pages
-`web/src/core/repos/` and `web/src/ui/screens/repos/`).
+"""The central repository overview in the agent tool (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its
+read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/screens/repos/`).
 
-- `repo overview --org ORG`: every watched repository the user reads with its pull requests, in one read of the hub
-  (`GET /v1/orgs/{org}/repo-overview?pulls=1`), opened with the user's workgroup keys. No GitHub token is needed: the
-  central executor keeps the state, the hub counts it (KONZEPT E-58), the tool opens and prints it.
-  `--repo <owner/name>` (repeatable) only those repositories; `--summary` one object per repository without its pull
-  requests; `--fields a,b,...` only these fields of each pull request (`PULL_FIELDS`); `--class` (repeatable) only pull
-  requests of these classes, `--author` only those of an author, `--no-task` only those without a living task (each
-  filters what the hub sent, the figures stay the hub's); `--release` the release pull requests instead (head branch
-  `develop` or `staging`, never counted); `--since <time>` what changed after that time instead
-  (`GET ...?since=`: `opened`, `merged`, `closed`, `class` with `from` and `to`, `branch` for the CI of `develop`,
-  `staging` or `main`), oldest first; the tool follows the hub's pages (`after`, at most `CHANGE_PAGES`) and says
-  `more` when it stopped before the end.
-- `repo watch list --org ORG`: the watched repositories with the time and error of their newest read.
-- `repo watch add --org ORG [--wg WG] <owner/name>...` (org admins): each repository the organization does not list
-  yet, sealed under the key of the workgroup (default: the organization's default workgroup, whose readers are every
-  member; name another for a private repository) with an ID the tool makes (`POST /v1/orgs/{org}/repo-watches`).
-- `repo watch remove --org ORG <owner/name>` (org admins): ends the entry; what was read for it stays.
+- `repo overview --org ORG`: every core repository of the organization with its open pull requests, as the hub keeps
+  them in the clear (ADR-1137): `GET /v1/orgs/{org}/pulls/summary` (per repository the counts, the CI of its listed
+  branches, `blocked`, its newest read and the reader's state `ok`, `throttled` with `reset_at` or `not_configured`)
+  and `GET /v1/orgs/{org}/pulls` (every page after `next`, at most `PULL_PAGES`; `more` when it stopped before the
+  end). No GitHub token and no key is needed: the hub counts (KONZEPT E-58), the tool prints.
+  `--repo <owner/name>` or `--repo <alias>` (repeatable) only those repositories; `--summary` one object per repository
+  without its pull requests; `--fields a,b,...` only these fields of each pull request (`PULL_FIELDS`); `--class`
+  (repeatable) only pull requests of these classes, `--author` only those of an author (without case), `--no-task`
+  only those without a task (the hub filters where its route takes the filter: one repository, one class, `task=none`;
+  the figures stay the hub's); `--release` the release pull requests instead (head branch `develop` or `staging`, never
+  counted); `--since <time>` what changed after that time instead (`GET /v1/orgs/{org}/pulls/changes?since=`, then the
+  pages after `next`, at most `CHANGE_PAGES`): `opened`, `merged`, `closed`, `class` with `from` and `to` and the other
+  kinds of the hub's feed, oldest first, `more` when it stopped before the end.
+- `repo watch list|add|remove --org ORG` (ADR-1035's watched list, retired by ADR-1137 section 9 and kept only while the
+  hub still answers its routes): the watched repositories, each sealed under the key of a workgroup; every `watch`
+  command reads `features.repo_overview` of `GET /v1/config` first, and while it is not true it ends as `hub_refused`,
+  `reason` `repo_overview_off`, before a route of the list is asked.
 - `repo ignore add|remove --org ORG <owner/name>#<n>...` (`<alias>#<n>` as well): the user's own list of ignored pull
   requests of the core repositories (ADR-1035 amendment 1 as ADR-1137 re-keys it; `POST /v1/orgs/{org}/pulls/ignores`,
   `.../ignores/{id}/remove`). The hub's reads of the core pull requests (`/v1/orgs/{org}/pulls...`) leave them out of
   the user's lists, counts and changes; `repo ignore list --org ORG` names them with their number, title and state
   (`GET /v1/orgs/{org}/pulls/ignores`). These read no switch: the routes of ADR-1137 have none.
 
-The feature is the hub's switch (ADR-906 section 11, ADR-1035 section 9): every `overview` and `watch` command reads
-`features.repo_overview` of `GET /v1/config` first, and while it is not true it ends as `hub_refused`, `reason`
-`repo_overview_off`, before a route of the overview is asked (as `deviceretire` and `work`).
-
-A row whose key the user does not hold is `locked` (its repository and pull requests are not named); a row whose name
-does not open is `unverified` (named by nobody, its pull requests left out); a body that does not open is left out
-and counted per repository (`unopened`). A pull request's task carries the link of its page `url`
-(`agent_platform.weblinks`); the pull request's own `url` is its address at GitHub.
+A pull request's task carries the link of its page `url` (`agent_platform.weblinks`); the pull request's own `url` is
+its address at GitHub; a hub that joins no task names none.
 """
 
 from __future__ import annotations
@@ -38,6 +33,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlencode
 
 from agent_platform import weblinks
 from agent_platform.account import Account, KeyRing, unverified
@@ -61,13 +57,20 @@ PULL_FIELDS = (
     "mergeable",
     "ci",
     "review",
+    "merge_ready",
+    "ignored",
     "updated_at",
     "url",
     "task",
 )
-CLASSES = ("ready", "draft", "conflict", "red", "superseded", "waiting", "release")
+CLASSES = ("release", "superseded", "draft", "conflict", "red", "merge_ready", "waiting")
+"""The classes of a core pull request in the hub's order (ADR-1137 section 5)."""
+PULL_PAGES = 20
+"""Pages of pull requests one `repo overview` reads at most (1000 pull requests each)."""
 CHANGE_PAGES = 20
 """Pages of changes one `--since` reads at most (1000 changes each)."""
+REVIEWS = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested", "REVIEW_REQUIRED": "review_required"}
+"""GitHub's review decision as the tool names it; none is `none`."""
 FEATURE = "repo_overview"
 CONFIG = "/v1/config"
 SWITCHED_OFF = "repo_overview_off"
@@ -80,8 +83,9 @@ hub refuses."""
 
 def require(account: Account) -> None:
     """Ends with `hub_refused` / `repo_overview_off` unless `features.repo_overview` of the hub's signed
-    `GET /v1/config` is true. Anything else - false, no `features` (a hub from before the switch), another value - is
-    off; a failure of the request stays what it is (an unreachable hub is not a switched-off one)."""
+    `GET /v1/config` is true (only `repo watch`: the routes of ADR-1137 have no switch). Anything else - false, no
+    `features` (a hub from before the switch), another value - is off; a failure of the request stays what it is (an
+    unreachable hub is not a switched-off one)."""
     features = account.call("GET", CONFIG).get("features")
     if not (isinstance(features, dict) and features.get(FEATURE) is True):
         raise PlatformError("hub_refused", reason=SWITCHED_OFF)
@@ -105,8 +109,8 @@ def _keys(ring: KeyRing, wg: object, epoch: object) -> dict[str, bytes] | None:
 
 
 def open_name(org: str, row: dict[str, Any], ring: KeyRing) -> tuple[str | None, bool]:
-    """The repository of a watched entry's row and whether its sealed name failed to open (`unverified`); the name is
-    None without a key of its epoch (`locked`) or when it does not open."""
+    """The repository of a watched entry's row (`repo watch`) and whether its sealed name failed to open
+    (`unverified`); the name is None without a key of its epoch (`locked`) or when it does not open."""
     keys = _keys(ring, row.get("wg_id"), row.get("epoch"))
     if keys is None:
         return None, False
@@ -124,40 +128,43 @@ def open_name(org: str, row: dict[str, Any], ring: KeyRing) -> tuple[str | None,
     return name, False
 
 
-def open_body(watch: str, keys: dict[str, bytes] | None, item: dict[str, Any]) -> dict[str, Any] | None:
-    """The body of a pull request's row, None when it does not open."""
-    if keys is None:
-        return None
-    try:
-        return crypto.open_pull(
-            keys, watch_id=watch, epoch=int(item["epoch"]), pull_tag=str(item["tag"]), sealed=item["sealed"]
-        )
-    except (CryptoError, KeyError, TypeError, ValueError):
-        return None
+def _text(item: dict[str, Any], *names: str) -> bool:
+    return all(isinstance(item.get(name), str) for name in names)
 
 
-def pull_of(body: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
-    """One pull request as the tool prints it."""
+def pull_of(item: object) -> dict[str, Any]:
+    """One pull request of `GET /v1/orgs/{org}/pulls` as the tool prints it; anything outside the form is refused."""
+    if (
+        not isinstance(item, dict)
+        or not _text(item, "repo", "title", "author", "head", "base", "updated_at")
+        or not isinstance(item.get("number"), int)
+    ):
+        raise unverified("response_invalid")
     return {
-        "number": body["number"],
-        "title": body["title"],
-        "author": body["author"],
+        "number": item["number"],
+        "title": item["title"],
+        "author": item["author"],
         "draft": item.get("draft"),
-        "head": body["head"],
-        "base": body["base"],
+        "head": item["head"],
+        "base": item["base"],
         "class": item.get("class"),
         "mergeable": item.get("mergeable"),
         "ci": item.get("ci"),
-        "review": item.get("review"),
-        "updated_at": body["updated_at"],
-        "url": f"https://github.com/{body['repo']}/pull/{body['number']}",
+        "review": REVIEWS.get(str(item.get("review_decision")), "none"),
+        "merge_ready": item.get("merge_ready"),
+        "ignored": item.get("ignored"),
+        "updated_at": item["updated_at"],
+        "url": f"https://github.com/{item['repo']}/pull/{item['number']}",
         "task": item.get("task"),
+        "repo": item["repo"],
+        "alias": item.get("alias"),
     }
 
 
 def task_of(account: Account, org: str, task: object) -> object:
-    """The pull request's task as the hub names it (`{id, number, state, living}`) with the link of its page `url`
-    (`agent_platform.weblinks`; the pull request's own `url` is its address at GitHub); anything else as it came."""
+    """The pull request's task as the hub names it (`{id, number, state, living, ...}`) with the link of its page `url`
+    (`agent_platform.weblinks`; the pull request's own `url` is its address at GitHub); anything else as it came (a hub
+    that joins no task answers none)."""
     if not isinstance(task, dict) or not isinstance(task.get("id"), str):
         return task
     return {**task, "url": weblinks.task_url(account, org, task["id"])}
@@ -172,35 +179,26 @@ def _fields(text: str | None) -> tuple[str, ...]:
     return found
 
 
-def _keep(pull: dict[str, Any], args: Any) -> bool:
-    if args.cls and pull["class"] not in args.cls:
-        return False
-    if args.author is not None and pull["author"].lower() != args.author.lower():
-        return False
-    task = pull.get("task")
-    return not (args.no_task and isinstance(task, dict) and task.get("living") is True)
+def _names(item: dict[str, Any]) -> set[str]:
+    """The full name and the alias of a row of the hub, lower case; a missing or null value names nothing (a repository
+    without an alias must never match the text `none`, nor another repository without one)."""
+    return {value.lower() for value in (item.get("repo"), item.get("alias")) if isinstance(value, str)}
 
 
-def _repo_line(org: str, row: dict[str, Any], ring: KeyRing) -> tuple[dict[str, Any], dict[str, bytes] | None]:
-    name, bad = open_name(org, row, ring)
-    keys = None if name is None else _keys(ring, row.get("wg_id"), row.get("epoch"))
-    line = {
-        "repo": name,
-        "locked": name is None and not bad,
-        "unverified": bad,
-        "watch_id": row.get("id"),
-        "read_at": row.get("read_at"),
-        "read_error": row.get("read_error"),
-        "private": row.get("private"),
-        "blocked": row.get("blocked"),
-        "branches": row.get("branches"),
-        "counts": row.get("counts"),
-    }
-    return line, keys
+def _listed(item: dict[str, Any], wanted: set[str] | None) -> bool:
+    """Whether a row of the hub (a repository, a pull request or a change) is one of `--repo` (full name or alias)."""
+    if wanted is None:
+        return True
+    return bool(_names(item) & wanted)
 
 
 def _wanted(names: list[str] | None) -> set[str] | None:
-    return None if not names else {crypto.repo_name(name).lower() for name in _checked(names)}
+    if not names:
+        return None
+    for name in names:
+        if not (REPO_RE.fullmatch(name) or ALIAS_RE.fullmatch(name)):
+            raise PlatformError("invalid_argument", argument="repo", value=name)
+    return {name.lower() for name in names}
 
 
 def _checked(names: list[str]) -> list[str]:
@@ -212,90 +210,127 @@ def _checked(names: list[str]) -> list[str]:
     return names
 
 
+def _repo_line(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        name: row.get(name)
+        for name in (
+            "repo",
+            "alias",
+            "read_at",
+            "read_error",
+            "reader",
+            "private",
+            "blocked",
+            "branches",
+            "counts",
+            "ignored",
+        )
+    }
+
+
+def _pulls(account: Account, org: str, args: Any, names: list[str] | None) -> tuple[list[dict[str, Any]], bool]:
+    """The pull requests `repo overview` lists, every page of the hub up to `PULL_PAGES`, filtered by the hub where its
+    route takes the filter (one `--repo`, one `--class`, `--no-task`, `--release`); whether it stopped before the end.
+    `--author` is filtered here, without case as GitHub's logins are, because the hub compares it exactly. Several
+    classes with `release` among them read the release pull requests in a second pass (`release=1`): without one
+    `class` the hub leaves them out."""
+    query: dict[str, str] = {}
+    if names is not None and len(names) == 1:
+        query["repo"] = names[0]
+    if args.cls and len(args.cls) == 1:
+        query["class"] = args.cls[0]
+    if args.no_task:
+        query["task"] = "none"
+    if args.release:
+        query["release"] = "1"
+    found, more = _pages(account, org, query)
+    if args.cls and len(args.cls) > 1 and "release" in args.cls and not args.release:
+        releases, further = _pages(account, org, {**query, "release": "1"})
+        found, more = found + releases, more or further
+    if args.author is not None:
+        author = args.author.lower()
+        found = [item for item in found if isinstance(item.get("author"), str) and item["author"].lower() == author]
+    return found, more
+
+
+def _pages(account: Account, org: str, query: dict[str, str]) -> tuple[list[dict[str, Any]], bool]:
+    """Every page of `GET /v1/orgs/{org}/pulls` with `query` up to `PULL_PAGES`; whether it stopped before the end."""
+    found: list[dict[str, Any]] = []
+    after: str | None = None
+    for _ in range(PULL_PAGES):
+        page = {**query, **({} if after is None else {"after": after})}
+        answer = account.call("GET", f"/v1/orgs/{segment(org)}/pulls?{urlencode(page)}")
+        items = answer.get("pulls")
+        if not isinstance(items, list):
+            raise unverified("response_invalid")
+        found.extend(pull_of(item) for item in items)
+        following = answer.get("next")
+        if answer.get("more") is not True or not isinstance(following, str):
+            return found, False
+        after = following
+    return found, True
+
+
 def overview(account: Account, args: Any) -> dict[str, Any]:
     """`repo overview` (module docstring)."""
-    require(account)
     org = member_org(account, args.org)
+    wanted = _wanted(args.repo)
     if args.since is not None:
-        return changes(account, org, _since(args.since), _wanted(args.repo))
-    fields, wanted = _fields(args.fields), _wanted(args.repo)
-    query = "" if args.summary else ("?pulls=1&release=1" if args.release else "?pulls=1")
-    answer = account.call("GET", f"/v1/orgs/{segment(org)}/repo-overview{query}")
-    repos, ring = answer.get("repos"), account.keys(org)
-    if not isinstance(repos, list):
+        return changes(account, org, _since(args.since), wanted)
+    fields = _fields(args.fields)
+    answer = account.call("GET", f"/v1/orgs/{segment(org)}/pulls/summary")
+    rows = answer.get("repos")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise unverified("response_invalid")
-    lines = []
-    for row in repos:
-        if not isinstance(row, dict):
-            raise unverified("response_invalid")
-        line, keys = _repo_line(org, row, ring)
-        if wanted is not None and (line["repo"] is None or line["repo"].lower() not in wanted):
-            continue
-        if not args.summary:
-            pulls, unopened = [], 0
-            for item in row.get("pulls") or []:
-                body = open_body(str(row.get("id")), keys, item) if isinstance(item, dict) else None
-                if body is None:
-                    unopened += 1 if keys is not None else 0
-                    continue
-                pulled = {**pull_of(body, item), "task": task_of(account, org, item.get("task"))}
-                if _keep(pulled, args):
-                    pulls.append({name: pulled[name] for name in fields})
-            line["pulls"], line["unopened"] = pulls, unopened
-        lines.append(line)
-    found: dict[str, Any] = {"repos": lines, "blocked": answer.get("blocked")}
+    lines = [_repo_line(row) for row in rows if _listed(row, wanted)]
+    found: dict[str, Any] = {"repos": lines, "blocked": answer.get("blocked"), "ignored": answer.get("ignored")}
     if wanted is None:
-        found["totals"] = answer.get("totals")  # the hub's totals over every repository the user reads
+        found["totals"] = answer.get("totals")  # the hub's totals over every core repository
+    if args.summary:
+        return found
+    pulls, more = _pulls(account, org, args, args.repo)
+    for line in lines:
+        mine = [item for item in pulls if _listed(item, _names(line))]
+        kept = [{**item, "task": task_of(account, org, item["task"])} for item in mine]
+        line["pulls"] = [
+            {name: item[name] for name in fields} for item in kept if not args.cls or item["class"] in args.cls
+        ]
+    found["more"] = more
     return found
 
 
 def changes(account: Account, org: str, since: str, wanted: set[str] | None) -> dict[str, Any]:
-    """`repo overview --since` (module docstring)."""
-    listed = account.call("GET", f"/v1/orgs/{segment(org)}/repo-watches")
-    ring = account.keys(org)
-    rows = {str(row.get("id")): row for row in listed.get("watches") or [] if isinstance(row, dict)}
-    names = {watch: open_name(org, row, ring)[0] for watch, row in rows.items()}
-    items: list[Any] = []
-    target, more = f"/v1/orgs/{segment(org)}/repo-overview?since={since}", False
+    """`repo overview --since` (module docstring): `GET /v1/orgs/{org}/pulls/changes`, then the pages after `next`."""
+    items: list[dict[str, Any]] = []
+    target, more = f"/v1/orgs/{segment(org)}/pulls/changes?{urlencode({'since': since})}", False
     for _ in range(CHANGE_PAGES):
         answer = account.call("GET", target)
         page = answer.get("changes")
         if not isinstance(page, list) or not all(isinstance(item, dict) for item in page):
             raise unverified("response_invalid")
         items.extend(page)
-        more = answer.get("more") is True and bool(page)
+        following = answer.get("next")
+        more = answer.get("more") is True and isinstance(following, str)
         if not more:
             break
-        last = page[-1]
-        target = f"/v1/orgs/{segment(org)}/repo-overview?since={last.get('at')}&after={last.get('id')}"
-    found = []
-    for item in items:
-        watch = str(item.get("watch_id"))
-        name = names.get(watch)
-        if wanted is not None and (name is None or name.lower() not in wanted):
-            continue
-        line: dict[str, Any] = {
+        target = f"/v1/orgs/{segment(org)}/pulls/changes?{urlencode({'after': following})}"
+    found = [
+        {
             "at": item.get("at"),
-            "repo": name,
+            "repo": item.get("repo"),
+            "alias": item.get("alias"),
+            "number": item.get("number"),
             "kind": item.get("kind"),
             "from": item.get("from"),
             "to": item.get("to"),
+            "cause": item.get("cause"),
+            "url": None
+            if item.get("repo") is None
+            else f"https://github.com/{item.get('repo')}/pull/{item.get('number')}",
         }
-        if "branch" in item:
-            line["branch"] = item["branch"]
-        else:
-            row = rows.get(watch, {})
-            body = open_body(watch, _keys(ring, row.get("wg_id"), item.get("epoch")), item)
-            line.update(
-                {"number": None, "title": None, "url": None}
-                if body is None
-                else {
-                    "number": body["number"],
-                    "title": body["title"],
-                    "url": f"https://github.com/{body['repo']}/pull/{body['number']}",
-                }
-            )
-        found.append(line)
+        for item in items
+        if _listed(item, wanted)
+    ]
     return {"since": since, "changes": found, "more": more}
 
 
@@ -387,7 +422,7 @@ def _ignore_rows(account: Account, org: str) -> list[dict[str, Any]]:
 
 
 def _named(row: dict[str, Any], repo: str, number: int) -> bool:
-    return row.get("number") == number and repo.lower() in (str(row.get("repo")), str(row.get("alias")))
+    return row.get("number") == number and repo.lower() in _names(row)
 
 
 def ignore_list(account: Account, org: str) -> dict[str, Any]:
@@ -438,23 +473,23 @@ def _overview(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("repo", "the watched repositories of an organization (the central repository overview)")
+    group = tree.group("repo", "the core repositories of an organization (the central repository overview)")
     sub = tree.command(
         group,
         "overview",
         _overview,
-        "every watched repository with its open pull requests, counts and CI of develop, staging and main, in one call",
+        "every core repository with its open pull requests, counts and CI of develop, staging and main, from the hub",
         example="agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]",
-        words="repositories repos pull requests prs übersicht offene konflikte ci rot overview watched orchestrator",
-        then="agent-platform repo watch list --org <org_id>",
+        words="repositories repos pull requests prs übersicht offene konflikte ci rot overview core orchestrator",
+        then="agent-platform repo ignore list --org <org_id>",
     )
     sub.add_argument("--org", required=True)
-    sub.add_argument("--repo", action="append", help="only this repository (repeatable)")
+    sub.add_argument("--repo", action="append", help="only this repository, owner/name or alias (repeatable)")
     sub.add_argument("--summary", action="store_true", help="one object per repository, no pull requests")
     sub.add_argument("--fields", help=f"fields of each pull request, comma separated: {','.join(PULL_FIELDS)}")
     sub.add_argument("--class", dest="cls", action="append", choices=CLASSES, help="only this class (repeatable)")
     sub.add_argument("--author", help="only pull requests of this author")
-    sub.add_argument("--no-task", action="store_true", help="only pull requests without a living task")
+    sub.add_argument("--no-task", action="store_true", help="only pull requests without a task")
     sub.add_argument("--release", action="store_true", help="the release pull requests (head develop or staging)")
     sub.add_argument("--since", help="what changed after this time (ISO 8601 with a zone)")
     watch = tree.group("watch", "the watched list of the repository overview", parent=group)
@@ -501,7 +536,7 @@ def register(tree: Tree) -> None:
         "the core pull requests you ignore, with repository, number, title and state",
         example="agent-platform repo ignore list --org <org_id>",
         words="ignorieren ignoriert ausgeblendet ignore ignored hidden pull requests",
-        then="agent-platform repo ignore remove --org <org_id> <owner/name>#<number>",
+        then="agent-platform repo ignore remove --org <org_id> <owner/name>#<n>",
     )
     sub.add_argument("--org", required=True)
     sub = tree.command(
@@ -510,7 +545,7 @@ def register(tree: Tree) -> None:
         lambda account, args, context: ignore_add(account, args.org, args.pulls),
         "leave core pull requests out of your own lists, counts and changes (only yours)",
         writes=True,
-        example="agent-platform repo ignore add --org <org_id> <owner/name>#<number>...",
+        example="agent-platform repo ignore add --org <org_id> <owner/name>#<n>...",
         words="ignorieren ausblenden ignore hide pull request",
         then="agent-platform repo ignore list --org <org_id>",
     )
@@ -522,7 +557,7 @@ def register(tree: Tree) -> None:
         lambda account, args, context: ignore_remove(account, args.org, args.pulls),
         "show ignored core pull requests in your own reads again",
         writes=True,
-        example="agent-platform repo ignore remove --org <org_id> <owner/name>#<number>...",
+        example="agent-platform repo ignore remove --org <org_id> <owner/name>#<n>...",
         words="nicht mehr ignorieren einblenden unignore show again",
         then="agent-platform repo ignore list --org <org_id>",
     )

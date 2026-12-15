@@ -53,6 +53,7 @@ SPA_ROUTES = (
     "/o/{org}/w/{wg}",
     "/o/{org}/w/{wg}/all",
     "/o/{org}/t/{task}",
+    "/o/{org}/t/{task}/pulls",
     "/o/{org}/s/{session}",
     "/o/{org}/whiteboard",
     "/o/{org}/w/{wg}/whiteboard",
@@ -64,12 +65,15 @@ SPA_ROUTES = (
     "/o/{org}/workgroups",
     "/o/{org}/pulls",
     "/o/{org}/pulls/all",
+    "/o/{org}/pulls/obligations",
     "/o/{org}/w/{wg}/pulls",
     "/o/{org}/w/{wg}/pulls/all",
+    "/o/{org}/w/{wg}/pulls/obligations",
     "/o/{org}/repos",
     "/o/{org}/repos/all",
-    "/o/{org}/repos/manage",
-    "/o/{org}/repos/{watch}",
+    "/o/{org}/repos/{owner}/{name}",
+    # an address of before (the watched repository, the retired manage page) that the web client leads to `/repos`
+    "/o/{org}/repos/{former}",
     "/o/{org}/starts",
     "/o/{org}/w/{wg}/settings",
     "/o/{org}/devices",
@@ -123,6 +127,8 @@ SPA_ROUTES = (
     "/platform/fleet/all",
     "/platform/fleet/{device}",
     "/security",
+    # the public page of the offers and prices (rule E-84 point 8), linked from the landing page
+    "/offers",
 )
 
 router = HubRouter()

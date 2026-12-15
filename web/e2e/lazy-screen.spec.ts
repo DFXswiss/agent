@@ -19,7 +19,7 @@ test('the first switch to a lazily loaded screen shows its frame at once, then t
   await expect(page.getByTestId('login.submit')).toBeEnabled();
   await page.getByTestId('login.recover').click();
   await expect(page.getByTestId('screen.loading')).toBeVisible();
-  await expect(page.getByTestId('shell.footer.security')).toBeVisible();
+  await expect(page.getByTestId('shell.header')).toBeVisible();
   release();
   await expect(page.getByTestId('screen.loading')).toHaveCount(0);
   await expect(page).toHaveURL(/\/recover$/);
@@ -33,7 +33,7 @@ test('a screen whose chunk cannot be fetched says so inside the shell, with a re
   await page.getByTestId('login.recover').click();
   await expect(page.getByTestId('screen.unavailable')).toBeVisible();
   await expect(page.getByTestId('error.reload')).toBeVisible();
-  await expect(page.getByTestId('shell.footer.security')).toBeVisible();
+  await expect(page.getByTestId('shell.header')).toBeVisible();
   await expect(page.getByTestId('error.page')).toHaveCount(0);
   // "Reload" loads the page again; the chunk is still unreachable, so the screen says so again
   const reloaded = page.waitForEvent('load');

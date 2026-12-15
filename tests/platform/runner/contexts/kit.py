@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 from agent_guest import contexts as guest_contexts
 from agent_guest.files import FilesError
+from agent_runner.contexts import involvement
 from agent_runner.contexts.cache import Cache
 from agent_runner.contexts.env import ContextEnv, install
 from agent_runner.guestlink.errors import GuestRefused
@@ -197,16 +198,32 @@ class HubContexts:
     role is replayed, another one `409 id_conflict` (`refuse["involve"]` refuses before that)."""
     put_bodies: list[dict[str, Any]] = field(default_factory=list)
     """Every body of `PUT /v1/device/contexts/{object}/chunks/{index}`, in order."""
+    core_repos: list[str] = field(default_factory=list)
+    """`GET /v1/device/core-repos` (ADR-1137 section 6): the core repositories the hub names (`refuse["core"]` refuses
+    the read)."""
+    core_org: str | None = None
+    """The core organization of that answer (None: none for this device)."""
 
     def install(self) -> HubContexts:
         original = self.hub.route
 
         def route(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
-            answer = self.route(method, urlsplit(target).path, body)
+            path = urlsplit(target).path
+            core = (method, path) == ("GET", involvement.CORE_TARGET)
+            answer = self._core() if core else self.route(method, path, body)
             return answer if answer is not None else original(method, target, body)
 
         self.hub.route = route
         return self
+
+    def _core(self) -> tuple[int, dict[str, Any]]:
+        """`GET /v1/device/core-repos` (ADR-1137 section 6)."""
+        refused = self._refused("core")
+        if refused is not None:
+            return refused
+        listed: dict[str, Any] = {"org_id": self.core_org, "repositories": list(self.core_repos)}
+        self.hub.check("api/device-core-repos.response.json", listed)
+        return 200, listed
 
     def _refused(self, name: str) -> tuple[int, dict[str, Any]] | None:
         found = self.refuse.get(name)
@@ -311,10 +328,17 @@ class FlakyHub:
     errors: list[BaseException] = field(default_factory=list)
     targets: list[tuple[str, str]] = field(default_factory=list)
     answers: dict[str, list[dict[str, object]]] = field(default_factory=dict)
+    target_errors: dict[str, list[BaseException]] = field(default_factory=dict)
+    """Target -> errors raised by its next requests (one each). The read of the core repositories that opens an
+    involvement round (`involvement.CORE_TARGET`, ADR-1137 section 6) fails only through these, never through
+    `errors`, which stay the failures of the registrations themselves."""
 
     async def request(self, method: str, target: str, body: object | None = None) -> dict[str, object]:
         self.targets.append((method, target))
-        if self.errors:
+        own = self.target_errors.get(target)
+        if own:
+            raise own.pop(0)
+        if self.errors and target != involvement.CORE_TARGET:
             raise self.errors.pop(0)
         queued = self.answers.get(target)
         if queued:

@@ -18,6 +18,7 @@ only starts the fast checks again (the text below describes the state before)
   `platform-static` (lint, format, types) is a light check and runs on every push.
   A new head still cancels the runs of the old head.
   Merging needs every check of the head green and a Review 2 without blocking defects.
+  Since the addendum of 2026-12-14 (ADR-1153) a merge needs a Review 2 of the merged head without any defect.
   Tests and reviews an agent starts itself run to the end.
 
 The owner, 2026-12-08 (task, in German; quoted from the task text): "Tests sollen nicht sofort laufen.
@@ -159,6 +160,7 @@ The rule "a started test or review runs to the end" is a rule of an agent's own 
 Unchanged and written in `CONTRIBUTING.md`: every check of the head is green - none failed, cancelled, skipped by the
 hold or missing; a skip a workflow documents for the change's scope (for example the shards of a change that touches
 only platform Markdown) is not a hold - and Review 2 reports no blocking defect.
+Changed by the addendum of 2026-12-14 below: Review 2 of the merged head reports no defect at all.
 
 ### 6. Designs compared
 
@@ -193,3 +195,7 @@ only platform Markdown) is not a hold - and Review 2 reports no blocking defect.
 - `platform-static` no longer reads the pull request or its comments and keeps only `contents: read`.
 - The label and ready triggers and the label set by the release act only once this change is on `develop`; until then
   the hold of every pull request, this one included, follows ADR-692's Review 1 rule, now by skipping.
+
+## Addendum of 2026-12-14: no merge without a defect-free Review 2
+
+[ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (decision of the owner of 2026-12-14) changes the merge condition of the summary and of section 5: a merge needs Review 1 and Review 2 of exactly the merged head, and Review 2 without any defect, also one that does not block the merge, for every opener.

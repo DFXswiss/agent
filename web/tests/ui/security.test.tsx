@@ -103,10 +103,12 @@ describe('security page', () => {
     }
     // community messages are named as not confidential (14-community.md section 6)
     expect(screen.getByTestId('security.community')).toHaveTextContent('not confidential');
-    // the page's texts are added lazily with it (area `security`); the footer link's label is in the first load
-    // (area `securitynav`)
+    // the page's texts are added lazily with it (area `security`)
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Security');
-    expect(screen.getByTestId('shell.footer.security')).toHaveTextContent('Security');
+    // the page is reached by its address; the frame around it has no footer and so no footer link to it
+    expect(screen.getByTestId('shell.layout')).toBeInTheDocument();
+    expect(screen.queryByTestId('shell.footer')).toBeNull();
+    expect(document.querySelector('footer')).toBeNull();
   });
 
   it('flags a manifest that names another root key', async () => {
@@ -119,7 +121,7 @@ describe('security page', () => {
     const view = await renderApp('/security', { hub: hubWithManifest({ status: 404 }), languages: ['de'] });
     await waitFor(() => expect(screen.getByTestId('security.build-hash').textContent).toMatch(/^Nicht verfügbar/));
     expect(screen.getByTestId('security.commit').textContent).toMatch(/^Nicht verfügbar/);
-    expect(screen.getByTestId('shell.footer.security')).toHaveTextContent('Sicherheit');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sicherheit');
     view.view.unmount();
   });
 

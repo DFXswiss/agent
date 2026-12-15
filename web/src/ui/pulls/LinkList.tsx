@@ -6,7 +6,13 @@
 // device – over the hub's cursor pages.
 import { useCallback, useEffect, useMemo } from 'react';
 import { loadLinks } from '../../core/pulls/links';
-import { type LinkList as LinkListState, linkList, listKey, type PullLink } from '../../core/pulls/state';
+import {
+  type LinkList as LinkListState,
+  linkList,
+  listKey,
+  obligationsKey,
+  type PullLink,
+} from '../../core/pulls/state';
 import type { StoreState } from '../../core/store/store';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -42,18 +48,25 @@ export interface Links {
 }
 
 /**
- * The links of `wg` (of one task with `task`), the first page loaded when the list is shown (module comment). With
- * `read` false (the workgroup is being unlocked: no key of its current epoch, ADR-058 section 2) nothing is read, since
- * no body could be opened; the first page is read once `read` turns true.
+ * The links of `wg` (of one task with `task`; with `obligations` the workgroup's links whose merge obligation is open,
+ * ADR-1153), the first page loaded when the list is shown (module comment). With `read` false (the workgroup is being
+ * unlocked: no key of its current epoch, ADR-058 section 2) nothing is read, since no body could be opened; the first
+ * page is read once `read` turns true.
  */
-export function useLinks(org: string, wg: string, task: string | null, read = true): Links {
+export function useLinks(org: string, wg: string, task: string | null, read = true, obligations = false): Links {
   const { app } = useAppEnv();
-  const key = listKey(wg, task);
+  const key = obligations ? obligationsKey(wg) : listKey(wg, task);
   const list = useStore((state) => linkList(state.pulls, key), app.store);
   const select = useMemo(() => selectLinks(key), [key]);
   const items = useStore(select, app.store);
-  const more = useCallback(() => void loadLinks(app.tasks, org, wg, task, true), [app, org, wg, task]);
-  const reload = useCallback(() => void loadLinks(app.tasks, org, wg, task), [app, org, wg, task]);
+  const more = useCallback(
+    () => void loadLinks(app.tasks, org, wg, task, true, obligations),
+    [app, org, wg, task, obligations],
+  );
+  const reload = useCallback(
+    () => void loadLinks(app.tasks, org, wg, task, false, obligations),
+    [app, org, wg, task, obligations],
+  );
   useEffect(() => {
     if (read) reload();
   }, [reload, read]);

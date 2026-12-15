@@ -40,6 +40,8 @@ export const NOTIFICATION_KINDS = [
   'host.waiting',
   // a direct message from another member of the organization (ADR-1050 C5)
   'message.direct',
+  // no model access of the organization is usable until a release, to its admins once per outage (2026-12-14)
+  'model.access_none',
   // a milestone turned at risk, overdue or reached, to its responsible person (ADR-1049 section 4)
   'milestone.at_risk',
   'milestone.overdue',
