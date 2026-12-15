@@ -9,8 +9,9 @@ empties each of the six archives that holds rows, once, by TRUNCATE, and leaves 
 - DEV and STG: archives that collected rows since the restore are emptied; empty ones are not touched (same files);
 - a fresh database: nothing changes; a second run is `unchanged`; a run that fails after it keeps every row;
 - the limits (Review 2 of #1256): an append-only trigger of any `*_removed` table, the object archives included, that
-  is not enabled always fails the run; a missing one is not detected; a missing archive is left out; the identity of
-  `removed_seq` goes on where it was.
+  is not enabled always when the last step checks fails the run; the `_no_truncate` trigger of an archive with rows is
+  enabled always by the migration itself, whatever its state before, so it never fails the run; a missing trigger is
+  not detected; a missing archive is left out; the identity of `removed_seq` goes on where it was.
 """
 
 from __future__ import annotations
@@ -363,7 +364,8 @@ def test_an_append_only_trigger_not_enabled_always_fails_the_migration(
     hub_db: HubDatabase, tmp_path: Path, table: str, trigger: str, state: sql.SQL
 ) -> None:
     """The final check of `EMPTIED_BY` reads every append-only trigger of a `*_removed` table of the schema, also of the
-    two object archives it does not empty: one that is not enabled always fails the run, and nothing is emptied."""
+    two object archives it does not empty: one it leaves untouched that is not enabled always fails the run, and nothing
+    is emptied."""
     production(hub_db, tmp_path, pending=set())
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         owner.execute(
@@ -376,6 +378,27 @@ def test_an_append_only_trigger_not_enabled_always_fails_the_migration(
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert counts(owner, (*ARCHIVES, *OBJECT_ARCHIVES)) == before
         assert not applied(owner)
+
+
+def test_the_truncate_trigger_of_an_archive_it_empties_is_enabled_always_whatever_it_was(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    """For an archive with rows the migration disables `<archive>_no_truncate` and enables it always again before its
+    last step, so a trigger that was disabled before does not fail the run: it is enabled always afterwards."""
+    production(hub_db, tmp_path, pending=set())
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert counts(owner, ("context_chunk_removed",)) == {"context_chunk_removed": 2}
+        owner.execute("ALTER TABLE hub.context_chunk_removed DISABLE TRIGGER context_chunk_removed_no_truncate")
+    count = len(load_migrations())
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert applied(owner)
+        assert counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
+        row = owner.execute(
+            "SELECT tgenabled::text FROM pg_trigger WHERE tgrelid = 'hub.context_chunk_removed'::regclass"
+            " AND tgname = 'context_chunk_removed_no_truncate'"
+        ).fetchone()
+        assert row == ("A",)
 
 
 def test_a_missing_archive_is_left_out(hub_db: HubDatabase, tmp_path: Path) -> None:
