@@ -856,7 +856,7 @@ The `pg_dump` shrinks correspondingly: the archives are about 45 of the about 69
 ## Addendum 2026-12-15: the rows of the six archives are deleted
 
 The owner's decision of 2026-12-15, verbatim: „löschen“.
-It reverses the decision R2 of 2026-12-14 that production never runs the full drop (addendum 2026-12-14 above).
+It ends what R2 kept, the rows of the six archives; R2 itself stands: production still never runs `20261214104832_drop_unneeded_archives` (`RECORDED_ONLY`).
 The owner took it after being shown, measured on production, that no page and no API of the hub reads these rows; the only reader is the org export.
 It is a deviation from the rule that the hub never deletes such data (`CONTRIBUTING.md`, `REVIEW.md`), for exactly these six archives, once.
 
