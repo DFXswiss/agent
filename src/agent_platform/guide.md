@@ -1291,10 +1291,10 @@ to (`created: false`).
 `pr list --by-person` answers, per workgroup, `stale` (the open pull requests older than 24 hours) and `people`: each
 responsible person (`person_id`, `name` as the member directory shows it, null without one) with `count`, the most
 first, as the platform counts them in one read; the counts add up to `stale`.
-The responsible person of a pull request is the person set for its link, else the task's person, else who opened the
-task (an agent account counts for its person).
+The responsible person of a pull request is the person set for its link, else the task's person, else the task's owner
+(an agent account counts for its person).
 `people` is null while the platform has the feature `pulls_stale_by_person` off (see `features` of the hub's
-configuration).
+configuration) and from an older hub, which sends no breakdown.
 `--by-person` reads no link and no state, so `--task`, `--all`, `--obligations`, `--fresh`, `--no-status` and `--wait`
 are refused with it (`invalid_argument`, `reason: by_person`).
 

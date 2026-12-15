@@ -3183,11 +3183,12 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   After a link or an unlink on the page it reads the hub's figures anew (the first page of one row); the client computes no figure.
   Every pull request has one responsible person, the same concept as a task's (`core/pulls/person.ts`, `core/tasks/people.ts`).
   It is the person a member set for the link by hand (`assignee_id`), else the task's `assignee_id`, else the signed opener of the task; "nobody" only when it can never be known.
+  The hub's rule, while it sends the person of each row, takes the task's `owner_id` (an agent read as its user) in place of the signed opener and always names a person.
   While the hub sends the person of each row (`person_id`, PR-STALE-BY-PERSON) the row shows that person and "Responsible" filters by it, so a row, the filter and the table of the landing page agree; the client then applies no rule of its own to the row.
   While the hub has the feature `pulls_stale_by_person` on every row has a person, so "Responsible" offers no "nobody".
   Such a row shows the hub's person as of the read of its list; a change of the person of its task shows there only when the list is read again, while a change of the link's own person on the page takes the answer's `person_id` at once.
   While "Responsible" is set the page reads the task rows and openers of every loaded link without such a person, so the filter takes every loaded row.
-  After a change of the person by hand the page reads the hub's figures anew.
+  While the hub sends `stale_people`, the page reads the hub's figures anew after a change of the person by hand (`refreshCounts`); without them it reads nothing more, because the counts do not change with a person.
   A row is two short lines: the state in words with its tone, the conflict state, `owner/name#n` as the link to GitHub, the title and the actions.
   The second line holds the task, the responsible person, the age, the migration check in one sentence, the review verdict, the auto-merge line and "Details".
   The age reads "Opened …" for a pull request a session opened and "Linked …" for one a person linked, with "Older than 24 h" in the warning tone where the hub says so.

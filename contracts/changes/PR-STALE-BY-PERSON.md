@@ -36,7 +36,7 @@ There is therefore no entry without a person and no reason code.
 
 ## Clients
 
-- The web client (`/o/:org/pulls`, `ui/screens/pulls/StalePeople.tsx`) shows directly below the figures "By responsible person", closed until asked for (`?people=1` opens it).
+- While the hub sends `stale_people` with at least one person, the web client (`/o/:org/pulls`, `ui/screens/pulls/StalePeople.tsx`) shows directly below the figures "By responsible person", closed until asked for (`?people=1` opens it).
 - Opened, it shows the first ten persons in the hub's order with their numbers, each leading to the full list filtered to their pull requests older than 24 hours (`?age=stale&person=<user>`), and "Show all {n}" when there are more.
 - "Show all {n}" leads to the sub-page `/o/:org/pulls/people` (`/o/:org/w/:wg/pulls/people`, `ui/screens/pulls/PullsPeopleScreen.tsx`) with every person of `stale_people` as the hub sent them, a search over the names and the orders "Most first" and "By name".
 - A row with `person_id` shows that person and the filter "Responsible" takes it (`core/pulls/person.ts`), so the table, the rows and the filter agree; a row without it keeps the client's rule of PR-AGE-RESPONSIBLE.
