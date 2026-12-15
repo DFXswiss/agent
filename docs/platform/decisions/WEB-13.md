@@ -24,7 +24,8 @@ Smartphone, accessibility, connectivity, error pages and the security page (06-w
    also computes the fingerprint of the compiled platform root key (the checked `platform_root_key` of
    `GET /v1/config`, equal to the compiled key since section 10.4) and flags a manifest that names another key.
    It
-   is linked from the "More" sheet and from the section security of the landing page; no page has a footer link to it.
+   is linked from the "More" sheet and from the section security of the landing page.
+   No page has a footer link to it.
 3. **Responsive shell.**
    Below `md` a fixed bottom navigation (Home, Tasks, Notifications, Monitoring, More) replaces
    the navigation row; "Tasks" opens the workgroup in view or the active org's default workgroup (from `GET /v1/me`);
