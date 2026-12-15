@@ -119,14 +119,10 @@ const milestonesOf = (x: readonly number[], values: readonly (number | null)[]) 
         return { mark, at: index < 0 ? null : iso(x[index]!) };
       });
 
-/** The chart's preview as long as its range (`ahead`), which every read with a course asks for and the hub then always
- *  sends (`preview(..., ahead)`): measured, `free` now and 100 % from the reset in 3 hours on when that lies inside it;
- *  without a figure the lines of `rows` without a value and without milestones, as `hubLines` gives them. */
-const ahead = (target: string, free: number | null, rows = [account(SUB)]) => {
-  const query = new URLSearchParams(target.split('?')[1]);
-  if (!query.has('ahead')) return null;
-  const length = Number(query.get('ahead')) * 1000;
-  if (free === null) return preview(NOW, hubLines(NOW, rows), undefined, length);
+/** How the measured subscription recovers over `length` ms from now, as the hub's `preview` gives it for a usable one
+ *  whose windows reset in 3 hours: `free` now, 100 % from the reset on when that lies inside it, the point at the end,
+ *  its milestones (`milestonesOf`) and nothing held. */
+const recovery = (free: number, length: number) => {
   const recovers = length > 3 * 3_600_000;
   const x = recovers ? [NOW, NOW + 3 * 3_600_000, NOW + length] : [NOW, NOW + length];
   const values = recovers ? [free, 100, 100] : [free, free];
@@ -138,9 +134,19 @@ const ahead = (target: string, free: number | null, rows = [account(SUB)]) => {
   );
 };
 
+/** The chart's preview as long as its range (`ahead`), which every read with a course asks for and the hub then always
+ *  sends (`preview(..., ahead)`): measured, its `recovery` over that length; without a figure the lines of `rows`
+ *  without a value and without milestones, as `hubLines` gives them. */
+const ahead = (target: string, free: number | null, rows = [account(SUB)]) => {
+  const query = new URLSearchParams(target.split('?')[1]);
+  if (!query.has('ahead')) return null;
+  const length = Number(query.get('ahead')) * 1000;
+  return free === null ? preview(NOW, hubLines(NOW, rows), undefined, length) : recovery(free, length);
+};
+
 /** The figures of the one subscription: net 8.1 % free (for Fable 15 %), its course and the chart's preview for the
- *  window asked for, and the preview of the next 7 days with its milestones (50 % now, 75 % and 100 % in 3 hours), which
- *  "My subscriptions" shows as "When free again". */
+ *  window asked for, and its `recovery` over the next 7 days with its milestones (50, 75 and 100 % at the reset in 3
+ *  hours), which "My subscriptions" shows as "When free again". */
 const measured = (free: number, target: string) =>
   variant(NOW, [account(SUB, { measured_at: iso(NOW - 5 * 60_000), state: 'usable', figure: figure(free, true) })], {
     sections: [
@@ -150,18 +156,7 @@ const measured = (free: number, target: string) =>
         usable: 1,
       }),
     ],
-    preview: preview(NOW, [
-      {
-        category: 'workspace',
-        provider: 'claude',
-        values: [free, 100],
-        milestones: [
-          { mark: 50, at: iso(NOW) },
-          { mark: 75, at: iso(NOW + 3 * 3_600_000) },
-          { mark: 100, at: iso(NOW + 3 * 3_600_000) },
-        ],
-      },
-    ]),
+    preview: recovery(free, 7 * 86_400_000),
     ahead: ahead(target, free),
     history: course(target, free),
   });
