@@ -414,7 +414,7 @@ WAITING_JOINS = (
     " ON wa.wg_id = {link}.wg_id AND wa.epoch = {link}.epoch AND wa.tag = {link}.tag"
     " LEFT JOIN hub.auto_merge_release wr ON wr.wg_id = {link}.wg_id"
 )
-"""The rows `WAITING` decides by, joined to the link `hub.pr_link {link}` as `_LINKS` joins them: its task `wt`, its
+"""The rows `WAITING_SQL` decides by, joined to the link `hub.pr_link {link}` as `_LINKS` joins them: its task `wt`, its
 setting `ws`, its stored state `wa` and the workgroup's release `wr`."""
 _SETTING = f"COALESCE(ws.setting, '{INHERIT}')"
 _MODE_ON = (
@@ -426,7 +426,7 @@ _ACCOUNT = (
     " AND e.wg_id = {link}.wg_id WHERE c.id = wr.identity_id AND c.kind = 'github' AND c.owner_kind = 'org'"
     " AND c.owner_id = wt.org_id)"
 )
-WAITING = (
+WAITING_SQL = (
     "(wt.state <> 'closed' AND ("
     # wanted (`Link.wanted`): `waiting` without a stored state, or with a stored `waiting` - a candidate shows it, and a
     # link the workgroup holds (its switch or merge account, `Link.blocker`) shows `waiting` with the blocker

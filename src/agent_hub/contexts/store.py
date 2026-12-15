@@ -878,19 +878,19 @@ def _stale(row: Any, kept: dict[str, Any] | None, now: datetime) -> bool:
 
 _OPEN_COUNTS = (
     "SELECT count(*), count(*) FILTER (WHERE k.state = 'conflict'), count(*) FILTER (WHERE pr_link.created_at <= %s),"
-    f" count(*) FILTER (WHERE {automerge.WAITING})"
+    f" count(*) FILTER (WHERE {automerge.WAITING_SQL})"
     " FROM hub.pr_link LEFT JOIN hub.pr_link_watch k"
     f" ON k.wg_id = pr_link.wg_id AND k.epoch = pr_link.epoch AND k.tag = pr_link.tag{automerge.WAITING_JOINS}"
     f" WHERE pr_link.wg_id = %s{OPEN_FILTER}"
 ).format(link="pr_link")
 """`open`, `conflict`, `stale` and `waiting` of `counts` in one aggregate over the open links (`OPEN_FILTER`, the
 partial index `pr_link_open`): the kept watch state of an open link (no outcome) is its watch row's (`watch.watches`);
-`waiting` is the rule of `automerge.view` in SQL (`automerge.WAITING`)."""
+`waiting` is the rule of `automerge.view` in SQL (`automerge.WAITING_SQL`)."""
 
 
 def open_counts(connection: Connection, wg_id: UUID, *, now: datetime) -> dict[str, int]:
     """`counts` of a workgroup's open list (module docstring) over every link the hub keeps as open, by the rules of
-    the rows - `watch` (`conflict`), `untold` (`watch.untold_count`), auto-merge (`automerge.WAITING`, the rule of
+    the rows - `watch` (`conflict`), `untold` (`watch.untold_count`), auto-merge (`automerge.WAITING_SQL`, the rule of
     `automerge.view`) and the age (`STALE_AFTER`, as `_stale`) - so a figure and the rows it leads to agree; each figure
     is an aggregate, never a read of every open link's facts one by one (ADR-1191 section 6: before, the first page
     read the watch, untold and auto-merge facts of every open link, 230-710 ms at 400)."""

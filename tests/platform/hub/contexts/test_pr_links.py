@@ -658,7 +658,7 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     its setting or by its task's mode, with a stored `waiting`, `merging`, `merged`, `stopped` or none; one only the
     classes make a candidate, with a stored `waiting` the classes decided, unread or not decided by them; ended, merged
     by the watch, of a closed task) - in a workgroup switched on with a valid merge account, so the classes' branch of
-    `automerge.WAITING` counts a link."""
+    `automerge.WAITING_SQL` counts a link."""
     scene, desk = checkpoints.scene, checkpoints.outbox.desk
     task, session = checkpoints.outbox.session()
     moded, moded_session = checkpoints.outbox.session()
@@ -801,10 +801,10 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
         f"c{number:041d}A" for number in (1, 3, 8, 11)
     }
     assert open_counts(owner, wg, now=now) == read
-    # `waiting` in SQL (`automerge.WAITING`) decides every open link as `view` does, not only the total
+    # `waiting` in SQL (`automerge.WAITING_SQL`) decides every open link as `view` does, not only the total
     waits = (
         f"SELECT pr_link.epoch, pr_link.tag FROM hub.pr_link{automerge.WAITING_JOINS}"
-        f" WHERE pr_link.wg_id = %s{OPEN_FILTER} AND {automerge.WAITING}"
+        f" WHERE pr_link.wg_id = %s{OPEN_FILTER} AND {automerge.WAITING_SQL}"
     ).format(link="pr_link")
     assert {(row[0], row[1]) for row in owner.execute(waits, (wg,)).fetchall()} == {
         key for key in every if merges[key]["state"] == "waiting"
