@@ -23,26 +23,26 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   class decides nothing: such a link is decided on every head exactly as a link the setting or the mode wants, and the
   class is only carried into the audit rows (`classed` records that the row was decided for such a link).
 - **Finished** (owner decision of 2026-12-14): every assignment carries `finished` true, and the device reports the
-  facts of the owner's rule besides those of ADR-695 section 10: `review1`, `guard_source`, `migration_files`,
-  `wording`, `merge_methods` and `light_missing` (`conditions`). The hub orders the merge with the method
+  facts of the owner's rule besides those of ADR-695 section 10: `head_release`, `review1`, `guard_source`,
+  `migration_files`, `wording`, `merge_methods`, `light_missing` and `red_checks` (`conditions`); an older device
+  reports none of them, and each fails closed. The hub orders the merge with the method
   `conditions.method_of` chooses (`method`, kept with the attempt), and - once per head (`dispatched`) - the start of
   the light checks of a head that has none (`dispatch`, `conditions.dispatch_wanted`): the answer names the head key
   and the CI gate's workflow (`DISPATCH_WORKFLOW`), and the device starts it with the merge account.
 - **Ready** (owner decision of 2026-12-14): a finished pull request often stays a draft (#1195), and a draft is never
   merged. When the only condition a candidate misses is that it is a draft - no person's draft hold, both reviews
-  clean, no red check, and every other condition holds but those only its checks or GitHub's ready state can bring
-  (`conditions.ready_wanted`) - the hub orders the device once per head (`readied`) to mark it ready for review with the
-  merge account (`ready`, the head key), audits `readied` and tells the task. A pull request no longer a draft then
-  gets its light checks started as above (`dispatch`), and is merged once they pass.
+  clean, no red check but the verdicts on A38, and every other condition holds but those only its checks or GitHub's
+  ready state can bring (`conditions.ready_wanted`) - the hub orders the device once per head (`readied`) to mark it
+  ready for review with the merge account (`ready`, the head key), audits `readied` and tells the task. A pull request
+  no longer a draft then gets its light checks started as above (`dispatch`), and is merged once they pass.
 - **Told** (`tell`, ADR-695 section 10 point 8): the answer names what the task is told by the device - `merged` once
   the hub took the merge, `refused` and `stopped` with the refusal's code, `readied` when it had a draft marked ready,
-  and `waiting` with the reason when a head
-  whose reviews are clean (`review1` clean, `review2` clean or waived) cannot be merged for a reason a person or the
-  session must act on (`TOLD`, a red check only as `checks` with `failure`), once per head and reason as its audit
-  event - never while a required light workflow has no run on the head and no check failed (`light_missing`: the hub
-  has the light checks started or waits for them). An outcome names the head of its attempt, a waiting reason the head
-  of the report's facts. The device hands the notice to the link's live session; the hub never sees its text. A closed
-  task is told nothing.
+  and `waiting` with the reason when a head whose reviews are clean (`review1` clean, `review2` clean or waived) cannot
+  be merged for a reason a person or the session must act on (`TOLD`; `checks`, `guard` and `migrations` only with
+  `failure`), once per head and reason as its audit event - never while a required light workflow has no run on the
+  head and no check but the verdicts on A38 failed (`light_missing`, `red_checks`: the hub has the light checks started
+  or waits for them). An outcome names the head of its attempt, a waiting reason the head of the report's facts. The
+  device hands the notice to the link's live session; the hub never sees its text. A closed task is told nothing.
 - **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
   it has not taken. The device merges right after the report that ordered it, and `POST /v1/device/pr-outcomes`, the
   closing of the task (ADR-387), a person's setting of the link (below), a session's `off`, a change of the task's mode
@@ -192,8 +192,8 @@ TOLD = (
     "merge_method",
 )
 """The waiting reasons of a head with clean reviews the task is told of (module docstring, "Told"): what holds a
-finished pull request until a person or the session acts. `guard` only for a verdict that is `failure`, `checks` only
-for a red check (a missing or running one is waited for)."""
+finished pull request until a person or the session acts. `guard`, `checks` and `migrations` only for a state that
+is `failure` (a missing, pending or running one is waited for, `_told`)."""
 AUDIT_RELEASE, AUDIT_SETTING, AUDIT = "workgroup.auto_merge", "pr.auto_merge_setting", "pr.auto_merge"
 FACT_FLAGS = (
     "open",
@@ -205,7 +205,6 @@ FACT_FLAGS = (
     "base_default",
     "base_excluded",
     "base_release_rule",
-    "head_release",
     "guard",
     "review2",
     "checks",
@@ -218,8 +217,17 @@ FACT_FLAGS = (
     "named_checks",
 )
 """The facts an audit row of `pr.auto_merge` carries: flags, states and the count of approvals, never a key or time."""
-FINISHED_FLAGS = ("review1", "guard_source", "migration_files", "wording", "light_missing")
-"""The facts of the owner's rule of 2026-12-14 an audit row carries when the device reported them (flat values)."""
+FINISHED_FLAGS = (
+    "head_release",
+    "review1",
+    "guard_source",
+    "migration_files",
+    "wording",
+    "light_missing",
+)
+"""The facts of the owner's rule of 2026-12-14 an audit row carries when the device reported them (flat values).
+`red_checks` is not among them: a row holds at most 32 keys (`audit.chain.MAX_DETAIL_KEYS`), and the start it decides
+is audited as the event `dispatched`."""
 
 
 @dataclass(frozen=True)
@@ -283,7 +291,9 @@ class Link:
 
     @property
     def wanted(self) -> bool:
-        """The setting (`on`), or the task's mode under `inherit`, wants auto-merge of the link."""
+        """The setting (`on`), or the task's mode under `inherit`, wants auto-merge of the link; a link `inherit`
+        without the mode is a candidate as well since the owner decision of 2026-12-14 (`by_class`, `candidate`), only
+        `off` never."""
         return self.setting == ON or (self.setting == INHERIT and self.mode_on)
 
     @property
@@ -665,16 +675,17 @@ def finished_reviews(facts: Facts | None) -> bool:
 
 def _told(reason: str | None, facts: Facts | None) -> bool:
     """A waiting reason of a finished head the task is told of (`TOLD`); none while a required light workflow has no
-    run on the head and no check failed: the hub has the light checks started (`dispatch_wanted`) or waits for them,
-    and the gate's verdict or the checks are red only for the missing runs, which nobody has to act on."""
+    run on the head and no check failed but the verdicts on A38 (`red_checks` false): the hub has the light checks
+    started (`dispatch_wanted`) or waits for them, and the gate's verdict or the checks are red only for the missing
+    runs, which nobody has to act on. A state that is only waited for is never told: `checks`, `guard` and `migrations`
+    only when they are `failure`."""
     if reason not in TOLD or not finished_reviews(facts):
         return False
     found = cast(Facts, facts)
-    if found.light_missing is True and found.checks != "failure":
+    if found.light_missing is True and found.red_checks is False:
         return False
-    if reason == "checks":
-        return found.checks == "failure"
-    return reason != "guard" or found.guard == "failure"
+    states = {"checks": found.checks, "guard": found.guard, "migrations": found.migrations}
+    return reason not in states or states[reason] == "failure"
 
 
 def _tell(decision: Decision, facts: Facts | None, attempted: str | None) -> dict[str, Any] | None:

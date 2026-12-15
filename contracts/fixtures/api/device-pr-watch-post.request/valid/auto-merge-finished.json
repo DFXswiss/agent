@@ -39,7 +39,8 @@
           "merge_methods": [
             "squash"
           ],
-          "light_missing": false
+          "light_missing": false,
+          "red_checks": false
         },
         "attempt": null
       }

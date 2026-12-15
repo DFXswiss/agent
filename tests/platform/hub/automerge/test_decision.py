@@ -6,9 +6,11 @@ Red on the old state: no record, no route, no field of the watch - a person merg
 
 from __future__ import annotations
 
+import json
 import logging
 import secrets
 import uuid
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -110,9 +112,12 @@ PASSING: dict[str, Any] = {
     "wording": True,
     "merge_methods": ["merge", "squash"],
     "light_missing": False,
+    "red_checks": False,
 }
 FLAGS = {
-    name: value for name, value in PASSING.items() if name not in ("head_key", "facts_key", "head_at", "merge_methods")
+    name: value
+    for name, value in PASSING.items()
+    if name not in ("head_key", "facts_key", "head_at", "merge_methods", "red_checks")
 } | {"merge_method": "merge"}
 
 
@@ -1660,6 +1665,30 @@ def test_a_pull_request_that_is_not_finished_is_not_merged(
     assert assignment(checkpoints)["attempt"] is None
 
 
+OLDER_DEVICE = Path(__file__).resolve().parents[4] / (
+    "contracts/fixtures/api/device-pr-watch-post.request/valid/auto-merge-older-device.json"
+)
+"""The report of a device older than the owner's rule of 2026-12-14: none of its facts (`head_release`, `review1`)."""
+
+
+def test_the_report_of_an_older_device_is_taken_and_held(checkpoints: Checkpoints) -> None:
+    """Rollout: a device that does not know `finished` reports none of its facts, `head_release` among them. Its
+    report is taken - a refusal of the whole report would end its whole pull-request watch - and the head is held as a
+    release (fail closed) until the device is updated."""
+    by_default(checkpoints)
+    older = json.loads(OLDER_DEVICE.read_text(encoding="utf-8"))["items"][0]["auto_merge"]["facts"]
+    assert "head_release" not in older
+    assert "review1" not in older
+    [found] = full(checkpoints, merge_item(older))
+    assert (found["state"], found["reason"], found["attempt"], found["dispatch"]) == (
+        "waiting",
+        "release_base",
+        None,
+        None,
+    )
+    assert assignment(checkpoints)["attempt"] is None
+
+
 @pytest.mark.parametrize(
     ("changes", "reason"),
     [
@@ -1693,6 +1722,8 @@ def test_a_finished_head_that_cannot_be_merged_is_told_once(
     [
         {"checks": "pending"},  # a check still runs: waited for, not told
         {"guard": "pending", "guard_source": "approval"},
+        {"migrations": "pending"},  # the migration check still runs: waited for
+        {"migrations": "missing", "migration_files": True},
         {"review2": "missing", "checks": "failure"},  # not finished: the reviews are not clean
         {"review1": "missing", "mergeable": False},
         {"draft": True, "draft_hold": "held"},  # a person holds the draft: nothing is ordered or told
@@ -1778,7 +1809,8 @@ def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merg
         {"draft_hold": "held"},  # a person holds the draft
         {"draft_hold": "pending"},
         {"draft_hold": "unavailable"},
-        {"checks": "failure"},  # a red check
+        {"checks": "failure", "red_checks": True},  # a red check
+        {"red_checks": ...},  # absent: a device that does not tell red checks from the verdicts on A38
         {"protected": True},  # a protected path stays with a person
         {"head_release": True},  # a release
         {"fork": True},
@@ -1788,21 +1820,31 @@ def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merg
 )
 def test_a_draft_that_is_not_finished_is_never_marked_ready(checkpoints: Checkpoints, changes: dict[str, Any]) -> None:
     by_default(checkpoints)
-    [found] = full(checkpoints, merge_item(facts(draft=True, **changes)))
+    draft = {key: value for key, value in facts(draft=True, **changes).items() if value is not ...}
+    [found] = full(checkpoints, merge_item(draft))
     assert (found["reason"], found["ready"]) == ("draft", None)
     assert ("readied", "draft", None) not in events(checkpoints)
 
 
 def test_the_light_checks_are_started_for_a_new_head_and_never_for_a_red_one(checkpoints: Checkpoints) -> None:
     by_default(checkpoints)
-    red = facts(checks="failure", light_missing=True)
+    red = facts(checks="failure", light_missing=True, red_checks=True)
     [found] = full(checkpoints, merge_item(red))
     assert found["dispatch"] is None
     # a red check is told although a light workflow has no run: the session has to act on it
     assert found["tell"] == {"event": "waiting", "reason": "checks", "code": None, "head_key": HEAD}
-    # the gate's verdict red because a required check is missing: started all the same, and nobody is told that the
-    # head cannot be merged - the hub has the light checks started
-    gated = facts(head_key=NEW_HEAD, guard="failure", guard_source="approval", checks="none", light_missing=True)
+    # the gate's verdict red because a required check is missing, as the device reports it: the check run
+    # `agent/approval` is among the head's checks, so `checks` is `failure` too, but no other check is red
+    # (`red_checks` false); started all the same, and nobody is told that the head cannot be merged - the hub has the
+    # light checks started (Review 1 finding 5 at b3b8a13: `checks` `failure` held the start)
+    gated = facts(
+        head_key=NEW_HEAD,
+        guard="failure",
+        guard_source="approval",
+        checks="failure",
+        light_missing=True,
+        red_checks=False,
+    )
     [found] = full(checkpoints, merge_item(gated))
     assert (found["reason"], found["dispatch"], found["tell"]) == (
         "guard",
@@ -1919,13 +1961,15 @@ def test_the_facts_of_the_owners_rule_are_checked_like_their_contract(checkpoint
         facts(merge_methods=["squash", "squash"]),
         facts(merge_methods=["fast-forward"]),
         facts(light_missing="yes"),
+        facts(red_checks="no"),
+        facts(head_release="no"),
     ):
         status, _body = report(checkpoints, merge_item(wrong), extensions=NOT_CONTRACT)
         assert status == 400, wrong
-    # a device that reports none of them (an older runner) is held by `review1`
-    older = {
-        key: value
-        for key, value in facts().items()
-        if key not in ("review1", "guard_source", "migration_files", "wording", "merge_methods", "light_missing")
-    }
-    assert decided(checkpoints, merge_item(older)) == [{"state": "waiting", "reason": "review1", "attempt": None}]
+    # a device that reports none of them (an older runner) is held: first as a release (`head_release` absent), and
+    # with that fact alone by `review1`
+    news = ("review1", "guard_source", "migration_files", "wording", "merge_methods", "light_missing", "red_checks")
+    older = {key: value for key, value in facts().items() if key not in (*news, "head_release")}
+    assert decided(checkpoints, merge_item(older)) == [{"state": "waiting", "reason": "release_base", "attempt": None}]
+    only = {**older, "head_release": False, "head_key": NEW_HEAD}
+    assert decided(checkpoints, merge_item(only)) == [{"state": "waiting", "reason": "review1", "attempt": None}]

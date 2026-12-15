@@ -7315,7 +7315,7 @@
           "const": true
         },
         "finished": {
-          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (merge by default): present (true) from a hub that decides the owner's rule; the device then reports review1, guard_source, migration_files, wording, merge_methods and light_missing with the facts",
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (merge by default): present (true) from a hub that decides the owner's rule; the device then reports head_release, review1, guard_source, migration_files, wording, merge_methods, light_missing and red_checks with the facts",
           "const": true
         }
       },
@@ -7373,7 +7373,7 @@
         },
         "head_release": {
           "type": "boolean",
-          "description": "the head is a branch of the same repository named in the hub's limits.release_heads (any case); true when the hub names none or the head's repository does not read (ADR-695 addendum of 2026-12-14)"
+          "description": "the head is a branch of the same repository named in the hub's limits.release_heads (any case); true when the hub names none or the head's repository does not read (ADR-695 addendum of 2026-12-14); only for an item whose assignment carried finished, like review1 and the facts after it, so an older device's report without it is taken and counts as a release (fail closed)"
         },
         "guard": {
           "type": "string",
@@ -7493,6 +7493,10 @@
         "light_missing": {
           "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: a workflow the trusted lifecycle requires has no run at all on the head or GitHub's merge commit (the light checks of ADR-902 never started); false when it requires none or the runs do not read",
           "type": "boolean"
+        },
+        "red_checks": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: a check run or status of the head or GitHub's merge commit failed other than the verdicts on A38 themselves (the gate's check run agent/approval and the guard's status A38 / report (<base>), which stay red while the light checks are missing); true when the lists do not read whole",
+          "type": "boolean"
         }
       },
       "required": [
@@ -7507,7 +7511,6 @@
         "base_default",
         "base_excluded",
         "base_release_rule",
-        "head_release",
         "guard",
         "review2",
         "checks",
@@ -7595,7 +7598,7 @@
     },
     "auto_merge_answer": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (workgroup_off or no_merge_account while the workgroup switch holds a link its setting or its task's mode wants; null when nothing wants the link any more or its pull request ended without the hub's merge) and the merge the hub orders now (null otherwise)",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (workgroup_off or no_merge_account while the workgroup switch holds a link that is not set off; null when nothing wants the link any more or its pull request ended without the hub's merge) and the merge the hub orders now (null otherwise)",
       "properties": {
         "state": {
           "type": "string",

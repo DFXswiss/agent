@@ -43,9 +43,7 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   base in `auto_merge.bases`, default `["develop"]`), `base_excluded` (in `a38.exclude`), and the repository's
   `auto_merge.protected_paths`; `base_release` (one of the hub's `release_bases`), `base_default` (the default
   branch), `base_release_rule` (a base of the release rule of spec 16 section 18.2 in the shipped approval policy,
-  `approval_policy`: a base that takes only named heads; true when the policy does not load); `head_release` (the
-  head is a branch of the same repository named in the hub's `limits.release_heads`, without case,
-  `merge.release_facts`; true when the hub names none or the head's repository does not read);
+  `approval_policy`: a base that takes only named heads; true when the policy does not load);
 - `draft_hold` as lifecycle reconciliation reads it (`agent_cli.a38_guard.load_draft_hold`, released by a first-run
   review comment on the head that is newer than the hold, as `agent_cli.pr_lifecycle._draft_hold_state` classifies it):
   `none`, `held`, `pending` (no person's hold and the timeline ends on a Ready while the pull request is still a draft;
@@ -114,8 +112,11 @@ every merge of the hub is told to the task ("Told").
 
 **Finished** (owner decision of 2026-12-14: "du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es
 machen musst ist es ein bug!"). An order with `finished` true comes from a hub that merges every finished pull
-request by default; its facts carry six more, each measured and never judged here:
+request by default; its facts carry eight more, each measured and never judged here (no other order carries them,
+so an older hub, whose contract forbids an unknown fact, never gets one):
 
+- `head_release`: the head is a branch of the same repository named in the hub's `limits.release_heads`, without
+  case (`merge.release_facts`); true when the hub names none or the head's repository does not read;
 - `review1`: the first run the guard counts on the head (`select_review_comment`, `review1_of`): `clean` with defects
   0, `defects` with any, `missing` without one or when the review's facts do not read;
 - `guard_source`: `approval` where the shipped approval policy removed the repository's guard (the fact `guard` is
@@ -127,7 +128,11 @@ request by default; its facts carry six more, each measured and never judged her
   `allowed_merge_methods` of every `pull_request` rule active on the base; none when nothing names them or a read
   fails);
 - `light_missing`: a workflow the trusted lifecycle requires has no run at all on the head or the merge commit
-  (`lifecycle_of`); false when it requires none or the runs do not read.
+  (`lifecycle_of`); false when it requires none or the runs do not read;
+- `red_checks`: a check run or status of the head or the merge commit failed (`merge.checks_state`) other than the
+  verdicts on A38 themselves - the gate's check run `agent/approval` and the guard's status `A38 / report (<base>)`,
+  which stay red while the light checks are missing (`own_verdicts`); true when the lists do not read whole. Unlike
+  `checks` it leaves out agent CI's merge gate as well, which holds a head whose light checks never ran.
 
 **Dispatch** (`dispatch`): the hub's answer may order the start of the CI gate of ADR-902 for a head without light
 checks (`{head_key, workflow}`); the device starts it with the merge account (`DISPATCH_TYPE`, `actions: write`) by
@@ -1109,6 +1114,25 @@ async def lifecycle_of(
     return _worst((workflows_state(paths, runs), required_state(names, *lists))), missing
 
 
+def own_verdicts(base_ref: str) -> frozenset[str]:
+    """The names of the verdicts on A38 themselves (module docstring, `red_checks`): the guard's status
+    `A38 / report (<base>)` and the gate's check run `check_name` of the shipped approval policy; only the guard's when
+    the policy does not load, so the gate's run then counts like any check (fail closed)."""
+    names = {approval_policy.GUARD_CHECK.replace(approval_policy.BASE_TOKEN, base_ref)}
+    with contextlib.suppress(approval_policy.PolicyInvalid):
+        names.add(approval_policy.load().check_name)
+    return frozenset(names)
+
+
+def red_checks(lists: Lists, base_ref: str) -> bool:
+    """`red_checks` (module docstring): a check run or status of the lists failed (`merge.checks_state`) other than the
+    verdicts on A38 (`own_verdicts`), which stay red while the light checks are missing."""
+    names = own_verdicts(base_ref)
+    runs = [run for run in lists[0] if run["name"] not in names]
+    statuses = [status for status in lists[1] if status["context"] not in names]
+    return merge.checks_state(runs, statuses) == "failure"
+
+
 def checks_with(state: str, required: str) -> str:
     """The `checks` fact of Ready's state of every check and the state of what the lifecycle requires."""
     if state == "none" and required == "success":
@@ -1149,6 +1173,7 @@ async def _check_facts(
     return {
         "checks": checks,
         "light_missing": light_missing,
+        "red_checks": True if both is None else red_checks(both, base_ref),
         "migrations": migrations,
         "named_checks": "none"
         if not order.checks
@@ -1374,12 +1399,11 @@ async def read_facts(
         "base_default": base_ref == default,
         "base_excluded": base_ref in excluded,
         "base_release_rule": rule_bases is None or base_ref in rule_bases,
-        "head_release": measured is None or measured["head_release"] is not False,
         "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
     }
     facts["guard"], guard_source = await guard_of(client, repo, head, base_ref)
     facts.update(await _check_facts(client, repo, number, pull, config, head=head, base_ref=base_ref, order=order))
-    light_missing = facts.pop("light_missing")
+    light_missing, red = facts.pop("light_missing"), facts.pop("red_checks")
     if not await gate_passes(client, pool, settings, target=target, head=head, gate=gate):
         facts["checks"] = "failure"  # agent CI's merge gate holds the merge as `github.merge` would
     api = FactsApi(client, asyncio.get_running_loop())
@@ -1403,12 +1427,14 @@ async def read_facts(
     if order.finished:  # the facts of the owner's rule of 2026-12-14 (module docstring, "Finished")
         facts.update(
             {
+                "head_release": measured is None or measured["head_release"] is not False,
                 "review1": guarded.review1,
                 "guard_source": guard_source,
                 "migration_files": await migration_files(client, repo, base_ref, paths),
                 "wording": text,
                 "merge_methods": await merge_methods(client, repo, base_ref),
                 "light_missing": light_missing,
+                "red_checks": red,
             }
         )
     again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)

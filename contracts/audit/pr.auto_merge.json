@@ -120,6 +120,7 @@
       "type": "boolean"
     },
     "head_release": {
+      "description": "ADR-695 addendum of 2026-12-14: the head is a branch of the release path of the same repository; absent when the device did not report it (an older device; the hub then counts the head as a release)",
       "type": "boolean"
     },
     "guard": {
@@ -223,8 +224,7 @@
     "light_missing": {
       "description": "owner decision of 2026-12-14: a workflow the repository requires has no run on the head; absent when the device did not report it",
       "type": "boolean"
-    },
-    "merge_method": {
+    },    "merge_method": {
       "description": "owner decision of 2026-12-14: the merge method the hub orders on these facts (null when GitHub allows neither merge nor squash on the base); absent when the device did not measure the methods",
       "anyOf": [
         {

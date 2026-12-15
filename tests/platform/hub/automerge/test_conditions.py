@@ -58,6 +58,7 @@ PASSING = Facts(
     wording=True,
     merge_methods=("merge", "squash", "rebase"),
     light_missing=False,
+    red_checks=False,
 )
 NONE = Conditions()
 
@@ -78,13 +79,17 @@ def test_a_finished_draft_is_wanted_ready() -> None:
     still be missing."""
     draft = broken(draft=True, checks="none", guard="missing", mergeable=False, criteria=False)
     assert ready_wanted(draft, NONE, NOW, missing(draft)) is True
+    # the gate's verdict red for the missing checks of a draft (`checks` failure) is no red check (`red_checks`)
+    gated = replace(draft, checks="failure", guard="failure", guard_source="approval")
+    assert ready_wanted(gated, NONE, NOW, missing(gated)) is True
     assert ready_wanted(PASSING, NONE, NOW, missing(PASSING)) is False  # no draft
     for changes in (
         {"draft_hold": "held"},
         {"draft_hold": "pending"},
         {"review1": "defects"},
         {"review2": "missing"},
-        {"checks": "failure"},
+        {"red_checks": True},
+        {"red_checks": None},
         {"protected": True},
         {"fork": True},
         {"head_release": True},
@@ -135,6 +140,8 @@ CASES = [
     # ADR-695 addendum of 2026-12-14: never a head of the release path of the same repository (develop, staging,
     # main into any base), also when the device could not tell
     ("release_base", {"head_release": True}),
+    # an older device that does not report the fact: counted as a release (fail closed)
+    ("release_base", {"head_release": None}),
     ("release_base", {"base_default": True, "base_listed": False}),
     ("base_not_allowed", {"base_listed": False}),
     # a human draft hold, also one that could not be read or is still pending
@@ -292,14 +299,32 @@ def test_the_hub_chooses_a_merge_commit_before_a_squash_and_never_a_rebase() -> 
 @pytest.mark.parametrize("missing_reason", DISPATCH_AFTER)
 def test_the_light_checks_are_started_for_a_head_with_a_clean_review_1_and_no_run(missing_reason: str) -> None:
     """The hub starts the CI gate of a head (`dispatch_wanted`) when every condition before `guard` holds, Review 1 of
-    the head is clean, no check is red and a required light workflow has no run; never for a red check."""
+    the head is clean, no check is red but the verdicts on A38 (`red_checks` false) and a required light workflow has no
+    run; never for another red check, nor for a device that does not report one."""
     waiting = broken(light_missing=True, checks="none")
     assert dispatch_wanted(waiting, missing_reason) is True
     assert dispatch_wanted(broken(light_missing=True, checks="pending"), missing_reason) is True
-    assert dispatch_wanted(broken(light_missing=True, checks="failure"), missing_reason) is False
+    assert dispatch_wanted(broken(light_missing=True, checks="failure", red_checks=True), missing_reason) is False
+    assert dispatch_wanted(broken(light_missing=True, checks="none", red_checks=None), missing_reason) is False
     assert dispatch_wanted(broken(light_missing=False, checks="none"), missing_reason) is False
     assert dispatch_wanted(broken(light_missing=None, checks="none"), missing_reason) is False
     assert dispatch_wanted(broken(light_missing=True, checks="none", review1="missing"), missing_reason) is False
+
+
+def test_a_red_gate_verdict_for_missing_light_checks_does_not_hold_their_start() -> None:
+    """Review 1 finding 5 at b3b8a13: the facts as the device reports a head of DFXswiss/agent whose light checks never
+    ran - the gate's check run `agent/approval` red because `platform-pr-check` is missing, so `checks` is `failure` and
+    `guard` `failure` - start the light checks, because no check but the verdict on A38 is red (`red_checks` false).
+    Red on the old state: `checks` `failure` held the start."""
+    device = broken(guard="failure", guard_source="approval", checks="failure", light_missing=True, red_checks=False)
+    reason = missing(device)
+    assert reason == "guard"
+    assert dispatch_wanted(device, reason) is True
+    # the same head where the guard's status is red (a repository with the guard workflow)
+    status = replace(device, guard_source="status")
+    assert dispatch_wanted(status, missing(status)) is True
+    # a red check besides the verdicts (the device's `red_checks`) still holds the start
+    assert dispatch_wanted(replace(device, red_checks=True), reason) is False
 
 
 @pytest.mark.parametrize(

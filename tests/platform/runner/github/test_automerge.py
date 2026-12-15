@@ -283,7 +283,6 @@ PASSING = {
     "base_default": False,
     "base_excluded": False,
     "base_release_rule": False,
-    "head_release": False,
     "guard": "success",
     "review2": "clean",
     "checks": "success",
@@ -536,9 +535,11 @@ def test_the_base_facts(base_part: dict[str, Any], expected: dict[str, Any]) -> 
 )
 def test_the_head_release_fact(head_part: dict[str, Any], names: Any, expected: bool) -> None:
     """ADR-695 addendum of 2026-12-14: `head_release` is true for a head of the same repository named in the hub's
-    `limits.release_heads` (any case), and whenever it cannot be told; the hub then never orders the merge."""
-    facts = facts_read(FakeClient(routes(pull=pull_data(head=head_part))), names=names).facts
+    `limits.release_heads` (any case), and whenever it cannot be told; the hub then never orders the merge. Only an
+    order of the owner's rule (`finished`) gets it: an older hub's contract forbids the unknown fact."""
+    facts = facts_read(FakeClient(routes(pull=pull_data(head=head_part))), FINISHED, names=names).facts
     assert facts["head_release"] is expected
+    assert "head_release" not in facts_read(FakeClient(routes(pull=pull_data(head=head_part))), names=names).facts
 
 
 def test_without_a_trusted_file_only_develop_is_listed() -> None:
@@ -3090,6 +3091,7 @@ def test_the_facts_of_a_finished_pull_request(monkeypatch: pytest.MonkeyPatch) -
     assert (facts["guard"], facts["guard_source"], facts["review1"]) == ("missing", "approval", "clean")
     assert (facts["migration_files"], facts["wording"]) == (False, True)
     assert (facts["merge_methods"], facts["light_missing"], facts["checks"]) == (["squash"], True, "pending")
+    assert (facts["red_checks"], facts["head_release"]) == (False, False)
     # the key of the facts covers the new ones: another method is other facts
     head_key, facts_key = facts.pop("head_key"), facts.pop("facts_key")
     assert facts_key == prnotice.facts_key(KEYS.facts, facts=facts, head_sha=HEAD, tag=TAG)
@@ -3099,8 +3101,53 @@ def test_the_facts_of_a_finished_pull_request(monkeypatch: pytest.MonkeyPatch) -
     # an order of an older hub (without `finished`) reads and reports none of them
     plain = finished_client(workflows=[])
     found = facts_read(plain).facts
-    assert not {"review1", "guard_source", "migration_files", "wording", "merge_methods", "light_missing"} & set(found)
+    news = {"head_release", "review1", "guard_source", "migration_files", "wording", "merge_methods", "light_missing"}
+    assert not (news | {"red_checks"}) & set(found)
     assert RULES_ROUTE[1] not in plain.paths("GET")
+
+
+def test_red_checks_leave_out_the_verdicts_on_a38(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 finding 5 at b3b8a13: the gate's check run `agent/approval` and the guard's status stay red while the
+    light checks are missing, so `red_checks` leaves them out (`own_verdicts`); every other red check counts, and
+    without the shipped policy the gate's run counts too (fail closed)."""
+    guard = {"context": "A38 / report (develop)", "state": "failure"}
+    verdicts = ([run("agent/approval", "failure")], [guard])
+    assert automerge.own_verdicts("develop") == frozenset({"A38 / report (develop)", "agent/approval"})
+    assert automerge.red_checks(verdicts, "develop") is False
+    assert automerge.red_checks(([], []), "develop") is False
+    running = run("lint", None, "in_progress")
+    assert automerge.red_checks(([*verdicts[0], running], verdicts[1]), "develop") is False
+    assert automerge.red_checks(([*verdicts[0], run("lint", "failure")], verdicts[1]), "develop") is True
+    other = {"context": "agent/migrations", "state": "error"}
+    assert automerge.red_checks((verdicts[0], [guard, other]), "develop") is True
+    # the guard's status of another base is no verdict on this pull request
+    assert automerge.red_checks(verdicts, "main") is True
+
+    def invalid() -> Any:
+        raise approval_policy.PolicyInvalid("out of form")
+
+    monkeypatch.setattr(approval_policy, "load", invalid)
+    assert automerge.own_verdicts("develop") == frozenset({"A38 / report (develop)"})
+    assert automerge.red_checks(verdicts, "develop") is True
+
+
+def test_the_finished_facts_report_red_checks_besides_the_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The facts of a head whose light checks never ran in a repository whose guard is removed: the gate's check run
+    `agent/approval` is red on the head, so `checks` is `failure`, but `red_checks` is false - the hub starts the light
+    checks. A list that does not read is a red check."""
+    monkeypatch.setattr(
+        automerge, "guard_sync", lambda api, repo, number, head, config: replace(GUARDED, review1="clean")
+    )
+    client = finished_client(runs=[run("lint"), run("agent/approval", "failure")], workflows=[])
+    facts = facts_read(client, FINISHED).facts
+    assert (facts["checks"], facts["red_checks"], facts["light_missing"]) == ("failure", False, True)
+    # another red check is one
+    client = finished_client(runs=[run("lint", "failure"), run("agent/approval", "failure")], workflows=[])
+    assert facts_read(client, FINISHED).facts["red_checks"] is True
+    # check runs that do not read are a red check
+    unread = finished_client(workflows=[])
+    del unread.routes[("ITEMS", f"/repos/{REPO}/commits/{HEAD}/check-runs")]
+    assert facts_read(unread, FINISHED).facts["red_checks"] is True
 
 
 @pytest.mark.parametrize(

@@ -439,15 +439,17 @@ Then the hub orders the merge at once, with the head and the method in the attem
    The hub chooses a merge commit when allowed, else a squash, never a rebase, and sends the method in the attempt; with neither the hub orders nothing.
    For DFXswiss/agent that is a squash.
 6. **Missing light checks.**
-   When a head with a clean Review 1 has no run of a workflow the lifecycle requires (`light_missing`) and no check is red, the hub orders the device once per head to start the CI gate of ADR-902 (`ci-after-review-1.yml` with the input `pr`, by `workflow_dispatch` with the merge account).
-   It records the head (`dispatched`) and merges once the checks are green; a red check never starts it.
+   When a head with a clean Review 1 has no run of a workflow the lifecycle requires (`light_missing`) and no check is red but the verdicts on A38, the hub orders the device once per head to start the CI gate of ADR-902 (`ci-after-review-1.yml` with the input `pr`, by `workflow_dispatch` with the merge account).
+   The verdicts on A38 - the gate's check run `agent/approval` and the guard's status - stay red while a required check is missing, so the device reports a red check without them (`red_checks`).
+   It records the head (`dispatched`) and merges once the checks are green; any other red check never starts it.
+   A repository without that workflow is told to the task: the device's start then fails, and nothing else would show it.
 7. **Told and shown.**
    The link shows `merged` after the hub's merge, and every reason it waits for.
    The answer tells the task (`tell`): `merged` at its head, each refusal with its code, `stopped` after three refusals, and the reason that holds a head whose reviews are clean (a red check, the gate's red verdict, the migration status, a conflict, a review requesting changes, the text, the merge criteria, a protected path, no merge method).
    The device writes that notice and hands it to the link's live session as a notice of the platform; this builds the notice that §10 point 8 listed as open.
 8. **Ready.**
    A finished pull request often stays a draft (#1195), and a draft is never merged, so its task was never told either.
-   When a candidate misses only that it is a draft - no person's draft hold, Review 1 and Review 2 clean on the head, no red check, no fork, no release, no protected path, a valid text and a merge method -, the hub orders the device once per head to mark it ready for review (`ready`, `conditions.ready_wanted`, recorded as `readied`).
+   When a candidate misses only that it is a draft - no person's draft hold, Review 1 and Review 2 clean on the head, no red check but the verdicts on A38, no fork, no release, no protected path, a valid text and a merge method -, the hub orders the device once per head to mark it ready for review (`ready`, `conditions.ready_wanted`, recorded as `readied`).
    The device marks it with the merge account (`markPullRequestReadyForReview`, which needs `contents: write`), only while the head is the ordered one and the pull request still a draft, and the task is told (`readied`).
    What may still be missing then is only what a draft cannot have: its light checks, the gate's verdict on them, GitHub's mergeable state, and the criteria and conditions that depend on them.
    The next report shows a pull request that is no draft, so the light checks are started as in point 6 - the CI gate of ADR-902 starts no check of a draft without the label `ci`, but one of a pull request that is ready - and the merge follows once they pass.

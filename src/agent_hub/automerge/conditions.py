@@ -13,8 +13,9 @@ the condition's reason.
 - `release_base`: the base is one of the release branches the hub names (`base_release`), a base of `a38.exclude`
   (`base_excluded`), a base of a release rule (`base_release_rule`), or the repository's default branch while the
   trusted `.github/pr-guard.json` does not list it in `auto_merge.bases` (`base_default` without `base_listed`: a
-  default branch that is no allowed base is a release branch, ADR-695 section 2). A listed default branch such as
-  `develop` is allowed.
+  default branch that is no allowed base is a release branch, ADR-695 section 2), or the head is a branch of the release
+  path (`head_release`; a device that does not report it, an older one, counts as a release). A listed default branch
+  such as `develop` is allowed.
 - `base_not_allowed`: the base is not listed in `auto_merge.bases` (default `["develop"]`).
 - `guard` (owner decision of 2026-12-14, "merge by default"): `success` passes; a present verdict that is not
   `success` (`failure`, `pending`) never does. A missing verdict passes only where the guard is removed and the gate
@@ -42,8 +43,9 @@ The class of a head (`change_class`: `markdown`, `tests`, `none`) decides nothin
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
-failed (`checks` is not `failure`), and a workflow the repository requires has no run on the head at all
-(`light_missing` exactly `True`).
+failed but the verdicts on A38 (`red_checks` exactly `False`: the gate's `agent/approval` and the guard's status, which
+`checks` includes, stay red while a required check is missing), and a workflow the repository requires has no run on
+the head at all (`light_missing` exactly `True`). `ready_wanted` judges red checks the same way.
 """
 
 from __future__ import annotations
@@ -101,7 +103,6 @@ class Facts:
     base_default: bool
     base_excluded: bool
     base_release_rule: bool
-    head_release: bool
     guard: str
     review2: str
     checks: str
@@ -119,6 +120,9 @@ class Facts:
     review1: str | None = None
     """The Review 1 comment the guard counts on the head: `clean`, `defects` or `missing`; None from a device that does
     not report it (module docstring)."""
+    head_release: bool | None = None
+    """The head is a release branch of the same repository (`release_base`); None from a device that does not report
+    it, which counts as a release."""
     guard_source: str | None = None
     """Where `guard` comes from: `status` (a guard workflow's commit status) or `approval` (the gate's check run of a
     repository whose guard is removed)."""
@@ -130,6 +134,9 @@ class Facts:
     """The merge methods GitHub allows on the base: the repository's settings and every ruleset of the base."""
     light_missing: bool | None = None
     """A workflow the repository requires has no run at all on the head or GitHub's merge commit."""
+    red_checks: bool | None = None
+    """A check failed other than the verdicts on A38 (the gate's `agent/approval`, the guard's status), which stay red
+    while the light checks are missing; None from a device that does not report it, which counts as a red check."""
 
 
 def method_of(facts: Facts) -> str | None:
@@ -251,18 +258,18 @@ once GitHub reports it mergeable, which it never does for a draft."""
 
 def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: str | None) -> bool:
     """The draft of the head should be marked ready for review (`store`, "Ready"): it is the first missing condition,
-    no person holds it (`draft_hold` `none`), Review 1 of the head is clean, no check failed, and every condition
-    outside `READY_WAITS` holds - Review 2, no fork, no release, an allowed base, no change requested, the text, no
-    protected path, a merge method."""
-    if missing != "draft" or facts.draft_hold != "none" or facts.review1 != "clean" or facts.checks == "failure":
+    no person holds it (`draft_hold` `none`), Review 1 of the head is clean, no check failed but the verdicts on A38
+    (`red_checks` exactly `False`), and every condition outside `READY_WAITS` holds - Review 2, no fork, no release, an
+    allowed base, no change requested, the text, no protected path, a merge method."""
+    if missing != "draft" or facts.draft_hold != "none" or facts.review1 != "clean" or facts.red_checks is not False:
         return False
     return not any(test(facts, conditions, now) for reason, test in CHECKS if reason not in READY_WAITS)
 
 
 def dispatch_wanted(facts: Facts, missing: str | None) -> bool:
     """The light checks of the head should be started (module docstring): every condition before `DISPATCH_AFTER`
-    holds, Review 1 of the head is clean (ADR-902 starts no CI before it), no check failed, and a required workflow
-    has no run at all."""
+    holds, Review 1 of the head is clean (ADR-902 starts no CI before it), no check failed but the verdicts on A38
+    (`red_checks`), and a required workflow has no run at all."""
     if missing not in DISPATCH_AFTER or facts.review1 != "clean":
         return False
-    return facts.checks != "failure" and facts.light_missing is True
+    return facts.red_checks is False and facts.light_missing is True

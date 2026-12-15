@@ -38,7 +38,6 @@ class FactsModel(BaseModel):
     base_default: bool
     base_excluded: bool
     base_release_rule: bool
-    head_release: bool
     guard: Literal["success", "failure", "pending", "missing"]
     review2: Literal["clean", "defects", "missing", "waived"]
     checks: Literal["success", "failure", "pending", "none"]
@@ -54,12 +53,16 @@ class FactsModel(BaseModel):
     """Optional (ADR-695 addendum of 2026-12-14): only for an item whose assignment carried `by_class`."""
     review1: Literal["clean", "defects", "missing"] | None = None
     """Optional, like the other facts below (owner decision of 2026-12-14): only for an item whose assignment carried
-    `finished`; absent, each fails closed (`agent_hub.automerge.conditions`)."""
+    `finished`; absent, each fails closed (`agent_hub.automerge.conditions`), so the report of an older device that
+    sends none of them is taken and holds its pull request."""
+    head_release: bool | None = None
+    """Absent counts as a release (`conditions._release`)."""
     guard_source: Literal["status", "approval"] | None = None
     migration_files: bool | None = None
     wording: bool | None = None
     merge_methods: list[Literal["merge", "squash", "rebase"]] | None = Field(default=None, max_length=3)
     light_missing: bool | None = None
+    red_checks: bool | None = None
 
     @field_validator("merge_methods")
     @classmethod
