@@ -512,8 +512,12 @@ _ROLLOUT_PICTURE_MARKS = (
     IMAGE_GENERATION.encode(),
     *PICTURE_SIGNATURES,
 )
-_DATA_URL_TEXT_RE = re.compile(r"data:image/[A-Za-z0-9.+-]{1,64};base64,[A-Za-z0-9+/=]*")
-_PICTURE_RUN = rb"(?:iVBORw0KGgo|/9j/|R0lGOD|UklGR)[A-Za-z0-9+/]{32,}={0,2}"
+_DATA_URL = r"data:image/[A-Za-z0-9.+-]{1,64};base64,[A-Za-z0-9+/=]*"
+_DATA_URL_TEXT_RE = re.compile(_DATA_URL)
+_DATA_URL_RE = re.compile(_DATA_URL.encode())
+"""A data URL of a picture in base64, the first program's rule (ADR-072 addendum 2026-12-12 point 2): the bare mark
+``data:image/`` - prose about data URLs, an inline SVG that is no base64 - is no picture."""
+_PICTURE_RUN =rb"(?:iVBORw0KGgo|/9j/|R0lGOD|UklGR)[A-Za-z0-9+/]{32,}={0,2}"
 _PICTURE_RUN_RE = re.compile(_PICTURE_RUN)
 _PICTURE_RUN_TEXT_RE = re.compile(_PICTURE_RUN.decode())
 """Base64 of a picture in any text - a truncated text preview of an oversized result, a field no rule names - with at
@@ -561,8 +565,9 @@ def rollout_without_pictures(line: bytes, placeholder: str) -> bytes:
     (ADR-072 addendum 2026-12-12: a checkpoint holds no picture; ``placeholder`` is the order's ``image_placeholder``):
     ``_rollout_clean``, the line written again as compact JSON; a line without a mark of a picture is returned as it
     is. Fail closed: a line that names a picture but is no JSON, or that still holds a data URL or base64 run of a
-    picture after the cleaning (in a key, say), is left out (``b""``) - its bytes cannot be made safe, and the program
-    tolerates a missing record of its own history."""
+    picture in base64 after the cleaning (in a key, say), is left out (``b""``) - its bytes cannot be made safe, and
+    the program tolerates a missing record of its own history. A line that only mentions ``data:image/`` (prose, an
+    inline SVG that is no base64) keeps its record, as with the first program's rule."""
     if not any(mark in line for mark in _ROLLOUT_PICTURE_MARKS):
         return line
     try:
@@ -570,11 +575,14 @@ def rollout_without_pictures(line: bytes, placeholder: str) -> bytes:
     except (ValueError, RecursionError):
         return b""
     if not changed:
-        return line if _PICTURE_RUN_RE.search(line) is None and transcript.DATA_URL_MARK not in line else b""
+        return b"" if _holds_picture(line) else line
     written = json.dumps(cleaned, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
-    if _PICTURE_RUN_RE.search(written) is not None or transcript.DATA_URL_MARK in written:
-        return b""
-    return written
+    return b"" if _holds_picture(written) else written
+
+
+def _holds_picture(data: bytes) -> bool:
+    """A base64 run of a picture or a data URL of a picture in base64 (``_DATA_URL_RE``) in ``data``."""
+    return _PICTURE_RUN_RE.search(data) is not None or _DATA_URL_RE.search(data) is not None
 
 
 def codex_has_turn(lines: Iterable[bytes]) -> bool:

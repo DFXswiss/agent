@@ -494,6 +494,14 @@ def disk_space(path: str) -> tuple[int, int]:
     return found.f_bavail * found.f_frsize, found.f_blocks * found.f_frsize
 
 
+def _put_first(prompts: queue.Queue[tuple[str, str] | None], prompt: tuple[str, str]) -> None:
+    """``prompt`` in front of the unbounded queue ``prompts``, as ``put`` does at its end."""
+    with prompts.mutex:
+        prompts.queue.appendleft(prompt)
+        prompts.unfinished_tasks += 1
+        prompts.not_empty.notify()
+
+
 @dataclass
 class _CodexRunning:
     """One trusted pipe-mode unit and its serialized protocol worker."""
@@ -1312,16 +1320,18 @@ class SessionManager:
         self._codex_idle(session_id)
 
     def _hand_over(self, session_id: str, prompt: tuple[str, str], running: _CodexRunning) -> None:
-        """(Under the lock.) A registered prompt that the stopped worker ``running`` did not run: into the queue of
-        the session's current worker when a reload has started it, else kept with ``running`` (``handed``) until the
-        reload moves it there."""
+        """(Under the lock.) A registered prompt that the stopped worker ``running`` had taken but did not run: in
+        front of the queue of the session's current worker when a reload has started it, else in front of the prompts
+        kept with ``running`` (``handed``) until the reload moves them there. The reload drained the prompts the worker
+        had not taken yet when it told the worker to stop, so this one came before every one of them: the queue's
+        order stays (Review 2 of #1138)."""
         current = self._codex.get(session_id)
         if current is None or current is running:
-            running.handed.append(prompt)
+            running.handed.insert(0, prompt)
             return
         if prompt[0] not in current.queued:
             current.queued.add(prompt[0])
-            current.prompts.put(prompt)
+            _put_first(current.prompts, prompt)
 
     def _codex_idle(self, session_id: str) -> None:
         with self.context.journal.transaction() as db:
@@ -1454,9 +1464,13 @@ class SessionManager:
                 self.context.state.save_session(renewed, db)
             if not self._launch_codex(renewed, start, first=False):
                 return False
+            # in their order: a prompt the old worker had taken first (`_hand_over`), then the drained queue
             handed, running.handed = list(running.handed), []
+            current = self._codex[session_id]
             for waiting in handed:
-                self._hand_over(session_id, waiting, running)
+                if waiting[0] not in current.queued:
+                    current.queued.add(waiting[0])
+                    current.prompts.put(waiting)
         self._emit("agent_starting", session_id)
         with self._lock:
             current = self._codex.get(session_id)

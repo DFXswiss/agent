@@ -439,9 +439,29 @@ def test_base64_of_a_picture_in_any_text_or_record_leaves_and_what_cannot_be_cle
     for gif in ("R0lGODlh" + "A" * 40, "UklGR" + "B" * 40):
         assert gif not in contexts.rollout_without_pictures(record({"type": "x", "v": gif}), PLACEHOLDER).decode()
     assert contexts.rollout_without_pictures(record({"type": "x", SHOT: 1}), PLACEHOLDER) == b""  # in a key
-    svg = record({"type": "x", "text": "data:image/svg+xml,<svg/>"})
-    assert contexts.rollout_without_pictures(svg, PLACEHOLDER) == b""  # a data URL it cannot read
+    assert contexts.rollout_without_pictures(record({"type": "x", "data:image/gif;base64,R0": 1}), PLACEHOLDER) == b""
     assert contexts.rollout_without_pictures(b"{" + SHOT.encode() + b"\n", PLACEHOLDER) == b""  # no JSON
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "background: url('data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22/>')",
+        "a data URL starts with data:image/ and names its type",
+        "data:image/svg+xml;utf8,<svg/>",
+    ],
+    ids=["css_svg", "prose", "svg_utf8"],
+)
+@pytest.mark.parametrize("role", ["user", "assistant"])
+def test_a_mention_of_a_data_url_that_is_no_picture_keeps_its_record(text: str, role: str) -> None:
+    """Review 2 of #1138: only a data URL of a picture in base64 is a picture (ADR-072 addendum 2026-12-12 point 2, the
+    first program's rule); a prompt or a final answer that only mentions ``data:image/`` stays byte for byte, in the
+    message and in a record of a kind no rule names."""
+    for kept in (line(message(role, text)), record({"type": "x", "text": text, "data:image/": 1})):
+        assert contexts.rollout_without_pictures(kept, PLACEHOLDER) is kept
+    changed = line(message(role, f"{text} {PNG}"))
+    cleaned = json.loads(contexts.rollout_without_pictures(changed, PLACEHOLDER))
+    assert cleaned["payload"]["content"][0]["text"] == f"{text} {PLACEHOLDER}"
     # no false alarm: an image object without a payload and a short run stay as they are
     link = record({"type": "x", "content": [{"type": "image", "url": "https://example.com/a.png"}], "id": "/9j/abc"})
     assert contexts.rollout_without_pictures(link, PLACEHOLDER) is link

@@ -8,6 +8,7 @@ nothing real runs (``test_codex_lifecycle.py`` holds the rest of the program's l
 from __future__ import annotations
 
 import json
+import threading
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -369,6 +370,96 @@ def test_a_reload_hands_the_old_workers_prompts_to_the_new_one(
     assert SENTENCE in handed
     assert handed.endswith("Handed.")
     assert queued == "Queued."
+    wait_for(lambda: state_of(context) == "idle")
+    manager.stop(SESSION)
+
+
+def test_a_prompt_the_stopped_worker_had_taken_runs_before_the_drained_ones(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1138: the old worker took the first of three waiting prompts, then the reload stopped it and
+    drained the other two; the worker hands its prompt back while the reload ends the unit. The new worker runs them
+    in the order they were queued, the first with the reload's notice."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)  # type: ignore[arg-type]
+    manager.create(codex_request())
+    session = context.state.session(SESSION)
+    assert session is not None
+    manager._transition(session, "idle")
+    manager._codex_thread(SESSION, THREAD)
+    old = sessions._CodexRunning(manager._starts[SESSION], [], {})
+    registry = PromptRegistry(context.journal, context.state)
+    taken, second, third = (FOLLOW_UP, "Taken."), (QUEUED, "Second."), (HANDED, "Third.")
+    for prompt_id, text in (taken, second, third):
+        registry.register(SESSION, prompt_id, text, None)
+    old.prompts.put(second)
+    old.prompts.put(third)
+    manager._codex[SESSION] = old
+    real_stop_unit = manager.system.stop_unit
+    spy = NoTurn()
+
+    def hand_back_then_stop(name: str) -> None:
+        manager._codex_turn(SESSION, spy, taken, old)  # type: ignore[arg-type]
+        real_stop_unit(name)
+
+    monkeypatch.setattr(manager.system, "stop_unit", hand_back_then_stop)
+    assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True
+    assert spy.turns == []
+    wait_for(lambda: bool(launcher.processes) and len(turns(launcher)) == 3)
+    first, *rest = turns(launcher)
+    assert SENTENCE in first
+    assert first.endswith("Taken.")
+    assert rest == ["Second.", "Third."]
+    wait_for(lambda: state_of(context) == "idle")
+    manager.stop(SESSION)
+
+
+def test_a_prompt_handed_back_to_a_running_new_worker_goes_in_front_of_its_queue(
+    manager: sessions.SessionManager,
+) -> None:
+    """Review 2 of #1138: a hand-over after the reload moved the drained prompts to the new worker puts the prompt
+    the old worker had taken in front of them."""
+    enable(manager, ThreadLauncher())  # type: ignore[arg-type]
+    manager.create(codex_request())
+    start = manager._starts[SESSION]
+    old, new = sessions._CodexRunning(start, [], {}), sessions._CodexRunning(start, [], {})
+    new.queued.add(QUEUED)
+    new.prompts.put((QUEUED, "Drained."))
+    manager._codex[SESSION] = new
+    manager._hand_over(SESSION, (FOLLOW_UP, "Taken."), old)
+    assert [new.prompts.get_nowait(), new.prompts.get_nowait()] == [(FOLLOW_UP, "Taken."), (QUEUED, "Drained.")]
+    assert new.prompts.unfinished_tasks == 2  # counted as `put` counts
+    old.handed.append((QUEUED, "Drained."))
+    del manager._codex[SESSION]
+    manager._hand_over(SESSION, (FOLLOW_UP, "Taken."), old)  # no new worker yet: in front of the drained ones
+    assert old.handed == [(FOLLOW_UP, "Taken."), (QUEUED, "Drained.")]
+
+
+def test_a_worker_checks_its_stop_and_accepts_a_prompt_under_the_lock(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1072/#1138: another thread cannot take the lock while the worker decides on a prompt, so a reload
+    either sees the session ``working`` or has told the worker to stop before."""
+    started(manager, context)
+    held: list[bool] = []
+    decide = PromptRegistry.decide
+
+    def watched(registry: PromptRegistry, session_id: str, text: str) -> Any:
+        def try_lock() -> None:
+            free = manager._lock.acquire(blocking=False)
+            if free:
+                manager._lock.release()
+            held.append(not free)
+
+        probe = threading.Thread(target=try_lock)
+        probe.start()
+        probe.join()
+        return decide(registry, session_id, text)
+
+    monkeypatch.setattr(sessions.PromptRegistry, "decide", watched)
+    PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, "Now.", None)
+    assert manager.submit_codex(SESSION, FOLLOW_UP, "Now.") is True
+    wait_for(lambda: held == [True])
     wait_for(lambda: state_of(context) == "idle")
     manager.stop(SESSION)
 
