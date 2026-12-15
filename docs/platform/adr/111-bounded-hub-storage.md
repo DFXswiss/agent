@@ -856,7 +856,7 @@ The `pg_dump` shrinks correspondingly: the archives are about 45 of the about 69
 ## Addendum B 2026-12-14: the archives receive only what the hub must keep
 
 The owner's decision B of 2026-12-14, verbatim: „der hub speichert alles was der hub bekommt, nicht was local passiert“; „diese Dinge löschen“; „wir müssen aufhören dumme sachen zu speichern, dann reicht die platte locker“.
-It amends [E-66](../KONZEPT.md#e-66) (KONZEPT, amendment B of 2026-12-14) and narrows the full drop of the addendum above.
+It amends [E-66](../KONZEPT.md#e-66) ([KONZEPT, amendment B of 2026-12-14](../KONZEPT.md#e-66)) and narrows the full drop of the addendum above.
 Not needed: checkpoint chunks superseded within the same session, outbox receipts (`dfx_key_state` included), request nonces, metric samples that have a rollup.
 Kept: the last checkpoint of each session, attachments, rollups, metric samples without a rollup for 90 days.
 
@@ -929,7 +929,7 @@ Before, the archives grew by about 8.8 GB a day (measured 2026-12-12 to 2026-12-
 Production's archives were emptied at 03:40 UTC on 2026-12-15 (`20261215011719_empty_six_archives`, addendum 2026-12-15) and refill with the full-copy triggers until this migration is released: measured on production in the night of 2026-12-15, 20 minutes after the emptying, `hub.context_chunk_removed` held 54 MB again (about 3.9 GB a day at night).
 Once this migration is applied, only these still move into them: (a) the chunks of the last checkpoint of a session, when that checkpoint is deleted (logs and uploads alike), and (b) the samples no rollup took in; every rollup and attachment chunk as before (the rollup archive was empty on 2026-12-15, so is the attachment chunk archive).
 Receipts and nonces add nothing.
-(a): the live `context_chunk` file was 28 GB on 2026-12-14, of which 8.5 to 25 GB slack (measurement report section 2.1), so 3 to 19.5 GB of live chunks in about 39,000 complete checkpoints (2026-12-12).
+(a): the live `context_chunk` file was 28 GB on 2026-12-14, of which 8.5 to 25 GB slack (measurement report section 2.1), so 3 to 19.5 GB of live chunks (2026-12-12; the 19.5 GB measured, the 3 GB assumed, both in the measurement report).
 If all of them turn over within the 30-day retention of closed tasks, that is about 0.1 to 0.65 GB a day (estimate); a task that goes on in a new session deletes its previous session's last checkpoint earlier, which this bound does not hold.
 (b): the sample archive grew by about 0.47 GB a day for all samples (measured); the share without a rollup is not measured, so 0 to 0.47 GB a day (estimate); before the release the dry runs of `sample-archive` against `sample-unrolled-expired` measure it.
 GB a day remain: about 0.1 to 1.1, estimate.

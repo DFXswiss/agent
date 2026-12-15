@@ -7,11 +7,9 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 Since rule [E-66](../KONZEPT.md#e-66) (2026-12-08, ADR-111 §7) the hub does not delete what it received: the bounds
 below bound the **live** tables, what readers load.
 What leaves a live table moves into its archive
-`hub.<table>_removed` (migration `20261210092541_removed_archives`), except what the owner's decision B of 2026-12-14
-names as not needed (migration `20261214164822_narrow_archives`, `agent_hub.storage.history.ARCHIVED_WHEN` and
-`NOT_ARCHIVED`): the chunks of a checkpoint a newer complete checkpoint of its session supersedes, outbox receipts,
-request nonces and raw samples the rollup of their bucket took in are deleted without a copy.
-Every other delete or overwrite is kept in `hub.row_history` (migration `20261210092540_row_history`).
+`hub.<table>_removed` (migration `20261210092541_removed_archives`), and every other delete or overwrite is kept in
+`hub.row_history` (migration `20261210092540_row_history`).
+Since decision B of 2026-12-14 (`20261214164822_narrow_archives`, `agent_hub.storage.history.ARCHIVED_WHEN` and `NOT_ARCHIVED`) the chunks of a checkpoint a newer complete checkpoint of its session supersedes, outbox receipts, request nonces and raw samples the rollup of their bucket took in are deleted without a copy.
 The database therefore grows; section 6 says how to size the disk.
 
 ## 1. What bounds what
