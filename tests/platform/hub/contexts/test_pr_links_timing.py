@@ -10,7 +10,9 @@ without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
+import os
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -111,6 +113,17 @@ def read_all(
             return rows
 
 
+def job_summary(line: str) -> None:
+    """Append `line` to the job summary of the GitHub Actions step that runs the test (the file `GITHUB_STEP_SUMMARY`
+    names), nothing outside such a step: the heavy suite runs pytest without `-rP`, so the printed figures of a passing
+    test never reach its log, while the job summary of the run shows them (ADR-1191 section 2: the time of each
+    request)."""
+    target = os.environ.get("GITHUB_STEP_SUMMARY")
+    if target:
+        with Path(target).open("a", encoding="utf-8") as summary:
+            summary.write(line + "\n")
+
+
 @pytest.mark.timing
 def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(checkpoints: Checkpoints) -> None:
     scene = checkpoints.scene
@@ -127,7 +140,7 @@ def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(checkp
     assert 0 < counts["waiting"] < opened
     assert counts["waiting"] == sum(1 for row in rows if row["auto_merge"]["state"] == "waiting")
     # the measure of ADR-1191 section 2 is each request: the time of every request is kept per round, by the first page
-    # (with `counts`) and the later pages, and its maximum printed - the figures of a pull request on this route
+    # (with `counts`) and the later pages, and its maximum printed and written to the job summary of the run
     rounds: list[dict[str, list[float]]] = []
     calls = iter(range(10**6))
 
@@ -140,4 +153,8 @@ def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(checkp
     took = rounds_within(measured, BUDGET_MS, warmup=WARMUP, runs=RUNS)
     maxima = [{kind: round(max(times), 1) for kind, times in each.items()} for each in rounds]
     print("per request, the maximum in ms per round (first page with counts, later pages):", maxima)
+    job_summary(
+        "`test_pr_links_timing.py` (the open pull requests of a workgroup, `pr-links?state=open`), per request the"
+        f" maximum in ms per round (first page with counts, later pages): {maxima}"
+    )
     assert took[-1] <= BUDGET_MS, f"the open list took {took} ms at the 95th percentile, per round (maxima {maxima})"
