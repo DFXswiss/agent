@@ -75,11 +75,11 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
-| medium | 198 | 24 | 13 | 235 |
+| medium | 197 | 24 | 13 | 234 |
 | low | 91 | 23 | 80 | 194 |
-| total | 431 | 57 | 97 | 585 |
+| total | 430 | 57 | 97 | 584 |
 
-585 items in 908 modules; 427 modules decide nothing (their line in the module table names why).
+584 items in 908 modules; 427 modules decide nothing (their line in the module table names why).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1047,7 +1047,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, measure-decide, fallback, local-state
   - Where: `src/agent_runner/admission.py` `host_cpu_sample` (124-148), `Admission.cpu_numbers` / `cpu_ok` (470-495), `cpu_load_max` (571)
-  - Decides: how many idle cores a start needs, how long a booting VM counts (1 core for 30 s), the reserve work VMs leave for sessions, and which CPU source is used (`top`, else cores less the 1-minute load).
+  - Decides: how many idle cores a start needs, how long a booting VM counts (1 core for 30 s, and on a measured host its whole memory beside the `vm_stat` reading for the same 30 s, `Admission.settling_mib`, ADR-364 addendum of 2026-12-15), the reserve work VMs leave for sessions, and which CPU source is used (`top`, else cores less the 1-minute load).
   - Package: WP-LOAD
 - ID: SE-08
   - Risk: high
@@ -2750,13 +2750,6 @@ covers that.
   - Where: `src/agent_runner/mac/cli.py` `cmd_add` (118), `cmd_erase` (156), `cmd_retire` (161), `cmd_restore` (166), `cmd_ready` (150); `src/agent_runner/mac/manager.py` `Macs.retire` (570), `Macs.erase` (558)
   - Decides: which boxes exist, with which model, chip, CPUs, memory and erase method (typed by the operator), and when one is erased or retired.
   - Package: WP-05
-- ID: VM-58
-  - Risk: medium
-  - Verdict: moves
-  - Kind: threshold, admit
-  - Where: `src/agent_runner/vm/capacity.py` `SETTLE_S`; `src/agent_runner/admission.py` `Admission.settle`, `Admission.settling_mib`
-  - Decides: that a VM counts with its whole memory beside the `vm_stat` reading for 600 s after its start while it still holds its memory, so admissions in a row on a measured host do not share one room (ADR-364 addendum of 2026-12-15).
-  - Package: WP-LOAD
 - ID: WV-01
   - Risk: medium
   - Verdict: moves
@@ -6246,7 +6239,7 @@ covers that.
 - Module: `src/agent_runner/vm/__init__.py`
   - Items: none - empty file
 - Module: `src/agent_runner/vm/capacity.py`
-  - Items: VM-01, VM-02, VM-03, VM-06, VM-58
+  - Items: VM-01, VM-02, VM-03, VM-06
 - Module: `src/agent_runner/vm/cli.py`
   - Items: VM-30
 - Module: `src/agent_runner/vm/cli_cordon.py`

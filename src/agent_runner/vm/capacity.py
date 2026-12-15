@@ -6,7 +6,7 @@ ADR-364: the real host is the only limit).
                    running, stopping workgroup VMs, VMs in flight, the VMs other areas report as `Usage`)
     real room    = physical RAM - memory the host really uses now (`vm_stat`: anonymous - purgeable + wired +
                    compressor, what macOS counts as used; the file cache is free - ADR-953)
-                   - host base need - VMs in flight - VMs still settling (`Usage.settling_mib`, `SETTLE_S`)
+                   - host base need - VMs in flight - VMs still booting (`Usage.settling_mib`, `START_S`)
                                                         (the hard floor: what is really free beyond the reserve)
     promise room = MEMORY_OVERCOMMIT x budget_mib - promised_mib   (the bounded overcommit, only without a measurement)
     room_mib     = real room                          the RAM a new VM of any size may take now (measured; once
@@ -86,10 +86,6 @@ def max_vms(memory_mib: int) -> int:
     return max(1, memory_mib * MEMORY_OVERCOMMIT // vm_footprint_mib(MIN_VM_MIB))
 
 
-SETTLE_S = 600
-"""How long after its start a VM still counts with its whole memory beside the measurement (`Usage.settling_mib`):
-its guest boots and its work starts touching memory in that time, so admissions in a row do not all see the same
-room."""
 VM_STAT = "/usr/bin/vm_stat"
 VM_STAT_TIMEOUT_S = 2.0
 VM_STAT_HOLD_S = 120.0
@@ -110,7 +106,7 @@ class Usage:
     """The disks of every VM of the area that is not deleted - running, stopped or in a warm pool (`disk_room_gib`,
     ADR-1085 D3)."""
     settling_mib: int = 0
-    """The memory and host share of the VMs not settled yet (started less than `SETTLE_S` ago,
+    """The memory and host share of the VMs not settled yet (still booting: started less than `admission.START_S` ago,
     `admission.Admission.settling_mib`, or a work VM pool entry that boots): a guest touches its memory lazily, so the
     measurement does not show them yet and the real room is cut by them while the host is measured (ADR-364 addendum
     of 2026-12-15)."""

@@ -478,7 +478,7 @@ On dfx26001 (32 GiB) work VMs waited more than an hour with `free_mib=5286 need_
 The bound of §3.3 counted the configured sizes of the VMs; guest memory is allocated lazily, so on a small device the promise used up twice the RAM above the reserve long before the host was short.
 
 1. While the host's memory is measured (`vm.capacity.compute` with a plausible `vm_stat` reading), the room is the hard floor of §3.2: physical RAM less what the host really uses, the host reserve, the clones in flight and the VMs still settling.
-   A VM settles for `SETTLE_S` (600 s) from its start (`Usage.settling_mib`): its guest has not touched its memory yet, so it counts with its whole memory and host share beside the reading, and admissions in a row do not all see the same room.
+   A VM settles while it boots, for the window a booting VM already holds its core in (`START_S`, 30 s, item SE-04; no window of its own, E-76): its guest has not touched its memory yet, so it counts with its whole memory and host share beside the reading, and admissions in a row do not all see the same room.
    The device's admission keeps the starts (`Admission.started`, `Admission.settle`, `Admission.settling_mib`): workgroup VMs cloned or restarted, a warm pool VM handed to a session (`Pool.take`) and a new warm pool VM (`Pool.fill_one`).
    It keeps those of work, browser, test and CI VMs as well, a new VM and a stopped one started again alike, and a work VM handed over from its warm pool.
    Each entry carries its VM's id and counts only while that VM holds its memory: a VM deleted or stopped within the window gives its entry up at once.

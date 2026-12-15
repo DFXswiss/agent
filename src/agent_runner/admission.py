@@ -83,7 +83,7 @@ from agent_runner import spawner
 from agent_runner.crypto.encoding import format_time
 from agent_runner.install.system import utc_now
 from agent_runner.metrics.parsers import ProbeError, parse_top_idle
-from agent_runner.vm.capacity import SETTLE_S, cpu_load_per_core, host_cpu_ratio
+from agent_runner.vm.capacity import cpu_load_per_core, host_cpu_ratio
 
 SESSION = "session"
 WORK = "work"
@@ -268,7 +268,7 @@ class Admission:
         self.admitted: list[tuple[float, str]] = []
         """When and of which kind the VMs of the last `RATE_WINDOW_S` were admitted (`estimate_s`)."""
         self.settling: list[tuple[float, str, int]] = []
-        """When the VMs of the last `SETTLE_S` started, their key and their memory with host share (`settle`)."""
+        """When the VMs of the last `START_S` started, their key and their memory with host share (`settle`)."""
         self.born = clock()
         self.refusals: dict[str, Verdict] = {}
         """The last refusal per kind (log and status)."""
@@ -347,8 +347,8 @@ class Admission:
     async def started(self, kind: str, *, booked: bool = False, memory_mib: int = 0, key: str | None = None) -> None:
         """A VM of `kind` boots: it holds `START_CORES` for `START_S` from now (`booked`: the caller booked it with
         `rebook` just before), its hold ends, and then it counts as admitted - a cancellation leaves no admission. Its
-        `memory_mib` (memory and host share) settles for `SETTLE_S` from now under `key`, the VM's id (`settle`) - a new
-        VM and a stopped one started again alike."""
+        `memory_mib` (memory and host share) counts as booting for the same `START_S` under `key`, the VM's id
+        (`settle`) - a new VM and a stopped one started again alike."""
         if not booked:
             self.booting()
         await self.placed(kind)
@@ -357,8 +357,9 @@ class Admission:
         self.refusals.pop(kind, None)
 
     def settle(self, memory_mib: int, key: str | None) -> None:
-        """`memory_mib` (memory and host share) of the VM `key` (its id; a work VM pool entry: its Lima name) settles
-        for `SETTLE_S` from now, in place of an earlier entry of the same VM. Also for a VM started without `started`: a
+        """`memory_mib` (memory and host share) of the VM `key` (its id; a work VM pool entry: its Lima name) counts as
+        booting for `START_S` from now - the window a booting VM holds its core in - in place of an earlier entry of
+        the same VM. Also for a VM started without `started`: a
         warm pool VM added or handed to a session (`vm.pool.Pool.fill_one`, `Pool.take`), a workgroup VM cloned or
         restarted, a work VM handed over from its pool. Without a key nothing is recorded."""
         if memory_mib > 0 and key:
@@ -366,14 +367,14 @@ class Admission:
             self.settling.append((self.clock(), key, memory_mib))
 
     def settling_mib(self, alive: Collection[str]) -> int:
-        """The memory and host share of the VMs that started less than `SETTLE_S` ago and still hold their memory (their
+        """The memory and host share of the VMs that started less than `START_S` ago and still hold their memory (their
         key in `alive`: a VM deleted or stopped meanwhile gives its entry up at once): their guests have not touched
         their memory yet, so a measured host takes them off its room (`vm.capacity.Usage`, ADR-364 addendum of
         2026-12-15). Kept in the daemon's memory: after a restart of the daemon the VMs started before it count by the
         measurement alone. While a workgroup VM's start is still reserved (`pending`) it counts there as well, on the
         safe side."""
         now = self.clock()
-        self.settling = [entry for entry in self.settling if now - entry[0] < SETTLE_S]
+        self.settling = [entry for entry in self.settling if now - entry[0] < START_S]
         return sum(mib for _at, key, mib in self.settling if key in alive)
 
     async def placed(self, kind: str) -> None:

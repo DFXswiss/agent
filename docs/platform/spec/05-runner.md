@@ -1154,7 +1154,7 @@ purgeable + wired + compressor pages; the file cache is free memory the OS gives
     room         = real room, up to the count ceiling max_vms     (with a reading, ADR-364 addendum of 2026-12-15)
     room         = min(real room, promise room)          (without a reading the promise is the real use)
 
-A VM settles for `SETTLE_S` (600 s) from its start - a clone or restart, a warm pool VM added or handed to a session,
+A VM settles while it boots, for the `START_S` (30 s) a booting VM holds its core in (§3.8) - a clone or restart, a warm pool VM added or handed to a session,
 a work, browser, test or CI VM started, resumed or handed over from its warm pool (`Admission.settling_mib`) - and a
 work VM pool entry while it boots: its guest has not touched its memory yet, so it counts with its whole memory and
 host share beside the reading, as long as the VM still holds its memory (deleted or stopped, it counts no more).

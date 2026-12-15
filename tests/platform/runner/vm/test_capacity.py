@@ -251,12 +251,15 @@ def test_a_measured_host_keeps_the_count_ceiling_the_open_files_are_sized_for() 
 
 def test_every_started_vm_settles_in_the_admission_for_a_while() -> None:
     """Review of DFXswiss/agent#1313: a VM settles from its real start - a new VM and a stopped one started again alike,
-    of every kind - for `SETTLE_S` (`Admission.started`, `Admission.settling_mib`); the warm pool entries of the work
-    VMs, which start without the admission, settle while they boot (`workvm.records.settling_mib`)."""
+    of every kind - for the window a booting VM holds its core in, `START_S` (`Admission.started`,
+    `Admission.settling_mib`; no window of its own, E-76); the warm pool entries of the work VMs, which start without
+    the admission, settle while they boot (`workvm.records.settling_mib`)."""
     from agent_runner import admission  # noqa: PLC0415 - the device's admission, only here
     from agent_runner.workvm import records as workvm_records  # noqa: PLC0415 - the work VM area, only here
 
     now = [1000.0]
+    window = admission.START_S
+    step = window / 4
 
     async def idle() -> float:
         return 0.0
@@ -264,25 +267,25 @@ def test_every_started_vm_settles_in_the_admission_for_a_while() -> None:
     gate = admission.Admission(cpu_load=idle, clock=lambda: now[0])
     alive = {"vm-a", "wvm-b", "vm-c"}
     asyncio.run(gate.started(admission.SESSION, memory_mib=VM, key="vm-a"))
-    now[0] += 60
+    now[0] += step
     asyncio.run(gate.started(admission.WORK, memory_mib=VM, key="wvm-b"))  # e.g. a stopped work VM started again
     asyncio.run(gate.started(admission.WORK, key="wvm-x"))  # a start that names no memory settles nothing
     asyncio.run(gate.started(admission.WORK, memory_mib=VM))  # nor one without a key
     assert gate.settling_mib(alive) == 2 * VM
     # a VM deleted or stopped meanwhile gives its entry up at once, before its window ends
     assert gate.settling_mib({"vm-a"}) == VM
-    now[0] += capacity.SETTLE_S - 60
+    now[0] += window - step
     assert gate.settling_mib(alive) == VM  # the first one settled
-    now[0] += 60
+    now[0] += step
     assert gate.settling_mib(alive) == 0
     gate.settle(VM, "vm-c")  # a warm pool VM handed to a session (`Pool.take`) or a new one (`Pool.fill_one`)
     gate.settle(0, "vm-c")
-    now[0] += 30
+    now[0] += step
     gate.settle(VM, "vm-c")  # handed over after it was added: one entry, from the newer start
     assert gate.settling_mib(alive) == VM
-    now[0] += capacity.SETTLE_S - 10
+    now[0] += window - 1
     assert gate.settling_mib(alive) == VM
-    now[0] += 10
+    now[0] += 1
     assert gate.settling_mib(alive) == 0
 
     def entry(state: str) -> SimpleNamespace:

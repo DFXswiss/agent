@@ -1,6 +1,6 @@
 # Runner logic inventory: work packages
 
-The 488 items with the verdict `moves` or `removed` (the ten area files and the fourteen files `additions-*.md`) are cut into 35 packages plus the two that exist as tasks of their own (WP-SUB, WP-LOAD); the 95 `stays` items are in none.
+The 487 items with the verdict `moves` or `removed` (the ten area files and the fourteen files `additions-*.md`) are cut into 35 packages plus the two that exist as tasks of their own (WP-SUB, WP-LOAD); the 95 `stays` items are in none.
 The cut follows the files, not the item prefixes: every file under `src/agent_runner`, `src/agent_guest`, `src/agent_hub` and `contracts/` is named by exactly one package, and each package is one pull request.
 WP-00 is the foundation: it owns the shared hub files (the composer of the desired state, the session entries, the registration answer of an operation, their contracts and enums) and adds three registries, so that every later package only adds files of its own area (`<area>/decisions.py`, `<area>/session_decisions.py`, `<area>/operation_decisions.py`) and consumes the rest.
 Where an item names a function in a file that another package owns, the item's package makes that edit itself, after the owner's package is merged, and removes the item's names from its own allow-list file in the same pull request;
@@ -388,7 +388,7 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
 - referenced: #818
 
 ### WP-LOAD  One load score per device
-- items: SE-01, SE-02, SE-03, SE-04, SE-05, VM-01, VM-02, VM-03, VM-04, VM-05, VM-07, VM-27, VM-29, VM-58, MI-02, WV-10, WV-14
+- items: SE-01, SE-02, SE-03, SE-04, SE-05, VM-01, VM-02, VM-03, VM-04, VM-05, VM-07, VM-27, VM-29, MI-02, WV-10, WV-14
 - referenced: #819
 
 ## Order and parallel lanes
