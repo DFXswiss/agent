@@ -1934,20 +1934,23 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(within(further).getAllByTestId('pulls.stale.people.rest.row')).toHaveLength(3);
     expect(within(further).queryByTestId('pulls.stale.people.further')).toBeNull();
     // none older than 24 hours, or a hub with the feature off: no table, the page as before
+    const reopen = async (next: Record<string, unknown>) => {
+      answer = next;
+      await act(() => router.navigate(`${all}`));
+      await act(() => router.navigate(`/o/${t.org}/pulls`));
+    };
     for (const next of [
       { items, next_cursor: null, counts: { ...counts, stale: 0 }, stale_people: [] },
       { items, next_cursor: null, counts },
     ]) {
-      answer = next;
-      await act(() => router.navigate(`${all}`));
-      await act(() => router.navigate(`/o/${t.org}/pulls`));
-      await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(10));
-      expect(screen.queryByTestId('pulls.stale.people')).toBeNull();
+      await reopen({ items, next_cursor: null, counts, stale_people: people });
+      expect(await screen.findByTestId('pulls.stale.people')).toBeInTheDocument();
+      await reopen(next);
+      await waitFor(() => expect(screen.queryByTestId('pulls.stale.people')).toBeNull());
+      expect(screen.getAllByTestId('pulls.item')).toHaveLength(10);
     }
     // a malformed breakdown refuses the answer
-    answer = { items, next_cursor: null, counts, stale_people: [{ person_id: SOMEONE, count: 0 }] };
-    await act(() => router.navigate(`${all}`));
-    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    await reopen({ items, next_cursor: null, counts, stale_people: [{ person_id: SOMEONE, count: 0 }] });
     expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
   });
 
