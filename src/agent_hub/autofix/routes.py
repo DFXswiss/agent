@@ -31,6 +31,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_of_agent
 from agent_hub.orgs import rights
+from agent_hub.pulls.routes import NAME_RE, NUMBER_MAX, NUMBER_RE, OWNER_RE
 from agent_hub.sessions.effects import Effects
 from agent_hub.workgroups.routes import path_id
 
@@ -39,13 +40,12 @@ from .models import OutcomeRequest, SettingRequest
 
 router = HubRouter()
 PULLS_MAX = 50
-OWNER = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})"
-NAME = r"[A-Za-z0-9._-]{1,100}"
-REF = re.compile(rf"({OWNER}/{NAME})#([1-9][0-9]{{0,9}})")
+REF = re.compile(rf"({OWNER_RE.pattern}/{NAME_RE.pattern})#({NUMBER_RE.pattern})")
+"""`owner/name#n`, with the path patterns of the core pull requests' routes (`agent_hub.pulls.routes`)."""
 
 
 def _number(value: str) -> int:
-    if not re.fullmatch(r"[1-9][0-9]{0,9}", value) or int(value) > 2**31 - 1:
+    if not NUMBER_RE.fullmatch(value) or int(value) > NUMBER_MAX:
         raise HubError("not_found")
     return int(value)
 
@@ -57,7 +57,7 @@ def refs(pulls: list[str] | None) -> list[tuple[str, int]]:
     found = []
     for value in pulls:
         matched = REF.fullmatch(value)
-        if matched is None or int(matched.group(2)) > 2**31 - 1:
+        if matched is None or int(matched.group(2)) > NUMBER_MAX:
             raise HubError("request_invalid", detail={"pointers": ["/pull"]})
         found.append((matched.group(1).lower(), int(matched.group(2))))
     return found
@@ -108,7 +108,7 @@ def _set(context: HubContext, principal: Principal, org: UUID, ref: tuple[str, i
 async def put_pull_auto_fix(
     context: Context, principal: CurrentPrincipal, org: str, *, owner: str, name: str, number: str, body: SettingRequest
 ) -> dict[str, Any]:
-    if not re.fullmatch(OWNER, owner) or not re.fullmatch(NAME, name):
+    if not OWNER_RE.fullmatch(owner) or not NAME_RE.fullmatch(name):
         raise HubError("not_found")
     ref = (f"{owner}/{name}".lower(), _number(number))
     return await asyncio.to_thread(_set, context, principal, path_id(org), ref, body.setting)
