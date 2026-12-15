@@ -17,7 +17,7 @@ import pytest
 from agent_cli import a38_guard, readme_only
 from agent_cli.a38 import report_outcome_lines, report_table_lines
 from agent_cli.local_ci import BEGIN_MARK, END_MARK, parse_comment
-from agent_runner.github import a38, a38_report, app, text_gate, text_rules
+from agent_runner.github import a38, a38_report, app, pull_text, text_gate, text_rules
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations.extensions import CheckFailed
 
@@ -433,7 +433,12 @@ def test_a_pull_request_title_carries_no_a38_record(title: str) -> None:
         assert str(failed.value.message).startswith("comment_rules=")
 
 
-def test_a_pull_request_title_without_a38_record_passes() -> None:
+def test_a_pull_request_title_without_a38_record_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+    # a title is judged under the repository's rule read from GitHub (#1142); this request has no context: the team rule
+    async def team_rule(request: Any, *, files: bool, data: Any = None) -> pull_text.Facts:
+        return pull_text.Facts(text_rules.TEAM, False, False)
+
+    monkeypatch.setattr(text_gate, "read_facts", team_rule)
     asyncio.run(_judge("github.update_pull_request", {"repo": REPO, "number": 1, "title": "01a26690 - Fix the gate"}))
     asyncio.run(_judge("github.update_pull_request", {"repo": REPO, "number": 1, "title": "Second review round fixes"}))
     asyncio.run(_judge("github.comment", {"repo": REPO, "number": 1, "title": "First review", "body": "Done."}))

@@ -115,15 +115,20 @@ def page_of(rng: random.Random, sids: list[str], seq: int, ops: list[str]) -> li
 async def lock_holds(dsn: str, stop: asyncio.Event, found: dict[tuple[int, Any], set[str]]) -> None:
     """What each transaction runs while it holds the outbox lock: `(pid, transaction start)` -> the statements it was
     seen running or having run last (`pg_stat_activity.query`), sampled every 20 ms."""
+    held = "SELECT l.pid FROM pg_locks l WHERE l.locktype = 'advisory' AND l.granted AND l.objid = %s"
     async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as watch:
         while not stop.is_set():
-            cur = await watch.execute(
-                "SELECT a.pid, a.xact_start, a.query FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
-                " WHERE l.locktype = 'advisory' AND l.granted AND l.objid = %s",
-                (LOCK_ID,),
-            )
-            for pid, start, query in await cur.fetchall():
-                found.setdefault((pid, start), set()).add(query)
+            # the holders first, then their statements only while they still hold the lock: one join can pair a holder
+            # with a statement of its transaction from before the grant (the journal part's `consume.store_cursor`)
+            pids = [pid for (pid,) in await (await watch.execute(held, (LOCK_ID,))).fetchall()]
+            if pids:
+                cur = await watch.execute(
+                    "SELECT a.pid, a.xact_start, a.query FROM pg_stat_activity a WHERE a.pid = ANY(%s)"
+                    f" AND EXISTS ({held} AND l.pid = a.pid)",
+                    (pids, LOCK_ID),
+                )
+                for pid, start, query in await cur.fetchall():
+                    found.setdefault((pid, start), set()).add(query)
             await asyncio.sleep(0.02)
 
 
