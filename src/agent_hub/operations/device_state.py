@@ -11,9 +11,7 @@ extension point `<area>/device_state.py:SECTION`).
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
   `subagent.instruct` operations their device accepted (`accepted`; never the `subagent.request` the child was placed
   with, nor a `subagent.stop`) and those it refused (`refused`, each with its code), both only while their operation is
-  `accepted` or `executing`, oldest first, at most `LIST_MAX` each. Empty while no such child exists. The listing does
-  not depend on `AGENT_HUB_CAPACITY_MOVE`, which gates only the placement (`create_child`): a hub restarted with it off
-  still lists the children placed before.
+  `accepted` or `executing`, oldest first, at most `LIST_MAX` each. Empty while no such child exists.
 """
 
 from __future__ import annotations
