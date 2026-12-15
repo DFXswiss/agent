@@ -2,7 +2,13 @@
 // usage overview: the time to a reset, the age of a read, the name of a window and of a subscription, a share left
 // (every percentage in the format of the locale), and "usable" or "not usable" and when.
 import { untilLabel } from '../../core/calm/time';
-import { ageParts, FULLEST, type SubscriptionRow, unverifiable } from '../../core/subscriptions/subscriptions';
+import {
+  ageParts,
+  emailUnknown,
+  FULLEST,
+  type SubscriptionRow,
+  unverifiable,
+} from '../../core/subscriptions/subscriptions';
 import { formatPercent } from '../../core/monitoring/units';
 import type { Figure } from '../../core/subscriptions/summary';
 import { createContext, useContext } from 'react';
@@ -69,6 +75,18 @@ export function useTexts() {
    *  `rowName` stays the accessible name of its bars, which tells several shared ones apart for a screen reader. */
   const rowTitle = (row: SubscriptionRow): string =>
     row.source === 'shared' && !unverifiable(row) ? sharedText(row) : rowName(row);
+  /** The address of the account a row belongs to as the pages show it: the record's, "e-mail unknown" for an own
+   *  record that opened without one (`emailUnknown`), else null (nothing to say). */
+  const emailText = (row: SubscriptionRow): string | null =>
+    row.email ?? (emailUnknown(row) ? t('subscriptions.email.unknown') : null);
+  /** `rowName` with the address of its account in brackets (`emailText`), as running text names a subscription (the
+   *  access of a session, the limits of a subscription, what a subscription needs); the name alone when there is no
+   *  address to show or the name is the address. */
+  const fullName = (row: SubscriptionRow): string => {
+    const name = rowName(row);
+    const email = emailText(row);
+    return email === null || email === name ? name : t('subscriptions.name.email', { name, email });
+  };
   /** A share left as text: "82% free". */
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
   /** The one figure as text: "net 30% free". */
@@ -89,6 +107,8 @@ export function useTexts() {
     windowName,
     rowName,
     rowTitle,
+    emailText,
+    fullName,
     sharedName,
     sharedText,
     freeText,

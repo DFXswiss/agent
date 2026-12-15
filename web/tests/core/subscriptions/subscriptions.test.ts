@@ -15,6 +15,7 @@ import { buildPlatformEntries } from '../../../src/core/log/entries';
 import { appendPlatform } from '../../../src/core/log/platform';
 import {
   ageParts,
+  emailUnknown,
   freeLevel,
   FULLEST,
   isFable,
@@ -706,6 +707,31 @@ describe('names, colours, times and token files', () => {
       reading: null,
       need: null,
     });
+  });
+
+  it('calls the address unknown only for an own record that opened without one', () => {
+    const opened = operatorRow(
+      operatorSubscription({
+        label: 'x',
+        state: 'usable',
+        readable: true,
+        used_percent: 1,
+        resets_at: null,
+        limited_at: null,
+        until: null,
+        fetched_at: AT,
+      })!,
+    );
+    const record = { ...opened, key: id(1), source: 'record' as const, status: 'logged_in' as const, name: null };
+    expect(emailUnknown(record)).toBe(true);
+    expect(emailUnknown({ ...record, email: 'a@example.com' })).toBe(false);
+    // the browser could not load it now, it does not verify, or it is still opening: nothing is said
+    expect(emailUnknown({ ...record, code: 'unavailable' })).toBe(false);
+    expect(emailUnknown({ ...record, status: 'unverifiable' })).toBe(false);
+    expect(emailUnknown({ ...record, opening: true })).toBe(false);
+    // a token file or a subscription of another owner has no address of its own
+    expect(emailUnknown(opened)).toBe(false);
+    expect(emailUnknown({ ...record, source: 'shared' })).toBe(false);
   });
 
   it('colours by what is left', () => {
