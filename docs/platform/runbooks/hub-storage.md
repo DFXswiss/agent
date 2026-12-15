@@ -1,8 +1,8 @@
 # Runbook: hub storage
 
 Scope: the storage bounds of the hub ([ADR-111](../adr/111-bounded-hub-storage.md), HOT-37 parts 1 and 2), the
-one-time cleanup of what was stored before them, giving the space back to the file system and the growth alert; the
-one-time removal of the legacy read rows of the audit behind a signed anchor (section 9).
+one-time cleanup of what was stored before them, giving the space back to the file system and the growth alert.
+Since 2026-12-15 it also covers the one-time removal of the legacy read rows of the audit behind a signed anchor (section 9).
 Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like `agent-hub migrate`.
 
 Since rule [E-66](../KONZEPT.md#e-66) (2026-12-08, ADR-111 §7) the hub does not delete what it received: the bounds
