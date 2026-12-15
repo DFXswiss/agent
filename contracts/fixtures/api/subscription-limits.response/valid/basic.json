@@ -1,0 +1,66 @@
+{
+  "subscription_id": "0190f000-0000-7000-8000-000000000601",
+  "primary": false,
+  "version": 3,
+  "at": "2026-12-01T13:00:00.000Z",
+  "limits": [
+    {
+      "id": "0190f000-0000-7000-8000-000000000701",
+      "at": "2026-12-01T12:30:00.000Z",
+      "kind": "blocked",
+      "status": "401",
+      "model": null,
+      "reason": null,
+      "identity": "3",
+      "until": null,
+      "session_id": "0190f000-0000-7000-8000-000000000801",
+      "task_id": "0190f000-0000-7000-8000-000000000901",
+      "readable": true,
+      "wg_id": "0190f000-0000-7000-8000-000000000a01",
+      "org_id": "0190f000-0000-7000-8000-000000000b01",
+      "device_id": "0190f000-0000-7000-8000-000000000c01",
+      "end": null
+    },
+    {
+      "id": "0190f000-0000-7000-8000-000000000702",
+      "at": "2026-12-01T11:00:00.000Z",
+      "kind": "blocked",
+      "status": "403",
+      "model": null,
+      "reason": null,
+      "identity": "1",
+      "until": null,
+      "session_id": "0190f000-0000-7000-8000-000000000802",
+      "task_id": null,
+      "readable": false,
+      "wg_id": null,
+      "org_id": null,
+      "device_id": null,
+      "end": {
+        "cause": "version",
+        "at": null
+      }
+    },
+    {
+      "id": "0190f000-0000-7000-8000-000000000703",
+      "at": "2026-12-01T10:00:00.000Z",
+      "kind": "runner_refused",
+      "status": null,
+      "model": null,
+      "reason": "unreadable",
+      "identity": "1",
+      "until": "2026-12-01T10:05:00.000Z",
+      "session_id": "0190f000-0000-7000-8000-000000000803",
+      "task_id": "0190f000-0000-7000-8000-000000000903",
+      "readable": true,
+      "wg_id": "0190f000-0000-7000-8000-000000000a01",
+      "org_id": "0190f000-0000-7000-8000-000000000b01",
+      "device_id": "0190f000-0000-7000-8000-000000000c01",
+      "end": {
+        "cause": "until",
+        "at": "2026-12-01T10:05:00.000Z"
+      }
+    }
+  ],
+  "next_cursor": "eyJhdCI6MTc2NDU5MDQwMDAwMDAwMCwiaWQiOiIwMTkwZjAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDA3MDMifQ"
+}

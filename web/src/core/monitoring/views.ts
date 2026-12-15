@@ -58,6 +58,7 @@ export const VIEW_PATTERNS = {
     '/settings/connections/vault',
     '/subscriptions',
     '/subscriptions/all',
+    '/subscriptions/limits/:subscription',
     '/subscriptions/usage',
     '/subscriptions/usage/people',
     '/subscriptions/usage/all',
