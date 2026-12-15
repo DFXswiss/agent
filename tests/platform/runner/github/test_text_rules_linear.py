@@ -304,8 +304,8 @@ def _timed(work: Callable[[], object]) -> float:
     return time.perf_counter() - start
 
 
-def _long(part: str, end: str = "x", start: str = "") -> str:
-    return start + part * (ADVERSARIAL // len(part)) + end
+def _long(part: str, end: str = "x", start: str = "", size: int = ADVERSARIAL) -> str:
+    return start + part * (size // len(part)) + end
 
 
 @pytest.mark.timing
@@ -328,8 +328,12 @@ def _long(part: str, end: str = "x", start: str = "") -> str:
         ("tag", lambda: text_rules.visible(_long("<details"))),
         ("reported", lambda: list(text_rules._reported(_long("review 1, ")))),
         ("reported_numbers", lambda: list(text_rules._reported(_long(", 1", start="review 1")))),
-        ("reported_open_asides", lambda: list(text_rules._reported(_long("review 1 (")))),
-        ("reported_closed_asides", lambda: list(text_rules._reported(_long("review 1 (", end=")")))),
+        # twice as long: `_REPORTED` took just over `BOUND` on 200,000 characters of these, 5 s on 400,000
+        ("reported_open_asides", lambda: list(text_rules._reported(_long("review 1 (", size=2 * ADVERSARIAL)))),
+        (
+            "reported_closed_asides",
+            lambda: list(text_rules._reported(_long("review 1 (", end=")", size=2 * ADVERSARIAL))),
+        ),
         ("reported_aside_chain", lambda: list(text_rules._reported(_long("review 1 (x), ")))),
         ("reports_review_asides", lambda: text_rules.reports_review(_long("review 1 ("))),
     ],
@@ -347,6 +351,66 @@ def test_deeply_nested_details_are_shown_fast(hidden: str | None) -> None:
     half = ADVERSARIAL // 2
     body = "<details open>" * (half // len("<details open>")) + "<summary>" * (half // len("<summary>"))
     assert _timed(lambda: text_rules.visible(body, hidden=hidden)) < BOUND / 10
+
+
+def test_only_the_first_item_of_a_required_line_is_read() -> None:
+    """`_answers` reads the answer of the first item that holds a line, with the inline code of the same line of the
+    raw reading when that line is the same item, and only counts a further item."""
+    rule = text_rules.repo_rule((HERE.parents[3] / "CONTRIBUTING.md").read_text(encoding="utf-8"), "CONTRIBUTING.md")
+    assert rule is not None
+    others = ["- PRs touching the same files or functions: none - no other change ships", "- Merge order: any order"]
+    lines = ["- Companion PRs: code", *others]
+
+    def codes(texts: list[str], raw: list[str]) -> list[str]:
+        found = text_rules.unanswered({text_rules.DEPENDS_ON: texts}, rule, {text_rules.DEPENDS_ON: raw})
+        return [item.code for item in found]
+
+    assert codes(lines, ["- Companion PRs: `none`", *others]) == ["section_line_none_reason"]
+    assert codes(lines, ["`none`", *others]) == []  # the raw line is no item: the answer stays `code`
+    assert codes(["- Companion PRs:", "  - `none`", *others], ["- Companion PRs:", "  - `none`", *others]) == [
+        "section_line_none_reason"
+    ]
+    repeated = ["- Companion PRs:", "  - x", "- Companion PRs: TODO", *others]
+    assert codes(repeated, repeated) == ["section_line_repeated"]
+
+
+EMPTY_ITEM = "- Running processes:\n"
+"""A required line of `Production impact` with nothing after its colon: its answer is its continuation."""
+
+
+def _nested(unit: str) -> str:
+    """Empty required items, each indented one `unit` deeper than the one before, up to `ADVERSARIAL` characters."""
+    lines: list[str] = []
+    size = 0
+    while size < ADVERSARIAL:
+        lines.append(unit * len(lines) + EMPTY_ITEM)
+        size += len(lines[-1])
+    return "".join(lines)
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize(
+    "section",
+    [
+        EMPTY_ITEM * (ADVERSARIAL // 2 // len(EMPTY_ITEM)) + "\n" * (ADVERSARIAL // 2),
+        (EMPTY_ITEM + "  - x\n") * (ADVERSARIAL // 2 // (len(EMPTY_ITEM) + 6)) + "\n" * (ADVERSARIAL // 2),
+        _nested(" "),
+        _nested("\t"),
+    ],
+    ids=["repeated", "sub_items", "nested_spaces", "nested_tabs"],
+)
+def test_many_empty_required_items_are_judged_fast(section: str) -> None:
+    """Thousands of required items with nothing after their colon, repeated (before a run of blank lines, with
+    sub-items) or each nested deeper: `unanswered` builds the continuation of the first item alone, where it copied
+    the rest of the section for every item and read every deeper line again for each nested one before (0.5 s to
+    0.7 s for the repeated ones and those nested by spaces, 1.5 s for those nested by tabs, against 0.02 s now); the
+    bound is a tenth of `BOUND`, as most old readings stay below `BOUND` on 200,000 characters."""
+    rule = text_rules.repo_rule((HERE.parents[3] / "CONTRIBUTING.md").read_text(encoding="utf-8"), "CONTRIBUTING.md")
+    assert rule is not None
+    texts = {text_rules.PRODUCTION_IMPACT: section.split("\n")}
+    found: list[text_rules.Broken] = []
+    assert _timed(lambda: found.extend(text_rules.unanswered(texts, rule))) < BOUND / 10
+    assert {item.code for item in found} == {"section_line_repeated", "section_line_missing"}
 
 
 @pytest.mark.timing

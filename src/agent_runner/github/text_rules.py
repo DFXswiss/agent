@@ -80,8 +80,10 @@ text, so every rule here runs in time linear in the length of the text, with the
 pattern tries a run of characters again from every start inside it (`_PLACEHOLDER`, `_AUTOLINK`, `_SENTENCE_END`,
 `_EMPHASIS`, `_ALSO`, `_CLOSING_HASHES`); where a pattern would scan the rest of the text again from many starts, it is
 searched only up to the last character its matches end with (`_upto`, `_sub_tags`, `_uncommented`); and two patterns
-are replaced by a scan of their own (`_inline_code` for inline code, `_reported` for `_REPORTED` with its asides); and
-`visible` counts the closed `<details>` around a tag instead of reading them all again at every tag.
+are replaced by a scan of their own (`_inline_code` for inline code, `_reported` for `_REPORTED` with its asides);
+`visible` counts the closed `<details>` around a tag instead of reading them all again at every tag; and a required
+line's answer is read in its first list item alone (`_answers`), whose continuation is built once, never again for each
+further or nested item that holds the line.
 """
 
 from __future__ import annotations
@@ -1191,44 +1193,54 @@ def _continuation(lines: list[str], at: int) -> str:
     at the same level or above (the answer of a required line whose colon has nothing after it)."""
     level = _indent(lines[at])
     found: list[str] = []
-    for raw in lines[at + 1 :]:
+    for index in range(at + 1, len(lines)):  # by index: a slice of the rest would copy it for every item
+        raw = lines[index]
         if _LIST_ITEM.match(raw.strip()) and _indent(raw) <= level:
             break
         found.append(_item_text(raw))
     return " ".join(part for part in found if part)
 
 
+def _bulleted(raw: str) -> str | None:
+    """The text of the list item `raw` after its marker (`_BULLET`) as `_name_pattern` reads it; None for any other
+    line."""
+    bullet = _BULLET.match(raw.strip())
+    return _answer_text(raw.strip()[bullet.end() :]) if bullet else None
+
+
 def _answer_at(lines: list[str], at: int, pattern: re.Pattern[str]) -> str | None:
     """The answer of the list item `lines[at]` when it is the line `pattern` names: the text after its colon, else
     the item's continuation (`_continuation`); None for any other line."""
-    raw = lines[at]
-    bullet = _BULLET.match(raw.strip())
-    matched = pattern.match(_answer_text(raw.strip()[bullet.end() :])) if bullet else None
+    text = _bulleted(lines[at])
+    matched = pattern.match(text) if text is not None else None
     if matched is None:
         return None
     answer = matched.group(1).strip()
     return answer if answer else _continuation(lines, at)
 
 
-def _answers(
-    texts: Mapping[str, list[str]], section: str, name: str, raw: Mapping[str, list[str]] | None = None
-) -> list[str]:
-    """The answers of the shown line `name` of `section`, once per list item that holds it (`_answer_at`). The name may
-    be in bold or in `_..._`. An answer that is only inline code (`without_code` made it the word `code`) is read from
-    the same line of `raw`, the sections read with their inline code kept, without its backticks."""
+def _answers(lines: list[str], items: list[str | None], name: str, kept: list[str]) -> tuple[str | None, bool]:
+    """The answer of the shown line `name` in the first list item of a section's `lines` that holds it (`_answer_at`;
+    `items`: `_bulleted` of each line), None when no item holds it, and whether a further item holds it too. The name
+    may be in bold or in `_..._`. An answer that is only inline code (`without_code` made it the word `code`) is read
+    from the same line of `kept`, the section read with its inline code kept, without its backticks. `unanswered`
+    judges the first answer alone and refuses a line shown more than once, so only the first item's answer is read and
+    its continuation built: a further item is only matched, and many required items with nothing after their colon,
+    nested or not, cost linear time."""
     pattern = _name_pattern(name)
-    lines = texts.get(section, [])
-    kept = (raw or {}).get(section, [])
-    found: list[str] = []
-    for at in range(len(lines)):
-        answer = _answer_at(lines, at, pattern)
-        if answer is None:
+    found: str | None = None
+    for at, text in enumerate(items):
+        matched = pattern.match(text) if text is not None else None
+        if matched is None:
             continue
+        if found is not None:
+            return found, True
+        answer = matched.group(1).strip() or _continuation(lines, at)  # as `_answer_at`
         if _CODE_ONLY.match(answer) and len(kept) == len(lines):
             # the raw line holds the same item; a raw line read otherwise (no answer there) keeps `code`
             answer = (_answer_at(kept, at, pattern) or answer).replace("`", "").strip()
-        found.append(answer)
-    return found
+        found = answer
+    return found, False
 
 
 def _bare_negative(answer: str) -> bool:
@@ -1245,15 +1257,18 @@ def unanswered(texts: Mapping[str, list[str]], rule: Rule, raw: Mapping[str, lis
     for section, names in rule.lines:
         if section not in texts:
             continue  # a missing or empty section is `section_missing` alone
+        lines = texts[section]
+        items = [_bulleted(line) for line in lines]  # read once for every name of the section
+        kept = (raw or {}).get(section, [])
         for name in names:
-            answers = _answers(texts, section, name, raw)
-            if not answers:
+            answer, repeated = _answers(lines, items, name, kept)
+            if answer is None:
                 code = "section_line_missing"
-            elif len(answers) > 1:
+            elif repeated:
                 code = "section_line_repeated"
-            elif _PLACEHOLDER.match(answers[0]):
+            elif _PLACEHOLDER.match(answer):
                 code = "section_line_empty"
-            elif _bare_negative(answers[0]):
+            elif _bare_negative(answer):
                 code = "section_line_none_reason"
             else:
                 continue
