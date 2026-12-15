@@ -262,6 +262,32 @@ describe('a repository', () => {
     expect(screen.getByTestId('repos.pull.ignored')).toHaveTextContent('ignored by you');
   });
 
+  it('drops a further page of the previous filter that arrives after the filter changed', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const held: { release?: () => void } = {};
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, async (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1] ?? '');
+      if (query.get('after') !== null) {
+        await new Promise<void>((resolve) => (held.release = resolve));
+        return { pulls: [pullRow(4)], more: false, next: null };
+      }
+      if (query.get('ignored') === '1') return { pulls: [pullRow(5, { ignored: true })], more: false, next: null };
+      return { pulls: [pullRow(1)], more: true, next: '0190f000-0000-7000-8000-0000000b0001' };
+    });
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    await screen.findAllByTestId('repos.pull');
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    await waitFor(() => expect(held.release).toBeDefined());
+    fireEvent.click(screen.getByTestId('repos.repo.ignored'));
+    await waitFor(() => expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['5']));
+    await act(async () => {
+      held.release!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['5']);
+  });
+
   it('ignores and unignores a pull request for the user and reads the page again', async () => {
     const t = await taskWorld();
     const state = serveSummary(t);
@@ -293,6 +319,9 @@ describe('a repository', () => {
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
     const buttons = await screen.findAllByTestId('repos.pull.ignore');
     expect(buttons[0]).toHaveTextContent('Ignore');
+    // each row's button names its pull request, so assistive technology tells the rows apart
+    expect(screen.getByRole('button', { name: 'Ignore #1 Change 1' })).toBe(buttons[0]);
+    expect(screen.getByRole('button', { name: 'Ignore #2 Change 2' })).toBe(buttons[1]);
     const reads = state.reads;
     fireEvent.click(buttons[0]!);
     await waitFor(() => expect(state.reads).toBe(reads + 1));
@@ -307,6 +336,7 @@ describe('a repository', () => {
     await waitFor(() => expect(screen.getAllByTestId('repos.pull').map((item) => item.dataset.number)).toEqual(['5']));
     const unignore = screen.getByTestId('repos.pull.ignore');
     expect(unignore).toHaveTextContent('Unignore');
+    expect(unignore).toHaveAccessibleName('Unignore #5 Change 5');
     fireEvent.click(unignore);
     await waitFor(() => expect(t.client.of(`POST /v1/orgs/${t.org}/pulls/ignores/${row}/remove`)).toHaveLength(1));
   });

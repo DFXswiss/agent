@@ -65,5 +65,7 @@
   "pull.ignored": "ignored by you",
   "pull.ignore": "Ignore",
   "pull.unignore": "Unignore",
+  "pull.ignore.named": "Ignore #{number} {title}",
+  "pull.unignore.named": "Unignore #{number} {title}",
   "pull.ignore.failed": "The change was refused: {error}"
 }

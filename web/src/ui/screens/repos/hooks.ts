@@ -1,7 +1,7 @@
 // The reads of the repository overview for its pages (ADR-1137 section 7): one read of the hub, read again whenever
 // the org's live frame `pulls` arrives (`store/slices/repos.ts`) - the page shows the hub's answer as it is and keeps
 // none across loads (owner rule 2026-12-10). An answer of a read a newer one replaced is dropped.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { loadPulls, loadSummary, type PullQuery, type RepoPull, type RepoSummary } from '../../../core/repos/overview';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useStore } from '../../hooks/useStore';
@@ -66,6 +66,13 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
   const [status, setStatus] = useState<PullsStatus>({ kind: 'loading' });
   const generation = useRef(0);
   const { repo, cls, author, withoutTask, release, ignored } = query;
+  // the filter the page shows now, set when it is committed (before the first page's read starts): a further page
+  // read for another filter is dropped even before that read bumps `generation`
+  const filter = JSON.stringify([org, repo, cls, author, withoutTask, release, ignored]);
+  const shown = useRef(filter);
+  useLayoutEffect(() => {
+    shown.current = filter;
+  }, [filter]);
   useEffect(() => {
     const mine = (generation.current += 1);
     loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored }).then(
@@ -84,14 +91,16 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
     setStatus({ ...status, more: true });
     loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, after: status.next }).then(
       (page) => {
-        if (generation.current === mine) {
+        if (generation.current === mine && shown.current === filter) {
           setStatus({ kind: 'ready', pulls: [...loaded, ...page.pulls], next: page.next, more: false });
         }
       },
       (failure: unknown) => {
-        if (generation.current === mine) setStatus({ kind: 'error', code: sendErrorCode(failure) });
+        if (generation.current === mine && shown.current === filter) {
+          setStatus({ kind: 'error', code: sendErrorCode(failure) });
+        }
       },
     );
-  }, [app, org, repo, cls, author, withoutTask, release, ignored, status]);
+  }, [app, org, repo, cls, author, withoutTask, release, ignored, status, filter]);
   return { status, loadMore };
 }

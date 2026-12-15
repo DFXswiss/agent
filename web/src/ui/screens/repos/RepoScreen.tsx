@@ -67,6 +67,11 @@ function IgnoreControl({ item }: { readonly item: Item }) {
         className="min-h-11 text-sm text-blue-800 underline disabled:text-gray-500"
         onClick={change}
         disabled={busy}
+        // every row has this button: its name says which pull request it changes (the visible text comes first)
+        aria-label={t(item.ignored ? 'repos.pull.unignore.named' : 'repos.pull.ignore.named', {
+          number: String(item.number),
+          title: item.title,
+        })}
         data-testid="repos.pull.ignore"
         data-ignored={String(item.ignored)}
       >
