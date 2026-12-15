@@ -547,6 +547,9 @@
   "src/agent_hub/events/read.py": {
    "PAGE_MAX": "time"
   },
+  "src/agent_hub/events/removed.py": {
+   "REMOVED_MAX": "page"
+  },
   "src/agent_hub/events/routes.py": {
    "KINDS_MAX": "answer",
    "MAX_EVENTS": "page",
@@ -3011,6 +3014,9 @@
   },
   "contracts/api/scope-events-get.response.json": {
    "/properties/events/maxItems": "answer"
+  },
+  "contracts/api/scope-removed-events-get.response.json": {
+   "/properties/removed/maxItems": "page"
   },
   "contracts/api/session-get.response.json": {
    "/properties/children/maxItems": "page",
