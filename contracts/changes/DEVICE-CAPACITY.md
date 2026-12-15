@@ -13,6 +13,14 @@ Both routes read the stored samples and rollups (`hub.metric_sample`, `hub.metri
 - The free capacity of `24h`, `7d`, `30d` and `90d` reads the device steps where they are complete, before that the two-hour rollups or the 5-minute rollups; a step gives the same figure from each.
 - The runner usage reads the two-hour rollups for the whole two-hour buckets of every rolled-up range (`24h` and longer).
 
+## Storage of the runner usage (migration `20261215032233_runner_usage`, follow-up of #1234)
+
+- New table `hub.runner_usage_entity`: per session or work VM that measured CPU the session it counts for, that session's owner and workgroup, and its first and last measured 5-minute bucket.
+- New table `hub.runner_usage_2h`: per workgroup, two-hour bucket, owner and kind the sums of `metric_rollup_2h.cpu_core_seconds` (numeric) and `cpu_seconds`.
+- New index `metric_rollup_2h_ts` on `hub.metric_rollup_2h (ts)` and new column `hub.metric_rollup_cursor.usage_before` (`timestamptz` NULL).
+- Both tables are derived; only the rollup pass writes them and back-fills the history in bounded, restartable steps behind the two-hour rollups; no job deletes a row (rule E-66).
+- `GET /v1/monitoring/runner-usage` reads them per person and bucket once the back-fill reached the window; the answer's shape is unchanged.
+
 ## `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-usage` (new)
 
 Two new endpoints behind the new feature switch `device_capacity_charts` (`src/agent_hub/features.json`, ADR-906 section 11): `api/monitoring-capacity.{request,response}.json` and `api/monitoring-runner-usage.{request,response}.json`, rows in `api/INDEX.json`, table `tests/platform/contracts/spec/endpoints-device-capacity.json`.

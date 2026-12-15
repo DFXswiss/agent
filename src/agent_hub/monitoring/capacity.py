@@ -40,7 +40,8 @@ for its owner, a work VM for the owner of its session (`agent_hub.monitoring.rol
 whose lifetime meets the window, and a part of the plan that starts more than `SESSION_GRACE` after a session ended is
 not read for it; the work VMs are found by their raw samples that name a session of those
 workgroups and, from the rollups, by the totals folded for such a session (`hub.metric_total`), and then attributed
-by `owners`. `people_of` sums per person.
+by `owners`. `people_of` sums per person. Once the back-fill of `runner_usage_entity` and `runner_usage_2h` reached
+the window (`usage_progress`), `measured` reads the same per person and bucket instead of per session.
 """
 
 from __future__ import annotations
