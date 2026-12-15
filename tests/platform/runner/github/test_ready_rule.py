@@ -851,12 +851,15 @@ def test_a_web_request_to_a_path_still_escaped_is_refused(path: str, body: str) 
 
 def test_web_refusal_judges_a_path_still_escaped() -> None:
     """`web_refusal` on its own: the escaped path with a body that is no JSON object, with a JSON object without a
-    draft, and with `draft` false in its query is refused; a draft passes."""
+    draft, and with `draft` false in its query is refused; a draft whose texts read passes. A path still escaped also
+    counts as a GitHub GraphQL endpoint (`github_graphql`, fail closed), so there a body whose decoded texts do not read
+    to the end (`texts` None) is refused too (Review 2 at acc9a178)."""
     path, drafted = ESCAPED[1], json.dumps({"draft": True})
     assert ready_shapes.web_refusal("POST", path, "title=t", None) == ready_shapes.MESSAGE
     assert ready_shapes.web_refusal("POST", path, json.dumps({"title": "t"}), None) == ready_shapes.MESSAGE
     assert ready_shapes.web_refusal("POST", path, drafted, None, "draft=false") == ready_shapes.MESSAGE
-    assert ready_shapes.web_refusal("POST", path, drafted, None) is None
+    assert ready_shapes.web_refusal("POST", path, drafted, ["draft"]) is None
+    assert ready_shapes.web_refusal("POST", path, drafted, None) == ready_shapes.MESSAGE
 
 
 def test_a_client_refusal_is_raised_on_past_the_handlers_of_github_answers() -> None:
@@ -1118,4 +1121,46 @@ def test_a_web_request_to_github_graphql_names_no_mutation_off_the_allowlist() -
     assert ready_shapes.github_graphql("ghe.example", "/x/api/graphql") is False
     assert ready_shapes.web_refusal("POST", "/graphql", json.dumps({"query": star}), None) is None
     assert ready_shapes.web_refusal("POST", "/graphql", json.dumps({"query": star}), None, host=GH[8:]) is not None
-    assert ready_shapes.web_mutation("{}", {}, ["no word"]) is False
+    assert ready_shapes.web_mutation("{}", [], ["no word"]) is False
+
+
+MERGE = 'mutation{mergePullRequest(input:{pullRequestId:"PR_1"}){clientMutationId}}'
+"""A mutation off the allowlist (Review 2 at acc9a178)."""
+
+
+def test_a_github_graphql_body_that_does_not_read_or_hides_a_mutation_is_refused() -> None:
+    """Review 2 at acc9a178: on a GitHub GraphQL endpoint every query text of the strictly parsed body is classified,
+    whatever the raw text names, and a body whose texts or JSON do not read to the end is refused (fail closed): the
+    reviewer's body with a variable still escaped after the decoding rounds, a key twice, JSON nested too deep, and the
+    keyword `mutation` in JSON escapes. A plain query and the allowlisted `convertPullRequestToDraft` still pass."""
+    endpoint, deep = f"{GH}/graphql", "%" + "25" * (DECODE_ROUNDS + 1) + "41"
+    nested: Any = "x"
+    for _ in range(80):
+        nested = [nested]
+    escaped = json.dumps({"query": MERGE}).replace("mutation", "\\u006dutation")
+    assert "mutation" not in escaped
+    bodies = (
+        json.dumps({"query": MERGE, "variables": {"x": deep}}),  # the reviewer's body
+        '{"query": "query { viewer { login } }", "query": "' + MERGE.replace('"', '\\"') + '"}',  # a key twice
+        json.dumps({"query": "query { viewer { login } }", "variables": {"x": nested}}),  # nested too deep
+        escaped,  # the keyword in JSON escapes, nothing else escaped
+        json.dumps({"query": "query { viewer { login } }", "variables": {"x": deep}}),  # a query, but unreadable texts
+        json.dumps({"query": "{ a"}),  # a query text that cannot be classified
+        "query=" + MERGE,  # no JSON
+    )
+    for body in bodies:
+        with pytest.raises(CheckFailed) as failed:
+            web.check(web_params("POST", endpoint, body))
+        assert failed.value.code == "rights_denied", body
+        assert ready_shapes.web_mutation(body, None, [body]) is True
+    for body in (
+        json.dumps({"query": "query { viewer { login } }", "variables": {"n": 1}}),
+        json.dumps({"query": pull_update.TO_DRAFT, "variables": {"id": "PR_1"}}),
+        "",
+    ):
+        web.check(web_params("POST", endpoint, body))
+    # the same bodies off GitHub's GraphQL endpoints: only the names that open or ready a pull request are refused
+    for body in bodies[:4]:
+        web.check(web_params("POST", "https://api.linear.app/graphql", body))
+    assert ready_shapes.web_mutation(escaped, [], [escaped]) is True
+    assert ready_shapes.web_mutation(json.dumps({"query": "{ viewer { login } }"}), [], []) is False
