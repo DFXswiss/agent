@@ -178,11 +178,28 @@ def test_the_request_only_records_the_signal(keys: Keys, calls: Calls) -> None:
 
 
 def test_the_real_decision_runs_after_the_answer(keys: Keys) -> None:
-    """Without a stand-in: the decision made again runs on the worker after the request, in a transaction of its own."""
+    """Without a stand-in: the decision made again runs on the worker after the request, in a transaction of its own -
+    it records the decision with the trigger `urgency`, and a raise whose threshold the figure reaches ends the hold at
+    once (cause `urgency`)."""
+    _further(keys, keys.bill.scene.writer.id, 95.0)  # 5 percent: below `normal` (6), at `high` (3) or above
     task, main = started(keys)
-    _put(keys, task, urgency="low")
-    assert keys.rows("SELECT urgency FROM hub.task WHERE id = %s", task) == [("low",)]
-    assert keys.rows("SELECT count(*) FROM hub.session WHERE id = %s", main) == [(1,)]
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+        [MODEL_ACCESS_ORDER],
+        main,
+    )
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert lock_task(connection, task) is not None
+        access.decide_placed(connection, main, keys.hub.clock(), trigger=access.START)
+    assert keys.rows("SELECT release_cause FROM hub.urgency_hold WHERE session_id = %s", main) == [(None,)]
+    keys.hub.clock.advance(60)
+    _put(keys, task, urgency="high")
+    assert keys.rows("SELECT urgency FROM hub.task WHERE id = %s", task) == [("high",)]
+    assert keys.rows("SELECT trigger FROM hub.access_decision WHERE session_id = %s ORDER BY seq", main) == [
+        (access.START,),
+        ("urgency",),
+    ]
+    assert keys.rows("SELECT release_cause FROM hub.urgency_hold WHERE session_id = %s", main) == [("urgency",)]
 
 
 def test_switched_off_before_the_worker_ran_nothing_is_decided(keys: Keys, calls: Calls) -> None:
