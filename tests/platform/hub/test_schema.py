@@ -166,6 +166,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("retire_reason", T),
         # migration 20261214092727_device_vm_class: the stored class of the device (ADR-1085 D15)
         ("vm_class", T),
+        # migration 20261215141500_device_runner_version: the runner version of the last connection (E-89, ADR-1299)
+        ("runner_version", INT),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
     # section 2.8)
@@ -183,6 +185,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("last_heartbeat_at", TS),
         ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
         ("disconnected_at", TS),  # migration 0095_device_presence_kept: when the row's connection ended
+        # migration 20261215141500_device_runner_version: the connection's runner version was judged (E-89)
+        ("runner_reported", BOOL),
     ],
     # the newest VM start queue of a device (VM-QUEUE, migration 0068_device_vm_queue, 02-data-model.md section 2.8)
     "device_vm_queue": [("device_id", U), ("ts", TS), ("counts", J), ("entries", J)],

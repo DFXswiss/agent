@@ -31,6 +31,7 @@ from uuid import UUID
 
 from agent_hub import signals
 from agent_hub.db.pool import transaction
+from agent_hub.http import timing
 from agent_hub.stream.publish import Audience, publish
 
 LOG = logging.getLogger("agent_hub.device")
@@ -80,7 +81,8 @@ def on_log_appended(_name: str, ids: Mapping[str, Any]) -> None:
     if context is None:
         return
     _pending[:] = [future for future in _pending if not future.done()]  # keep only the queued and running ones
-    _pending.append(_worker.submit(reconcile, context, ids["org_id"], ids["seq"]))
+    # the worker thread carries no context: its statements count under `signal device` (agent_hub.http.timing)
+    _pending.append(_worker.submit(timing.owned("signal", "device", reconcile), context, ids["org_id"], ids["seq"]))
 
 
 def wait() -> None:
