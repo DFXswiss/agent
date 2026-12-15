@@ -48,7 +48,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge.conditions import Conditions, Facts
-from agent_hub.automerge.rules import checks, methods, paths, reviews
+from agent_hub.automerge.rules import checks, methods, paths, pull_text, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
@@ -72,7 +72,7 @@ DEFAULT_BASES = ("develop",)
 MIGRATIONS = "agent/migrations"
 CLASSES_PATH = ".github/auto-merge.json"
 PROTECTED_KEY = "protected_paths"
-RULE_MODULES = ("gate", "guard", "guard_config", "migrations", "policy", "text")
+RULE_MODULES = ("gate", "guard", "guard_config", "migrations", "policy")
 """The rule modules that read through the backbone (`agent_hub.automerge.rules.__init__`, the interface)."""
 SHA_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
@@ -434,6 +434,46 @@ def _head_release(pull: Mapping[str, Any], repo: str) -> bool:
     return named and same is not False
 
 
+async def _contributing(read: Any, repo: str, ref: str) -> tuple[str, str] | None:
+    """The text and path of the repository's `CONTRIBUTING.md` on `ref`, the first of GitHub's places that exists
+    (`pull_text.CONTRIBUTING`); None without one (`agent_runner.github.pull_text.contributing`)."""
+    for path in pull_text.CONTRIBUTING:
+        found = await read.file(repo, path, ref)
+        if found is not None:
+            return found, path
+    return None
+
+
+async def text_keeps(read: Any, repo: str, number: int, pull: Mapping[str, Any]) -> bool:
+    """`wording`: whether the pull request's title and text keep the binding rule of its repository, as
+    `automerge.text_keeps` judges them on the device (`pull_text.facts_of` and `judged`): the rule of the base's
+    `CONTRIBUTING.md`, the changed files only when the rule requires sections and it is no release - a list cut at its
+    pages is not Markdown-only. A rule or file list that does not read, or an answer of another form, does not keep it
+    (fail closed); a failure of `rules.read.HOLDING` is raised."""
+    base = _obj(pull.get("base")).get("ref")
+    try:
+        found = await _contributing(read, repo, str(base))
+        rule, _digest = pull_text.rule_with_digest(found, repo, str(base))
+        release = pull_text.release_of(pull, repo)
+        changed = pull.get("changed_files")
+        entries: list[Any] | None = None
+        counted = isinstance(changed, int) and not isinstance(changed, bool) and not pull_text.over_ceiling(changed)
+        if pull_text.needs_files(rule, release) and counted:
+            try:
+                path = f"/repos/{repo}/pulls/{number}/files"
+                entries = await read.items(path, max_pages=pull_text.FILE_PAGES)
+            except GitHubAppError as error:
+                if error.code != "invalid_answer":
+                    raise
+                entries = None  # more pages than GitHub lists at most: the list is cut, not Markdown-only
+        return not pull_text.judged(pull, pull_text.facts_of(pull, repo, rule, entries))
+    except GitHubAppError as error:
+        _swallow(error)
+        return False
+    except pull_text.Invalid:
+        return False
+
+
 async def build(read: Any, repo: str, number: int, *, protected: Sequence[str], now: datetime) -> Built:
     """The facts of the pull request's current head (module docstring, "Build"); `Moved` when the head moved during the
     read, `Unbuilt` when they cannot be built, `GitHubAppError` when the pull request does not read or the budget holds
@@ -487,7 +527,7 @@ async def build(read: Any, repo: str, number: int, *, protected: Sequence[str], 
     guarded = await rules["guard"].guarded(read, repo, number, pull, head)
     facts["draft_hold"], facts["review2"] = guarded.draft_hold, guarded.review2
     facts["changes_requested"], facts["approvals"] = await _approvals(read, repo, number, head)
-    wording = await rules["text"].keeps(read, repo, number, pull)
+    wording = await text_keeps(read, repo, number, pull)
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))
     facts["head_at"] = await head_time(read, repo, head, _obj(pull.get("head")).get("ref"), now)
     facts["change_class"] = await change_class(read, repo, default, changed)

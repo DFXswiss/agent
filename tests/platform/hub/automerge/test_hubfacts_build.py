@@ -136,7 +136,6 @@ class Rules:
     gate: bool = True
     light: bool = True
     migrations: Any = "success"
-    wording: bool = True
 
     def modules(self) -> dict[str, Any]:
         rules = self
@@ -171,9 +170,6 @@ class Rules:
         async def guarded(*_: Any) -> Any:
             return SimpleNamespace(draft_hold="none", review1="clean", review2="clean")
 
-        async def keeps(*_: Any) -> bool:
-            return rules.wording
-
         return {
             "guard_config": SimpleNamespace(trusted=trusted),
             "policy": SimpleNamespace(load=load, guard_of=guard_of,
@@ -181,7 +177,6 @@ class Rules:
             "migrations": SimpleNamespace(state=state, files=files),
             "gate": SimpleNamespace(gate_passes=gate_passes, light_passes=light_passes),
             "guard": SimpleNamespace(guarded=guarded),
-            "text": SimpleNamespace(keeps=keeps),
         }  # fmt: skip
 
 
@@ -245,7 +240,9 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
     read.answers[f"{base}/activity"] = GitHubAppError("unavailable", 502)
     read.answers[base] = GitHubAppError("unavailable", 502)
     read.files[".github/auto-merge.json"] = GitHubAppError("unavailable", 502)
-    rules.policy_loads, rules.gate, rules.light, rules.wording = False, False, False, False
+    # the rule of the pull request text does not read: `wording` fails closed (`hubfacts.text_keeps`)
+    read.files[".github/CONTRIBUTING.md"] = GitHubAppError("unavailable", 502)
+    rules.policy_loads, rules.gate, rules.light = False, False, False
     rules.migrations = GitHubAppError("unavailable", 502)
     built = build(read)
     assert built.facts == {
@@ -420,4 +417,4 @@ def test_merge_methods_out_of_form_are_none(rules: Rules) -> None:
 
 def test_the_rule_modules_are_the_interfaces_names() -> None:
     """`_rules` imports exactly the modules of the interface (`rules.__init__`), each by its name."""
-    assert hubfacts.RULE_MODULES == ("gate", "guard", "guard_config", "migrations", "policy", "text")
+    assert hubfacts.RULE_MODULES == ("gate", "guard", "guard_config", "migrations", "policy")

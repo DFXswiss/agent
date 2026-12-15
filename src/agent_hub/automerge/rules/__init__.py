@@ -33,8 +33,9 @@ its base branch:
   `async def guarded(read, repo: str, number: int, pull: Mapping[str, Any], head: str) -> Guarded` with
   `Guarded.draft_hold: str`, `Guarded.review1: str`, `Guarded.review2: str` in the words of the facts contract. The
   hub does not know the merge account's own user (sealed), so the guard's own events are those of a `Bot` actor.
-- `text` (piece 4, `agent_runner.github.pull_text`, `text_rules`, `merge.text_refusal`):
-  `async def keeps(read, repo: str, number: int, pull: Mapping[str, Any]) -> bool` - the fact `wording`.
+- `text` and `pull_text` (piece 4, `agent_runner.github.text_rules`, `pull_text`): pure - they judge what they are
+  given; the backbone reads the base's `CONTRIBUTING.md` and the changed files itself (`hubfacts.text_keeps`, the fact
+  `wording`, as `automerge.text_keeps` on the device).
 - `gate` (piece 5, `agent_runner.github.checks_rule`, `review_rule`, the merge gate of `merge._decide`):
   `async def light_passes(read, repo: str, number: int, head: str) -> bool` and
   `async def gate_passes(read, repo: str, number: int, head: str) -> bool` - each false folds `checks` to `failure`.
