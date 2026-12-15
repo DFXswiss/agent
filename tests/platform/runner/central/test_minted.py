@@ -584,10 +584,36 @@ def test_a_confirmation_the_hub_did_not_get_is_tried_again(store_dsn: str) -> No
         assert rig.lines()[-1] == (
             f"runner.central minted_confirm_failed handover={item['handover_id']} error=HubTransportError"
         )
-        # the hub answers again, but no longer addresses the hand-over to this device: nothing is left to confirm
+        # Review 2 of #1321 at 47ca359: a refusal other than `not_found` (rate limit, unavailable) is retried as well
         rig.hub.down = False
-        rig.hub.confirm_answer = (404, {"error": "not_found"})
+        for status, code in ((503, "unavailable"), (429, "rate_limited")):
+            rig.hub.confirm_answer = (status, {"error": code})
+            await handed.take(context, desired)
+            assert handed.memory_for(context).done == set(), code
+            assert rig.lines()[-1] == (
+                f"runner.central minted_confirm_failed handover={item['handover_id']} error=HubRefusal code={code}"
+            )
+        # the hub takes it with the next reconcile
+        rig.hub.confirm_answer = (200, {})
         await handed.take(context, desired)
+        assert handed.memory_for(context).done == {item["handover_id"]}
+        assert rig.hub.confirms == [{"handover_id": item["handover_id"], "outcome": "kept"}] * 3
+        confirmed = f"runner.central minted_confirmed handover={item['handover_id']} owner={ALICE} outcome=kept"
+        assert rig.lines()[-1] == confirmed
+        assert await rig.rows() == [(ALICE, DIGEST)]
+
+    run(store_dsn, body)
+
+
+def test_a_hand_over_the_hub_no_longer_addresses_here_ends(store_dsn: str) -> None:
+    """`404 not_found` on the confirmation: the hub no longer addresses the copy to this device, nothing is left to
+    confirm."""
+
+    async def body(rig: Rig) -> None:
+        context = rig.env.context
+        item = entry()
+        rig.hub.confirm_answer = (404, {"error": "not_found"})
+        await handed.take(context, revocation(rig.env, DEVICE, minted=[item]))
         assert handed.memory_for(context).done == {item["handover_id"]}
         assert rig.lines()[-1] == f"runner.central minted_confirm_refused handover={item['handover_id']} code=not_found"
         assert await rig.rows() == [(ALICE, DIGEST)]

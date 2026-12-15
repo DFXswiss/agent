@@ -203,6 +203,7 @@ Plan a second executor before the first one is the only way.
   executor had taken but not yet written stays in its store; the runner device that handed it over still holds its
   own row and writes it itself (below).
 - Residual of the minted GitHub tokens (step P4): an executor keeps each hash it kept only in its own `runner.github_minted`, so an executor that is replaced or emptied loses them, and only another executor that kept the same hash still revokes that token; the re-sealing of step P5 must carry these hashes to the central platform key (not built yet).
+- A second residual: `github.revoke` forgets a remembered hash before it checks the device's eligibility for the owner, so an executor that loses its eligibility for an owner forgets a kept hash on the next purge, and a later disconnect revokes nothing there (not changed yet: it is live credential behaviour).
 - Hand-overs nobody confirmed stay stored at the hub (ciphertext sealed to the executor's device key).
   After the way
   back the runner device that holds the row asks the hub again, is told that the owner is not measured centrally

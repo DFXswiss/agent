@@ -70,6 +70,9 @@ CONFIRM = f"{TARGET}/confirm"
 COPIES = 8
 """Central executors one request names (the hub's bound of `items`, `agent_hub.central.minted`)."""
 ATTRIBUTE = "central_minted"
+NOT_FOUND = "not_found"
+"""The one refusal of a confirmation that ends the hand-over here: the hub no longer addresses the copy to this
+device."""
 RECORD_UNREAD = "record_unread"
 """Why a taken hand-over waits: the owner's GitHub record could not be read into the cache yet (`_record_read`)."""
 KEPT = "kept"
@@ -228,7 +231,8 @@ def opened(context: Any, found: Handed, late: bool = False) -> str:
 
 
 async def _confirm(context: Any, found: Handed, outcome: str) -> bool:
-    """Tell the hub how the copy ended; False when the hub could not be told (tried again with the next reconcile)."""
+    """Tell the hub how the copy ended; False when the hub could not be told (tried again with the next reconcile): a
+    transport error or any refusal but `not_found` (a `429 rate_limited`, a `503 unavailable`, ...)."""
     body = {"handover_id": found.handover, "outcome": outcome}
     try:
         await cache._sync(context).client.request("POST", CONFIRM, body)
@@ -236,6 +240,9 @@ async def _confirm(context: Any, found: Handed, outcome: str) -> bool:
         _line(context, f"minted_confirm_failed handover={found.handover} error={type(exc).__name__}")
         return False
     except HubRefusal as exc:
+        if exc.code != NOT_FOUND:
+            _line(context, f"minted_confirm_failed handover={found.handover} error=HubRefusal code={exc.code}")
+            return False
         # the hub no longer addresses it to this device: nothing is left to confirm
         _line(context, f"minted_confirm_refused handover={found.handover} code={exc.code}")
     else:
