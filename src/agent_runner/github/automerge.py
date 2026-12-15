@@ -60,9 +60,13 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   of `evaluate_review_gate`): `clean` with defects 0, `defects` with any (also a blocking one), `waived` for an opener
   in `one_review_authors` of the trusted file with no second run (or only a stale one), else `missing` - also when it
   cannot be read;
-- `checks`: the check runs and statuses of the head together with those of GitHub's merge commit (`merge_commit_sha`)
-  as Ready reads them (`merge.checks_state` over both lists): `failure`, `pending`, `success`, `none`; a list read only
-  in part, or not at all, `failure`. Stricter for what the trusted file's `lifecycle` requires (`required_lifecycle`:
+- `checks`: the check runs and statuses of the head together with those of GitHub's merge commit (`merge_commit_sha`),
+  each of which must have run and passed (`ran_state` over both lists, stricter than Ready's `merge.checks_state`): a
+  run `success` only - skipped, neutral, cancelled and every other conclusion `failure`, except the placeholder of a
+  matrix job that never expanded, the one skip the guard documents (`placeholder`) -, a status `success` only;
+  `none` when no check ran (none at all, only placeholders, or only the verdicts on the pull request - the guard's
+  status, the gate's check run, `agent/migrations` -, which test nothing), which never passes; a list read only in
+  part, or not at all, `failure`. Stricter still for what the trusted file's `lifecycle` requires (`required_lifecycle`:
   `required_workflows`, the `conditional_workflows` the base or a label of the pull request selects, and the
   `required_checks` of those workflows, matched as `agent_cli.pr_lifecycle.required_check_matches` does): every
   required workflow needs its deciding run on the head or the merge commit (`GET /actions/runs`, `workflows_state`) and
@@ -694,12 +698,32 @@ def required_state(names: tuple[str, ...], runs: list[dict[str, Any]], statuses:
         found = [
             str(run["conclusion"]) if run["status"] == "completed" else "pending"
             for run in runs
-            if check_matches(run["name"], required)
-            and not (run["conclusion"] in {"skipped", "neutral"} and "${{" in run["name"])
+            if check_matches(run["name"], required) and not placeholder(run)
         ]
         found += [str(status["state"]) for status in statuses if check_matches(status["context"], required)]
         states += found or ["pending"]
     return _worst(states)
+
+
+def placeholder(run: Mapping[str, Any]) -> bool:
+    """A skipped or neutral run of a matrix job that never expanded (`${{` in its name): the one skip the guard
+    documents as no result (`agent_cli.pr_lifecycle.is_unexpanded_github_expression`)."""
+    return run["conclusion"] in {"skipped", "neutral"} and "${{" in str(run["name"])
+
+
+def ran_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]], verdicts: frozenset[str]) -> str:
+    """The state of every check of the head and the merge commit for an automatic merge (module docstring, `checks`):
+    `none` when no check ran - none at all, only placeholders (`placeholder`), or only the verdicts on the head
+    (`verdicts`: the guard's status, the gate's check run and `agent/migrations`, which judge the pull request and test
+    nothing) -, else each run `success` only (a skipped, neutral, cancelled or other conclusion is `failure`, one that
+    still runs `pending`) and each status `success` only (`pending` while it waits, any other state `failure`), the
+    verdicts included. Stricter than Ready's `merge.checks_state`, which takes skipped and neutral as passed: a head
+    whose only check was skipped never merges by itself."""
+    kept = [run for run in runs if not placeholder(run)]
+    ran = [run for run in kept if run["name"] not in verdicts]
+    if not ran and all(status["context"] in verdicts for status in statuses):
+        return "none"
+    return _worst([run_state(run) for run in kept] + [status_state(status) for status in statuses])
 
 
 def workflows_state(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> str:
@@ -936,41 +960,51 @@ def hold_state(status: str, hold: Any, *, draft: bool, head: str, first_head: st
     return "none" if released else "held"
 
 
-def review2_of(status: str, comment: Mapping[str, Any] | None, one_review: bool) -> str:
-    """`review2` of the guard's selection of the newest second run (module docstring)."""
-    from agent_cli.a38_review import ReviewError, is_stale_review_reason, parse_review_block  # noqa: PLC0415
+def judged(comment: Mapping[str, Any] | None, head: str) -> str:
+    """A counted review comment judged for an automatic merge of `head`: `clean` when its block names exactly `head`
+    (without case) and reports the integer defects 0, `defects` when it names `head` and any other integer, `missing`
+    without a comment, for a block that does not parse, that names another head - an ancestor the guard lets the review
+    cover as well - or whose defects are no integer (a bool `false` is none)."""
+    from agent_cli.a38_review import ReviewError, parse_review_block  # noqa: PLC0415
+
+    if comment is None:
+        return "missing"
+    try:
+        payload = parse_review_block(str(comment.get("body") or ""))
+    except ReviewError:
+        return "missing"
+    named, defects = payload.get("head"), payload.get("defects")
+    if not isinstance(named, str) or named.lower() != head.lower() or type(defects) is not int:
+        return "missing"
+    return "clean" if defects == 0 else "defects"
+
+
+def review2_of(status: str, comment: Mapping[str, Any] | None, one_review: bool, head: str) -> str:
+    """`review2` of the guard's selection of the newest second run (module docstring): `defects` for a blocking one;
+    for a counted one its judgement on exactly `head` (`judged`), so a second run of an older head is `missing`;
+    `waived` only without a counted second run (none, or only a stale one) and only when the opener is in
+    `one_review_authors` of the trusted file (`one_review`); `missing` for anything else."""
+    from agent_cli.a38_review import is_stale_review_reason  # noqa: PLC0415
 
     if status == "blocking":
         return "defects"
-    if status == "clear" and comment is not None:
-        try:
-            defects = parse_review_block(str(comment.get("body") or "")).get("defects")
-        except ReviewError:
-            return "missing"
-        return "clean" if defects == 0 else "defects"
+    if status == "clear":
+        return judged(comment, head)
     if status == "absent" or is_stale_review_reason(status):
-        return "waived" if one_review else "missing"
+        return "waived" if one_review is True else "missing"
     return "missing"
 
 
-def review1_of(first: Mapping[str, Any] | None) -> str:
-    """`review1` of the guard's choice of the first run (`select_review_comment`, module docstring): `clean` for a
-    counted comment whose block reports defects 0, `defects` for one with any, `missing` without one or for a block
-    that does not parse.
+def review1_of(first: Mapping[str, Any] | None, head: str) -> str:
+    """`review1` of the guard's choice of the first run (`select_review_comment`, module docstring): its judgement on
+    exactly `head` (`judged`) - `clean` for a counted comment that names the head and reports defects 0, `defects` for
+    one with any, `missing` without one, for a block that does not parse or for one of another head.
 
     It is not `label_ci.review1_head`, the rule of the CI gate `ci-after-review-1.yml`: the merge needs the Review 1 the
     guard counts (the guard's own choice of comment, poster and head, `select_review_comment`), while the gate also asks
     for the compact `"defects":0` and judges the poster by its author association. A clean comment in the spaced form
     is clean here but starts no light checks (`docs/platform/runbooks/auto-merge.md`, "Missing light checks")."""
-    from agent_cli.a38_review import ReviewError, parse_review_block  # noqa: PLC0415
-
-    if first is None:
-        return "missing"
-    try:
-        defects = parse_review_block(str(first.get("body") or "")).get("defects")
-    except ReviewError:
-        return "missing"
-    return "clean" if defects == 0 else "defects"
+    return judged(first, head)
 
 
 @dataclass(frozen=True)
@@ -1049,9 +1083,9 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
                 "stale_heads": stale,
             }
             first, _reasons = a38_review.select_review_comment(comments, **args)
-            review1 = review1_of(first)
+            review1 = review1_of(first, head)
             status, second = a38_review._second_run_selection(comments, **args)
-            review2 = review2_of(status, second, pr_guard_config.one_review_for(config, snap.author_login))
+            review2 = review2_of(status, second, pr_guard_config.one_review_for(config, snap.author_login), head)
             people = people_of(snap.author_id, (first, second))
             if first is not None:
                 record: dict[str, Any] = {}
@@ -1181,7 +1215,7 @@ async def _check_facts(
         required, light_missing = await lifecycle_of(
             client, repo, number, pull, config, shas=shas, base_ref=base_ref, lists=both
         )
-        checks = checks_with(merge.checks_state(*both), required)
+        checks = checks_with(ran_state(*both, own_verdicts(base_ref) | {MIGRATIONS}), required)
     return {
         "checks": checks,
         "light_missing": light_missing,
@@ -1716,6 +1750,10 @@ async def carry_out(
         # merge onto the base ran out (`merge.BUSY`, an `OperationFailed`), or the base or the checks did not read -
         # nothing was called and nothing about the head is refused, the hub decides again
         outcome, code = OUTDATED, None
+    if outcome == REFUSED and code == "upstream_error" and seen and await merged_now(env, target, order) is True:
+        # the merge call was made, but its answer was lost or out of form while GitHub merged the pull request: the
+        # outcome is the merge, so the hub writes its `merged` audit row (a merge without that row is a defect)
+        outcome, code = MERGED, None
     await finish(env, attempt.id, outcome, code)
     env.log(f"runner.github auto_merge session_id={target.session_id} outcome={outcome} code={code or '-'}")
     if outcome == MERGED and order.by_class and seen:

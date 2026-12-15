@@ -646,8 +646,9 @@ def test_refusals_count_per_head_and_stop_after_three(checkpoints: Checkpoints) 
     assert shown(checkpoints)["refusals"] == 1
     # never in a loop: the same facts are not ordered again
     assert decided(checkpoints, merge_item(facts())) == [{"state": "waiting", "reason": "refused", "attempt": None}]
-    # an outcome of an attempt that is not open changes nothing
-    assert decided(checkpoints, merge_item(facts(), outcome(first, "merged"))) == [
+    # a merge of an attempt the hub never ordered for the link changes nothing (the merge of an attempt it ordered is
+    # always taken and audited, `test_production_defects.test_every_merge_writes_its_merged_audit_row`)
+    assert decided(checkpoints, merge_item(facts(), {"id": uuid7(), "outcome": "merged", "code": None})) == [
         {"state": "waiting", "reason": "refused", "attempt": None}
     ]
     # new facts of the same head: ordered again, refused again

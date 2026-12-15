@@ -733,18 +733,26 @@ def test_the_shipped_policy_reads_the_verdict_for_this_repository_only() -> None
         ([run("lint", None, "queued")], [run("test")], "pending"),
         ([run("lint")], [run("test", "failure")], "failure"),
         ([run("lint")], [run("test", None, "in_progress")], "pending"),
-        ([run("lint", "skipped")], [], "success"),
+        # stricter than Ready's reading, which takes skipped and neutral as green: every check must have run and passed
+        ([run("lint", "skipped")], [], "failure"),
+        ([run("lint", "neutral")], [run("test")], "failure"),
+        ([run("lint")], [run("test", "skipped")], "failure"),
+        ([run("lint", "stale")], [run("test")], "failure"),
+        # the placeholder of a matrix job that never expanded is the one skip the guard documents
+        ([run("lint"), run("Test (${{ matrix.l }})", "skipped")], [], "success"),
     ],
 )
 def test_the_checks_of_the_head_and_of_the_merge_commit(
     runs: list[dict[str, Any]], merge_runs: list[dict[str, Any]], expected: str
 ) -> None:
-    """Red, cancelled and running checks on either commit keep the merge away (Ready's reading)."""
+    """Red, cancelled, skipped, neutral and running checks on either commit keep the merge away."""
     assert facts_read(FakeClient(routes(runs=runs, merge_runs=merge_runs))).facts["checks"] == expected
 
 
 def test_no_check_at_all_is_none_and_a_red_status_fails() -> None:
     assert facts_read(FakeClient(routes(runs=[], statuses=[], merge_runs=[]))).facts["checks"] == "none"
+    only_placeholders = routes(runs=[run("Analyze (${{ matrix.l }})", "skipped")], statuses=[], merge_runs=[])
+    assert facts_read(FakeClient(only_placeholders)).facts["checks"] == "none"  # nothing ran
     red = facts_read(FakeClient(routes(statuses=[status(A38), status("ci", "error")]))).facts
     assert red["checks"] == "failure"
 
@@ -959,9 +967,11 @@ def test_a_required_workflow_without_named_checks_needs_only_its_run() -> None:
 def test_without_a_required_workflow_no_workflow_run_is_read() -> None:
     lifecycle = {**LIFECYCLE, "required_workflows": [], "conditional_workflows": [], "required_checks": {}}
     for config in (CONFIG, {**CONFIG, "lifecycle": lifecycle}):
-        client = requiring([run("lint", "skipped")], config=config)
-        assert facts_read(client).facts["checks"] == "success"  # Ready's reading: an optional skipped check is green
+        client = requiring([run("lint")], config=config)
+        assert facts_read(client).facts["checks"] == "success"
         assert not any("/actions/runs" in path for path in client.paths("ITEMS"))
+        skipped = requiring([run("lint", "skipped")], config=config)
+        assert facts_read(skipped).facts["checks"] == "failure"  # an optional skipped check is no pass either
     disabled = requiring([run("lint")], config={**CONFIG, "lifecycle": {**LIFECYCLE, "enabled": False}})
     assert facts_read(disabled).facts["checks"] == "pending"  # what the file requires holds also while it is off
 
@@ -1642,14 +1652,47 @@ def second_run(defects: Any) -> dict[str, Any]:
     return {"body": f"<!-- A38-REVIEW:v1\n{block}\n-->"}
 
 
+REVIEW_BLOCKS: dict[str, dict[str, Any]] = {
+    "zero": {"defects": 0, "head": HEAD},
+    "zero-upper": {"defects": 0, "head": HEAD.upper()},
+    "two": {"defects": 2, "head": HEAD},
+    "zero-older": {"defects": 0, "head": OTHER},
+    "two-older": {"defects": 2, "head": OTHER},
+    "zero-no-head": {"defects": 0},
+    "false": {"defects": False, "head": HEAD},
+    "float": {"defects": 0.0, "head": HEAD},
+    "text": {"defects": "0", "head": HEAD},
+}
+"""The machine blocks of review comments as `parse_review_block` reads them (`broken`: one that does not parse)."""
+
+
+def parsed_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    def parse(body: str) -> dict[str, Any]:
+        if body == "broken":
+            raise a38_review.ReviewError("no block")
+        return REVIEW_BLOCKS[body]
+
+    monkeypatch.setattr(a38_review, "parse_review_block", parse)
+
+
 @pytest.mark.parametrize(
     ("status_word", "comment", "one_review", "expected"),
     [
         ("blocking", None, False, "defects"),
         ("clear", "zero", False, "clean"),
+        ("clear", "zero-upper", False, "clean"),
         ("clear", "two", False, "defects"),
         ("clear", "broken", False, "missing"),
         ("clear", None, False, "missing"),
+        # a second run the guard lets cover the head although it names an older one is no Review 2 of this head
+        ("clear", "zero-older", False, "missing"),
+        ("clear", "zero-older", True, "missing"),
+        ("clear", "two-older", False, "missing"),
+        ("clear", "zero-no-head", False, "missing"),
+        # defects that are no integer are no result: `false == 0` and `0.0 == 0` in Python
+        ("clear", "false", False, "missing"),
+        ("clear", "float", False, "missing"),
+        ("clear", "text", False, "missing"),
         ("absent", None, False, "missing"),
         ("absent", None, True, "waived"),
         ("review is stale: aaaaaaa -> bbbbbbb", None, True, "waived"),
@@ -1661,18 +1704,19 @@ def second_run(defects: Any) -> dict[str, Any]:
 def test_review_2_is_the_guards_newest_second_run(
     monkeypatch: pytest.MonkeyPatch, status_word: str, comment: Any, one_review: bool, expected: str
 ) -> None:
-    """Stricter than the guard: a second run with any defect is `defects`, also when they do not block the merge."""
-    parsed = {"zero": {"defects": 0}, "two": {"defects": 2}}
-
-    def parse(body: str) -> dict[str, Any]:
-        if body == "broken":
-            raise a38_review.ReviewError("no block")
-        return parsed[body]
-
-    monkeypatch.setattr(a38_review, "parse_review_block", parse)
+    """Stricter than the guard: a second run with any defect is `defects`, also when they do not block the merge, and
+    only a second run that names exactly the head is clean."""
+    parsed_blocks(monkeypatch)
     monkeypatch.setattr(a38_review, "is_stale_review_reason", lambda reason: str(reason).startswith("review is stale"))
     found = None if comment is None else {"body": comment}
-    assert automerge.review2_of(status_word, found, one_review) == expected
+    assert automerge.review2_of(status_word, found, one_review, HEAD) == expected
+
+
+def test_only_a_true_one_review_opener_waives_review_2() -> None:
+    """`one_review` must be exactly `True`: a truthy value of another type never waives."""
+    assert automerge.review2_of("absent", None, True, HEAD) == "waived"
+    assert automerge.review2_of("absent", None, 1, HEAD) == "missing"  # type: ignore[arg-type]
+    assert automerge.review2_of("absent", None, "solo", HEAD) == "missing"  # type: ignore[arg-type]
 
 
 class StubApi:
@@ -1729,7 +1773,7 @@ def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
     monkeypatch.setattr(a38_review, "select_review_comment", answer("select", (first, [])))
     monkeypatch.setattr(a38_review, "_second_run_selection", answer("second", ("clear", second)))
     monkeypatch.setattr(a38_review, "_declared_sha", lambda body: HEAD)
-    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {"defects": 0})
+    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {"defects": 0, "head": HEAD})
     monkeypatch.setattr(a38_guard, "load_draft_hold", answer("hold", ("ok", HOLD)))
     return seen
 
@@ -1998,6 +2042,41 @@ def test_an_attempt_on_the_same_head_and_facts_merges_exactly_that_head_once(
         assert await carried(env, read_as()) is None  # the same ID again: never carried out twice
         assert len(merger.puts()) == 1
         assert any("outcome=merged" in line for line in env.lines)
+
+    with_env(store_dsn, body)
+
+
+class LostAnswer(FakeClient):
+    """GitHub merges on the merge call but its answer is lost (`502`); the pull request then reads merged when
+    `merged` is true."""
+
+    def __init__(self, routes: dict[tuple[str, str], Any], merged: bool) -> None:
+        super().__init__(routes)
+        self.merged = merged
+
+    async def request(self, method: str, path: str, *, body: Any = None, params: Any = None, **_: Any) -> Answer:
+        if method == "PUT":
+            self.calls.append((method, path, body))
+            self.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(state="closed", merged=self.merged)
+            raise GitHubError("server_error", status=502)
+        return await super().request(method, path, body=body, params=params)
+
+
+@pytest.mark.parametrize(("merged", "expected"), [(True, ("merged", None)), (False, ("refused", "upstream_error"))])
+def test_a_merge_whose_answer_was_lost_is_reported_merged(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, merged: bool, expected: tuple[str, str | None]
+) -> None:
+    """Owner decision of 2026-12-15: every merge writes its `pr.auto_merge` row `merged`. A merge call whose answer is
+    lost or out of form is `refused` only while GitHub does not report the pull request merged; once it does, the
+    outcome is the merge, so the hub audits it (develop reported it `refused`, and the merge had no row `merged`)."""
+    merger = Merger()
+    merger.client = LostAnswer(merger.client.routes, merged)
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == expected[0]
+        assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
+        assert await rows(env) == [(ATTEMPT_ID, TASK, expected[0], expected[1], True, False)]
 
     with_env(store_dsn, body)
 
@@ -3241,20 +3320,22 @@ def test_a_head_that_changes_a_migration_file(
 
 @pytest.mark.parametrize(
     ("first", "expected"),
-    [(None, "missing"), ({"body": "broken"}, "missing"), ({"body": "zero"}, "clean"), ({"body": "two"}, "defects")],
+    [
+        (None, "missing"),
+        ({"body": "broken"}, "missing"),
+        ({"body": "zero"}, "clean"),
+        ({"body": "two"}, "defects"),
+        ({"body": "zero-older"}, "missing"),
+        ({"body": "zero-no-head"}, "missing"),
+        ({"body": "false"}, "missing"),
+    ],
 )
 def test_review_1_is_the_guards_first_run_judged_by_its_defects(
     monkeypatch: pytest.MonkeyPatch, first: Any, expected: str
 ) -> None:
-    parsed = {"zero": {"defects": 0}, "two": {"defects": 2}}
-
-    def parse(body: str) -> dict[str, Any]:
-        if body == "broken":
-            raise a38_review.ReviewError("no block")
-        return parsed[body]
-
-    monkeypatch.setattr(a38_review, "parse_review_block", parse)
-    assert automerge.review1_of(first) == expected
+    """Only a first run that names exactly the head is judged; its defects must be an integer."""
+    parsed_blocks(monkeypatch)
+    assert automerge.review1_of(first, HEAD) == expected
 
 
 def test_the_guard_reader_reports_review_1(monkeypatch: pytest.MonkeyPatch) -> None:

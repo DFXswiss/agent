@@ -24,8 +24,14 @@ the condition's reason.
   not name the source) does not pass.
 - `review1`: only `clean` passes - the Review 1 comment the guard counts names exactly this head and reports no defect;
   `defects`, `missing` and a fact the device did not report (None) do not.
-- `review2`: `clean` (a second run with defects 0) and `waived` (an opener of `one_review_authors` without a second
-  run) pass; `defects` and `missing` do not.
+- `review2`: `clean` (a counted second run whose block names exactly this head with the integer defects 0 - a second
+  run of an older head the guard lets cover it is `missing`) and `waived` (no counted second run, and the opener is in
+  `one_review_authors` of the trusted file on the default branch; a file that is missing or does not read never
+  waives) pass; `defects` and `missing` do not (owner decision of 2026-12-15, DFXswiss/app#1983).
+- `checks`: only `success` passes - every check of the head and of GitHub's merge commit ran and concluded `success`
+  and every workflow and check the trusted lifecycle requires ran on them and passed; `none` (nothing ran but the
+  verdicts on the pull request), skipped, neutral, cancelled, missing or pending checks do not (owner decision of
+  2026-12-15: the only check of DFXswiss/app#1983 was a skipped one).
 - `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass; a `missing` status
   passes only when the head changes no file of a migration series (`migration_files` exactly `False`; the attempt runs
   the migration check against the base's tip right before the merge call anyway).

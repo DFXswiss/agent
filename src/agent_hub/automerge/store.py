@@ -78,17 +78,19 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   a row of a link the hub no longer assigns to the device (no auto-merge any more, the task's newest main session on
   another device, the link removed) gets an end the hub decides.
 - **Decision** on a report (`decide`, inside `POST /v1/device/pr-watch`): the outcome of the open attempt first -
-  `merged` ends auto-merge of the link; `refused` counts against the head (`refusals`; after `MAX_REFUSALS` refusals of
-  one head the state is `stopped`), and the hub orders again only on new facts; `outdated` drops the attempt and the
-  hub decides again on the facts of the same report. Then, for a candidate without an open attempt: no facts ->
-  `waiting`/`unread`, audited as the event `waiting` (without facts) unless the link already waits `unread`; the first
-  missing condition (`conditions.first_missing`) -> `waiting` with it, audited as the event `waiting` whenever the head
-  or that condition is new (the task learns why the merge waits; a report in between that could not be read repeats
-  it); none missing and the facts differ from those of the last ordered attempt -> a new attempt (`merging`), which
-  the answer hands to the device at once. A link the workgroup holds (`workgroup_off`, `no_merge_account`) is no
-  candidate, is not reported by the device and gets no event: its reason is only shown (`views`). A new head resets
-  the refusals. While an attempt is open, a report without its outcome changes nothing: the assignment carries the
-  attempt (while the link may carry it out, else its ID only) until the device reports it.
+  `merged` ends auto-merge of the link, also the `merged` outcome of an attempt the hub ordered for the link but no
+  longer awaits, because every merge writes its audit row `merged` (`_merged`); `refused` counts against the head
+  (`refusals`; after `MAX_REFUSALS` refusals of one head the state is `stopped`), and the hub orders again only on
+  new facts; `outdated` drops the attempt and the hub decides again on the facts of the same report. Then, for a
+  candidate without an open attempt: no facts -> `waiting`/`unread`, audited as the event `waiting` (without facts)
+  unless the link already waits `unread`; the first missing condition (`conditions.first_missing`) -> `waiting` with
+  it, audited as the event `waiting` whenever the head or that condition is new (the task learns why the merge waits;
+  a report in between that could not be read repeats it); none missing and the facts differ from those of the last
+  ordered attempt -> a new attempt (`merging`), which the answer hands to the device at once. A link the workgroup
+  holds (`workgroup_off`, `no_merge_account`) is no candidate, is not reported by the device and gets no event: its
+  reason is only shown (`views`). A new head resets the refusals. While an attempt is open, a report without its
+  outcome changes nothing: the assignment carries the attempt (while the link may carry it out, else its ID only)
+  until the device reports it.
 - **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a
   candidate (`effective`), and the state with its reason: a link that the workgroup switch or a missing merge account
   holds shows `waiting` with `workgroup_off` or `no_merge_account`; a link nothing wants any more (setting `off`, or
@@ -599,18 +601,47 @@ def _locked(connection: Connection, key: Key) -> State | None:
     return None if row is None else State(*row)
 
 
-def _outcome(decision: Decision, outcome: Outcome) -> bool:
-    """Take the outcome of the open attempt (an outcome of another attempt changes nothing); True when the decision
-    ends here (`merged`, `stopped`). After a person's setting restarted the link (`restarted`), a refusal or an
-    outdated attempt is audited and then the link starts afresh as `set_link` starts it (`waiting`, no refusals, no
-    facts of an attempt): the person's setting applies to the same report's facts."""
+_ORDERED = (
+    "SELECT 1 FROM hub.audit WHERE action = %s AND wg_id = %s AND target_id = %s AND detail->>'event' = 'ordered'"
+    " AND detail->>'attempt' = %s AND detail->>'epoch' = %s LIMIT 1"
+)
+
+
+def ordered_here(connection: Connection, key: Key, attempt: UUID) -> bool:
+    """Whether the hub ordered `attempt` for the link `key`: its `pr.auto_merge` row `ordered` names it (`_audit`)."""
+    wg, epoch, tag = key
+    return connection.execute(_ORDERED, (AUDIT, wg, tag, str(attempt), str(epoch))).fetchone() is not None
+
+
+def _merged(decision: Decision, outcome: Outcome, *, ordered: bool) -> bool:
+    """A `merged` outcome (`_outcome`): the link is merged and the merge audited with its attempt - the open attempt, or
+    one the hub ordered for this link (`ordered`, `ordered_here`) but no longer holds; an attempt the hub never ordered
+    for it changes nothing, and a link merged already (a repeated report of its merge) writes no second row."""
     state = decision.state
+    if state is not None and state.state == MERGED:
+        return True
+    if (state is None or state.attempt != outcome.id) and not ordered:
+        return False
+    found = state or State(MERGED)
+    decision.state = replace(found, state=MERGED, reason=None, attempt=None, restarted=False, method=None)
+    decision.events.append((MERGED, outcome.id, None, None))
+    return True
+
+
+def _outcome(decision: Decision, outcome: Outcome, *, ordered: bool = False) -> bool:
+    """Take the outcome of the open attempt; True when the decision ends here (`merged`, `stopped`). A refusal or an
+    outdated attempt of another attempt changes nothing, but the merge of an attempt the hub ordered for the link
+    (`ordered`) always ends the link and is audited, also when the hub no longer awaits it - no state, or a state that
+    holds another attempt or none: it is still the merge of the pull request by the merge account, and every merge
+    writes its `pr.auto_merge` row `merged` (owner decision of 2026-12-15; a link merged already writes none twice,
+    `_merged`). After a person's setting restarted the link (`restarted`), a refusal or an outdated attempt is audited
+    and then the link starts afresh as `set_link` starts it (`waiting`, no refusals, no facts of an attempt): the
+    person's setting applies to the same report's facts."""
+    state = decision.state
+    if outcome.outcome == MERGED:
+        return _merged(decision, outcome, ordered=ordered)
     if state is None or state.attempt != outcome.id:
         return False
-    if outcome.outcome == MERGED:
-        decision.state = replace(state, state=MERGED, reason=None, attempt=None, restarted=False, method=None)
-        decision.events.append((MERGED, outcome.id, None, None))
-        return True
     if state.restarted:
         refused = outcome.outcome == "refused"
         name, code = ("refused", outcome.code) if refused else ("outdated", None)
@@ -731,6 +762,8 @@ def _tell(decision: Decision, attempted: str | None) -> dict[str, Any] | None:
         return None
     reason, code = found[name]
     head = cast(State, decision.state).head_key if name in (WAITING_EVENT, READIED) else attempted
+    if head is None:
+        return None  # a merge of an attempt the hub held no state of names no head to tell (`_outcome`)
     return {"event": name, "reason": reason, "code": code, "head_key": head}
 
 
@@ -796,7 +829,9 @@ def decide(
     before = _locked(connection, key)
     link = links(connection, [key])[key]
     decision = Decision(before, [])
-    ended = report.attempt is not None and _outcome(decision, report.attempt)
+    reported = report.attempt
+    known = reported is not None and reported.outcome == MERGED and ordered_here(connection, key, reported.id)
+    ended = reported is not None and _outcome(decision, reported, ordered=known)
     attempted = None if decision.state is None else decision.state.head_key  # the head of a reported outcome
     link = replace(link, state=decision.state)
     if not ended and link.candidate:

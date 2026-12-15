@@ -500,6 +500,25 @@ The owner ordered that the platform refuses every such merge.
    A token a person puts into a work VM (`gh pr merge`) is outside the platform; GitHub's own branch protection of `staging` and `main` is what stops it.
    `github.create_branch`, `github.commit`, `github.push`, `github.rebase` and `github.merge_base` on `staging` or `main` are refused (`branch_protected`) only where the workgroup lists the branch in its protected branches, and otherwise only GitHub's own protection stops them ([ADR-079](079-no-approval-as-precondition.md), protected branches and A17: no platform default).
 
+## Addendum of 2026-12-15: two reviews on the head, checks that ran, a row for every merge
+
+The hub merged DFXswiss/app#1983 and #2026 with only a Review 1 comment on the head and with no check but a skipped `cancel older run`, and no `pr.auto_merge` row `merged` was found for them.
+The owner switched the workgroup's auto-merge off; it stays off until a person switches it on after this rule is released.
+
+1. **Review 2 on exactly the head.**
+   `review2` is `clean` only for a counted second-run comment whose block names exactly the head and reports the integer defects 0 (`agent_runner.github.automerge.judged`); a second run of an older head that the guard lets cover the head is `missing`, and so is a `defects` that is no integer.
+   `review1` is judged the same way.
+   `waived` holds only without a counted second run and only for an opener in `one_review_authors` of the trusted `.github/pr-guard.json` on the default branch; a file that is missing or does not read never waives.
+2. **Checks that ran and passed.**
+   `checks` is `success` only when every check run and status of the head and of GitHub's merge commit concluded `success` and what the trusted lifecycle requires ran on them and passed (`ran_state`).
+   Skipped, neutral, cancelled and every other conclusion fail; the one skip the guard documents is the placeholder of a matrix job that never expanded.
+   A head on which nothing ran but the verdicts on the pull request (the guard's status, the gate's check run, `agent/migrations`) is `none`, which never passes.
+3. **Every merge writes its row.**
+   The hub writes the `pr.auto_merge` row `merged` for the merge of every attempt it ordered for the link, also when its state no longer holds that attempt; a merge of an attempt it never ordered for the link changes nothing, and a repeated report writes no second row.
+   The device reports a merge call whose answer was lost or out of form as `merged` once GitHub reports the pull request merged, not as `refused`.
+4. **Tests.**
+   `tests/platform/hub/automerge/test_production_defects.py` reads the facts of such pull requests with the device's reader from GitHub's answers and reports them to the hub on a real PostgreSQL: `test_a_head_with_only_review_1_is_not_merged`, `test_a_head_with_no_check_or_only_skipped_checks_is_not_merged` and `test_every_merge_writes_its_merged_audit_row`.
+
 ## Consequences
 
 - People no longer merge into `develop`; they watch the release pull requests and merge `develop` → `staging` →
