@@ -50,20 +50,24 @@ def test_the_job_is_registered() -> None:
 def test_work_vm_and_operation_records_are_counted_in_the_batch_not_audited_each(scene: Scene) -> None:
     """ADR-063 section 4, addendum of 2026-12-15 (owner decision): `workvm.run`, `workvm.state`, `operation.params`
     and `operation.result` get no `event.append` row each (it repeated the event's metadata, 115k to 190k rows a day on
-    production); the job counts them per session and author, an operation's records under no session. A
+    production); the job counts them per session and author. The runner writes an operation's records with the
+    operation's task and session (`agent_runner.operations.register.params_draft`, `pipeline._result_draft`), so they
+    count in the row of that session; only an operation without a session gives a row with session and task empty. A
     `session.error` keeps its row."""
     task, session = scene.start_session()
-    operation = new_id()
-    run, state, params, result, error = scene.append(
+    operation, unbound = new_id(), new_id()
+    run, state, params, result, error, other_params, other_result = scene.append(
         scene.device,
         scene.session_event(scene.device, session, "workvm.run"),
         scene.session_event(scene.device, session, "workvm.state"),
-        scene.wg_event(scene.device, "operation.params", ref=operation),
-        scene.wg_event(scene.device, "operation.result", ref=operation),
+        scene.session_event(scene.device, session, "operation.params", ref=operation),
+        scene.session_event(scene.device, session, "operation.result", ref=operation),
         scene.session_event(scene.device, session, "session.error"),
+        scene.wg_event(scene.device, "operation.params", ref=unbound),
+        scene.wg_event(scene.device, "operation.result", ref=unbound),
     )
     own = "SELECT event_id::text, detail->>'kind' FROM hub.audit WHERE action = 'event.append' AND event_id = ANY(%s)"
-    ids = [UUID(event.id) for event in (run, state, params, result, error)]
+    ids = [UUID(event.id) for event in (run, state, params, result, error, other_params, other_result)]
     assert scene.rows(own, ids) == [(error.id, "session.error")]
     hub = scene.world.hub
     assert run_summary(hub.app.state.hub) == 2
@@ -71,13 +75,13 @@ def test_work_vm_and_operation_records_are_counted_in_the_batch_not_audited_each
     device = scene.device.id
     assert [row[:5] for row in rows] == [
         ("device", device, session, task, run.id),
-        ("device", device, None, None, params.id),
+        ("device", device, None, None, other_params.id),
     ]
     assert [(row[5]["count"], row[5]["first_scope_seq"], row[5]["last_scope_seq"]) for row in rows] == [
-        (2, run.scope_seq, state.scope_seq),
-        (2, params.scope_seq, result.scope_seq),
+        (4, run.scope_seq, result.scope_seq),
+        (2, other_params.scope_seq, other_result.scope_seq),
     ]
-    assert covered(scene) == [(error.scope_seq,)]
+    assert covered(scene) == [(other_result.scope_seq,)]
     with hub.pool.connection() as connection:
         assert verify_chain(connection).ok
 

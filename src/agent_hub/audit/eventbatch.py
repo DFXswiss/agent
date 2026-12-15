@@ -9,8 +9,9 @@ ADR-063 section 4) - are stored without an audit row of their own
 (`agent_hub.events.store`). `summarise` (the job
 `audit.event_batch`, every `INTERVAL_SECONDS`) finds the scopes whose head moved past `hub.event_audit_cover`, reads
 their new events up to the head it saw, and appends for every (session, author) of them one row: actor and device the
-author device, the organization, workgroup, task and session of the events (task and session empty for the records
-of an operation, which name neither), target the first event, detail
+author device, the organization, workgroup, task and session of the events (the records of an operation name the
+operation's task and session, so they count in the row of that session; only an operation without a session gives a
+row with the session empty, and the task empty when it names none), target the first event, detail
 `{scope, count, first_scope_seq, last_scope_seq, ct_bytes}`. In the same transaction the cover of the scope moves to
 that head. Per scope the events commit in `scope_seq` order (the storing transaction locks the scope head), so every
 event at or below a committed head is visible: none is skipped, none is counted twice, and a pass that fails or a hub

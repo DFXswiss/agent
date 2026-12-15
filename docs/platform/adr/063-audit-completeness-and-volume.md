@@ -162,8 +162,10 @@ events (ADR-057) stays.
   repeated only the event's metadata (kind, scope, position, size), which the stored event holds as well.
   On the production hub they were 115,000 to 190,000 rows a day, about 94 % of all `event.append` rows.
   Measured on 2026-12-15 over the last 24 hours: 112,327 `workvm.run`, 40,933 `operation.params`, 40,827 `operation.result` and 13,254 `workvm.state` rows.
-  The records of an operation name no session: the job counts them per author device and scope under no session and
-  no task.
+  The records of an operation name the operation's task and session, so the job counts them in the row of that
+  session and author device.
+  Only an operation without a session is counted in a row with the session empty, and the task empty when it names
+  none.
   Every other kind keeps its own row.
 
 ### 5. Blocked attempts of sessions
