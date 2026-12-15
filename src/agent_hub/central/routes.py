@@ -292,7 +292,7 @@ async def post_minted(context: Context, principal: ActiveDevice, body: MintedReq
             connection, device=device, root_key=root, owner=UUID(body.owner_id), ref=body.ref, items=items, now=now
         ),
     )
-    if answer["handed"] and not answer["confirmed"]:
+    if answer["handed"] and answer["outcome"] is None:  # an open copy: its executors read it now
         for item in items:
             hint(UUID(item["device"]), "reconcile")
     return answer

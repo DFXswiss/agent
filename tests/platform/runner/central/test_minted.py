@@ -130,6 +130,44 @@ def test_a_runner_device_hands_its_minted_tokens_over_and_forgets_them_when_kept
     run(store_dsn, body)
 
 
+def test_a_refused_hand_over_keeps_the_row_and_the_device_still_revokes(store_dsn: str) -> None:
+    """Review 1 of #1321: every executor refused its copy. The row is the device's only means to revoke the token, so
+    it stays (the doctor keeps naming the table before the strip), the device says so once, and a later disconnect
+    still revokes the token here."""
+
+    async def body(rig: Rig) -> None:
+        env, context = rig.env, rig.env.context
+        env.hub.records[(ALICE, "github")] = make_record(github_body(token=TOKEN))
+        await env.add_ck()
+        await cache.fetch(context, ALICE, "github")
+        await revoke.remember(context, ALICE, TOKEN)
+        revoke.subscribe(context)
+        rig.hub.answer = {"handed": True, "confirmed": False, "outcome": "refused"}
+        desired = revocation(env, OTHER)
+        await handed.hand_all(context, desired)
+        await handed.hand_all(context, desired)
+        assert await rig.rows() == [(ALICE, DIGEST)]
+        assert rig.lines() == [f"runner.central minted_refused owner={ALICE} ref={REF}"]  # said once
+        # a hub that would call a refusal confirmed changes nothing either: only `kept` ends the row
+        rig.hub.answer = {"handed": True, "confirmed": True, "outcome": "refused"}
+        await handed.hand_all(context, desired)
+        assert await rig.rows() == [(ALICE, DIGEST)]
+        # "GitHub trennen": this device revokes the token itself
+        del env.hub.records[(ALICE, "github")]
+        assert await cache.fetch(context, ALICE, "github") is None
+        (request,) = rig.github.requests
+        assert json.loads(request.content) == {"credentials": [TOKEN]}
+        assert await rig.rows() == []
+        # once an executor kept a refused row after all, the refusal is forgotten with it
+        await revoke.remember(context, ALICE, TOKEN)
+        rig.hub.answer = {"handed": True, "confirmed": True, "outcome": "kept"}
+        await handed.hand_all(context, desired)
+        assert await rig.rows() == []
+        assert handed.memory_for(context).refused == set()
+
+    run(store_dsn, body)
+
+
 def test_the_hub_says_when_no_executor_of_the_owner_takes_the_revocation(store_dsn: str) -> None:
     async def body(rig: Rig) -> None:
         context = rig.env.context

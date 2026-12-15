@@ -15,10 +15,13 @@ happens to it:
   device revokes the token itself on a disconnect, as before;
 - `handed: true` - the hub holds copies for the executors; this device keeps its row and asks again with the next
   reconcile;
-- `confirmed: true` - one executor kept the hash (`kept`) or the newest copy of every executor is `refused`: this
-  device deletes its row (`github.revoke.drop_digest`).
+- `confirmed: true` with `outcome: kept` - one executor kept the hash: this device deletes its row
+  (`github.revoke.drop_digest`);
+- `outcome: refused` (never confirmed) - the newest copy of every executor is refused: this device keeps its row, says
+  so once (`minted_refused`) and keeps revoking the token itself; the doctor's `hardware_only` keeps naming the table,
+  so the strip waits for it.
 
-A refusal, a transport error or no confirmed central executor leaves the row as it is, says so in the log
+A hub refusal, a transport error or no confirmed central executor leaves the row as it is, says so in the log
 (`runner.central`) and is tried again with the next reconcile. Until a row is deleted this device still revokes its
 token on a disconnect itself; a token revoked twice is revoked once at GitHub.
 
@@ -64,10 +67,12 @@ KEPT = "kept"
 
 @dataclass
 class Memory:
-    """What this daemon knows of the hand-overs: the rows a runner device was told about once (`said`, for the log),
-    and on a central executor the ones it confirmed while the desired state still lists them (`done`)."""
+    """What this daemon knows of the hand-overs: the rows a runner device was told about once (`said`) and the ones it
+    was told every executor refused (`refused`), both for the log, and on a central executor the ones it confirmed while
+    the desired state still lists them (`done`)."""
 
     said: set[tuple[str, str]] = field(default_factory=set)
+    refused: set[tuple[str, str]] = field(default_factory=set)
     done: set[str] = field(default_factory=set)
 
 
@@ -128,13 +133,21 @@ async def hand(context: Any, desired: Mapping[str, Any] | None, owner: str, dige
         return
     if answer.get("handed") is not True:
         return  # no central executor of the owner takes the revocation: this device keeps revoking it itself
-    said = memory_for(context).said
-    if answer.get("confirmed") is True:
-        said.discard((owner, ref))
+    memory = memory_for(context)
+    outcome = answer.get("outcome")
+    if answer.get("confirmed") is True and outcome == KEPT:
+        memory.said.discard((owner, ref))
+        memory.refused.discard((owner, ref))
         await revoke.drop_digest(context, owner, digest)
-        _line(context, f"minted_handed_over owner={owner} ref={ref} outcome={answer.get('outcome')}")
-    elif (owner, ref) not in said:
-        said.add((owner, ref))
+        _line(context, f"minted_handed_over owner={owner} ref={ref} outcome={KEPT}")
+    elif outcome == REFUSED:
+        # every executor refused its copy: the row stays, this device keeps revoking the token itself, and the
+        # doctor's `hardware_only` keeps naming the table until the strip
+        if (owner, ref) not in memory.refused:
+            memory.refused.add((owner, ref))
+            _line(context, f"minted_refused owner={owner} ref={ref}")
+    elif (owner, ref) not in memory.said:
+        memory.said.add((owner, ref))
         _line(context, f"minted_handing owner={owner} ref={ref} executors={len(items)}")
 
 

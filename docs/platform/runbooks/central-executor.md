@@ -153,7 +153,8 @@ of every executor is refused does the sender drop its row
 
 **A minted token that waits.**
 `runner.central minted_waiting … reason=no_executor` or `minted_failed` on a runner device: as for a renewal above; the row stays, and the device still revokes the token itself on a disconnect.
-`minted_take_waiting` on the executor resolves with its next reconcile; `minted_take_refused` closes only that executor's copy, and the runner device drops its row only once one executor kept it or the newest copy of every executor is refused.
+`minted_take_waiting` on the executor resolves with its next reconcile; `minted_take_refused` closes only that executor's copy, and the runner device drops its row only once one executor kept it.
+`runner.central minted_refused` on a runner device: the newest copy of every executor was refused; the device keeps the row and revokes the token itself, and `hardware_only` keeps naming `store:github_minted`, so the strip waits - report such a case, it is not expected.
 
 **A runner device of an older release.**
 It does not hand over.
@@ -193,6 +194,7 @@ Plan a second executor before the first one is the only way.
   A renewal the
   executor had taken but not yet written stays in its store; the runner device that handed it over still holds its
   own row and writes it itself (below).
+- Residual of the minted GitHub tokens (step P4): an executor keeps each hash it kept only in its own `runner.github_minted`, so an executor that is replaced or emptied loses them, and only another executor that kept the same hash still revokes that token; the re-sealing of step P5 must carry these hashes to the central platform key (not built yet).
 - Hand-overs nobody confirmed stay stored at the hub (ciphertext sealed to the executor's device key).
   After the way
   back the runner device that holds the row asks the hub again, is told that the owner is not measured centrally

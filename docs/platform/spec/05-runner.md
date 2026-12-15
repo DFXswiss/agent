@@ -3641,7 +3641,8 @@ Log: `runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `confi
 every row of `runner.github_minted` (the owner and the SHA-256 of a token this device minted, `github.revoke`, KOR-40)
 is sealed for every central executor it confirmed (at most 8, by device ID; 04-crypto.md §4.15f), signed and sent with
 `POST /v1/device/minted-handovers`.
-The hub's answer is carried out: `handed: false` - the row stays and this device revokes the token itself on a disconnect, as before; `handed: true` - the row stays and is handed again with the next reconcile; `confirmed: true` - the row is deleted (`github.revoke.drop_digest`), once one executor kept the hash or the newest copy of every executor is refused.
+The hub's answer is carried out: `handed: false` - the row stays and this device revokes the token itself on a disconnect, as before; `handed: true` - the row stays and is handed again with the next reconcile; `confirmed: true` with `outcome: kept` - one executor kept the hash and the row is deleted (`github.revoke.drop_digest`).
+`outcome: refused` (the newest copy of every executor is refused) is never a confirmation: the row stays, the log says so once (`runner.central minted_refused`), the device keeps revoking the token itself, and `doctor` `hardware_only` keeps naming `store:github_minted`, so the strip waits for it.
 No confirmed executor, a refusal or a transport error: the row stays, the log says so (`runner.central minted_waiting`, `minted_failed`), and the next reconcile tries again.
 Until the row is deleted the device still revokes the token itself on a disconnect.
 

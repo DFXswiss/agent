@@ -15,8 +15,9 @@ stores ciphertext and metadata only and never holds a key; it checks the signatu
   as before. Otherwise every item for such an executor whose `seq` is that executor's valid certification and whose
   signature verifies is stored once per sender, owner, reference, executor and certification (the same again changes
   nothing; an item for any other device or an older certification is passed over); a request without any such item is
-  `400 params_invalid`. `confirmed` (`_settled`): one executor kept the hash (`kept`), or the newest copy of every
-  executor is refused (`refused`); false until then, and the sender deletes its row only when confirmed. Audit
+  `400 params_invalid`. `confirmed` (`_settled`) with `outcome: kept`: one executor kept the hash, and the sender
+  deletes its row - only then. `outcome: refused` with `confirmed` false: the newest copy of every executor is refused;
+  the sender keeps its row and revokes the token itself until the strip, which waits for that row. Audit
   `minted_handover.put {owner, executors}` for a request that stored a copy.
 - **For the executor** (`listed`, the field `central.minted` of `GET /v1/device/state`): the hand-overs addressed to it
   and sealed to its valid certification that it did not confirm, oldest first, at most `PAGE`.
@@ -126,8 +127,10 @@ def hand_over(
 
 
 def _settled(connection: Connection, device: UUID, owner: UUID, ref: str) -> dict[str, bool | str | None]:
-    """How the copies of one hand-over ended (module docstring): `kept` once one executor kept the hash, else `refused`
-    once the newest copy of every executor (its highest certification `executor_seq`) is refused, else not confirmed."""
+    """How the copies of one hand-over ended (module docstring): confirmed `kept` once one executor kept the hash - the
+    only answer on which the sender deletes its row; else the outcome `refused`, not confirmed, once the newest copy of
+    every executor (its highest certification `executor_seq`) is refused - the sender keeps its row and revokes the
+    token itself; else nothing yet."""
     rows = connection.execute(
         "SELECT executor_id, outcome FROM hub.minted_handover"
         " WHERE device_id = %s AND owner_id = %s AND ref = %s ORDER BY executor_seq, created_at, id",
@@ -140,7 +143,7 @@ def _settled(connection: Connection, device: UUID, owner: UUID, ref: str) -> dic
         ended = REFUSED
     else:
         ended = None
-    return {"confirmed": ended is not None, "outcome": ended}
+    return {"confirmed": ended == KEPT, "outcome": ended}
 
 
 def _audit(connection: Connection, now: datetime, device: UUID, action: str, **detail: str | int) -> None:

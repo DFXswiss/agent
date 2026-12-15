@@ -3531,7 +3531,8 @@ judges only the newest of each device, the one with the highest `seq`.
     a runner device hands the hash of a GitHub token it minted through the device flow (`runner.github_minted`) to the central executors that take the revocation, each item sealed to one executor's device key and signed by the sender (04-crypto.md §4.15f).
     `handed: false` (nothing stored): no central executor that takes the revocation is eligible for the owner - the device keeps its row and revokes the token itself as before.
     Otherwise every item for such an executor whose signature verifies (`401 signature_invalid` otherwise) is stored once per sender, owner, reference, executor and the executor's valid certification `seq` (`hub.minted_handover`); an item for any other device or an older certification is passed over, and no such item at all is `400 params_invalid`.
-    `confirmed` with its `outcome` once one executor kept the hash (`kept`) or the newest copy of every executor is `refused`: the device deletes its row; until then it is `confirmed: false` and the row stays.
+    `confirmed: true` with `outcome: kept` once one executor kept the hash: only then the device deletes its row.
+    `outcome: refused` with `confirmed: false` once the newest copy of every executor is refused: the device keeps its row and revokes the token itself; while a copy is open both are `false` and `null`, and only then are the executors named told to reconcile.
     Audit `minted_handover.put {owner, executors}`; hint `reconcile` to the executors named
 - Method and path: `POST /v1/device/minted-handovers/confirm` **(step P4)**
   - Auth, right: device (the central executor that holds the copy - addressed to it and sealed to its valid certification, else `404 not_found`)

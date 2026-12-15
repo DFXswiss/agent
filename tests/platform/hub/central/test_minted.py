@@ -160,7 +160,7 @@ def test_a_runner_device_hands_a_minted_token_to_the_central_executor(
     assert len(desk.audit("minted_handover.confirm")) == 1
 
 
-def test_every_executor_of_the_owner_keeps_its_own_copy(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+def test_every_executor_of_the_owner_keeps_its_own_copy(desk: Desk, pair: tuple[Actor, Actor], published: Any) -> None:
     """Each executor confirms only its own copy, so every executor the owner has keeps the hash; the sender's row
     goes with the first `kept`, and a refusal of one executor is no answer while another copy is open."""
     runner, executor = pair
@@ -188,7 +188,10 @@ def test_every_executor_of_the_owner_keeps_its_own_copy(desk: Desk, pair: tuple[
     for device in (executor, second):
         found = next(row for row in central_state(desk, device)["minted"] if row["ref"] == ref)["handover_id"]
         assert confirm(desk, device, found, "refused").status_code == 200
-    assert hand(desk, runner, writer, items, ref).json() == {"handed": True, "confirmed": True, "outcome": "refused"}
+    # every copy refused: the sender is told so, but nothing is confirmed - it keeps its row and revokes itself
+    published.clear()
+    assert hand(desk, runner, writer, items, ref).json() == {"handed": True, "confirmed": False, "outcome": "refused"}
+    assert [found for found in published.items() if found.frame == "reconcile"] == []  # nothing open to read
 
 
 def test_an_executor_certified_again_gets_a_new_copy(
@@ -247,7 +250,7 @@ def test_the_newest_copy_of_an_executor_decides_its_refusal(desk: Desk, pair: tu
 
     assert settled() == {"confirmed": False, "outcome": None}
     row(3, "refused")
-    assert settled() == {"confirmed": True, "outcome": "refused"}
+    assert settled() == {"confirmed": False, "outcome": "refused"}
     row(7, None)
     assert settled() == {"confirmed": False, "outcome": None}
     row(9, "kept")
