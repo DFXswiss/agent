@@ -2164,8 +2164,7 @@ The Sessions tab marks a session `stopped` with `device_failed` "Cancelled becau
 Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation
 error code).
 
-**A move off a device short of room** (ADR-631 §9; the hub asks for a move only with `AGENT_HUB_CAPACITY_MOVE=1`,
-or without it for a task whose work VM start is stuck (ADR-953 decision 4), and writes the row at its end, also for a session released before the gate went off).
+**A move off a device short of room** (ADR-631 §9, and for a task whose work VM start is stuck ADR-953 decision 4; always, no gate since ADR-1284; the hub writes the row at the move's end).
 No step before a move: the person is not asked.
 Afterwards `TaskMoveNote`, below the device failure notice, shows the
 newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from

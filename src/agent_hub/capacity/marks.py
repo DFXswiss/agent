@@ -16,21 +16,17 @@ is `stopping` with reason `device_short` and no person asked to stop it (`PERSON
 to it as today but lists none of them to the device and creates no session for them
 (`agent_hub.tasks.service.add_prompt`); the end creates the next session with all of them. After a person's stop the end
 creates none (`prompts.carry_over`), so a prompt then is not held back: it creates the next main session at once, as
-for every ending session. Behind the gate, a new operation of the task's sessions fails its registration call with
+for every ending session. A new operation of the task's sessions fails its registration call with
 `503 unavailable`,
 `detail.reason` `device_short` and `Retry-After` (`refuse_operation`, called by `agent_hub.operations.register` under
 `AUDIT_LOCK` and the task lock): the transaction rolls back, so no `rejected` operation and no params event is stored,
 the bound never counts it, and the runner registers it again later.
 
-**The gate** (`AGENT_HUB_CAPACITY_MOVE`): only with it on are marks of ADR-631 requested
-(`agent_hub.capacity.rebalance`) and listed to the device (`listing`, called by `agent_hub.sessions.device_state`),
-prompts held back for an open mark (`held`, `held_sql`) and operations refused (`refuse_operation`). The queue rule of
-ADR-953 (`agent_hub.capacity.stuck`) requests its marks whatever the gate says, and `listing` lists them also with the
-gate off (`QUEUE_MARK_SQL`). With it off an open mark holds nothing back and
-is still settled by the device's answer, cleared by `expire` and by the end of the session; a session `stopping` with
-`device_short` that no person asked to stop still holds its prompts back whatever the gate says, so its end - whose
-carry-over completes the move and repeats a cut turn - creates the next session with them. Switching the gate off
-strands no mark and loses no cut turn.
+**No gate** (ADR-1284, the owner's rule of 2026-12-15 that a bug fix never sits behind a switch): the former hub switch
+`AGENT_HUB_CAPACITY_MOVE` is gone. Marks of ADR-631 are always requested (`agent_hub.capacity.rebalance`) and listed to
+the device (`listing`, called by `agent_hub.sessions.device_state`), prompts are held back for an open mark (`held`,
+`HELD_SQL`) and operations refused (`refuse_operation`), like the marks of the queue rule of ADR-953
+(`agent_hub.capacity.stuck`).
 
 **The answer** (`settle`, outbox item `session_release`): the first answer of a request is recorded (`release_outcome`),
 also when the mark was already cleared. A `cutting` names the cut turn's prompt, and the hub takes the cut and the
@@ -121,19 +117,12 @@ PERSON_STOP_SQL = (
 """SQL over `hub.session s`: a person asked to stop the session (`session.control` `stop`, the guard of
 `prompts.carry_over`)."""
 OPEN_HELD_SQL = f"({OPEN_SQL} AND s.state NOT IN ('stopping', 'stopped', 'failed'))"
-"""SQL over `hub.session s`: the mark is open on a session that has not begun to end (held only behind the gate)."""
+"""SQL over `hub.session s`: the mark is open on a session that has not begun to end."""
 ENDING_HELD_SQL = f"({STOPPING_SHORT_SQL} AND NOT {PERSON_STOP_SQL})"
 """SQL over `hub.session s`: the device ends the session for a move and no person asked to stop it, so its end
-creates the next session (held whatever the gate says, module docstring)."""
+creates the next session (module docstring)."""
 HELD_SQL = f"({OPEN_HELD_SQL} OR {ENDING_HELD_SQL})"
-"""SQL over `hub.session s`: the hub holds back the session's prompts and, behind the gate, its task's operations
-(module docstring)."""
-
-
-def held_sql(gate: bool) -> str:
-    """SQL over `hub.session s`: the session's prompts are held back now - with the gate on `HELD_SQL`, with it off
-    only `ENDING_HELD_SQL` (module docstring, "The gate")."""
-    return HELD_SQL if gate else ENDING_HELD_SQL
+"""SQL over `hub.session s`: the hub holds back the session's prompts and its task's operations (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -212,7 +201,7 @@ QUEUE_MARK_SQL = (
     " AND a.detail->>'outcome' = 'moving' AND a.at >= date_trunc('milliseconds', s.release_requested_at))"
 )
 """SQL over `hub.session s`: the open mark was requested by the queue rule of ADR-953 (its audit row `task.queue_wait`
-with `outcome` `moving` at the request): listed to the device also with the gate off."""
+with `outcome` `moving` at the request)."""
 QUEUE_FLAG_SQL = (
     "(t.move_after_turn IS NOT NULL AND EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = t.id"
     " AND a.session_id = s.id AND a.action = 'task.queue_wait' AND a.detail->>'outcome' = 'held'"
@@ -222,8 +211,8 @@ QUEUE_FLAG_SQL = (
 on this session (a turn it could not cut): its audit row `task.queue_wait` `held` of the session was written in the
 same step at exactly the flag's time (`agent_hub.capacity.stuck.consider`, the same `now` as `rebalance._cut`'s
 `COALESCE`), so no later `held` row of another reason claims a flag of ADR-631. Such a flag never lifts the job's
-cooldown (`rebalance._locked`); the end of the turn it was set in moves the task also with the gate off
-(`QUEUE_FLAG_CURRENT_SQL`, `rebalance.prepare_after_turn`)."""
+cooldown (`rebalance._locked`); the end of the turn it was set in moves the task (`QUEUE_FLAG_CURRENT_SQL`,
+`rebalance.prepare_after_turn`)."""
 QUEUE_FLAG_CURRENT_SQL = (
     "(t.move_after_turn >= (SELECT max(x.received_at) FROM hub.session_transition x WHERE x.session_id = s.id"
     " AND x.state = 'working'))"
@@ -241,15 +230,14 @@ an answer (`expire`: a runner that does not answer `queue_move`, ADR-953): the r
 within `MOVE_COOLDOWN` (`agent_hub.capacity.stuck.consider`, outcome `held`)."""
 
 
-def listing(connection: Connection, session_ids: list[str], *, gate: bool = True) -> dict[str, dict[str, Any]]:
+def listing(connection: Connection, session_ids: list[str]) -> dict[str, dict[str, Any]]:
     """The release request of each session among `session_ids` with an open, unanswered mark (`release` of the device
-    state): `requested_at` is the hub time of the request, which tells one request of a session from the next. With
-    the gate off only a mark the queue rule asked for (`QUEUE_MARK_SQL`, ADR-953)."""
+    state): `requested_at` is the hub time of the request, which tells one request of a session from the next."""
     found: dict[str, dict[str, Any]] = {}
     for session_id, cut, prompt, requested in connection.execute(
         "SELECT s.id, s.release_cut, s.release_event_id, s.release_requested_at FROM hub.session s"
         f" WHERE s.id = ANY(%s::uuid[]) AND {OPEN_SQL} AND s.release_outcome IS NULL"
-        " AND s.state NOT IN ('stopping', 'stopped', 'failed')" + ("" if gate else f" AND {QUEUE_MARK_SQL}"),
+        " AND s.state NOT IN ('stopping', 'stopped', 'failed')",
         (session_ids,),
     ).fetchall():
         item: dict[str, Any] = {
@@ -264,30 +252,28 @@ def listing(connection: Connection, session_ids: list[str], *, gate: bool = True
     return found
 
 
-def held(connection: Connection, session_ids: list[str], *, gate: bool) -> set[str]:
-    """The sessions among `session_ids` whose prompts the hub holds back (module docstring, `held_sql`): with the gate
-    off only a session `stopping` for a move that no person asked to stop, whose end creates the next session."""
+def held(connection: Connection, session_ids: list[str]) -> set[str]:
+    """The sessions among `session_ids` whose prompts the hub holds back (module docstring, `HELD_SQL`)."""
     return {
         str(row[0])
         for row in connection.execute(
-            f"SELECT s.id FROM hub.session s WHERE s.id = ANY(%s::uuid[]) AND {held_sql(gate)}", (session_ids,)
+            f"SELECT s.id FROM hub.session s WHERE s.id = ANY(%s::uuid[]) AND {HELD_SQL}", (session_ids,)
         ).fetchall()
     }
 
 
 def moving(connection: Connection, task_id: UUID | str) -> bool:
-    """A session of the task is held as with the gate on (`HELD_SQL`, module docstring): the task is moving."""
+    """A session of the task is held (`HELD_SQL`, module docstring): the task is moving."""
     row = connection.execute(
         f"SELECT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = %s AND {HELD_SQL})", (task_id,)
     ).fetchone()
     return bool(cast(tuple[bool], row)[0])
 
 
-def refuse_operation(connection: Connection, task_id: UUID | str, *, gate: bool) -> None:
+def refuse_operation(connection: Connection, task_id: UUID | str) -> None:
     """`503 unavailable` (`detail.reason` `device_short`, `Retry-After`) for a new operation while its task moves; the
-    caller holds the audit lock and the task (module docstring). Nothing is refused while the gate is off, also not
-    while a session is `stopping` for a move: only its prompts are held then (`held`)."""
-    if gate and moving(connection, task_id):
+    caller holds the audit lock and the task (module docstring)."""
+    if moving(connection, task_id):
         raise HubError("unavailable", detail={"reason": REASON}, headers={"Retry-After": str(RETRY_AFTER_SECONDS)})
 
 
@@ -315,8 +301,7 @@ def settle(item: ItemContext, body: SessionReleaseBody) -> None:
         return
     if found.cut:
         item.connection.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", (item.now, task.id))
-        # a cut the queue rule of ADR-953 asked: the flag stays the rule's, so the end of this turn moves the task also
-        # with the gate off (`QUEUE_FLAG_SQL`; Review 1 of 557e54e7)
+        # a cut the queue rule of ADR-953 asked: the flag stays the rule's (`QUEUE_FLAG_SQL`; Review 1 of 557e54e7)
         from agent_hub.capacity import stuck  # noqa: PLC0415 - stuck imports this module
 
         stuck.busy_cut(item.connection, task, UUID(str(session_id)), str(item.device), item.now)

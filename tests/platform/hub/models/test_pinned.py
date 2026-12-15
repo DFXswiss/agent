@@ -34,6 +34,7 @@ from agent_hub.models import limits
 from agent_hub.models.access import RECHECK, SHARED, UNAVAILABLE, Order, relay_online
 from agent_hub.operations import placement as child_placement
 from agent_hub.scheduler import load, reschedule, settings
+from agent_hub.scheduler.core import Fit
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
@@ -879,9 +880,12 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
         )
         assert [item.device_id for item in back.candidates] == [keys.device.id]
     # a subagent on another device: only a device that runs the program, else it stays with its parent
-    # (every candidate eligible, and only a device other than the parent's with room)
+    # (every candidate eligible, and only a device other than the parent's with room; both runners take part in the
+    # moves, `capacity.move`, ADR-1284 decision 6)
+    keys.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
     monkeypatch.setattr(child_placement, "room", lambda _connection, item, _now: item.device_id != keys.device.id)
-    monkeypatch.setattr(capacity_room, "eligible", lambda found, _now: [(item, 0) for item in found])
+    room_fit = Fit(level=3, new_vm=True, slots_free=1, pending_new_vms=0)
+    monkeypatch.setattr(capacity_room, "eligible", lambda found, _now: [(item, room_fit) for item in found])
     parent = UUID(keys.device.id)
 
     def child_device() -> UUID | None:
