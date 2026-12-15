@@ -25,6 +25,7 @@ from tests.platform.hub.models.test_access import _further
 from tests.platform.hub.urgency.support import (
     Figures,
     audits,
+    figure_at,
     holds,
     no_platform,
     now,
@@ -298,6 +299,8 @@ def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None
         assert store.task_hold(connection, task)["figure"] is None  # type: ignore[index]
     # an older computation changes nothing, a newer one replaces the stored figure
     _keep(keys, rule.FABLE, (9.0, held.now), held.now)
+    with keys.hub.pool.connection() as connection:
+        assert store.task_hold(connection, task)["figure"] is None  # type: ignore[index]
     _keep(keys, rule.FABLE, (4.5, later), later)
     with keys.hub.pool.connection() as connection:
         again = store.task_hold(connection, task)
@@ -422,7 +425,9 @@ def test_my_subscriptions_name_the_most_held_organizations_first(keys: Keys, mon
     assert sorted(read_for, key=str) == sorted([scene, first, second], key=str)
 
 
-def test_the_figures_are_computed_for_the_organizations_with_an_open_hold(keys: Keys) -> None:
+def test_the_figures_are_computed_for_the_organizations_with_an_open_hold(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`keep_figures` (the sweep): both variants of every organization with an open hold of a live session, with the
     one computation of the summary; the reads then name them."""
     _further(keys, keys.bill.scene.writer.id, 95.0)
@@ -447,6 +452,15 @@ def test_the_figures_are_computed_for_the_organizations_with_an_open_hold(keys: 
     [org] = mine["orgs"]
     assert (org["org_id"], org["held"]) == (keys.org, 1)
     assert org["general"] == org["fable"] == pytest.approx(5.0)
+    # each variant keeps its own figure
+    monkeypatch.setattr(rule, "org_figures", lambda *_args: (figure_at(5.0, later), figure_at(7.0, later)))
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert store.keep_figures(connection, later, None) == 1
+    assert keys.rows("SELECT variant, free_percent FROM hub.urgency_figure ORDER BY variant") == [
+        ("fable", 7.0),
+        ("general", 5.0),
+    ]
+    monkeypatch.undo()
     # an organization without any subscription figure: both variants stored as none
     keys.execute("UPDATE hub.urgency_hold SET org_id = %s", uuid7())
     with keys.hub.pool.connection() as connection, connection.transaction():
