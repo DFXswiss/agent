@@ -4059,6 +4059,15 @@ def test_the_ready_rule_refuses_the_hubs_order_without_both_reviews_of_the_head(
     assert text is not None
     assert f"refused it (ready_rule={code}, ADR-1298)" in text
     assert HEAD in text
+    # without `told` (its default): still nothing sent, the refusal only in the log
+    quiet_lines: list[str] = []
+    quiet = readier(monkeypatch, refuse=code)
+    env = SimpleNamespace(log=quiet_lines.append)
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is False
+    assert quiet.checked == [(REPO, 5, HEAD)]
+    assert mutations(quiet) == []
+    assert any(f"ready_refused session_id={TARGET.session_id} code={code}" in line for line in quiet_lines)
+    assert not any("readied" in line for line in quiet_lines)
 
 
 @pytest.mark.parametrize(
