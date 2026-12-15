@@ -1,0 +1,186 @@
+# ADR-1316: Hub work runs only on the hub - runner devices run CI, sessions and VMs
+
+Status: Accepted (2026-12-15; rule E-88 of the owner).
+The open decisions D-1 to D-6 of section 9 wait for the owner; until they are taken, the work packages that depend on them are not built.
+
+- [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-62](../KONZEPT.md#e-62), [E-83](../KONZEPT.md#e-83), [E-60](../KONZEPT.md#e-60)
+- Deviates from DESIGN.md: no
+- Summary: A runner device does exactly three things: it runs CI jobs, it runs the sessions of tasks and it runs Ubuntu VMs, plus only what these strictly need.
+  Everything else is coordination and runs on the hub and nowhere else: every GitHub read and write for coordination, telling sessions, scheduling, cleanup, audits and every periodic or background job that does not execute a task.
+  The hub decides and carries out coordination itself, with its own GitHub credentials and its own rate-limit budget; a read failure is shown loudly with GitHub's error and the account's quota, never as a silent wait.
+  There is no device fallback.
+  The inventory `runner-coordination-inventory.md` lists every job and module of the device with its class and the work packages P1 to P12 that move the coordination; the guard `tests/platform/test_runner_coordination.py` fails on every new coordination shape on the device.
+
+The owner, 2026-12-15:
+
+> Hub work has to happen on the hub and nowhere else.
+
+Later the same day:
+
+> Hub work happens on the hub and nowhere else.
+> If any other activity that has nothing to do with executing tasks lives on the runner devices, it must be corrected completely.
+> The central coordination is the hub; the runners do CI, Claude sessions and Ubuntu VMs.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+Amends:
+
+- [ADR-820](820-a-device-decides-nothing.md): its split "the hub decides, the device carries out" no longer holds for coordination (section 7).
+- [ADR-538](538-a-runner-is-only-hardware.md) §1 and §6: a runner device takes orders only for the three kinds of execution; the branch keeper's round that §6 keeps on the runner moves to the hub.
+- [ADR-695](695-auto-merge-per-task-and-pull-request.md) §5 and §10: the hub merges itself; "the watching device carries the merge out" is replaced.
+- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): the hub's GitHub access is no longer read-only once the owner decides D-1.
+
+## Context
+
+### The incident of 2026-12-15
+
+From 18:30 to 19:10 UTC auto-merge stayed `waiting - unread` for ten finished pull requests.
+The chain in the code (line numbers of `develop` 6bb135b, paths below `src/`):
+
+- The device's pull request watch (`agent_runner/github/watch.py`, run by the loop `github_branch_keeper` of `github/tasks.py` every tick of 120 seconds) handles each assigned link in `_one`.
+- `_one` first runs `_link_round`, which reads the pull request with the session's identity; when that client's budget is low (`client.low()`, `watch.py` lines 1189 to 1192), only `_link_round` ends, with `checking` and the reason `quota`.
+- `_one` then calls `_auto_merge` for every link that is an auto-merge candidate, whatever `_link_round` found (`watch.py` lines 1487 to 1489).
+- `_auto_merge` reaches `automerge.facts_of`, which reads the facts of the head (`read_facts`) through `merger_client`, a client of the merge account (`automerge.py` lines 1683 to 1717); neither checks `client.low()`, so the facts reads go on spending the bucket while it is low.
+- With the bucket spent such a read fails as `rate_limited`, either from GitHub's own refusal (`client.py` lines 631 to 634) or from the device's closed rate gate, which refuses it locally without sending it when the wait exceeds 60 seconds (`RATE_WAIT_MAX_S`, `client.py` lines 92 and 530 to 542).
+- `facts_of` catches every exception, logs only its type and returns `None` (`automerge.py` lines 1715 to 1717).
+- The hub turns `facts is None` into `waiting` with the reason `unread`, without the error and without the quota (`agent_hub/automerge/conditions.py` lines 240 and 241, `agent_hub/automerge/store.py` lines 695 to 703).
+- `agent-platform pr show` reads through the device request `github.pull_status` whenever the kept state is missing or not current (`agent_platform/pulls.py` lines 43 and 44; `_with_states` reads stale states by default, `read_stale=True`, lines 613 and 631), with `--fresh` and for every kept conflict (lines 47 and 48, 780 to 782).
+- `pr list --fresh` (lines 44 and 45) and `pr fix-conflicts` read through the same device request (`agent_runner/github/pull_status.py`), and all of them failed the same way.
+
+The merge account is the company GitHub record the workgroup's auto-merge switch names (`hub.auto_merge_release.identity_id`), which the hub accepts only as a `github` credential record owned by the organization and enabled for the workgroup (`agent_hub/automerge/store.py` lines 908 to 915).
+The device opens it as such a company record (`automerge.identity_data`, owner kind `org`) with `ops.identity_client`, scoped to the link's repository.
+A company record holds either a token or a GitHub App with its installations ([ADR-681](681-github-app-company-identity.md) section 1); with the App form every `github.*` operation of an enabled workgroup acts with tokens of the same installation, which share one rate limit.
+Which form the DFX record holds is sealed for the organization's devices; the code does not show it, and the hub's table of App records was not read for this decision.
+
+Proven:
+
+- The installation 189561978 of the company's GitHub App, with a limit of 7850 requests per hour, was spent at 14:12, 19:12 and 19:35 UTC on 2026-12-15, as the platform's quota answers of that day name it.
+- The facts reads of the watch were the largest consumer measured in the analysis of pull request #1309 (about 15 to 30 REST requests per candidate on every tick of 120 seconds).
+
+Not proven:
+
+- No count of requests per consumer exists from production; the share of the facts reads is the analysis of #1309, not a measurement.
+- The device's logs of that time (`auto_merge unread ... error=<type>`) could not be read, so the type of the exception behind each `unread` is inferred from the spent bucket, not seen.
+
+Nobody could see why ten finished pull requests did not merge: the device read and failed silently, and the hub showed a reason without a cause.
+
+### Why ADR-820 did not prevent it
+
+ADR-820 took every decision off the device and left the execution there: "the hub decides, the device carries out".
+For coordination that split puts the GitHub reads, the writes and the timing on the device, with the device's credential and the device's share of a bucket that the sessions use as well.
+The hub then decides on facts it did not read and cannot explain.
+Rule E-88 removes the split for coordination: the hub decides and carries it out.
+
+## Decision
+
+### 1. What a runner device does
+
+A runner device does exactly three things:
+
+1. it runs CI jobs (the check itself, in a VM the hub orders);
+2. it runs the sessions of tasks (the agent program in a session VM, its operations, prompts, subagents and model access);
+3. it runs Ubuntu VMs (work VMs, guests, the pool).
+
+Beside these it does only what they strictly need: pairing, heartbeat and capacity, receiving its own jobs and reporting their results, and the support of ADR-820 §3 (transport, local store, retention of its own files, metrics, self-check).
+
+### 2. What is coordination
+
+Everything else is coordination and belongs on the hub only, in particular:
+
+- every GitHub read and write for coordination: the state of a pull request, the pull request watch, the auto-merge facts, the merge, the ready marking, the dispatch of the CI gate, conflict detection and the instructions about conflicts;
+- telling sessions: every notice to a session that is not the answer of its own operation;
+- scheduling, cleanup jobs and audits;
+- every periodic or background job that does not execute a task.
+
+A session operation (`github.merge`, `github.get_pull_request` and the others) that a session requests is execution: it runs on the device that runs the session, for that session, with the identity of the task.
+A side effect of a session operation that serves coordination (for example the gate dispatch of `pull_update.start_gate`) is coordination.
+
+### 3. The hub carries out coordination itself
+
+- The hub reads and writes GitHub for coordination with its own credentials, never through a device.
+- The hub keeps its own rate-limit budget per credential, coalesces its reads and holds them on GitHub's limits, as ADR-1137 section 3 does for the core repositories (its rate budget, the coalescing of reads per pull request and its guard with the state `throttled`).
+- New beyond ADR-1137: the hub caches what it read and asks GitHub with conditional requests (`ETag` with `If-None-Match`), so an unchanged answer costs no request of the budget.
+- Coordination never spends the bucket of the sessions.
+
+### 4. Read failures are loud
+
+- Every read failure of coordination is stored with GitHub's error (status, message, the request) and the account's quota (remaining, limit, reset), and shown wherever the result is shown.
+- A coordination state never says "unread" or "waiting" without the cause: the reason names the failed read, its error and the quota.
+- A session or a person who waits for coordination sees the cause at once, never a silent wait.
+
+### 5. No device fallback
+
+- There is no path on which a device carries out coordination when the hub cannot.
+- Where the hub cannot carry it out, the coordination fails visibly on the hub (section 4).
+
+### 6. The guard and the inventory
+
+- [runner-coordination-inventory.md](../runner-coordination-inventory.md) lists what the runner's registries hold, every device route its code names and every module that calls GitHub, with its class (`execution:CI`, `execution:session`, `execution:VM`, `execution:support`, `credential`, or the work package of coordination), what moves where, and the work packages P1 to P12.
+- `tests/platform/test_runner_coordination.py` reads the runner's own registries (`agent_runner.registry`), so a name is the one the runner runs however a module builds it, and scans the source of `src/agent_runner`, `src/agent_guest` and the legacy modules the runner imports (the list of ADR-820 section 1).
+  It fails on every entry the files of `tests/platform/runner_coordination/` do not name:
+  - a daemon task (`<area>/tasks.py:TASKS`);
+  - a device request kind (`<area>/requests.py:HANDLERS`);
+  - a reconcile step (`<area>/reconcile.py:STEPS`);
+  - a WebSocket hint kind (`<area>/hints.py:HANDLERS`);
+  - a route of the hub's device API (a string starting with `/v1/device/`);
+  - a module that calls GitHub (a GitHub API path, a GraphQL call or an identity client).
+- An entry of execution is listed in `execution.json` with its class; an entry of coordination in the file of its work package (`P1.json` to `P12.json`, `P11a.json`), as `runner_decisions/` does for ADR-820, so parallel packages never edit the same file.
+- Each package file has its own `ceiling`, equal to its entries, which only goes down: `tests/platform/test_runner_coordination_ceiling.py` compares every package file with the merge base on `origin/develop` and fails when its `ceiling` or its entries grew; a package file the base does not have counts from zero.
+- A listed entry the guard no longer finds fails as well, so the lists shrink with every move.
+- The scan is a net, not a proof; the review rule of `REVIEW.md` ("Hub work runs only on the hub") covers what it cannot see.
+
+### 7. Amended decisions
+
+- **ADR-820**: the device still decides nothing (E-76 stays); for coordination it also carries out nothing.
+  Section 4 ("the hub sends the result") and section 7 apply to execution only; the timing of the branch keeper's round, which section 7 moves to the hub and leaves to the runner to carry out, moves to the hub as a whole.
+  Every item of `runner-logic-inventory.md` that belongs to coordination moves with the work package of this decision that moves its job, not with its ADR-820 package.
+- **ADR-538 §1**: a runner device "takes orders" only for the three kinds of section 1.
+  **ADR-538 §6**: the branch keeper's round, which §6 keeps on the runner, leaves the runner (P9).
+- **ADR-695**: "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges"; the merge account acts from the hub (P6, which needs D-1).
+- **ADR-1137**: the hub's reader stays read-only; a write credential on the hub is open decision D-1.
+- **[E-62](../KONZEPT.md#e-62) and KM-36** (`key-model.md`): a hub-held write credential for GitHub would be a further exception beside the read-only App of E-83; it is open as D-1 and not created by this decision.
+- **[E-76](../KONZEPT.md#e-76)** and **[E-78](../KONZEPT.md#e-78)**: sharpened by E-88; a device that only runs CI, sessions and VMs is the "plain, interchangeable VM host" of E-78.
+
+### 8. The work packages
+
+Each package is its own pull request; it removes its entries from its own file `tests/platform/runner_coordination/<package>.json`, lowers that file's `ceiling` and moves nothing else.
+The inventory lists them with their items:
+
+- P1: delete the device reader of ADR-1035 (`github/overview.py`, `/v1/device/repo-overview`).
+- P2: `pr show`, `pr list` and `pr fix-conflicts` answer from the hub's state; the request kind `github.pull_status` goes.
+- P3: the watch's state comes from the hub's reader (ADR-1137) instead of the device's reads.
+- P4: a generic route for orders from the hub to a session; the hub writes every notice, also those the device writes itself today (the watch's `_told`, `automerge.tell_text` with the device's own notices, the keeper's `notice_of`, the monitor notices).
+- P5: the auto-merge facts are read on the hub, with loud read errors (section 4).
+- P6: the auto-merge is carried out on the hub (needs D-1).
+- P7: the pull request text rule runs on the hub.
+- P8: outcomes and obligations of merged pull requests come from the hub's state.
+- P9: the branch keeper and the moved-target check run on the hub (D-4, D-5).
+- P10: the approval gate runs as a job of the hub (needs D-1 for its check run `agent/approval`, and D-3 for what of the central executor it takes).
+- P11a: the coordination part of the CI controller moves to the hub (needs D-1 for its statuses, check runs and gate dispatches).
+- P11b: the CI job queue lives on the hub (WP-20 of ADR-820, E-78); D-6 decides how a CI job gets its code.
+- P12: the rest: the alarms of the App webhooks, the trimmed event feed, the operator audit, WP-12 (the mode drivers) and WP-34 (the Telegram bridge).
+
+### 9. Open decisions for the owner
+
+The owner is being asked; none of these is decided here.
+
+- **D-1 A write credential on the hub.**
+  Merge, ready marking and gate dispatch need a GitHub credential that can write, and so do check runs and commit statuses: the approval gate writes the check run `agent/approval`, and the CI controller writes statuses and check runs and dispatches the gate (`src/agent_runner/ci/github.py` lines 22, 79 and 83).
+  P6, P10 and P11a need it.
+  Recommended: a second GitHub App that only the hub holds, with only the write permissions these need, beside the read-only App of ADR-1137.
+- **D-2 Repositories that are not core repositories.**
+  ADR-1137 reads only the core repositories; whether and how the hub coordinates the pull requests of other repositories is open.
+- **D-3 What of the central executor of ADR-538 moves into the hub.**
+  Credential functions stay with the central executor today; which of them serve coordination and move is open.
+- **D-4 The branch keeper's commits.**
+  The branch keeper writes merge commits on the branches of tasks; whether the hub writes them or a session is told to is open.
+- **D-5 The moved-target check.**
+  It reads the text of a session's turn end, which the hub must not read; where it runs is open.
+- **D-6 How CI jobs get code without a device credential.**
+  A CI job checks out the head it tests; how it gets the code without a credential on the device is open.
+
+## Consequences
+
+- No behaviour changes with this decision itself; the work packages move the coordination.
+- A pull request that adds coordination to `src/agent_runner` or `src/agent_guest` fails the guard or is a defect of the review.
+- Until P5 and P6, auto-merge still depends on the device's reads; the incident can repeat until then.

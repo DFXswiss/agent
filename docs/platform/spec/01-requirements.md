@@ -1800,6 +1800,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): No API call of the hub takes longer than 100 ms at the hub, measured as ADR-1191 section 2 defines it, for every request of every route and every database statement behind it; work that needs longer is rebuilt, the bound is never raised, only the owner exempts a call, and a call over the bound is a bug fixed in its own pull request.
   - Status: offen
   - Where: [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (rule, measure, allowed rebuilds, requirements of the enforcement); the open calls and contradictions at the snapshot of ADR-1191 section 6 in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-88
+  - Ref: [E-88](../KONZEPT.md#e-88)
+  - Rule (short): A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs, plus only what these strictly need; every other activity is coordination and runs on the hub only, which decides and carries it out with its own GitHub credentials and rate-limit budget, shows every read failure with GitHub's error and the quota, and has no device fallback.
+  - Status: offen
+  - Where: [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (rule, boundary, open decisions D-1 to D-6); [runner-coordination-inventory.md](../runner-coordination-inventory.md) (jobs, modules, work packages P1 to P12); the guard `tests/platform/test_runner_coordination.py`
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 
