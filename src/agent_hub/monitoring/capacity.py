@@ -353,6 +353,12 @@ def device_steps(
     return found
 
 
+DEVICE_LINES = 3
+"""The most devices the chart draws a line for beside the total (`DEVICE_LINES` of the web's
+`core/monitoring/capacity.ts`): with more devices listed, the answer leaves every device's points out
+(`device_points` false), so it holds at most this many devices times the window's steps of device points."""
+
+
 @dataclass(frozen=True)
 class Member:
     """A device of the organization in a window: since when it was the org's device (`since`, the receipt of the log
@@ -416,17 +422,19 @@ def capacity(connection: Connection, org: UUID, user: UUID, window: Window) -> d
         plan = device_plan(window, *progress(connection), steps_progress(connection))
         found = device_steps(connection, [device.device_id for device in devices], window, plan)
     moments = window.moments()
+    lines = len(devices) <= DEVICE_LINES
     shown = []
     free: list[list[float | None]] = [[] for _ in moments]
     for device in devices:
-        points: list[list[Any]] = [[moment, None] for moment in moments]
+        points: list[list[Any]] = [[moment, None] for moment in moments] if lines else []
         counted = device.steps(window)
         # only the steps of its membership the device sent samples in; each step's list keeps the order of the devices
         for index, values in found.get(device.device_id, {}).items():
             if index in counted:
                 value = device_free(values[0], device.cpus, values[1], values[2])
                 free[index].append(value)
-                points[index][1] = _percent(value)
+                if lines:
+                    points[index][1] = _percent(value)
         name = {} if device.name_hint is None else {"name_hint": device.name_hint}
         shown.append({"device_id": device.device_id, **name, "cpus": device.cpus, "points": points})
     return {
@@ -435,6 +443,7 @@ def capacity(connection: Connection, org: UUID, user: UUID, window: Window) -> d
         "available": [[moment, len(free[index])] for index, moment in enumerate(moments)],
         "devices": shown,
         "devices_truncated": truncated,
+        "device_points": lines,
     }
 
 

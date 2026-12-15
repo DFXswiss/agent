@@ -255,6 +255,37 @@ def test_the_steps_of_a_member(watch: Watch) -> None:
     assert capacity.Member("d", None, 8, found.start + step / 4, found.start + step / 2).steps(found) == range(1, 1)
 
 
+def test_above_the_device_lines_the_devices_carry_no_points(watch: Watch, migrated_db: HubDatabase) -> None:
+    """With more devices than the chart draws lines for, the answer leaves every device's points out; the total and
+    the available devices stay the same."""
+    found = window(watch, "1h")
+    devices = [watch.own, watch.shared]
+    for _ in range(capacity.DEVICE_LINES - 1):
+        added = watch.world.device()
+        watch.world.join(watch.mine, added, wgs={watch.mine.default_wg: "device"})
+        devices.append(added)
+    _restamp(
+        migrated_db,
+        "UPDATE hub.membership_entry SET received_at = received_at - interval '100 days' WHERE received_at > %s",
+        watch.now() - timedelta(days=1),
+    )
+    for device in devices:
+        cpus(watch, device, 4)
+        device_sample(watch, device, found.start, 1.0, 2000)
+    body = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
+    assert len(body["devices"]) == capacity.DEVICE_LINES + 1
+    assert body["device_points"] is False
+    assert all(device["points"] == [] for device in body["devices"])
+    assert values(body["available"])[0] == capacity.DEVICE_LINES + 1
+    assert values(body["points"])[0] == pytest.approx(100 * 0.375 ** (capacity.DEVICE_LINES + 1))
+    # at the line limit every device carries its points
+    retire(watch, devices[-1], found.start - timedelta(seconds=1))
+    limited = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
+    assert len(limited["devices"]) == capacity.DEVICE_LINES
+    assert limited["device_points"] is True
+    assert [values(device["points"])[0] for device in limited["devices"]] == [37.5] * capacity.DEVICE_LINES
+
+
 def test_the_cap_of_the_device_list_is_said(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     body = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
     assert len(body["devices"]) == 2

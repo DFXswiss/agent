@@ -890,6 +890,7 @@ The hub keeps no history of the presence itself (`hub.device_presence` holds onl
 A device without a sample in a step is not available in it and is left out of that step's product.
 Gaps: a step in which no device is available is null; a step in which an available device has no figure (its sample measured no CPU or no memory, its capacity names no `cpus`, or a share is null by the rule above) is null as a whole, never 0 and never 100, because the product without that device would claim it free.
 The answer also names, per device, its own device-free value per step (null where it was not available or had no figure), and per step how many devices were available.
+The chart draws a line per device only for at most 3 devices (`DEVICE_LINES` of the web and of `agent_hub.monitoring.capacity`); with more devices listed the hub leaves every device's points out and says so (`device_points` false, each `points` empty), so the answer holds at most 3 devices times the window's steps of device points beside the total.
 
 **Runner capacity per person (chart 2).**
 The measured CPU of the sessions and work VMs (test runs included) of the organization in the window, per person: CPU core-seconds, the CPU in cores (`cpu_ratio`) integrated over the time its samples cover.

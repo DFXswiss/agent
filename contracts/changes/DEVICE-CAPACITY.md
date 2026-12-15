@@ -20,6 +20,14 @@ Their read-log actions are `read.monitoring.capacity` and `read.monitoring.runne
 While the switch is off, the hub is built without both routes, which answer like any unknown path (`404 not_found`).
 Every figure is the hub's (`agent_hub.monitoring.capacity`): the free percent of each device and of the organization per step, the number of available devices, and per person the measured CPU core-seconds with their parts, counts, mean cores and share.
 
+## `GET /v1/monitoring/capacity`: `device_points` and the devices of their time (follow-up of #1234)
+
+- New required boolean `device_points`: false when more devices are listed than the chart draws lines for (3, `agent_hub.monitoring.capacity.DEVICE_LINES`, the web's `DEVICE_LINES`); then every device's `points` is an empty list.
+  The answer thus holds at most 3 x 360 device points beside the total instead of up to 10 000 x 360.
+  The web reads `devices` and `devices_truncated` as before; an empty `points` parses as a device without points, and the chart drew no device line above 3 devices already, so the hub and the web may be updated in any order.
+- `devices` names the devices that were devices of the organization in the window, also one retired or removed since: a device counts only in the steps that lie wholly within its membership (the receipts of the log entries `org_member.joined_seq` and `removed_seq`) and start before it was retired, so a past step no longer changes when a device leaves.
+- The newest steps of `24h` and longer, after the bucket the rollup pass reached, are read from the raw samples instead of answering null.
+
 ## `GET /v1/config`: `features.device_capacity_charts` (additive)
 
 `api/config.response.json` gets the optional boolean `features.device_capacity_charts`.

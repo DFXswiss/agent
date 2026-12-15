@@ -195,7 +195,9 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/support": "structural: one release per workgroup at most, the support roster (administrative)",
     "/v1/monitoring/series": "capped:20000",
     "/v1/monitoring/job": "capped:4320",  # JOB-TIMELINE: the points of one job's timeline (folded by the helper)
-    # 08-monitoring.md section 6.3: the devices of the device list (DEVICES_MAX), each with at most 360 steps
+    # 08-monitoring.md section 6.3: devices x steps - at most the devices of the device list (DEVICES_MAX, 10 000)
+    # times their points, which only DEVICE_LINES (3) devices carry (`device_points`), so at most 3 x 360 device
+    # points beside the 2 x 360 of the total and the available devices; the largest list is the devices
     "/v1/monitoring/capacity": "capped:10000",
     "/v1/monitoring/runner-usage": (
         "structural: one entry per person whose sessions of the organization measured CPU in the window (the people"
