@@ -78,7 +78,8 @@ def test_the_app_discovers_both_registries_when_it_is_built(
     fields._state.clear()
     reader._state.clear()
     with contextlib.contextmanager(start_hub)(hub_config, hub_pool, clock):
-        assert list(fields._state["fields"])[:6] == [
+        assert list(fields._state["fields"])[:7] == [
+            "rank",
             "status",
             "urgency",
             "assignee_id",
@@ -95,7 +96,8 @@ def test_the_app_discovers_both_registries_when_it_is_built(
         patch.setattr(fields, "merge_mappings", lambda _point: {"Bad Name": 1})
         with pytest.raises(RegistryError, match=r"task_fields\.py FIELDS"):
             create_app(hub_config, pool=hub_pool, clock=clock, run_jobs=False)
-    assert list(fields.configure())[:6] == [
+    assert list(fields.configure())[:7] == [
+        "rank",
         "status",
         "urgency",
         "assignee_id",

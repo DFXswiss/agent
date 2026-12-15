@@ -170,6 +170,18 @@
       "device_pull": false
     },
     {
+      "kind": "board.profile",
+      "body": "events/board.profile.json",
+      "scopes": [
+        "org"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": false
+    },
+    {
       "kind": "whiteboard.entry",
       "body": "events/whiteboard.entry.json",
       "scopes": [
@@ -537,6 +549,18 @@
       ],
       "max_ct_bytes": 262144,
       "device_pull": false
+    },
+    {
+      "kind": "pr.fix_instruction",
+      "body": "events/pr.fix_instruction.json",
+      "scopes": [
+        "wg"
+      ],
+      "authors": [
+        "device"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": true
     },
     {
       "kind": "milestone.profile",

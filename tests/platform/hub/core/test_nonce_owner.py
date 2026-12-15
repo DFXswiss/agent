@@ -73,15 +73,11 @@ def test_every_nonce_names_the_owner_of_its_key(hub: HubHarness) -> None:
             "SELECT DISTINCT owner_kind, owner_id::text FROM hub.request_nonce WHERE nonce = 'n2'"
         ).fetchall()
     assert later == [("user", str(user))]
-    # the archive keeps the owner with the nonce
+    # a purged nonce leaves no copy since decision B (migration 20261214164822_narrow_archives); the export of the live
+    # nonces selects by the owner columns above
     hub.clock.advance(601)
     assert purge_nonces(hub.pool, hub.clock()) == 12
-    moved = {
-        (row["key_id"], row["nonce"]): (row["owner_kind"], row["owner_id"])
-        for row in archived(hub.pool, "request_nonce")
-    }
-    assert moved[(keys["agent"], "n2")] == ("user", user)
-    assert moved[(keys["root"], "n1")] == ("hub", None)
+    assert archived(hub.pool, "request_nonce") == []
 
 
 def test_a_stored_owner_is_kept(hub: HubHarness) -> None:

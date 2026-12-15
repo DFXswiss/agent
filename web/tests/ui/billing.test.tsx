@@ -89,6 +89,18 @@ describe('credit and usage', () => {
     );
   });
 
+  it("shows the Mac's hour alone when the hub names no number of packages for it", async () => {
+    const t = await credWorld();
+    const customer = { tokens: [], per_package_hour: 1.25, mac_usd_per_hour: 8.75, hourly: [] };
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, () => ({
+      ...BILLING,
+      price_list: { ...BILLING.price_list, customer },
+    }));
+    act(() => setActiveOrg(t.store, t.org));
+    mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
+    expect(await screen.findByTestId('billing.prices.mac')).toHaveTextContent(/^Dedicated Mac: \$8\.75 per hour$/);
+  });
+
   it('shows the section on the page "Credit and usage" of the organization (/o/:org/billing)', async () => {
     const t = await credWorld();
     t.client.on(`GET /v1/orgs/${t.org}/billing`, () => BILLING);

@@ -29,6 +29,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
 import { PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
+import { PullsObligationsScreen } from '../../src/ui/screens/pulls/PullsObligationsScreen';
 import { PullsScreen } from '../../src/ui/screens/pulls/PullsScreen';
 import { routes } from '../../src/ui/screens/pulls/routes';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -113,6 +114,8 @@ const SCREEN = [
   { path: '/o/:org/w/:wg/pulls', element: <PullsScreen /> },
   { path: '/o/:org/pulls/all', element: <PullsAllScreen /> },
   { path: '/o/:org/w/:wg/pulls/all', element: <PullsAllScreen /> },
+  { path: '/o/:org/pulls/obligations', element: <PullsObligationsScreen /> },
+  { path: '/o/:org/w/:wg/pulls/obligations', element: <PullsObligationsScreen /> },
   { path: '/o/:org/t/:task', element: <p data-testid="task-page">task</p> },
 ];
 
@@ -163,6 +166,8 @@ describe('registration', () => {
       '/o/:org/w/:wg/pulls',
       '/o/:org/pulls/all',
       '/o/:org/w/:wg/pulls/all',
+      '/o/:org/pulls/obligations',
+      '/o/:org/w/:wg/pulls/obligations',
     ]);
     expect(nav).toEqual([
       {
@@ -171,7 +176,13 @@ describe('registration', () => {
         to: '/o/:org/pulls',
         labelKey: 'pullnav.nav',
         category: 'work',
-        also: ['/o/:org/w/:wg/pulls', '/o/:org/pulls/all', '/o/:org/w/:wg/pulls/all'],
+        also: [
+          '/o/:org/w/:wg/pulls',
+          '/o/:org/pulls/all',
+          '/o/:org/w/:wg/pulls/all',
+          '/o/:org/pulls/obligations',
+          '/o/:org/w/:wg/pulls/obligations',
+        ],
       },
     ]);
     expect(tab).toMatchObject({ id: 'pulls', labelKey: 'pulls.tab', Component: PullsTab });
@@ -945,6 +956,39 @@ describe('situation view line', () => {
       </AppEnvProvider>,
     );
   }
+
+  it('shows what a merge left open in the catalog’s words, in the line and in the row (ADR-1153)', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 3, pr_open: 0 }) as TaskRow]);
+    const refs = [1, 2, 3].map((number): PullRef => ({ repo: 'Org/App', number }));
+    const rows = await Promise.all(refs.map((ref) => sealedRow(t, { task: TASK, ref })));
+    const merged = { outcome: 'merged', outcome_at: ENDED_AT };
+    const owed = (state: string) => ({ state, opened_at: ENDED_AT, fix: null });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
+      items: [
+        { ...rows[0]!, ...merged, obligation: owed('review') },
+        { ...rows[1]!, ...merged, obligation: owed('fix') },
+        { ...rows[2]!, ...merged, obligation: owed('met') },
+      ],
+      next_cursor: null,
+    }));
+    line(t, false, 'de');
+    await waitFor(() => expect(screen.getAllByTestId('attention.pull')).toHaveLength(3));
+    const shown = screen.getAllByTestId('attention.pull.obligation');
+    expect(shown.map((node) => node.dataset.obligation)).toEqual(['review', 'fix']); // a met one shows nothing
+    expect(shown[0]).toHaveTextContent('Gemergt, Review ausstehend');
+    expect(shown[1]).toHaveTextContent('Gemergt, Behebung ausstehend');
+    cleanup();
+    mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.obligation')).toHaveLength(2));
+    const words = screen.getAllByTestId('pulls.obligation.label');
+    expect(words.map((node) => [node.dataset.state, node.dataset.tone])).toEqual([
+      ['review', 'warn'],
+      ['fix', 'warn'],
+    ]);
+    expect(words[0]).toHaveTextContent('Merged, review pending');
+    expect(words[1]).toHaveTextContent('Merged, fix pending');
+  });
 
   it('names the linked pull requests of the entry and fixes a conflict from there', async () => {
     const t = await taskWorld();
@@ -1775,6 +1819,151 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(screen.getByTestId('pulls.all.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls`);
     fireEvent.click(screen.getByTestId('pulls.all.back'));
     expect(await screen.findByTestId('pulls.screen')).toBeInTheDocument();
+  });
+
+  it('leads to the merged pull requests with reviews or fixes pending, which the hub lists on their own (ADR-1153)', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const open = await sealedRow(t, { task: TASK, ref: { repo: 'o/r', number: 1 } });
+    const owedRows = await Promise.all(
+      [2, 3].map((number) => sealedRow(t, { task: TASK, ref: { repo: 'o/r', number } })),
+    );
+    const merged = { outcome: 'merged', outcome_at: ENDED_AT };
+    const owed = (state: string) => ({ state, opened_at: ENDED_AT, fix: null });
+    // the hub answers the open list and the list of the open obligations apart: a merged link is in the second only
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) =>
+      target.includes('state=obligation')
+        ? {
+            items: [
+              { ...owedRows[0]!, ...merged, obligation: owed('review') },
+              { ...owedRows[1]!, ...merged, obligation: owed('fix') },
+            ],
+            next_cursor: null,
+          }
+        : { items: [open], next_cursor: null },
+    );
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const link = await screen.findByTestId('pulls.obligations.link');
+    expect(link).toHaveTextContent('Merged, reviews or fixes pending');
+    expect(link).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls/obligations`);
+    await waitFor(() => expect(shown()).toEqual(['o/r#1']));
+    fireEvent.click(link);
+    expect(await screen.findByTestId('pulls.obligations.title')).toHaveTextContent('Merged pull requests of');
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}/pulls/obligations`);
+    await waitFor(() => expect(shown()).toEqual(['o/r#2', 'o/r#3']));
+    expect(screen.getByTestId('pulls.obligations.explain')).toHaveTextContent('A merge never waives Review 2');
+    expect(screen.getAllByTestId('pulls.obligation.label').map((node) => node.dataset.state)).toEqual([
+      'review',
+      'fix',
+    ]);
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).map((call) => call.target)).toContain(
+      `/v1/workgroups/${t.wg}/pr-links?state=obligation&limit=100`,
+    );
+    // the search matches the pull request's address; the way back leads to the landing page
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '#3' } });
+    await waitFor(() => expect(shown()).toEqual(['o/r#3']));
+    expect(screen.getByTestId('pulls.obligations.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls`);
+    fireEvent.click(screen.getByTestId('pulls.obligations.back'));
+    expect(await screen.findByTestId('pulls.screen')).toBeInTheDocument();
+  });
+
+  it('says so when no merged pull request has reviews or fixes pending', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/pulls/obligations`);
+    expect(await screen.findByTestId('pulls.empty')).toHaveTextContent(
+      'No merged pull request of this workgroup has reviews or fixes pending.',
+    );
+  });
+
+  it('searches the merged pull requests, shows a failed "Load more" above them and leads to another workgroup', async () => {
+    const t = await taskWorld();
+    const one = await idOf('wg pulls obligations');
+    await t.world.batch(t.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    t.client.on(`GET /v1/scopes/${one}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    const merged = {
+      outcome: 'merged',
+      outcome_at: ENDED_AT,
+      obligation: { state: 'review', opened_at: ENDED_AT, fix: null },
+    };
+    const owed = { ...(await sealedRow(t, { task: TASK, ref: A })), ...merged };
+    // a link without details (no sealed body): no address to search
+    const bare = { ...(await sealedRow(t, { task: TASK, ref: B })), ...merged, tag: 'legacy-tag', sealed: null };
+    const later = { ...(await sealedRow(t, { task: TASK, ref: { repo: 'o/r', number: 4 } })), ...merged };
+    let fail = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      if (!target.includes('cursor=')) return { items: [owed, bare], next_cursor: 'c1' };
+      if (fail) throw new HubError('unavailable', 503);
+      return { items: [later], next_cursor: null };
+    });
+    t.client.on(`GET /v1/workgroups/${one}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls/obligations`);
+    await waitFor(() => expect([...shown()].sort()).toEqual(['', 'Org/App#7']));
+    // the search matches the address; the link without details has none
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '#7' } });
+    await waitFor(() => expect(shown()).toEqual(['Org/App#7']));
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    await waitFor(() => expect(shown()).toHaveLength(2));
+    // a failed further page stands above the rows already loaded, with "Try again"
+    const more = await screen.findByTestId('pulls.obligations.rows.load-more');
+    await waitFor(() => expect(more).toBeEnabled());
+    fireEvent.click(more);
+    const failed = await screen.findByTestId('pulls.error.list');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(within(screen.getByTestId('pulls.obligations.intro')).getByTestId('pulls.error.list')).toBe(failed);
+    expect(shown()).toHaveLength(2);
+    fail = false;
+    fireEvent.click(screen.getByTestId('pulls.reload'));
+    await waitFor(() => expect(screen.queryByTestId('pulls.error.list')).toBeNull());
+    const next = await screen.findByTestId('pulls.obligations.rows.load-more');
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+    await waitFor(() => expect(shown()).toHaveLength(3));
+    // the level bar of the workgroups the user reads leads to the same list of the other one
+    const levels = within(screen.getByTestId('pulls.obligations.intro')).getAllByTestId('pulls.level');
+    expect(levels.map((node) => node.dataset.wg)).toEqual([t.wg, one]);
+    expect(levels[1]).toHaveAttribute('href', `/o/${t.org}/w/${one}/pulls/obligations`);
+    fireEvent.click(levels[1]!);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${one}/pulls/obligations`));
+    expect(await screen.findByTestId('pulls.empty')).toBeInTheDocument();
+  });
+
+  it('shows the "being unlocked" line in place of the merged pull requests while the key is missing', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const owed = {
+      ...(await sealedRow(t, { task: TASK, ref: A })),
+      outcome: 'merged',
+      outcome_at: ENDED_AT,
+      obligation: { state: 'fix', opened_at: ENDED_AT, fix: null },
+    };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [owed], next_cursor: null }));
+    const reads = () => t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).length;
+    const keys = t.store.getState().orgs.byId[t.org]!.keys;
+    const setKeys = (value: typeof keys) =>
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: value } },
+      }));
+    act(() => {
+      setKeys(new Map());
+      setQueue(t.store, t.org, { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: 1 } });
+    });
+    mount(t, SCREEN, `/o/${t.org}/pulls/obligations`);
+    expect(await screen.findByTestId('unlocking')).toBeInTheDocument();
+    expect(screen.getByTestId('pulls.obligations.title')).toBeInTheDocument();
+    expect(screen.getByTestId('pulls.obligations.back')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.item')).toBeNull();
+    // nothing is read without the key
+    expect(reads()).toBe(0);
+    act(() => setKeys(keys));
+    expect(await screen.findByTestId('pulls.item')).toHaveAttribute('data-pull', 'Org/App#7');
+    expect(screen.queryByTestId('unlocking')).toBeNull();
+    expect(screen.getByTestId('pulls.obligation.label')).toHaveAttribute('data-state', 'fix');
   });
 
   it("counts every open pull request with the hub's figures, not only the loaded page", async () => {

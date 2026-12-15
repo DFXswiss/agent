@@ -49,6 +49,12 @@ registration runs in one transaction:
      code an older runner reads), and with `label_forbidden` when its facts say the labels would add `ci` while the
      target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
      forwarded to a device;
+   - H3b one review comment of a kind per head (ADR-1145, `agent_hub.operations.reviews`): a type that can write a
+     review comment (`github.comment`, `web.request`) is `rejected` with `params_invalid` when its registration names no
+     `review_once` (fail closed, a code an older runner reads), and with `review_duplicate` when its facts say it is a
+     review whose kind, head, result or the pull request's reviews are not known, or that repeats a review of the same
+     kind and head with the same result (`defects`, for Review 2 also `blocks_merge`) - before anything is forwarded
+     to a device;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -70,7 +76,12 @@ registration runs in one transaction:
    combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
    (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
    further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
-   no subagent yet), before any child or device. An accepted
+   no subagent yet), before any child or device. H4c (ADR-1259 section 3, rule E-76,
+   `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
+   `workflow`) is `rejected` `params_invalid`, one whose workflow file is `changed` or `new` against the default branch,
+   or none of whose tags is a link of the task (`hub.pr_link`) under its epoch, is `rejected` `rights_denied` with its
+   reason (`dispatch_pull: {refused}`); an accepted one answers the tag the hub matched (`dispatch_pull`), also on a
+   repetition. The decision is one lookup per registration, reused for refusal and answer (ADR-1191). An accepted
    `subagent.request` creates the child
    session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
    its `triggered_by` the registration's while it names an active member of the org, else nobody -
@@ -152,7 +163,7 @@ from agent_hub.macbooking import store as mac_store
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
-from agent_hub.operations import children, dedupe, labels, limits, remote
+from agent_hub.operations import children, dedupe, dispatch, labels, limits, remote, reviews
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import (
@@ -226,17 +237,27 @@ class RegistrationRequest(Strict):
     """For `milestone.link_pr` and `milestone.link_task` (ADR-1049 section 8): the milestone and the task's link row."""
     label_ci: labels.LabelFacts | None = None
     """For a type that sets labels and passed the local checks: the facts of the label `ci` (ADR-983, H3a)."""
+    review_once: reviews.ReviewFacts | None = None
+    """For a type that can write a review comment and passed the local checks: the facts of the review comments of
+    the pull request's head (ADR-1145, H3b)."""
     mac_booking: mac_registration.MacFacts | None = None
     """For a `mac.request` that passed the local checks: its duration in plaintext (ADR-1106, step 5c)."""
+    dispatch_pull: dispatch.DispatchFacts | None = None
+    """For a `github.workflow_dispatch` that passed the local checks: the link tags of the open pull requests of its
+    branch (ADR-1259 section 3, H4c)."""
 
     def check_form(self) -> None:
-        """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` only with
-        `local_check: "passed"` (the contract's `oneOf`); `mac_booking` only with a
-        `mac.request` that passed."""
+        """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` and
+        `review_once` only with `local_check: "passed"` (the contract's `oneOf`); `mac_booking` only with a
+        `mac.request` that passed; `dispatch_pull` only with a `github.workflow_dispatch` that passed."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
             raise HubError("request_invalid", detail={"pointers": ["/label_ci"]})
+        if self.review_once is not None and self.local_check != "passed":
+            raise HubError("request_invalid", detail={"pointers": ["/review_once"]})
+        if self.dispatch_pull is not None and (self.local_check != "passed" or self.type != dispatch.TYPE):
+            raise HubError("request_invalid", detail={"pointers": ["/dispatch_pull"]})
         if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
             raise HubError("request_invalid", detail={"pointers": ["/mac_booking"]})
 
@@ -490,6 +511,14 @@ def _replay(
         kept = mac_registration.replayed(connection, request.type, operation)
         if kept is not None:
             body["mac_booking"] = kept
+    if decision[0] == "accepted":
+        # one lookup: the link may have gone since (then no tag, and the device has no decision)
+        found = dispatch.decide(
+            connection, request.type, request.dispatch_pull, wg_id=session.wg_id, task_id=session.task_id
+        )
+        body.update(dispatch.answer(found))
+    refused = dispatch.replayed_refusal(request.type, request.dispatch_pull, (str(decision[0]), decision[1]))
+    body.update(dispatch.refused_field(refused))
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -562,13 +591,14 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
 
 
 def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
-    """H3 and H3a (module docstring): `unknown_type` (also a type of a feature that is off here), `label_forbidden` or
-    `params_invalid` (`labels.refusal`), None when both pass."""
+    """H3, H3a and H3b (module docstring): `unknown_type` (also a type of a feature that is off here),
+    `label_forbidden` or `params_invalid` (`labels.refusal`), `review_duplicate` or `params_invalid`
+    (`reviews.refusal`), None when all pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
         return "unknown_type"
-    return labels.refusal(request.type, request.label_ci)
+    return labels.refusal(request.type, request.label_ci) or reviews.refusal(request.type, request.review_once)
 
 
 def _refusal(
@@ -707,6 +737,13 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     return "rejected", "params_invalid"
 
 
+def _dispatch_refusal(dispatched: dispatch.Decision | None) -> tuple[str, str] | None:
+    """H4c (module docstring, `agent_hub.operations.dispatch.decide`, computed once per registration): a
+    `github.workflow_dispatch` whose branch is the head of no open pull request of the task, or whose workflow file
+    differs from the default branch's, is `rejected`."""
+    return None if dispatched is None or dispatched.code is None else ("rejected", dispatched.code)
+
+
 def _asker(task: TaskRow) -> UUID:
     """The person a session asks as: the task owner - the agent acts as the agent of its task (KONZEPT E-72, ADR-636);
     the person of the turn (`triggered_by`, for a typed turn a guess) is named in the audit only and owns nothing."""
@@ -723,8 +760,9 @@ def _decide(
     now: datetime,
     subagent_limits: SubagentLimits,
     features: Switches,
+    dispatched: dispatch.Decision | None = None,
 ) -> tuple[str, str | None, dedupe.Held | None]:
-    """The decision of checks H1-H6 (module docstring, step 4)."""
+    """The decision of checks H1-H6 (module docstring, step 4); `dispatched` is the decision of H4c."""
     refused = _refusal(
         connection,
         request,
@@ -739,13 +777,23 @@ def _decide(
         refused = _person_refusal(connection, request, task)
     if refused is None:
         refused = _combination_refusal(connection, request, task)
+    if refused is None:
+        refused = _dispatch_refusal(dispatched)
     if refused is not None:
         return refused[0], refused[1], None
-    if request.dedupe is None:
-        return "accepted", None, None
-    slot = dedupe.Slot(wg_id=task.wg_id, epoch=request.dedupe.epoch, tag=request.dedupe.tag)
-    held = dedupe.claim(connection, slot, UUID(request.operation_id), now + window(request.type), now)
-    return ("duplicate", None, held) if held is not None else ("accepted", None, None)
+    held = None
+    if request.dedupe is not None:
+        slot = dedupe.Slot(wg_id=task.wg_id, epoch=request.dedupe.epoch, tag=request.dedupe.tag)
+        held = dedupe.claim(connection, slot, UUID(request.operation_id), now + window(request.type), now)
+    if held is not None:
+        return "duplicate", None, held
+    # H3b: one live review of a kind per pull request, head and result, also against a registration close before
+    # (ADR-1145)
+    if not reviews.claim(
+        connection, request.type, request.review_once, wg_id=task.wg_id, operation=UUID(request.operation_id), now=now
+    ):
+        return "rejected", reviews.CODE, None
+    return "accepted", None, None
 
 
 def _child_placement(
@@ -853,6 +901,8 @@ class _Accepted:
     person: UUID | None
     booking: mac_store.Session | None
     operation: UUID
+    dispatched: dispatch.Decision | None = None
+    """The decision of H4c, computed once by `register` (ADR-1191)."""
 
 
 def _answer_work(
@@ -888,6 +938,9 @@ def _answer_work(
         person=decided.person,
         now=now,
     )
+    if decided.accepted:
+        # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
+        outcome.body.update(dispatch.answer(decided.dispatched))
     if decided.accepted and decided.booking is not None:
         ordered = mac_registration.order(
             connection, request.type, decided.booking, operation=decided.operation, facts=request.mac_booking, now=now
@@ -968,6 +1021,8 @@ def register(
         connection.execute("SELECT state FROM hub.session WHERE id = %s", (request.session_id,)).fetchone(),
     )
     parent = Parent(id=UUID(request.session_id), device_id=device, vm_id=session.vm_id, depth=session.depth)
+    # H4c (ADR-1259, ADR-1191): one lookup per registration, reused for the refusal and the answer
+    dispatched = dispatch.decide(connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id)
     state, error_code, held = _decide(
         connection,
         request,
@@ -977,6 +1032,7 @@ def register(
         now=now,
         subagent_limits=subagent_limits,
         features=switches,
+        dispatched=dispatched,
     )
     duplicate_of = None if held is None else held.operation_id
     state, error_code, booking = _mac_decision(
@@ -1057,12 +1113,21 @@ def register(
         with_cpus=announced(connection, device, VM_CPUS),
     )
     _announce_executor(outcome, executor)
+    if (state, error_code) == ("rejected", dispatch.CODE):
+        outcome.body.update(dispatch.refused_field(dispatched))
     _answer_work(
         connection,
         outcome,
         request,
         task,
-        _Accepted(accepted=state == "accepted", parent=parent, person=person, booking=booking, operation=operation),
+        _Accepted(
+            accepted=state == "accepted",
+            parent=parent,
+            person=person,
+            booking=booking,
+            operation=operation,
+            dispatched=dispatched,
+        ),
         now=now,
         switches=switches,
     )

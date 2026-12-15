@@ -14,6 +14,12 @@ rights profile, approving is no operation at all.
    same state sends nothing. A GraphQL refusal is `upstream_error`, one of type `NOT_FOUND` `not_found`.
 5. `GET /repos/{r}/pulls/{n}` again -> `{number, url, title, state, draft, labels}` after the change (a title beyond
    1024 characters is cut, labels outside the contract are left out; the result has no `truncated`).
+6. The labels added `ci` (any case, trimmed: `label_names.has_ci`) to a pull request that is an open draft after the
+   change: `POST /repos/{r}/actions/workflows/ci-after-review-1.yml/dispatches {ref: <default branch>, inputs: {pr}}`
+   (`start_gate`, ADR-1145). The hub lets `ci` through only once a defect-free Review 1 comment names the head
+   (ADR-983), and the gate reads that comment itself, so the label set after the comment starts the light checks
+   without a second comment. A repository without the gate answers `404` and gets nothing; any refusal is logged
+   (`runner.github gate ...`) and changes neither the labels nor the result.
 
 An answer that does not fit the result contract is `upstream_error` (`ops.executor`).
 """
@@ -24,11 +30,14 @@ import re
 from typing import Any
 
 from agent_runner.github import ops
-from agent_runner.github.client import GitHubClient
+from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.issues import label_names
+from agent_runner.github.label_names import has_ci
 from agent_runner.github.pulls import MAX_TITLE, cut
 from agent_runner.operations.extensions import OperationContext
 
+GATE = "ci-after-review-1.yml"
+"""The gate that starts the light checks of a pull request once a Review 1 comment names its head (ADR-902)."""
 NODE_ID_RE = re.compile(r"^[A-Za-z0-9_=+/-]{1,128}$")
 TEXT_FIELDS = ("title", "body")
 TO_DRAFT = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
@@ -67,7 +76,34 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     if "draft" in params and bool(params["draft"]) != ops.flag(current.get("draft")):
         node = ops.text(current.get("node_id"), NODE_ID_RE)
         await client.graphql(TO_DRAFT if params["draft"] else TO_READY, {"id": node})
-    return result_of(ops.obj((await client.request("GET", path)).data))
+    after = ops.obj((await client.request("GET", path)).data)
+    if "labels" in params and has_ci(params["labels"]) and not has_ci(current.get("labels")):
+        await start_gate(ctx, client, repo, number, after)
+    return result_of(after)
+
+
+async def start_gate(ctx: OperationContext, client: GitHubClient, repo: str, number: int, pull: dict[str, Any]) -> None:
+    """Step 6 (module docstring): the label `ci` this update added to an open draft starts the gate of the light checks
+    for its head (`GATE`, ADR-1145) - the gate itself checks the defect-free Review 1 comment of the current head among
+    every comment of the pull request, so the label set after that comment starts the light checks without a second
+    comment. A repository without the gate (`404`) gets nothing; any other refusal is logged and leaves the labels as
+    they are (the CI controller starts the gate on a later poll, `agent_runner.ci.controller`, step 1b)."""
+    base = pull.get("base")
+    found = base.get("repo") if isinstance(base, dict) else None
+    branch = found.get("default_branch") if isinstance(found, dict) else None
+    if pull.get("state") != "open" or pull.get("draft") is not True or not isinstance(branch, str) or not branch:
+        return
+    try:
+        await client.request(
+            "POST",
+            f"/repos/{repo}/actions/workflows/{GATE}/dispatches",
+            body={"ref": branch, "inputs": {"pr": str(number)}},
+        )
+    except GitHubError as error:
+        outcome = "absent" if error.kind == "not_found" else f"refused:{error.kind}"
+    else:
+        outcome = "dispatched"
+    ctx.context.log.write(f"runner.github gate operation_id={ctx.operation.id} pr={number} gate={outcome}\n")
 
 
 execute = ops.executor(update_pull_request)

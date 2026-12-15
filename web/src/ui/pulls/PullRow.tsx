@@ -16,16 +16,22 @@
 // The second line: the task it is linked to (the workgroup's pages), its responsible person and its age (`Person.tsx`,
 // PR-AGE-RESPONSIBLE: "Older than 24 h" where the hub says so), the migration check in one sentence (HOT-54,
 // ADR-504: "Not mergeable" or the new migrations), the task's newest review verdict with its head (marked when the head
-// has moved on since), the auto-merge line as the hub decided it (ADR-695, `AutoMerge.tsx`), and "Details".
+// has moved on since), the auto-merge line as the hub decided it (ADR-695, `AutoMerge.tsx`), the one-line conflict
+// auto-fix state as the hub decided it (ADR-1088, `AutoFix.tsx`), and "Details".
 //
 // "Details" (C6, closed until asked for): which GitHub account opened it ("Opened by <login>": the task owner's own
 // account or a company account, ADR-113, ADR-636), the migration check in full (what to rename, the new migrations,
 // late IDs, other pull requests taking the same number or ID), the responsible person by hand and the auto-merge
-// settings for writers, and "Who worked on it" (ADR-650, `Involved`).
+// settings for writers, a blocked conflict auto-fix's reason and step and its switch for writers, and "Who worked on
+// it" (ADR-650, `Involved`).
 //
 // What asks for a step stays in sight below the lines: "Conflicts fixed, branch updated" with the merge commit, the
 // sentence for a fork, "Connect GitHub" right in the row for a read the device refused with `github_not_connected`
 // (E-05, then it reads again), and the feedback of an action.
+//
+// On the task page while its head is the task at a glance, a row of a pull request the head lists leaves out its state
+// word and its conflict state, whose one place is then the head (`GlanceListed`, 06-web.md sections 5.1e and 5.6);
+// "Fix conflicts" and everything else of the row stay.
 //
 // Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The lines wrap on a phone.
 import { useState } from 'react';
@@ -45,12 +51,16 @@ import { StateLabel } from '../calm/StateLabel';
 import type { Tone } from '../calm/tone';
 import { useI18n } from '../i18n';
 import { GithubConnect } from '../settings/sections/github/Connect';
+import { useGlanceLists } from '../screens/task/glance/context';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { AutoFixBlock } from './AutoFix';
 import { AutoMergeBlock } from './AutoMerge';
 import { usePull, useTaskTitle } from './hooks';
 import { useKeyedText } from '../work/TaskName';
 import { Involved } from './Involved';
+import { LINK } from './look';
+import { MergeObligation } from './Obligation';
 import { AgeLine, PersonChange, PersonLine } from './Person';
 
 /** The tone of a state word: what is fine is green, what needs a person red, what is not known yet neutral. */
@@ -66,9 +76,10 @@ const STATE_TONE: Readonly<Record<string, Tone>> = {
 
 const CONFLICT_TONE: Readonly<Record<string, Tone>> = { conflict: 'bad', checking: 'warn', clean: 'good' };
 
-type Action = { kind: 'idle' } | { kind: 'busy' } | { kind: 'sent' } | { kind: 'error'; code: string };
+/** The state words the head with the task at a glance says of a pull request it lists (`GlancePulls.tsx`). */
+const GLANCE_STATES = new Set(['open', 'draft', 'merged', 'closed']);
 
-const LINK = 'inline-flex min-h-11 min-w-0 items-center break-words text-blue-800 underline';
+type Action = { kind: 'idle' } | { kind: 'busy' } | { kind: 'sent' } | { kind: 'error'; code: string };
 
 function TaskLink({ org, task }: { readonly org: string; readonly task: string }) {
   const { t } = useI18n();
@@ -328,7 +339,12 @@ export function PullRow({
     }
   };
   const state = stateOf(display);
-  const conflict = display.kind === 'found' || display.kind === 'kept' ? display.conflict : null;
+  // on the task page with the task at a glance, the head is the one place of the state word and the conflict state of
+  // the pull requests it lists (`screens/task/glance/context.ts`): the row leaves both out and keeps the rest; a state
+  // of the row's own read (being read, not readable, failed) stays
+  const glanced = useGlanceLists(pull?.repo ?? null, pull?.number ?? null);
+  const headWords = glanced && GLANCE_STATES.has(state);
+  const conflict = !glanced && (display.kind === 'found' || display.kind === 'kept') ? display.conflict : null;
   const migrations = display.kind === 'found' ? display.migrations : null;
   const primary: RowAction | undefined = canFix(display, writer)
     ? {
@@ -376,6 +392,7 @@ export function PullRow({
       data-task={task}
       data-state={state}
       data-conflict={conflict ?? ''}
+      data-glance={glanced ? 'yes' : 'no'}
       data-source={display.kind === 'kept' ? 'platform' : display.kind === 'found' ? 'device' : ''}
     >
       {/* the pull request and its title, then its state and what belongs to it; the actions at the right of both
@@ -396,7 +413,7 @@ export function PullRow({
           </div>
         )}
         <div className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700 sm:gap-y-1 sm:[&>div>button]:-my-3">
-          {pull !== null && <StateWord display={display} hideOpen={showTask} />}
+          {pull !== null && !headWords && <StateWord display={display} hideOpen={showTask} />}
           {conflict !== null && (
             <span className="inline-flex shrink-0" data-testid="pulls.conflict" data-conflict={conflict}>
               <StateLabel
@@ -407,6 +424,7 @@ export function PullRow({
               />
             </span>
           )}
+          <MergeObligation link={link} testId="pulls.obligation" />
           {display.kind === 'kept' && !display.current && display.failed === null && (
             <span data-testid="pulls.kept-updating" data-at={display.at}>
               {t('pulls.kept.updating')}
@@ -433,6 +451,7 @@ export function PullRow({
           {shownCheck(migrations) && <MigrationSummary check={migrations} />}
           {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
           <AutoMergeBlock link={link} writer={writer} part="line" />
+          <AutoFixBlock org={org} link={link} writer={writer} part="line" />
           <Disclosure inline summary={t('pulls.details')} testId="pulls.details">
             <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-900">
               {display.kind === 'found' && display.openedBy !== null && (
@@ -443,6 +462,7 @@ export function PullRow({
               {shownCheck(migrations) && <MigrationLines check={migrations} />}
               {writer && <PersonChange org={org} link={link} />}
               <AutoMergeBlock link={link} writer={writer} part="settings" />
+              <AutoFixBlock org={org} link={link} writer={writer} part="details" />
               <Involved org={org} link={link} />
             </div>
           </Disclosure>

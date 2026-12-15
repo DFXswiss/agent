@@ -6,9 +6,10 @@ its lock.
 
 The archive classes follow the owner's decision of 2026-12-14 (delete superseded checkpoint chunks of the same session,
 receipts, nonces, samples with a rollup; keep the last checkpoint of each session, attachments, rollups, samples without
-a rollup for 90 days). The test hub is migrated from develop, where `20261214104832_drop_unneeded_archives` dropped the
-archives; `with_archives` creates them again from `20261210092541_removed_archives`, as the revert of pull request #1182
-(task 01a2739a) brings them back. Without them every archive class finds nothing and says why."""
+a rollup for 90 days). The migrated test hub has the archives (`20261214151831_restore_archives`, pull request #1182);
+`with_archives` creates one from `20261210092541_removed_archives` only where a test dropped it. Without them every
+archive class finds nothing and says why. A sample counts as taken into its rollup only up to the rollup's
+`received_through` (migration `20261214164822_narrow_archives`); a rollup without it counts as not known."""
 
 from __future__ import annotations
 
@@ -36,10 +37,12 @@ from agent_hub.cli import main
 from agent_hub.clock import system_clock
 from agent_hub.db.migrate import OWNER_VARIABLE
 from agent_hub.db.pool import open_pool
+from agent_hub.monitoring.rollup import bucket_start, roll_up
 from agent_hub.storage import classes, cleanup, cli
 from agent_hub.storage.counts import Pruned
 from agent_hub.storage.history import KEEP_TABLES
 from tests.platform.hub.conftest import HubDatabase, hub_environ, uuid7
+from tests.platform.hub.monitoring.support import insert_sample
 from tests.platform.hub.storage.support import DEVICE, ORG, WG, Store
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
@@ -132,10 +135,13 @@ class Scene:
     def archived_object(
         self, object_id: UUID, session: UUID | None, *, state: str = "complete", kind: str = "context"
     ) -> None:
+        """An archived object of `session`, with the session's task as the hub writes it (`contexts.store`): every
+        object of a session carries the session's one task; a session without a row gets a task of its own."""
+        task = self.owner.execute("SELECT task_id FROM hub.session WHERE id = %s", (session,)).fetchone()
         self.owner.execute(
             "INSERT INTO hub.context_object_removed (id, org_id, wg_id, task_id, session_id, author_id, state, chunks,"
             " size, kind) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 10, %s)",
-            (object_id, ORG, WG, uuid4(), session, DEVICE, state, kind),
+            (object_id, ORG, WG, task[0] if task else uuid4(), session, DEVICE, state, kind),
         )
 
     def archived_chunk(self, object_id: UUID, index: int = 0, content: bytes = b"chunk", *, name: str = "") -> int:
@@ -298,50 +304,96 @@ def bucket_of(moment: datetime) -> datetime:
     return datetime.fromtimestamp(int(moment.timestamp()) // 300 * 300, UTC)
 
 
-def rollup(scene: Scene, entity_kind: str, entity_id: str, bucket: datetime, *, archived: bool = False) -> None:
+TOOK_IN = timedelta(seconds=40)
+"""`received_through` of the rollups below: the newest receipt the rollup pass took in, 40 s after the bucket starts."""
+
+
+def rollup(
+    scene: Scene,
+    entity_kind: str,
+    entity_id: str,
+    bucket: datetime,
+    *,
+    archived: bool = False,
+    through: datetime | bool | None = True,
+) -> None:
+    """A rollup of the bucket; `through` its `received_through` (True: `bucket + TOOK_IN`, None: written before the
+    column, migration `20261214164822_narrow_archives`). An archived one was pruned after the raw samples of its bucket,
+    as the rollup pass does (90 days against 7 h), so its `removed_at` is after theirs (`classes.folded` judges a sample
+    against the rollup pruned at or after it)."""
+    received_through = bucket + TOOK_IN if through is True else through
     if archived:
         scene.owner.execute(
-            "INSERT INTO hub.metric_rollup_removed (entity_kind, entity_id, ts, device_id, samples)"
-            " VALUES (%s, %s, %s, %s, 1)",
-            (entity_kind, entity_id, bucket, DEVICE),
+            "INSERT INTO hub.metric_rollup_removed (entity_kind, entity_id, ts, device_id, samples, received_through,"
+            " removed_at) VALUES (%s, %s, %s, %s, 1, %s, now() + interval '1 day')",
+            (entity_kind, entity_id, bucket, DEVICE, received_through),
         )
         return
     scene.owner.execute(
-        "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, reachable, state)"
-        " VALUES (%s, %s, %s, %s, 1, true, 'running')",
-        (entity_kind, entity_id, bucket, DEVICE),
+        "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, reachable, state,"
+        " received_through) VALUES (%s, %s, %s, %s, 1, true, 'running', %s)",
+        (entity_kind, entity_id, bucket, DEVICE, received_through),
     )
 
 
 def samples(scene: Scene) -> None:
     now = scene.store.now()
     entity = str(DEVICE)
-    # sample-archive: a bucket with a live rollup, one with an archived rollup; kept: no rollup, arrived late, a work
-    # VM sample that does not count, a sample of another entity in a bucket with a rollup of the first
+    # sample-archive: a sample received no later than `received_through` of its bucket's rollup, live or archived.
+    # Kept: no rollup; arrived late; a work VM sample that does not count; a sample of another entity in a bucket with a
+    # rollup of the first; the stall case of Review 1 (received 5 h 30 after the bucket's start, within the former 6 h
+    # margin, while the pass ran only 7 h 30 after it, so the rollup was final at `received_through` without it); and
+    # a sample whose rollup, live or archived, was written before `received_through` existed (not known)
     bucket = bucket_of(now - timedelta(days=2))
     rollup(scene, "device", entity, bucket)
     rollup(scene, "device", entity, bucket + timedelta(minutes=5), archived=True)
     rollup(scene, "workvm", "wvm-1", bucket, archived=True)
     for ts in (bucket + timedelta(seconds=15), bucket + timedelta(minutes=5, seconds=30)):
         scene.expect("sample-archive", "metric_sample_removed", scene.sample("device", entity, ts, ts))
+    scene.expect(  # received exactly at `received_through`: taken in
+        "sample-archive",
+        "metric_sample_removed",
+        scene.sample("device", entity, bucket + timedelta(seconds=20), bucket + TOOK_IN),
+    )
+    scene.expect(  # received exactly at its archived rollup's `received_through`: taken in
+        "sample-archive",
+        "metric_sample_removed",
+        scene.sample(
+            "device", entity, bucket + timedelta(minutes=5, seconds=20), bucket + timedelta(minutes=5) + TOOK_IN
+        ),
+    )
     scene.sample("device", entity, bucket + timedelta(minutes=11), bucket + timedelta(minutes=11))
     scene.sample("device", entity, bucket + timedelta(seconds=30), bucket + timedelta(hours=7))
-    scene.sample("workvm", "wvm-1", bucket + timedelta(seconds=45), bucket + timedelta(seconds=45), "stopped")
+    scene.sample("device", entity, bucket + timedelta(seconds=25), bucket + timedelta(hours=5, minutes=30))
+    scene.sample("device", entity, bucket + timedelta(seconds=35), bucket + TOOK_IN + timedelta(microseconds=1))
+    # a work VM that did not run, received within its archived rollup's `received_through`: kept by `ran` alone
+    scene.sample("workvm", "wvm-1", bucket + timedelta(seconds=30), bucket + timedelta(seconds=30), "stopped")
     scene.sample("device", str(UUID(int=10)), bucket + timedelta(seconds=15), bucket + timedelta(seconds=15))
+    before_column = str(UUID(int=11))
+    rollup(scene, "device", before_column, bucket, through=None)
+    rollup(scene, "device", before_column, bucket + timedelta(minutes=5), archived=True, through=None)
+    for ts in (bucket + timedelta(seconds=15), bucket + timedelta(minutes=5, seconds=15)):
+        scene.sample("device", before_column, ts, ts)
     # sample-unrolled-expired: older than 90 days and taken into no rollup - none at all, a late arrival in a bucket
-    # with a rollup, a work VM sample that does not count; kept: one of 89 days, and one with a rollup (sample-archive)
+    # with a rollup, the stall case, a work VM sample that does not count, and one whose rollup has no
+    # `received_through`; kept: one of 89 days, and one with a rollup (sample-archive)
     old = bucket_of(now - timedelta(days=100))
     rollup(scene, "device", entity, old)
+    rollup(scene, "device", before_column, old, through=None)
+    rollup(scene, "workvm", "wvm-1", old)  # the stopped sample below is within it: not taken in by `ran` alone
     scene.expect("sample-archive", "metric_sample_removed", scene.sample("device", entity, old, old))
-    for ts, received, kind, state in (
-        (old + timedelta(minutes=20), old + timedelta(minutes=20), "device", None),
-        (old + timedelta(seconds=30), old + timedelta(hours=8), "device", None),
-        (old + timedelta(seconds=45), old + timedelta(seconds=45), "workvm", "stopped"),
+    for ts, received, kind, entity_id, state in (
+        (old + timedelta(minutes=20), old + timedelta(minutes=20), "device", entity, None),
+        (old + timedelta(seconds=30), old + timedelta(hours=8), "device", entity, None),
+        (old + timedelta(seconds=25), old + timedelta(hours=5, minutes=30), "device", entity, None),
+        (old + timedelta(seconds=30), old + timedelta(seconds=30), "workvm", "wvm-1", "stopped"),
+        (old + timedelta(seconds=15), old + timedelta(seconds=15), "device", before_column, None),
     ):
-        found = scene.sample(kind, entity if kind == "device" else "wvm-1", ts, received, state)
+        found = scene.sample(kind, entity_id, ts, received, state)
         scene.expect("sample-unrolled-expired", "metric_sample_removed", found)
     young = now - timedelta(days=89)
     scene.sample("device", entity, young, young)
+    scene.sample("device", before_column, young, young)
 
 
 def queue_history(scene: Scene) -> None:
@@ -652,6 +704,83 @@ def test_samples_count_live_rollups_when_the_rollup_archive_is_missing(
         assert "blocked" not in records(out)[1]
         left = {str(row[0]) for row in owner.execute("SELECT removed_seq FROM hub.metric_sample_removed")}
         assert left == {unrolled}
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_a_rollup_built_after_the_prune_does_not_take_the_sample_in(
+    archived: bool, store: Store, migrated_db: HubDatabase, owner_pool: Pool
+) -> None:
+    """Review 2 of c8c4d73d: a counted sample of a bucket without a rollup is deleted and copied; a later sample of the
+    bucket arrives and the pass builds a rollup of it alone, live or (`archived`) pruned since. That rollup was built
+    after the prune (`classes._BUILT_BEFORE`), so `sample-archive` keeps the copy; a copy that a rollup of the pass took
+    in before its prune goes. The passes run on the database clock, which also sets `received_at` and `removed_at`."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        scene = Scene(store, owner)
+        [(clock,)] = store.rows("SELECT statement_timestamp()")
+        bucket = bucket_start(clock - timedelta(days=2))
+        alone, taken = str(UUID(int=60)), str(UUID(int=61))
+        received = clock - timedelta(minutes=10)  # below the pass's late-commit bound
+        insert_sample(store.hub, "device", alone, bucket + timedelta(seconds=30), str(DEVICE), received_at=received)
+        insert_sample(store.hub, "device", taken, bucket + timedelta(seconds=30), str(DEVICE), received_at=received)
+        store.execute("DELETE FROM hub.metric_sample WHERE entity_id = %s", alone)
+        [(pruned,)] = store.rows("SELECT removed_seq FROM hub.metric_sample_removed WHERE entity_id = %s", alone)
+        insert_sample(store.hub, "device", alone, bucket + timedelta(seconds=45), str(DEVICE))  # received after it
+        with store.hub.pool.connection() as connection:
+            roll_up(connection, clock)  # a rollup of each bucket; both are final, so their samples are pruned
+        assert store.rows("SELECT samples FROM hub.metric_rollup WHERE entity_id = %s", alone) == [(1,)]
+        if archived:
+            store.execute("DELETE FROM hub.metric_rollup WHERE entity_id = %s", alone)
+        # the copy of a sample its rollup took in before the prune, as the full-copy trigger made it
+        copied = scene.sample("device", taken, bucket + timedelta(seconds=30), received)
+        left = {str(row[0]) for row in owner.execute("SELECT removed_seq FROM hub.metric_sample_removed")}
+        assert {str(pruned), copied} <= left
+        done, _ = cleanup.apply(run_of(owner_pool, store, io.StringIO()), ("sample-archive",))
+        assert done["sample-archive"].events == 1
+        assert left - {str(row[0]) for row in owner.execute("SELECT removed_seq FROM hub.metric_sample_removed")} == {
+            copied
+        }
+
+
+def test_a_sample_that_does_not_count_builds_no_rollup_that_takes_an_archived_sample_in(
+    store: Store, owner_pool: Pool
+) -> None:
+    """Review 1 of #1279: a counted sample `t` of a work VM's bucket without a rollup is deleted and copied; a counted
+    sample `left` of the same bucket stays raw with an old receipt that no pass will touch (a transaction longer than
+    `LATE_COMMIT_SECONDS`, or the `PRUNE_BATCH` cap); then a sample of the stopped work VM arrives in that bucket. The
+    pass touches a bucket only for a sample that counts (`rollup.ROLLUP`), so it builds no rollup from `left` whose
+    `received_through` lies between `t.received_at` and `t.removed_at` less the late-commit bound, and `sample-archive`
+    keeps the copy of `t`. Before the fix the stopped sample made the pass build that rollup and the class removed it.
+    """
+    [(clock,)] = store.rows("SELECT statement_timestamp()")
+    bucket = bucket_start(clock - timedelta(days=2))
+    workvm, session = "wvm-0e0e0e0e", str(store.session())
+    # the cursor of a pass a minute ago: the next pass touches only what was received after it, less 300 s
+    store.execute(
+        "INSERT INTO hub.metric_rollup_cursor (id, received_through) VALUES (1, %s)"
+        " ON CONFLICT (id) DO UPDATE SET received_through = EXCLUDED.received_through",
+        clock - timedelta(minutes=1),
+    )
+    at = bucket + timedelta(seconds=30)
+    received = clock - timedelta(minutes=20)
+    insert_sample(store.hub, "workvm", workvm, at, str(DEVICE), received_at=received, session_id=session)
+    store.execute("DELETE FROM hub.metric_sample WHERE entity_id = %s", workvm)  # `t`: no rollup, so it is copied
+    [(pruned,)] = store.rows("SELECT removed_seq FROM hub.metric_sample_removed WHERE entity_id = %s", workvm)
+    left = clock - timedelta(minutes=15)  # between `t.received_at` and `t.removed_at` less 300 s, below the cursor
+    insert_sample(
+        store.hub, "workvm", workvm, at + timedelta(seconds=30), str(DEVICE), received_at=left, session_id=session
+    )
+    stopped = at + timedelta(seconds=60)  # received now, after the cursor: it touches the bucket unless only counted do
+    insert_sample(store.hub, "workvm", workvm, stopped, str(DEVICE), session_id=session, state="stopped")
+    with store.hub.pool.connection() as connection:
+        roll_up(connection, clock)  # the bucket is final: both raw samples are pruned
+    assert store.rows("SELECT count(*) FROM hub.metric_rollup WHERE entity_id = %s", workvm) == [(0,)]
+    assert store.rows("SELECT count(*) FROM hub.metric_sample WHERE entity_id = %s", workvm) == [(0,)]
+    archived = {row[0] for row in store.rows("SELECT removed_seq FROM hub.metric_sample_removed")}
+    assert pruned in archived
+    assert len(archived) == 3  # `t`, `left` and the stopped sample: none was taken in
+    done, _ = cleanup.apply(run_of(owner_pool, store, io.StringIO()), ("sample-archive",))
+    assert done["sample-archive"].events == 0
+    assert {row[0] for row in store.rows("SELECT removed_seq FROM hub.metric_sample_removed")} == archived
 
 
 def test_apply_removes_only_the_named_classes_in_batches(

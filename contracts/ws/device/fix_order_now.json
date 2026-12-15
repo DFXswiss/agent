@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ws/device/fix_order_now.json",
+  "title": "device hint fix_order_now",
+  "description": "Hint frame fix_order_now from the hub to the device of a task's newest main session (03-api.md section 6.2, ADR-1088 section 6): read the orders to fix a conflict now.",
+  "$ref": "objects.json#/$defs/hint_fix_order_now"
+}

@@ -15,7 +15,9 @@ This is the only way a session of this device gets a model access:
   the hub's `until` and `dfx_choice` (`_waits`, `model.pauses`; `model.session_request` keeps its first prompt
   back). It never waits (below); `resolve(env, desired)` is the same for a start, which may wait in its own task.
 - `provide(env, desired, order)` - the runner's own check of the ordered access (ADR-090 section 3):
-  * `own`: the owner's record of that kind opens on this device (`access.owner_status`);
+  * `own`: the owner's record of that kind opens on this device (`access.owner_status`); for a session of the second
+    agent program the record of its family, `openai_api_key` or `openai_subscription` (`_program_own`, owner decision
+    of 2026-12-14: the same direct path as the first program where the VM does not take the relay form);
   * `shared`: only the ordered record is opened for it (`operator.refresh_shared`: besides the ordered records only
     those a live session is bound to, whose sealed use is checked while it runs); the row of `subscriptions.shared`
     names an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator
@@ -124,7 +126,7 @@ def model_of(env: Any, desired: Desired, order: Order) -> selection.Choice:
 
 async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choice) -> Resolved:
     kind = str(order.kind)
-    status = await access.owner_status(env, desired.owner_id, provision.CREDENTIAL_KINDS[kind])
+    status = await access.owner_status(env, desired.owner_id, provision.credential_kind(provision.CLAUDE, kind))
     if isinstance(status, str):
         raise Refused(orders.ABSENT if status == access.MISSING else orders.UNREADABLE)
     secret, version = status
@@ -134,6 +136,27 @@ async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choic
     key = limits.own_key(desired.owner_id) if kind == "subscription" else None
     stamp = Stamp(access=kind, owner_id=desired.owner_id, version=version)
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=key)
+
+
+async def _program_own(env: Any, desired: Desired, order: Order, choice: selection.Choice, *, start: bool) -> Resolved:
+    """The owner's own record of a further program's family on the direct path (owner decision of 2026-12-14): opened
+    under the owner's `CK` like the first program's (`access.owner_opened`), provisioned with the family's upstream,
+    wire and the hub's allow-list (`access.own_body`). Only an own record exists for such a family - no subscription of
+    the organization, no token file and no DFX access -, so any other order is `order_invalid`. Its models are not
+    Anthropic's: a start makes the check of production logs as a start on DFX access does (`outside`, ADR-775
+    section 3). Its access key is none: the first program's own limits (`limits.own_key`) do not measure it."""
+    family = provision.family_of(desired.agent_program)
+    if family is None or order.kind not in provision.ACCESS_KINDS or order.source != orders.OWN:
+        raise Refused(orders.ORDER_INVALID)
+    kind = str(order.kind)
+    if start and not access.anthropic(kind, family):
+        await outside(env, desired)
+    found = await access.owner_opened(env, desired.owner_id, provision.credential_kind(family, kind))
+    if isinstance(found, str):
+        raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
+    body = access.own_body(env, desired, kind, found)
+    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version)
+    return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=None)
 
 
 async def outside(env: Any, desired: Desired) -> None:
@@ -221,13 +244,16 @@ async def _relay(env: Any, desired: Desired, order: Order, choice: selection.Cho
     """The ordered access in the relay form: nothing is opened and no secret is built - the check of the order (the
     sealed use, the record, the token) is the central executor's, which reports `access_refused` itself. The
     provisioning carries the policy of the access (`relay.placeholder`); the start or renewal puts the hub's grant in
-    (`relay.ready`). A start on DFX access still makes the check of production logs and of the budget, which need no
-    credential (ADR-775 section 3)."""
+    (`relay.ready`). A start on an access outside Anthropic (`access.anthropic`: DFX access, and every access of a
+    further program's family, also its own API key or login) still makes the check of production logs, and a start
+    on DFX access the check of the budget, which need no credential (ADR-775 section 3)."""
     kind = str(order.kind)
     policy: dict[str, Any] = {"models_allowed": models_allowed(env, desired, kind)}
+    if start and not access.anthropic(kind, provision.family_of(getattr(desired, "agent_program", None))):
+        # outside Anthropic: DFX access, and every access of a further program's family (an own API key or login of
+        # the second program has the first program's kind names) - the check of production logs, ADR-775 section 3
+        await outside(env, desired)
     if kind == "platform":
-        if start:
-            await outside(env, desired)
         found, budget = await access.platform_body(env, desired.org_id, None)
         if start and provision.budget_exhausted(budget):
             raise AccessRefused(access.BUDGET)
@@ -250,14 +276,18 @@ def models_allowed(env: Any, desired: Desired, kind: str) -> list[dict[str, Any]
 async def provide(env: Any, desired: Desired, order: Order, *, start: bool = True) -> Resolved:
     """The provisioning of the ordered access after the runner's own check (module docstring). `start` false: a
     renewal of a running session, whose gateway refuses requests over the budget itself. A session of a further agent
-    program (`Desired.program`) runs only in the relay form: on a VM that does not take it the order is refused
-    (`order_invalid`) - no credential of its family exists on a runner."""
+    program takes the relay form where its VM takes it, else the direct path of its family like the first program
+    (owner decision of 2026-12-14, `_program_own`); a program without a direct path (`provision.family_of`: none) is
+    refused there (`order_invalid`)."""
     if order.kind is None or (order.label == orders.OPERATOR and env.context is None):
         raise Refused(orders.ORDER_INVALID)
     choice = _served(env, desired, order)
     if await _relayed(env, desired):
         return await _relay(env, desired, order, choice, start=start)
+    if provision.family_of(getattr(desired, "agent_program", None)) != provision.CLAUDE:
+        return await _program_own(env, desired, order, choice, start=start)
     if desired.program is not None:
+        # the hub's decision of a further program for a session that names the first one: nothing of either fits
         raise Refused(orders.ORDER_INVALID)
     if order.kind == "platform":
         return await _platform(env, desired, choice, start=start)
@@ -383,8 +413,10 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
         orders.memory(context).held.pop(desired.session_id, None)
     if found.stamp.operator is None:
         await operator.unbind(context, desired.session_id)
+    # the program the session runs: the hub's pin, the first program for a task that is not pinned
+    program = getattr(desired, "agent_program", None) or provision.FIRST_PROGRAM
     await access.remember(
-        env, desired.session_id, found.label, found.key, (desired.bound_family, desired.bound_model_id)
+        env, desired.session_id, found.label, found.key, (desired.bound_family, desired.bound_model_id), program=program
     )
     if found.wait is not None:
         await _waits(env, desired, found, found.wait)
@@ -417,6 +449,8 @@ def key_of(env: Any, desired: Desired, order: Order) -> str | None:
     """The access key (`model.limits`) of the access an order names, None for one that cannot run out."""
     if order.entry is not None:
         return limits.operator_key(order.entry)
+    if provision.family_of(getattr(desired, "agent_program", None)) != provision.CLAUDE:
+        return None  # a further program's own record: no limit of the first program measures it (`_program_own`)
     if order.kind == "subscription":
         return limits.own_key(desired.owner_id)
     return access.dfx_key(env) if order.kind == "platform" else None

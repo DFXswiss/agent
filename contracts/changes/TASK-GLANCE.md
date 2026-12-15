@@ -22,8 +22,10 @@ The route belongs to the feature switch `task_glance` (`src/agent_hub/features.j
 
 ### Which pull requests belong to the task
 
-- A pull request belongs to the task when its responsible task of ADR-1137 section 6 is this task: the task of its newest `hub.core_pull_task` row of role `created`, else of its newest row.
-- Until every link is written to `hub.core_pull_task`, a pull request without any such row also belongs to the task when its title starts with the first eight hex digits of the task's ID and ` - ` and exactly one task of the organization has those digits (the title rule of ADR-1137 section 6, `link: "title"`).
+- A pull request belongs to the task when its responsible task of ADR-1137 section 6 is this task, the same task the pull request reads of ADR-1137 section 7 answer (`agent_hub.pulls.tasks`).
+- The responsible task is the open task of its newest `hub.core_pull_task` row of role `created`, else the newest open task with a row in a working role (a `read`, `commented`, `reviewed`, `updated` or `merged` row alone never counts).
+- Else it is the closed task of its newest `created` row, else the task of its newest title row, else the one task its stored title's prefix names.
+- The title rule: a title that starts with the first eight hex digits of the task's ID and ` - ` names the task when exactly one task of the organization has those digits; `link` is `"title"` when the title rule named the task, else `"operation"`.
 
 ### A pull request
 
@@ -40,7 +42,9 @@ The route belongs to the feature switch `task_glance` (`src/agent_hub/features.j
 - Every later branch is checked by the hub in the background, never in the request path, with its own read-only GitHub App (`via: "ancestor"` or `via: "release_pull"`, contracts of the stored rows in the migration `core_pull_stages`).
 - `release_pull` names the release pull request that carried the change, or the open release pull request into the branch while the stage is outstanding.
 - The hub knows no deployment of a branch; a stage says only that the change is contained in the branch.
-- The background check takes the due pull requests by need: never checked first, then those whose branch head moved since the check, then the oldest check; an `unknown` stage is checked again after 30 minutes, an `outstanding` one only when the head of its branch moved.
+- The background check takes the due pull requests by need: never checked first, then those whose branch head moved or whose branch got a newly stored release since the check, then the oldest check.
+- An `unknown` stage is checked again after 30 minutes.
+- An `outstanding` one is checked again when the head of its branch moved, or when the hub stored, after the check or less than a minute before it (a change row carries the time its hand-off started), the merge of a release pull request into its branch that was merged after the pull request (a squash- or rebase-merged release the check ran before the hub knew as merged).
 - `checked_at` of a stage not reached is the time of its last check; the page shows it.
 - The background check spends at most about 600 GraphQL points an hour of the App's budget: one pass every 150 seconds with at most 5 pull requests of at most 5 queries each.
   It runs only while the App's rate guard is `ok` and yields below 1,000 remaining points (`slow`) and while `throttled`, so the pull reader of ADR-1137 keeps its share (4,320 at 120 pushes an hour, 4,920 of 5,000 together).
@@ -60,6 +64,11 @@ Reasons of an unknown stage:
 ## Audit (`audit/read.task.glance.json`, `enums/audit-actions.json`)
 
 - New read action `read.task.glance` with an empty detail.
+
+## Enums (`enums/ui-views.json`)
+
+- The view type `other` adds the pattern `/o/:org/t/:task/pulls`, the full list of the pull requests of the task at a glance (calm pages ADR-796, C4).
+- The list of view types does not change, so the hub's copy (`agent_hub.telemetry.views`) stays as it is.
 
 ## Producers and consumers
 

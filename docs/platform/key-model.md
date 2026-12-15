@@ -1331,6 +1331,27 @@ bearing on keys).
     The hub is a new holder of a GitHub credential, read-only and for the installed repositories only; no workgroup key, no person's key and no platform key is involved, and the state of those pull requests is stored in the clear.
   - Status: none
   - Section: –
+- Concept: [E-84](KONZEPT.md#e-84)
+  - Bearing on the key model: VM sizes are packages of CPU cores from the size table of the device's class ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md)): the cores a request names, a workgroup's session VM size and a device's class are metadata the hub stores and reads in clear.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-85](KONZEPT.md#e-85)
+  - Bearing on the key model: Referral credit ([ADR-1104](adr/1104-referral-credit.md)): 10 % of a customer's paid capacity charges as credit of the inviting person's private organization; credit entries and invitations are billing metadata the hub stores in clear.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-86](KONZEPT.md#e-86)
+  - Bearing on the key model: A workgroup books a whole Mac mini for at least 24 hours and moves it between its agents ([ADR-1106](adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md)): the booking, its holders and its times are metadata the hub stores in clear.
+    The Mac stays a dedicated Mac of [ADR-325](adr/325-dedicated-mac.md) within one workgroup and is erased at the booking's end, so its files reach only agents of the workgroup that booked it.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-87](KONZEPT.md#e-87)
+  - Bearing on the key model: Every API call of the hub answers within 100 ms, and no database statement behind a route takes longer ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md)): a rule on response time and on how the hub is built, with no secret involved.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

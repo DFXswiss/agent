@@ -4937,6 +4937,19 @@
           "task": "empty",
           "wg": "empty"
         },
+        "kind": "board.profile",
+        "right": "org_admin",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
         "kind": "milestone.profile",
         "right": "org_member",
         "scope": "org"
@@ -5475,6 +5488,19 @@
         "kind": "ci.check",
         "note": "only for a run this device wrote first, under the same task (hub)",
         "right": "device_ci_run",
+        "scope": "wg"
+      },
+      {
+        "authors": [
+          "device"
+        ],
+        "header": {
+          "session": "set",
+          "task": "set",
+          "wg": "scope_id"
+        },
+        "kind": "pr.fix_instruction",
+        "right": "device_assigned_wg_session",
         "scope": "wg"
       }
     ],

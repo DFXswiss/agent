@@ -80,9 +80,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   // the public landing page (06-web.md section 2.4a): fixed texts of the catalog, nothing of a user
   'src/ui/screens/landing/LandingScreen.tsx': {
     count: 5,
-    reason: 'the static anchors, steps, feature cards and points of the landing page',
+    reason: 'static anchors, steps, feature cards and points of the landing page',
   },
-  'src/ui/screens/landing/LandingFooter.tsx': { count: 1, reason: 'the fixed entries of the DFX footer' },
+  // the public page of the offers and prices (06-web.md section 2.4b): fixed texts and the fixed presets, nothing of a
+  // user; the sizes of the route stand in the calm `ResponsiveTable`, the figures in the calm `Overview`
+  'src/ui/screens/offers/OffersScreen.tsx': { count: 1, reason: 'the three environments an agent gets' },
+  'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven RAM presets of the calculator' },
   'src/ui/screens/landing/art.tsx': { count: 1, reason: 'the three subagents of the hero picture' },
   'src/ui/screens/errors/Unsupported.tsx': { count: 1, reason: 'the list of supported browsers (static)' },
   'src/ui/screens/wg-settings/WgSettingsScreen.tsx': {
@@ -236,12 +239,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       '/v1/orgs/{org}), its topics (the newest TOPIC_PAGES pages of topic.profile), the GitHub suggestions (the ' +
       "user's GitHub accounts and the workgroup's repository list, at most 500 by its schema) and the four urgencies",
   },
-  'src/ui/screens/tasks/TasksLandingScreen.tsx': {
-    count: 1,
-    reason:
-      'the links to the ten situations of the start page (closed list behind "By situation", a fixed set), while ' +
-      'the start page of net free is on (ADR-1189)',
-  },
   'src/ui/screens/tasks/TicketFilters.tsx': {
     count: 1,
     reason: 'native <option>s of the filters: the three statuses, the four urgencies, the members and topics as above',
@@ -299,6 +296,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'WindowedList (task.links)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
+  'src/ui/screens/task/glance/GlancePulls.tsx': {
+    count: 1,
+    reason:
+      'the stages of one pull request: the branches of its release flow after its base (closed list of ' +
+      'src/agent_hub/pulls/core_repos.json, at most three); its pull requests are an OverviewList and the ' +
+      'WindowedList task.glance.pulls',
+  },
   'src/ui/screens/devices/DeviceCard.tsx': {
     count: 2,
     reason:
@@ -526,6 +530,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the cost types of one kind (a closed list: at most six computed, two real)',
   },
+  // the AI value overview (ADR-1164): its tasks, people, models and subscriptions are OverviewLists and WindowedLists
+  'src/ui/screens/costs/value/parts.tsx': {
+    count: 1,
+    reason: 'the assumptions of one answer as sentences (a closed list of 18 codes, at most eleven of the method)',
+  },
+  'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx': {
+    count: 1,
+    reason: 'the price field of every subscription tier (a closed list of six tiers)',
+  },
+  'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': {
+    count: 1,
+    reason: 'the tiers a subscription can be given (a closed list of six tiers)',
+  },
   'src/ui/task-tabs/consumption/ConsumptionTab.tsx': {
     count: 1,
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
@@ -687,10 +704,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'native <option>s of the VM sizes on offer (VM_CPUS of core/vmsize.ts, the five sizes of the class sold in ' +
       'contracts/vm/packages.json: a closed set, ADR-1085)',
-  },
-  'src/ui/screens/repos/ManageScreen.tsx': {
-    count: 1,
-    reason: 'native <option>s of the writable workgroups (administrative grants); the watches are a FullListPage',
   },
   'src/ui/screens/repos/parts.tsx': {
     count: 1,

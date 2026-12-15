@@ -40,17 +40,6 @@ FIXTURE_WG = "01930033-0000-7000-8000-000000000003"
 _VECTOR_KEY = json.loads((REPO_ROOT / "contracts" / "vectors" / "context.json").read_text())["workgroup_key"]
 FIXTURE_KEY = base64.urlsafe_b64decode(_VECTOR_KEY + "=" * (-len(_VECTOR_KEY) % 4))
 """The workgroup key the shared fixture's links are sealed under."""
-BRIEF_TEXT = """Platform instruction "fix merge conflicts" (v1) for pull request Octo/Repo#5:
-1. Call github.merge_base with {"repo": "Octo/Repo", "number": 5}.
-2. If the result says up_to_date, say so and stop.
-3. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; \
-remove every conflict marker; record a decision for every conflict without markers.
-4. If the repository has tests, run them with test.run on the resolved workspace and fix what the merge broke \
-before you commit.
-5. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same \
-branch.
-6. Never merge, close or force-push the pull request.
-7. If a resolution needs a decision of a person, ask with human.question and wait for the answer."""
 JS_STRING = re.compile(r"'((?:\\.|[^'\\])*)'|\"((?:\\.|[^\"\\])*)\"|`((?:\\.|[^`\\])*)`")
 
 
@@ -118,8 +107,9 @@ def requests_of(hub: HubFake) -> list[dict[str, Any]]:
 # --- the instruction ---
 
 
-def test_instruction_is_the_fixed_text_v1() -> None:
-    assert pulls.instruction("Octo/Repo", 5) == BRIEF_TEXT
+def test_instruction_is_the_fixed_text() -> None:
+    """The text v2 itself is checked in `test_auto_fix.py` (ADR-1088 section 9)."""
+    assert pulls.instruction("Octo/Repo", 5).startswith('Platform instruction "fix merge conflicts" (v2, priority 1)')
     assert not pulls.instruction("a/b", 1).endswith("\n")
 
 
@@ -400,7 +390,13 @@ def test_rows_that_do_not_verify_are_left_out(tool: Tool, hub: HubFake, account:
     path = f"/v1/workgroups/{wg}/pr-links"
     only = {k: v for k, v in foreign.items() if k != "wg"}
     hub.hooks[("GET", path)] = lambda body, request: (200, {"items": [only], "next_cursor": None})
-    assert tool.run("pr", "list", "--task", task, "--no-status")[1] == {"ok": True, "links": [], "unverified": 1}
+    assert tool.run("pr", "list", "--task", task, "--no-status")[1] == {
+        "ok": True,
+        "links": [],
+        "unverified": 1,
+        "auto_fix_unverified": 0,
+        "auto_fix_error": None,
+    }
     # nothing to read when no link names a pull request
     old = {k: v for k, v in rows[1].items() if k != "wg"}
     hub.hooks[("GET", path)] = lambda body, request: (200, {"items": [old], "next_cursor": None})
@@ -544,6 +540,48 @@ def test_why_no_session_was_told_is_listed_as_the_hub_says(tool: Tool, hub: HubF
         link["untold"] = wrong
         found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
         assert found[5]["untold"] is None, wrong
+
+
+def test_what_a_merge_left_open_is_listed_as_the_hub_says(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1153: `obligation` of a merged link - "merged, review pending" or "merged, fix pending" - is listed as the
+    hub sends it with its line in the web client's words; a met one has no line, and a link without it (an older hub)
+    or of another shape lists none. A merged link is no open pull request: plain `pr list` does not list it,
+    `pr list --obligations` (`state=obligation`) lists exactly those whose obligation is open, and `pr show` names
+    it."""
+    _org, wg, _device, task = setup(tool, hub, account)
+    ended = "2026-12-14T13:00:00.000Z"
+    link = device_link(hub, account, task, "Octo/Repo", 5, outcome="merged", outcome_at=ended)
+    # an older hub's row: no `obligation` at all
+    device_link(hub, account, task, "Octo/Other", 6, outcome="merged", outcome_at=ended)
+    device_link(hub, account, task, "Octo/Open", 7)
+    at = "2026-12-14T14:00:00.000Z"
+    for state, line in (("review", "Merged, review pending"), ("fix", "Merged, fix pending"), ("met", None)):
+        link["obligation"] = {
+            "state": state,
+            "opened_at": at,
+            "fix": {"epoch": 1, "tag": "t"} if state == "met" else None,
+        }
+        found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg, "--all")[1]["links"]}
+        assert (found[5]["obligation"]["state"], found[5]["obligation_line"]) == (state, line)
+        assert (found[6]["obligation"], found[6]["obligation_line"]) == (None, None)
+        assert [i["number"] for i in tool.run("pr", "list", "--wg", wg)[1]["links"]] == [7]
+        owed = [i["number"] for i in tool.run("pr", "list", "--wg", wg, "--obligations")[1]["links"]]
+        assert owed == ([] if state == "met" else [5])
+    assert found[5]["obligation"]["fix"] == {"epoch": 1, "tag": "t"}
+    for wrong in (
+        None,
+        "x",
+        {"state": "waived", "opened_at": at, "fix": None},
+        {"state": "fix", "opened_at": 5, "fix": None},
+        {"state": "fix"},
+    ):
+        link["obligation"] = wrong
+        found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg, "--all")[1]["links"]}
+        assert (found[5]["obligation"], found[5]["obligation_line"]) == (None, None), wrong
+    link["obligation"] = {"state": "review", "opened_at": at, "fix": "x"}
+    shown = tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]["links"][0]
+    assert (shown["obligation"]["fix"], shown["obligation_line"]) == (None, "Merged, review pending")
+    assert tool.run("pr", "list", "--wg", wg, "--all", "--obligations")[0] != 0  # one list at a time
 
 
 def test_the_open_list_and_an_older_hub(tool: Tool, hub: HubFake, account: User) -> None:
@@ -868,7 +906,7 @@ def test_fix_conflicts_sends_the_instruction(tool: Tool, hub: HubFake, account: 
         task,
         "Octo/Repo",
         text,
-        1,
+        2,
     )
     assert (sent["merge_state"], sent["pull"]["mergeable"]) == ("conflict", False)
     assert isinstance(sent["scope_seq"], int)
@@ -1006,7 +1044,13 @@ def test_an_outcome_of_another_form_is_left_out(
     _org, wg, _device, task = setup(tool, hub, account)
     device_link(hub, account, task, "Octo/Repo", 5)
     index(hub).rows[0].update(changes)
-    assert tool.run("pr", "list", "--wg", wg, "--no-status", "--all")[1] == {"ok": True, "links": [], "unverified": 1}
+    assert tool.run("pr", "list", "--wg", wg, "--no-status", "--all")[1] == {
+        "ok": True,
+        "links": [],
+        "unverified": 1,
+        "auto_fix_unverified": 0,
+        "auto_fix_error": None,
+    }
 
 
 def test_task_show_prints_the_counts_of_the_task_row(tool: Tool, hub: HubFake, account: User) -> None:

@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/subscription-limits.response.json",
+  "title": "GET /v1/subscriptions/{id}/limits response",
+  "description": "The history of the limits the hub made of one own subscription record (03-api.md section 4.8, SUB-LIMITS; ADR-818 section 6): newest first, at most 50, `next_cursor` for the older ones (null on the last page). Each limit names its kind, its time, the status of the observation that made it (null for a refusal of the runner's own check), the model of a refused model, the reason of the runner or of a provider's wait, the record version it was made for, the session and its task, and what ended it (null while it holds). `readable` tells whether the caller reads the session's workgroup; the workgroup, the organization and the device are named only then.",
+  "type": "object",
+  "properties": {
+    "subscription_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "primary": {
+      "type": "boolean"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "limits": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/limit"
+      },
+      "maxItems": 50
+    },
+    "next_cursor": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": ["subscription_id", "primary", "version", "at", "limits", "next_cursor"],
+  "additionalProperties": false,
+  "$defs": {
+    "uuid_or_null": {
+      "oneOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "time_or_null": {
+      "oneOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "code_or_null": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "end": {
+      "type": "object",
+      "description": "what ended the limit: `until` its time passed, `reading` a newer reading, `success` an answered request, `version` a new version of the record (`at` null when the stored data name no time for it), `other_version` the limit was made for a version the record does not hold, so it does not hold (`at` null)",
+      "properties": {
+        "cause": {
+          "type": "string",
+          "enum": ["until", "reading", "success", "version", "other_version"]
+        },
+        "at": {
+          "$ref": "#/$defs/time_or_null"
+        }
+      },
+      "required": ["cause", "at"],
+      "additionalProperties": false
+    },
+    "limit": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["blocked", "exhausted", "deferred", "refused_model", "runner_refused"]
+        },
+        "status": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": ["401", "403", "429", "402", "model_not_in_plan"]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "$ref": "#/$defs/code_or_null"
+        },
+        "reason": {
+          "$ref": "#/$defs/code_or_null"
+        },
+        "identity": {
+          "$ref": "#/$defs/code_or_null"
+        },
+        "until": {
+          "$ref": "#/$defs/time_or_null"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid_or_null"
+        },
+        "task_id": {
+          "$ref": "#/$defs/uuid_or_null"
+        },
+        "readable": {
+          "type": "boolean"
+        },
+        "wg_id": {
+          "$ref": "#/$defs/uuid_or_null"
+        },
+        "org_id": {
+          "$ref": "#/$defs/uuid_or_null"
+        },
+        "device_id": {
+          "$ref": "#/$defs/uuid_or_null"
+        },
+        "end": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/end"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "kind",
+        "status",
+        "model",
+        "reason",
+        "identity",
+        "until",
+        "session_id",
+        "task_id",
+        "readable",
+        "wg_id",
+        "org_id",
+        "device_id",
+        "end"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

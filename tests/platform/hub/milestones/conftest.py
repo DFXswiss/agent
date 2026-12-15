@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from agent_hub.orgs import logs
-from agent_hub.platform import log as platform_log
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.orgs.support import World
@@ -13,7 +12,7 @@ from tests.platform.hub.orgs.support import World
 
 @pytest.fixture(autouse=True)
 def fresh_logs() -> None:
-    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS, platform_log.CACHE):
+    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS):
         cache.clear()
 
 

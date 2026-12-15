@@ -2,8 +2,9 @@
 
 * ``POST /model/v1/messages`` (Claude Code adds ``?beta=true``) - forwarded, ``usage`` journaled
 * ``POST /model/v1/messages/count_tokens`` - forwarded, no ``usage``
-* ``POST /model/openai/v1/responses``, ``POST /model/google/v1beta/models/<model>:<method>`` - the relay-only
-  families of the further agent programs (``relay_gateway.py``, ADR-1027): upstream only the central model relay
+* ``POST /model/openai/v1/responses``, ``POST /model/google/v1beta/models/<model>:<method>`` - the families of the
+  further agent programs (``relay_gateway.py``, ADR-1027): upstream the central model relay, and for the second
+  program's family also its direct form (owner decision of 2026-12-14)
 * ``HEAD|GET /model/api/hello`` - ``200 {}`` locally, no token (connectivity probe of Claude Code)
 * every other method and path under ``/model`` - ``404 not_found_error`` and ``guest.error gateway_route``
 * control process unreachable - ``503 api_error``
@@ -83,7 +84,7 @@ def google_models(context: ApiContext, request: Request) -> Response:
 
 
 ROUTES = [
-    # The relay-only families of the further agent programs (``relay_gateway.py``, ADR-1027, ADR-538 section 3).
+    # The families of the further agent programs (``relay_gateway.py``, ADR-1027, ADR-538 section 3).
     Route("POST", "/model/openai/v1/responses", openai_responses, body="raw", max_body=MAX_BODY, timeout=TIMEOUT),
     Route("POST", "/model/google/*", google_models, body="raw", max_body=MAX_BODY, timeout=TIMEOUT),
     Route("POST", "/model/v1/messages", messages, body="raw", max_body=MAX_BODY, timeout=TIMEOUT),

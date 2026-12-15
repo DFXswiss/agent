@@ -79,7 +79,7 @@ added what the first reading missed (the `additions-*` files):
 | low | 91 | 23 | 80 | 194 |
 | total | 430 | 57 | 97 | 584 |
 
-584 items in 855 modules; 377 modules decide nothing (their line in the module table names why).
+584 items in 908 modules; 427 modules decide nothing (their line in the module table names why).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1017,8 +1017,9 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, retry-policy, choose, local-state
-  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (714)
-  - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.
+  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (766);
+    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_rebase`, `_refused`), `renewed`, `accepted` (the second program's login)
+  - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` (for the second program's login `runner.credential_renewal`) until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.
   - Package: WP-24
 - ID: RV-02
   - Risk: high
@@ -1649,8 +1650,10 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, choose, schedule, retry-policy
-  - Where: `src/agent_runner/contexts/involvement.py` `target` (80), `register` (118), `_retry` (181); `src/agent_runner/contexts/store.py` `pull_of_branch` (736), `read_before` (773), `involvement_work` (718)
+  - Where: `src/agent_runner/contexts/involvement.py` `target` (92), `core_repos` (136), `register` (152), `_post` (167), `_retry` (219), `round` (229); `src/agent_runner/contexts/store.py` `involvement_work` (786), `pull_of_branch` (804), `read_before` (841)
   - Decides: the role of each operation (`created`, `adopted`, `pushed`, `reviewed`, `read` once per session, ...), which pull request a push or rebase of a branch belongs to (the task's own, after 2 days the nearest in time of another task), and when to give up as `skipped`.
+    It also decides that a round sends nothing while the hub's list of core repositories (ADR-1137 §6) is not answered, also after a refusal or an older hub's `404`, never with a default list: one log line, and every due row takes the backoff of `_retry`.
+    It adds `pull` only for a row whose operation's organization is the core organization the hub answers, never for another organization's row.
   - Package: WP-28
 - ID: CT-26
   - Risk: medium
@@ -3210,7 +3213,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: threshold
-  - Where: `src/agent_runner/login/relay.py` `LoginOptions` (61), `LoginSession._complete` (202)
+  - Where: `src/agent_runner/login/relay.py` `LoginOptions` (61), `LoginSession._complete` (202); `src/agent_runner/login/program_login.py` `ProgramLogin.start`, `ProgramLogin.finish`, `login_body` (the second agent program's device-code login, which takes `url_wait` and `code_margin` of `LoginOptions` and maps its outcome to `timeout`, `login_cli_failed`, `token_invalid`)
   - Decides: `url_wait` 30 s, `prompt_wait` 30 s, `token_wait` 60 s, `code_margin` 5 s, `page_timeout` 30 s, `mail_poll` 5 s, `mail_wait` 600 s, `mail_turn_hold` 11 s, `mail_from`, `verify_wait` 180 s, and the mapping of the program's outcome to `timeout`, `code_invalid`, `login_cli_failed`, `token_invalid`.
   - Package: WP-25
 - ID: CR-22
@@ -4807,11 +4810,13 @@ covers that.
 - Module: `src/agent_guest/registry.py`
   - Items: none - module discovery only
 - Module: `src/agent_guest/relay.py`
-  - Items: none - fixed rules of ADR-1027 and E-62 (program to family, no plaintext provider key, relay only); chooses nothing
+  - Items: none - fixed rules of ADR-1027 and E-62 (program to family, relay only for a relay-only family, a direct form only on its own family's wire); chooses nothing
 - Module: `src/agent_guest/relay_gateway.py`
-  - Items: none - checks a request against its wire and hands it to the relay upstream
+  - Items: none - checks a request against its wire and hands it to the relay upstream, or in the direct form to the provider under the first program's gateway rules (its model-request slots, turn check and the provisioning's budget)
 - Module: `src/agent_guest/relay_grant.py`
   - Items: none - opens the session grant with the boot key (a cryptographic format)
+- Module: `src/agent_guest/responses_usage.py`
+  - Items: none - reads the usage of a Responses answer for the journal; decides nothing
 - Module: `src/agent_guest/routing.py`
   - Items: GU-14
 - Module: `src/agent_guest/sandbox/__init__.py`
@@ -4976,6 +4981,8 @@ covers that.
   - Items: CT-22
 - Module: `src/agent_runner/contexts/offload.py`
   - Items: CT-02
+- Module: `src/agent_runner/contexts/obligations.py`
+  - Items: none - reports the review facts of a merged pull request where the hub's answer asks for them (`read_reviews`, else `unread`) and hands the instruction of a merge obligation to the session the hub names (`session_id`); the hub decides what is read, who is instructed and what is owed (ADR-1153)
 - Module: `src/agent_runner/contexts/outcomes.py`
   - Items: CT-23
 - Module: `src/agent_runner/contexts/prlinks.py`
@@ -5150,6 +5157,10 @@ covers that.
   - Items: CR-34
 - Module: `src/agent_runner/dfxdebug/executors.py`
   - Items: CR-34
+- Module: `src/agent_runner/dfxdebug/hardware_key.py`
+  - Items: none - protocol client of the API's PIV proof (message format, transport; ADR-1252)
+- Module: `src/agent_runner/dfxdebug/key_check.py`
+  - Items: none - the owner's command on the key host (ADR-1252 section 4), not run by the runner
 - Module: `src/agent_runner/dfxdebug/limits.py`
   - Items: CR-33
 - Module: `src/agent_runner/dfxdebug/op_prechecks.py`
@@ -5210,6 +5221,8 @@ covers that.
   - Items: GA-06
 - Module: `src/agent_runner/github/artefacts.py`
   - Items: GA-07
+- Module: `src/agent_runner/github/autofix.py`
+  - Items: none - hands the hub's order "fix merge conflicts" with the hub's text, re-hand time and hold, and reports what happened; it reads no GitHub (ADR-1088; the hub decides)
 - Module: `src/agent_runner/github/automerge.py`
   - Items: none - measures the facts of a pull request and carries out the merge the hub ordered (ADR-695 section 10; the hub decides)
 - Module: `src/agent_runner/github/branches.py`
@@ -5220,6 +5233,8 @@ covers that.
   - Items: GA-09, GA-10
 - Module: `src/agent_runner/github/checkout.py`
   - Items: GA-09, GA-10, GA-11
+- Module: `src/agent_runner/github/checks_rule.py`
+  - Items: none - reads the light checks the repository's trusted `.github/pr-guard.json` names and the newest run of each on one head (measurements, ADR-1153 decision 10); its refusal is the own check of `github.merge` and of the auto-merge attempt the hub ordered, like `text_refusal` of the same operation, and decides no work
 - Module: `src/agent_runner/github/client.py`
   - Items: DW-02, GA-12, GA-13, GA-14, GA-15
 - Module: `src/agent_runner/github/comments.py`
@@ -5232,10 +5247,16 @@ covers that.
   - Items: GA-24
 - Module: `src/agent_runner/github/device_flow.py`
   - Items: GA-25, GA-26, GA-27, GA-28
+- Module: `src/agent_runner/github/dispatch.py`
+  - Items: none - GitHub reads and the dispatch of `github.workflow_dispatch` (ADR-1259): the branch's open pull requests, its workflow file against the default branch (fact `workflow`) and its tip are facts; whether the branch is the task's and the workflow may run is the hub's decision (H4c); the executor carries out only the hub's tag (`decision_missing` otherwise)
+- Module: `src/agent_runner/github/dispatch_facts.py`
+  - Items: none - the form of the facts of `github.workflow_dispatch` for the hub (the link tags of `crypto.pr_link_tag`, the fact `workflow`) and of the hub's answer (its tag, or the reason of its refusal and that reason's sentence), and the check that the executor got the hub's decision (ADR-1259 section 3, rule E-76); it admits nothing by a rule of its own and has no default
 - Module: `src/agent_runner/github/events.py`
   - Items: DW-02, DW-03
 - Module: `src/agent_runner/github/executors.py`
   - Items: none - registry table only (it fixes which `github.*` types this device executes; the routing is ADR-538 P1/P4)
+- Module: `src/agent_runner/github/fix_instruction.py`
+  - Items: none - the fixed text of the platform instruction "fix merge conflicts" v2 that the agent tool sends (ADR-1088 section 9; no choice, no device code uses it)
 - Module: `src/agent_runner/github/fork.py`
   - Items: GA-29
 - Module: `src/agent_runner/github/gitobj.py`
@@ -5320,6 +5341,10 @@ covers that.
   - Items: GB-17, GB-36
 - Module: `src/agent_runner/github/requests.py`
   - Items: none - handler registry only
+- Module: `src/agent_runner/github/review_once.py`
+  - Items: none - reads the facts of a pull request's review comments at GitHub for the hub, which decides (ADR-1145); refuses no repetition itself, only a review block the A38 guard does not read, with the guard's reason
+- Module: `src/agent_runner/github/review_rule.py`
+  - Items: none - reads the A38 review facts of one head with the guard's own selection and parser and the base's rule from the shipped approval policy (measurements, ADR-1153); its refusal is the own check of `github.merge` and of the auto-merge attempt the hub ordered, like `text_refusal` of the same operation, and decides no work
 - Module: `src/agent_runner/github/revoke.py`
   - Items: GB-34
 - Module: `src/agent_runner/github/selection.py`
@@ -5422,6 +5447,8 @@ covers that.
   - Items: CR-25
 - Module: `src/agent_runner/login/profile.py`
   - Items: CR-26
+- Module: `src/agent_runner/login/program_login.py`
+  - Items: CR-21
 - Module: `src/agent_runner/login/pty.py`
   - Items: none - PTY process mechanics
 - Module: `src/agent_runner/login/relay.py`
@@ -5642,6 +5669,8 @@ covers that.
   - Items: SE-41, SE-48
 - Module: `src/agent_runner/operations/contentfree.py`
   - Items: none - format: the stored form of an operation's parameters and result without file contents (sizes, SHA-256, a command's program name; owner decision of 2026-12-12) and its answer form; `PROGRAM_KEPT` is the contract's bound (format, bound)
+- Module: `src/agent_runner/operations/contract.py`
+  - Items: none - format: validates the parameters of a type against a part of its contract as it is (`github.workflow_dispatch`: allowlist, hard deny and ref rules of `contracts/workflow-dispatch.json`, ADR-1259), with a shipped byte copy and the guest's validator; the contract decides, and the module names no repository, workflow or branch (rule E-76)
 - Module: `src/agent_runner/operations/dedupe.py`
   - Items: SE-50
 - Module: `src/agent_runner/operations/drain.py`
@@ -5850,6 +5879,8 @@ covers that.
   - Items: MQ-48
 - Module: `src/agent_runner/quota/parsers.py`
   - Items: none - parsing only
+- Module: `src/agent_runner/quota/program_renewal.py`
+  - Items: MQ-51
 - Module: `src/agent_runner/quota/reader.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/renewal.py`

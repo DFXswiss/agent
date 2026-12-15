@@ -40,6 +40,7 @@
 // field "Agent" offers only rows of the first program, and a workgroup default or a pick of another program sends no
 // combination ("your current access"), so the hub gives the task the first program instead of refusing it. The line
 // below the model's default entry names what the hub applies to what is sent (`defaultOrder`).
+import '../../core/i18n/lazy/github';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';

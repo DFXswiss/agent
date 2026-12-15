@@ -1149,7 +1149,9 @@ def test_an_instruction_routed_here_is_handed_over_one_per_turn_with_the_parents
         events, child, request = await placed_here(found)
         await found.state(child, "prompt_delivering")
         await found.state(child, "prompt_accepted", prompt_id=request)
-        first, second = uuid7(), uuid7()
+        # the wall clock stands still here (`sessions.kit`): both instructions get the same `created_at`, and
+        # `instructions.ahead` orders them by operation ID, which two uuid7 of one millisecond do not keep in order
+        first, second = sorted((uuid7(), uuid7()))
         one = await events.params(
             first, "subagent.instruct", {"session_id": child, "prompt": "One."}, parent=ELSEWHERE_PARENT
         )

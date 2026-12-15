@@ -128,6 +128,8 @@ export const KIND_RULES: readonly KindRule[] = [
   // the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
   rule('type.profile', 'org', [USER], ORG_ADMIN, { wg: 'empty', task: 'empty', ref: 'set' }),
   rule('topic.key', 'org', [USER], ORG_ADMIN, { wg: 'empty', task: 'empty', ref: 'set' }),
+  // the names of a board and its columns and its quick filters (ADR-906 section 3)
+  rule('board.profile', 'org', [USER], ORG_ADMIN, { wg: 'empty', task: 'empty', ref: 'set' }),
   // the title and goal of a milestone and the text of one of its checklist items (ADR-1049 section 2), in the scope of
   // the milestone: the organization's or its workgroup's; `ref` = the milestone or the item. Who manages or contributes
   // to the milestone is the hub's finer check at receipt; a reader checks the right of the scope.
@@ -205,6 +207,8 @@ export const KIND_RULES: readonly KindRule[] = [
     { ...SESSION, ref: 'set' },
     'only for a run this device wrote first, under the same task (hub)',
   ),
+  // the hub's order "fix merge conflicts" as the device handed it to a session (ADR-1088 section 10)
+  rule('pr.fix_instruction', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
 ];
 const BY_KEY = new Map(KIND_RULES.flatMap((r) => r.authors.map((author) => [`${r.kind} ${r.scope} ${author}`, r])));
 

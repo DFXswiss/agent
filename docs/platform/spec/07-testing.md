@@ -441,7 +441,7 @@ and the agent tool.
   - Steps (summary): A task opens a pull request through the platform operations (checkout, branch, file, commit, push, `github.create_pull_request`) beside a foreign pull request seeded in the GitHub double; the base advances with a change conflicting with both (`POST /_double/commits`), the double keeps the first `mergeable` reads unknown; "Fix conflicts" in the task's "Pull requests" tab;
     the session calls `github.merge_base`, `github.commit` with `merge: true` while the markers are left, reads the file, writes it resolved, commits with `merge: true` and pushes; the foreign pull request is linked by pasting its address in the workgroup's "Pull requests" view;
     the paired agent runs `pr list --task --fresh`, `pr show`, `pr link` and `pr fix-conflicts` for it, which the same session resolves the same way after checking the foreign branch out
-  - Asserted outcomes: The tab shows "being checked" before "conflict", never "no conflict" first; the prompt is exactly the platform instruction v1 and its request holds the whole earlier turn with the same Claude session ID; the first merge commit is `rejected` `conflict_markers`;
+  - Asserted outcomes: The tab shows "being checked" before "conflict", never "no conflict" first; the prompt is exactly the platform instruction v2 without its reason line (ADR-1088 section 9) and its request holds the whole earlier turn with the same Claude session ID; the first merge commit is `rejected` `conflict_markers`;
     the branch points to a merge commit with the parents old head and base tip (git ID of the stored object), updated without force; the pull requests stay open and nothing merges them; "Conflicts fixed, branch updated" with the merge commit, then "no conflict";
     the tool lists both pull requests with origin and state, the existing link answers `created: false`, `pr fix-conflicts` sends the same instruction and the foreign branch gets its merge commit; the hub holds two links (device, person) with sealed bodies of fixed length; zero-knowledge scan green
 - ID: E2E-67
@@ -519,7 +519,8 @@ and the agent tool.
   - Pass criterion: pool held empty (the runner's pool is fixed at 1; the suite holds it empty with `AGENT_RUNNER_TEST_POOL_EMPTY=1` in test mode, ADR-009 addendum), 10 runs: max < 10 s and p95 < 10 s
 - ID: PERF-03
   - Name: Event latency
-  - Pass criterion: runner outbox write → browser frame, 1000 events: p95 < 300 ms (T1 and T2)
+  - Pass criterion: runner outbox write → browser frame, 1000 events: p95 < 300 ms (T1 and T2).
+    The chain holds the outbox push and the live channel of the hub; its percentile above 100 ms is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9), and so is PERF-05, which holds PERF-03
 - ID: PERF-04
   - Name: Terminal live latency – retired
   - Pass criterion: Gone with the terminal view (KONZEPT E-46); the live latency of the session's text is PERF-03
@@ -530,7 +531,8 @@ and the agent tool.
   - Name: Device capacity (KOR-60)
   - Pass criterion: Stepwise load on one runner device with the model double, only with `E2E_PERF_CAPACITY=1` in the exclusive measuring mode:
     sessions in one workgroup VM, then workgroup VMs with one session each, until a fixed bound breaks (start p95 ≤ 30 s, first answer p95 ≤ 45 s, hub health p95 ≤ 1 s, runner status p95 ≤ 10 s, device memory ≤ 85 %, session memory of one VM ≤ 80 % of the VM, every new session answered, every sample present) or no VM slot is left.
-    Records the capacity statement (section 2.2.1), no target: fails only when no step stayed within the bounds
+    Records the capacity statement (section 2.2.1), no target: fails only when no step stayed within the bounds.
+    Its bound of the hub's health (p95 ≤ 1 s) is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9)
 
 #### 2.2.1 Capacity statement of one execution device (PERF-06, KOR-60)
 
@@ -776,6 +778,13 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   as "expected to fail" until its entry is removed.
   The budgets are never relaxed.
 
+**Requirement of rule [E-87](../KONZEPT.md#e-87) that no test meets yet** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 7; open in [part D](../KONZEPT.md#d-offen)).
+The rule requires a test in CI that fails when a single request of a route of the hub, or a statement behind it, takes longer than 100 ms, measured as ADR-1191 section 2 says, at a volume like production's; this test does not exist, and none of the parts of the volume suite above is it.
+The required test measures every route as ADR-1191 section 2 says, for every single request and not as a percentile, and the database statements behind the routes against the same bound.
+That measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or, when the client leaves first, to the end of the hub's work on the request, receiving the body and every wait inside the hub included.
+Its volume is a data set like production's in the number of rows of the tables a route reads; a check on an empty or small database does not meet the requirement.
+The page budget above stays as it is and is the stricter bound for the requests of a held page.
+
 ## 4. Contract tests
 
 **Amendment (INF-06, ADR-061):** one repository, one `contracts/`; the copy in `agent/contracts/`, its
@@ -926,10 +935,10 @@ tests of every test file on one shard, the files dealt out by their measured sec
 at most 7)
 and the job after them at most 2, and a newer run of the same pull request (a newer head) or of the
 same branch cancels the older run in the same workflow, because only the newest state counts.
-A shard of `tests/platform` collects only its own test files below a directory argument (`pytest_ignore_collect` of `scripts/pytest_shard.py`), because each of its four xdist workers would otherwise import and rewrite the whole suite before its first test.
 The guard keeps at most one waiting run per pr group: one group per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed run that names no pull request (docs/a38-guard.md).
 This repository itself runs no guard since ADR-871
 phase 3; that sentence holds for the repositories of the rule that install it.
+A shard of `tests/platform` collects only its own test files below a directory argument (`pytest_ignore_collect` of `scripts/pytest_shard.py`), because each of its four xdist workers would otherwise import and rewrite the whole suite before its first test.
 
 No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md)): no light check
 starts on an ordinary pull request before a Review 1 comment names its current head; the gate `ci after review 1`
@@ -973,7 +982,7 @@ A fork's pull request gets no CI from the gate, and no workflow approves a held 
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the platform paths its script lists (a release pull request takes it from the push run of its head on every commit), and
-`platform-pr-check`, one job of seconds.
+`platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no

@@ -28,6 +28,7 @@ from pydantic import (
     model_validator,
 )
 
+from agent_hub import vm_size
 from agent_hub.auth.fields import ModelId, Strict, Uuid7
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, is_b64u
 from agent_hub.errors import HubError
@@ -143,6 +144,7 @@ OPERATION_ERROR_CODES = (
     "device_short",
     "host_offline",
     "label_forbidden",
+    "review_duplicate",
     "vm_size_invalid",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
@@ -230,6 +232,7 @@ OperationErrorCode = Literal[
     "device_short",
     "host_offline",
     "label_forbidden",
+    "review_duplicate",
     "vm_size_invalid",
 ]
 
@@ -1190,6 +1193,8 @@ class CiJob(Strict):
     @model_validator(mode="after")
     def _optional(self) -> CiJob:
         _absent_not_null(self, ("cpus",))
+        if self.cpus is not None and self.cpus not in vm_size.ALL_SIZES:
+            raise ValueError("cpus is no size of a class")  # `common.json#/$defs/vm_cpus` (ADR-1085 D1, D15)
         return self
 
 

@@ -102,8 +102,8 @@ All settings are environment variables `AGENT_RUNNER_*` ([05 §1.3](../spec/05-r
 an unknown name or an invalid value stops the process with `config_invalid <NAME>` (the value is never echoed).
 Required for the daemon: `AGENT_RUNNER_HUB_URL` (`https://`), `AGENT_RUNNER_PLATFORM_ROOT_KEY`; connecting GitHub with the device flow
 needs `AGENT_RUNNER_GITHUB_CLIENT_ID` (the GitHub App of ADR-015 with the repository permissions Contents, Pull
-requests and Issues "Read and write" and Metadata "Read-only"; Actions "Read and write" for `github.get_job_logs` and
-`github.rerun`, ADR-552) and, so that one sign-in reaches every repository of
+requests and Issues "Read and write" and Metadata "Read-only"; Actions "Read and write" for `github.get_job_logs`,
+`github.rerun` and `github.workflow_dispatch`, ADR-552, ADR-1259) and, so that one sign-in reaches every repository of
 the account (rule E-29, ADR-077), `AGENT_RUNNER_GITHUB_OAUTH_CLIENT_ID`: the public client ID of an OAuth App the
 operator registers once at GitHub (Settings → Developer settings → OAuth Apps → New OAuth App; any homepage and
 callback URL, the callback is not used; tick "Enable Device Flow"; no client secret is created or stored).
@@ -276,9 +276,20 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
     warn `version_mismatch` (value: the host's version) – install the pinned version; warn `version_unknown` – no answer within 10 s or no version in the output, check `claude --version` by hand; warn `pin_missing` – `images/versions.json` of the checkout is unreadable.
     A different `LOGIN_ARGV` (test double) is only checked for being executable: ok `executable`.
     The release of step P6 removes this check on platform devices; on a device of an organization it stays until D-538-1 (ADR-538 §6)
+- Check: `program_login_cli` (the second agent program's subscription login, which runs where the first program's login runs: decision A of the ADR-1027 amendment)
+  - ok: the login command (the pinned build the installation put at `<payload>/host/bin/codex`, an absolute path fixed in the runner's code, no setting) runs and its `--version` equals the golden's `codex` pin (value: the version);
+    ok `stripped` when it is absent on a device without the login browser `<home>/ms-playwright` (stripped, rule E-62: no release brings it back, and the device announces no `login.program`)
+  - Typical fail / warn and remedy: `program_login_cli_missing` – missing, not executable or `--version` fails:
+    on an own Mac the installation (root helper or maintenance run) downloads the pinned build for the Mac's architecture from the signed manifest and verifies its SHA-256 (`host_tools` in `state.json` names a failure such as `host_tools_invalid`);
+    run the installation again or wait for the next maintenance run, never install the program by hand;
+    on a platform device the release's host step installs it, and its log shows `release.host ... program=...`;
+    there an exit 4 (`program_download`, `program_digest`, `program_architecture`, `program_not_pinned`, `program_install`) means running the same release again; nothing is installed by hand;
+    warn `version_mismatch`, `version_unknown` or `pin_missing` as for `login_cli`
 - Check: `hardware_only`
   - ok: `clean`: nothing of a credential function is on the device (rule E-62, ADR-538 §6)
-  - Typical fail / warn and remedy: warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude` (a login program in the daemon's `PATH`), `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`),
+  - Typical fail / warn and remedy: warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude`, `program:codex` (a login program in the daemon's `PATH` or in the directory of the second program's fixed login command;
+    `program:codex` also while a build folder `<payload>/host/codex-*` is left, which holds the binary after only the link was deleted – remove both as root, §7 step 4),
+    `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`),
     `store:<table>` (a credential table of the store with a row; `store:scope_key` – a credential or platform key; `store:unknown` – the store exists but could not be read, so the tables were not looked at; a plist that cannot be read counts as no settings and is checked by hand).
     Expected on the legacy path; after the strip it must read `clean` (§7)
 - Check: `hub`
@@ -466,12 +477,26 @@ lose model access.
    directory" for every one.
 4. Remove the login tools: as the runner account `<venv>/bin/python -m pip uninstall -y playwright` and
    `rm -rf <runner home>/ms-playwright`; as the administrator `sudo npm uninstall -g @anthropic-ai/claude-code` (from
-   the directory of the service `PATH` where §1 installed it).
+   the directory of the service `PATH` where §1 installed it); and, as root, the second agent program's login program
+   that the release installed (its link `<payload>/host/bin/codex` and every build folder `<payload>/host/codex-*`
+   that holds the binary, `<payload>` = `/Library/Application Support/DFXAgentRunner`; deleting only the link leaves
+   the binary on the device):
+
+   ```sh
+   sudo rm -f "/Library/Application Support/DFXAgentRunner/host/bin/codex"
+   sudo find "/Library/Application Support/DFXAgentRunner/host" -maxdepth 1 -name 'codex-*' -exec rm -rf {} +
+   ```
+
+   (`find`, not a shell pattern: the administrator's shell `zsh` refuses a pattern that matches nothing.)
 5. Check as the runner account with the service `PATH`:
    - `<venv>/bin/agent-runner doctor` prints `runner.doctor.check name=hardware_only result=ok detail=clean`; any other
      value names what is left – remove it and run `doctor` again;
    - `command -v claude` prints nothing, and as the administrator `mdfind -name claude | grep -E '/claude$'` and
      `ls -d /opt/homebrew/bin/claude /usr/local/bin/claude` find no Claude Code anywhere on the host;
+   - as the administrator
+     `sudo find "/Library/Application Support/DFXAgentRunner/host" -maxdepth 2 \( -name codex -o -name 'codex-*' \)`
+     prints nothing (neither the link `host/bin/codex` nor a build folder `host/codex-*` is left), and
+     `mdfind -name codex | grep -E '/codex$'` finds the second agent program nowhere else on the host;
    - the plist names none of the settings of step 1 (exact names; `GUEST_OPERATOR_ROOT` stays, it concerns the VMs):
 
      ```sh

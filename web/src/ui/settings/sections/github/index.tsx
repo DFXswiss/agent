@@ -5,6 +5,7 @@
 // user revokes the app authorization). A connected account shows its release to workgroups (`Release.tsx`, ADR-636).
 // Below it the list of all own accounts (`Accounts.tsx`, KOR-47): further
 // accounts, the primary badge, reconnect, make primary, disconnect a further account and "Add another account".
+import '../../../../core/i18n/lazy/github';
 import { useCallback, useEffect, useState } from 'react';
 import { disconnectGithub, GITHUB_SETTINGS_URL, loadGithub } from '../../../../core/github/connection';
 import { requestErrorCode } from '../../../../core/requests/client';
