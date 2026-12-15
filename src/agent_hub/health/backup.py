@@ -56,11 +56,13 @@ CLOCK_SKEW_SECONDS = 3600
 """A timestamp of the file further than this ahead of the hub's time is no time of a run: `clock_skew`."""
 MIN_GENERATIONS = 2
 """Fewer further full backups than this that fit into the free space is `degraded`."""
-CACHE_SECONDS = 30
-"""A stored state is served for this many seconds after its read ended (per hub process), and no longer."""
+CACHE_SECONDS = 60
+"""A stored state is served for this many seconds after its read ended (per hub process): four job intervals, so a
+run that waits for a worker thread of the shared default executor, whose threads requests may hold up to the 30 s
+wait of the database pool for a connection, does not make the answer `unknown`."""
 REFRESH_SECONDS = 15.0
-"""The job `health.backup_state` reads the status file this often, so a stored state is renewed twice within
-`CACHE_SECONDS` and one late read does not yet make the answer `unknown`."""
+"""The job `health.backup_state` reads the status file this often, so a stored state is renewed four times within
+`CACHE_SECONDS`, and a run delayed by a busy executor does not yet make the answer `unknown`."""
 MAX_FIGURE = 2**53
 """The largest value of a gauge: every figure of the script (seconds, bytes, 0/1) is a whole number up to it, exact as
 a float, so no computation of the rule can overflow."""
@@ -244,7 +246,8 @@ def _space(gauges: Mapping[str, float]) -> tuple[list[str], float | None, str]:
     below `MIN_GENERATIONS` full runs the answer cannot say how much is missing, so it is `degraded` with
     `space_unknown`; when it holds both, the space is certainly enough (`ok` without a space reason, generations of
     that bound); when it holds the one present, `ok` with `space_unknown` for the absent one. Without the prunable
-    space there are no generations unless the bound holds both estimates, and never `failed` from the absent figure."""
+    space there are generations only when the estimate of the next full run is present and the bound holds two of them
+    (and the next dump when its estimate is present), and never `failed` from the absent figure."""
     free, prunable, reserve = gauges.get(FREE_BYTES), gauges.get(PRUNABLE_BYTES), gauges.get(RESERVE_BYTES)
     next_full, next_dump = gauges.get(NEXT_FULL_BYTES), gauges.get(NEXT_DUMP_BYTES)
     if free is None or reserve is None:

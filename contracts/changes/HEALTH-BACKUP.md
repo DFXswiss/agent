@@ -32,10 +32,13 @@
   When it holds the one estimate that is present (exactly that figure is enough), the answer is `ok` with `space_unknown` for the absent one.
 - A request never reads the file and never waits for it (ADR-1191 section 4, a result prepared in the background).
   The new job `health.backup_state` of each hub process reads the file every 15 seconds in a worker thread of the job runner, one run at a time, and stores its state in the process; the request only reads that stored state.
-  A read that hangs on a dead mount holds that one thread of the job and nothing else; an exception of the read is the stored state `unknown`, and the job goes on.
-  A stored state is served for 30 seconds after its read ended; with no read ended in the last 30 seconds, or with a clock that went back, the answer is `unknown` with `status_unreadable`, never the older state, until the next read ends.
+  A read that hangs on a dead mount holds one worker thread of the event loop's shared default executor, which requests' `asyncio.to_thread` calls also use; the job's loop awaits it, so never more than one.
+  `O_NONBLOCK` protects only the open against FIFOs and devices; a read on a dead mount can still block that one thread.
+  An exception of the read is the stored state `unknown`, and the job goes on.
+  A stored state is served for 60 seconds after its read ended, four job intervals, so a run that waits for a worker thread of that busy executor does not make the answer `unknown`.
+  With no read ended in the last 60 seconds, or with a clock that went back, the answer is `unknown` with `status_unreadable`, never the older state, until the next read ends.
   This is the age of the last read, which is a different thing from the age of the backup (`last_success_too_old`, 26 hours).
   The job's first run starts when the hub starts, before its first request is served, and is no run at start that could stop the start: until that first read has ended, a few milliseconds in the normal case, the answer is `unknown` with `status_unreadable`, so a monitor may see one such answer right after a restart of the hub.
-  `Cache-Control: public, max-age=<s>` gives the rest of the 30 seconds of the stored state (0 for `unknown` without one), so a shared cache serves no state later either.
+  `Cache-Control: public, max-age=<s>` gives the rest of the 60 seconds of the stored state (0 for `unknown` without one), so a shared cache serves no state later either.
   The anonymous rate limit applies as to every anonymous route, and like `GET /v1/health` the route takes no query parameter (`400 request_invalid` for one, 03-api.md section 1).
 - The answer names no path, no byte figure and no host name.

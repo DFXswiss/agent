@@ -587,29 +587,29 @@ def job_context(directory: Path | None, clock: MovingClock) -> Any:
     return SimpleNamespace(config=SimpleNamespace(backup_status_dir=directory), clock=clock)
 
 
-def test_store_serves_a_state_for_30_seconds(tmp_path: Path) -> None:
+def test_store_serves_a_state_for_60_seconds(tmp_path: Path) -> None:
     """(c, e) A stored state is served for `CACHE_SECONDS` after its read ended, with the rest of that time to keep,
     and never later; a clock that went back serves nothing; one entry per directory."""
-    assert backup.CACHE_SECONDS == 30
+    assert backup.CACHE_SECONDS == 60
     store = StateStore()
     clock = MovingClock()
     write_status(tmp_path, gauges())
     store.put(tmp_path, backup.compute(tmp_path, clock))
     healthy = backup_state(gauges(), NOW)
-    assert store.served(tmp_path, clock()) == Served(healthy, 30)
+    assert store.served(tmp_path, clock()) == Served(healthy, 60)
     clock.advance(10.5)
-    assert store.served(tmp_path, clock()) == Served(healthy, 19)
-    clock.advance(19.4)  # 29.9 s after the read
+    assert store.served(tmp_path, clock()) == Served(healthy, 49)
+    clock.advance(49.4)  # 59.9 s after the read
     assert store.served(tmp_path, clock()) == Served(healthy, 0)
-    clock.advance(0.1)  # 30 s: no read for 30 s, never the old state
+    clock.advance(0.1)  # 60 s: no read for 60 s, never the old state
     assert store.served(tmp_path, clock()) == Served(UNKNOWN_STATE, 0)
     store.put(tmp_path, backup.compute(tmp_path, clock))
     assert store.served(tmp_path, clock() - timedelta(seconds=1)) == Served(UNKNOWN_STATE, 0)  # the clock went back
     other = tmp_path / "other"
     other.mkdir()
     store.put(other, backup.compute(other, clock))
-    assert store.served(other, clock()) == Served(UNKNOWN_STATE, 30)
-    assert store.served(tmp_path, clock()) == Served(healthy, 30)
+    assert store.served(other, clock()) == Served(UNKNOWN_STATE, 60)
+    assert store.served(tmp_path, clock()) == Served(healthy, 60)
     assert len(store._entries) == 2
 
 
@@ -630,7 +630,7 @@ def test_job_is_registered() -> None:
         False,
     )
     assert job.run is health_jobs.refresh_backup_state
-    assert backup.REFRESH_SECONDS * 2 == backup.CACHE_SECONDS
+    assert backup.REFRESH_SECONDS * 4 == backup.CACHE_SECONDS
 
 
 def test_job_stores_the_state(tmp_path: Path, states: StateStore) -> None:
@@ -643,16 +643,16 @@ def test_job_stores_the_state(tmp_path: Path, states: StateStore) -> None:
     assert states.served(tmp_path, clock()).state.status == "ok"
     write_status(tmp_path, gauges(run_success=0))
     clock.advance(15)
-    assert states.served(tmp_path, clock()) == Served(backup_state(gauges(), NOW), 15)  # no run yet: the stored one
+    assert states.served(tmp_path, clock()) == Served(backup_state(gauges(), NOW), 45)  # no run yet: the stored one
     assert health_jobs.refresh_backup_state(context) is True
-    assert states.served(tmp_path, clock()) == Served(backup_state(gauges(run_success=0), clock()), 30)
+    assert states.served(tmp_path, clock()) == Served(backup_state(gauges(run_success=0), clock()), 60)
 
 
 def test_job_times_the_state_from_the_end_of_its_read(
     tmp_path: Path, states: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """(a) A read that takes 20 s: the stored state counts from the end of the read, so it is served for the full
-    30 s after it, and the rule judges the file at that end."""
+    60 s after it, and the rule judges the file at that end."""
     clock = MovingClock()
     write_status(tmp_path, gauges())
 
@@ -662,7 +662,7 @@ def test_job_times_the_state_from_the_end_of_its_read(
 
     monkeypatch.setattr(backup, "read_status", slow)
     health_jobs.refresh_backup_state(job_context(tmp_path, clock))
-    assert states.served(tmp_path, clock()) == Served(backup_state(gauges(), clock()), 30)
+    assert states.served(tmp_path, clock()) == Served(backup_state(gauges(), clock()), 60)
 
 
 def test_job_without_setting_reads_nothing(states: StateStore, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -690,18 +690,18 @@ def test_job_an_error_of_the_read_is_unknown(
     context = job_context(tmp_path, clock)
     (job,) = health_jobs.JOBS
     assert asyncio.run(JobRunner([job], context).run_once(job)) is True
-    assert states.served(tmp_path, clock()) == Served(UNKNOWN_STATE, 30)
+    assert states.served(tmp_path, clock()) == Served(UNKNOWN_STATE, 60)
 
 
 def test_a_hung_read_answers_unknown_then_its_late_result(tmp_path: Path, states: StateStore) -> None:
-    """(b) The read of the job hangs (simulated: no run while the clock moves): 30 s after the last read that ended,
+    """(b) The read of the job hangs (simulated: no run while the clock moves): 60 s after the last read that ended,
     the answer is `unknown`, never the old `ok`; when the hung read ends, its state is stored and served from its
     end."""
     clock = MovingClock()
     write_status(tmp_path, gauges())
     context = job_context(tmp_path, clock)
     health_jobs.refresh_backup_state(context)
-    clock.advance(29)
+    clock.advance(59)
     assert states.served(tmp_path, clock()).state.status == "ok"
     clock.advance(1)
     assert states.served(tmp_path, clock()) == Served(UNKNOWN_STATE, 0)
@@ -709,7 +709,7 @@ def test_a_hung_read_answers_unknown_then_its_late_result(tmp_path: Path, states
     assert states.served(tmp_path, clock()) == Served(UNKNOWN_STATE, 0)
     write_status(tmp_path, gauges(success_at=T + 600))
     health_jobs.refresh_backup_state(context)  # the late read ends
-    assert states.served(tmp_path, clock()) == Served(backup_state(gauges(success_at=T + 600), clock()), 30)
+    assert states.served(tmp_path, clock()) == Served(backup_state(gauges(success_at=T + 600), clock()), 60)
 
 
 def test_route_reads_only_the_store(tmp_path: Path, states: StateStore, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -729,7 +729,7 @@ def test_route_reads_only_the_store(tmp_path: Path, states: StateStore, monkeypa
     monkeypatch.setattr(asyncio, "to_thread", no_thread)
     response = asyncio.run(health_routes.health_backup(context))
     assert response.status_code == 200
-    assert response.headers["cache-control"] == "public, max-age=30"
+    assert response.headers["cache-control"] == "public, max-age=60"
 
 
 class ProbePool:
@@ -831,7 +831,7 @@ def test_route_ok(backup_hub: HubHarness, status_dir: Path) -> None:
     assert body["reasons"] == []
     assert body["generations_fit"] == 11.2
     assert body["last_success_at"] == "2026-11-21T11:00:00.000Z"
-    assert response.headers["cache-control"] == "public, max-age=30"
+    assert response.headers["cache-control"] == "public, max-age=60"
     assert "agent-hub-signature" not in response.headers
     for leak in (str(status_dir), "backup-status", STATUS_FILE, str(100 * GIB), "localhost"):
         assert leak not in response.text
@@ -866,7 +866,7 @@ def test_route_bad_states_are_503(
     assert body["error"] == "backup_unhealthy"
     assert (body["detail"]["status"], body["detail"]["reasons"]) == (status, reasons)
     assert set(body["detail"]) == {"status", "reasons", "last_success_at", "last_dump_at", "generations_fit"}
-    assert response.headers["cache-control"] == "public, max-age=30"
+    assert response.headers["cache-control"] == "public, max-age=60"
     assert str(status_dir) not in response.text
 
 
@@ -927,7 +927,7 @@ def test_route_values_out_of_range_are_unknown(
         "unknown",
         reasons,
     )
-    assert response.headers["cache-control"] == "public, max-age=30"
+    assert response.headers["cache-control"] == "public, max-age=60"
 
 
 def test_route_absent_prunable_with_little_space_warns(backup_hub: HubHarness, status_dir: Path) -> None:
@@ -947,20 +947,20 @@ def test_route_before_the_first_run_is_unknown(backup_hub: HubHarness, status_di
     assert response.headers["cache-control"] == "public, max-age=0"
 
 
-def test_route_serves_the_stored_state_for_30_seconds(backup_hub: HubHarness, status_dir: Path) -> None:
-    """The route answers what the job stored, `max-age` is the rest of the 30 s after its read, a new run renews it,
-    and 30 s without a run that ended (a hung read) is `unknown`, never the old `ok`."""
+def test_route_serves_the_stored_state_for_60_seconds(backup_hub: HubHarness, status_dir: Path) -> None:
+    """The route answers what the job stored, `max-age` is the rest of the 60 s after its read, a new run renews it,
+    and 60 s without a run that ended (a hung read) is `unknown`, never the old `ok`."""
     write_status(status_dir, hub_gauges())
     assert refreshed(backup_hub).status_code == 200
     write_status(status_dir, hub_gauges(run_success=0))
     backup_hub.clock.advance(12)
     cached = backup_hub.anon.get("/v1/health/backup")
-    assert (cached.status_code, cached.headers["cache-control"]) == (200, "public, max-age=18")
+    assert (cached.status_code, cached.headers["cache-control"]) == (200, "public, max-age=48")
     response = refreshed(backup_hub)
     assert (response.status_code, response.json()["detail"]["status"]) == (503, "failed")
-    assert response.headers["cache-control"] == "public, max-age=30"
+    assert response.headers["cache-control"] == "public, max-age=60"
     write_status(status_dir, hub_gauges())
-    backup_hub.clock.advance(30)
+    backup_hub.clock.advance(60)
     hung = backup_hub.anon.get("/v1/health/backup")
     assert (hung.status_code, hung.json()["detail"]["reasons"]) == (503, ["status_unreadable"])
     assert hung.headers["cache-control"] == "public, max-age=0"
