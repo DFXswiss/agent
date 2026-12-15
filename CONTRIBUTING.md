@@ -202,10 +202,16 @@ The review does not change files.
   A skipped check run is no success; a skipped workflow run checked nothing, so an older run of that workflow on the head that did work decides, and a workflow whose only runs are skipped did not pass.
   Every other head is refused with `rights_denied` and `checks_rule=<code>`: `light_failed`, `light_pending`, `light_missing` or `light_unreadable`.
   A release pull request's light checks are the push runs of its head commit (ADR-957), and they count as such.
+  The release pull request `staging` -> `main` needs more before its merge: every heavy suite, started by hand, green on its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md)).
+  Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status per heavy suite (`release gate / <suite>`), one per record (`release gate / release review`, `release gate / Cloudflare security review`) and the overall `release gate`, which `main` requires: a suite not started or still running is `pending`, never `failure`.
+  The release pull request is opened by the release automation, whose events start no workflow, so a person first closes and reopens it;
+  the gate's required run then cancels itself while the gate is `pending`, and once the suites ended and the records are posted a person re-runs that run, which ends green only when `release gate` is `success`.
 - **A merge never waives Review 2 or any fix** (owner decision of 2026-12-14, [ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), in the owner's words: „dir ist schon klar dass ein merge nicht bedeutet auf review 2 und allfällige fixes zu verzichten?“
   Before a merge, the Review 1 and Review 2 comments name exactly the head that is merged, and Review 2 reports zero defects.
   A review of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
   Where the approval policy names a model for Review 2 of the base (`review2_model`), a Review 2 of another model does not count.
+  An `n_a` Review 2 of a Markdown-only pull request names no model (its lanes carry none), so on such a base it does not count either: the merge is refused with `review2_model`, and a Review 2 with pass lanes of that model is needed.
+  A repository's override that leaves out a base the central policy lists keeps that base's reviews and model.
   `one_review_authors` of `.github/pr-guard.json` does not waive Review 2 for a merge: every merge needs Review 1 and a defect-free Review 2 of the merged head, whoever opened the pull request.
   The account that opens the platform's own pull requests is listed there, so that waiver would let exactly the merges of this incident through with Review 1 only.
   `github.merge` and auto-merge refuse every other head with `rights_denied` and `review_rule=<code>`: `review1_missing`, `review2_missing`, `review_head_mismatch`, `review2_defects`, `review2_model` or `review_unreadable`.
@@ -215,10 +221,6 @@ The review does not change files.
   The platform then instructs that task: run the missing reviews at the merged head, post them on the merged pull request, and fix every defect in a follow-up pull request of the task into the base branch.
   The obligation is met only when those review comments exist and, after a Review 2 defect, the fix pull request is merged.
   Until then the task is not done, and the pull-request list shows the link as "merged, review pending" or "merged, fix pending".
-  The release pull request `staging` -> `main` needs more before its merge: every heavy suite, started by hand, green on its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md)).
-  Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status per heavy suite (`release gate / <suite>`), one per record (`release gate / release review`, `release gate / Cloudflare security review`) and the overall `release gate`, which `main` requires: a suite not started or still running is `pending`, never `failure`.
-  The release pull request is opened by the release automation, whose events start no workflow, so a person first closes and reopens it;
-  the gate's required run then cancels itself while the gate is `pending`, and once the suites ended and the records are posted a person re-runs that run, which ends green only when `release gate` is `success`.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   where this file says "a human merges", agent.dfx.swiss merges instead while a person switched auto-merge on for the task (working mode `auto_merge`) or for the pull request - never by default, never a session or a model, only into an allowed base (`develop`),
   only with the organization's separate merge account and only once every condition of ADR-695 §3 holds on exactly the current head (stricter than **Merge** above: a Review 2 without any defect).

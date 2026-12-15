@@ -295,6 +295,65 @@ def test_the_rule_applies_to_a_base_with_a38_reviews_of_a_repository_the_policy_
     assert review_rule.central_model("other-org/x", "main") is None
 
 
+def na_second() -> dict[str, Any]:
+    """An `n_a` second run of a Markdown-only pull request as the guard counts it: its lanes `id`, `result` and
+    `evidence` only, no model number (docs/a38.md, `agent_cli.a38_review._NA_KEYS`)."""
+    evidence = f"markdown-only rebase, previously approved at {OLD}"
+    lanes = [{"id": lane, "result": "n_a", "evidence": evidence} for lane in ("conformity-b", "logic-b")]
+    block = json.dumps({"schema": "a38-review/v2", "defects": 0, "lanes": lanes})
+    return {"body": f"<!-- A38-REVIEW:v1 -->\n```json\n{block}\n```\n<!-- /A38-REVIEW:v1 -->"}
+
+
+def test_an_n_a_review_2_names_no_model_and_is_refused_with_a_sentence_that_says_so() -> None:
+    """A valid `n_a` Review 2 has no pass lane and its lanes carry no model number: where the base names a model it does
+    not count (fail closed), and the refusal asks for pass lanes of that model; a base without a model takes it."""
+    assert review_rule.review2_of("clear", na_second(), FABLE) == "model"
+    assert review_rule.review2_of("clear", na_second(), None) == "clean"
+    text = review_rule.refusal_text("review2_model", FABLE)
+    assert "n_a review" in text
+    assert "with pass lanes" in text
+
+
+class PullGitHub(FakeGitHub):
+    """`FakeGitHub` that also answers the merged pull request into `main` (the facts of an obligation)."""
+
+    async def request(self, method: str, path: str, **kwargs: Any) -> Answer:
+        if path == f"/repos/{REPO}/pulls/1":
+            return Answer({"head": {"sha": HEAD}, "base": {"ref": "main"}})
+        return await super().request(method, path, **kwargs)
+
+
+def test_an_override_that_leaves_out_a_base_keeps_its_central_reviews_and_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1153: an override naming fewer bases (`staging` only) narrows the bases it names; it does not switch
+    off the reviews of the base it leaves out. The merge into `main` is still refused, and the obligation's device
+    facts are read with the central base's model, never `none`."""
+    from agent_runner.contexts import obligations  # noqa: PLC0415
+
+    serve(tmp_path, monkeypatch, {"main": A38, "staging": NONE})
+    data = {"schema": approval_policy.SCHEMA, "bases": {"staging": NONE}}
+    files = {approval_policy.OVERRIDE_PATH: {"content": base64.b64encode(json.dumps(data).encode()).decode()}}
+    asked: list[Any] = []
+
+    def read_sync(*args: Any, **kwargs: Any) -> review_rule.Reviews:
+        asked.append(kwargs)
+        return review_rule.Reviews("ok", "missing")
+
+    monkeypatch.setattr(review_rule, "read_sync", read_sync)
+
+    async def body() -> None:
+        assert await review_rule.requirement(github(files), REPO, "main") == review_rule.Requirement(FABLE)
+        assert await review_rule.requirement(github(files), REPO, "staging") is None
+        with pytest.raises(Refused, match="review_rule=review2_missing"):
+            await review_rule.refusal(github(files), REPO, 1, head=HEAD, base_ref="main", failure=Refused)
+        facts = await obligations.facts_of(PullGitHub(files), REPO, 1)  # type: ignore[arg-type]
+        assert facts == ({"review1": "ok", "review2": "missing"}, HEAD, "main")
+
+    asyncio.run(body())
+    assert asked == [{"model": FABLE}, {"model": FABLE}]
+
+
 def test_a_policy_that_does_not_load_names_no_model_and_refuses_the_merge(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

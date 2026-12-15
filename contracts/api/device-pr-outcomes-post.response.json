@@ -95,7 +95,7 @@
       }
     },
     "core_repos": {
-      "description": "ADR-1153 with ADR-1137: the listed core repositories (owner/name in lower case) of the organizations of the found items, only when there are some; a merged item of one of them names its pull request in the clear (pull)",
+      "description": "ADR-1153 with ADR-1137: the listed core repositories (owner/name in lower case) of every organization of the device and of the found items, the whole list in every answer, only when there are some; a merged item of one of them names its pull request in the clear (pull)",
       "type": "array",
       "maxItems": 1000,
       "items": {

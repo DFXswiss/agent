@@ -18,8 +18,9 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.crypto import context
 from agent_hub.tasks import obligations
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, links
 from tests.platform.hub.contexts.test_pr_links import post as link
 from tests.platform.hub.contexts.test_pr_outcomes import answer, idle, item, report, task_row
@@ -299,6 +300,38 @@ def test_an_answer_asks_for_a_bounded_number_of_facts(
     ]
     assert ["read_reviews" in entry for entry in body["items"]] == [False, True, False]
     assert body["items"][0]["task"] == {"task_id": task, "state": "open", "waiting": "reviews"}
+
+
+def test_a_link_never_read_is_asked_before_the_re_reads(checkpoints: Checkpoints) -> None:
+    """Review 2 of #1153: more re-read links than `FACTS_PER_ANSWER` (obligations waiting for their reviews) ahead of
+    a link whose facts were never read: the never-read link is asked first, then re-reads up to the bound."""
+    _task, session = checkpoints.outbox.session()
+    reread = [context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 100 + n) for n in range(11)]
+    for tag in reread:
+        assert link(checkpoints, session, tag=tag)[0] == 200
+        assert obligation(report(checkpoints, merged(session, review2="missing", tag=tag))[1])["state"] == "review"
+    assert link(checkpoints, session, tag=OTHER)[0] == 200
+    unread = ("unread", "unread")
+    sent = [*(merged(session, *unread, tag=tag) for tag in reread), merged(session, *unread, tag=OTHER)]
+    asked = ["read_reviews" in entry for entry in report(checkpoints, *sent)[1]["items"]]
+    assert asked[-1] is True  # never read: first, though it comes last
+    assert sum(asked) == obligations.FACTS_PER_ANSWER == 10
+    assert asked[:9] == [True] * 9  # then the re-reads in the order asked
+    assert asked[9:11] == [False, False]
+
+
+def test_every_page_names_the_core_repositories_of_the_devices_organizations(checkpoints: Checkpoints) -> None:
+    """Review 2 of #1153: a report goes in pages; a page without an item of an organization of the device (here only
+    an item of no link) still names that organization's core repositories, so the device's newest list never drops
+    one and a merged core pull request is named in the clear on every page."""
+    task, session = checkpoints.outbox.session()
+    core_repo(checkpoints, task)
+    assert link(checkpoints, session)[0] == 200
+    status, first = report(checkpoints, merged(session, "unread", "unread"))
+    assert (status, first["core_repos"]) == (200, [REPO])
+    status, second = report(checkpoints, item(session, tag=OTHER))  # no link: no organization of an item
+    assert second["items"][0]["found"] is False
+    assert second["core_repos"] == [REPO]
 
 
 def test_the_instruction_names_a_session_only_on_the_reporting_device(checkpoints: Checkpoints) -> None:

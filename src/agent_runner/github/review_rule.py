@@ -10,8 +10,10 @@ names what is missing.
 
 **Where it applies** (`requirement`): a repository the shipped approval policy serves (`approval_policy`), on a base
 whose rule - the central one narrowed by the repository's trusted override (`approval_gate.rule_of`) - asks for `a38`
-reviews. The release pull requests (`staging`, `main`: reviews `none`) keep their own rules, and a repository the policy
-does not serve has none of these. The base's `review2_model` names the model Review 2 must run with.
+reviews. An override that leaves out a base the central policy lists keeps the central base, with its reviews and its
+model: leaving a base out narrows the bases the override names, never the reviews of a merge. The release pull
+requests (`staging`, `main`: reviews `none`) keep their own rules, and a repository the policy does not serve has none
+of these. The base's `review2_model` names the model Review 2 must run with.
 
 **The facts** (`read_sync`, synchronous: in a worker thread with the guard's interface): the pull request as the guard
 reads it (`a38_guard.fetch_pull`), its comments, whether it is Markdown-only, whether `REVIEW.md` binds at its base, the
@@ -26,6 +28,8 @@ Only comments of the pull request's author count, as the guard counts them; no c
 - `review2`: `clean` (defects 0 and, where the base names a model, that model number on every pass lane), `defects`
   (any defect, also one that does not block the merge), `model` (a clean second run of another model), `stale`, else
   `missing`.
+  An `n_a` second run of a Markdown-only pull request has no pass lane, and the guard counts an `n_a` lane only without
+  a model number: where the base names a model it is `model` too (fail closed; the refusal asks for pass lanes).
 - A fact that does not read is `unread` (fail closed), also the guard's `review ancestry unavailable`
   (`ANCESTRY_UNAVAILABLE`) for either run; a transient GitHub failure is raised (`Transient`).
 
@@ -74,8 +78,9 @@ CODES: Mapping[str, str] = {
     ),
     "review2_defects": "Review 2 of this head found defects: fix every one, then post Review 2 again for the new head.",
     "review2_model": (
-        "Review 2 of this head ran with another model than the rules of its base name ({model}): run Review 2 with"
-        " that model and post it for exactly this head."
+        "Review 2 of this head does not name the model the rules of its base name ({model}) on pass lanes: it ran with"
+        " another model, or it is an n_a review, whose lanes name no model. Run Review 2 with that model and post it"
+        " with pass lanes for exactly this head."
     ),
 }
 """The refusal codes in the order they are checked, with their sentence."""
@@ -235,6 +240,8 @@ async def requirement(client: GitHubClient, repo: str, base_ref: str) -> Require
     if not policy.serves(repo):
         return None
     base = (await approval_gate.rule_of(client, policy, repo)).base(base_ref)
+    if base is None:  # an override that leaves the base out narrows the bases, never the reviews of a central one
+        base = policy.rule.base(base_ref)
     if base is None or base.reviews != "a38":
         return None
     return Requirement(base.review2_model)

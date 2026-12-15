@@ -22,13 +22,14 @@ sources. Whoever merged does not matter: the facts decide.
   reconciliation of ADR-1137 wrote it at or after the merge (`written_by` not `delivery`, `read_at` not before
   `merged_at`). A row written only from the merge's delivery, with counts 0 that nobody read, opens nothing.
 
-**Read** (`wants_facts`, `waits_for_facts`, `hub.merge_review`): the hub decides which facts the device reads. The
+**Read** (`facts_rank`, `waits_for_facts`, `hub.merge_review`): the hub decides which facts the device reads. The
 device of this change carries `reviews` with every merged item: the facts it read when the hub asked for them, else
 `unread`; for a base whose rule asks no A38 reviews both words are `none` (the release pull requests, a repository
 the approval policy does not serve). The hub keeps them per link (`hub.merge_review`, append-only: a first row without
 words while nothing was read, then every change of the read words). Its answer asks the device to read the facts of a
 merged link (`read_reviews`) while none were read, and again while the link's obligation waits for its reviews or its
-instruction - at most `FACTS_PER_ANSWER` links per answer. A merged link of a device that reads facts and whose facts
+instruction - at most `FACTS_PER_ANSWER` links per answer, the links never read first (`NEVER_READ`), so re-reads
+never keep a link waiting for its first facts. A merged link of a device that reads facts and whose facts
 were never read keeps its task open (`waits_for_facts`, waiting `reviews`): the absence of facts is never taken as
 clean reviews. An older device sends no `reviews`; its merged link opens nothing and keeps nothing open.
 
@@ -443,17 +444,23 @@ def holds(connection: Connection, task_id: UUID) -> str | None:
     return FACTS if waits_for_facts(connection, task_id) else None
 
 
-def wants_facts(connection: Connection, link: Link) -> bool:
+NEVER_READ, REREAD = 0, 1
+"""The ranks of `facts_rank`: the answer asks for the links never read first."""
+
+
+def facts_rank(connection: Connection, link: Link) -> int | None:
     """Whether the answer asks the device to read the review facts of a merged link (`read_reviews`, module docstring,
-    "Read"): none were read yet, or its obligation waits for its reviews or its instruction."""
+    "Read"), and how urgently: `NEVER_READ` while none were read yet, `REREAD` while its obligation waits for its
+    reviews or its instruction, None otherwise."""
     newest = connection.execute(
         "SELECT 1 FROM hub.merge_review WHERE wg_id = %s AND epoch = %s AND tag = %s AND review1 IS NOT NULL LIMIT 1",
         (link.wg_id, link.epoch, link.tag),
     ).fetchone()
     if newest is None:
-        return True
+        return NEVER_READ
     found = find(connection, link.wg_id, link.epoch, link.tag)
-    return found is not None and (found.state == REVIEW or (found.state in OPEN_STATES and not found.instructed))
+    waits = found is not None and (found.state == REVIEW or (found.state in OPEN_STATES and not found.instructed))
+    return REREAD if waits else None
 
 
 def main_session(connection: Connection, task_id: UUID, device: UUID) -> UUID | None:

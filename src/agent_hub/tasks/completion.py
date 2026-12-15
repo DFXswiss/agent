@@ -80,9 +80,11 @@ closed) or `open` with `waiting` (the rule's step that did not hold: `pulls_open
 `reopened`); `obligation` (only for a link that has one) is `{id, state, instruct, session_id?}`
 (`obligations.answer`: `session_id` names the session the device hands the instruction to); `read_reviews` (only for
 a merged item that carried `reviews`) asks the device to read the link's review facts for its next report
-(`obligations.wants_facts`, at most `obligations.FACTS_PER_ANSWER` per answer); `core_repos` (only when there are
-some) lists the core repositories of the organizations of the found items whose pull requests the device names with
-`pull`. The device asks again for a task that stays open: the evaluation repeats at no cost of GitHub.
+(`obligations.facts_rank`, at most `obligations.FACTS_PER_ANSWER` per answer, the links never read first, then the
+re-reads); `core_repos` (only when there are some) lists the core repositories of every organization of the device
+and of the found items, whose pull requests the device names with `pull`; each answer names the whole list, also for a
+page of a report without an item of an organization. The device asks again for a task that stays open: the evaluation
+repeats at no cost of GitHub.
 """
 
 from __future__ import annotations
@@ -447,7 +449,6 @@ def report(
     if not any(verdict.state == COMPLETED for verdict in verdicts.values()):
         unchanged()
     answers = []
-    reads = 0
     for item, scope in zip(items, scopes, strict=True):
         answer: dict[str, Any] = {"epoch": item.epoch, "tag": item.tag, "found": scope is not None}
         if scope is not None:
@@ -456,16 +457,30 @@ def report(
             found = obligations.answer(connection, owed, device)
             if found is not None:
                 answer["obligation"] = found
-            # the facts the device reads for the next report (module docstring, "Obligations"); only a device that
-            # reads them carries `reviews`
-            link = obligations.Link(*scope, item.epoch, item.tag)
-            wanted = item.outcome == "merged" and item.reviews is not None and reads < obligations.FACTS_PER_ANSWER
-            if wanted and obligations.wants_facts(connection, link):
-                answer["read_reviews"] = True
-                reads += 1
         answers.append(answer)
-    core = obligations.core_repos(connection, {scope[0] for scope in scopes if scope is not None})
+    for index in _facts_asked(connection, items, scopes):
+        answers[index]["read_reviews"] = True
+    # the core repositories of every organization of the device, whatever organizations this page's items are of: every
+    # answer names the whole list, so the device may take the newest one
+    orgs = {UUID(org.org_id) for org in view.orgs} | {scope[0] for scope in scopes if scope is not None}
+    core = obligations.core_repos(connection, orgs)
     return {"items": answers, **({"core_repos": core} if core else {})}
+
+
+def _facts_asked(
+    connection: Connection, items: Sequence[Item], scopes: Sequence[tuple[UUID, UUID, UUID] | None]
+) -> list[int]:
+    """The positions of the items whose review facts the device reads for its next report (`read_reviews`, module
+    docstring, "Obligations"; only a device that reads them carries `reviews`): at most `FACTS_PER_ANSWER`, the links
+    never read first, then the re-reads, each in the order asked, so no link waits behind re-reads for ever."""
+    ranked: list[tuple[int, int]] = []
+    for index, (item, scope) in enumerate(zip(items, scopes, strict=True)):
+        if scope is None or item.outcome != "merged" or item.reviews is None:
+            continue
+        rank = obligations.facts_rank(connection, obligations.Link(*scope, item.epoch, item.tag))
+        if rank is not None:
+            ranked.append((rank, index))
+    return [index for _rank, index in sorted(ranked)[: obligations.FACTS_PER_ANSWER]]
 
 
 def _oblige(connection: Connection, item: Item, scope: tuple[UUID, UUID, UUID], now: datetime) -> bool:

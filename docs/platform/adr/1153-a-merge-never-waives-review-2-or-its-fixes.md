@@ -37,6 +37,8 @@ Why they passed:
 1. **The review rule of every merge** (`agent_runner.github.review_rule`).
    On a base of a repository the shipped approval policy serves whose rule asks for `a38` reviews, a merge needs, at exactly the head that is merged:
    Review 1 (the A38 guard's choice of the first run), Review 2 (the guard's choice of the newest second run) with `defects` 0, and, where the base names `review2_model`, that model number on every pass lane of Review 2.
+   An `n_a` Review 2 of a Markdown-only pull request has no pass lane, and its lanes carry no model number (the guard counts an `n_a` lane only with `id`, `result` and `evidence`): where the base names `review2_model` it does not count, and the merge is refused with `review2_model`, whose sentence asks for a Review 2 with pass lanes of that model.
+   A repository's override that leaves out a base the central policy lists does not drop its reviews: the rule keeps the central base with its reviews and its model.
    A review of an older head counts only where the A38 rule keeps it (every later change is a `.md` file).
    This holds for every opener: `one_review_authors` of the trusted `.github/pr-guard.json` does not waive Review 2 for a merge, and the rule does not read that file.
    The list keeps its meaning for Ready (the A38 guard's status); whether it stays as it is, is a person's decision, and this decision does not change the file.
@@ -52,6 +54,7 @@ Why they passed:
 4. **The obligation of a merge outside the platform** (`agent_hub.tasks.obligations`, migration `20261214132141_merge_obligation`).
    The device that reports what became of a task's pull request (`POST /v1/device/pr-outcomes`) reports every merged one with its review facts at the merged head, two words (`review1`, `review2`), never a comment.
    The hub decides which facts the device reads: its answer asks for them (`read_reviews`) while none were read for the link, and again while the link's obligation waits for its reviews or its instruction, at most `FACTS_PER_ANSWER` links per answer.
+   The links whose facts were never read come first, then the re-reads, so re-reads never keep a link waiting for its first facts.
    The device reads them on that order with the same rule and reports them with its next report; until then it reports `unread`, and for a base whose rule asks no A38 reviews both words are `none`.
    The hub keeps the facts per link (`merge_review`, append-only).
    A merged link of a device that reports facts and whose facts were never read keeps its task open (waiting `reviews`): the absence of facts is never taken as clean reviews, also not in the first round of a device after its restart.
@@ -65,6 +68,7 @@ Why they passed:
    Where the base names `review2_model`, the hub's facts alone open an obligation or keep it open but never close it on a Review 2 without a defect; only a device's facts close it then, or after a Review 2 defect the merged fix pull request.
    The device's facts have no word for a waived Review 2: an opener of `one_review_authors` without Review 2 is `missing`.
    A device's report names a merged pull request of a core repository in the clear (`pull`, only for the repositories the hub's answer names in `core_repos`), so the link joins the obligation of that pull request and one merge has one obligation.
+   Every answer names the core repositories of every organization of the device and of its items, also for a page of a report without an item of an organization, so the device keeps the newest list and no page drops one.
    Its state is `review` ("merged, review pending") while a review of the merged head is missing, stale, unread or of another model, `fix` ("merged, fix pending") once both reviews are there and Review 2 found a defect, and `met` when the reviews are there and, after a defect, the fix pull request merged.
    The fix pull request is another pull request of the same task whose merge came after the Review 2 defect was first seen (the first facts with `review2` `defects`), whenever it was opened; a pull request that merged before the defect was known fixes nothing.
    For a link that is its merge time at GitHub (`outcome_at`); the base of a link is repository data that stays on the device, and the task's pull requests target the base branch.

@@ -17,8 +17,9 @@ obligation, which facts are read and who is instructed (E-76: this device measur
   that cannot take it now gets it in a later round, while the hub still orders it.
 - **Core pull requests** (`remember_core`, `item_fields`): the hub keeps the pull requests of the core repositories
   itself (ADR-1137) and opens an obligation from its own state of them too. Its answer names the core repositories
-  (`core_repos`); a merged pull request of one of them is named in the clear (`pull`, as the involvement of ADR-1137
-  section 6 does), so the hub attaches the link to that obligation and one merge has one obligation. The pull request
+  (`core_repos`), every answer the whole list of the device's organizations, so the newest one is kept; a merged pull
+  request of one of them is named in the clear (`pull`, as the involvement of ADR-1137 section 6 does), so the hub
+  attaches the link to that obligation and one merge has one obligation. The pull request
   of any other repository never leaves the device.
 
 What the device keeps is the hub's newest answer per pull request and the facts it read, in memory (`kept`): after a
