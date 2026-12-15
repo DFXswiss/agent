@@ -217,13 +217,7 @@ def monitoring(account: Account, org: str, series: tuple[str, str, str] | None, 
     query = {"entity_kind": kind, "entity_id": entity, "metric": metric, "range": range_id}
     answer = account.call("GET", f"/v1/monitoring/series?{urlencode(query)}")
     points = rows_of_points(answer)
-    window = {name: answer.get(name) for name in WINDOW_FIELDS}
-    if not (
-        all(parsed_time(window[name]) is not None for name in ("from", "to"))
-        and isinstance(window["step"], int)
-        and isinstance(window["rollup"], bool)
-    ):
-        raise unverified("response_invalid")
+    window = _hub_window(answer)
     return {"org_id": org, "entity_kind": kind, "entity_id": entity, "metric": metric, **window, "points": points}
 
 

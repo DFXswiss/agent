@@ -2490,10 +2490,12 @@
    "/properties/entries/maxItems": "answer"
   },
   "contracts/api/device-pr-outcomes-post.request.json": {
-   "/properties/items/maxItems": "answer"
+   "/properties/items/maxItems": "answer",
+   "/properties/items/items/properties/pull/properties/number/maximum": "integer"
   },
   "contracts/api/device-pr-outcomes-post.response.json": {
-   "/properties/items/maxItems": "answer"
+   "/properties/items/maxItems": "answer",
+   "/properties/core_repos/maxItems": "answer"
   },
   "contracts/api/device-pr-watch-post.request.json": {
    "/properties/items/maxItems": "answer"
