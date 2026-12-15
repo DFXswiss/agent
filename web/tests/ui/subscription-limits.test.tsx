@@ -308,7 +308,6 @@ describe('refusals and limits of a subscription', () => {
   });
 
   it('drops a further page of a subscription that is no longer open', async () => {
-    const OTHER = '0190f000-0000-7000-8000-000000000502';
     const t = await world();
     let answer: (value: unknown) => void = () => {};
     t.client.on(LIMITS, (_body, target) =>
@@ -326,6 +325,55 @@ describe('refusals and limits of a subscription', () => {
     await act(async () => answer(page([limit(3)])));
     expect(kinds()).toEqual(['deferred']);
     expect(screen.queryByTestId('sublimits.load-failed')).toBeNull();
+  });
+
+  const OTHER = '0190f000-0000-7000-8000-000000000502';
+  const OTHER_LIMITS = `GET /v1/subscriptions/${OTHER}/limits`;
+  const at = (subscription: string) => `/subscriptions/limits/${subscription}`;
+
+  it('shows no failure of an earlier visit when a subscription is opened again (A, B, A)', async () => {
+    const t = await world();
+    t.client.on(LIMITS, (_body, target) =>
+      target.endsWith('cursor=older') ? unavailable() : page([limit(1), limit(2)], 'older'),
+    );
+    t.client.on(OTHER_LIMITS, () => page([limit(4, { kind: 'deferred', status: '429' })]));
+    const { router } = open(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    await waitFor(() => expect(screen.getByTestId('sublimits.load-failed')).toBeInTheDocument());
+    act(() => void router.navigate(at(OTHER)));
+    await waitFor(() => expect(kinds()).toEqual(['deferred']));
+    act(() => void router.navigate(at(SUB)));
+    await waitFor(() => expect(kinds()).toEqual(['blocked', 'blocked']));
+    expect(screen.queryByTestId('sublimits.load-failed')).toBeNull();
+  });
+
+  it('lists no page of an earlier visit when a subscription is opened again (A, B, A)', async () => {
+    const t = await world();
+    let further: (value: unknown) => void = () => {};
+    let first: (value: unknown) => void = () => {};
+    let visits = 0;
+    t.client.on(LIMITS, (_body, target) => {
+      if (target.endsWith('cursor=older')) return new Promise((resolve) => (further = resolve));
+      visits += 1;
+      return visits === 1 ? page([limit(1), limit(2)], 'older') : new Promise((resolve) => (first = resolve));
+    });
+    t.client.on(OTHER_LIMITS, () => page([limit(4, { kind: 'deferred', status: '429' })]));
+    const { router } = open(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    // a "Load more" of A waits while B opens and loads, and A opens again
+    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(2));
+    act(() => void router.navigate(at(OTHER)));
+    await waitFor(() => expect(kinds()).toEqual(['deferred']));
+    act(() => void router.navigate(at(SUB)));
+    await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(3));
+    // the waiting page answers before A's new first page: nothing of it, nor of B, is listed
+    await act(async () => further(page([limit(3, { kind: 'exhausted', status: '429' })])));
+    expect(screen.queryAllByTestId('sublimits.limit')).toHaveLength(0);
+    expect(screen.getByTestId('sublimits.loading')).toBeInTheDocument();
+    await act(async () => first(page([limit(1), limit(2)])));
+    expect(kinds()).toEqual(['blocked', 'blocked']);
   });
 
   it('drops a further page that answers after the page was left', async () => {

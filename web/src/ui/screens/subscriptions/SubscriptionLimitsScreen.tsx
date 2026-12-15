@@ -166,65 +166,63 @@ interface LimitsState {
 }
 
 /** The limits of the subscription `id`: the first page when the page opens (and again on "Reload"), the next ones on
- *  "Load more". Every answer - a page or a failure - of a read that is no longer current (the page was left, another
- *  subscription opened, or "Reload" started a newer read) is dropped and changes nothing. */
+ *  "Load more". The page mounts this anew for every subscription it shows (`key` of `Limits`), so one mount reads one
+ *  subscription; within it every read has a number that only grows ("Reload" starts the next one), and every answer -
+ *  a page or a failure - of a read that is no longer current is dropped and changes nothing. */
 function useLimits(id: string): LimitsState {
   const { app } = useAppEnv();
-  const [round, setRound] = useState(0);
-  // every state belongs to one read of the subscription (its ID and the round of "Reload"): a newer read shows none of
-  // an older one
-  const key = `${id}:${round}`;
-  // the read that is current now (after the page is left, React drops every state update of it anyway)
-  const currentRead = useRef(key);
+  // the number of the current read: it only grows, so a read's number never comes back within one mount
+  const [read, setRead] = useState(0);
+  const currentRead = useRef(read);
   useLayoutEffect(() => {
-    currentRead.current = key;
-  }, [key]);
+    currentRead.current = read;
+  }, [read]);
   const [found, setFound] = useState<{
-    readonly key: string;
+    readonly read: number;
     readonly limits: readonly Limit[];
     readonly next: string | null;
   } | null>(null);
-  const [error, setError] = useState<{ readonly key: string; readonly code: string } | null>(null);
+  const [error, setError] = useState<{ readonly read: number; readonly code: string } | null>(null);
   // the read whose further page loads
-  const [loadingRead, setLoadingRead] = useState<string | null>(null);
+  const [loadingRead, setLoadingRead] = useState<number | null>(null);
   useEffect(() => {
     let live = true;
     loadLimits(app.tasks, id, null).then(
-      (page) => live && setFound({ key, limits: page.limits, next: page.nextCursor }),
-      (failure: unknown) => live && setError({ key, code: requestErrorCode(failure) }),
+      (page) => live && setFound({ read, limits: page.limits, next: page.nextCursor }),
+      (failure: unknown) => live && setError({ read, code: requestErrorCode(failure) }),
     );
     return () => {
       live = false;
     };
-  }, [app, id, key]);
-  const current = found !== null && found.key === key ? found : null;
+  }, [app, id, read]);
+  const current = found !== null && found.read === read ? found : null;
   const next = current?.next ?? null;
   // called by "Load more" only, which the list shows while the hub has a further page and disables while one loads; a
   // page that arrives clears the failure of an earlier "Load more"; an answer of a read that is no longer current is
   // dropped, a failure as much as a page
   const loadMore = useCallback(() => {
-    setLoadingRead(key);
+    setLoadingRead(read);
     loadLimits(app.tasks, id, next).then(
       (page) => {
-        if (currentRead.current !== key) return;
+        if (currentRead.current !== read) return;
         // "Load more" is shown only once a page of this read is there
-        setFound((before) => ({ key, limits: [...before!.limits, ...page.limits], next: page.nextCursor }));
+        setFound((before) => ({ read, limits: [...before!.limits, ...page.limits], next: page.nextCursor }));
         setError(null);
         setLoadingRead(null);
       },
       (failure: unknown) => {
-        if (currentRead.current !== key) return;
-        setError({ key, code: requestErrorCode(failure) });
+        if (currentRead.current !== read) return;
+        setError({ read, code: requestErrorCode(failure) });
         setLoadingRead(null);
       },
     );
-  }, [app, id, key, next]);
-  const reload = useCallback(() => setRound((value) => value + 1), []);
+  }, [app, id, read, next]);
+  const reload = useCallback(() => setRead((value) => value + 1), []);
   return {
     limits: current?.limits ?? null,
     hasMore: next !== null,
-    loading: loadingRead === key,
-    error: error !== null && error.key === key ? error.code : null,
+    loading: loadingRead === read,
+    error: error !== null && error.read === read ? error.code : null,
     loadMore,
     reload,
   };
@@ -329,5 +327,6 @@ export function SubscriptionLimitsScreen() {
   const { subscription } = useParams() as { subscription: string };
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search, location.hash)} replace />;
-  return <Limits id={subscription} />;
+  // a page of its own for every subscription: opening another one drops everything of the one before
+  return <Limits key={subscription} id={subscription} />;
 }
