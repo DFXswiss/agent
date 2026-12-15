@@ -13,11 +13,11 @@ of `ct`) is larger than `CAP_BYTES` - in every task, running or not. The hub nev
 stored size, and reads „die heutige Kürzungsgrenze ihrer Art“ as one bound of 8192 bytes of sealed content (body JSON
 plus the 16-byte seal tag) for all four kinds - a reading, not a cap the code applies in bytes (ADR-111 addendum
 2026-12-15, open with the owner). The runner caps three fields of a `session.tool` at 8192 characters each
-(`agent_runner.sessions.clip.FIELD_CAP`), which is up to about 148 KB sealed (6 bytes per escaped control
+(`agent_runner.sessions.clip.FIELD_CAP`), which is up to about 148 KB sealed (up to 6 bytes per escaped control
 character), and kept 8192 characters of a run's output until 2026-12-12; events of these kinds within those character
 caps but above 8192 sealed bytes are removed too. `operation.result` and `session.file` have no cap today. How many
-events of before 2026-12-14 above the bound still carried content is not measured; an event at or below the bound
-stays, also when it carried content. The database holds the same rule (`hub.event_contents_2026_12`, migration
+events of before 2026-12-14 above the bound still carried content is not measured; an event at or below the bound stays,
+also when it carried content. The database holds the same rule (`hub.event_contents_2026_12`, migration
 `20261215135002_event_contents_cleanup`); a test keeps the two equal.
 
 **How.** `prune_all` (the class `event-contents-2026-12`, `agent-hub storage-cleanup --apply --class
