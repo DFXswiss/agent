@@ -47,7 +47,7 @@ def seed(checkpoints: Checkpoints) -> None:
     desk.execute(
         "INSERT INTO hub.task SELECT (jsonb_populate_record(NULL::hub.task, to_jsonb(t) || jsonb_build_object("
         "'id', gen_random_uuid(), 'number', NULL, 'request_operation_id', NULL,"
-        " 'owner_id', (%s::uuid[])[1 + i %% %s],"
+        " 'rank', t.rank || lpad(i::text, 4, '0') || 'z', 'owner_id', (%s::uuid[])[1 + i %% %s],"
         " 'assignee_id', CASE WHEN i %% 5 = 0 THEN (%s::uuid[])[1 + i %% 2] END))).*"
         " FROM hub.task t, generate_series(1, %s) i WHERE t.id = %s",
         owners,
@@ -85,7 +85,7 @@ def seed(checkpoints: Checkpoints) -> None:
     )
     desk.execute(
         f"INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at) SELECT %s, 1, {TAG},"
-        " 'merged', now(), now() FROM generate_series(%s, %s) i",
+        " 'merged', now(), now() FROM generate_series(%s::integer, %s::integer) i",
         scene.wg,
         OPEN + 1,
         half,
