@@ -71,7 +71,7 @@ def register(tree: Tree) -> None:
         writes=True,
         example="agent-platform pr assignee --task <task_id> --pr <owner>/<name>#<n> --member <user_id>",
         words="zuständig verantwortlich person zuweisen pullrequest responsible assignee assign person member",
-        then="agent-platform pr responsible <owner>/<name>#<n>",
+        then="agent-platform task show --task <task_id>",
     )
     sub.add_argument("--task", required=True, help="the task the pull request is linked to")
     sub.add_argument("--pr", required=True, help=f"{pulls.PULL_HELP}, or the number of one of the task's links")
