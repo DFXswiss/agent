@@ -5049,7 +5049,8 @@ From `limits.api` 6 the hub routes an operation to a central executor only when 
 A handed-over operation goes to the executor the hub named in its route (§4.16a, `central-checks/route`) and that answered its pre-check, which kept the parameters and the archive of that request for the execution; when that executor no longer serves the session, the operation is `rejected` with `params_lost` (nothing ran, retryable).
 The registration carries no content; the operation row keeps `boot_key` for the executor's result.
 The facts of H2a, H3a, H3b, H3c and H4c of a handed-over operation come from the central executor's pre-check answer (§4.16a, `POST /v1/device/central-checks`) instead of the device's own reads at GitHub; the checks and their order do not change.
-A handed-over operation's whole result reaches the session only through the transfer relay, sealed to its boot key (04-crypto.md §4.15f); the result event keeps the stored form (§10).
+A handed-over operation's whole result reaches the session sealed to its boot key (04-crypto.md §4.15f) through the transfer relay; the result event keeps the stored form (§10).
+Above 256 KiB and for an archive only the seal and the key item go through the relay, and the parts travel over the archive channel between the session's runner and the central executor (§4.16a).
 A task that moves (ADR-631; no gate since ADR-1284): while a release mark of the task's
 main session is open, or the session is `stopping` with `device_short` and no person asked to stop it
 (`session.control` `stop`; after a person's stop operations are accepted, §4.6.3), every registration of the task's
