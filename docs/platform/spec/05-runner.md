@@ -4606,6 +4606,23 @@ That link's conflict is read and reported with the reason `handed`, and the watc
 no conflict notice of it (the link is no candidate of the keeper), so a conflict gets one prompt; every other conflicting
 pull request of the task is told as before.
 
+**The hub's notices to sessions** (`agent_runner.notices`, ADR-1316 P4, rule E-88): the hub writes the text of every
+notice it sends to a session and decides who gets it; the device writes no text and judges nothing.
+The daemon task `notices` fetches `GET /v1/device/notices` with every hint `notice_now {}` and, for a lost hint, with
+the branch keeper's tick.
+The answer is `{notices: [{id, kind, session_id, prompt_id, text, line, covers}]}`, only of sessions this device runs:
+`text` the hub's prompt, handed unchanged; `line` the hub's sender line, shown after the platform's mark; `prompt_id`
+the same for every hand-over of the notice to its session; `covers` the stored notices the one prompt carries.
+A notice that is malformed, or of a kind the device does not know, hands nothing and is logged with its ID only; a hub
+without the route (an older one) is logged once.
+The notice goes through the wake of working modes (an instruction of a person goes first, a paused session is resumed),
+stored for nobody with the cause of its kind (`monitor` for the notices of monitors to the hosted orchestrator).
+Each outcome goes once to `POST /v1/device/notices/{id}` as `{kind, outcome, session_id, covers}`: `delivered`, or
+`held` while the session cannot take it now; the hub lists a held notice again, and an outcome the hub could not be told
+is reported with the next fetch.
+Since P4 the notices of monitors to the owner's hosted orchestrator come only this way: the section `monitor` of the
+device state no longer lists them, and the reconcile step `monitor` no longer hands them.
+
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
 With `subscription_id` the login runs `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) instead of

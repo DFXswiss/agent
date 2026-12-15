@@ -46,6 +46,7 @@ Every function runs in the caller's transaction.
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -325,18 +326,27 @@ def delivered(connection: Connection, key: UUID, listed_ids: list[UUID], device:
     owners = {row[1] for row in found}
     if key not in ids or len(found) != len(ids) or len(owners) != 1:
         raise HubError("not_found")
-    rows = []
-    for notice, owner, delivered_at, event, ordered_at, *task_row in found:
-        if delivered_at is not None:
-            continue
-        superseded = connection.execute(
-            "UPDATE hub.monitor_notice SET delivered_at = %s, delivered_by = %s WHERE owner_id = %s AND task_id = %s"
-            " AND delivered_at IS NULL AND (ordered_at, id) <= (%s, %s)",
-            (now, device, owner, task_row[0], ordered_at, notice),
-        ).rowcount
-        detail = {"notice_id": str(notice), "event": event, "delivery_id": str(key), "superseded": superseded - 1}
-        actor = Actor("device", device)
-        rows.append(audit_row(actor, "monitor.notice", TaskRow(*task_row), now, detail=detail, device_id=device))
-    if not rows:
+    listed = [row for row in found if row[2] is None]
+    if not listed:
         unchanged()
+        return
+    values = ([row[0] for row in listed], [row[5] for row in listed], [row[4] for row in listed], listed[0][1])
+    taken = Counter(row[0] for row in connection.execute(_DELIVER, (*values, now, device)).fetchall())
+    actor = Actor("device", device)
+    rows = []
+    for notice, _owner, _delivered_at, event, _ordered_at, *task_row in listed:
+        detail = {"notice_id": str(notice), "event": event, "delivery_id": str(key), "superseded": taken[notice] - 1}
+        rows.append(audit_row(actor, "monitor.notice", TaskRow(*task_row), now, detail=detail, device_id=device))
     append_audits(connection, rows)  # one lock and one insert for every row (ADR-1191, ADR-1316 P4)
+
+
+_DELIVER = (
+    "WITH l (notice, task, ordered) AS (SELECT * FROM unnest(%s::uuid[], %s::uuid[], %s::timestamptz[])),"
+    " target AS (SELECT m.id, (SELECT l.notice FROM l WHERE l.task = m.task_id"
+    " AND (m.ordered_at, m.id) <= (l.ordered, l.notice) ORDER BY l.ordered, l.notice LIMIT 1) AS notice"
+    " FROM hub.monitor_notice m WHERE m.owner_id = %s AND m.task_id IN (SELECT task FROM l) AND m.delivered_at IS NULL)"
+    " UPDATE hub.monitor_notice m SET delivered_at = %s, delivered_by = %s FROM target t"
+    " WHERE m.id = t.id AND t.notice IS NOT NULL RETURNING t.notice"
+)
+"""Every undelivered notice of the owner's listed tasks up to a listed one, in one statement: each is taken by the
+oldest listed notice of its task at or after it - the listed notice itself and the older ones it supersedes."""
