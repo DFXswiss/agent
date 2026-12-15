@@ -405,10 +405,13 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
         {"reason": "unknown_release", "count": 1, "subscriptions": [{"id": FILE, "name": "seat-c"}]},
     ]
     assert [category["not_recovering"] for category in found["categories"]] == [shown, []]
+    # Zeta's week is used up and resets at 13:00, after the block's "now": the hub names that its release, the next
+    # release of DFX Workspace (`subscription_state`, `totals`)
     assert found["lines"][0] == (
-        "DFX Workspace: 7 subscriptions, usable now: 0 of 6, net 0% free, 1 not verifiable, not recovering without an"
-        " action (left out of the preview): 5 refused by the provider (a new login: seat-a, Zeta, own sessions,"
-        " seat-b, shared-0000b0b0), 1 not usable without a known end (seat-c)"
+        "DFX Workspace: 7 subscriptions, usable now: 0 of 6, net 0% free, next release 2026-11-21T13:00:00.123Z,"
+        " 1 not verifiable, not recovering without an action (left out of the preview): 5 refused by the provider"
+        " (a new login: seat-a, Zeta, own sessions, seat-b, shared-0000b0b0), 1 not usable without a known end"
+        " (seat-c)"
     )
     assert "not recovering" not in found["lines"][1]
     assert found["lines"][-1] == "Action needed: 2 (seat-a, own sessions)"

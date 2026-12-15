@@ -6,6 +6,7 @@ import {
   answer,
   assertHubAnswer,
   assertListPair,
+  blockedRelease,
   figure,
   headline,
   hubLines,
@@ -14,6 +15,7 @@ import {
   part,
   preview,
   ranked,
+  requests,
   section,
   unchecked,
   variant,
@@ -58,6 +60,63 @@ describe('assertListPair', () => {
     expect(() => assertListPair(list, summary([account(ONE, { measured_at: reading.fetched_at })], [ONE]))).toThrow(
       /refused/,
     );
+  });
+
+  it('takes the release the hub gives a refused record: none, or the latest later reset of a used-up window', () => {
+    const refusedWith = (windows: Record<string, unknown>[]) => ({
+      subscriptions: [listed(ONE, { reading: { ...reading, windows }, need: need('provider_refused', 'manual') })],
+    });
+    const reset = (minutes: number) => new Date(AT + minutes * 60_000).toISOString();
+    const window = (name: string, used: number, resets: string | null) => ({
+      window: name,
+      used_percent: used,
+      resets_at: resets,
+      severity: null,
+    });
+    const row = (at: number | null, fable: number | null = at) => {
+      const of = (release: number | null) =>
+        account(ONE, {
+          measured_at: reading.fetched_at,
+          state: 'exhausted',
+          release: release === null ? null : new Date(release).toISOString(),
+          figure: figure(0, false, release),
+        });
+      return { ...answer(AT, variant(AT, [of(at)]), variant(AT, [of(fable)])), owner_requests: requests([ONE]) };
+    };
+    // nothing used up: the block has no end, so no release
+    const free = [window('five_hour', 30, reset(60))];
+    expect(blockedRelease(free, AT, false)).toBeNull();
+    assertListPair(refusedWith(free), row(null));
+    // the week used up until 2 h from now, the 5 hours until 1 h: the latest of them
+    const used = [window('five_hour', 100, reset(60)), window('seven_day', 100, reset(120))];
+    expect(blockedRelease(used, AT, false)).toBe(AT + 120 * 60_000);
+    assertListPair(refusedWith(used), row(AT + 120 * 60_000));
+    expect(() => assertListPair(refusedWith(used), row(null))).toThrow(/refused .* general/);
+    expect(() => assertListPair(refusedWith(used), row(AT + 60 * 60_000))).toThrow(/refused/);
+    // a reset that has passed releases nothing
+    expect(blockedRelease([window('seven_day', 100, reset(-1))], AT, false)).toBeNull();
+    // the week of Fable counts in the variant `fable` only, and used up without a known reset there is no release
+    const fable = [window('five_hour', 100, reset(60)), window('weekly:Fable', 100, reset(180))];
+    assertListPair(refusedWith(fable), row(AT + 60 * 60_000, AT + 180 * 60_000));
+    expect(() => assertListPair(refusedWith(fable), row(AT + 60 * 60_000))).toThrow(/refused .* fable/);
+    expect(blockedRelease([...free, window('weekly:Fable', 100, null)], AT, true)).toBeNull();
+  });
+
+  it("refuses a summary row whose state is not the list's", () => {
+    const state = { usable: false, binding: 'seven_day', release: new Date(AT + 3600_000).toISOString() };
+    const exhausted = account(ONE, {
+      measured_at: reading.fetched_at,
+      state: 'exhausted',
+      release: state.release,
+      figure: figure(0, false, AT + 3600_000),
+    });
+    assertListPair({ subscriptions: [listed(ONE, { reading, state, fable_state: state })] }, summary([exhausted], []));
+    expect(() =>
+      assertListPair(
+        { subscriptions: [listed(ONE, { reading, state: { ...state, usable: true, release: null } })] },
+        summary([exhausted], []),
+      ),
+    ).toThrow(/the state of .* general/);
   });
 
   it('takes a read record the provider refuses that the hub does not verify: no state, no figure (`_records`)', () => {

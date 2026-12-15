@@ -472,29 +472,44 @@ export function assertRecordOrder(list: Json, found: Json): void {
  * - a need `provider_refused` is the hub's own and has the blocker `manual`, a need `unreadable` too, with an
  *   unreadable reading and `since` its `fetched_at` (`need_of`);
  * - a verified record with a reading and the need `provider_refused` is refused by its provider, so the summary shows
- *   it `exhausted` without a release at 0 % (`usage_of` with the block); one the hub does not verify has no state;
+ *   it `exhausted` at 0 % (`usage_of` with the block), its release and the figure's `at` the latest later reset of a
+ *   used-up counted window of its listed reading, none without one (`blockedRelease`: `subscription_state` of
+ *   `further_usage`/`own_usage` with a block without an end); one the hub does not verify has no state;
+ * - a verified record's `state` (`fable_state` in the variant `fable`) of the list, where the stub names one, is the
+ *   summary row's: `usable` or `exhausted`, with its release (`usage_of`);
  * - a record of the summary has the list's reading: `measured_at` its `fetched_at` (none without one), unless it takes
  *   a token file's reading (`by_file`, `subscription_rows`);
  * - a verified record of the summary is in `owner_requests` exactly when its item's need names a blocker (`owner_keys`
  *   over `need_of`; also a record the list does not name yet is named only with such a need). Two reads of two
  *   instants (`instants` 2) may differ one way only: a record whose need the list names that the summary, read before,
  *   does not name yet.
- * Not checked: the list item's `state` against the summary's (`further_state`, `usage_of`), its windows against the
- * row's factors, `duplicate` and `owner_id`.
+ * Not checked: the list item's `state` against its own windows and limits (`further_state`) beyond a refused record,
+ * its windows against the row's factors, `duplicate` and `owner_id`.
  */
 export function assertListPair(list: Json, found: Json, options: PairOptions = {}): void {
   assertRecordOrder(list, found);
   const items = list.subscriptions as Json[];
-  const variants = [found.general, found.fable].filter((variant): variant is Json => variant !== null);
+  const at = Date.parse(String(found.at));
+  const variants = (['general', 'fable'] as const).flatMap((name) => {
+    const variant = found[name] as Json | null | undefined;
+    return variant === null || variant === undefined ? [] : [{ name, variant }];
+  });
   const rowOf = (variant: Json, key: unknown) =>
     (variant.subscriptions as Json[]).find((candidate) => candidate.source === 'record' && candidate.key === key);
+  const time = (value: unknown) => (value === null || value === undefined ? null : Date.parse(String(value)));
   for (const item of items) {
     const need = item.need as Json | null | undefined;
     const reading = (item.reading as Json | null | undefined) ?? null;
-    for (const variant of variants) {
+    for (const { name, variant } of variants) {
       const row = rowOf(variant, item.id);
       if (row === undefined || row.by_file === true) continue;
       expect(row.measured_at, `the reading of ${String(item.id)}`).toBe(reading === null ? null : reading.fetched_at);
+      const state = item[name === 'fable' ? 'fable_state' : 'state'] as Json | null | undefined;
+      if (row.verdict === 'verified' && state !== undefined && state !== null)
+        expect(
+          { state: row.state, release: time(row.release) },
+          `the state of ${String(item.id)} in the variant ${name}`,
+        ).toEqual({ state: state.usable === true ? 'usable' : 'exhausted', release: time(state.release) });
     }
     if (need?.cause === 'unreadable')
       expect(
@@ -504,19 +519,23 @@ export function assertListPair(list: Json, found: Json, options: PairOptions = {
     if (need?.cause !== 'provider_refused') continue;
     expect(need.blocker, `blocker of ${String(item.id)}`).toBe('manual');
     if (reading === null) continue;
-    for (const variant of variants) {
+    for (const { name, variant } of variants) {
       const row = rowOf(variant, item.id);
       if (row === undefined || row.verdict !== 'verified') continue;
-      expect(row, `refused ${String(item.id)}`).toMatchObject({
+      const release = blockedRelease((reading.windows as Json[]) ?? [], at, name === 'fable');
+      expect(
+        { state: row.state, release: time(row.release), figure: row.figure },
+        `refused ${String(item.id)} in the variant ${name}`,
+      ).toEqual({
         state: 'exhausted',
-        release: null,
-        figure: { free_percent: 0, usable: false },
+        release,
+        figure: { free_percent: 0, usable: false, at: release === null ? null : iso(release) },
       });
     }
   }
   const requested = (found.owner_requests as { subscriptions: string[] } | undefined)?.subscriptions;
   if (requested === undefined) return;
-  for (const variant of variants)
+  for (const { variant } of variants)
     for (const row of variant.subscriptions as Json[]) {
       if (row.source !== 'record' || row.verdict !== 'verified') continue;
       const item = items.find((candidate) => candidate.id === row.key);
@@ -528,6 +547,35 @@ export function assertListPair(list: Json, found: Json, options: PairOptions = {
       }
       expect(named, `${String(row.key)} named exactly when its need names a blocker`).toBe(asks);
     }
+}
+
+/** A week per model whose model names Fable (`is_fable` of `agent_hub.models.quotas`: the first family its name
+ *  contains, and Fable is the first family). */
+const isFable = (window: string): boolean =>
+  window.startsWith('weekly:') && window.slice('weekly:'.length).toLowerCase().includes('fable');
+
+/**
+ * The release the hub gives a subscription its provider refuses (a `blocked` limit without an end) with these listed
+ * windows at `at`, in ms, null for none (`subscription_state` with `limited` and no `until`, `_usage`): the latest of
+ * "now" and every later reset of a used-up counted window - the 5 hours and the week, with `fable` also the week of
+ * Fable -, shown as none when that is "now". With `fable` a used-up counted window without a known reset blocks for an
+ * unknown time: none.
+ */
+export function blockedRelease(windows: readonly Json[], at: number, fable: boolean): number | null {
+  const counted = (window: string) => window === 'five_hour' || window === 'seven_day' || (fable && isFable(window));
+  const usedUp = windows.filter(
+    (window) =>
+      typeof window === 'object' &&
+      window !== null &&
+      counted(String(window.window)) &&
+      Number(window.used_percent) >= 100,
+  );
+  if (fable && usedUp.some((window) => window.resets_at === null)) return null;
+  const later = usedUp
+    .filter((window) => window.resets_at !== null)
+    .map((window) => Date.parse(String(window.resets_at)))
+    .filter((moment) => moment > at);
+  return later.length === 0 ? null : Math.max(...later);
 }
 
 /** The list and the summary a world serves (its client's `routes`), read without a call. */

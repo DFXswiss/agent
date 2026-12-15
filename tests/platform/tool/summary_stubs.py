@@ -70,25 +70,42 @@ def seed(hub: HubFake, account: User) -> None:
 
 
 def _settle(variant: Json, section: Json) -> None:
-    """The figures of a section the tool reads, as the hub's `totals` gives them from its subscriptions: the mean of the
-    counted figures (`headline`), in "DFX Workspace" how many are counted (every verified one) and usable (their state
-    `usable`), and the soonest release of one that is not usable (`next_release`)."""
+    """The totals of a section, as the hub's `totals` gives them from its subscriptions: the mean of the figures of the
+    parts with one, their number and the earliest reading of them (`headline`); in "DFX Workspace" how many are counted
+    (every verified one; a view row is never counted), how many of them have an unreadable reading and how many are
+    usable (their state `usable`); how many are view only and how many are not verified; and the soonest release after
+    the time of the answer (`at`, the preview's `from`) of a counted one whose state is `exhausted` (`next_release`)."""
     items = {item["key"]: item for item in variant["subscriptions"]}
     members = [items[part["key"]] for part in section["subscriptions"]]
-    figures = [items[part["key"]]["figure"] for part in section["subscriptions"] if part["left"] is None]
-    headline = None if not figures else {**section["headline"], "accounts": len(figures)}
-    if headline is not None:
-        headline["free_percent"] = sum(figure["free_percent"] for figure in figures) / len(figures)
-    releases = [figure["at"] for figure in figures if not figure["usable"] and figure["at"] is not None]
+    figured = [items[part["key"]] for part in section["subscriptions"] if part["left"] is None]
+    figures = [item["figure"] for item in figured]
+    headline = None
+    if figures:
+        headline = {
+            "free_percent": sum(figure["free_percent"] for figure in figures) / len(figures),
+            "accounts": len(figures),
+            "measured_at": hub_summary.when(min(hub_summary.ms_text(item["measured_at"]) for item in figured)),
+        }
     counted = [item for item in members if item["verdict"] == "verified"] if section["category"] == "workspace" else []
+    now = hub_summary.ms(variant["preview"]["from"])
+    assert now is not None
+    releases = [
+        at
+        for at in (hub_summary.ms(item["release"]) for item in counted if item["state"] == "exhausted")
+        if at is not None and at > now
+    ]
     section.update(
         headline=headline,
+        unreadable=sum(1 for item in counted if item["measured_at"] is not None and item["unreadable"]),
         counted=len(counted),
+        view_only=sum(1 for item in members if item["category"] == "view"),
+        unverifiable=sum(1 for item in members if item["verdict"] != "verified"),
         usable=sum(1 for item in counted if item["state"] == "usable"),
-        next_release=min(releases) if releases else None,
+        next_release=hub_summary.when(min(releases)) if releases else None,
     )
     group = section["groups"][0]
-    group.update({name: section[name] for name in ("headline", "counted", "usable", "next_release")})
+    totals = ("headline", "unreadable", "counted", "view_only", "unverifiable", "usable", "next_release")
+    group.update({name: section[name] for name in totals})
     group["subscriptions"] = section["subscriptions"]
 
 
@@ -101,11 +118,13 @@ SOURCES = ("record", "operator", "shared")
 
 def hold(answer: Json, key: str, *, source: str = "record", category: str = "view") -> None:
     """Shape a subscription of the hub's answer in both variants as the hub sends one it names in `held` (`held_of` over
-    the rows of `subscriptions[]`; `outlook` holds only one with a figure, `_part`): verified and read, not usable
-    without a known release at 0 % (`account_free`), counted in its section (`category`, for one that is not in the
-    answer yet), whose figures follow (`_settle`). Blocked (`blocked`): a record or a shared one `exhausted` (`usage_of`
-    of its `further_state`/`own_usage` with the block, no release), a token file `other` with its entry `blocked`
-    (`file_row`). Not usable without a known end (`unknown_release`, only `FILE`): a token file whose entry is
+    the rows of `subscriptions[]`; `outlook` holds only one with a figure, `_part`): verified and read, not usable at
+    0 % (`account_free`), counted in its section (`category`, for one that is not in the answer yet), whose figures
+    follow (`_settle`). Blocked (`blocked`): a record or a shared one `exhausted` (`usage_of` of its
+    `further_state`/`own_usage` with the block) with the release the hub's rule gives for its listed windows
+    (`blocked_usage`: the latest later reset of a used-up counted window, none without one - the block itself has no
+    end), the same as the figure's `at`; a token file `other` with its entry `blocked` and no release (`file_row`). Not
+    usable without a known end (`unknown_release`, only `FILE`): a token file whose entry is
     `exhausted` without `until` (`file_row`: `exhausted`, no release) and whose window is not used up, so `outlook`
     finds no reset that frees it. A new row goes where the hub puts it (`subscription_rows`: the records, newest change
     first, then the token files by label, then the shared ones), and its section keeps the order of the rows; a token
@@ -113,11 +132,10 @@ def hold(answer: Json, key: str, *, source: str = "record", category: str = "vie
     exhausted with an `until` is released at the reset of its fullest window).
 
     These are the only fields it shapes: the row of `subscriptions[]` (its place, `verdict`, `unreadable`, `state`,
-    `release`, `figure`, for a token file `entry` and, for `FILE`, `factors`) and its section (its `subscriptions`,
-    `headline`, `counted`, `usable`, `next_release` and its group). The variant's `orders` and `history`, every line of
-    `preview` (`x`, `values`, `milestones`, `held`) and the section's `unreadable`, `unverifiable` and `view_only` stay
-    as they are; the last three stay true because a held key is verified and readable in the fixture or new (the
-    record that does not verify, `SKIPPED`, is never held). A test that names held keys sets `held` itself, and
+    `release`, `figure`, for a token file `entry` and, for `FILE`, `factors`) and its section (its `subscriptions` and
+    every total with its group, `_settle`). The variant's `orders` and `history` and every line of `preview` (`x`,
+    `values`, `milestones`, `held`) stay as they are (the record that does not verify, `SKIPPED`, is never held). A
+    test that names held keys sets `held` itself, and
     `milestones` where it asserts a category's line; the tool's tests assert no other of these fields of an answer
     `hold` shaped: they sort by name (no `orders`), and of `history --preview` they assert only `held`, never the points
     (`values`)."""
@@ -153,7 +171,33 @@ def hold(answer: Json, key: str, *, source: str = "record", category: str = "vie
         parts[key] = {**parts.get(key, {"key": key}), "free_percent": 0.0, "left": None}
         order = [row["key"] for row in rows]
         section["subscriptions"] = sorted(parts.values(), key=lambda part: order.index(part["key"]))
+    # the release of a blocked record or shared one, once both variants hold its row (its listed reading is the one
+    # reading of both, `listed_reading`)
+    for name in ("general", "fable"):
+        variant = answer[name]
+        item = next(found for found in variant["subscriptions"] if found["key"] == key)
+        if item["source"] != "operator":
+            reading = listed_reading(answer, key)
+            release = _release(blocked_usage([] if reading is None else reading["windows"], answer["at"], name))
+            item.update(release=release, figure={**item["figure"], "at": release})
+        section = next(found for found in variant["sections"] if found["category"] == item["category"])
         _settle(variant, section)
+
+
+def blocked_usage(windows: list[Json], at: str, variant: str, *, blocked: bool = True) -> Json:
+    """The `state` (`fable_state` in the variant `fable`) the hub gives a further subscription with these listed windows
+    at the time of the answer `at`, with a `blocked` limit without an end (`blocked`) or none: `further_usage` - the
+    rule of `subscription_state`: the latest of the block's "now" and every later reset of a used-up counted window
+    (with `fable` also the week of Fable), shown as none when that is "now". The primary record's `own_usage` follows
+    the same rule with its block (`own_release`)."""
+    now = parse_time(at)
+    limit = limits.Limit("blocked", limits.BLOCKED, now, None, None, UUID(int=0)) if blocked else None
+    return further_usage(windows, now, limit, fable=variant == "fable")
+
+
+def _release(usage: Json) -> str | None:
+    """The `release` of a row of the summary from a list `state` (`usage_of`, `when`)."""
+    return hub_summary.when(hub_summary.ms(usage["release"]))
 
 
 def requested(answer: Json, needs: dict[str, Json]) -> list[str]:
@@ -207,10 +251,11 @@ def listed_reading(answer: Json, key: str, *, device: bool = True) -> Json | Non
     return {**found, "windows": [windows[name] for name in sorted(windows)]}
 
 
-def _limit(item: Json, now: datetime) -> limits.Limit | None:
-    """The limit the hub keeps for a shared subscription `hold` shapes as blocked: a `blocked` limit without an end
-    (`exhausted` without a release); None for any other."""
-    if item["state"] != "exhausted" or item["release"] is not None:
+def _limit(item: Json, windows: list[Json], now: datetime, *, fable: bool) -> limits.Limit | None:
+    """The limit the hub keeps for a shared subscription `hold` shapes as blocked: a `blocked` limit without an end for
+    an `exhausted` one its windows alone do not make so (`further_usage` without a limit is usable); None for any
+    other."""
+    if item["state"] != "exhausted" or not further_usage(windows, now, None, fable=fable)["usable"]:
         return None
     return limits.Limit(item["key"], limits.BLOCKED, now, None, None, UUID(int=0))
 
@@ -222,7 +267,7 @@ def listed_state(answer: Json, key: str, *, fable: bool) -> Json:
     now = parse_time(answer["at"])
     reading = listed_reading(answer, key, device=False)
     windows = [] if reading is None else reading["windows"]
-    return further_usage(windows, now, _limit(item, now), fable=fable)
+    return further_usage(windows, now, _limit(item, windows, now, fable=fable), fable=fable)
 
 
 def _hub_view(reading: Json, *, fable: bool, now: int) -> Json:
@@ -249,13 +294,31 @@ def _hub_view(reading: Json, *, fable: bool, now: int) -> Json:
     }
 
 
+def _assert_record_state(item: Json, reading: Json | None, at: str, variant: str) -> None:
+    """The `state` and `release` of a verified own record of the summary as the hub's functions give them for its
+    listed windows (`further_state`, `own_usage`, `usage_of`): none without a reading and a limit; `usable` only where
+    its windows alone leave it usable; `exhausted` with the release `blocked_usage` gives - the same with or without a
+    block wherever the windows alone exhaust it, and with a block the only way to exhaust it otherwise."""
+    windows = [] if reading is None else reading["windows"]
+    if item["state"] is None:
+        assert reading is None, item["key"]
+    elif item["state"] == "usable":
+        assert blocked_usage(windows, at, variant, blocked=False)["usable"], item["key"]
+        assert item["release"] is None, item["key"]
+    else:
+        assert item["state"] == "exhausted", item["key"]
+        assert item["release"] == _release(blocked_usage(windows, at, variant)), item["key"]
+
+
 def assert_list_pair(answer: Json, hub: HubFake, account: User) -> None:
     """The list of the fake hub (`state_of(hub)`) and `answer` come from the same readings, as the hub sends them: in
     both variants every own record and every shared subscription of `answer` has the list reading the hub makes its
     item from - none for an item without a measurement or with a token file's reading (`by_file`), else one from which
     the hub's own functions give exactly the item's `measured_at`, `unreadable`, `factors` and `uncounted` -; a shared
     one's comes without the measuring device, and its `state` and `fable_state` give the item's `state` and `release`
-    (`usage_of`)."""
+    (`usage_of`); a verified own record's `state` and `release` are the ones the hub's functions give for its listed
+    windows with or without a block (`_assert_record_state`); an exhausted row's figure is free again at its release.
+    The fake list names no `state` of an own record (the tool reads none), so that is checked against the windows."""
     found = state_of(hub)
     # the own records in the hub's order (`owner_records`: newest change first, then the ID descending), which
     # `rows_for` keeps in the list and `_records`, `subscription_rows` and `owner_keys` keep in the summary
@@ -284,6 +347,10 @@ def assert_list_pair(answer: Json, hub: HubFake, account: User) -> None:
                 assert (usage.state, hub_summary.when(usage.release)) == (item["state"], item["release"]), item["key"]
             else:
                 reading = found.readings.get(account.id if item["key"] == PRIMARY else item["key"])
+                if item["verdict"] == "verified" and not item["by_file"]:
+                    _assert_record_state(item, reading, answer["at"], "fable" if fable else "general")
+            if item["state"] == "exhausted" and item["figure"] is not None:
+                assert item["figure"]["at"] == item["release"], item["key"]
             if item["measured_at"] is None or item["by_file"]:
                 assert reading is None, item["key"]
                 continue
