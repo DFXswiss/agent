@@ -2085,9 +2085,14 @@ class WorkVms:
         except RunnerError:
             raise OperationFailed("timeout", retryable=True, message="The work VM slot was taken; try again.") from None
 
-    def _sets(self, vm: WorkVm) -> list[str]:
-        """The `limactl clone --set` expressions of the VM: its cores, RAM and disk in its slot."""
-        sets = [f".cpus={vm.cpus}", f'.memory="{vm.memory_mib // 1024}GiB"', f'.disk="{vm.disk_gib}GiB"']
+    def _sets(self, vm: WorkVm, base_disk_gib: int = 0) -> list[str]:
+        """The `limactl clone --set` expressions of the VM: its cores, RAM and disk in its slot. The disk is never set
+        below the disk of the base it is cloned from (`base_disk_gib`): Lima can grow a disk, never shrink it. Since the
+        sizes follow the cores, 1 and 2 cores have 25 GiB on M5 (15 and 30 GiB on M6) while the work image is built with
+        50 GiB (`images/workvm.yaml`): from 2026-12-15 every such start failed within seconds (`starting` -> `deleted`,
+        `failed`) while 4 and 8 cores started. The disk only bounds what the VM may write; the clone stays sparse."""
+        disk_gib = max(vm.disk_gib, base_disk_gib)
+        sets = [f".cpus={vm.cpus}", f'.memory="{vm.memory_mib // 1024}GiB"', f'.disk="{disk_gib}GiB"']
         sets.append(f".ssh.localPort={self.deps.settings.ssh_port_base + vm.slot}")
         sets.append(".dns=[" + ",".join(f'"{address}"' for address in firewall.resolvers()) + "]")
         return sets
@@ -2097,7 +2102,13 @@ class WorkVms:
         lima = self.deps.lima_for(probe.slot)
         lap = time.monotonic()
         base = await self.deps.base_for(probe.slot, probe.image)
-        await blocking(lima.clone, base, probe.lima_name, sets=self._sets(probe))
+        try:
+            found = await blocking(lima.get, base)  # its disk: the clone's may not be smaller (`_sets`)
+        except LimaError:
+            found = None  # unknown: the size's own disk, as before; the clone names what Lima refuses
+
+        base_disk_gib = 0 if found is None else -(-found.disk_bytes // 1024**3)  # in whole GiB, rounded up
+        await blocking(lima.clone, base, probe.lima_name, sets=self._sets(probe, base_disk_gib))
         lap = _lap(phases, "clone", lap)
         await blocking(lima.start, probe.lima_name)
         lap = _lap(phases, "boot", lap)

@@ -139,6 +139,10 @@ class FakeLima:
 
     def clone(self, source: str, name: str, *, sets: Sequence[str] = ()) -> None:
         self._check("clone")
+        base = self.world.disks.get(source)
+        disk = next((int(s.split('"')[1].removesuffix("GiB")) for s in sets if s.startswith(".disk=")), None)
+        if base is not None and disk is not None and disk * 1024**3 < base:
+            raise LimaError("lima_failed", "clone", returncode=1, detail="the disk cannot be shrunk")
         self.world.sets[name] = list(sets)
         self.world.slot_of[name] = self.slot
         self.world.instances[name] = "Stopped"
@@ -164,7 +168,8 @@ class FakeLima:
         status = self.world.instances.get(name)
         if status is None:
             return None
-        return Instance(name=name, status=status, dir="/x", cpus=4, memory_bytes=0, disk_bytes=0, raw={})
+        disk = self.world.disks.get(name, 0)
+        return Instance(name=name, status=status, dir="/x", cpus=4, memory_bytes=0, disk_bytes=disk, raw={})
 
     def list(self) -> list[Instance]:
         """The instances of this slot's Lima home (an instance a test added directly is in every slot)."""
@@ -503,6 +508,9 @@ class World:
     tmp: Path
     instances: dict[str, str] = field(default_factory=dict)
     sets: dict[str, list[str]] = field(default_factory=dict)
+    disks: dict[str, int] = field(default_factory=dict)
+    """The disk in bytes of an instance (a base the test made): `get` names it, and a clone that sets a smaller
+    `.disk` is refused as Lima refuses to shrink a disk."""
     slot_of: dict[str, int] = field(default_factory=dict)
     """The slot whose Lima home holds a cloned instance."""
     calls: list[tuple[str, int]] = field(default_factory=list)
