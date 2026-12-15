@@ -1,6 +1,5 @@
-// Navigation entry of the repository overview (ADR-1035): a page of the category "Tasks" (ADR-642), after the pull
-// requests; hidden while the hub has the feature off.
-import { repoOverviewOff } from '../../../core/work/features';
+// Navigation entry of the repository overview (ADR-1035 section 7, ADR-1137 section 7): a page of the category
+// "Tasks" (ADR-642), after the pull requests; no feature switch (ADR-1137 section 9 retired `repo_overview`).
 import type { NavEntry } from '../../nav';
 
 export const nav: NavEntry[] = [
@@ -11,6 +10,5 @@ export const nav: NavEntry[] = [
     labelKey: 'shell.page.repos',
     category: 'work',
     nested: true,
-    hidden: repoOverviewOff,
   },
 ];

@@ -639,10 +639,9 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/milestones/:milestone',
     module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
   },
-  // ADR-1035: every watched repository, the watched list of the manage page and one repository's pull requests
+  // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
-  '/o/:org/repos/manage': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ManageScreen.tsx' },
-  '/o/:org/repos/:watch': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
+  '/o/:org/repos/:owner/:name': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
 };
 
 function sources(dir: string): string[] {

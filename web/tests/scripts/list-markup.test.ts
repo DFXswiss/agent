@@ -698,10 +698,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'native <option>s of the VM sizes on offer (VM_CPUS of core/vmsize.ts, the five sizes of the class sold in ' +
       'contracts/vm/packages.json: a closed set, ADR-1085)',
   },
-  'src/ui/screens/repos/ManageScreen.tsx': {
-    count: 1,
-    reason: 'native <option>s of the writable workgroups (administrative grants); the watches are a FullListPage',
-  },
   'src/ui/screens/repos/parts.tsx': {
     count: 1,
     reason: 'the three fixed branches of a repository row (develop, staging, main: BRANCHES, ADR-1035)',
