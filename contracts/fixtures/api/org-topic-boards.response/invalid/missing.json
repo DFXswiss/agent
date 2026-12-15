@@ -1,0 +1,32 @@
+{
+  "boards": [
+    {
+      "board_id": "0193a000-0000-7000-8000-000000000051",
+      "topic_id": "0193a000-0000-7000-8000-000000000053",
+      "computed": false,
+      "mode": "kanban",
+      "swimlane": "assignee",
+      "position": 0,
+      "version": 1,
+      "created_by": "0193a000-0000-7000-8000-000000000053",
+      "created_at": "2026-12-14T10:00:00.000Z",
+      "updated_by": "0193a000-0000-7000-8000-000000000053",
+      "updated_at": "2026-12-14T10:00:00.000Z",
+      "archived_at": null,
+      "columns": [
+        {
+          "column_id": "0193a000-0000-7000-8000-000000000052",
+          "statuses": [
+            "todo",
+            "inProgress"
+          ],
+          "wip_max": 3,
+          "archived_at": null
+        }
+      ],
+      "unmapped": [
+        "completed"
+      ]
+    }
+  ]
+}

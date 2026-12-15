@@ -1,0 +1,85 @@
+{
+  "description": "Endpoints added by WM-05 (ADR-906 section 3): the boards of a topic with their configuration, the board the hub computes with its columns, cards, counts, WIP marks and swimlanes, and the move of several tasks in the order of their organization (03-api.md section 4.6.10). Reading needs org:member, configuring org:admin, a move task:write on each moved task. Every route belongs to the feature work_management.",
+  "rights": [
+    "org:member",
+    "org:admin",
+    "task:write"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/boards",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/boards/{board}",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/boards/{board}/archive",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/boards/{board}/unarchive",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/view",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/columns/{column}/cards",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/lanes",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/rank",
+      "rights": [
+        "task:write"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

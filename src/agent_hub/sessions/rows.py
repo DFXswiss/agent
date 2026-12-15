@@ -199,7 +199,9 @@ change (ADR-906 section 1; `status_id`, `resolution_id`, `status_at` only while 
 `parent_id`, `color`, `epic_id` - derived from the parents when the row is read, stored nowhere - and
 `key {topic_id, number}`, null without a key; likewise only while the feature is on), and its time (ADR-906 section 9;
 `time {original, remaining, spent}`: the two estimates in seconds, null without one, and the time spent - the sum of
-the task's live work logs, `agent_hub.worklogs.store`; likewise only while the feature is on)."""
+the task's live work logs, `agent_hub.worklogs.store`; likewise only while the feature is on). The rank of a task
+(ADR-906 section 3) is hub-internal and never a column of the row: a list ordered by it answers the order, never the
+value (`agent_hub.boards.rank`)."""
 SESSION_FIELDS = (
     "session_id",
     "task_id",

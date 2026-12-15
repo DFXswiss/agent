@@ -586,8 +586,8 @@ def test_a_condition_without_a_field_is_answered_so(desk: Desk) -> None:
 
 def test_the_fields_of_the_workflows_area() -> None:
     found = task_fields.configure()
-    # areas in sorted order: the tasks, the workflows, the hierarchy (ADR-906 section 2, WM-03)
-    assert list(found)[:6] == ["status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"]
+    # areas in sorted order: the boards (ADR-906 section 3, WM-05), the tasks, the workflows, the hierarchy (section 2)
+    assert list(found)[:7] == ["rank", "status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"]
     for name, entry in workflow_fields.FIELDS.items():
         assert found[name] is entry
         assert (entry.feature, entry.after_status, entry.types) == ("work_management", True, (str,))

@@ -371,6 +371,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 events="UPDATE",
                 suffix="history_tree",
             ),
+            # the rank (ADR-906 section 3): a move, a move of many and a spread overwrite it; every overwrite is kept
+            Kept((("task", "id"),), ("id",), watched=("rank",), events="UPDATE", suffix="history_rank"),
             # the two time estimates (ADR-906 section 9): overwritten by the fields route and by a work log or its
             # void that changes the remaining estimate; every overwrite is kept (20261214072516_work_logs)
             Kept(
@@ -392,6 +394,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "issue_type": (Kept(ORG, ("id",)),),
         "topic_type": (Kept(ORG, ("id",)),),
         "task_key": (Kept(ORG, ("topic_id", "number")),),
+        # --- the boards of a topic (ADR-906 section 3): a board and a column are archived, a status leaves a column by
+        # an ended row - never deleted ---
+        "board": (Kept(ORG, ("id",)),),
+        "board_column": (Kept(ORG, ("id",)),),
+        "board_column_status": (Kept(ORG, ("id",)),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
         "monitor": (
