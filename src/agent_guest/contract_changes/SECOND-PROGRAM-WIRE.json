@@ -1,0 +1,9 @@
+{
+  "summary": "The direct form of a session credential gains the optional wire (openai-responses) of the second agent program's family, merged with #1070 without its change file; an older guest refuses the field and so never takes such a credential in the direct form.",
+  "parts": [
+    "contracts/guest/session-credential.request.json"
+  ],
+  "covers": [
+    "1c2057564fbfc0d9bfbc447e3a41e391578e87ab"
+  ]
+}
