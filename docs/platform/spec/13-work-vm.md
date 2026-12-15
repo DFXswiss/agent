@@ -960,7 +960,7 @@ machine-id at first boot (cloud-init new instance-id).
   The runner runs at most one `limactl start` per CPU of
   the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
   `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
-- Implicit request: `workvm_exec` and `workvm_browse` of a session without a VM create a task VM of the call's `cpus` or of what the declaration of its script names first (neither: `vm_size_invalid`)
+- Implicit request: `workvm_exec` and `workvm_browse` of a session without a VM create a task VM of the call's `cpus` or of what the declaration of its script names first (neither: 1 core, the hub's default, §2)
   (same limits, queue and boundary checks as `workvm.request`; announced by the `workvm.state` `starting` event, so
   the panel counts down, and recorded by the `created` event with `implicit: true`).
 - Implicit start in flight: a cold start can take minutes, longer than one tool call may wait.

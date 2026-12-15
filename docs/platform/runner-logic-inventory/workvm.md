@@ -77,7 +77,7 @@
 - two devices differ: two runner versions resolve the same command differently (different shell-parsing rules), so the same job gets another size, another cost or a refusal.
 - verdict: moves
 - why: ADR-538 section 4a moves the check into the session's guest, which hands the declared need as metadata; the size is then chosen against the hub's catalogue (WV-01), not the device's.
-- since ADR-1085 (2026-12-14, rule E-84): a declaration names `cpus=N` (memory, if named, exactly 2·N GiB); the larger of the declared and the requested cores counts and is recorded, and a call with neither is refused with `vm_size_invalid` instead of running on `standard`.
+- since ADR-1085 (2026-12-14, rule E-84): a declaration names `cpus=N` (memory, if named, exactly 2·N GiB); the larger of the declared and the requested cores counts and is recorded, and a call with neither gets the default the hub names in the device state (`default_cpus`, 1 core: KONZEPT E-84 point 2, owner decision of 2026-12-15) - without it the call is refused with `vm_size_invalid`, never run on a size of the device's own.
 - adr538: P7
 - risk: medium
 
