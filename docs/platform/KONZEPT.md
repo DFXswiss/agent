@@ -4419,7 +4419,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Benannt in [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „Deviation from E-62 / ADR-538 (open owner decision)“.
     Bis zum Entscheid des Auftraggebers ist das eine offene Abweichung, keine erteilte Ausnahme.
     Varianten: (A) eine benannte, offene Abweichung für die Telegram-Brücke, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6 von ADR-538, und ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4) in ADR-538; (B) Abfragen, Senden und Verknüpfen zurückhalten, bis der zentrale Ausführungsdienst besteht, und nur die Teile ohne Token ausliefern
-  - Schließt: Entscheid des Auftraggebers offen (A oder B).
+  - Schließt: Entscheid getroffen am 2026-12-15: Variante A (Auftrag des Auftraggebers vom 2026-12-15, 22:15 MEZ, „entscheide selbst“; Pull Request #1320).
+    Die Brücke ist eine benannte, offene Abweichung, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6; ihr Paketschritt steht in ADR-538 (eine Zeile in §2 und ein Eintrag in P4).
+    Das Verschieben des laufenden Bot-Tokens ist davon ausgenommen (ein laufender Zugang).
+    [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) P12 zählt die Brücke zur Koordination; ob ein Teil, der das Token hält, auf den Hub geht, ist dort D-3.
     [ADR-538](adr/538-a-runner-is-only-hardware.md) ordnet die Brücke, ihr Token und `telegram.link` schon dem zentralen Ausführungsdienst zu (Summary, §1, §4: jede Funktion, die einen Zugang hält oder öffnet, und jede Geräteanfrage dieser Art; seine Listen sind Beispiele); es fehlt nur ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4), den der Entscheid des Auftraggebers ergänzt.
     P0 gilt auch („nothing new is moved onto a runner device“), und die Abweichung endet spätestens mit P6: der Strip entfernt den Credential-Cache, über den die Brücke den Datensatz liest, und die Scope-Schlüssel `cred` und `platform` von den Runner-Geräten.
     Die Texte der Session, die der Runner dabei liest, deckt ADR-538 §4a mit P7 schon ab: nach P7 liest oder versiegelt der Runner keinen Session-Inhalt mehr, und die Liste in §4a ist eine Bestandsaufnahme, keine Definition (wer sie dann versiegelt, ist D-538-3); dafür braucht es keine Ergänzung

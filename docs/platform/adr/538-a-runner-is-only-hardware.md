@@ -32,8 +32,10 @@ Amended 2026-12-14 (owner decision 14.12.2026, rule E-83, pull request #1137, [A
 no runner device holds or reads anything for it.
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): where this decision bounds a declared work VM size by the device's setting, that setting is `WORKVM_MAX_CPUS`, the number of cores, instead of `WORKVM_MAX_SIZE`.
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): §1 - a runner device takes orders only to run CI jobs, sessions and VMs; §6 - the branch keeper's round, which §6 keeps on the runner, moves to the hub, and so does every other coordination job.
-Amended 2026-12-15 (pull request #1320, step P4 part 0): section 4b fixes the protocol of the operations that run centrally - the hand-over per session, the items sealed between the guest and the central executors, the results, the pre-checks, the outcome reads and the branch keeper; the transport of large archives stays open as Q1 (D-538-6, section 9).
+Amended 2026-12-15 (pull request #1320, step P4 part 0): section 4b fixes the protocol of the operations that run centrally - the hand-over per session, the items sealed between the guest and the central executors, the results and the pre-checks, and what of the outcome reads and the branch keeper is left to the central executor; the transport of large archives is D-538-6 (section 9).
 The same amendment narrows "sealed to the central executor" of section 1 for the content of one operation, which is never stored: before P5 it is sealed only to the one executor the hub names (section 4b point 2).
+Amended 2026-12-15 (owner order of 2026-12-15, 22:15 CET, pull request #1320): D-538-6 is decided - large archives travel directly between the session's runner and the central executor (section 4b point 3, section 9); the GitHub reads of Q2, the CI controller's loop (Q3), `rules.set` of the level `personal` (Q4) and the Telegram bridge (Q5, variant A) are part of P4 (section 2, section 7 step 5).
+Amended 2026-12-15 (pull request #1320, rule E-88): the outcome reads and the branch keeper leave the central executor's part of P4 for the hub of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (section 4b points 6 and 7).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -204,8 +206,22 @@ sentence names devices of an organization itself, that sentence holds.
 - Function today on the runner: The owner's personal harness rules: every session start opens the `personal_rules` record under the owner's `CK` on the runner (`rules/session_request.py` through the credential cache; [ADR-344](344-personal-harness-rules.md), level 4 of [ADR-478](478-harness-rules-on-four-levels.md)), and `rules.set` of the level `personal` writes it there
   - Central executor: The central executor opens the record and hands the rules to the session sealed to the guest's boot key of section 3 (the runner carries them and cannot read them), and runs `rules.set` of the level `personal` as the device author that holds `CK` (P4, before the strip removes `CK` and the credential cache).
     The organization and workgroup levels (under `OK` and `WK`) stay with the runner's scope keys until P7 and then follow section 4a.
+    Decided by the owner on 2026-12-15 (Q4): `rules.set` of the level `personal` is built within P4 and executed by the central executor; the check of its quote stays on the runner until P7.
 - Function today on the runner: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, `github.pull_status`, the revocation at GitHub, the branch keeper's reads and the moved-target check, the pull requests' outcome reads (HOT-53)
-  - Central executor: Executed by the central executor (section 4); for the outcome reads the central executor opens the link bodies the hub holds under the workgroup key (04-crypto.md §4.11a; REVIEW.md "Use what already exists", section 4b point 6), reads the state and reports `POST /v1/device/pr-outcomes` itself (P4).
+  - Central executor: Executed by the central executor (section 4); the outcome reads, the branch keeper's reads and the moved-target check are coordination and go to the hub by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P8 and P9, D-4 and D-5 open; section 4b points 6 and 7).
+    `github.pull_status` goes with ADR-1316 P2 (the hub answers from its state).
+- Function today on the runner: GitHub reads with a credential the rows above do not name: the conflict watch ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)), the auto-merge facts (ADR-695), the approval gate (ADR-871), the webhook feed (ADR-798), the operator user audit (KOR-47) and the fetch of the organization's skills (ADR-433)
+  - Central executor: Part of P4 by the owner's decision of 2026-12-15 (Q2): they leave the runner devices with P4.
+    Where [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) places one on the hub - the watch (P3), the auto-merge facts (P5), the approval gate (P10), the webhook feed and the operator audit (P12) - the hub takes it (rule E-88, the newer rule), and the central executor only what ADR-1316 D-3 leaves to it.
+    The fetch of the organization's skills, which ADR-1316 does not name, runs on the central executor.
+- Function today on the runner: The CI controller's loop with its GitHub and registry calls
+  - Central executor: The loop and every GitHub and registry call run on the central executor, the hub orders the CI VMs like any other VM, and the image archive travels over the archive channel of section 4b point 3 (owner decision of 2026-12-15, Q3); it is designed in an amendment of its own within P4.
+    Moving the live App key and the live registry token is left out of that amendment (live credentials).
+    Where [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) moves the coordination part of the CI controller (P11a) or the CI job queue (P11b) to the hub, that placement wins (rule E-88).
+- Function today on the runner: The Telegram bridge of the hosted orchestrator ([ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md)): the runner opens the `telegram_bot` record, holds the bot token, calls Telegram and answers `telegram.link`
+  - Central executor: The bridge with its token and `telegram.link` (decision of 2026-12-15, Q5, variant A; P4); until then it is a named open deviation in [KONZEPT part D](../KONZEPT.md#d-offen), at the latest until P6.
+    Moving the live bot token is left out of P4 (a live credential).
+    ADR-1316 P12 counts the bridge (WP-34) among the coordination to move; whether a part that holds the token goes to the hub is its D-3, and until it is decided the token stays with the central executor (rule E-62).
 - Function today on the runner: The full login's browser in a login VM on the runner device (`LOGIN_SANDBOX=vm`, ADR-100 §3)
   - Central executor: The login VMs move with the login: the central executor keeps `LOGIN_SANDBOX=vm` and starts each login's VM on its own host - one VM per login, holding no key of the central executor, isolated from its home, store and keys as today from the runner's - so the browser a person drives through the screen of ADR-106 never runs as a process on the host that holds the keys;
     `vnc.open {kind: "login"}` is routed to the central executor, which serves the VM's `x11vnc` through the tunnel as the runner does today.
@@ -463,7 +479,7 @@ changes.
 
 - The pull requests' outcome reads (HOT-53) move with P4 as well.
   The repository and number of a task's pull request are also at the hub: the link body the session's device registers is sealed under the workgroup key (04-crypto.md §4.11a, `POST /v1/device/pr-links`).
-  The central executor, which holds the workgroup key (section 4a), opens those bodies itself, reads the outcome with the acting person's identity and reports it; following REVIEW.md "Use what already exists", the runner hands it nothing new (section 4b point 6, corrected 2026-12-15 by pull request #1320).
+  Superseded by rule E-88: the outcomes and obligations of merged pull requests come from the hub's own state ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P8), not from the central executor (section 4b point 6, pull request #1320).
   The hub's `POST /v1/device/pr-outcomes` (03-api.md §6.1)
   accepts today only items of sessions that ran on the reporting device; with P1 it also accepts a device named in a
   central certificate for sessions on platform devices, with the session's workgroup checked as today.
@@ -686,7 +702,9 @@ changes.
 ### 4b. The operation protocol (P4)
 
 Amended 2026-12-15 (pull request #1320, step P4 part 0): this section fixes the wire of section 4 between the guest, the session's runner, the hub and the central executor, so the code of P4 follows one protocol.
-It covers the operations and pre-checks of section 4, the pull requests' outcome reads and the branch keeper.
+It covers the operations and pre-checks of section 4, and states what of the pull requests' outcome reads and the branch keeper is left to the central executor after [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88, points 6 and 7).
+Rule E-88 is the newer rule of the owner: where ADR-1316 gives a function to the hub, the central executor does not take it, and where ADR-1316 leaves a part open (its D-3, D-4, D-5), this section points there.
+ADR-1316 §2 counts an operation a session requests as execution; its execution with a credential stays with the central executor by rule E-62, as ADR-1316 D-3 says for the credential functions today.
 The other items of step P4 (section 7, step 5) keep their own texts.
 Nothing in it changes registration, rights or dedupe at the hub.
 The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16a and §8.3, the runner's part 05-runner.md §12.5.
@@ -694,13 +712,13 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 **1. Hand-over per session.**
 
 - The session's runner marks a registration `handover: true` only for a session whose guest reported a boot key (section 3) and runs a guest with the guest change of P4, `ADR-538-P4-transfer`.
-- Such a registration also names the boot key the runner holds for the session, the key the result of point 3 is sealed to.
+- Such a registration also names the boot key the runner holds for the session, the key the result of point 3 is sealed to, with the runner's signature over it (point 3, 04-crypto.md §4.15f).
 - That guest change brings the guest's part of this section: it takes the key of the executor the hub named for an operation from the runner, seals the items of point 2 to it and opens the results of point 3.
 - The hub routes a credential operation to a central executor only when its registration names `handover: true` and the registering runner announced `central.handover`; the executor is the one that answered the operation's pre-check, chosen by the rule of P1 (03-api.md §8.3).
 - A registration without `handover` is executed by the session's device as before, also from a runner that announced `central.handover`.
 - So a guest without a boot key, or without the guest change of P4, keeps the old path, as section 4 says: the runner "does not switch that session".
 - Compatibility: a runner sends `handover` only to a hub whose `limits.api` is 6 or more, and announces `central.handover` only to such a hub, so an older hub never routes by the announcement alone.
-- A handed-over session runs every operation of section 4 centrally, also those with an archive; so no runner marks `handover` before the transport of point 3 for archives (Q1) is built.
+- A handed-over session runs every operation of section 4 centrally, also those with an archive; so no runner marks `handover` before the direct channel of point 3 for archives (D-538-6) is built.
 
 **2. Content up: sealed to the central executors.**
 
@@ -723,19 +741,25 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 **3. Results down: sealed to the boot key.**
 
 - The central executor seals the whole result of an operation to the session's boot key (04-crypto.md §4.15f); the stored form of the result event stays content-free (03-api.md §10).
+- The boot key reaches the executor through the hub, so the session's runner signs `{boot_key, operation_id, session_id}` with its device key (label `handover-boot`) in the registration and in a request for re-delivery; the hub hands the signature on, and the executor verifies it against the device key of its own verified platform log before it seals.
+- So the hub cannot read a result by naming a key of its own; a substitution of the key needs the session's runner, the residual of a compromised runner host of section 8.
 - The executor keeps the whole result only in its own store, sealed to itself; no runner device and no hub table holds it.
 - A small result travels through the **transfer relay** of the hub (03-api.md §4.16a): a store in the memory of the hub's process, modelled on the laptop bridge's (`agent_hub.hostbridge.relay`), with a bounded size per item and never written to a table.
 - A value is taken as the laptop bridge takes it: the receiver reads it without taking it, and takes it only once it has stored or handed it on, so a failure in between leaves it for the next try.
+- The hub records that a value is due and that it came (metadata only), hints `reconcile` to the receiver when it came, and names it in the receiver's desired state; so a receiver tells "not there yet" (`pending`) from "lost" by the hub's answer, never by a time of its own (rule E-76).
+- The executor puts a result into the relay before it reports the operation's result event, so a result event the session's device sees has its result in the relay unless the hub lost it.
 - A restart of the hub loses what it held, and what that means depends on whether the operation ran, as for the laptop bridge (`params_lost`, `answer_lost`):
   - lost parameters or a lost pre-check answer: nothing ran, so the executor answers the pre-check `params_lost`, or the session's device fails it `check_lost`, both retryable;
   - a lost result: the operation ran, so it is never failed as retryable; the session's device asks for the result again, and the executor answers from its own sealed copy, sealed anew to the session's current boot key;
-  - the executor keeps its own sealed copy at least 30 minutes after the operation ended (the relay's time), and answers a re-delivery it can no longer serve with `result_gone` (03-api.md §4.16a);
-  - only when that re-delivery fails too (`result_gone`, or no answer within the relay's time) does the session's device fail the operation `answer_lost`, whose message says that it ran and that its effect must be checked before it is asked again.
+  - the executor keeps its own sealed copy at least 30 minutes after the operation ended, and answers a re-delivery it can no longer serve with `result_gone` (03-api.md §4.16a);
+  - the hub decides when a re-delivery has failed: it answers the session's device `gone` once the executor answered `result_gone` or 30 minutes passed since the recorded request for re-delivery, and only on that answer does the device fail the operation `answer_lost`, whose message says that it ran and that its effect must be checked before it is asked again.
 - A large archive takes the chunked form of 04-crypto.md §4.15f: one random data key per transfer, sealed once to each recipient, and parts bound to the operation, the session and their number.
-- Large archives downwards are the trees of `github.checkout` and `github.merge_base`, the bundle of `github.bundle` and the branch keeper's import.
-- Large archives upwards are the commit snapshot of `github.commit`, the workspace listing of `github.merge_base` (point 5) and the keeper's export.
-- **The transport of such an archive is open, question Q1 to the owner (D-538-6, section 9)**: (a) directly between the session's runner and the central executor through the executor's TLS front, or (b) in bounded parts through the memory of the hub.
-- The format of the item does not depend on that choice.
+- Large archives downwards are the trees of `github.checkout` and `github.merge_base` and the bundle of `github.bundle`; upwards the commit snapshot of `github.commit` and the workspace listing of `github.merge_base` (point 5).
+- The archives of the branch keeper (`keeper_export`, `keeper_import`) are defined in the same form; whether they are used depends on ADR-1316 D-4 (point 7).
+- **The transport of such an archive is decided (D-538-6, section 9, owner decision of 2026-12-15): directly between the session's runner and the central executor through the executor's TLS front, as the gateway reaches the relay (section 3a).**
+- The runner carries only ciphertext and the hub sees only metadata (the operation, the kind, the size); small results stay on the transfer relay.
+- The channel (03-api.md §4.16a, "The archive channel"): the runner authenticates with the session device's identity (a request signed with its device key, as every device request), the executor with its central certificate and the TLS name of its front; the executor takes or gives only parts of an operation the hub routed to it from that device, or of a pre-check the hub named it for.
+- Its bounds: an archive at most 512 MiB (05-runner.md §12.1), parts of at most 1 MiB in order, one transfer per operation and direction at a time.
 
 **4. Git metadata of a session.**
 
@@ -758,24 +782,18 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 
 **6. Outcome reads of pull requests.**
 
-- Following REVIEW.md "Use what already exists", the outcome reads use the links the hub already holds: the bodies of `hub.pr_link` and `hub.pr_involvement`, sealed under the workgroup key (04-crypto.md §4.11a) and registered by the session's device with `POST /v1/device/pr-links` (03-api.md §6.1).
-- The central executor holds the workgroup key of every organization with platform access (section 4a), so it opens these bodies itself; nothing new is handed to it.
-- The hub names to it the links of sessions on platform devices whose outcome is not final or whose review facts it orders read (`read_reviews`), at most one page (`PAGE`) per desired state, least recently read first (03-api.md §4.16a, E-87 and ADR-1191 §6).
-- The central executor reads the outcome with the acting person's identity and reports it with `POST /v1/device/pr-outcomes` (03-api.md §6.1, accepted from P1), with everything ADR-1153 asks of the reporting device.
-- For a merged pull request that is the review facts `reviews {review1, review2}` at the merged head when the hub orders them (`read_reviews`), and `pull {repo, number}` in clear for a core repository the hub names in `core_repos`.
-- The obligation of ADR-1153 (`hub.merge_obligation`) opens from those facts as today.
-- Its instruction (`obligation.instruct`) goes to the task's newest main session, which runs on a runner device, not on the executor: the hub names the obligation to that session's device in its desired state (`obligations`, at most `PAGE`), and that device hands the instruction to the session as the reporting device does today.
-- That device then reports `instructed` by the obligation's ID with `POST /v1/device/obligations/instructed` (03-api.md §6.1), not with a link-bound item of `pr-outcomes`, because the link may belong to another session (a subagent that opened the pull request, a restarted or moved task).
-- The hub takes that report only from the device `central.obligations` named for that obligation, for the session it named.
-- A runner stops reading outcomes itself once the hub names `pull_outcomes` in the flag of the desired state; it keeps handing the obligation's instruction to its sessions.
+- The outcomes and the obligations of merged pull requests come from the hub's own state, work package P8 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88); the instruction of an obligation is a notice the hub writes to the session, its work package P4.
+- So the central executor takes none of it: it reads no outcome, no review facts of ADR-1153 and hands no instruction, and this protocol adds no route or list for it.
+- This supersedes the outcome reads at the central executor of section 2 (the row of `github.*`), section 4 (the first bullet), section 7 step 5 and section 10 (the line of ADR-387).
+- Until P8 of ADR-1316 is built, the runner devices report outcomes and obligations as today (03-api.md §6.1, `POST /v1/device/pr-outcomes`); for the hub's access to repositories that are not core repositories, ADR-1316 D-2 is open.
 
 **7. Branch keeper.**
 
-- The timing of the keeper's round is the hub's, by the amendment of ADR-820 to section 6 (header of this decision).
-- That amendment supersedes "the runner keeps only the timing of the round" of section 2, "the keeper's timing stays" of section 6 and "the runner keeps the timing of the round" of section 10.
-- The hub names the round of a handed-over session to one central executor, which the export is sealed to; the executor reads, merges, signs with the identity's key or the organization's App and moves the branch.
-- The export of the workspace goes up as in point 2 (kind `keeper_export`) and the merged files come down as in point 3 (kind `keeper_import`), both in the chunked form and over the transport of Q1.
-- A session that is not handed over keeps the keeper of today.
+- The branch keeper's round, its reads and the moved-target check run on the hub, work package P9 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88); the central executor takes none of it.
+- This supersedes "the runner keeps only the timing of the round" of section 2, "the keeper's timing stays" of section 6, "the runner keeps the timing of the round" of section 10 and the keeper's reads and moved-target check at the central executor of sections 2, 7 and 10.
+- Who writes the keeper's merge commit, the hub or a session told to, is ADR-1316 D-4; where the moved-target check runs, which reads the text of a turn end, is ADR-1316 D-5; both are open, and this section decides neither.
+- Only if D-4 gives the signed merge commit to the central executor, because it needs the identity's signing key (a credential), does this protocol apply to it: the export goes up as `keeper_export` and the merged files come down as `keeper_import` (04-crypto.md §4.15f), over the archive channel of point 3.
+- Until then a session keeps the keeper of today.
 
 ### 5. Migration of existing data
 
@@ -1138,6 +1156,9 @@ path is removed only after every running session moved over by itself.
    keeper's merge are sealed
    between the central executor and the guest's boot key for every guest that has one (section 4); a guest without a
    boot key keeps the old path until its VM moves to a golden of P3 or later.
+   By the owner's decisions of 2026-12-15 P4 also contains: the GitHub reads with a credential of Q2 (section 2), the CI controller's loop with its GitHub and registry calls (Q3, an amendment of its own within P4), `rules.set` of the level `personal` (Q4) and the Telegram bridge with `telegram.link` (Q5, variant A).
+   Moving live credentials - the App key and registry token of the CI controller, the bot token of the Telegram bridge - is left out of P4.
+   By rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)) the outcome reads, the branch keeper's reads and the moved-target check named above go to the hub instead (section 4b points 6 and 7), and so does every item of this list ADR-1316 places on the hub.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
    in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
    sealed for it, the operator secrets re-sealed, and every new secret goes to it.
@@ -1257,6 +1278,9 @@ path is removed only after every running session moved over by itself.
   residual is accepted until the owner decides where orchestrator sessions run (open decision D-538-5, for example
   only on hosts the operator hardens); its remedy is a new pairing of the orchestrator and the revocation of the old agent
   ([ADR-320](320-hosted-orchestrator.md)).
+  The boot key a central executor seals the result of a handed-over operation to is signed by the session's runner (section 4b point 3, 04-crypto.md §4.15f): the hub cannot substitute it, and a substitution needs that runner - this residual of a compromised runner host, not a new one.
+- *Hub application and the boot keys of the relay grant* (step P3, not changed by step P4): the hub lists a session's boot key to the central executor from the runner's unsigned report `relay_key` (section 3a, 04-crypto.md §4.15d), so a hub that names a key of its own receives the session grant sealed to it.
+  What it gains is the grant token of that session, model access metered to the session until the grant ends - no content of the session and no provider credential; a known residual.
 - *Compromised CI controller* (its account or the host of its pool device), until P4: besides the App key it holds the
   registry token of the withdrawn exception of section 6 (E-78) and can publish any image under the image repositories of the
   build rules, also under their channel tags.
@@ -1365,7 +1389,10 @@ path is removed only after every running session moved over by itself.
   the keys.
 - **D-538-5** Where hosted orchestrator sessions run, whose guest holds the agent's key pair (section 8): on any
   runner device as today, or only on hosts the operator hardens.
-- **D-538-6** (question Q1 of step P4, section 4b point 3) How a large archive travels between the session's runner and the central executor; the item is sealed either way (04-crypto.md §4.15f and §4.15g), so neither option lets the carrier read it.
+- **D-538-6** (question Q1 of step P4, section 4b point 3) How a large archive travels between the session's runner and the central executor - **decided by the owner on 2026-12-15 (order of 22:15 CET): option (a)**.
+  Archives (checkout, bundle, merge_base, the keeper's merge, the commit snapshot and the workspace listing) travel directly between the session's runner and the central executor over the executor's TLS front, like the relay; the runner carries only ciphertext and the hub sees only metadata; small results stay on the transfer relay.
+  The item is sealed either way (04-crypto.md §4.15f and §4.15g), so neither option lets the carrier read it.
+  The options were:
   - (a) Directly: the runner reaches the executor through the executor's TLS front, as the gateway reaches the relay (section 3a), and the executor takes only parts of an operation the hub routed to it from that session's device.
   - (b) Through the hub: the parts pass the memory of the hub's process in bounded pieces, as the small results do, and a restart of the hub loses the transfer.
   - Facts for the choice: an archive is up to 512 MiB (05-runner.md §12.1); with (b) every byte passes the hub's one process, and receiving the body counts towards the 100 ms bound of every hub call (ADR-1191 section 2).

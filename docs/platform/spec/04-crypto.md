@@ -296,7 +296,7 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 **(new, KOR-33)**; `platform-key-cert\0`, `platform-wrap\0` and `platform-cred\0` **(new, ADR-470, §4.15)**;
 `platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**; `relay-grant\0` **(new, ADR-538 §3a, §4.15d)**; `central-secret\0` and `central-secret-sig\0` **(new, ADR-538 §5,
 §4.15e)**;
-`central-result\0`, `central-check\0`, `transfer-key\0` and `transfer-part\0` **(new, ADR-538 §4b, §4.15f)**; `central-item\0` and `central-item-key\0` **(new, ADR-538 §4b, §4.15g)**;
+`central-result\0`, `central-check\0`, `handover-boot\0`, `transfer-key\0` and `transfer-part\0` **(new, ADR-538 §4b, §4.15f)**; `central-item\0` and `central-item-key\0` **(new, ADR-538 §4b, §4.15g)**;
 `password-kek\0`, `passphrase-kek\0`, `opaque-cid\0`, `opaque-rid\0`, `opaque-server`, `session-bind\0`,
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**.
@@ -1330,15 +1330,20 @@ The same section defines the pre-check answer for the session's runner and the c
 - **Body.**
   Body JSON (§1) `{"result", "type"}`: the operation's type and its whole result as the guest answers the session (03-api.md §9), with every field the stored form leaves out (03-api.md §10).
   A result with a large archive names it as `{"archive": {"bytes", "parts", "sha256"}}` in place of the content and sends the archive in the chunked form below.
+- **The boot key, signed by the session's runner.**
+  The registration (03-api.md §8.3) and every request for re-delivery (03-api.md §4.16a) name the boot key with `boot_sig = Ed25519_device(P‖"handover-boot\0"‖canonical({"boot_key", "operation_id", "session_id"}))`, signed by the device the session runs on.
+  The hub only hands `boot_sig` on; the executor verifies it with that device's key from its own verified platform log and seals nothing to a key whose signature fails (the operation fails `params_invalid`, a re-delivery is answered `result_gone`).
+  So a hub that names a key of its own reads no result; a substitution needs the session's runner, the residual of a compromised runner host (ADR-538 §8).
 - **Sealing.**
-  The single-shot HPKE seal of §1 to the boot key the registration named (03-api.md §8.3), `enc(32) ‖ ct`, empty AAD, `info = P‖"central-result\0"‖canonical(fields)`.
+  The single-shot HPKE seal of §1 to the boot key the registration named and its runner signed, `enc(32) ‖ ct`, empty AAD, `info = P‖"central-result\0"‖canonical(fields)`.
   The executor's own copy is the same seal to its own device `kem`, with its device ID as `recipient`; from P5 to the central platform key (ADR-538 §5).
 - **Re-delivery.**
-  When the session's device asks for a result again (03-api.md §4.16a), the executor opens its own copy and seals the same body anew to the boot key the request names, the session's current one; the operation is not run again.
+  When the session's device asks for a result again (03-api.md §4.16a), the executor opens its own copy, verifies the request's `boot_sig` and seals the same body anew to that boot key, the session's current one; the operation is not run again.
+  A result with an archive is re-delivered with its archive key `K` sealed anew to that boot key (`recipient` `"boot"`); the parts keep their bytes.
   The executor keeps its own copy at least 30 minutes after the operation ended; a re-delivery it can no longer serve is answered `result_gone`, without a seal.
 - **At the guest.**
   The guest opens it with the boot key of this start and takes it only when `fields` name this operation and this session and the body names the operation's type; any other form is `request_invalid`.
-  A seal the boot key of this start cannot open (`hpke_short`, `decrypt_failed`: a result for an earlier boot key) is treated as a lost result: the session's device asks for its re-delivery to the current boot key, and fails the operation `answer_lost` (it ran; its effect is checked before it is asked again) only when the re-delivery fails as well.
+  A seal the boot key of this start cannot open (`hpke_short`, `decrypt_failed`: a result for an earlier boot key) is treated as a lost result: the session's device asks for its re-delivery to the current boot key, and fails the operation `answer_lost` (it ran; its effect is checked before it is asked again) only when the hub answers the re-delivery `gone` (03-api.md §4.16a).
 - **Pre-check answer.**
   The answer of a central executor to a pre-check request (ADR-538 §4b point 5) is sealed to the device `kem` of the session's runner from the verified platform log, `info = P‖"central-check\0"‖canonical({"executor", "operation_id", "session_id", "v": 1})`, empty AAD.
   Body JSON `{"data", "outcome"}`: `outcome` `passed`, `rejected` or `held` with its error code, message and next step, and `data` the GitHub identity, the dedupe fields and the facts of the registration (03-api.md §8.3).
@@ -1346,15 +1351,16 @@ The same section defines the pre-check answer for the session's runner and the c
 - **Chunked form of a large archive.**
   The sender draws a data key `K` of 32 random bytes for one transfer and never uses it for another.
   `header = {"bytes", "direction", "kind", "operation_id", "parts", "session_id", "sha256", "v": 1}`: `direction` `down` (executor to guest) or `up` (guest to executor), `kind` one of `checkout`, `bundle`, `merge_base`, `keeper_import` (`down`) or `commit_snapshot`, `workspace_listing`, `keeper_export` (`up`), `bytes` and `sha256` (b64u) of the whole plaintext archive, `parts` its number of parts.
-  `commit_snapshot` is the plain tar of the one snapshot of a `github.commit` with its modes, `workspace_listing` the export of a `github.merge_base` as canonical lines `path\0blob\0mode` without content, `keeper_export` the plain tar of the keeper's export (ADR-538 §4b points 5 and 7).
+  `commit_snapshot` is the plain tar of the one snapshot of a `github.commit` with its modes, `workspace_listing` the export of a `github.merge_base` as canonical lines `path\0blob\0mode` without content, `keeper_export` the plain tar of the keeper's export (ADR-538 §4b points 5 and 7; the keeper's kinds are used only if ADR-1316 D-4 gives its merge commit to the central executor).
   `K` is sealed once to each recipient: the single-shot HPKE seal of §1 to the boot key (`down`) or to the device `kem` of the central executor the hub named for the operation or the keeper's round (`up`, §4.15g), `info = P‖"transfer-key\0"‖canonical(header + {"recipient"})`, empty AAD, body `K`.
+  `recipient` is `"boot"` for the guest (`down`), and the device ID of the central executor for `up` and for the executor's own copy of a result's key.
   Part `i` (from 0) is `nonce(12) ‖ AES-256-GCM(K, nonce, part plaintext, AAD = P‖"transfer-part\0"‖canonical(header + {"part": i}))`, each part's plaintext at most 1 MiB.
   The receiver writes nothing before every part opened in order and the whole plaintext matches `bytes` and `sha256`.
 - **Transport.**
-  Small items pass the hub's transfer relay (03-api.md §4.16a); the transport of the chunked form is open decision D-538-6 (ADR-538 §9) and does not change this format.
+  Small items pass the hub's transfer relay (03-api.md §4.16a); the chunked form travels over the archive channel between the session's runner and the central executor (03-api.md §4.16a, D-538-6 decided as option (a), ADR-538 §9), which carries the parts as they are.
 - **Not authenticated**, as §4.15b says for every item sealed to the boot key: what a result means is decided by the hub's registration of the operation, never by the fact that it opens.
 - **Vectors.**
-  The step that builds this format adds its vectors to `contracts/vectors/`: a boot key, a sealed result and its body, a re-delivered result, a pre-check answer, an archive of two parts with its key items, and a result under another operation's `info`, a changed byte, a missing and a reordered part, each with its error.
+  The step that builds this format adds its vectors to `contracts/vectors/`: a boot key, a device key with a `boot_sig` and one over another operation, a sealed result and its body, a re-delivered result, a pre-check answer, an archive of two parts with its key items, and a result under another operation's `info`, a changed byte, a missing and a reordered part, each with its error.
 
 ### 4.15g Item sealed by the guest to the central executor **(new, ADR-538 §4b, step P4, rule E-62)**
 
