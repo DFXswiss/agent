@@ -295,7 +295,7 @@ def test_an_agent_that_refuses_this_user_is_no_empty_agent(agent: Agent, monkeyp
     refused = subprocess.CompletedProcess(
         ["ssh-add", "-L"], 1, "", "error fetching identities: communication with agent failed\n"
     )
-    monkeypatch.setattr(hardware_key.subprocess, "run", lambda *a, **k: refused)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: refused)
     with pytest.raises(hardware_key.HardwareKeyError, match=r"refuses this user .*communication with agent failed"):
         hardware_key.agent_keys(agent.sock)
 
