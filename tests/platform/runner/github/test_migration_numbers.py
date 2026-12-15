@@ -1,6 +1,6 @@
 """Migration numbers of a pull request against its base (HOT-54, `agent_runner.github.migration_numbers`): the
-declaration of the series, the findings, the overlaps with other pull requests, the commit status, the body of
-`github.pull_status` and the reads at the CI GitHub double. The incident of 2026-12-01 (#320 and #370 both took runner
+declaration of the series, the findings, the overlaps with other pull requests, the commit status and the
+reads at the CI GitHub double. The incident of 2026-12-01 (#320 and #370 both took runner
 0049) is the first case. Series that take IDs (ADR-504 section 6: `.agent/migration-ids.json`, the findings `name`,
 `duplicate` across series and against open pull requests with a lower number, `requires`, late IDs) are at the end."""
 
@@ -249,7 +249,7 @@ def _run(double: CiGitHub, act: Any) -> Any:
 
 
 async def _check(reader: Reader, repo: str, number: int, base_ref: str) -> Assessment | None:
-    """One pull request through `Reader.inputs` and `settle`, as `pull_status` does; None without a declaration."""
+    """One pull request through `Reader.inputs` and `settle`; None without a declaration."""
     found = await reader.inputs(repo, number, base_ref)
     if found is False:
         return None

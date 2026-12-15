@@ -57,7 +57,7 @@ SPEC_CREDENTIAL_KINDS = (
     " openai_api_key openai_subscription"  # the second agent program's records under CK (owner decision 2026-12-14)
 )
 SPEC_REQUEST_KINDS = (
-    "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore process.profile"
+    "github.connect claude.login credential.check mailbox.check vnc.open mac.restore process.profile"
     " terminal.attach telegram.link"
     " model.check model.login"  # ADR-1027: central executors only, model.login held until the owner decides
     " program.login"  # the second program's login, routed like claude.login (the owner decision of 2026-12-14)
@@ -437,6 +437,8 @@ def test_credential_and_request_bodies(contracts: Contracts) -> None:
     common = defs(contracts, "common.json")
     assert common["credential_kind"]["enum"] == SPEC_CREDENTIAL_KINDS.split()
     assert common["request_kind"]["enum"] == SPEC_REQUEST_KINDS.split()
+    # ADR-1316: the stored kinds keep the removed `github.pull_status` (rows created before it was removed)
+    assert common["stored_request_kind"]["enum"] == [*SPEC_REQUEST_KINDS.split(), "github.pull_status"]
     assert schema_names("credentials") == {f"credentials/{k}.json" for k in SPEC_CREDENTIAL_KINDS.split()}
     assert schema_names("requests") == {
         f"requests/{k}.{part}.json" for k in SPEC_REQUEST_KINDS.split() for part in ("request", "response")

@@ -590,7 +590,7 @@ The Python reference and its runner copy are also tested by
 
 ### 4.5 Device request and response **(new)**
 
-Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the fresh read of pull-request states `github.pull_status` of ADR-084 §2, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code):
+Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code):
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
@@ -2064,7 +2064,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: audit ("triggered by"), consumption per person, the visible queue
 - Data: Session reads (ADR-089 §4): which session read which workgroup, task or level, when, with which result, on the instruction of which person (`read.session.<tool>` audit with `read_wg_id`, `triggered_by`; IDs only); the subagent limits of the hub (operator settings, ADR-088)
   - Purpose: audit of reads ([§8 point 6](../KONZEPT.md#k-8-b6)), check H4
-- Data: Device request kind `github.pull_status` (KOR-48, ADR-084 §2): which user asked which device for a fresh read of pull-request states, when; the body (organization, workgroup, task, repositories, numbers) and the answer are HPKE end to end
+- Data: Device request kind `github.pull_status` (KOR-48, ADR-084 §2): which user asked which device for a fresh read of pull-request states, when; the body (organization, workgroup, task, repositories, numbers) and the answer are HPKE end to end; the hub takes no new request of this kind since ADR-1316 (the hub keeps the state of pull requests itself), the rows created before stay
   - Purpose: routing of device requests
 - Data: The Telegram bot of a user's hosted orchestrator (ADR-706): the record's metadata as for every credential, the columns of `hub.telegram_bot_use` beside its row ID `id`, `credential_id` and `owner_id`:
   `bot_id` (the bot's numeric ID, the token's public prefix), `state` (`unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`), `state_at` (when the state was last set), the counters `refused` and `blocked`, `device_id` (the reporting device), `removed_at` (when the record was deleted or replaced by another bot:

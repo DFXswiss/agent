@@ -936,7 +936,6 @@
   "runner/github/test_owner_left.py": 1.7,
   "runner/github/test_pipeline.py": 6.8,
   "runner/github/test_pull_outcomes.py": 18.6,
-  "runner/github/test_pull_status.py": 13.0,
   "runner/github/test_pull_update.py": 14.9,
   "runner/github/test_push.py": 14.9,
   "runner/github/test_quota_app_reads.py": 94.1,

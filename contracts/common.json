@@ -1099,6 +1099,25 @@
         "program.login"
       ]
     },
+    "stored_request_kind": {
+      "description": "the kind of a stored device request and of its audit rows: every request_kind, and github.pull_status, which the hub takes no more (ADR-1316 work package P2: the hub keeps the state of pull requests itself, ADR-1137); a request of that kind created before stays readable and ends like every other",
+      "type": "string",
+      "enum": [
+        "github.connect",
+        "claude.login",
+        "credential.check",
+        "mailbox.check",
+        "vnc.open",
+        "mac.restore",
+        "process.profile",
+        "terminal.attach",
+        "telegram.link",
+        "model.check",
+        "model.login",
+        "program.login",
+        "github.pull_status"
+      ]
+    },
     "request_state": {
       "type": "string",
       "enum": [

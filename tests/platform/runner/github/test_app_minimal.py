@@ -503,11 +503,6 @@ def migrate_repository() -> dict[str, Any]:
 Reader = Callable[[GitHubClient], Awaitable[Any]]
 
 
-async def pull_status(client: GitHubClient) -> None:  # `pull_status._pull_state`, `_migrations`
-    await pulls.read_pull(client, MIGRATE, 1)
-    assert await migration_numbers.Reader(client).inputs(MIGRATE, 1, "main") is not False
-
-
 async def outcome(client: GitHubClient) -> None:  # `contexts.outcomes._read`
     await client.request("GET", f"/repos/{REPO}/pulls/1")
 
@@ -526,7 +521,6 @@ async def upstream_tip(client: GitHubClient) -> None:  # `rebase._upstream_tip` 
 
 
 READERS: list[tuple[str, str, Reader]] = [
-    (ops.READ_PULL_STATUS, MIGRATE, pull_status),
     (ops.READ_PULLS, REPO, outcome),
     (ops.READ_PULLS, REPO, moved_target),
     (ops.READ_CONTENTS, REPO, fork_watch),
@@ -559,5 +553,5 @@ def test_every_background_reader_needs_each_permission_of_its_type(
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, MIGRATE))
     # every background reader's type ran
-    readers = {ops.READ_PULL_STATUS, ops.READ_PULLS, ops.READ_CONTENTS, ops.READ_REFS}
+    readers = {ops.READ_PULLS, ops.READ_CONTENTS, ops.READ_REFS}
     assert {reader for reader, _target, _read in READERS} == readers

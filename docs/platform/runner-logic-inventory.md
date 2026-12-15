@@ -75,14 +75,16 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
-| medium | 197 | 24 | 13 | 234 |
+| medium | 195 | 24 | 13 | 232 |
 | low | 91 | 23 | 80 | 194 |
-| total | 430 | 57 | 97 | 584 |
+| total | 428 | 57 | 97 | 582 |
 
-584 items in 908 modules; 427 modules decide nothing (their line in the module table names why).
+582 items in 908 modules; 428 modules decide nothing (their line in the module table names why).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
+The items of the device read of pull-request states (GB-21, GB-22) are removed with their code: the hub keeps the state of the pull requests itself (ADR-1137, ADR-1316 work package P2).
+Its module `src/agent_runner/github/pull_status.py` is gone and has no line in the module table.
 
 ## The five highest risks
 
@@ -656,7 +658,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, rank, choose
-  - Where: `src/agent_runner/github/migration_numbers.py` `assess`, `settle`, `_numbered`, `_with_ids`, `_repairs`, `overlaps`, `describe`, `Reader.inputs` (424-686, 837-872); `src/agent_runner/github/pull_status.py` `_migrations` (274-303)
+  - Where: `src/agent_runner/github/migration_numbers.py` `assess`, `settle`, `_numbered`, `_with_ids`, `_repairs`, `overlaps`, `describe`, `Reader.inputs` (424-686, 837-872)
   - Decides: whether a pull request is blocked for its migrations, which number or ID each file must take (`free`), which pull request keeps a shared ID (lowest number), and whether a rename is an allowed repair.
   - Package: WP-28
 - ID: GB-13
@@ -2022,20 +2024,6 @@ covers that.
   - Where: `src/agent_runner/github/precheck.py` `verified_connection` (56-76)
   - Decides: whether `github.request_connection` is held until the owner connects or ends at once with `identity_unavailable` (this device can never read the connection), and whether the record's account is the one GitHub names.
   - Package: WP-26
-- ID: GB-21
-  - Risk: medium
-  - Verdict: moves
-  - Kind: policy-check, local-state, threshold
-  - Where: `src/agent_runner/github/pull_status.py` `_writer`, `_known_task`, `_pull_state`, `parse_request` (147-197, 253-271)
-  - Decides: whether the requester may read (device assigned to the workgroup, requester can read it), whether the task belongs to the workgroup, and that a repository outside the workgroup's list is not read.
-  - Package: WP-28
-- ID: GB-22
-  - Risk: medium
-  - Verdict: moves
-  - Kind: choose, fallback
-  - Where: `src/agent_runner/github/pull_status.py` `_identity`, `Reader`, `Scope`, `_read` (101-129, 200-217, 306-331)
-  - Decides: that a writer reads with the identity the task's resolution picks (the task's choice only when this device knows the task) and a reader only with the own primary record; no usable identity is `github_not_connected`.
-  - Package: WP-28
 - ID: GB-24
   - Risk: medium
   - Verdict: moves
@@ -5317,8 +5305,6 @@ covers that.
   - Items: GB-19, GB-20
 - Module: `src/agent_runner/github/pull_list.py`
   - Items: GB-17
-- Module: `src/agent_runner/github/pull_status.py`
-  - Items: GB-04, GB-21, GB-22
 - Module: `src/agent_runner/github/pull_text.py`
   - Items: GB-41
 - Module: `src/agent_runner/github/pull_update.py`
@@ -5355,6 +5341,8 @@ covers that.
   - Items: none - cryptography and formatting
 - Module: `src/agent_runner/github/snapshot.py`
   - Items: GB-37, GB-38, RV-06
+- Module: `src/agent_runner/github/stand_in.py`
+  - Items: none - the stand-in operation and session of a person's own read for the identity resolution; it decides nothing
 - Module: `src/agent_runner/github/tarsafe.py`
   - Items: GB-39
 - Module: `src/agent_runner/github/tasks.py`

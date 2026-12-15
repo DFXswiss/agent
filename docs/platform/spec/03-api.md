@@ -323,12 +323,12 @@ The hub is operated as exactly one process
   - Right: user
   - Request → Response: → devices eligible for device requests of this user (assigned to a wg in which the user is a member), with presence, announced `features` and the purposes each `can` serve (computed by the hub:
     `github_sign_in` – `github.device_flow` or `github.operator`, or an older runner without `github.ways` –, `github_oauth_app`, `subscription_login` – `subscriptions` –, `subscription_parallel` – also `subscriptions.parallel` –, `subscription_screen` – also `vnc`; none of the three while the device announced `login.cli_missing`, its login program is missing).
-    `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen|pull_status[&org=][&wg=][&task=]`: the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device;
-    `pull_status`: assigned to `wg`, required), online ones, those assigned to `wg`, by device ID; `org` keeps that organization's rows –, each with `in_wg` while `wg` is given, and `preferred`: the first that serves the purpose and is online (`pull_status`: online or not), else null.
-    For every purpose but `request` a central executor that takes device requests (§4.16a, feature `central.requests`) and serves the purpose (`pull_status`: assigned to `wg`, online or not; every other purpose: online) takes the place of a platform device: it becomes `preferred` and comes first, also where none was preferred;
+    `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen[&org=][&wg=][&task=]`: the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device;
+    every other purpose: the devices that serve it), online ones, those assigned to `wg`, by device ID; `org` keeps that organization's rows –, each with `in_wg` while `wg` is given, and `preferred`: the first that serves the purpose and is online, else null (no device serves the state of a pull request: the hub keeps it, ADR-1137, ADR-1316).
+    For every purpose but `request` a central executor that takes device requests (§4.16a, feature `central.requests`) and serves the purpose online takes the place of a platform device: it becomes `preferred` and comes first, also where none was preferred;
     a device of an organization that would be preferred keeps its place (ADR-538 §6, D-538-1).
     One rule for the web client and the agent tool (rule E-58); they keep only their check of the device's keys against the verified logs.
-    `400 request_invalid` for a malformed query, `org`/`wg`/`task` without `purpose`, `pull_status` without `wg`; `404 not_found` for a task the user cannot read
+    `400 request_invalid` for a malformed query, `org`/`wg`/`task` without `purpose`; `404 not_found` for a task the user cannot read
 - Endpoint: `GET /v1/me/quotas`
   - Right: user
   - Request → Response: → `quota_snapshot` rows of the user; no rows = "not available" (never polled, or the polling device reported `unavailable`)
@@ -3460,7 +3460,7 @@ requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 > reads and notices of this section.
 > Since step P1 (built, §4.16a) the hub can route the device requests and
 > operations that need a credential (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
-> `github.pull_status`, the GitHub operations of §9, `mail.find`, `dfx.debug`, `web.request` of ADR-904 S1b and
+> the GitHub operations of §9, `mail.find`, `dfx.debug`, `web.request` of ADR-904 S1b and
 > `mail.draft`, `mail.send`, `mail.label` of ADR-904 S2a, and `telegram.find`, `telegram.send` of ADR-904 S2b) to a
 > central executor, and from P2 and
 > P4 those of sessions on platform devices go only there (devices of an organization: ADR-538 §6, D-538-1).

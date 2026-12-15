@@ -3028,14 +3028,14 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   row without a body (older runner), without the epoch's key or whose body does not open is shown as "Pull request
   (details unavailable)" with its task (`core/pulls/links.ts`).
 - **State.**
-  Repository, number and state are read by a device: device request `github.pull_status` to the device the
-  hub prefers (`GET /v1/me/devices?purpose=pull_status&wg=…&task=…`, rule E-58: the task's device, else a device of
-  the workgroup, online ones first; a central executor assigned to the workgroup that takes device requests, online
-  or not, takes the place of a platform device, also where none was preferred, while a device of an organization that
-  would be preferred keeps its place, `03-api.md` §4.1, ADR-538 step P1; one whose keys the verified logs do not
-  confirm is not used), with every pull
-  request of the view batched into one request
-  (≤ 50, one request at a time; the task is named when the batch has one, `core/pulls/status.ts`).
+  The state of a pull request comes from the hub alone, never from a device (ADR-1316 work package P2): the summary
+  of the organization (`GET /v1/orgs/{org}/pulls/summary`, the core repositories the hub keeps with their
+  `read_error`) and the hub's row of each pull request (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`,
+  ADR-1137), with every pull request of the view batched into one read (≤ 50, one batch at a time,
+  `core/pulls/status.ts`).
+  A pull request of a repository the hub does not keep fails with `not_kept`, one of a repository it cannot read with
+  that `read_error`, one without a row with `no_row`; a merge state the hub does not hold as current is "Being
+  checked".
   Rows show open /
   draft / merged / closed and, for an open one, "Conflict" (`mergeable: false` alone), "Being checked"
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
@@ -3828,7 +3828,7 @@ workgroup (`choices` of `GET /v1/me/github-identities`, rule E-58; a task of ano
 own account of the viewer, ADR-628); the browser only leaves out an own record it could not verify, a company account a
 revoked agent wrote and, while the verified log does not name a team organization, every company account.
 Each row of the pull-request list says which GitHub account opened it ("Opened by the GitHub account
-<login>", `opened_by` of `github.pull_status`).
+<login>", the `author` of the hub's row).
 German and English.
 
 **A GitHub App as company account (ADR-681).**

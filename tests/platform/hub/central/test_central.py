@@ -370,14 +370,13 @@ def test_a_central_executor_takes_the_requests_of_platform_devices() -> None:
     assert purposes.choose(items, purposes.REQUEST, org=None, wg="wg", first=None, central=central)[1] == "a"
     assert purposes.choose(items, purposes.SUBSCRIPTION_LOGIN, org=None, wg="wg", first=None)[1] == "a"
 
-    # an executor that cannot serve the purpose or is offline takes nothing (pull_status waits for its device)
+    # an executor that cannot serve the purpose or is offline takes nothing
     def taker(rows: list[Json], purpose: str) -> str | None:
         return purposes.choose(rows, purpose, org=None, wg="wg", first=None, central=central)[1]
 
     assert taker([row("a"), row("c", can=[purposes.GITHUB_SIGN_IN])], purposes.SUBSCRIPTION_LOGIN) == "a"
     offline = [row("a"), row("c", online=False)]
     assert taker(offline, purposes.CREDENTIAL_CHECK) == "a"
-    assert taker(offline, purposes.PULL_STATUS) == "c"
 
 
 def test_a_device_of_an_organization_keeps_its_requests() -> None:
@@ -385,26 +384,12 @@ def test_a_device_of_an_organization_keeps_its_requests() -> None:
     items = [row("a", "org"), row("c")]
     for purpose in (purposes.SUBSCRIPTION_LOGIN, purposes.CREDENTIAL_CHECK):
         assert purposes.choose(items, purpose, org=None, wg="wg", first=None, central=central)[1] == "a"
-    # the task's device of an organization stays first for its pull status
-    assert purposes.choose(items, purposes.PULL_STATUS, org=None, wg="wg", first="a", central=central)[1] == "a"
+    # the task's device of an organization stays first
+    assert purposes.choose(items, purposes.SUBSCRIPTION_LOGIN, org=None, wg="wg", first="a", central=central)[1] == "a"
     # the task's platform device gives way
     platform = [row("a"), row("c")]
-    assert purposes.choose(platform, purposes.PULL_STATUS, org=None, wg="wg", first="a", central=central)[1] == "c"
-
-
-def test_the_pull_status_goes_only_to_an_executor_of_the_workgroup() -> None:
-    """An executor outside the workgroup cannot open its links: it never takes the pull status (Review 1)."""
-    central = frozenset({"c"})
-    outside = {**row("c"), "wg_ids": ["other"]}
-    assert purposes.choose([outside], purposes.PULL_STATUS, org=None, wg="wg", first=None, central=central)[1] is None
-    found = purposes.choose([row("a"), outside], purposes.PULL_STATUS, org=None, wg="wg", first="a", central=central)
-    assert found[1] == "a"
-    assert [item["device_id"] for item in found[0]] == ["a", "c"]
-    # assigned to the workgroup, it takes it also while offline (a pull-status read waits for its device)
-    inside = {**row("c", online=False), "wg_ids": ["wg"]}
     assert (
-        purposes.choose([row("a"), inside], purposes.PULL_STATUS, org=None, wg="wg", first="a", central=central)[1]
-        == "c"
+        purposes.choose(platform, purposes.SUBSCRIPTION_LOGIN, org=None, wg="wg", first="a", central=central)[1] == "c"
     )
 
 

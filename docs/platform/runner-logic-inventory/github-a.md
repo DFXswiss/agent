@@ -637,7 +637,7 @@
 - kind: choose, policy-check, measure-decide, threshold
 - decides: which migrations of a branch get which new number or ID (IDs from the device's clock and the other open pull requests it read), which references are rewritten, when nothing is renamed (`held`, repair branch), and what the note says.
 - inputs: the trees, `.agent/migrations.json`, the open pull requests' files, the device clock (`env.wall`), `migration_numbers.assess`.
-- hub knows today: the status `agent/migrations` on a pull request is computed by the same `assess` in another path (`pull_status`, other group); the hub itself does not pick numbers.
+- hub knows today: the status `agent/migrations` on a pull request is computed by the same `assess` (`agent_runner.ci.migrations`); the hub itself does not pick numbers.
 - two devices differ: two devices (or one with a skewed clock) give two branches the same new ID or different numbers for the same state; a duplicate migration on the base stops runner and hub from starting.
 - verdict: moves
 - why: unique numbers across all open pull requests need one allocator with one clock: the central executor computes (it needs content), the hub serialises per repository and series.
@@ -794,7 +794,7 @@
 - **The same rule in two code bases today:**
   - usability of an identity: `agent_runner/github/identity.py` `usable` and `agent_hub/github/identities.py` `usable_by` (GA-31);
   - who watches a pull request: `keeper.CANDIDATES` and `agent_hub/contexts/watch.py` `assigned` (GA-38);
-  - migration findings: keeper and the status `agent/migrations` (GA-45, with `migration_numbers` / `pull_status` of the other github group).
+  - migration findings: keeper and the status `agent/migrations` (GA-45, with `migration_numbers` of the other github group).
 - **Dependencies:**
   - GA-30, GA-31, GA-32, GA-33, GA-34 are one package (identity resolution); GA-16, GA-17 and GA-46 depend on it;
   - GA-38 to GA-45 are one package (keeper); it needs GA-51 and GA-52/53 (the merge) and GA-12 (budget);
@@ -805,5 +805,5 @@
   Not covered by a setting and therefore easy to miss: the per-device CI gate file read by `ci.tasks.gated` (GA-48).
 - **Not verified:** whether the hub can read the workgroup settings (protected branches, merge criteria, `unsigned_commits`) or only stores them sealed; the runner loads them with `workgroup_settings.load(conn, storage_key, …)`.
   If they are sealed, GA-47/49 need them as hub-readable policy or the decision sits at the central executor.
-- **Out of group but called from here** (inventory them in group B or their own group): `text_rules`, `text_gate`, `vendor_names`, `quota`, `reach`, `selection`, `people`, `operator`, `revoke`, `merge_commit`, `merge_prep`, `migration_numbers`, `pull_status`, `watch`, `tasks`, `push`, `pulls`, `ops`, `snapshot`, `tarsafe`;
+- **Out of group but called from here** (inventory them in group B or their own group): `text_rules`, `text_gate`, `vendor_names`, `quota`, `reach`, `selection`, `people`, `operator`, `revoke`, `merge_commit`, `merge_prep`, `migration_numbers`, `watch`, `tasks`, `push`, `pulls`, `ops`, `snapshot`, `tarsafe`;
   outside github: `reviews.criteria`, `reviews.store`, `credentials.acting`, `operations.settings`, `ci.tasks`.

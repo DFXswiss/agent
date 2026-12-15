@@ -1134,10 +1134,6 @@
   "src/agent_runner/github/pull_list.py": {
    "MAX_PULLS": "page"
   },
-  "src/agent_runner/github/pull_status.py": {
-   "MAX_PULLS": "page",
-   "TITLE_MAX": "size"
-  },
   "src/agent_runner/github/pullbatch.py": {
    "MAX_PULLS": "answer"
   },
@@ -3811,12 +3807,6 @@
   "contracts/requests/github.connect.response.json": {
    "/oneOf/0/properties/expires_in/maximum": "integer",
    "/oneOf/1/properties/scopes/maxItems": "answer"
-  },
-  "contracts/requests/github.pull_status.request.json": {
-   "/properties/pulls/maxItems": "answer"
-  },
-  "contracts/requests/github.pull_status.response.json": {
-   "/oneOf/0/properties/pulls/maxItems": "answer"
   },
   "contracts/requests/objects.json": {
    "/$defs/github_body/properties/scopes/maxItems": "answer",

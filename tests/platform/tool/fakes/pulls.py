@@ -90,6 +90,17 @@ class Index:
     auto_fix}` (`keep_pull`)."""
     fix_reads: list[list[str]] = field(default_factory=list)
     """The `pull` parameters of every answered auto-fix read, in order."""
+    core: dict[str, list[Json]] = field(default_factory=dict)
+    """The core repositories the hub keeps per organization (ADR-1137, `keep_core`): the repository entries of
+    `GET /v1/orgs/{org}/pulls/summary` as the hub answers them."""
+    core_pulls: dict[tuple[str, str, int], Json] = field(default_factory=dict)
+    """The hub's rows of the core pull requests by `(org, owner/name in lower case, number)` (`core_pull`)."""
+    core_ignored: set[tuple[str, str, int]] = field(default_factory=set)
+    """Rows the caller ignores: the list leaves them out, the single read answers them (ADR-1035 amendment 1)."""
+    core_page: int = 1000
+    """The page size of `GET /v1/orgs/{org}/pulls` (`agent_hub.pulls.read.PULLS_MAX`)."""
+    core_reads: list[str] = field(default_factory=list)
+    """`summary`, `list` or `pull` of every answered core read, in order."""
 
 
 def index(hub: HubFake) -> Index:
@@ -314,8 +325,128 @@ def install(hub: HubFake) -> None:
     hub.add_route("POST", links, create)
     hub.add_route("DELETE", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", delete)
     hub.add_route("GET", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", single)
-    for extra in (install_involvement, install_auto_merge, install_assignee, install_auto_fix):
+    for extra in (install_involvement, install_auto_merge, install_assignee, install_auto_fix, install_core):
         extra(hub, place, find)
+
+
+READ_AT = "2026-12-15T10:00:00.000Z"
+
+
+def keep_core(
+    hub: HubFake,
+    org: str,
+    repo: str,
+    *,
+    reader: str = "ok",
+    reset_at: str | None = None,
+    read_error: str | None = None,
+) -> Json:
+    """A core repository the hub keeps for `org` (ADR-1137) with the state of its reader (`ok` every 60 s, `throttled`
+    until `reset_at`, `not_configured`) and its `read_error`, as an entry of the summary."""
+    entry: Json = {
+        "id": uuid7(),
+        "repo": repo.lower(),
+        "alias": None,
+        "read_at": READ_AT,
+        "read_error": read_error,
+        "reader": {
+            "state": reader,
+            "reconcile_seconds": 60 if reader == "ok" else None,
+            "reset_at": reset_at,
+        },
+        "counts": {},
+    }
+    index(hub).core.setdefault(org, []).append(entry)
+    return entry
+
+
+def core_pull(hub: HubFake, org: str, repo: str, number: int, **changes: Any) -> Json:
+    """The hub's row of a core pull request (`agent_hub.pulls.read._pull`, the fields the tool reads and a few more):
+    an open conflict whose merge state is current, changed by `changes`."""
+    row: Json = {
+        "id": uuid7(),
+        "repo": repo.lower(),
+        "alias": None,
+        "number": number,
+        "title": "Add the login",
+        "author": "octo-user",
+        "draft": False,
+        "labels": [],
+        "state": "open",
+        "base": "develop",
+        "head": "feature/login",
+        "head_sha": "a" * 40,
+        "mergeable": "conflict",
+        "mergeable_current": True,
+        "ci": "success",
+        "class": "conflict",
+        "read_at": READ_AT,
+        "written_by": "read",
+    } | changes
+    index(hub).core_pulls[(org, repo.lower(), number)] = row
+    return row
+
+
+def install_core(
+    hub: HubFake,
+    _place: Callable[[Request, str, bool], tuple[int, Json] | None],
+    _find: Callable[[str, str, str], Json | None],
+) -> None:
+    """The read routes of the core repositories' pull requests (ADR-1137 section 7, `agent_hub.pulls.routes`) as far as
+    the tool reads them, for a member of the organization (`404 not_found` otherwise, as the hub):
+
+    - `GET /v1/orgs/{org}/pulls/summary`: `{repos, totals, blocked, ignored}` with the repositories of `Index.core`;
+    - `GET /v1/orgs/{org}/pulls?repo&state&after`: the rows of that repository and state, without those the caller
+      ignores, newest number first, `Index.core_page` per page, `next` the ID of the last one while `more`;
+    - `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`: the row with its `checks`, `reviews` and `ignored`, else
+      `404 not_found`."""
+    found = index(hub)
+
+    def member(request: Request, org: str) -> bool:
+        return hub._member(request, org) is not None
+
+    def summary(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if not member(request, org):
+            return 404, {"error": "not_found"}
+        found.core_reads.append("summary")
+        return 200, {"repos": found.core.get(org, []), "totals": {}, "blocked": 0, "ignored": 0}
+
+    def listing(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if not member(request, org):
+            return 404, {"error": "not_found"}
+        if not set(request.query) <= {"repo", "state", "after"}:
+            return 400, {"error": "request_invalid"}
+        found.core_reads.append("list")
+        repo, state = request.query.get("repo"), request.query.get("state", "open")
+        rows = sorted(
+            (
+                row
+                for key, row in found.core_pulls.items()
+                if key[0] == org and key[1] == repo and row["state"] == state and key not in found.core_ignored
+            ),
+            key=lambda row: -int(row["number"]),
+        )
+        after = request.query.get("after")
+        if after is not None:
+            ids = [row["id"] for row in rows]
+            if after not in ids:
+                return 400, {"error": "request_invalid", "detail": {"pointers": ["/after"]}}
+            rows = rows[ids.index(after) + 1 :]
+        page = rows[: found.core_page]
+        more = len(rows) > found.core_page
+        return 200, {"pulls": page, "more": more, "next": page[-1]["id"] if more else None}
+
+    def single(request: Request, body: Any, org: str, **pull: str) -> tuple[int, Any]:
+        key = (org, f"{pull['owner']}/{pull['name']}".lower(), int(pull["number"]))
+        if not member(request, org) or key not in found.core_pulls:
+            return 404, {"error": "not_found"}
+        found.core_reads.append("pull")
+        return 200, {**found.core_pulls[key], "checks": [], "reviews": [], "ignored": key in found.core_ignored}
+
+    orgs = r"/v1/orgs/(?P<org>[0-9a-f-]+)/pulls"
+    hub.add_route("GET", orgs + "/summary", summary)
+    hub.add_route("GET", orgs, listing)
+    hub.add_route("GET", orgs + r"/(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+)/(?P<number>[0-9]+)", single)
 
 
 def install_auto_fix(

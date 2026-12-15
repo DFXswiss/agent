@@ -38,7 +38,6 @@ export function choose(
   );
   const serves = (row: Row): boolean => {
     if (purpose === 'request') return true;
-    if (purpose === 'pull_status') return row.device_id === first || inWg.has(row.device_id);
     return (row.can as string[]).includes(purpose);
   };
   const key = (row: Row): (boolean | string)[] => [
@@ -59,7 +58,7 @@ export function choose(
   const ordered = [...kept]
     .sort(compare)
     .map((row) => (wg === null ? row : { ...row, in_wg: inWg.has(row.device_id) }));
-  const found = ordered.find((row) => serves(row) && (purpose === 'pull_status' || row.online === true));
+  const found = ordered.find((row) => serves(row) && row.online === true);
   return { devices: ordered, preferred: found === undefined ? null : String(found.device_id) };
 }
 

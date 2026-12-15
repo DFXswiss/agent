@@ -1,41 +1,29 @@
-// A fresh read of pull-request states (KOR-48, ADR-084 section 2): repositories, numbers and states are confidential
-// and tokens never leave a device, so the browser asks a device with the request kind `github.pull_status`.
+// The state of the pull requests a view shows, read from the hub alone (ADR-1137; ADR-1316 work package P2: hub work
+// happens on the hub and nowhere else, ADR-820; twin of `src/agent_platform/pullstate.py`). No device reads a pull
+// request any more.
 //
-// - `checkPulls`: the pull requests a view shows are marked `checking` and queued per organization and workgroup;
-//   one request runs at a time (the runner keeps one flow per user and kind – a second request would replace the
-//   first), and the queue batches every waiting pull request of a workgroup into it (at most `PULLS_MAX`). The request
-//   names the task when every pull request of the batch belongs to the same one (the device then reads with that
-//   task's GitHub identity, ADR-078). A pull request that has a status is not read again unless `force` ("Check
-//   again"). A row never queues a pull request whose link the hub knows as merged or closed (`outcome`,
+// - `checkPulls`: the pull requests a view shows are marked `checking` and queued per organization and workgroup; one
+//   batch runs at a time (at most `PULLS_MAX`). A pull request that has a status is not read again unless `force`
+//   ("Check again"). A row never queues a pull request whose link the hub knows as merged or closed (`outcome`,
 //   contracts/changes/PR-LINKS.md; `ui/pulls/hooks.ts` `usePull`): it is shown with that outcome, and only "Check
 //   again" reads it.
-// - The device: the one the hub prefers for the purpose `pull_status` (`GET /v1/me/devices?purpose=pull_status`, E-58:
-//   the device of the task's main session, else a device assigned to the workgroup, online ones first), used only
-//   when the verified logs let the user address it; none is `device_not_assigned`.
-// - The answer: `done` gives each pull request its `pull_state` (one the answer leaves out is `unavailable`); `failed`
-//   gives every pull request of the batch the request's code (`github_not_connected`: the view offers "Connect
-//   GitHub", E-05); a request the hub ended without an answer is `timeout` (expired) or `request_failed`; no end
-//   within `REQUEST_MS` is `timeout` as well.
-// - `mergeable` is computed by GitHub asynchronously: an open pull request read with `mergeable: null` ("being
-//   checked") is read once more after `RECHECK_MS` by itself; after that only "Check again" reads it (which allows one
-//   more automatic read).
+// - `readStatuses`: the summary of the organization (`GET /v1/orgs/{org}/pulls/summary`: the core repositories the hub
+//   keeps, each with its `read_error`), then the hub's row of each pull request
+//   (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, `checks.fromHub`). A pull request of a repository the hub
+//   does not keep is the failure `not_kept` (no core repository; the owner's decision D-2 on the others is open), one
+//   of a repository GitHub does not let the hub read that repository's `read_error`, one the hub holds no row of
+//   `no_row`, a row of another form `response_invalid`; a refusal of the summary is the failure of the whole batch.
+// - `mergeable` is computed by GitHub asynchronously: an open pull request whose merge state the hub does not hold as
+//   current ("being checked") is read once more after `RECHECK_MS` by itself; after that only "Check again" reads it
+//   (which allows one more automatic read).
 // - `refreshAfterFix`: after "Conflicts fixed, branch updated" (`fixed.ts`) the pull request is read once more when the
 //   read state's head is not yet the merge commit (ADR-084 section 5: followed by a fresh read).
 //
 // Results that arrive after a sign-out write nothing.
-import { REQUEST_FAILED } from '../requests/bodies';
-import { PULLS_MAX, type PullState } from './checks';
-import {
-  deviceKeys,
-  devicesFor,
-  latestResponse,
-  prepareRequest,
-  RequestError,
-  requestErrorCode,
-  type RequestView,
-  submitRequest,
-} from '../requests/client';
-import { ended, watchRequest } from '../requests/watch';
+import { HubError } from '../net/signedFetch';
+import { isRecord } from '../registry';
+import { requestErrorCode } from '../requests/client';
+import { fromHub, isHubPull, PULLS_MAX, type PullState } from './checks';
 import { pullStatus, type PullStatus, setStatuses, statusKey, unread } from './state';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
@@ -43,8 +31,10 @@ import { type PullRef, pullKey } from './address';
 
 /** The automatic second read of a pull request whose `mergeable` is still unknown. */
 export const RECHECK_MS = 10_000;
-/** A request without an end after this long counts as `timeout`. */
-export const REQUEST_MS = 120_000;
+/** The failure codes of one pull request's read (module comment). */
+export const NOT_KEPT = 'not_kept';
+export const NO_ROW = 'no_row';
+export const RESPONSE_INVALID = 'response_invalid';
 
 /** Where a view's pull requests belong: the organization, the workgroup and, when known, the task. */
 export interface StatusTarget {
@@ -55,18 +45,15 @@ export interface StatusTarget {
 
 export interface Timer {
   readonly start: (tick: () => void, ms: number) => unknown;
-  readonly stop: (handle: unknown) => void;
 }
 
 const TIMER: Timer = {
   start: (tick, ms) => setTimeout(tick, ms),
-  stop: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
 interface Group {
   readonly org: string;
   readonly wg: string;
-  readonly tasks: Set<string | null>;
   readonly refs: Map<string, PullRef>;
 }
 
@@ -96,57 +83,52 @@ function queueOf(store: Store): Queue {
   return queue;
 }
 
-/** The device a request goes to (module comment). */
-export async function pickDevice(context: TasksContext, target: StatusTarget): Promise<string> {
-  const scope = { wg: target.wg, ...(target.task !== null && { task: target.task }) };
-  const { preferred } = await devicesFor(context, 'pull_status', scope);
-  if (preferred === null || deviceKeys(context.store, preferred) === null)
-    throw new RequestError('device_not_assigned');
-  return preferred;
+/** The `read_error` of every core repository the hub keeps for `org`, by its full name in lower case. */
+async function keptRepos(context: TasksContext, org: string): Promise<Map<string, string | null>> {
+  const answer = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/pulls/summary`);
+  const repos = isRecord(answer) ? answer.repos : undefined;
+  if (!Array.isArray(repos)) throw new HubError(RESPONSE_INVALID, 200);
+  const kept = new Map<string, string | null>();
+  for (const item of repos) {
+    if (!isRecord(item) || typeof item.repo !== 'string') continue; // an alias the hub could not map names nothing
+    kept.set(item.repo.toLowerCase(), typeof item.read_error === 'string' ? item.read_error : null);
+  }
+  return kept;
 }
 
-/** Waits for the end of a request: the final view, or null after `REQUEST_MS`. */
-function untilEnded(context: TasksContext, prepared: Parameters<typeof watchRequest>[1], timer: Timer) {
-  return new Promise<RequestView | null>((resolve) => {
-    // views arrive asynchronously (after a read), so the deadline is set before the first one
-    const deadline: { handle?: unknown } = {};
-    const stop = watchRequest(context, prepared, {
-      onView: (view) => {
-        if (!ended(view)) return;
-        timer.stop(deadline.handle);
-        resolve(view);
-      },
-    });
-    deadline.handle = timer.start(() => {
-      stop();
-      resolve(null);
-    }, REQUEST_MS);
-  });
+/** The hub's row of `ref` in the view's form, or the failure code of its read (module comment). */
+async function readOne(context: TasksContext, org: string, ref: PullRef): Promise<PullState | string> {
+  const [owner, name] = ref.repo.split('/') as [string, string];
+  const path = `/v1/orgs/${encodeURIComponent(org)}/pulls/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${ref.number}`;
+  let row: unknown;
+  try {
+    row = await context.client.request('GET', path);
+  } catch (error) {
+    if (error instanceof HubError && error.code === 'not_found') return NO_ROW;
+    return requestErrorCode(error);
+  }
+  return isHubPull(row) && row.number === ref.number && row.repo.toLowerCase() === ref.repo.toLowerCase()
+    ? fromHub(ref, row)
+    : RESPONSE_INVALID;
 }
 
-/** One `github.pull_status` request for `refs` (at most `PULLS_MAX`); the states by `pullKey`, or a failure code. */
+/** The state of `refs` in the organization of `target` from the hub alone, by `pullKey`: a state or a failure code
+ * (module comment); a refusal of the summary rejects. */
 export async function readStatuses(
   context: TasksContext,
   target: StatusTarget,
   refs: readonly PullRef[],
-  timer: Timer = TIMER,
-): Promise<Map<string, PullState>> {
-  const device = await pickDevice(context, target);
-  const body = {
-    org_id: target.org,
-    wg_id: target.wg,
-    ...(target.task !== null && { task_id: target.task }),
-    pulls: refs.map((ref) => ({ repo: ref.repo, number: ref.number })),
-  };
-  const prepared = await prepareRequest(context, { device, kind: 'github.pull_status', body });
-  await submitRequest(context, prepared);
-  const view = await untilEnded(context, prepared, timer);
-  if (view === null) throw new RequestError('timeout');
-  const answer = latestResponse(view)?.body;
-  if (answer?.step === 'failed') throw new RequestError(answer.code);
-  if (answer?.step !== 'done') throw new RequestError(view.state === 'expired' ? 'timeout' : REQUEST_FAILED);
-  const wanted = new Set(refs.map(pullKey));
-  return new Map(answer.pulls!.filter((item) => wanted.has(pullKey(item))).map((item) => [pullKey(item), item]));
+): Promise<Map<string, PullState | string>> {
+  const kept = await keptRepos(context, target.org);
+  const states = new Map<string, PullState | string>();
+  for (const ref of refs) {
+    const repo = ref.repo.toLowerCase();
+    const error = kept.get(repo);
+    if (!kept.has(repo)) states.set(pullKey(ref), NOT_KEPT);
+    else if (error !== null && error !== undefined) states.set(pullKey(ref), error);
+    else states.set(pullKey(ref), await readOne(context, target.org, ref));
+  }
+  return states;
 }
 
 /** An open pull request whose `mergeable` GitHub has not computed yet. */
@@ -171,14 +153,8 @@ export function checkPulls(
   });
   if (fresh.length === 0) return;
   const key = groupKey(target);
-  const group: Group = queue.groups.get(key) ?? {
-    org: target.org,
-    wg: target.wg,
-    tasks: new Set(),
-    refs: new Map(),
-  };
+  const group: Group = queue.groups.get(key) ?? { org: target.org, wg: target.wg, refs: new Map() };
   queue.groups.set(key, group);
-  group.tasks.add(target.task);
   for (const ref of fresh) {
     const id = pullKey(ref);
     group.refs.set(id, ref);
@@ -194,7 +170,7 @@ export function checkPulls(
 }
 
 async function drain(context: TasksContext, queue: Queue, timer: Timer): Promise<void> {
-  // let the views of the same render queue their pull requests first, so one request carries them all
+  // let the views of the same render queue their pull requests first, so one batch carries them all
   await Promise.resolve();
   if (queue.running) return;
   queue.running = true;
@@ -207,16 +183,15 @@ async function drain(context: TasksContext, queue: Queue, timer: Timer): Promise
       const batch = [...group.refs.entries()].slice(0, PULLS_MAX);
       for (const [id] of batch) group.refs.delete(id);
       if (group.refs.size === 0) queue.groups.delete(key);
-      const tasks = [...group.tasks];
-      const target = { org: group.org, wg: group.wg, task: tasks.length === 1 ? tasks[0]! : null };
+      const target = { org: group.org, wg: group.wg, task: null };
       const refs = batch.map(([, ref]) => ref);
       let results: PullStatus[];
       try {
-        const states = await readStatuses(context, target, refs, timer);
+        const states = await readStatuses(context, target, refs);
         const at = context.now();
         results = refs.map((ref): PullStatus => {
-          const state = states.get(pullKey(ref));
-          return state === undefined ? { status: 'failed', code: 'unavailable' } : { status: 'ready', state, at };
+          const state = states.get(pullKey(ref))!;
+          return typeof state === 'string' ? { status: 'failed', code: state } : { status: 'ready', state, at };
         });
       } catch (error) {
         const code = requestErrorCode(error);

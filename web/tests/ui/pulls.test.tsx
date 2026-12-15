@@ -159,6 +159,10 @@ async function prompts(t: TaskWorld): Promise<string[]> {
   );
 }
 
+/** The reads of the hub's state of pull requests (ADR-1316: the summary of the organization, then each row). */
+const hubReads = (t: { client: { calls: readonly { target: string }[] } }): readonly unknown[] =>
+  t.client.calls.filter((call) => call.target.endsWith('/pulls/summary'));
+
 describe('registration', () => {
   it('adds the view, its navigation entry and the task tab', () => {
     expect(routes.map((route) => route.path)).toEqual([
@@ -436,11 +440,11 @@ describe('row variants', () => {
     expect(within(merged).getByTestId('pulls.state')).toHaveTextContent('Merged');
     expect(within(merged).getByTestId('pulls.github')).toHaveAttribute('href', 'https://github.com/Org/App/pull/7');
     expect(item(B)).toHaveAttribute('data-state', 'closed');
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
     menu(merged);
     fireEvent.click(within(merged).getByTestId('pulls.recheck'));
-    // the device is asked; its failed read does not hide what the hub knows
-    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    // the hub's row is read; its failed read does not hide the outcome of the link
+    await waitFor(() => expect(hubReads(t).length).toBeGreaterThan(0));
     await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'merged'));
     expect(within(item(A)).getByTestId('pulls.state')).toHaveAttribute('data-at', ENDED_AT);
   });
@@ -503,7 +507,7 @@ describe('row variants', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch: kept }], next_cursor: null }));
     mount(t, SCREEN, `/o/${t.org}/pulls`);
     await waitFor(() => expect(item(A)).toHaveAttribute('data-conflict', 'clean'));
-    const reads = t.client.of('GET /v1/me/devices').length;
+    const reads = hubReads(t).length;
     // the device's watch report found a conflict: the hub's frame reaches the open page through the live channel
     const watch = { ...kept, state: 'conflict', conflict_since: ENDED_AT };
     act(() => {
@@ -522,7 +526,7 @@ describe('row variants', () => {
     });
     expect(reads).toBe(0); // the page loaded without asking a device
     // a state the hub no longer calls current is read again in the background; the kept state stays meanwhile
-    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    await waitFor(() => expect(hubReads(t).length).toBeGreaterThan(0));
     expect(item(A)).toHaveAttribute('data-conflict', 'conflict');
   });
 
@@ -549,13 +553,13 @@ describe('row variants', () => {
     frame({ ...kept, checked_at: '2026-11-25T09:00:00.000Z' });
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
     expect(item(A)).toHaveAttribute('data-conflict', 'clean');
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
     // the device's state stays as the last checked one (the fix feedback reads its head branch)
     const status = pullStatus(t.store.getState().pulls, t.wg, pullKey(A));
     expect(status).toMatchObject({ status: 'ready', superseded: true, state: { head_ref: 'feature' } });
     // a newer kept state the hub does not call current is read again in the background, as an unread row is
     frame({ ...kept, state: 'merged', checked_at: '2026-11-25T10:00:00.000Z', current: false });
-    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    await waitFor(() => expect(hubReads(t).length).toBeGreaterThan(0));
     expect(item(A)).toHaveAttribute('data-state', 'merged');
   });
 
@@ -580,7 +584,7 @@ describe('row variants', () => {
     mount(t, SCREEN, `/o/${t.org}/pulls`);
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
     expect(item(A)).toHaveAttribute('data-state', 'merged');
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
   });
 
   it('shows the migration check: not mergeable with what to rename, the numbers, the overlaps (HOT-54)', async () => {
@@ -718,10 +722,10 @@ describe('row variants', () => {
         ...op('p1', 'github.push', { repo: A.repo }, { branch: 'feature', sha: merge }, 20),
       ]),
     );
-    // the fresh read (no device here: it fails with its reason); the feedback stays
+    // the fresh read (the hub keeps no row here: it fails with its reason); the feedback stays
     await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'failed'));
     expect(within(item(A)).getByTestId('pulls.fixed')).toHaveTextContent('merge commit ccccccc');
-    expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0);
+    expect(hubReads(t).length).toBeGreaterThan(0);
   });
 
   it("shows the task's review verdict and marks it when the head has moved on", async () => {
@@ -1186,7 +1190,7 @@ describe('situation view line', () => {
     act(() => putTasks(t.store, [taskRow(t, { task_id: TASK, pr_links: 1, pr_open: 0 }) as TaskRow]));
     await waitFor(() => expect(screen.getByTestId('attention.pull')).toHaveAttribute('data-state', 'merged'));
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(2);
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
   });
 
   it('shows a link the hub knows as merged without a device read', async () => {
@@ -1199,7 +1203,7 @@ describe('situation view line', () => {
     expect(entry).toHaveAttribute('data-state', 'merged');
     expect(entry).toHaveAttribute('data-at', ENDED_AT);
     expect(entry).toHaveTextContent('Merged');
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
     expect(screen.queryByTestId('attention.fix-conflicts')).toBeNull();
   });
 });
@@ -1298,7 +1302,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     // one read for both answers: no read per tag of the workgroup, no device
     expect(t.client.of('GET /v1/me/pr-involvement')).toHaveLength(1);
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`)).toHaveLength(0);
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
     // a person that cannot be resolved is said in words with the request to report it - never as a code (C8)
     for (const [extra, code, words] of [
       [{ assignee_id: null }, 'opener_unresolved', 'Who opened the task could not be determined. Please report this.'],

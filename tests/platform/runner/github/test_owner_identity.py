@@ -15,7 +15,7 @@ import pytest
 
 from agent_runner.contexts import outcomes
 from agent_runner.credentials import acting, cache, identities
-from agent_runner.github import identity, keeper, ops, pull_status
+from agent_runner.github import identity, keeper, ops, stand_in
 from agent_runner.metrics import counters
 from agent_runner.operations import register
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
@@ -153,10 +153,10 @@ def test_an_unknown_owner_acts_with_no_identity_whoever_instructs(store_dsn: str
 
 
 def test_only_a_persons_own_read_is_refused_without_the_alarm() -> None:
-    """The pull status a person reads on their own device raises no alarm; the stand-ins of the branch keeper and of
-    the outcome reads act for a task and are counted like every step."""
+    """A read a person makes for themselves (`stand_in.Reader`) raises no alarm; the stand-ins of the branch keeper and
+    of the outcome reads act for a task and are counted like every step."""
     context = SimpleNamespace()
-    own_read = pull_status.Reader(BOB)
+    own_read = stand_in.Reader(BOB)
     assert (own_read.owner_id, own_read.own_read) == (BOB, True)
     refused = identity.foreign(context, own_read, "task")
     assert (refused.code, refused.message) == ("identity_forbidden", identity.FORBIDDEN)
@@ -166,8 +166,8 @@ def test_only_a_persons_own_read_is_refused_without_the_alarm() -> None:
         keeper.Stand(ALICE, RELEASED_WG, task_id="task-1", session_id="session-1"),
         outcomes.Reader(ALICE, RELEASED_WG, task_id="task-1", session_id="session-1"),
     )
-    for stand_in in stand_ins:
-        assert identity.foreign(context, stand_in, "task").message == identity.FORBIDDEN
+    for standing in stand_ins:
+        assert identity.foreign(context, standing, "task").message == identity.FORBIDDEN
     lines = context.log.getvalue().splitlines()
     assert len(lines) == 2
     assert all("task_id=task-1 session_id=session-1 source=task" in line for line in lines)

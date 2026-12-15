@@ -1,7 +1,8 @@
 """`pr list|show|link|unlink|fix-conflicts` (KOR-48, ADR-084 sections 1-3 and 6, 11-agent-access.md section 8.4)
-against the hub double: the sealed pull-request index opened and checked on this computer, the fresh state read
-through the device request `github.pull_status`, and the fixed platform instruction sent as an ordinary prompt; the
-instruction is the same text as the web client's `web/src/core/pulls/instruction.ts`."""
+against the hub double: the sealed pull-request index opened and checked on this computer, the state of a pull request
+read from the hub alone (ADR-1137, ADR-1316 work package P2: the hub's row of a core repository's pull request, its
+reader and what it could not read - never a device), and the fixed platform instruction sent as an ordinary prompt;
+the instruction is the same text as the web client's `web/src/core/pulls/instruction.ts`."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import devicereq, involvement, pulls, pullstate
+from agent_platform import involvement, pulls, pullstate
 from agent_platform import state as tool_state
 from agent_platform.errors import PlatformError
 from agent_runner.crypto import context as crypto
@@ -25,8 +26,7 @@ from agent_runner.crypto.log.state import WG
 
 from .conftest import Tool
 from .fakes import pulls as pulls_fake
-from .fakes.pulls import device_link, index
-from .fakes.relay import opened, relay
+from .fakes.pulls import READ_AT, core_pull, device_link, index, keep_core
 from .hubfake import HubFake, User
 from .seeding import assign_device, new_task, reader
 
@@ -41,50 +41,8 @@ _VECTOR_KEY = json.loads((REPO_ROOT / "contracts" / "vectors" / "context.json").
 FIXTURE_KEY = base64.urlsafe_b64decode(_VECTOR_KEY + "=" * (-len(_VECTOR_KEY) % 4))
 """The workgroup key the shared fixture's links are sealed under."""
 JS_STRING = re.compile(r"'((?:\\.|[^'\\])*)'|\"((?:\\.|[^\"\\])*)\"|`((?:\\.|[^`\\])*)`")
-
-
-@pytest.fixture(autouse=True)
-def fast(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(devicereq, "POLL_S", 0.01)
-    monkeypatch.setattr(pulls, "RECHECK_S", 0.0)
-
-
-def state(repo: str, number: int, **changes: Any) -> dict[str, Any]:
-    """A found `pull_state` with a conflict (changed by `changes`)."""
-    return {
-        "repo": repo,
-        "number": number,
-        "found": True,
-        "title": "Add the login",
-        "state": "open",
-        "draft": False,
-        "merged": False,
-        "mergeable": False,
-        "mergeable_state": "dirty",
-        "head_ref": "feature/login",
-        "head_sha": "a" * 40,
-        "head_repo": repo,
-        "base_ref": "main",
-        "url": f"https://github.com/{repo}/pull/{number}",
-        "updated_at": "2026-11-24T10:00:00Z",
-    } | changes
-
-
-def answers(**changes: dict[str, Any]) -> Any:
-    """A device answer for whatever the request names: a conflict, or `changes[<lower repo>_<number>]`."""
-
-    def answer(body: dict[str, Any]) -> dict[str, Any]:
-        found = []
-        for item in body["pulls"]:
-            key = f"{item['repo'].lower().replace('/', '_').replace('-', '_')}_{item['number']}"
-            found.append(state(item["repo"], item["number"]) | changes.get(key, {}))
-        return {"step": "done", "pulls": found}
-
-    return answer
-
-
-def script(hub: HubFake, *bodies: object) -> None:
-    relay(hub).script["github.pull_status"] = [[(body, True)] for body in bodies]
+RESET = "2026-12-15T11:00:00.000Z"
+"""When GitHub resets the budget of a throttled reader of the hub."""
 
 
 def setup(tool: Tool, hub: HubFake, user: User) -> tuple[str, str, str, str]:
@@ -93,15 +51,14 @@ def setup(tool: Tool, hub: HubFake, user: User) -> tuple[str, str, str, str]:
     return org, wg, device, new_task(tool, wg)
 
 
-def body_of(hub: HubFake, request: dict[str, Any]) -> dict[str, Any]:
-    """The request body as the device opens it."""
-    found = opened(hub, request["request_id"])
-    assert isinstance(found, dict)
-    return found
+def device_requests(hub: HubFake) -> list[str]:
+    """The paths of every device request the tool created or asked a device for: none, ever (ADR-1316)."""
+    return [r.path for r in hub.requests if r.path.startswith(("/v1/device-requests", "/v1/me/devices"))]
 
 
-def requests_of(hub: HubFake) -> list[dict[str, Any]]:
-    return [stored for stored in relay(hub).requests.values() if stored["kind"] == "github.pull_status"]
+def core_paths(hub: HubFake) -> list[str]:
+    """The paths of every read of the hub's core pull requests (ADR-1137 routes)."""
+    return [r.path for r in hub.requests if "/pulls" in r.path and r.path.startswith("/v1/orgs/")]
 
 
 # --- the instruction ---
@@ -168,142 +125,140 @@ def test_addresses_refused(text: str) -> None:
     assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "pull_request")
 
 
-def test_pull_states() -> None:
-    found = state("Octo/Repo", 5)
-    assert pullstate.valid_response({"step": "done", "pulls": [found, {**found, "number": 6, "mergeable": None}]})
-    missing = {"repo": "Octo/Repo", "number": 7, "found": False, "code": "repo_not_allowed"}
-    assert pullstate.valid_response({"step": "done", "pulls": [missing]})
-    assert pullstate.valid_pull({**found, "head_repo": None, "url": "http://127.0.0.1:9/a/b/pull/1"})
-    assert pullstate.valid_pull({**found, "head_sha": "a" * 64})  # the head of a SHA-256 repository
+def row(**changes: Any) -> dict[str, Any]:
+    """A row of the hub's core pull requests as far as the tool reads it: an open conflict, changed by `changes`."""
+    return {
+        "repo": "octo/repo",
+        "number": 5,
+        "state": "open",
+        "draft": False,
+        "head": "feature/login",
+        "head_sha": "a" * 40,
+        "mergeable": "conflict",
+        "mergeable_current": True,
+        "read_at": READ_AT,
+    } | changes
+
+
+def test_the_hubs_rows() -> None:
+    """The tool reads the fields of `pullstate.PULL_KEYS` of the hub's row and nothing else decides its state."""
+    assert pullstate.valid_pull(row())
+    assert pullstate.valid_pull(row(read_at=None, mergeable=None, extra="kept"))
     for wrong in (
-        "x",
-        {**found, "repo": "no repo"},
-        {**found, "number": 0},
-        {**found, "number": True},
-        {**found, "found": "yes"},
-        {**found, "extra": 1},
-        {**found, "title": "t" * 1025},
-        {**found, "state": "draft"},
-        {**found, "draft": 1},
-        {**found, "merged": None},
-        {**found, "mergeable": 0},
-        {**found, "mergeable_state": "Dirty"},
-        {**found, "head_ref": ""},
-        {**found, "head_sha": "a" * 39},
-        {**found, "head_sha": "a" * 41},
-        {**found, "head_sha": "a" * 63},
-        {**found, "head_sha": "a" * 65},
-        {**found, "head_sha": "A" * 40},
-        {**found, "head_sha": "A" * 64},
-        {**found, "head_repo": "x"},
-        {**found, "base_ref": "a b"},
-        {**found, "url": "ftp://x"},
-        {**found, "updated_at": 1},
-        {**found, "updated_at": "yesterday"},
-        {**missing, "code": "gone"},
-        {**missing, "title": "x"},
+        {"repo": 5},
+        {"number": "5"},
+        {"number": True},
+        {"state": "dirty"},
+        {"draft": "no"},
+        {"head": None},
+        {"head_sha": 5},
+        {"mergeable": "dirty"},
+        {"mergeable_current": None},
+        {"read_at": 5},
     ):
-        assert not pullstate.valid_pull(wrong), wrong
-    for body in (
-        {"step": "done", "pulls": []},
-        {"step": "done", "pulls": [found] * 51},
-        {"step": "done", "pulls": "x"},
-        {"step": "done", "pulls": [found], "x": 1},
-        {"step": "done", "pulls": ["x"]},
-    ):
-        assert not pullstate.valid_response(body)
-    assert devicereq.response_body("github.pull_status", {"step": "failed", "code": "github_not_connected"})
-    assert devicereq.response_body("github.pull_status", {"step": "failed", "code": "forbidden"})
-    cases: list[tuple[dict[str, Any], str, bool]] = [
+        assert not pullstate.valid_pull(row(**wrong)), wrong
+    assert not pullstate.valid_pull("x")
+    assert not pullstate.valid_pull({k: v for k, v in row().items() if k != "mergeable"})
+    for changes, merge, fix in (
         ({}, "conflict", True),
-        ({"mergeable": True}, "clean", False),
+        ({"mergeable": "clean"}, "clean", False),
         ({"mergeable": None}, "checking", False),
-        ({"state": "closed"}, "closed", False),
-        ({"state": "closed", "merged": True}, "merged", False),
-        ({"head_repo": "Fork/Repo"}, "conflict", False),
-        ({"head_repo": None}, "conflict", False),
-        ({"head_repo": "octo/repo"}, "conflict", True),
-    ]
-    for changes, merge, fix in cases:
-        assert (pullstate.merge_state(found | changes), pullstate.fixable(found | changes)) == (merge, fix), changes
-    assert (pullstate.merge_state(missing), pullstate.fixable(missing)) == (None, False)
-
-
-def test_pull_states_with_the_migration_check() -> None:
-    """HOT-54: `migrations` is optional and checked like every other field."""
-    found = state("Octo/Repo", 5)
-    check = {
-        "blocked": True,
-        "findings": [{"series": "runner", "code": "taken", "file": "0049_x.sql", "free": 50}],
-        "added": [{"series": "runner", "version": 49}],
-        "overlaps": [{"number": 7, "series": "runner", "version": 49}],
-    }
-    assert pullstate.valid_pull({**found, "migrations": check})
-    changed = {"series": "hub", "code": "changed", "file": "0001_hub.sql", "free": None}
-    assert pullstate.valid_pull({**found, "migrations": {**check, "findings": [changed]}})
-    # ADR-504 section 6: an ID of 14 digits, the finding `requires` and a late new migration
-    ids = {
-        "blocked": True,
-        "findings": [
-            {"series": "hub", "code": "requires", "file": "20261203101530_x.sql", "free": None},
-            {"series": "hub", "code": "duplicate", "file": "20261203101530_y.sql", "free": 20261203120001},
-        ],
-        "added": [{"series": "hub", "version": 20261203101530, "late": 20261203120000}],
-        "overlaps": [{"number": 7, "series": "runner", "version": 99_999_999_999_999}],
-    }
-    assert pullstate.valid_pull({**found, "migrations": ids})
-    finding, added, overlap = check["findings"][0], check["added"][0], check["overlaps"][0]  # type: ignore[index]
-    for wrong in (
-        "x",
-        {**check, "extra": 1},
-        {**check, "blocked": "yes"},
-        {**check, "findings": "x"},
-        {**check, "findings": [finding] * 21},
-        {**check, "findings": ["x"]},
-        {**check, "findings": [{**finding, "series": "Runner"}]},
-        {**check, "findings": [{**finding, "code": "other"}]},
-        {**check, "findings": [{**finding, "file": ""}]},
-        {**check, "findings": [{**finding, "file": "x" * 256}]},
-        {**check, "findings": [{**finding, "free": 0}]},
-        {**check, "added": [{**added, "version": 100_000_000_000_000}]},
-        {**check, "added": [{**added, "version": True}]},
-        {**check, "added": [{"series": "runner"}]},
-        {**check, "added": [{**added, "late": 9999}]},
-        {**check, "added": [{**added, "late": 100_000_000_000_000}]},
-        {**check, "added": [{**added, "late": True}]},
-        {**check, "added": [{**added, "late": None}]},
-        {**check, "added": [{**added, "other": 1}]},
-        {**check, "overlaps": [{**overlap, "number": 0}]},
-        {**check, "overlaps": [{**overlap, "series": 1}]},
-        {**check, "overlaps": [{**overlap, "version": -1}]},
-        {**check, "overlaps": [5]},
+        ({"state": "merged"}, "merged", False),
+        ({"state": "closed", "mergeable": "conflict"}, "closed", False),
     ):
-        assert not pullstate.valid_migrations(wrong), wrong
-        assert not pullstate.valid_pull({**found, "migrations": wrong}), wrong
+        assert (pullstate.merge_state(row(**changes)), pullstate.fixable(row(**changes))) == (merge, fix), changes
+    assert pullstate.fixable(None) is False
+
+
+def summary_entry(**changes: Any) -> dict[str, Any]:
+    reader = {"state": "ok", "reconcile_seconds": 60, "reset_at": None}
+    return {"repo": "Octo/Repo", "read_error": None, "read_at": READ_AT, "reader": reader} | changes
+
+
+def test_the_hubs_repositories_and_the_line_that_names_the_state() -> None:
+    """Each answer names `state_source: hub`, the hub's reader and what it could not read (ADR-1316: loud, never an
+    opaque `upstream_error`)."""
+    name, kept = pullstate._repo(summary_entry())  # type: ignore[misc]
+    assert (name, kept) == (
+        "octo/repo",
+        {"reader": "ok", "reset_at": None, "reconcile_seconds": 60, "read_error": None, "read_at": READ_AT},
+    )
+    throttled = {"state": "throttled", "reconcile_seconds": None, "reset_at": RESET}
+    assert pullstate._repo(summary_entry(reader=throttled))[1]["reset_at"] == RESET  # type: ignore[index]
+    for wrong in (
+        {"repo": None},  # an alias the hub could not map names no pull request
+        {"reader": "ok"},
+        {"reader": {"state": "busy"}},
+        {"reader": {"state": "ok", "reset_at": 5}},
+        {"reader": {"state": "ok", "reconcile_seconds": True}},
+        {"read_error": "gone"},
+        {"read_at": 5},
+    ):
+        assert pullstate._repo(summary_entry(**wrong)) is None, wrong
+    assert pullstate._repo("x") is None
+    ok = cast(dict[str, Any], kept)
+    found = pullstate.answer("Octo/Repo", 5, ok, row())
+    assert found == {
+        "pull": row(),
+        "merge_state": "conflict",
+        "state_source": "hub",
+        "state_current": True,
+        "status_error": None,
+        "hub": ok,
+        "state_line": f"state_source: hub, reader: ok (every 60 s), read at {READ_AT}",
+    }
+    assert pullstate.answer("Octo/Repo", 5, ok, row(mergeable_current=False))["state_current"] is False
+    assert pullstate.answer("Octo/Repo", 5, ok, row(state="merged", mergeable_current=False))["state_current"] is True
+    # the quota of the hub's GitHub App is used up: the row as the hub last read it, and until when
+    held = {**ok, "reader": "throttled", "reset_at": RESET, "reconcile_seconds": None}
+    found = pullstate.answer("Octo/Repo", 5, held, row())
+    assert (found["merge_state"], found["status_error"]) == ("conflict", "throttled")
+    assert found["state_line"] == (
+        f"state_source: hub, reader: throttled until {RESET}, read at {READ_AT} (the hub's last read)"
+    )
+    off = {**ok, "reader": "not_configured", "reconcile_seconds": None}
+    assert pullstate.answer("Octo/Repo", 5, off, row())["state_line"] == (
+        "state_source: hub, reader: not_configured (the hub has no GitHub App to read with), read at"
+        f" {READ_AT} (the hub's last read)"
+    )
+    refused = pullstate.answer("Octo/Repo", 5, {**ok, "read_error": "not_installed"}, None)
+    assert (refused["pull"], refused["merge_state"], refused["status_error"]) == (None, None, "not_installed")
+    assert refused["state_line"] == (
+        "state_source: hub, reader: ok (every 60 s), GitHub error: not_installed (the hub's GitHub App is not installed"
+        " on it), the hub holds no row of Octo/Repo#5 (no such pull request, or not read yet)"
+    )
+    missing = pullstate.answer("Octo/Repo", 5, ok, None)
+    assert (missing["status_error"], missing["state_current"]) == ("no_row", False)
+    outside = pullstate.answer("Other/Repo", 5, None, None)
+    assert (outside["status_error"], outside["hub"], outside["state_source"]) == ("not_kept", None, "hub")
+    assert outside["state_line"] == (
+        "state_source: hub, the hub does not keep Other/Repo: it is no core repository of this organization (the other"
+        " repositories wait for the owner's decision D-2)"
+    )
+    assert set(pullstate.STATUS_ERRORS) >= {"not_kept", "no_row", "throttled", "not_configured", *pullstate.READ_ERRORS}
 
 
 # --- list and show ---
 
 
-def test_list_and_show_with_the_fresh_state(tool: Tool, hub: HubFake, account: User) -> None:
-    org, wg, device, task = setup(tool, hub, account)
+def test_list_and_show_read_the_state_from_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1316 work package P2: `pr list` (also `--fresh`) and `pr show` take the state of a pull request from the
+    hub's row of the core repository alone and never ask a device (the incident of
+    `pr show DFXswiss/agent#1190 --fresh`: `upstream_error` from a device whose GitHub quota was used up)."""
+    org, wg, _device, task = setup(tool, hub, account)
     first = device_link(hub, account, task, "Octo/Repo", 5)
     device_link(hub, account, task, "Octo/Other", 6)
-    # without --fresh the list answers from the hub alone: no device request, no state the platform does not keep
-    plain = tool.run("pr", "list", "--wg", wg)[1]
-    assert [(i["number"], i["merge_state"], i["state_source"], i["state_current"]) for i in plain["links"]] == [
-        (6, None, None, False),
-        (5, None, None, False),
-    ]
-    assert requests_of(hub) == []
-    assert index(hub).list_queries[-1] == {"limit": "200", "state": "open"}
-    script(hub, answers(octo_other_6={"mergeable": True}))
-    code, listed = tool.run("pr", "list", "--wg", wg, "--fresh")
+    keep_core(hub, org, "Octo/Repo")
+    keep_core(hub, org, "Octo/Other")
+    core_pull(hub, org, "Octo/Repo", 5)
+    core_pull(hub, org, "Octo/Other", 6, mergeable="clean")
+    code, listed = tool.run("pr", "list", "--wg", wg)
     assert code == 0, listed
     assert listed["unverified"] == 0
-    assert [(i["repo"], i["number"], i["merge_state"], i["origin"]) for i in listed["links"]] == [
-        ("Octo/Other", 6, "clean", "device"),
-        ("Octo/Repo", 5, "conflict", "device"),
+    assert "fresh" not in listed
+    assert [(i["repo"], i["number"], i["merge_state"], i["state_source"], i["origin"]) for i in listed["links"]] == [
+        ("Octo/Other", 6, "clean", "hub", "device"),
+        ("Octo/Repo", 5, "conflict", "hub", "device"),
     ]
     item = listed["links"][1]
     assert (item["org_id"], item["wg_id"], item["task_id"], item["title"]) == (org, wg, task, "Fix the login bug")
@@ -315,28 +270,26 @@ def test_list_and_show_with_the_fresh_state(tool: Tool, hub: HubFake, account: U
         "available",
         None,
     )
-    assert item["pull"]["head_ref"] == "feature/login"
-    (request,) = requests_of(hub)
-    assert request["device_id"] == device
-    assert body_of(hub, request) == {
-        "org_id": org,
-        "wg_id": wg,
-        "pulls": [{"repo": "Octo/Other", "number": 6}, {"repo": "Octo/Repo", "number": 5}],
-    }
-    # the hub never saw a repository or a number
-    assert b"Octo" not in b"".join(hub.bodies)
+    assert (item["pull"]["head"], item["state_current"], item["hub"]["reader"]) == ("feature/login", True, "ok")
+    assert item["state_line"] == f"state_source: hub, reader: ok (every 60 s), read at {READ_AT}"
+    assert index(hub).list_queries[-1] == {"limit": "200", "state": "open"}
+    # one summary of the organization, the open rows of each repository by one page
+    assert index(hub).core_reads == ["summary", "list", "list"]
+    assert device_requests(hub) == []
+    # --fresh reads the same rows and says why there is nothing fresher than the hub's row
+    fresh = tool.run("pr", "list", "--wg", wg, "--fresh")[1]
+    assert fresh["fresh"] == pullstate.FRESH_NOTE
+    assert [i["merge_state"] for i in fresh["links"]] == ["clean", "conflict"]
     # without the state, by task, by org; --limit cuts the list
+    before = len(index(hub).core_reads)
     bare = tool.run("pr", "list", "--task", task, "--no-status")[1]
     assert [i["number"] for i in bare["links"]] == [6, 5]
     assert "pull" not in bare["links"][0]
-    assert len(requests_of(hub)) == 1
-    script(hub, answers())
-    by_org = tool.run("pr", "list", "--org", org, "--limit", "1", "--fresh")[1]
+    assert len(index(hub).core_reads) == before
+    by_org = tool.run("pr", "list", "--org", org, "--limit", "1")[1]
     assert (len(by_org["links"]), by_org["limited"]) == (1, {"links": 2})
-    assert body_of(hub, requests_of(hub)[-1])["wg_id"] == wg
     assert tool.run("pr", "list", "--org", uuid7())[1]["error"] == "no_org"
     # show: the link with its task and session, the state, whether "Fix conflicts" applies
-    script(hub, answers())
     code, shown = tool.run("pr", "show", "https://github.com/octo/repo/pull/5")
     assert code == 0, shown
     assert (shown["repo"], shown["number"], shown["merge_state"], shown["fixable"], shown["status_error"]) == (
@@ -346,28 +299,30 @@ def test_list_and_show_with_the_fresh_state(tool: Tool, hub: HubFake, account: U
         True,
         None,
     )
+    assert (shown["state_source"], shown["state_current"], shown["pull"]["number"]) == ("hub", True, 5)
+    assert shown["state_line"] == f"state_source: hub, reader: ok (every 60 s), read at {READ_AT}"
+    assert "fresh" not in shown
     assert [(link["task_id"], link["repo"], link["title"]) for link in shown["links"]] == [
         (task, "Octo/Repo", "Fix the login bug")
     ]
-    assert body_of(hub, requests_of(hub)[-1]) == {
-        "org_id": org,
-        "wg_id": wg,
-        "task_id": task,
-        "pulls": [{"repo": "Octo/Repo", "number": 5}],
-    }
+    assert core_paths(hub)[-1] == f"/v1/orgs/{org}/pulls/Octo/Repo/5"
+    assert tool.run("pr", "show", "Octo/Repo#5", "--fresh")[1]["fresh"] == pullstate.FRESH_NOTE
     assert "pull" not in tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]
-    # an unknown pull request: no links; its state only with a workgroup
-    unknown = tool.run("pr", "show", "Octo/Repo#9")[1]
-    assert (unknown["links"], unknown["pull"], unknown["status_error"]) == ([], None, "no_workgroup")
-    script(hub, answers(octo_repo_9={"mergeable": None}), answers(octo_repo_9={"mergeable": None}))
-    checking = tool.run("pr", "show", "Octo/Repo#9", "--wg", wg)[1]
-    assert (checking["merge_state"], checking["fixable"]) == ("checking", False)
-    assert "task_id" not in body_of(hub, requests_of(hub)[-1])
-    assert len(requests_of(hub)) == 5  # asked once more after RECHECK_S
+    # a pull request nobody linked: the hub's row in the organizations of the user
+    core_pull(hub, org, "Octo/Repo", 9, mergeable=None, mergeable_current=False)
+    checking = tool.run("pr", "show", "Octo/Repo#9")[1]
+    assert (checking["links"], checking["merge_state"], checking["fixable"], checking["state_current"]) == (
+        [],
+        "checking",
+        False,
+        False,
+    )
+    assert tool.run("pr", "show", "Octo/Repo#9", "--wg", wg)[1]["merge_state"] == "checking"
+    assert device_requests(hub) == []
 
 
 def test_rows_that_do_not_verify_are_left_out(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, wg, _device, task = setup(tool, hub, account)
+    org, wg, _device, task = setup(tool, hub, account)
     other = new_task(tool, wg, "Other")
     device_link(hub, account, task, "Octo/Repo", 5)
     device_link(hub, account, task, "Octo/Old", 4, sealed=False)
@@ -400,29 +355,50 @@ def test_rows_that_do_not_verify_are_left_out(tool: Tool, hub: HubFake, account:
     # nothing to read when no link names a pull request
     old = {k: v for k, v in rows[1].items() if k != "wg"}
     hub.hooks[("GET", path)] = lambda body, request: (200, {"items": [old], "next_cursor": None})
-    before = len(requests_of(hub))
-    assert tool.run("pr", "list", "--wg", wg)[1]["links"][0]["status_error"] is None
-    assert len(requests_of(hub)) == before
+    unread = tool.run("pr", "list", "--wg", wg)[1]["links"][0]
+    assert (unread["status_error"], unread["merge_state"], unread["state_line"]) == (None, None, None)
+    assert core_paths(hub) == []
     del hub.hooks[("GET", path)]
-    # an older runner's link: found by its tag, the details from the address
-    script(hub, answers())
+    # an older runner's link: found by its tag, the details from the address, the state by that address
+    keep_core(hub, org, "Octo/Old")
+    core_pull(hub, org, "Octo/Old", 4)
     shown = tool.run("pr", "show", "octo/old#4")[1]
     assert [(link["details"], link["repo"]) for link in shown["links"]] == [("unavailable", "octo/old")]
     assert shown["merge_state"] == "conflict"
 
 
-def test_paging_and_batches(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, wg, _device, task = setup(tool, hub, account)
+def test_the_rows_of_a_repository_page_by_page(tool: Tool, hub: HubFake, account: User) -> None:
+    """`pr list` reads the open rows of a repository a page at a time (`after` the last one) and every other one by
+    itself: one the caller ignores (the list leaves it out) and one that ended on GitHub."""
+    org, wg, _device, task = setup(tool, hub, account)
+    keep_core(hub, org, "Octo/Repo")
     for number in range(1, 202):
         device_link(hub, account, task, "Octo/Repo", number)
-    script(hub, *[answers()] * 5)
-    listed = tool.run("pr", "list", "--wg", wg, "--fresh")[1]
+        core_pull(hub, org, "Octo/Repo", number)
+    index(hub).core_page = 100
+    index(hub).core_ignored.add((org, "octo/repo", 7))
+    core_pull(hub, org, "Octo/Repo", 8, state="merged", mergeable=None)
+    listed = tool.run("pr", "list", "--wg", wg)[1]
     assert [i["number"] for i in listed["links"]] == list(range(201, 0, -1))
-    assert {i["merge_state"] for i in listed["links"]} == {"conflict"}
-    assert [len(body_of(hub, r)["pulls"]) for r in requests_of(hub)] == [50, 50, 50, 50, 1]
+    states = {i["number"]: i["merge_state"] for i in listed["links"]}
+    assert (states[7], states[8], {states[n] for n in states if n not in (7, 8)}) == (
+        "conflict",
+        "merged",
+        {"conflict"},
+    )
+    reads = index(hub).core_reads
+    assert reads == ["summary", "list", "list", "pull", "pull"]  # 199 open rows in pages of 100, then 8 and 7
+    lists = [r.query for r in hub.requests if r.path == f"/v1/orgs/{org}/pulls"]
+    assert [q.get("after") is None for q in lists] == [True, False]
+    assert {q["repo"] for q in lists} == {"octo/repo"}
     cursors = [r.query.get("cursor") for r in hub.requests if r.path == f"/v1/workgroups/{wg}/pr-links"]
     assert cursors == [None, "200"]
-    # a hub that answers the same cursor again ends the paging
+    # a hub that answers the same page again ends the paging
+    first = {"pulls": [core_pull(hub, org, "Octo/Repo", 5)], "more": True, "next": "x"}
+    hub.hooks[("GET", f"/v1/orgs/{org}/pulls")] = lambda body, request: (200, first)
+    assert len(tool.run("pr", "list", "--wg", wg)[1]["links"]) == 201
+    assert [r.query.get("after") for r in hub.requests if r.path == f"/v1/orgs/{org}/pulls"][-2:] == [None, "x"]
+    # a hub that answers the same cursor again ends the paging of the links
     hub.hooks[("GET", f"/v1/workgroups/{wg}/pr-links")] = lambda body, request: (
         200,
         {"items": [], "next_cursor": request.query.get("cursor", "x")},
@@ -430,88 +406,30 @@ def test_paging_and_batches(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("pr", "list", "--wg", wg, "--no-status")[1]["links"] == []
 
 
-def test_the_state_the_platform_keeps_needs_no_device(tool: Tool, hub: HubFake, account: User) -> None:
-    """ADR-608: `watch` of a link is the state the device of the task's session reported; `pr list` and `pr show`
-    use it while the hub says it is current (`watch.current`, the hub's decision on its own clock - the tool computes
-    no age, KONZEPT E-58) and read only the other links through a device (on 2026-12-04 `pr list --org` read 500 links
-    live and answered `status_error: timeout` for all of them)."""
-    _org, wg, _device, task = setup(tool, hub, account)
+def test_the_kept_watch_is_shown_and_decides_nothing(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-608: `watch` of a link (what the device of the task's session last reported) is printed as the hub serves
+    it; the state is the hub's own row of the pull request (ADR-1137, ADR-1316), whatever the watch says."""
+    org, wg, _device, task = setup(tool, hub, account)
     recent = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
     kept = device_link(hub, account, task, "Octo/Repo", 5)
-    old = device_link(hub, account, task, "Octo/Old", 6)
-    device_link(hub, account, task, "Octo/New", 7)
-    long_ago = "2026-01-01T00:00:00.000Z"
-    kept["watch"] = {
-        "state": "conflict",
-        "checked_at": long_ago,  # the tool takes the hub's word, whatever the time says
-        "conflict_since": recent,
-        "told_at": recent,
-        "current": True,
-    }
-    old["watch"] = {"state": "clean", "checked_at": recent, "conflict_since": None, "told_at": None, "current": False}
-    # PR-LIST-OPEN: `pr list` reads no device without --fresh - a kept state the hub does not call current is shown as
-    # it is (`state_current` false), a link without one has no state
-    listed = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
-    assert (listed[5]["merge_state"], listed[5]["state_source"], listed[5]["pull"]) == ("conflict", "platform", None)
-    assert listed[5]["watch"]["told_at"] == recent
-    assert [(listed[n]["merge_state"], listed[n]["state_source"], listed[n]["state_current"]) for n in (5, 6, 7)] == [
-        ("conflict", "platform", True),
-        ("clean", "platform", False),
-        (None, None, False),
-    ]
-    assert requests_of(hub) == []
-    # --fresh reads every link without an outcome through a device
-    script(hub, answers())
-    fresh = tool.run("pr", "list", "--wg", wg, "--fresh")[1]["links"]
-    assert {i["state_source"] for i in fresh} == {"device"}
-    assert len(body_of(hub, requests_of(hub)[-1])["pulls"]) == 3
-    # show: a kept conflict is read fresh, as "Fix conflicts" needs the pull request (a fork is not known otherwise)
-    script(hub, answers())
+    keep_core(hub, org, "Octo/Repo")
+    core_pull(hub, org, "Octo/Repo", 5, mergeable="clean")
+    watch = {"state": "conflict", "checked_at": recent, "conflict_since": recent, "told_at": recent, "current": True}
+    kept["watch"] = watch
+    (listed,) = tool.run("pr", "list", "--wg", wg)[1]["links"]
+    assert (listed["watch"], listed["merge_state"], listed["state_source"]) == (watch, "clean", "hub")
     shown = tool.run("pr", "show", "Octo/Repo#5")[1]
-    assert (shown["merge_state"], shown["state_source"], shown["fixable"], shown["watch"]) == (
-        "conflict",
-        "device",
-        True,
-        kept["watch"],
-    )
-    # any other kept state (also an ended pull request) needs no device
-    for value in ("clean", "merged", "closed"):
-        kept["watch"] = {**kept["watch"], "state": value, "conflict_since": None, "told_at": None}
-        before = len(requests_of(hub))
-        shown = tool.run("pr", "show", "Octo/Repo#5")[1]
-        assert (shown["merge_state"], shown["state_source"], shown["fixable"]) == (value, "platform", False)
-        assert len(requests_of(hub)) == before
-    # a state the hub does not call current (a kept `checking`, an old one) is shown as kept, read fresh with --fresh
-    kept["watch"] = {**kept["watch"], "state": "checking", "current": False}
-    found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
-    assert (found[5]["merge_state"], found[5]["state_source"], found[5]["state_current"]) == (
-        "checking",
-        "platform",
-        False,
-    )
-    script(hub, answers())
-    found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg, "--fresh")[1]["links"]}
-    assert (found[5]["merge_state"], found[5]["state_source"], found[5]["state_current"]) == (
-        "conflict",
-        "device",
-        True,
-    )
-    # a `merged` the hub calls current is used whatever its time (review 1 round 19: every ended link was read through a
-    # device on every call once its state was old)
-    # (the open list leaves a kept `merged` out; --all shows it)
-    old["watch"] = {**old["watch"], "state": "merged", "checked_at": long_ago, "current": True}
-    assert 6 not in {i["number"] for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
-    found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg, "--all")[1]["links"]}
-    assert (found[6]["merge_state"], found[6]["state_source"]) == ("merged", "platform")
-    # a watch that does not have the contract's shape is not used
-    shaped = {"state": "conflict", "checked_at": recent, "conflict_since": None, "told_at": None, "current": True}
+    assert (shown["watch"], shown["merge_state"], shown["fixable"]) == (watch, "clean", False)
+    # a watch that does not have the contract's shape is not printed
     for wrong in ({"state": "dirty"}, {"checked_at": 5}, {"told_at": 5}, {"current": "yes"}):
-        kept["watch"] = {**shaped, **wrong}
-        found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
-        assert (found[5]["watch"], found[5]["merge_state"], found[5]["state_source"]) == (None, None, None), wrong
-        script(hub, answers())
-        found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg, "--fresh")[1]["links"]}
-        assert found[5]["state_source"] == "device", wrong
+        kept["watch"] = {**watch, **wrong}
+        (found,) = tool.run("pr", "list", "--wg", wg)[1]["links"]
+        assert (found["watch"], found["merge_state"]) == (None, "clean"), wrong
+    # the open list leaves a link with a kept `merged` out; --all shows it with the hub's row
+    kept["watch"] = {**watch, "state": "merged"}
+    assert tool.run("pr", "list", "--wg", wg)[1]["links"] == []
+    assert tool.run("pr", "list", "--wg", wg, "--all")[1]["links"][0]["merge_state"] == "clean"
+    assert device_requests(hub) == []
 
 
 def test_why_no_session_was_told_is_listed_as_the_hub_says(tool: Tool, hub: HubFake, account: User) -> None:
@@ -649,7 +567,7 @@ def test_the_listed_tasks_are_named_from_the_hubs_titles_each_verified_once(
     opened.clear()
     assert {i["number"]: i["title"] for i in tool.run("pr", "list", "--wg", wg)[1]["links"]} == names
     assert opened == []
-    # --fresh verifies every one again (its device reads find no device here)
+    # --fresh verifies every one again
     assert {i["title"] for i in tool.run("pr", "list", "--wg", wg, "--fresh")[1]["links"]} == set(names.values())
     assert sorted(opened) == sorted([task, other])
     # a changed event is another key: verified again; one that does not verify names no title and is not kept
@@ -721,84 +639,102 @@ def test_a_cache_that_cannot_be_written_never_fails_the_list(
     assert real is os.replace
 
 
-def test_a_failed_batch_names_only_its_own_links(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, wg, _device, task = setup(tool, hub, account)
-    for number in range(1, 52):
-        device_link(hub, account, task, "Octo/Repo", number)
-    script(hub, {"step": "failed", "code": "github_not_connected"}, answers())
-    listed = tool.run("pr", "list", "--wg", wg, "--fresh")[1]["links"]
-    errors = [i["status_error"] for i in listed]
-    assert errors.count("github_not_connected") == 50
-    assert errors.count(None) == 1
+def test_what_the_hub_could_not_read_is_named(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1316: a read failure is loud. A reader that is `throttled` (the GitHub quota of the hub's App used up) or
+    `not_configured` keeps the row as the hub last read it and names the reader's state and its reset time; a
+    repository GitHub does not let the hub read names GitHub's error; a repository the hub keeps without that pull
+    request says so; one the hub does not keep at all (no core repository) says that the hub does not keep it - and
+    no device reads any of them instead."""
+    org, wg, _device, task = setup(tool, hub, account)
+    for number, repo in ((1, "Octo/Held"), (2, "Octo/Off"), (3, "Octo/Refused"), (4, "Octo/Empty"), (5, "Else/Where")):
+        device_link(hub, account, task, repo, number)
+    keep_core(hub, org, "Octo/Held", reader="throttled", reset_at=RESET)
+    keep_core(hub, org, "Octo/Off", reader="not_configured")
+    keep_core(hub, org, "Octo/Refused", read_error="forbidden")
+    keep_core(hub, org, "Octo/Empty")
+    core_pull(hub, org, "Octo/Held", 1)
+    core_pull(hub, org, "Octo/Off", 2, mergeable="clean")
+    found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+    assert {n: (i["merge_state"], i["status_error"], i["state_source"]) for n, i in found.items()} == {
+        1: ("conflict", "throttled", "hub"),
+        2: ("clean", "not_configured", "hub"),
+        3: (None, "forbidden", "hub"),
+        4: (None, "no_row", "hub"),
+        5: (None, "not_kept", "hub"),
+    }
+    assert found[1]["state_line"] == (
+        f"state_source: hub, reader: throttled until {RESET}, read at {READ_AT} (the hub's last read)"
+    )
+    assert found[1]["hub"]["reset_at"] == RESET
+    assert "GitHub error: forbidden (GitHub refuses the hub's GitHub App)" in found[3]["state_line"]
+    assert found[4]["state_line"].endswith(
+        "the hub holds no row of Octo/Empty#4 (no such pull request, or not read yet)"
+    )
+    assert "the hub does not keep Else/Where" in found[5]["state_line"]
+    shown = tool.run("pr", "show", "Octo/Held#1")[1]
+    assert (shown["merge_state"], shown["status_error"], shown["fixable"]) == ("conflict", "throttled", True)
+    shown = tool.run("pr", "show", "Else/Where#5")[1]
+    assert (shown["pull"], shown["status_error"], shown["fixable"]) == (None, "not_kept", False)
+    assert device_requests(hub) == []
 
 
-def test_status_errors(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, wg, _device, task = setup(tool, hub, account)
+def test_a_pull_request_of_no_kept_repository(tool: Tool, hub: HubFake, account: User) -> None:
+    """`pr show` of a pull request nobody linked reads the organizations of the user, the first that keeps its
+    repository; an organization whose summary the hub refuses with `404` keeps nothing for the caller; none at all is
+    `not_kept`, with no organization to read in as well."""
+    org, wg, _device, _task = setup(tool, hub, account)
+    second = str(tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Acme")[1]["org_id"])
+    keep_core(hub, second, "Octo/Repo")
+    core_pull(hub, second, "Octo/Repo", 3, mergeable="clean")
+    shown = tool.run("pr", "show", "Octo/Repo#3")[1]
+    assert (shown["merge_state"], shown["status_error"]) == ("clean", None)
+    assert tool.run("pr", "show", "Octo/Repo#3", "--wg", wg)[1]["status_error"] == "not_kept"
+    summary = f"/v1/orgs/{org}/pulls/summary"
+    hub.hooks[("GET", summary)] = lambda body, request: (404, {"error": "not_found"})
+    assert tool.run("pr", "show", "Octo/Repo#3")[1]["merge_state"] == "clean"
+    hub.hooks[("GET", summary)] = lambda body, request: (403, {"error": "forbidden"})
+    assert tool.run("pr", "show", "Octo/Repo#3")[1]["hub_error"] == "forbidden"
+    del hub.hooks[("GET", summary)]
+    # no organization to read in at all
+    lonely = pulls._shown_state(cast(Any, None), [], "Octo/Repo", 3)
+    assert (lonely["status_error"], lonely["pull"]) == ("not_kept", None)
+
+
+def answering(answer: object) -> Any:
+    """A hook of the hub double that answers `answer`."""
+    return lambda body, request: (200, answer)
+
+
+def test_answers_of_another_form_fail_the_read(tool: Tool, hub: HubFake, account: User) -> None:
+    """A summary, list or row of the hub in another form is `response_invalid`; another refusal of a read fails the
+    command as the hub answered it."""
+    org, wg, _device, task = setup(tool, hub, account)
     device_link(hub, account, task, "Octo/Repo", 5)
-
-    def status_error(*argv: str) -> object:
-        return tool.run("pr", "list", "--wg", wg, "--fresh", *argv)[1]["links"][0]["status_error"]
-
-    script(hub, {"step": "failed", "code": "github_not_connected"})
-    assert status_error() == "github_not_connected"
-    assert status_error("--wait", "0") == "timeout"
-    script(hub, {"step": "done", "pulls": [state("Octo/Other", 1)]})
-    assert status_error() == "response_invalid"
-    hub.devices[account.id] = []
-    assert status_error() == "no_device"
-    # anything else fails the command
-    del hub.devices[account.id]
-    hub.hooks[("GET", "/v1/me/devices")] = lambda body, request: (403, {"error": "forbidden"})
-    assert tool.run("pr", "list", "--wg", wg, "--fresh")[1]["hub_error"] == "forbidden"
-    assert tool.run("pr", "list", "--wg", wg)[1]["links"][0]["status_error"] is None  # no device asked
-    for argv in (("--wait", "601"), ("--wait", "-1")):
-        assert tool.run("pr", "list", "--wg", wg, *argv)[1]["error"] == "invalid_argument"
-
-
-def test_the_device_of_the_task_first(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, _wg, device, task = setup(tool, hub, account)
-    device_link(hub, account, task, "Octo/Repo", 5)
-    session = uuid7()
-    hub.tasks[task]["task"]["main_session_id"] = session
-    hub.tasks[task]["sessions"] = [{"session": {"session_id": session, "state": "working", "device_id": device}}]
-    script(hub, answers())
-    assert tool.run("pr", "show", "Octo/Repo#5")[1]["merge_state"] == "conflict"
-    hub.tasks[task]["sessions"] = [{"session": {"session_id": session, "state": "working", "device_id": None}}]
-    script(hub, answers())
-    assert tool.run("pr", "list", "--task", task, "--fresh")[1]["links"][0]["merge_state"] == "conflict"
-
-
-def test_the_hub_chooses_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
-    """E-58: the hub's `preferred` device of `pull_status` (its order: `agent_hub.requests.purposes`), used only when
-    the verified logs confirm its keys."""
-    wg, task, keys = uuid7(), uuid7(), (b"k" * 32, b"s" * 32)
-    a, b = sorted(uuid7() for _ in range(2))
-    asked: list[str] = []
-    can = ["pull_status"]
-    answer: dict[str, Any] = {"devices": [{"device_id": a, "can": can}, {"device_id": b, "can": can}], "preferred": b}
-
-    class Stub:
-        def call(self, method: str, path: str) -> dict[str, Any]:
-            asked.append(path)
-            return answer
-
-    known = {b: keys}
-    monkeypatch.setattr(devicereq, "device_keys", lambda account, device: known.get(device))
-    stub: Any = Stub()
-    assert pulls.status_device(stub, wg, task) == (b, keys)
-    assert asked == [f"/v1/me/devices?purpose=pull_status&wg={wg}&task={task}"]
-    assert pulls.status_device(stub, wg, None) == (b, keys)
-    assert asked[-1] == f"/v1/me/devices?purpose=pull_status&wg={wg}"
-    known.clear()  # the logs do not confirm the device the hub prefers: none is used
-    with pytest.raises(PlatformError, match="no_device"):
-        pulls.status_device(stub, wg, None)
-    answer["preferred"] = None
-    with pytest.raises(PlatformError, match="no_device"):
-        pulls.status_device(stub, wg, None)
-    answer["preferred"] = 5  # a malformed answer of the hub
-    with pytest.raises(PlatformError) as caught:
-        pulls.status_device(stub, wg, None)
-    assert caught.value.fields["reason"] == "response_invalid"
+    keep_core(hub, org, "Octo/Repo")
+    core_pull(hub, org, "Octo/Repo", 5)
+    paths = {
+        "summary": f"/v1/orgs/{org}/pulls/summary",
+        "list": f"/v1/orgs/{org}/pulls",
+        "pull": f"/v1/orgs/{org}/pulls/Octo/Repo/5",
+    }
+    for name, answer in (
+        ("summary", {"repos": "x"}),
+        ("list", {"pulls": [{"number": 5}], "more": False, "next": None}),
+        ("list", {"more": False}),
+        ("pull", {"repo": "octo/repo"}),
+        ("pull", {**core_pull(hub, org, "Octo/Repo", 5), "number": 6}),
+        ("pull", {**core_pull(hub, org, "Octo/Repo", 5), "repo": "octo/other"}),
+    ):
+        hub.hooks[("GET", paths[name])] = answering(answer)
+        argv = ("pr", "show", "Octo/Repo#5") if name == "pull" else ("pr", "list", "--wg", wg)
+        refused = tool.run(*argv)[1]
+        assert (refused["error"], refused["reason"]) == ("hub_refused", "response_invalid"), (name, answer)
+        del hub.hooks[("GET", paths[name])]
+    hub.hooks[("GET", paths["pull"])] = lambda body, request: (403, {"error": "forbidden"})
+    assert tool.run("pr", "show", "Octo/Repo#5")[1]["hub_error"] == "forbidden"
+    # a summary entry of another form is no kept repository
+    index(hub).core[org][0]["reader"] = "ok"
+    assert tool.run("pr", "show", "Octo/Repo#5")[1]["status_error"] == "not_kept"
 
 
 # --- link and unlink ---
@@ -896,9 +832,10 @@ def test_link_refusals(
 
 
 def test_fix_conflicts_sends_the_instruction(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, _wg, _device, task = setup(tool, hub, account)
+    org, _wg, _device, task = setup(tool, hub, account)
     device_link(hub, account, task, "Octo/Repo", 5)
-    script(hub, answers())
+    keep_core(hub, org, "Octo/Repo")
+    core_pull(hub, org, "Octo/Repo", 5)
     code, sent = tool.run("pr", "fix-conflicts", "https://github.com/octo/repo/pull/5")
     assert code == 0, sent
     text = pulls.instruction("Octo/Repo", 5)
@@ -908,52 +845,57 @@ def test_fix_conflicts_sends_the_instruction(tool: Tool, hub: HubFake, account: 
         text,
         2,
     )
-    assert (sent["merge_state"], sent["pull"]["mergeable"]) == ("conflict", False)
+    assert (sent["merge_state"], sent["pull"]["mergeable"], sent["status_error"]) == ("conflict", "conflict", None)
+    assert sent["state_line"] == f"state_source: hub, reader: ok (every 60 s), read at {READ_AT}"
     assert isinstance(sent["scope_seq"], int)
     shown = tool.run("task", "show", "--task", task)[1]
     assert shown["events"][-1]["body"]["text"] == text
     assert shown["events"][-1]["author"] == account.id
     assert text.encode() not in b"".join(hub.bodies)
-    # GitHub's spelling from the state wins
-    script(hub, answers(octo_repo_5={"repo": "OCTO/repo"}))
-    assert tool.run("pr", "fix-conflicts", "Octo/Repo#5", "--task", task)[1]["repo"] == "OCTO/repo"
+    assert device_requests(hub) == []
+    # a throttled reader: the conflict as the hub last read it, named as such
+    index(hub).core[org][0]["reader"] = {"state": "throttled", "reconcile_seconds": None, "reset_at": RESET}
+    held = tool.run("pr", "fix-conflicts", "Octo/Repo#5", "--task", task)[1]
+    assert (held["merge_state"], held["status_error"]) == ("conflict", "throttled")
 
 
 def test_fix_conflicts_needs_a_conflict(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, wg, _device, task = setup(tool, hub, account)
+    """The hub's row decides (ADR-1316): a pull request without a conflict is `pr_no_conflict`; one the hub holds no
+    row of is `pr_state_unavailable` with the reason and the line that names it; no device reads it instead."""
+    org, wg, _device, task = setup(tool, hub, account)
     device_link(hub, account, task, "Octo/Repo", 5)
+    keep_core(hub, org, "Octo/Repo")
     for changes, reason in (
-        ({"mergeable": True}, "clean"),
+        ({"mergeable": "clean"}, "clean"),
+        ({"mergeable": None}, "checking"),
         ({"state": "closed"}, "closed"),
-        ({"merged": True, "state": "closed"}, "merged"),
-        ({"head_repo": "Fork/Repo"}, "fork"),
+        ({"state": "merged"}, "merged"),
     ):
-        script(hub, answers(octo_repo_5=changes))
+        core_pull(hub, org, "Octo/Repo", 5, **changes)
         refused = tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]
         assert (refused["error"], refused["reason"]) == ("pr_no_conflict", reason), changes
-    script(hub, answers(octo_repo_5={"mergeable": None}), answers(octo_repo_5={"mergeable": None}))
-    assert tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]["reason"] == "checking"
-    script(hub, answers(octo_repo_5={"mergeable": None}), answers())
-    assert tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]["merge_state"] == "conflict"
-    missing = {"repo": "Octo/Repo", "number": 5, "found": False, "code": "repo_not_accessible"}
-    script(hub, {"step": "done", "pulls": [missing]})
-    assert tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]["reason"] == "repo_not_accessible"
-    # a failed read fails the command, with the step for a missing connection
-    script(hub, {"step": "failed", "code": "github_not_connected"})
-    failed = tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]
-    assert (failed["error"], failed["failure"], failed["reason"]) == (
-        "device_request_failed",
-        "github_not_connected",
-        "github_not_connected",
-    )
-    assert "github connect --from-gh" in failed["next"]
-    script(hub, {"step": "failed", "code": "forbidden"})
-    assert "reason" not in tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]
+        assert refused["state_line"].startswith("state_source: hub, reader: ok"), changes
+    del index(hub).core_pulls[(org, "octo/repo", 5)]
+    missing = tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]
+    assert (missing["error"], missing["reason"]) == ("pr_state_unavailable", "no_row")
+    assert missing["state_line"].endswith("the hub holds no row of Octo/Repo#5 (no such pull request, or not read yet)")
+    index(hub).core[org][0]["read_error"] = "not_installed"
+    assert tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]["reason"] == "not_installed"
+    index(hub).core[org].clear()
+    outside = tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]
+    assert (outside["error"], outside["reason"]) == ("pr_state_unavailable", "not_kept")
+    assert "the hub does not keep Octo/Repo" in outside["state_line"]
     # --anyway sends it without a read
-    before = len(requests_of(hub))
+    before = len(core_paths(hub))
     anyway = tool.run("pr", "fix-conflicts", "Octo/Repo#5", "--anyway", "--wg", wg)[1]
-    assert (anyway["repo"], anyway["pull"], anyway["merge_state"]) == ("Octo/Repo", None, None)
-    assert len(requests_of(hub)) == before
+    assert (anyway["repo"], anyway["pull"], anyway["merge_state"], anyway["state_line"]) == (
+        "Octo/Repo",
+        None,
+        None,
+        None,
+    )
+    assert len(core_paths(hub)) == before
+    assert device_requests(hub) == []
 
 
 # --- PR-LINKS: what the hub knows became of a pull request, and the links of a task on its row ---
@@ -962,7 +904,7 @@ def test_fix_conflicts_needs_a_conflict(tool: Tool, hub: HubFake, account: User)
 def test_the_tool_prints_the_hubs_outcomes_of_the_shared_fixture() -> None:
     """The fixture the hub produces (`tests/platform/hub/contexts/test_pr_links.py`) and the web client renders
     (`web/tests/ui/pull-outcomes.test.tsx`): every link with the outcome as served; a merged or closed one takes it
-    as its `merge_state` and is never read through a device (no account is needed for them)."""
+    as its `merge_state` and is never read (no account is needed for them)."""
     shared = json.loads(SHARED.read_text())
     ring = {(WG, FIXTURE_WG, 1): FIXTURE_KEY}
     items = [pulls.open_row("org", FIXTURE_WG, row["epoch"], row["tag"], row, ring=ring) for row in shared["items"]]
@@ -975,47 +917,47 @@ def test_the_tool_prints_the_hubs_outcomes_of_the_shared_fixture() -> None:
         (r["outcome"], r["outcome_at"]) for r in shared["items"]
     ]
     ended = opened[:2]
-    pulls._with_states(cast(Any, None), ("org", FIXTURE_WG, None), ended, 30)
-    assert [(i["merge_state"], i["pull"], i["status_error"]) for i in ended] == [
-        ("merged", None, None),
-        ("closed", None, None),
+    pulls._with_states(cast(Any, None), ended)
+    assert [(i["merge_state"], i["pull"], i["status_error"], i["state_source"]) for i in ended] == [
+        ("merged", None, None, "hub"),
+        ("closed", None, None, "hub"),
     ]
+    assert ended[0]["state_line"] == "state_source: hub, the link's outcome: merged"
 
 
 def test_a_link_the_hub_knows_as_ended_is_not_read(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, wg, _device, task = setup(tool, hub, account)
+    org, wg, _device, task = setup(tool, hub, account)
     device_link(hub, account, task, "Octo/Repo", 5, outcome="merged", outcome_at="2026-12-05T08:30:00.000Z")
     device_link(hub, account, task, "Octo/Other", 6)
+    keep_core(hub, org, "Octo/Repo")
+    keep_core(hub, org, "Octo/Other")
+    core_pull(hub, org, "Octo/Other", 6)
     # the open list holds only the link without an outcome (PR-LIST-OPEN); --all also the ended one
     assert [i["number"] for i in tool.run("pr", "list", "--wg", wg)[1]["links"]] == [6]
-    script(hub, answers())
-    listed = tool.run("pr", "list", "--wg", wg, "--all", "--fresh")[1]
+    listed = tool.run("pr", "list", "--wg", wg, "--all")[1]
     assert [(i["number"], i["merge_state"], i["outcome"], i["outcome_at"]) for i in listed["links"]] == [
         (6, "conflict", None, None),
         (5, "merged", "merged", "2026-12-05T08:30:00.000Z"),
     ]
-    assert listed["links"][1]["pull"] is None
-    assert listed["links"][1]["state_current"] is True
-    (request,) = requests_of(hub)
-    assert body_of(hub, request)["pulls"] == [{"repo": "Octo/Other", "number": 6}]
-    # show and fix-conflicts take the outcome without a device request
-    shown = tool.run("pr", "show", "Octo/Repo#5")[1]
-    assert (shown["merge_state"], shown["pull"], shown["fixable"], shown["status_error"]) == (
+    assert (listed["links"][1]["pull"], listed["links"][1]["state_current"]) == (None, True)
+    assert [q["repo"] for q in (r.query for r in hub.requests if r.path == f"/v1/orgs/{org}/pulls")] == [
+        "octo/other",
+        "octo/other",
+    ]
+    # show and fix-conflicts take the outcome without a read of its row
+    before = len(core_paths(hub))
+    shown = tool.run("pr", "show", "Octo/Repo#5", "--fresh")[1]
+    assert (shown["merge_state"], shown["pull"], shown["fixable"], shown["status_error"], shown["state_source"]) == (
         "merged",
         None,
         False,
         None,
+        "hub",
     )
     assert shown["links"][0]["outcome"] == "merged"
     refused = tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]
     assert (refused["error"], refused["reason"]) == ("pr_no_conflict", "merged")
-    assert len(requests_of(hub)) == 1
-    # also with --fresh the outcome stands, as the platform's state (ADR-608: `state_source`)
-    script(hub, answers())
-    again = tool.run("pr", "list", "--wg", wg, "--fresh", "--all")[1]["links"]
-    assert [(i["merge_state"], i["state_source"]) for i in again] == [("conflict", "device"), ("merged", "platform")]
-    assert tool.run("pr", "show", "Octo/Repo#5", "--fresh")[1]["state_source"] == "platform"
-    assert len(requests_of(hub)) == 2
+    assert len(core_paths(hub)) == before
     # a link of an older hub without the fields counts as one without an outcome
     dropped = ("wg", "outcome", "outcome_at")
     older_rows = [{k: v for k, v in row.items() if k not in dropped} for row in reversed(index(hub).rows)]
@@ -1023,9 +965,9 @@ def test_a_link_the_hub_knows_as_ended_is_not_read(tool: Tool, hub: HubFake, acc
         200,
         {"items": older_rows, "next_cursor": None},
     )
-    script(hub, answers())
-    older = tool.run("pr", "list", "--wg", wg, "--fresh")[1]
-    assert [(i["merge_state"], i["outcome"]) for i in older["links"]] == [("conflict", None), ("conflict", None)]
+    core_pull(hub, org, "Octo/Repo", 5, state="merged", mergeable=None)
+    older = tool.run("pr", "list", "--wg", wg)[1]
+    assert [(i["merge_state"], i["outcome"]) for i in older["links"]] == [("conflict", None), ("merged", None)]
 
 
 @pytest.mark.parametrize(
