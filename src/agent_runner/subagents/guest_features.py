@@ -227,6 +227,10 @@ WAKE_NOTE = Change("WAKE-NOTE")
 """The guest change that knows `wake` in a `pending` answer of `get_operation` and a running answer of
 `get_subagent_result` (`pings.note`): a guest without it gets these answers without the field."""
 
+SUBAGENT_RETRY = Change("SUBAGENT-RETRY")
+"""The guest change that knows `reason` and `cause` in the failed and the running answer of `get_subagent_result`
+(`subagents.retries`): a guest without it gets these answers without the fields."""
+
 
 def move_code(code: Any) -> Any:
     """The code a guest without `MOVES` knows; any other value as it is."""

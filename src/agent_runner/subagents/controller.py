@@ -79,6 +79,10 @@
   still lists in any other state that the store does not know and no start or pending request of its task can still
   record (a wiped store: `SessionService.store_lost`, `device_shutdown` or `stopped`; the parent's ping follows from
   `tick`, KOR-09). The reconcile never starts a child of this device's sessions.
+- **A child refused for capacity** (`retries.py`, the owner's order of 2026-12-15): a child a device refused for lack
+  of capacity before it started waits up to `retries.WAIT_S` for the hub's next attempt; `view`, `subagent.instruct`
+  and `subagent.stop` with its ID act on the newest attempt, its own end is pinged only when no attempt came, and the
+  answer of a failed or waiting child names the reason (`reason`, `cause`) for a guest that knows them.
 - **Children on another device** (ADR-631 section 7, `remote.py`): a child the hub placed on another device is no
   session row here (`runner.remote_child`), so none of the above touches it; `start_child`, `turns.Turns.instruct`,
   `turns.Turns.stop`, `view` and `tick` hand it to `remote.Remote`, and the reconcile updates its state from
@@ -121,7 +125,7 @@ from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time
 from agent_runner.sessions.stop import stop_guest, stop_session
 from agent_runner.store.pool import reader
 from agent_runner.subagents import limits as subagent_limits
-from agent_runner.subagents import remote, results, store
+from agent_runner.subagents import remote, results, retries, store
 from agent_runner.subagents.extensions import (
     FinishedPing,
     Notify,
@@ -599,6 +603,17 @@ class Subagents:
         which the guest recognises."""
         if child.id in self.notified or not await self.settled(child):
             return
+        if retries.refused(child):
+            # refused for capacity before it started: no end while the hub may try it again (`retries`) - an attempt
+            # it lists pings on its own, and without one the end counts after `retries.WAIT_S`
+            async with store_session(reader(self.env.db)) as conn:
+                retried = await retries.current(conn, child.id) != child.id
+            if retried:
+                self.notified.add(child.id)
+                self.line(f"retried child_session_id={child.id}")
+                return
+            if retries.waits(child, self.wall()):
+                return
         self.notified.add(child.id)
         await self._notify(child)
 
@@ -659,6 +674,13 @@ class Subagents:
         """The `get_subagent_result` result for a child of `caller`, None for anything else (read on the read lane,
         `store.pool.reader`, HOT-40)."""
         async with store_session(reader(self.env.db)) as conn:
+            newest = await retries.current(conn, child_id)
+            if newest != child_id:
+                # the hub's next attempt of a child a device refused for capacity: the answer is the attempt's, under
+                # the ID the parent holds (`retries`, SUBAGENT-RETRY)
+                attempt = await remote.get(conn, newest)
+                found = None if attempt is None else await self.remote.view(caller, attempt)
+                return None if found is None else {**found, "session_id": child_id}
             row = await records.get(conn, child_id)
             placed = None if row is not None else await remote.get(conn, child_id)
             if placed is not None:
@@ -668,8 +690,18 @@ class Subagents:
                 return {"session_id": child_id, "state": "requested"} if requested else None
             if row.parent_id != caller.id or row.task_id != caller.task_id:
                 return None
+            if retries.waits(row, self.wall()):
+                # refused for capacity before it started: it waits for the hub's attempt (`retries`)
+                waiting = {"session_id": child_id, "state": "requested"}
+                return await retries.explained(
+                    conn, caller, waiting, row.failure_reason, row.failure_detail, waiting=True
+                )
         full = await self.turns.view(row) if await self.turns.current(row) else None
-        return full if full is not None else await self._former_view(row)
+        answer = full if full is not None else await self._former_view(row)
+        if answer.get("state") != "failed":
+            return answer
+        async with store_session(reader(self.env.db)) as conn:
+            return await retries.explained(conn, caller, answer, row.failure_reason, row.failure_detail)
 
     async def _former_view(self, row: LocalSession) -> dict[str, Any]:
         """The answer about a child on an older guest (or without instructions): its state, at its end the result."""

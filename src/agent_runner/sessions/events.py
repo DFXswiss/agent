@@ -14,12 +14,16 @@
   hub that reads it (`reports_restore`) the `failed` transition of such a start names that checkpoint
   (`restored_object`), so the hub keeps the same rule on every device of the workgroup. A failure with
   `model_not_allowed` (ADR-791: served across provider families - at a renewal, a start or a resume) marks the session
-  `model_crossed`.
+  `model_crossed`. The failure keeps its reason and, for a start refused for capacity, the refused resource
+  (`details.capacity`) with the session (`failure_reason`, `failure_detail`): a parent's `get_subagent_result` names them
+  (`subagents.retries`).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -33,6 +37,8 @@ from agent_runner.sync.outbox import event_draft
 CROSSED_REASON = "model_not_allowed"
 """A session served across provider families (ADR-791): its failure marks it (`runner.session.model_crossed`), so no
 cached checkpoint of it is restored again (`contexts.store.crossed`), on whichever path it failed."""
+DETAIL_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+"""The form of `runner.session.failure_detail` (migration `20261215151501_subagent_retry`)."""
 
 
 async def session_event(
@@ -83,6 +89,15 @@ async def fail(
             extra["restored_object"] = restored
     moved = await records.advance(conn, outbox, session_id, "failed", at=at, reason=reason, fields=fields, extra=extra)
     if moved is not None:
+        # the reason and the refused resource stay with the session: a parent's `get_subagent_result` names them
+        # (`subagents.retries`); only with the transition, so an ended session keeps how it ended
+        found = (details or {}).get("capacity")
+        detail = found if isinstance(found, str) and DETAIL_RE.fullmatch(found) else None
+        await conn.execute(
+            "UPDATE runner.session SET failure_reason = %s, failure_detail = %s WHERE id = %s",
+            (reason, detail, session_id),
+        )
+        moved = replace(moved, failure_reason=reason, failure_detail=detail)
         status: dict[str, Any] = {"state": "failed", "reason": reason}
         if details:
             status["details"] = dict(details)

@@ -89,7 +89,8 @@ _VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$")
 COLUMNS = (
     "id::text AS id, task_id::text AS task_id, org_id::text AS org_id, wg_id::text AS wg_id, vm_id,"
     " parent_id::text AS parent_id, depth, state, claude_session_id, model_access, model_id,"
-    " credential_owner::text AS owner_id, created_at, ready_at, ended_at, resume_reason, prompt_turn, boot_key"
+    " credential_owner::text AS owner_id, created_at, ready_at, ended_at, resume_reason, prompt_turn, boot_key,"
+    " failure_reason, failure_detail"
 )
 TERMINAL_WAKE = "terminal_wake"
 """`resume_reason` (and the reason of the `resuming` transition) of a session woken for a person's terminal without a
@@ -133,6 +134,12 @@ class LocalSession:
     boot_key: str | None = None
     """The public boot key the guest reported at the session's newest start or resume (`sessions.bootkey`, ADR-538
     section 3); None for a guest without one, whose session keeps the former path."""
+    failure_reason: str | None = None
+    """The failure reason of a session that ended `failed` (migration `20261215151501_subagent_retry`,
+    `events.fail`), None otherwise."""
+    failure_detail: str | None = None
+    """For a start refused for capacity the refused resource (`details.capacity` of the failure, e.g. `disk`), None
+    otherwise."""
 
 
 def time_text(seconds: float) -> str:

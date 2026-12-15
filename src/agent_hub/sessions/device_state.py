@@ -106,7 +106,9 @@
 - per child whose parent runs on another device (ADR-631 section 7, `agent_hub.operations.remote.placed`):
   `parent_elsewhere: true`, while some are open `child_prompts`, its instructions the device has neither accepted nor
   refused yet while their operation is `accepted` or `executing` (never a `subagent.stop`, at most `LIST_MAX`), and
-  `jobs: true` while the hub keeps a job of it reported running (`agent_hub.operations.remote.with_jobs`).
+  `jobs: true` while the hub keeps a job of it reported running (`agent_hub.operations.remote.with_jobs`), and to a
+  device that announced `subagent.retry` `retry_of` of the hub's next attempt of a refused child
+  (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name.
 """
 
 from __future__ import annotations
@@ -120,6 +122,7 @@ from agent_hub.capacity import marks
 from agent_hub.central import relay
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.models import access
 from agent_hub.operations import remote
@@ -198,6 +201,7 @@ def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
     """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring)."""
     found = remote.placed(request.connection, [item["session_id"] for item in sessions if item["depth"] > 0])
     running = remote.with_jobs(request.connection, list(found))
+    chains = _chains(request, list(found))
     for item in sessions:
         prompts_of = found.get(item["session_id"])
         if prompts_of is None:
@@ -207,6 +211,21 @@ def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
             item["child_prompts"] = prompts_of
         if item["session_id"] in running:
             item["jobs"] = True
+        if item["session_id"] in chains:
+            item["retry_of"] = chains[item["session_id"]]
+
+
+def _chains(request: StateRequest, children: list[str]) -> dict[str, str]:
+    """`retry_of` of each child placed here that is the hub's next attempt of a refused child
+    (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name; only to
+    a device that announced `subagent.retry` (an older runner refuses the field)."""
+    if not children or not announced(request.connection, request.device_id, SUBAGENT_RETRY):
+        return {}
+    rows = request.connection.execute(
+        "SELECT id::text, retry_of::text FROM hub.session WHERE id = ANY(%s::uuid[]) AND retry_of IS NOT NULL",
+        (children,),
+    ).fetchall()
+    return {str(row[0]): str(row[1]) for row in rows}
 
 
 def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:

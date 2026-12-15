@@ -336,6 +336,10 @@
                 "const": true,
                 "description": "ADR-631 section 7: this child's parent (parent_session_id) runs on another device and the hub placed the child here; the device starts it although it did not ask for it, takes its instructions as prompts routed by the hub and stops it when the hub lists it stopping. Absent: the parent runs on this device"
               },
+              "retry_of": {
+                "$ref": "../common.json#/$defs/uuid",
+                "description": "SUBAGENT-RETRY: this child placed here is the hub's next attempt of a subagent a device refused for lack of capacity; the first child of the chain, whose session ID the parent's subagent.instruct may name. Absent for every other session"
+              },
               "child_prompts": {
                 "type": "array",
                 "description": "ADR-631 section 7, only with parent_elsewhere: the instructions of this child that its device has neither accepted nor refused yet, while their operation is accepted or executing, oldest first (common.json#/$defs/child_prompt); the device hands them over one per turn and answers each with the outbox item child_prompt (step accepted). Absent: none",
@@ -1539,6 +1543,18 @@
                   "reason"
                 ],
                 "additionalProperties": false
+              },
+              "retry_of": {
+                "$ref": "../common.json#/$defs/uuid",
+                "description": "SUBAGENT-RETRY: this child is the hub's next attempt of a subagent a device refused for lack of capacity; the first child of the chain, the session ID the parent holds. Listed only to a device that announced subagent.retry. Absent for every other child"
+              },
+              "operation_id": {
+                "$ref": "../common.json#/$defs/uuid",
+                "description": "SUBAGENT-RETRY: the subagent.request of the child, listed with retry_of"
+              },
+              "reason": {
+                "$ref": "../common.json#/$defs/error_code",
+                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted). Listed only to a device that announced subagent.retry"
               }
             },
             "required": [

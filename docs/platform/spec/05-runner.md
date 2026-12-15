@@ -5738,6 +5738,13 @@ The device decides nothing (rule E-76); the hub decides every use.
   All of this only while the device state carries `capacity_move` (`remote.moving`): to another hub the runner
   sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),
   starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.
+- **A child refused for capacity** (the owner's order of 2026-12-15, `subagents/retries.py`, contracts/changes/SUBAGENT-RETRY.md): the runner announces `subagent.retry`.
+  A child a device fails `capacity_exhausted` before it ever started gets a next attempt from the hub on another device (`agent_hub.sessions.child_retry`), never on its parent's device, with the request as its first instruction.
+  The parent's device records the attempt `remote_children` lists with `retry_of` and `operation_id` as a remote child, and `get_subagent_result`, `subagent.instruct` and `subagent.stop` with the first child's ID act on the newest attempt.
+  A refused local child waits up to `retries.WAIT_S` (60 s) for the listed attempt: meanwhile it is answered `requested` and its end is not pinged; with an attempt its end is never pinged, without one its end counts as before.
+  The answer of a failed child and of a child that waits for capacity carries `reason` (`{code, detail?}`, e.g. `capacity_exhausted`, `disk`) and `cause` (one sentence, for a waiting child that the platform tries it again on another device) for a guest with the change `SUBAGENT-RETRY`; an older guest gets its answer as before.
+  The failure reason and the refused resource are kept with the session (`runner.session.failure_reason`, `failure_detail`).
+  As the attempt's device the runner takes an instruction that names the first child (`sessions[].retry_of`).
 
 ### 13.1 Rights profiles (KOR-51, ADR-094 §3)
 

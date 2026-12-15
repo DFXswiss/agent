@@ -108,7 +108,7 @@ from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.events import session_event
 from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
 from agent_runner.store.pool import reader
-from agent_runner.subagents import instructions, results, store
+from agent_runner.subagents import instructions, results, retries, store
 from agent_runner.subagents.extensions import FinishedPing
 from agent_runner.subagents.texts import ENDED, NOT_CHILD, REFUSED
 from agent_runner.sync import outbox
@@ -243,6 +243,17 @@ def placed(desired: Mapping[str, Any] | None) -> dict[str, list[ChildPrompt]]:
             for entry in item.get("child_prompts", [])
         ]
     return found
+
+
+def chains(desired: Mapping[str, Any] | None) -> dict[str, str]:
+    """The children placed here that are the hub's next attempt of a refused child, with the first child of their chain
+    (`retry_of` of the child in `sessions`, SUBAGENT-RETRY)."""
+    sessions = (desired or {}).get("sessions")
+    return {
+        str(item["session_id"]): str(item["retry_of"])
+        for item in (sessions if isinstance(sessions, list) else [])
+        if isinstance(item, Mapping) and item.get("parent_elsewhere") is True and isinstance(item.get("retry_of"), str)
+    }
 
 
 def with_jobs(desired: Mapping[str, Any] | None) -> set[str]:
@@ -389,10 +400,18 @@ async def _open(conn: AsyncConnection[Any], storage_key: bytes, wg_id: str, seal
 
 
 async def params(
-    conn: AsyncConnection[Any], storage_key: bytes, prompt: ChildPrompt, *, child_id: str, parent_id: str
+    conn: AsyncConnection[Any],
+    storage_key: bytes,
+    prompt: ChildPrompt,
+    *,
+    child_id: str,
+    parent_id: str,
+    first: str | None = None,
 ) -> dict[str, Any] | None:
     """The parameters of a listed instruction of a child placed here (module docstring), None while the event has not
-    arrived or when it is not an instruction of the parent to this child."""
+    arrived or when it is not an instruction of the parent to this child. For the hub's next attempt of a refused child
+    (`first`: the first child of its chain, `chains`) an instruction that names that first child is one to this child:
+    the parent holds that ID (`subagents.retries`)."""
     cursor = await conn.execute(
         "SELECT operation_id::text, wg_id::text, session_id::text, author_sig, sealed FROM runner.child_params"
         " WHERE event_id = %s",
@@ -405,7 +424,7 @@ async def params(
         body = await _open(conn, storage_key, row[1], row[4], row[3])
         kind, found = body["type"], dict(body["params"])
         fits = body["operation_id"] == prompt.operation_id and (
-            (kind == INSTRUCT and found["session_id"] == child_id and isinstance(found["prompt"], str))
+            (kind == INSTRUCT and found["session_id"] in (child_id, first) and isinstance(found["prompt"], str))
             or (kind == REQUEST and isinstance(found["purpose"], str) and isinstance(found["prompt"], str))
         )
     except UNREADABLE:
@@ -601,14 +620,29 @@ class Remote:
     async def start(self, ctx: OperationContext, child: RemoteChild) -> dict[str, Any]:
         """`subagent.request` of a child the hub placed elsewhere: its first instruction; the result once the hub lists
         the child started (any state but `requested`), as a local start answers once the start ran. A child whose
-        device failed it (`failed`, e.g. `agent_start_failed` after `PARAMS_WAIT_S`) or that ended fails the request."""
+        device failed it (`failed`, e.g. `agent_start_failed` after `PARAMS_WAIT_S`) or that ended fails the request -
+        unless a device refused it for capacity and the hub lists its next attempt (`retries`): the request then follows
+        the attempt and answers the first child's ID."""
         await self.c.turns.record_request(ctx.operation, child.session_id, child.parent_id)
         self.line(f"placed child_session_id={child.session_id} parent_session_id={child.parent_id}")
+        asked = child.session_id
         while True:
             entry = listing(self.env.desired).get(child.session_id)
             state = None if entry is None else entry.get("state")
             if state is None or state == "requested":
                 state = (await self._current(child.session_id)).state  # an end the reconcile recorded
+            if state == "failed":
+                async with store_session(self.env.db) as conn:
+                    newest = await retries.current(conn, asked)
+                if newest != child.session_id:
+                    # a device refused it for capacity and the hub tries it again elsewhere: the request follows the
+                    # attempt and answers the ID the parent holds (`retries`)
+                    self.line(f"start_retried child_session_id={asked} attempt={newest}")
+                    child = await self._current(newest)
+                    continue
+                if any(item.get("retry_of") == asked for item in listing(self.env.desired).values()):
+                    await self.c.sleep(self.wait_s)  # listed, not recorded yet: the next reconcile records it
+                    continue
             if state in FINAL or state == "stopping":
                 # a child no access serves the model of the owner's setting for subagents for: the sentence that
                 # names the setting, as the hub lists it (ADR-1032 section 3); every other failed start as before
@@ -617,7 +651,7 @@ class Remote:
                 self.line(f"{kind} child_session_id={child.session_id} state={state}")
                 raise OperationFailed("upstream_error", message=unserved or START_FAILED)
             if state != "requested":
-                return {"session_id": child.session_id}
+                return {"session_id": asked}
             await self.c.sleep(self.wait_s)
 
     def _own(self, child: RemoteChild, parent: Any) -> None:
@@ -684,6 +718,9 @@ class Remote:
         now = datetime.fromtimestamp(self.env.wall(), UTC)
         ended: list[RemoteChild] = []
         async with self.env.transaction() as conn:
+            # the hub's next attempts of children a device refused for capacity (`retries`, SUBAGENT-RETRY)
+            for attempt in await retries.record(conn, listed, self.env.wall()):
+                self.line(f"attempt_recorded child_session_id={attempt}")
             for child in await live(conn):
                 entry = listed.get(child.session_id)
                 if entry is None and (now - child.created_at).total_seconds() < self.fresh_s:
@@ -864,14 +901,22 @@ class Remote:
         """`get_subagent_result` for a remote child of `caller` (module docstring), None for anyone else's."""
         if child.parent_id != caller.id or child.task_id != caller.task_id:
             return None
+        entry = listing(self.env.desired).get(child.session_id) or {}
+        code = entry.get("reason") if isinstance(entry.get("reason"), str) else None
         async with store_session(reader(self.env.db)) as conn:
             newest = (await instructions.newest(conn, [child.session_id])).get(child.session_id)
             if child.state in ENDING:
-                return await self._ended_view(conn, child, newest)
+                ended = await self._ended_view(conn, child, newest)
+                # why it failed, as the hub lists it (SUBAGENT-RETRY), for a guest that knows the fields
+                return await retries.explained(conn, caller, ended, code if ended["state"] == "failed" else None)
             if newest is None or newest.ended_at is None:
                 state = child.state if child.state in START_CHAIN else "working"
                 answer: dict[str, Any] = {"session_id": child.session_id, "state": state}
-                return answer if newest is None else {**answer, "instruction_id": newest.operation_id}
+                if newest is not None:
+                    answer["instruction_id"] = newest.operation_id
+                # an attempt that waits for a device after a refusal for capacity says so (SUBAGENT-RETRY)
+                waiting = code if state == "requested" else None
+                return await retries.explained(conn, caller, answer, waiting, waiting=True)
             return {
                 "session_id": child.session_id,
                 "state": "suspended" if child.state in SUSPENDED else "idle",
@@ -1041,7 +1086,14 @@ class Remote:
         parent_id = cast(str, item.parent_session_id)
         for prompt in prompts:
             async with store_session(self.env.db) as conn:
-                found = await params(conn, self.env.storage_key, prompt, child_id=item.session_id, parent_id=parent_id)
+                found = await params(
+                    conn,
+                    self.env.storage_key,
+                    prompt,
+                    child_id=item.session_id,
+                    parent_id=parent_id,
+                    first=chains(self.env.desired).get(item.session_id),
+                )
             if found is None:
                 waited = self._late(prompt.operation_id, item.wg_id)
                 if waited is None:

@@ -1053,6 +1053,12 @@
             },
             "finished_at": {
               "$ref": "../common.json#/$defs/time"
+            },
+            "reason": {
+              "$ref": "#/$defs/subagent_reason"
+            },
+            "cause": {
+              "$ref": "#/$defs/subagent_cause"
             }
           },
           "required": [
@@ -1090,6 +1096,12 @@
             },
             "wake": {
               "$ref": "#/$defs/wake_note"
+            },
+            "reason": {
+              "$ref": "#/$defs/subagent_reason"
+            },
+            "cause": {
+              "$ref": "#/$defs/subagent_cause"
             }
           },
           "required": [
@@ -1139,6 +1151,29 @@
       "description": "optional client key that marks a repetition as the same request; it never lifts the duplicate rule of an operation type with dedupe fields, and reusing it there for other content is params_invalid",
       "minLength": 1,
       "maxLength": 128
+    },
+    "subagent_reason": {
+      "type": "object",
+      "description": "SUBAGENT-RETRY: why the child failed or waits - the session failure reason and, for a refusal for capacity, the refused resource (disk, memory, turn, ...)",
+      "properties": {
+        "code": {
+          "$ref": "../common.json#/$defs/error_code"
+        },
+        "detail": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "subagent_cause": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "SUBAGENT-RETRY: the platform's own English sentence of the reason, and for a child that waits that the platform tries it again on another device; never text of a session"
     },
     "wake_note": {
       "type": "string",

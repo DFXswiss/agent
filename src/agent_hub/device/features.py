@@ -120,6 +120,10 @@ login starts it: the absolute path of the pinned build the installation puts on 
 (no device setting), and only where the first program's login is offered too (`PROGRAM_LOGIN`). The hub offers the
 purpose `program_login` only to such a device and stores a `program.login` only for it (`409 peer_outdated` with that
 device otherwise), a central executor included.
+
+`subagent.retry` (the owner's order of 2026-12-15): the runner follows the hub's next attempt of a subagent a device
+refused for lack of capacity (`SUBAGENT_RETRY`, `agent_hub.sessions.child_retry`). For a parent whose device has not
+announced it a refused child ends as before.
 """
 
 from __future__ import annotations
@@ -187,6 +191,13 @@ setting), announced only together with `subscriptions` (the login takes the firs
 program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
+SUBAGENT_RETRY = "subagent.retry"
+"""The runner follows the hub's next attempt of a subagent a device refused for lack of capacity (the owner's order of
+2026-12-15, `agent_hub.sessions.child_retry`): it records the attempt `remote_children[]` lists with `retry_of`, acts
+on it with the first child's session ID and names the reason in `get_subagent_result`, and as the attempt's device it
+takes an instruction that names the first child (`sessions[].retry_of`). The hub creates an attempt only for a parent
+whose device announced it, places it only on a device that announced it and lists the fields only to such a device:
+the parser of an older runner refuses unknown fields of the device state."""
 MAX_FEATURES = 48
 """Room for every token a runner announces (at most 40 since `login.program`, `vm.cpus`, ADR-1085, `mac.booking`,
 ADR-1106, `profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538
