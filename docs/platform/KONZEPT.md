@@ -3424,7 +3424,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Grösse gibt es nicht.
      Es gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM und bekommt genau das.
      **Geändert durch [E-84](#e-84)** (2026-12-14): Kerne und RAM sind nicht mehr unabhängig frei wählbar.
-     Der Kunde wählt nur die Anzahl Pakete zu 1 Kern und 2 GiB, 1, 2, 4, 8 oder 12; die einzige Grössenangabe jeder Anforderung, auch der einer Session-VM und eines CI-Laufs, ist die Anzahl Kerne, ohne sie 1 Kern ([E-84](#e-84) Punkt 2), und die VM hat genau diese Kerne, zweimal so viele GiB RAM (mit 12 Kernen in der Klasse M6 allen RAM des Geräts, [E-84](#e-84) Punkt 12) und fünfzehnmal so viele GiB Festplatte.
+     Der Kunde wählt nur die Anzahl Pakete zu 1 Kern und 2 GiB, 1, 2, 4, 8 oder 12; die einzige Grössenangabe jeder Anforderung, auch der einer Session-VM und eines CI-Laufs, ist die Anzahl Kerne, ohne sie 1 Kern ([E-84](#e-84) Punkt 2).
+     Die VM hat genau diese Kerne, zweimal so viele GiB RAM (mit 12 Kernen in der Klasse M6 allen RAM des Geräts, [E-84](#e-84) Punkt 12) und fünfzehnmal so viele GiB Festplatte.
   2. **Obergrenze.**
      Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.
      Wer mehr

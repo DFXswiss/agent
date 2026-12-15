@@ -5,7 +5,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 Until then this decision holds as written.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): the limits and defaults of the size (`WORKVM_MAX_SIZE`, the size without a declaration) come from the hub; the reader of the declaration applies the rule the hub sends and has none of its own.
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): a declaration names `cpus=N` (a size of the class table) and, if it names memory or disk, exactly the memory and disk of that size;
-§3 chooses no named size, the VM has the declared or requested cores; §5 is replaced: without a declaration and without `cpus` a request is refused with `vm_size_invalid`, there is no `standard` default. Amended 2026-12-15 (owner decision, KONZEPT E-84 point 2, ADR-1085 addendum): without a declaration and without `cpus` a request gets 1 core, the default the hub names; only an invalid size is refused.
+§3 chooses no named size, the VM has the declared or requested cores; §5 is replaced: without a declaration and without `cpus` a request is refused with `vm_size_invalid`, there is no `standard` default.
+Amended 2026-12-15 (owner decision, KONZEPT E-84 point 2, ADR-1085 addendum): without a declaration and without `cpus` a request gets 1 core, the default the hub names; only an invalid size is refused.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no

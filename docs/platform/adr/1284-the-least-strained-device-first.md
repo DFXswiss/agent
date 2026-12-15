@@ -38,11 +38,15 @@ A third path is no new session at all: the work VMs of a session start on its ow
    Its targets are only the devices with room for the task (ADR-631) that have a free slot or a ready pool VM and are strictly less strained than the full device (`early_candidates`, `strain_key`).
    Against flapping: 60 s of waiting, a target that is clearly better by that order, the move cooldown of ADR-631 (`marks.MOVE_COOLDOWN`), and nothing recorded before 600 s when no such target exists, so the rule of ADR-953 keeps its rows and its outcomes from 600 s on.
 6. **No switch** (the owner's rule of 2026-12-15 through the orchestrator, in its words: "a bug fix never sits behind a feature switch"; placing work on a full device while others have room is a bug).
-   The hub switch `AGENT_HUB_CAPACITY_MOVE` (`HubConfig.capacity_move`) is removed from every code path: the least loaded placement, a child leaving a strained parent device, the moves of ADR-631 off a short device (the job, the prompt path, the end of a turn), the held prompts and refused operations of a moving task, the release requests and `capacity_move: {api: 1}` in every device state, and the early moves of decision 5 are always on, in every environment.
+   The hub switch `AGENT_HUB_CAPACITY_MOVE` (`HubConfig.capacity_move`) is removed from every code path.
+   Always on, in every environment: the least loaded placement, a child leaving a strained parent device, the moves of ADR-631 off a short device (the job, the prompt path, the end of a turn), the held prompts and refused operations of a moving task.
+   So are the release requests, `capacity_move: {api: 1}` in every device state and the early moves of decision 5.
    A hub whose environment still sets the variable starts, ignores it and names it once as retired (`agent_hub.config.RETIRED_VARIABLES`); no operator has to do anything for it.
    This amends ADR-631 (its gate), ADR-953 (its "whatever the gate says"), ADR-775 section 3 (`outside_claims` needs only the log login) and every older text that names the switch.
 
-The same day the owner decided the other half of the task through the orchestrator, in the owner's words: „wenn man nichts mitgibt bekommt man 1 Kern“ - default = 1 core when no size is given, for every guest, recorded in [KONZEPT E-84](../KONZEPT.md#e-84) point 2 (also in `CONTRIBUTING.md` and `REVIEW.md`) and carried out by the [ADR-1085 addendum of 2026-12-15](1085-vm-sizes-are-cpu-packages.md#addendum-2026-12-15-sessions-of-an-older-guest): the hub names the size (`default_cpus` of the device state), the runner only applies it.
+The same day the owner decided the other half of the task through the orchestrator, in the owner's words: „wenn man nichts mitgibt bekommt man 1 Kern“ - default = 1 core when no size is given, for every guest.
+It is recorded in [KONZEPT E-84](../KONZEPT.md#e-84) point 2 (also in `CONTRIBUTING.md` and `REVIEW.md`).
+The [ADR-1085 addendum of 2026-12-15](1085-vm-sizes-are-cpu-packages.md#addendum-2026-12-15-sessions-of-an-older-guest) carries it out: the hub names the size (`default_cpus` of the device state), the runner only applies it.
 
 The device class does not enter the key: the counters already say what a device of class M5 or M6 can hold (its slots and RAM follow from its own budget and, for M5, its overcommit), and `offered_sql` keeps a device whose class does not offer the session VM's size out before the judgment.
 
