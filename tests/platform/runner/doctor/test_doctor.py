@@ -188,7 +188,7 @@ def case(
     # the installation's absolute path of the second program (`install.hosttools.ensure_program`) lies below `/`;
     # here the fixed command (no device setting) names the same place below the test's directory, and the program is a
     # script there
-    monkeypatch.setattr(checks, "PROGRAM_LOGIN_ARGV", (str(built.program_path), *PROGRAM_ARGS))
+    monkeypatch.setattr(config_module, "PROGRAM_LOGIN_ARGV", (str(built.program_path), *PROGRAM_ARGS))
     built.program()
     # the shared test server admits every login; here it stands for a device's own cluster, which asks for the
     # password (the doctor with a real one: `test_the_store_check_asks_the_running_server`)
@@ -922,7 +922,7 @@ def test_the_program_login_command_is_no_setting(case: Case) -> None:
     """The login command is fixed in the code (`config.PROGRAM_LOGIN_ARGV`, E-76): a variable of the former name is
     refused like every unknown one, so no device can point the check or the login elsewhere."""
     assert "OPENAI_LOGIN_ARGV" not in config_module.NAMES
-    assert config_module.PROGRAM_LOGIN_ARGV[1:] == PROGRAM_ARGS
+    assert (str(case.program_path), *PROGRAM_ARGS) == config_module.PROGRAM_LOGIN_ARGV  # the fixture's patch
     case.env["AGENT_RUNNER_OPENAI_LOGIN_ARGV"] = json.dumps([str(case.program_path), "login"])
     code, _out, err = case.cli("doctor")
     assert code != 0

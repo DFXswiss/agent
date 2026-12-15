@@ -117,9 +117,7 @@ def text(found: Kit) -> str:
 
 
 @pytest.mark.parametrize("program", [None, SECOND])
-def test_the_next_model_request_succeeds_after_a_restart_of_guest_api(
-    store_dsn: str, program: str | None
-) -> None:
+def test_the_next_model_request_succeeds_after_a_restart_of_guest_api(store_dsn: str, program: str | None) -> None:
     """Also for the second program's direct path (owner decision of 2026-12-14): its key is provisioned again the
     same way and reaches no log line."""
 

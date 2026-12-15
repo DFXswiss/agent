@@ -138,9 +138,10 @@ import httpx
 import psycopg
 from psycopg import sql
 
+from agent_runner import config as runner_config
 from agent_runner import files
 from agent_runner.central import role
-from agent_runner.config import DEFAULT_LOGIN_ARGV, PREFIX, PROGRAM_LOGIN_ARGV, Config
+from agent_runner.config import DEFAULT_LOGIN_ARGV, PREFIX, Config
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.platform import verify_platform_log
@@ -592,7 +593,7 @@ def check_program_login_cli(config: Config, search_path: str, timeout: float) ->
     """`program_login_cli` (module docstring); the lookup the login makes (`login.program_login`), which never uses
     `search_path` for the absolute fixed command."""
     missing = Check(PROGRAM_LOGIN_CLI, FAIL, "program_login_cli_missing")
-    program = resolved(PROGRAM_LOGIN_ARGV, search_path)  # the lookup of the feature `login.program` as well
+    program = resolved(runner_config.PROGRAM_LOGIN_ARGV, search_path)  # the lookup of the feature `login.program` too
     if program is None:
         return missing
     try:

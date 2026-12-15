@@ -133,9 +133,7 @@ async def renew_the_program_login(env: Env) -> None:
 
 
 @pytest.mark.parametrize("program", [None, SECOND])
-def test_no_secret_leaves_the_gateway_path(
-    store_dsn: str, program: str | None
-) -> None:
+def test_no_secret_leaves_the_gateway_path(store_dsn: str, program: str | None) -> None:
     secrets = (KEY, API_KEY, TOKEN) if program is None else (KEY, OPENAI_KEY, OPENAI_TOKEN, RENEWED_TOKEN)
     assert all(any(marker in secret for marker in MARKERS) for secret in (*secrets, RENEWED_REFRESH))
     kinds = RECORD_KINDS[program]

@@ -3379,12 +3379,15 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   `order_invalid`.
   A start makes the check of production logs (`outside`, ADR-775 §3): the models are not Anthropic's.
 - **Program of the session.**
-  Every provisioning keeps the program the session runs (`runner.session.agent_program`,
-  migration `20261214074500_session_agent_program`, `model.access.remember`).
+  Every provisioning keeps the program the session runs, a start or resume as well as a renewal that follows an order
+  (`runner.session.agent_program`, migration `20261214074500_session_agent_program`, `model.access.remember`,
+  `model.gateways.taken`); kept once, never replaced.
+  The migration gives every session provisioned before it (`model_access` set) the first program: no device offered
+  the second program before this release (its attack-suite gate is not passed).
   The read of production logs counts a
   session as Anthropic only while that column names the first program, whatever its access kind (`loki.reads.
-  task_outside`; NULL, also for a session provisioned before the migration until its next start or resume, counts as
-  outside); the hub's own check counts a task pinned to another program as outside (`agent_hub.loki.service.
+  task_outside`; NULL - a session not provisioned yet, or a row written without a program - counts as outside); the
+  hub's own check counts a task pinned to another program as outside (`agent_hub.loki.service.
   OTHER_PROGRAM`).
   The renewal and the withdrawal take the session's family from that column first, so a session the
   hub no longer lists is withdrawn with its own family's body (`model.gateways.family_of_session`).

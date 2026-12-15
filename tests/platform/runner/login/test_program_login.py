@@ -144,8 +144,10 @@ def stored(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, dict[str, An
 
 def run(flow: Flow) -> None:
     """`program_login` with the test's double in place of the fixed login command (no device setting names it)."""
+    from agent_runner import config  # noqa: PLC0415
+
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(program_login, "PROGRAM_LOGIN_ARGV", flow.argv)
+        patch.setattr(config, "PROGRAM_LOGIN_ARGV", flow.argv)
         asyncio.run(program_login.program_login(flow))  # type: ignore[arg-type]
 
 
@@ -155,7 +157,6 @@ def test_the_login_command_is_the_installed_pinned_build() -> None:
     from agent_runner import config  # noqa: PLC0415
     from agent_runner.install.layout import Layout  # noqa: PLC0415
 
-    assert program_login.PROGRAM_LOGIN_ARGV is config.PROGRAM_LOGIN_ARGV
     assert config.PROGRAM_LOGIN_ARGV[0] == str(Layout().program_login())
     assert Path(config.PROGRAM_LOGIN_ARGV[0]).is_absolute()
     assert config.PROGRAM_LOGIN_ARGV[1:] == ("-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")

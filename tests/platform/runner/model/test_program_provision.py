@@ -163,15 +163,17 @@ def test_the_direct_path_has_no_device_setting(tmp_path: Path) -> None:
 
     assert config.PROGRAM_TOKEN_URL == "https://auth.openai.com/oauth/token"
     program = "/Library/Application Support/DFXAgentRunner/host/bin/codex"  # the pinned build of the installation
-    assert config.PROGRAM_LOGIN_ARGV == (program, "-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")
+    assert config.PROGRAM_LOGIN_ARGV[0] == program
+    assert config.PROGRAM_LOGIN_ARGV[1:] == ("-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")
     base = {"AGENT_RUNNER_HOME": str(tmp_path)}
     found = config.load_config(base, platform="darwin", require=frozenset())
     assert not any("OPENAI" in name for name in config.environment(found))
     former = ("MODEL_UPSTREAM_OPENAI", "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION", "OPENAI_LOGIN_ARGV", "OPENAI_TOKEN_URL")
     assert not set(former) & set(config.NAMES)
     for name in former:  # an unknown variable is refused, so no device points the direct path elsewhere
+        changed = {**base, f"AGENT_RUNNER_{name}": "https://x.example"}
         with pytest.raises(RunnerError):
-            config.load_config({**base, f"AGENT_RUNNER_{name}": "https://x.example"}, platform="darwin", require=frozenset())
+            config.load_config(changed, platform="darwin", require=frozenset())
 
 
 def test_the_anthropic_access_kinds_stay_the_first_programs() -> None:

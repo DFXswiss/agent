@@ -13,8 +13,8 @@ are removed.
   (`codex-<system>-<arch>`, for example `codex-darwin-arm64`; `device_build`). The tarball holds one member named
   like the tarball without `.tar.gz` (`codex-aarch64-apple-darwin`); it is installed into `host/codex-<sha12>/codex`
   and linked as `host/bin/codex`, the absolute path of the runner's fixed login command (`config.PROGRAM_LOGIN_ARGV`,
-  no device setting), so the login never runs a program of the device's own `PATH`. A device whose build has no entry installs nothing
-  (`not_pinned`) and its `agent-runner doctor` fails `program_login_cli`.
+  no device setting), so the login never runs a program of the device's own `PATH`. A device whose build has no entry
+  installs nothing (`not_pinned`) and its `agent-runner doctor` fails `program_login_cli`.
 """
 
 from __future__ import annotations

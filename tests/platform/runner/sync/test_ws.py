@@ -767,11 +767,10 @@ PROGRAM_LOGINS = SimpleNamespace(login_argv=None, golden_template=None)
 def installed(monkeypatch: pytest.MonkeyPatch, program: Path) -> Path:
     """The fixed login command of the second program pointed at `program` (where the installation would put it), for
     the announcement and for the doctor check."""
-    from agent_runner.doctor import checks  # noqa: PLC0415
+    from agent_runner import config  # noqa: PLC0415
 
     argv = (str(program), "-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")
-    monkeypatch.setattr(ws_module, "PROGRAM_LOGIN_ARGV", argv)
-    monkeypatch.setattr(checks, "PROGRAM_LOGIN_ARGV", argv)
+    monkeypatch.setattr(config, "PROGRAM_LOGIN_ARGV", argv)
     return program
 
 
@@ -785,8 +784,7 @@ def test_login_program_is_announced_only_while_the_programs_login_command_resolv
 
     host = SimpleNamespace(env={"PATH": str(tmp_path)})
     # the real command is the absolute path of the installation, never a name looked up in the daemon's `PATH`
-    assert ws_module.PROGRAM_LOGIN_ARGV is config.PROGRAM_LOGIN_ARGV
-    assert Path(ws_module.PROGRAM_LOGIN_ARGV[0]).is_absolute()
+    assert Path(config.PROGRAM_LOGIN_ARGV[0]).is_absolute()
     program = installed(monkeypatch, tmp_path / "program")
     assert ws_module.PROGRAM_LOGIN == "login.program"
     assert ws_module.program_login_ready(SimpleNamespace()) is False  # no daemon configuration: no login runs here

@@ -868,7 +868,7 @@ def test_a_renewal_that_follows_an_order_keeps_the_sessions_program(store_dsn: s
         async with found.env.pool.connection() as conn:
             row = await (await conn.execute(program_sql, (sid,))).fetchone()
         assert row is not None
-        return row[0]
+        return None if row[0] is None else str(row[0])
 
     async def set_program(found: FKit, sid: str, program: str | None) -> None:
         async with found.env.pool.connection() as conn:
@@ -878,14 +878,14 @@ def test_a_renewal_that_follows_an_order_keeps_the_sessions_program(store_dsn: s
         sid = await started(found, 1, on_file("a"))
         assert await program_of(found, sid) == "claude-code"  # the start keeps it
         await set_program(found, sid, None)
-        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        found.set_desired(obeying(listed(1, order(2))))  # the owner's own record: in place, the row follows
         await renew(found, sid)
-        assert f"order_access session_id={sid} seq=2 access=operator" in found.log()
+        assert f"order_access session_id={sid} seq=2 access=subscription" in found.log()
         assert await program_of(found, sid) == "claude-code"
         await set_program(found, sid, "another-program")
-        found.set_desired(obeying(listed(1, order(3))))
+        found.set_desired(obeying(listed(1, on_file("a", 3))))  # back to the organization's subscription
         await renew(found, sid)
-        assert f"order_access session_id={sid} seq=3 access=subscription" in found.log()
+        assert await runs_on(found, sid) == (("operator", limits.operator_key("a")), None)
         assert await program_of(found, sid) == "another-program"
 
     case(store_dsn, tmp_path, body)

@@ -57,8 +57,8 @@ from urllib.parse import quote
 from websockets.asyncio.client import connect as _ws_connect
 from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
+from agent_runner import config as runner_config
 from agent_runner import hardware
-from agent_runner.config import PROGRAM_LOGIN_ARGV
 from agent_runner.sync import outbox
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.extensions import ConnectHook, HeartbeatSection
@@ -224,7 +224,7 @@ def program_login_ready(context: Any) -> bool:
     if PROGRAM_LOGIN_KIND not in login_requests.HANDLERS:
         return False
     env = getattr(getattr(context, "host", None), "env", None) or {}
-    return relay.resolved(PROGRAM_LOGIN_ARGV, str(env.get("PATH", ""))) is not None
+    return relay.resolved(runner_config.PROGRAM_LOGIN_ARGV, str(env.get("PATH", ""))) is not None
 
 
 def features(context: Any) -> tuple[str, ...]:

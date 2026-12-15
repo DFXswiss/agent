@@ -50,7 +50,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from agent_runner.config import PROGRAM_LOGIN_ARGV
+from agent_runner import config as runner_config
 from agent_runner.credentials.cache import CredentialUnavailable, put
 from agent_runner.identity import ensure_private_dir
 from agent_runner.login.pty import PtyProcess, SpawnFailed
@@ -240,7 +240,8 @@ async def program_login(flow: Flow) -> None:
     context = flow.context
     config = context.config
     opts = options(context)
-    session = ProgramLogin(config.tmp_dir, flow.id, PROGRAM_LOGIN_ARGV, context.host.env.get("PATH", ""))
+    argv = runner_config.PROGRAM_LOGIN_ARGV  # fixed in the code, no device setting
+    session = ProgramLogin(config.tmp_dir, flow.id, argv, context.host.env.get("PATH", ""))
     try:
         url, code = await session.start(opts.url_wait)
         _line(flow, "started kind=openai_subscription")

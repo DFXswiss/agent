@@ -848,7 +848,9 @@ def test_the_agent_program_migration_keeps_production_logs_readable_for_the_firs
         conn.execute(insert, (uid(), waiting_task, org, wg, "requested", None))
     migrate(runner_dsn)
     with psycopg.connect(runner_dsn, autocommit=True) as conn:
-        found = dict(conn.execute("SELECT task_id::text, agent_program FROM runner.session").fetchall())
+        found: dict[str, str | None] = dict(
+            conn.execute("SELECT task_id::text, agent_program FROM runner.session").fetchall()
+        )
         assert found == {read_task: "claude-code", waiting_task: None}
         conn.execute(insert, (uid(), later_task, org, wg, "running", "subscription"))  # no program written
 
