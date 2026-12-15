@@ -47,7 +47,8 @@ While both switches `start_device_capacity` and `device_capacity_charts` are on,
 3. below it the hourly charts of the used device capacity (`RunnerHoursChart`, section 3), open;
 4. the overview of the tasks of ADR-1189 §9.
 
-The part of the devices (`web/src/ui/screens/monitoring/StartDeviceCapacity.tsx`) is a chunk of its own, loaded only while the switch is on, so the code of the start page and the first load of the app do not grow by the charts.
+The part of the devices (`web/src/ui/screens/monitoring/StartDeviceCapacity.tsx`) belongs to the lazily loaded chunk of the screens, like the start page itself, so the first load of the app (the chunk `start`) does not grow by it; the chart code (uPlot) loads on first use as on the monitoring page.
+A chunk of its own is not possible there: the release build refuses a dynamic import inside the chunk of the screens (`web/build/chunks.ts`).
 While the switch is off, the start page is as ADR-1189 describes it and reads nothing of this ADR.
 
 ### 2. Rights

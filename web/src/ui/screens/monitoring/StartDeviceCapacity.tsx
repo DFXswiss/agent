@@ -5,8 +5,8 @@
 // capacity (`RunnerHoursChart`, the same component as on the monitoring page). Open, not closed as on the monitoring
 // page: the start page shows its two charts at once (ADR-1189 section 1 for the chart of the subscriptions).
 //
-// Loaded as a chunk of its own by the start page (`NetFreeScreen`), only while the switch is on, so the start page's
-// own code does not grow by the charts. It reads what the monitoring page reads with the same rights - a member of the
+// Part of the lazily loaded chunk of the screens, like the start page (`NetFreeScreen`) that shows it, so the first load
+// of the app does not grow by it; the chart code (uPlot) loads on first use as on the monitoring page. It reads what the monitoring page reads with the same rights - a member of the
 // organization, the workgroups the member reads -, and shows nothing until the organization is known as one the user
 // is a member of.
 import '../../../core/i18n/lazy/monitoring';
@@ -39,5 +39,3 @@ export function StartDeviceCapacity({ org }: { readonly org: string }) {
     </section>
   );
 }
-
-export default StartDeviceCapacity;

@@ -1352,7 +1352,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The heading "Subscriptions: net free" (`home.netfree.heading`) stands above item 2.
   After item 3 stands the part `home.devices`: the heading "Devices: net free" (`home.devices.heading`) with the link "Open monitoring" to `/o/:org/monitoring` (`home.devices.link`), the chart "Net free over time" of the devices and below it the two hourly charts of the used device capacity.
   Each is the component of the monitoring page (§9.1) with its read, its range switch and its range in the address, open.
-  The part is a chunk of its own, loaded only while the switch is on; it reads `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-hours` with the rights of the monitoring page, and shows nothing while the organization's log is not verified for the user.
+  The part belongs to the lazily loaded chunk of the screens like the start page (§12.2), and its chart code loads on first use; it reads `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-hours` with the rights of the monitoring page, and shows nothing while the organization's log is not verified for the user.
 
   The page reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range), and the counters of the situation view (`GET /v1/me/attention/summary`), and nothing more.
   The components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", and nothing is computed in the browser.
