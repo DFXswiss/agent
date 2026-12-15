@@ -163,12 +163,11 @@ def test_a_request_signed_by_ssh_keygen_verifies_at_the_hub(tmp_path: Path) -> N
     target = CASES["target"]
     path = f"/v1/deploy-targets/{target}/status"
     nonce = "ab" * 16
-    text = mailbox.device_request_text("PUT", path, target, "2026-12-15T09:00:10Z", nonce, b'{"x":1}')
+    signed = {"method": "PUT", "path": path, "target": target, "time": "2026-12-15T09:00:10Z", "nonce": nonce}
     message = tmp_path / "request.txt"
-    message.write_bytes(text)
+    message.write_bytes(mailbox.device_request_text(**signed, body=b'{"x":1}'))
     assert _keygen("-Y", "sign", "-q", "-f", str(key), "-n", sshsig.NS_HUB, str(message)).returncode == 0
     armored = (tmp_path / "request.txt.sig").read_text(encoding="ascii")
-    signed = {"method": "PUT", "path": path, "target": target, "time": "2026-12-15T09:00:10Z", "nonce": nonce}
     signature = sshsig.header_value(armored)
     mailbox.verify_device_request(**signed, body=b'{"x":1}', signature=signature, device_sig_raw=raw)
     with pytest.raises(CryptoError) as refused:

@@ -228,7 +228,7 @@ def verify_device_body(header: dict[str, object], body: dict[str, object], devic
     return text
 
 
-def device_request_text(method: str, path: str, target: str, time: str, nonce: str, body: bytes) -> bytes:
+def device_request_text(*, method: str, path: str, target: str, time: str, nonce: str, body: bytes) -> bytes:
     """The text a device signs for one hub request (ADR-849 section 3.6), in the namespace `dfx-deploy-hub`."""
     if method not in METHODS or not PATH_RE.fullmatch(path):
         fail("header_invalid")
@@ -253,6 +253,6 @@ def verify_device_request(
 ) -> None:
     """The signature check of section 3.6: the header `X-Deploy-Signature` verifies with the target's device key in
     `dfx-deploy-hub` over the text rebuilt from the request. Clock and nonce are the route's checks."""
-    text = device_request_text(method, path, target, time, nonce, body)
+    text = device_request_text(method=method, path=path, target=target, time=time, nonce=nonce, body=body)
     blob = sshsig.blob_of_header(signature)
     sshsig.verify_ed25519(blob, text, device_sig_raw, sshsig.NS_HUB)

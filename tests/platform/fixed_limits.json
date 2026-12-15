@@ -518,6 +518,15 @@
    "MAX_VM_MINUTES": "time",
    "MAX_VM_SESSIONS": "answer"
   },
+  "src/agent_hub/deploy/mailbox.py": {
+   "MAX_BODY_BYTES": "size",
+   "MAX_SKEW": "time",
+   "MAX_TEXT": "size",
+   "MAX_VALIDITY": "time"
+  },
+  "src/agent_hub/deploy/sshsig.py": {
+   "MAX_SIGNATURE_BYTES": "size"
+  },
   "src/agent_hub/device/enroll.py": {
    "MAX_COUNT": "integer"
   },

@@ -32,7 +32,7 @@ Does not change the correction of 2026-12-14 of [ADR-758](758-three-environments
 - **Approval rule.**
   [E-11](../KONZEPT.md#e-11) and [ADR-079](079-no-approval-as-precondition.md) forbid approvals the platform invents as a precondition.
   This is not one: the device demands it, and it protects third parties (the services the device runs); the platform makes the existing approval reachable without a terminal.
-- **Verified on 2026-12-08** with OpenSSH 10.3 (`ssh-keygen -Y verify`), a software P-256 key standing in for the authenticator, and again in DFXServer/dfxstuff#46 with OpenSSH 9.6:
+- **Verified on 2026-12-08** with OpenSSH 10.3 (`ssh-keygen -Y verify`), a software P-256 key standing in for the authenticator, and again on 2026-12-09 with OpenSSH 9.6:
   - A passkey with ES256 maps to an OpenSSH public key of type `sk-ecdsa-sha2-nistp256@openssh.com` whose `application` string is the WebAuthn RP ID.
   - The WebAuthn challenge is the exact SSHSIG signed-data blob `"SSHSIG" || string(namespace) || string("") || string("sha512") || string(SHA512(message))`.
   - The assertion is wrapped as an armored SSHSIG whose inner signature is `string(type) || string(mpint r || mpint s) || byte(flags) || uint32(counter) || string(origin) || string(clientDataJSON) || string(extensions = "")`, with the type `webauthn-sk-ecdsa-sha2-nistp256@openssh.com`.
@@ -128,7 +128,7 @@ dfx-deploy-approval-v1
 repository DFXswiss/backend
 environment prd
 branch main
-target dfxcoreprd/api/dfx-api
+target prd-host/api/dfx-api
 commit 0123456789abcdef0123456789abcdef01234567
 base fedcba9876543210fedcba9876543210fedcba98
 rollback no
@@ -197,7 +197,7 @@ A device request carries three headers; the hub refuses a device request without
 
 - `X-Deploy-Time`: the device's UTC time, `YYYY-MM-DDTHH:MM:SSZ`;
 - `X-Deploy-Nonce`: 32 lower-case hex characters, random per request;
-- `X-Deploy-Signature`: the SSHSIG blob in standard base64 on one line (the armored signature without its two armor lines and without line breaks), made with `ssh-keygen -Y sign -n dfx-deploy-hub` over this text:
+- `X-Deploy-Signature`: the SSHSIG blob in standard base64 on one line, at most 16384 characters (the armored signature without its two armor lines and without line breaks), made with `ssh-keygen -Y sign -n dfx-deploy-hub` over this text:
 
 ```
 dfx-deploy-hub-request-v1

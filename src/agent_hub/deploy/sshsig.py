@@ -10,7 +10,6 @@ structure and `signature_invalid` for a key, namespace or signature that does no
 from __future__ import annotations
 
 import base64
-import binascii
 import hashlib
 import re
 import struct
@@ -103,13 +102,9 @@ def ed25519_key_line(public_raw: bytes) -> str:
 def _b64(text: str) -> bytes:
     if not _B64_RE.fullmatch(text) or len(text) % 4:
         fail("header_invalid")
-    raw: bytes | None
-    try:
-        raw = base64.b64decode(text, validate=True)
-    except binascii.Error:
-        raw = None
-    # `fail` outside the except block, so the refusal carries no context (agent_hub.crypto.errors.fail)
-    if raw is None or base64.b64encode(raw).decode("ascii") != text:
+    # the alphabet, the padding at the end only and a length of a multiple of 4 leave nothing b64decode refuses
+    raw = base64.b64decode(text, validate=True)
+    if base64.b64encode(raw).decode("ascii") != text:
         fail("header_invalid")
     return raw
 
@@ -148,9 +143,9 @@ def blob_of_armored(armored: str) -> bytes:
 
 
 def blob_of_header(value: str) -> bytes:
-    """The SSHSIG blob of the header `X-Deploy-Signature` (standard base64 on one line)."""
+    """The SSHSIG blob of the header `X-Deploy-Signature` (standard base64 on one line, a malformed header form)."""
     if len(value) > MAX_SIGNATURE_BYTES:
-        fail("size_exceeded")
+        fail("header_invalid")
     return _b64(value)
 
 

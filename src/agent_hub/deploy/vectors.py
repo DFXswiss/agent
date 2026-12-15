@@ -38,7 +38,7 @@ REQUEST_TEXT = (
     "repository DFXswiss/backend\n"
     "environment prd\n"
     "branch main\n"
-    "target dfxcoreprd/api/dfx-api\n"
+    "target prd-host/api/dfx-api\n"
     "commit 0123456789abcdef0123456789abcdef01234567\n"
     "base fedcba9876543210fedcba9876543210fedcba98\n"
     "rollback no\n"
@@ -49,7 +49,7 @@ REQUEST_TEXT = (
 )
 STATUS_TEXT = (
     "dfx-deploy-status-v1\n"
-    "target dfxcoreprd/api/dfx-api\n"
+    "target prd-host/api/dfx-api\n"
     "time 2026-12-15T09:02:00Z\n"
     "deployed fedcba9876543210fedcba9876543210fedcba98\n"
     "request none\n"
@@ -198,7 +198,7 @@ def _entries(keys: Json, signed: Json) -> Json:
 def _request(method: str, path: str, label: str, body: bytes) -> Json:
     """One device request to the hub, signed as `ssh-keygen -Y sign -n dfx-deploy-hub` signs it."""
     nonce = fixed(f"deploy/nonce/{label}", 16).hex()
-    text = mailbox.device_request_text(method, path, TARGET, SIGNED_AT, nonce, body)
+    text = mailbox.device_request_text(method=method, path=path, target=TARGET, time=SIGNED_AT, nonce=nonce, body=body)
     armored = sshsig.sign_ed25519(_sig_key("device"), text, sshsig.NS_HUB)
     return {
         "body": body.decode("ascii"),
