@@ -159,6 +159,7 @@ PROTECTED_PATHS = (
     "src/agent_runner/github/approval-policy.json",
     "src/agent_runner/github/approval_gate.py",
     "src/agent_runner/github/merge.py",
+    "src/agent_runner/github/merge_release.py",
     "src/agent_runner/crypto/prnotice.py",
     "src/agent_runner/reviews/criteria.py",
     "src/agent_runner/store/migrations/*_auto_merge*.sql",

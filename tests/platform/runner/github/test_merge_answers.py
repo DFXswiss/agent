@@ -3,7 +3,10 @@ GitHub's answers (a mock transport), and the push guard of the merge rules."""
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +16,7 @@ import httpx
 import pytest
 
 from agent_hub.operations import releases
-from agent_runner.github import access, merge, push
+from agent_runner.github import access, merge, merge_release, push
 from agent_runner.github.client import GitHubOptions
 from agent_runner.operations.extensions import CheckFailed, PrecheckResult
 from agent_runner.operations.settings import MergeCriteria
@@ -147,7 +150,7 @@ def test_the_hub_refuses_a_release_on_the_facts_of_the_pre_check(
     store_dsn: str, tmp_path: Path, found: dict[str, Any], facts: tuple[bool | None, bool | None]
 ) -> None:
     """Owner order of 2026-12-14 (#1223): the platform merges no release. The device's pre-check reads the branches and
-    names the facts against the hub's names (`merge.release_facts`), the hub refuses (`merge_release_base`), and
+    names the facts against the hub's names (`merge_release.release_facts`), the hub refuses (`merge_release_base`), and
     nothing is merged; the device refuses nothing itself (ADR-820)."""
     calls: list[str] = []
 
@@ -216,21 +219,38 @@ def test_the_executor_merges_only_the_branches_the_hub_checked(
 def test_the_facts_and_the_names() -> None:
     """`release_names` reads the hub's names without case, None from a hub that names none or names them out of form;
     `release_facts` of branches that do not tell anything is unknown, never a pass."""
-    names = merge.release_names(DESIRED)
+    names = merge_release.release_names(DESIRED)
     assert names == (frozenset({"staging", "main"}), frozenset({"develop", "staging", "main"}))
     for desired in (None, {}, {"limits": 3}, {"limits": {"api": 3}}, {"limits": {**NAMES, "release_heads": [1]}}):
-        assert merge.release_names(desired) is None
-    assert merge.release_names({"limits": {**NAMES, "release_bases": ["MAIN"]}}) == (
+        assert merge_release.release_names(desired) is None
+    assert merge_release.release_names({"limits": {**NAMES, "release_bases": ["MAIN"]}}) == (
         frozenset({"main"}),
         frozenset({"develop", "staging", "main"}),
     )
     assert names is not None
-    assert merge.release_facts(None, names) == {"base_release": None, "head_release": None}
-    assert merge.branches_of({"head": "x", "base": None}, REPO) == {
+    assert merge_release.release_facts(None, names) == {"base_release": None, "head_release": None}
+    assert merge_release.branches_of({"head": "x", "base": None}, REPO) == {
         "base_ref": None,
         "head_ref": None,
         "same_repo": None,
     }
+
+
+@pytest.mark.parametrize(
+    "module", ["agent_runner.operations.pipeline", "agent_runner.operations.register", "agent_runner.github.merge"]
+)
+def test_the_release_facts_import_without_a_cycle(module: str) -> None:
+    """The registration and the pipeline read the release facts from `merge_release`, which imports nothing of the
+    runner: `merge` reaches back into the pipeline (`keeper_migrations` -> `merge_base` -> `archives` -> `snapshot` ->
+    `pipeline.existing`), so a module-level import of `merge` there fails in a fresh interpreter."""
+    found = subprocess.run(
+        [sys.executable, "-c", f"import {module}"], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert found.returncode == 0, found.stderr
+    tree = ast.parse(Path(merge_release.__file__).read_text(encoding="utf-8"))
+    imported = {str(node.module) for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    imported |= {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+    assert sorted(imported) == ["__future__", "collections.abc", "typing"]
 
 
 @pytest.mark.parametrize(

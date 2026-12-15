@@ -1238,6 +1238,7 @@ GATE = (
     "src/agent_runner/github/approval-policy.json",
     "src/agent_runner/github/approval_gate.py",
     "src/agent_runner/github/merge.py",
+    "src/agent_runner/github/merge_release.py",
     "src/agent_runner/crypto/prnotice.py",
     "src/agent_runner/reviews/criteria.py",
     "src/agent_runner/store/migrations/20261211125621_auto_merge_attempt.sql",
@@ -2617,7 +2618,7 @@ def test_the_facts_are_read_with_the_merge_account_and_any_failure_is_none(monke
     ) -> Any:
         assert (client, pool, settings, target, order) == (merger.client, "pool", SETTINGS, TARGET, ORDER)
         assert gate is None  # no gated repository on this device (`merge.gate_of`)
-        assert names == NAMES  # the release branches of the hub's desired state (`merge.release_names`)
+        assert names == NAMES  # the release branches of the hub's desired state (`merge_release.release_names`)
         found = answers.pop(0)
         if isinstance(found, BaseException):
             raise found

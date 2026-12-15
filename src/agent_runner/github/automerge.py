@@ -116,7 +116,7 @@ request by default; its facts carry eight more, each measured and never judged h
 so an older hub, whose contract forbids an unknown fact, never gets one):
 
 - `head_release`: the head is a branch of the same repository named in the hub's `limits.release_heads`, without
-  case (`merge.release_facts`); true when the hub names none or the head's repository does not read;
+  case (`merge_release.release_facts`); true when the hub names none or the head's repository does not read;
 - `review1`: the first run the guard counts on the head (`select_review_comment`, `review1_of`): `clean` with defects
   0, `defects` with any, `missing` without one or when the review's facts do not read;
 - `guard_source`: `approval` where the shipped approval policy removed the repository's guard (the fact `guard` is
@@ -211,6 +211,7 @@ from agent_runner.github import (
     approval_policy,
     keeper,
     merge,
+    merge_release,
     migration_numbers,
     ops,
     pull_text,
@@ -237,7 +238,7 @@ MAX_CLASS_PATTERNS = 64
 CLASS_PATTERN_RE = re.compile(r"^[ -~]{1,255}$")
 DEFAULT_BASES = ("develop",)
 MIGRATIONS = "agent/migrations"
-MERGE_TYPE = merge.TYPE
+MERGE_TYPE = merge_release.TYPE
 """The scope of the merge call's client (`app.WANTED`: `contents: write`): the type of `github.merge`."""
 ORDERED_METHODS = ("merge", "squash")
 """The merge methods an attempt may name (the hub's choice, `auto_merge_order.merge_method`)."""
@@ -1380,7 +1381,7 @@ async def read_facts(
 ) -> Read:
     """The facts of the pull request's current head (module docstring); `GitHubError`, `Unread` or `Moved` when there
     are none. `gate`: the merge gate of agent CI of a gated repository (`merge.gate_of`); `names`: the release branches
-    the hub sends (`merge.release_names`; None: `head_release` is true)."""
+    the hub sends (`merge_release.release_names`; None: `head_release` is true)."""
     repo, number = target.repo, target.number
     pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE)
@@ -1392,7 +1393,7 @@ async def read_facts(
     own_protected = _listed(section, "protected_paths", ())
     excluded = _listed(config.get("a38"), "exclude", ())
     rule_bases = release_rule_bases()
-    measured = None if names is None else merge.release_facts(merge.branches_of(pull, repo), names)
+    measured = None if names is None else merge_release.release_facts(merge_release.branches_of(pull, repo), names)
     facts: dict[str, Any] = {
         "open": pull.get("state") == "open" and pull.get("merged") is not True,
         "draft": pull.get("draft") is True,
@@ -1577,7 +1578,7 @@ async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None
                 target=target,
                 order=order,
                 gate=gate,
-                names=merge.release_names(env.desired),
+                names=merge_release.release_names(env.desired),
             )
     except Exception as exc:  # no facts: the hub's reason is `unread`, nothing merges
         env.log(f"runner.github auto_merge unread session_id={target.session_id} error={type(exc).__name__}")
