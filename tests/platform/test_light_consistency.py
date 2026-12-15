@@ -1,7 +1,7 @@
 """The fast consistency tests run in the light check `platform-pr-check` (CONTRIBUTING.md "Heavy test suites").
 
 A test file that checks repository files - alone, together with the code they describe or through a double on the
-loopback interface - needs no PostgreSQL, browser, Docker or internet and passes in at most 30 s in one process runs in
+loopback interface - needs no PostgreSQL, browser, Docker or internet and passes in at most 60 s in one process runs in
 the job `check` of `platform-pr-check.yml`, the required check of every pull request: every test of
 `tests/platform/light-consistency.json` through `scripts/light_consistency.py`. These tests keep the list, the script
 and the job in step: the list is exactly `LISTED` (a test leaves the light job only together with a change of this
@@ -43,6 +43,7 @@ TOOL = _script()
 
 LISTED = {
     "platform": [
+        "tests/platform/contracts/test_audit_details.py",
         "tests/platform/contracts/test_common.py",
         "tests/platform/contracts/test_ctr02.py",
         "tests/platform/contracts/test_ctr03.py",
@@ -90,6 +91,7 @@ LISTED = {
         "tests/platform/test_agent_ci_check.py",
         "tests/platform/test_agent_parity.py",
         "tests/platform/test_agent_person_parity.py",
+        "tests/platform/test_ci_start_rule.py",
         "tests/platform/test_contracts_version.py",
         "tests/platform/test_coverage_config.py",
         "tests/platform/test_derived_files.py",
@@ -118,7 +120,6 @@ LISTED = {
         "tests/platform/test_runner_only_hosts_vms.py",
         "tests/platform/test_skeleton.py",
         "tests/platform/test_text_only.py",
-        "tests/platform/test_threadcheck.py",
         "tests/platform/test_without_person.py",
         "tests/platform/tool/test_modes.py",
         "tests/platform/tool/test_task_glance.py",
