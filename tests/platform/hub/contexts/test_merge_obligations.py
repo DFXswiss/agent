@@ -11,7 +11,7 @@ of the same core pull request joins it."""
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -19,7 +19,11 @@ import psycopg
 import pytest
 
 from agent_hub.crypto import context
+from agent_hub.db.pool import transaction
+from agent_hub.pulls import handoff, store
+from agent_hub.pulls.graphql import Comment, Pull
 from agent_hub.tasks import obligations
+from tests.platform.fixtures.a38_review_comments import generate as reviews
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, links
 from tests.platform.hub.contexts.test_pr_links import post as link
@@ -809,6 +813,74 @@ def test_a_pull_request_of_another_repository_or_task_stays_apart(checkpoints: C
     assert sorted(kept(checkpoints), key=str) == sorted(
         [(task, 1, TAG, None, None), (task, None, None, repo, 7), (other, 1, OTHER, None, None)], key=str
     )
+
+
+def merged_pull(number: int, comments: tuple[Comment, ...], at: datetime) -> Pull:
+    """A pull request into develop merged at `at` with `comments`, as the reader's GraphQL read parses it."""
+    return Pull(
+        number, f"Change {number}", "someone", False, (), "merged", "develop", f"feature-{number}", reviews.HEAD,
+        "d" * 40, "someone", at, at, at, at, None, "UNKNOWN", "SUCCESS", len(comments), comments, None, (), None,
+    )  # fmt: skip
+
+
+def delivery(number: int, at: datetime) -> dict[str, Any]:
+    """The `pull_request` payload of the merge's webhook delivery (`handoff.pull_fields` reads it)."""
+    stamp = at.isoformat().replace("+00:00", "Z")
+    return {
+        "pull_request": {
+            "number": number, "title": f"Change {number}", "user": {"login": "someone"}, "draft": False,
+            "labels": [], "state": "closed", "merged": True, "merged_at": stamp, "merged_by": {"login": "someone"},
+            "base": {"ref": "develop"}, "head": {"ref": f"feature-{number}", "sha": reviews.HEAD},
+            "created_at": stamp, "updated_at": stamp, "closed_at": stamp,
+        }
+    }  # fmt: skip
+
+
+def test_rows_the_real_reader_writes_at_a_merge_open_only_what_the_reviews_owe(checkpoints: Checkpoints) -> None:
+    """The rows exactly as ADR-1137's writers write them (`handoff.write_pull` for the merge's delivery,
+    `store.write_pull` for the reader's read): the delivery's row with review counts 0 opens nothing; the reader's read
+    after the merge opens the obligation of a merge without reviews, and none of a merge with both reviews clean at
+    the merged head."""
+    task, _session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    hub = checkpoints.outbox.hub
+    at = hub.clock() - timedelta(minutes=1)
+    first = reviews.comment(reviews.payload(reviews.FIRST, head=reviews.HEAD))
+    second = reviews.comment(reviews.payload(reviews.SECOND, head=reviews.HEAD))
+    reviewed = (Comment(101, "dev-one", at, first), Comment(102, "dev-one", at, second))
+    for number in (7, 8):
+        core_task(checkpoints, repo, number, task)
+        with transaction(hub.pool) as connection:
+            [handed] = handoff.listed_repos(connection, REPO)
+            fields = handoff.pull_fields(delivery(number, at))
+            assert fields is not None
+            assert handoff.write_pull(connection, handed, number, fields=fields, seq=number, now=hub.clock())
+    rows = checkpoints.outbox.desk.rows(
+        "SELECT number, written_by, review1_count, review2_count FROM hub.core_pull ORDER BY number"
+    )
+    assert [tuple(row) for row in rows] == [(7, "delivery", 0, 0), (8, "delivery", 0, 0)]
+    assert sweep(checkpoints) == 0  # counts nobody read: no false "merged, review pending"
+    assert kept(checkpoints) == []
+    with transaction(hub.pool) as connection:
+        [listed_repo] = [found for found in store.listed(connection) if found.id == repo]
+        context_of, now = store.Context(frozenset(), ()), hub.clock()
+        cases: tuple[tuple[int, tuple[Comment, ...]], ...] = ((7, ()), (8, reviewed))
+        for number, comments in cases:
+            pull = merged_pull(number, comments, at)
+            store.write_pull(connection, listed_repo, pull, context_of, cause="read", now=now)
+    rows = checkpoints.outbox.desk.rows(
+        "SELECT number, written_by, review1_count, review1_on_head, review2_count, review2_on_head,"
+        " read_at >= merged_at FROM hub.core_pull ORDER BY number"
+    )
+    assert [tuple(row) for row in rows] == [(7, "read", 0, False, 0, False, True), (8, "read", 1, True, 1, True, True)]
+    changes = checkpoints.outbox.desk.rows("SELECT number, cause FROM hub.core_pull_change WHERE kind = 'merged'")
+    assert sorted(tuple(row) for row in changes) == [(7, "delivery"), (8, "delivery")]
+    assert sweep(checkpoints) == 1
+    assert kept(checkpoints) == [(task, None, None, repo, 7)]
+    assert kinds(checkpoints) == [("facts", "hub", "missing", "missing", None, None)]
+    # the merge whose reviews were complete and clean at the merged head stays without an obligation
+    assert sweep(checkpoints) == 1
+    assert len(kept(checkpoints)) == 1
 
 
 def test_the_hub_names_the_bases_the_approval_policy_asks_reviews_for(repo_root: Any) -> None:
