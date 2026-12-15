@@ -95,7 +95,7 @@ Since the correction of 2026-12-14 of [ADR-758](758-three-environments-each-foll
 This decision does not change that text; whether that gate also lists approval passkeys is a change of those texts for the owner, named as a follow-up in the pull request of this rework.
 
 ### 3. The mailbox in the hub and the device API (wire format, version 1)
-All formats here are exact; a device client and the hub implement them from this section and the vectors `contracts/vectors/deploy-mailbox.json`.
+All formats here are exact; a device client and the hub implement them from this section and the vector cases of `agent_hub.deploy.vectors` (written to `contracts/vectors/deploy-mailbox.json` from step 2 on).
 `P` is the domain prefix `agent.dfx.swiss/v1/` of [04-crypto.md](../spec/04-crypto.md) §1; b64u is base64url without padding, strictly decoded; canonical JSON is that of 04-crypto.md §1.
 
 #### 3.1 Keys of a target
@@ -277,8 +277,8 @@ Never a request text, a signature, a status text, a label or a repository.
 ### 9. Steps
 Each step is one pull request, small enough for one worker, with its tests:
 
-1. **This rework**, the reference functions of section 3 (`agent_hub.deploy.mailbox`: entry seal and open, the hub's checks, the device request text and its verification; `agent_hub.deploy.sshsig`: SSHSIG parsing, Ed25519 verification and signing for the vectors) and the vectors `contracts/vectors/deploy-mailbox.json`, with tests that cross-check every device signature with the system's `ssh-keygen -Y verify`.
-2. **Signature format** (section 1): the passkey part of `agent_hub.deploy.sshsig` and `web/src/core/deploy/sshsig.ts`; tests build a software-key assertion, wrap it, verify it with `ssh-keygen -Y verify` and with the checks of `deploy_gate.py`, and show that two keys of one person count two, the same key twice one.
+1. **This rework**, the reference functions of section 3 (`agent_hub.deploy.mailbox`: entry seal and open, the hub's checks, the device request text and its verification; `agent_hub.deploy.sshsig`: SSHSIG parsing, Ed25519 verification and signing for the vectors) and the vector cases `agent_hub.deploy.vectors`, with tests that cross-check every device signature with the system's `ssh-keygen -Y verify`.
+2. **Signature format** (section 1): the passkey part of `agent_hub.deploy.sshsig` and `web/src/core/deploy/sshsig.ts`; tests build a software-key assertion, wrap it, verify it with `ssh-keygen -Y verify` and with the checks of `deploy_gate.py`, and show that two keys of one person count two, the same key twice one; the section `deploy-mailbox` is registered and its vectors file written.
 3. **Approval passkeys** (section 5).
 4. **Deploy targets** (section 4).
 5. **Mailbox and device API** (section 3) with its hub migration.
@@ -293,9 +293,9 @@ Left out on purpose: npm and docs targets, DEV and STG, requests created by sess
 - **Q1** A person's passkey as an approver next to the device keys?
   **Decided 2026-12-12: yes.**
 - **Q2** Passkey approvals count as at most one of the required approvals?
-  **Decided 2026-12-12: no.** „nein 2 keys, egal von wo, alle keys sind gleichberechtigt“; two platform passkeys alone may approve.
+  **Decided 2026-12-12: no**, in the owner's words „nein 2 keys, egal von wo, alle keys sind gleichberechtigt“; two platform passkeys alone may approve.
 - **Q3** A delivery credential of the platform for a target?
-  **Decided 2026-12-12: no.** „gerät holt selbst, A“; the platform gets no credential and no access to any target.
+  **Decided 2026-12-12: no**, in the owner's words „gerät holt selbst, A“; the platform gets no credential and no access to any target.
 - **Q4** Where do requests live?
   **Decided 2026-12-12: in the hub, approved there**, not in a Git repository; the device fetches everything itself, and a request is valid for at most 24 hours.
 - **Q5** Which rule and which environments?

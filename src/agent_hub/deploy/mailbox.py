@@ -55,6 +55,7 @@ REQUEST_ID_RE = re.compile(r"[0-9a-f]{64}")
 FINGERPRINT_RE = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
 SECOND_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 NONCE_RE = re.compile(r"[0-9a-f]{32}")
+PATH_RE = re.compile(r"/[\x21-\x7e]*")
 METHODS = frozenset({"GET", "POST", "PUT"})
 HUB_REQUEST_VERSION = "dfx-deploy-hub-request-v1"
 
@@ -65,9 +66,10 @@ def request_id(text: str) -> str:
 
 
 def parse_second_time(value: object) -> datetime:
-    """A time `YYYY-MM-DDTHH:MM:SSZ` (the gate's form), `header_invalid` otherwise."""
+    """A time `YYYY-MM-DDTHH:MM:SSZ` (the gate's form) as a naive UTC datetime, `header_invalid` otherwise."""
     if not isinstance(value, str) or not SECOND_TIME_RE.fullmatch(value):
         fail("header_invalid")
+    moment: datetime | None
     try:
         moment = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
     except ValueError:
@@ -77,21 +79,19 @@ def parse_second_time(value: object) -> datetime:
     return moment
 
 
+def _matches(pattern: re.Pattern[str], value: object) -> bool:
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
 def _check_meta(kind: str, meta: object) -> dict[str, object]:
     data = require_keys(meta, META_KEYS[kind])
-    if kind in ("proposal", "signature") and not (
-        isinstance(data["request"], str) and REQUEST_ID_RE.fullmatch(data["request"])
-    ):
+    if kind in ("proposal", "signature") and not _matches(REQUEST_ID_RE, data["request"]):
         fail("header_invalid")
     if kind == "proposal":
         parse_second_time(data["not_after"])
-    if kind == "signature" and not (
-        isinstance(data["fingerprint"], str) and FINGERPRINT_RE.fullmatch(data["fingerprint"])
-    ):
+    if kind == "signature" and not _matches(FINGERPRINT_RE, data["fingerprint"]):
         fail("header_invalid")
-    if kind == "status" and not (
-        isinstance(data["deployed"], str) and (data["deployed"] == "" or REQUEST_ID_RE.fullmatch(data["deployed"]))
-    ):
+    if kind == "status" and data["deployed"] != "" and not _matches(REQUEST_ID_RE, data["deployed"]):
         fail("header_invalid")
     return data
 
@@ -116,6 +116,18 @@ def box_info(recipient: str, header: dict[str, object]) -> bytes:
     return P + LABEL_ENTRY + recipient.encode("ascii") + b"\0" + canonical(header)
 
 
+def _boxes(kind: str, value: object) -> dict[str, bytes]:
+    if not isinstance(value, dict) or frozenset(value) != RECIPIENTS[kind]:
+        fail("header_invalid")
+    boxes: dict[str, bytes] = {}
+    for name in sorted(value):
+        raw = b64u_decode(value[name])
+        if len(raw) < MIN_BOX_BYTES:
+            fail("header_invalid")
+        boxes[name] = raw
+    return boxes
+
+
 def check_entry(
     entry: object, *, kind: str, target: str, now: datetime | None = None
 ) -> tuple[dict[str, object], dict[str, bytes]]:
@@ -128,19 +140,27 @@ def check_entry(
     header = check_header(data["header"])
     if header["kind"] != kind or header["target"] != target:
         fail("header_invalid")
-    boxes_in = data["boxes"]
-    if not isinstance(boxes_in, dict) or frozenset(boxes_in) != RECIPIENTS[kind]:
-        fail("header_invalid")
-    boxes = {name: b64u_decode(value) for name, value in sorted(boxes_in.items())}
-    if any(len(raw) < MIN_BOX_BYTES for raw in boxes.values()):
-        fail("header_invalid")
+    boxes = _boxes(kind, data["boxes"])
     if kind == "proposal" and now is not None:
-        meta = header["meta"]
-        assert isinstance(meta, dict)
+        meta = require_keys(header["meta"], META_KEYS[kind])
         not_after = parse_second_time(meta["not_after"])
         if not_after <= now or not_after > now + MAX_VALIDITY + MAX_SKEW:
             fail("header_invalid")
     return header, boxes
+
+
+def _check_body(kind: str, body: object) -> dict[str, object]:
+    data = require_keys(body, BODY_KEYS[kind])
+    fields.literal(data["v"], VERSION)
+    sig = data["sig"]
+    if not isinstance(sig, str):
+        fail("header_invalid")
+    sshsig.blob_of_armored(sig)
+    if "text" in data:
+        text = data["text"]
+        if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_TEXT[kind]:
+            fail("header_invalid")
+    return data
 
 
 def seal_entry(
@@ -159,30 +179,15 @@ def seal_entry(
         fail("header_invalid")
     _check_body(kind, body)
     plaintext = body_json(body)
-    boxes = {
-        name: b64u_encode(
-            hpke.seal(recipients[name], box_info(name, checked), plaintext, (ephemerals or {}).get(name))
-        )
-        for name in sorted(recipients)
-    }
-    entry = {"header": checked, "boxes": boxes}
+    fixed = ephemerals or {}
+    boxes: dict[str, str] = {}
+    for name in sorted(recipients):
+        sealed = hpke.seal(recipients[name], box_info(name, checked), plaintext, fixed.get(name))
+        boxes[name] = b64u_encode(sealed)
+    entry: dict[str, object] = {"header": checked, "boxes": boxes}
     if len(canonical(entry)) > MAX_BODY_BYTES:
         fail("size_exceeded")
     return entry
-
-
-def _check_body(kind: str, body: object) -> dict[str, object]:
-    data = require_keys(body, BODY_KEYS[kind])
-    fields.literal(data["v"], VERSION)
-    sig = data["sig"]
-    if not isinstance(sig, str):
-        fail("header_invalid")
-    sshsig.blob_of_armored(sig)
-    if "text" in data:
-        text = data["text"]
-        if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_TEXT[kind]:
-            fail("header_invalid")
-    return data
 
 
 def open_entry(entry: object, recipient: str, key: X25519PrivateKey) -> tuple[dict[str, object], dict[str, object]]:
@@ -210,11 +215,9 @@ def verify_device_body(header: dict[str, object], body: dict[str, object], devic
     if kind not in ("proposal", "status"):
         fail("header_invalid")
     text = str(body["text"])
-    sshsig.verify_ed25519(
-        sshsig.blob_of_armored(str(body["sig"])), text.encode("utf-8"), device_sig_raw, NAMESPACES[kind]
-    )
-    meta = header["meta"]
-    assert isinstance(meta, dict)
+    blob = sshsig.blob_of_armored(str(body["sig"]))
+    sshsig.verify_ed25519(blob, text.encode("utf-8"), device_sig_raw, NAMESPACES[kind])
+    meta = require_keys(header["meta"], META_KEYS[kind])
     if kind == "proposal" and meta["request"] != request_id(text):
         fail("signature_invalid")
     return text
@@ -222,7 +225,7 @@ def verify_device_body(header: dict[str, object], body: dict[str, object], devic
 
 def device_request_text(method: str, path: str, target: str, time: str, nonce: str, body: bytes) -> bytes:
     """The text a device signs for one hub request (ADR-849 section 3.6), in the namespace `dfx-deploy-hub`."""
-    if method not in METHODS or not path.startswith("/") or not sshsig_printable(path):
+    if method not in METHODS or not PATH_RE.fullmatch(path):
         fail("header_invalid")
     fields.uuid(target)
     parse_second_time(time)
@@ -240,15 +243,11 @@ def device_request_text(method: str, path: str, target: str, time: str, nonce: s
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
-def sshsig_printable(text: str) -> bool:
-    """Printable ASCII without spaces (a request target as sent)."""
-    return all(0x21 <= ord(c) <= 0x7E for c in text)
-
-
 def verify_device_request(
     *, method: str, path: str, target: str, time: str, nonce: str, body: bytes, signature: str, device_sig_raw: bytes
 ) -> None:
     """The signature check of section 3.6: the header `X-Deploy-Signature` verifies with the target's device key in
     `dfx-deploy-hub` over the text rebuilt from the request. Clock and nonce are the route's checks."""
     text = device_request_text(method, path, target, time, nonce, body)
-    sshsig.verify_ed25519(sshsig.blob_of_header(signature), text, device_sig_raw, sshsig.NS_HUB)
+    blob = sshsig.blob_of_header(signature)
+    sshsig.verify_ed25519(blob, text, device_sig_raw, sshsig.NS_HUB)

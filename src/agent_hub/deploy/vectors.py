@@ -1,13 +1,15 @@
-"""Vectors of the deploy mailbox (`contracts/vectors/deploy-mailbox.json`, ADR-849 section 3), discovered by the
-generator of `agent_hub.crypto.vectors` through `SECTIONS`.
+"""Vector cases of the deploy mailbox (ADR-849 section 3).
 
-A deploy device's hub client, the hub, the web client and the agent tool reproduce the positive part byte for byte:
-the device keys (Ed25519 seed and X25519 private key) and the target's reader key, the three signed texts of the device
-(hub request, proposal, status) as `ssh-keygen -Y sign` writes them (Ed25519 is deterministic), the one-line header
-form of the hub request signature, and one entry of each kind with its header, body JSON, HPKE `info`, ephemeral keys
-and the intermediate values of every HPKE setup. Negative vectors name the operations of `OPS` and fail with exactly
-their code. The approval signature inside the `signature` entry is an Ed25519 SSHSIG of a person's SSH key; the passkey
-form follows with step 2 of ADR-849.
+`build_deploy_mailbox` builds, from fixed inputs only, what a deploy device's hub client, the hub, the web client and
+the agent tool must reproduce byte for byte: the device keys (Ed25519 seed and X25519 private key) and the target's
+reader key with their fingerprints, the three signed texts of the device (hub request, proposal, status) as
+`ssh-keygen -Y sign` writes them (Ed25519 is deterministic), the one-line header form of the hub request signature, and
+one entry of each kind with its header, body JSON, HPKE `info`, ephemeral keys and the intermediate values of every
+HPKE setup. Negative cases name the operations of `OPS` and fail with exactly their code.
+
+The tests build the cases at run time. The file `contracts/vectors/deploy-mailbox.json` is written from them once the
+section is registered in `SECTIONS` (step 2 of ADR-849); until then `SECTIONS` is empty, so the generator writes no
+file and `test_vectors_file_is_current` expects none.
 """
 
 from __future__ import annotations
@@ -17,21 +19,19 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
 from agent_hub.crypto import hpke
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, body_json, canonical
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.crypto.keys import (
-    ed25519_private,
-    ed25519_public_raw,
-    x25519_private,
-    x25519_public_raw,
-)
+from agent_hub.crypto.keys import ed25519_private, ed25519_public_raw, x25519_private, x25519_public_raw
 from agent_hub.crypto.vectors import Section, fixed, fixed_id
 from agent_hub.deploy import mailbox, sshsig
 
 Json = dict[str, Any]
 TS = "2026-12-15T09:00:05.000Z"
-NOW = datetime(2026, 12, 15, 9, 0, 10)
+SIGNED_AT = "2026-12-15T09:00:10Z"
 TARGET = fixed_id("deploy/target")
 REQUEST_TEXT = (
     "dfx-deploy-approval-v1\n"
@@ -54,6 +54,7 @@ STATUS_TEXT = (
     "deployed fedcba9876543210fedcba9876543210fedcba98\n"
     "request none\n"
 )
+_DROP = object()
 
 
 def _b(value: object) -> bytes:
@@ -62,16 +63,24 @@ def _b(value: object) -> bytes:
 
 def _now(args: Json) -> datetime | None:
     value = args.get("now")
-    return None if value is None else datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+    return None if value is None else mailbox.parse_second_time(value)
 
 
-OPS: dict[str, Callable[[Json], object]] = {
-    "deploy_check_entry": lambda a: mailbox.check_entry(a["entry"], kind=a["kind"], target=a["target"], now=_now(a)),
-    "deploy_open_entry": lambda a: mailbox.open_entry(a["entry"], a["recipient"], x25519_private(_b(a["kem_sk"]))),
-    "deploy_verify_device_body": lambda a: mailbox.verify_device_body(
-        *mailbox.open_entry(a["entry"], "reader", x25519_private(_b(a["reader_kem_sk"]))), _b(a["device_sig_pk"])
-    ),
-    "deploy_verify_device_request": lambda a: mailbox.verify_device_request(
+def _check(a: Json) -> object:
+    return mailbox.check_entry(a["entry"], kind=a["kind"], target=a["target"], now=_now(a))
+
+
+def _open(a: Json) -> object:
+    return mailbox.open_entry(a["entry"], a["recipient"], x25519_private(_b(a["kem_sk"])))
+
+
+def _device_body(a: Json) -> object:
+    header, body = mailbox.open_entry(a["entry"], "reader", x25519_private(_b(a["reader_kem_sk"])))
+    return mailbox.verify_device_body(header, body, _b(a["device_sig_pk"]))
+
+
+def _device_request(a: Json) -> None:
+    mailbox.verify_device_request(
         method=a["method"],
         path=a["path"],
         target=a["target"],
@@ -80,12 +89,19 @@ OPS: dict[str, Callable[[Json], object]] = {
         body=a["body"].encode("utf-8"),
         signature=a["signature"],
         device_sig_raw=_b(a["device_sig_pk"]),
-    ),
+    )
+
+
+OPS: dict[str, Callable[[Json], object]] = {
+    "deploy_check_entry": _check,
+    "deploy_open_entry": _open,
+    "deploy_verify_device_body": _device_body,
+    "deploy_verify_device_request": _device_request,
 }
 
 
 def negative(name: str, op: str, args: Json, error: str) -> Json:
-    """A negative vector; `op(args)` must fail with exactly `error`."""
+    """A negative case; `op(args)` must fail with exactly `error`."""
     try:
         OPS[op](args)
     except CryptoError as refused:
@@ -95,23 +111,16 @@ def negative(name: str, op: str, args: Json, error: str) -> Json:
     raise RuntimeError(f"vector {name}: no error instead of {error}")
 
 
-def _keys() -> Json:
-    device_sig = ed25519_private(fixed("deploy/device/sig"))
-    device_kem = x25519_private(fixed("deploy/device/kem"))
-    reader = x25519_private(fixed("deploy/reader/kem"))
-    approver = ed25519_private(fixed("deploy/approver/sig"))
-    other = x25519_private(fixed("deploy/other/kem"))
+def _sig_key(label: str) -> Ed25519PrivateKey:
+    return ed25519_private(fixed(f"deploy/{label}/sig"))
+
+
+def _kem_key(label: str) -> X25519PrivateKey:
+    return x25519_private(fixed(f"deploy/{label}/kem"))
+
+
+def _header(kind: str, label: str, meta: Json) -> Json:
     return {
-        "device_sig": device_sig,
-        "device_kem": device_kem,
-        "reader": reader,
-        "approver": approver,
-        "other": other,
-    }
-
-
-def _entry(kind: str, label: str, meta: Json, body: Json, recipients: dict[str, bytes]) -> Json:
-    header = {
         "enc_alg": mailbox.ENC_ALG,
         "id": fixed_id(f"deploy/entry/{label}"),
         "kind": kind,
@@ -120,17 +129,21 @@ def _entry(kind: str, label: str, meta: Json, body: Json, recipients: dict[str, 
         "ts": TS,
         "v": 1,
     }
-    ephemerals = {name: x25519_private(fixed(f"deploy/eph/{label}/{name}")) for name in recipients}
+
+
+def _entry(kind: str, meta: Json, body: Json, recipients: dict[str, bytes]) -> Json:
+    """One sealed entry with the intermediate values of every box."""
+    header = _header(kind, kind, meta)
+    ephemerals = {name: x25519_private(fixed(f"deploy/eph/{kind}/{name}")) for name in recipients}
     entry = mailbox.seal_entry(header, body, recipients, ephemerals)
-    setups = {}
+    setups: Json = {}
     for name in sorted(recipients):
         info = mailbox.box_info(name, header)
         values = hpke.setup_values(ephemerals[name], recipients[name], info)
-        setups[name] = {
-            "ephemeral_sk": b64u_encode(fixed(f"deploy/eph/{label}/{name}")),
-            "info": b64u_encode(info),
-            **{key: b64u_encode(value) for key, value in sorted(values.items())},
-        }
+        setup = {key: b64u_encode(value) for key, value in sorted(values.items())}
+        setup["ephemeral_sk"] = b64u_encode(fixed(f"deploy/eph/{kind}/{name}"))
+        setup["info"] = b64u_encode(info)
+        setups[name] = setup
     return {
         "body_json": body_json(body).decode("utf-8"),
         "boxes": setups,
@@ -139,225 +152,193 @@ def _entry(kind: str, label: str, meta: Json, body: Json, recipients: dict[str, 
     }
 
 
-def build_deploy_mailbox() -> Json:
-    k = _keys()
-    device_sig_pk = ed25519_public_raw(k["device_sig"])
-    device_kem_pk = x25519_public_raw(k["device_kem"])
-    reader_pk = x25519_public_raw(k["reader"])
-    rid = mailbox.request_id(REQUEST_TEXT)
-
-    proposal_sig = sshsig.sign_ed25519(k["device_sig"], REQUEST_TEXT.encode("ascii"), sshsig.NS_PROPOSAL)
-    status_sig = sshsig.sign_ed25519(k["device_sig"], STATUS_TEXT.encode("ascii"), sshsig.NS_STATUS)
-    approval_sig = sshsig.sign_ed25519(k["approver"], REQUEST_TEXT.encode("ascii"), sshsig.NS_PRD)
-    approver_line = sshsig.ed25519_key_line(ed25519_public_raw(k["approver"]))
-
-    proposal = _entry(
-        "proposal",
-        "proposal",
-        {"not_after": "2026-12-16T09:00:00Z", "request": rid},
-        {"sig": proposal_sig, "text": REQUEST_TEXT, "v": 1},
-        {"reader": reader_pk},
-    )
-    signature = _entry(
-        "signature",
-        "signature",
-        {"fingerprint": sshsig.key_fingerprint_of(approval_sig), "request": rid},
-        {"sig": approval_sig, "v": 1},
-        {"device": device_kem_pk, "reader": reader_pk},
-    )
-    status = _entry(
-        "status",
-        "status",
-        {"deployed": ""},
-        {"sig": status_sig, "text": STATUS_TEXT, "v": 1},
-        {"reader": reader_pk},
-    )
-
-    path = f"/v1/deploy-targets/{TARGET}/entries?after=17&limit=20"
-    get_nonce = fixed("deploy/nonce/get", 16).hex()
-    get_text = mailbox.device_request_text("GET", path, TARGET, "2026-12-15T09:00:10Z", get_nonce, b"")
-    get_sig = sshsig.sign_ed25519(k["device_sig"], get_text, sshsig.NS_HUB)
-    post_body = canonical(proposal["entry"])
-    post_path = f"/v1/deploy-targets/{TARGET}/proposals"
-    post_nonce = fixed("deploy/nonce/post", 16).hex()
-    post_text = mailbox.device_request_text("POST", post_path, TARGET, "2026-12-15T09:00:10Z", post_nonce, post_body)
-    post_sig = sshsig.sign_ed25519(k["device_sig"], post_text, sshsig.NS_HUB)
-
-    get_request = {
-        "body": "",
-        "method": "GET",
-        "nonce": get_nonce,
-        "path": path,
-        "signature": sshsig.header_value(get_sig),
-        "signature_armored": get_sig,
-        "target": TARGET,
-        "text": get_text.decode("ascii"),
-        "time": "2026-12-15T09:00:10Z",
-    }
-    post_request = {
-        "body": post_body.decode("ascii"),
-        "method": "POST",
-        "nonce": post_nonce,
-        "path": post_path,
-        "signature": sshsig.header_value(post_sig),
-        "signature_armored": post_sig,
-        "target": TARGET,
-        "text": post_text.decode("ascii"),
-        "time": "2026-12-15T09:00:10Z",
-    }
-    keys = {
-        "approver_key_line": approver_line,
-        "approver_sig_sk": b64u_encode(fixed("deploy/approver/sig")),
+def _keys() -> Json:
+    device_sig_pk = ed25519_public_raw(_sig_key("device"))
+    device_kem_pk = x25519_public_raw(_kem_key("device"))
+    reader_pk = x25519_public_raw(_kem_key("reader"))
+    return {
+        "approver_key_line": sshsig.ed25519_key_line(ed25519_public_raw(_sig_key("approver"))),
+        "device_kem_fingerprint": sshsig.raw_fingerprint(device_kem_pk),
         "device_kem_pk": b64u_encode(device_kem_pk),
         "device_kem_sk": b64u_encode(fixed("deploy/device/kem")),
         "device_key_line": sshsig.ed25519_key_line(device_sig_pk),
         "device_sig_fingerprint": sshsig.fingerprint(sshsig.ed25519_key_blob(device_sig_pk)),
         "device_sig_pk": b64u_encode(device_sig_pk),
         "device_sig_sk": b64u_encode(fixed("deploy/device/sig")),
-        "device_kem_fingerprint": sshsig.raw_fingerprint(device_kem_pk),
         "reader_kem_fingerprint": sshsig.raw_fingerprint(reader_pk),
         "reader_kem_pk": b64u_encode(reader_pk),
         "reader_kem_sk": b64u_encode(fixed("deploy/reader/kem")),
     }
 
-    def dev_req(name: str, request: Json, error: str, **changes: object) -> Json:
+
+def _signed() -> Json:
+    request = REQUEST_TEXT.encode("ascii")
+    return {
+        "approval": sshsig.sign_ed25519(_sig_key("approver"), request, sshsig.NS_PRD),
+        "proposal": sshsig.sign_ed25519(_sig_key("device"), request, sshsig.NS_PROPOSAL),
+        "status": sshsig.sign_ed25519(_sig_key("device"), STATUS_TEXT.encode("ascii"), sshsig.NS_STATUS),
+    }
+
+
+def _entries(keys: Json, signed: Json) -> Json:
+    rid = mailbox.request_id(REQUEST_TEXT)
+    reader = {"reader": _b(keys["reader_kem_pk"])}
+    both = {"device": _b(keys["device_kem_pk"]), **reader}
+    proposal_meta = {"not_after": "2026-12-16T09:00:00Z", "request": rid}
+    proposal_body = {"sig": signed["proposal"], "text": REQUEST_TEXT, "v": 1}
+    signature_meta = {"fingerprint": sshsig.key_fingerprint_of(signed["approval"]), "request": rid}
+    status_body = {"sig": signed["status"], "text": STATUS_TEXT, "v": 1}
+    return {
+        "proposal": _entry("proposal", proposal_meta, proposal_body, reader),
+        "signature": _entry("signature", signature_meta, {"sig": signed["approval"], "v": 1}, both),
+        "status": _entry("status", {"deployed": ""}, status_body, reader),
+    }
+
+
+def _request(method: str, path: str, label: str, body: bytes) -> Json:
+    """One device request to the hub, signed as `ssh-keygen -Y sign -n dfx-deploy-hub` signs it."""
+    nonce = fixed(f"deploy/nonce/{label}", 16).hex()
+    text = mailbox.device_request_text(method, path, TARGET, SIGNED_AT, nonce, body)
+    armored = sshsig.sign_ed25519(_sig_key("device"), text, sshsig.NS_HUB)
+    return {
+        "body": body.decode("ascii"),
+        "method": method,
+        "nonce": nonce,
+        "path": path,
+        "signature": sshsig.header_value(armored),
+        "signature_armored": armored,
+        "target": TARGET,
+        "text": text.decode("ascii"),
+        "time": SIGNED_AT,
+    }
+
+
+def _requests(entries: Json) -> Json:
+    get_path = f"/v1/deploy-targets/{TARGET}/entries?after=17&limit=20"
+    post_path = f"/v1/deploy-targets/{TARGET}/proposals"
+    post_body = canonical(entries["proposal"]["entry"])
+    return {"get": _request("GET", get_path, "get", b""), "post": _request("POST", post_path, "post", post_body)}
+
+
+def _changed(entry: Json, path: tuple[str, ...], value: object) -> Json:
+    out = copy.deepcopy(entry)
+    node = out
+    for key in path[:-1]:
+        node = node[key]
+    if value is _DROP:
+        del node[path[-1]]
+    else:
+        node[path[-1]] = value
+    return out
+
+
+def _request_negatives(keys: Json, requests: Json) -> list[Json]:
+    def case(name: str, which: str, error: str, **changes: object) -> Json:
+        request = requests[which]
         args = {key: request[key] for key in ("method", "path", "target", "time", "nonce", "body", "signature")}
+        args["device_sig_pk"] = keys["device_sig_pk"]
         args.update(changes)
-        args.setdefault("device_sig_pk", keys["device_sig_pk"])
         return negative(name, "deploy_verify_device_request", args, error)
 
-    other_device = ed25519_private(fixed("deploy/other/sig"))
-    status_as_hub = sshsig.sign_ed25519(k["device_sig"], get_text, sshsig.NS_STATUS)
-    invalid: list[Json] = [
-        dev_req("request_other_path", get_request, "signature_invalid", path=path.replace("after=17", "after=0")),
-        dev_req("request_other_time", get_request, "signature_invalid", time="2026-12-15T09:00:11Z"),
-        dev_req("request_other_body", post_request, "signature_invalid", body=post_request["body"] + " "),
-        dev_req("request_other_method", post_request, "signature_invalid", method="PUT"),
-        dev_req(
-            "request_other_device_key",
-            get_request,
-            "signature_invalid",
-            device_sig_pk=b64u_encode(ed25519_public_raw(other_device)),
-        ),
-        dev_req(
-            "request_signed_in_status_namespace",
-            get_request,
-            "signature_invalid",
-            signature=sshsig.header_value(status_as_hub),
-        ),
-        dev_req("request_signature_armored", get_request, "header_invalid", signature=get_sig),
-        dev_req("request_nonce_upper_case", get_request, "header_invalid", nonce=get_request["nonce"].upper()),
-        dev_req("request_time_with_millis", get_request, "header_invalid", time="2026-12-15T09:00:10.000Z"),
-        dev_req("request_lower_case_method", get_request, "header_invalid", method="get"),
+    get = requests["get"]
+    other = b64u_encode(ed25519_public_raw(_sig_key("other")))
+    status_sig = sshsig.sign_ed25519(_sig_key("device"), get["text"].encode("ascii"), sshsig.NS_STATUS)
+    return [
+        case("request_other_path", "get", "signature_invalid", path=get["path"].replace("after=17", "after=0")),
+        case("request_other_time", "get", "signature_invalid", time="2026-12-15T09:00:11Z"),
+        case("request_other_body", "post", "signature_invalid", body=requests["post"]["body"] + " "),
+        case("request_other_method", "post", "signature_invalid", method="PUT"),
+        case("request_other_device_key", "get", "signature_invalid", device_sig_pk=other),
+        case("request_in_status_namespace", "get", "signature_invalid", signature=sshsig.header_value(status_sig)),
+        case("request_signature_armored", "get", "header_invalid", signature=get["signature_armored"]),
+        case("request_nonce_upper_case", "get", "header_invalid", nonce=get["nonce"].upper()),
+        case("request_time_with_millis", "get", "header_invalid", time="2026-12-15T09:00:10.000Z"),
+        case("request_lower_case_method", "get", "header_invalid", method="get"),
     ]
 
-    def entry_check(name: str, entry: Json, kind: str, error: str, now: str | None = None) -> Json:
+
+def _check_negatives(entries: Json) -> list[Json]:
+    def case(name: str, entry: Json, kind: str, now: str | None = None) -> Json:
         args: Json = {"entry": entry, "kind": kind, "target": TARGET}
         if now is not None:
             args["now"] = now
-        return negative(name, "deploy_check_entry", args, error)
+        return negative(name, "deploy_check_entry", args, "header_invalid")
 
-    def changed(entry: Json, path: tuple[str, ...], value: object) -> Json:
-        out = copy.deepcopy(entry)
-        node = out
-        for key in path[:-1]:
-            node = node[key]
-        if value is _DROP:
-            del node[path[-1]]
-        else:
-            node[path[-1]] = value
-        return out
-
-    p = proposal["entry"]
-    s = signature["entry"]
-    invalid += [
-        entry_check("entry_of_another_kind", p, "status", "header_invalid"),
-        entry_check("entry_of_another_target", changed(p, ("header", "target"), fixed_id("deploy/other")),
-                    "proposal", "header_invalid"),
-        entry_check("proposal_with_device_box", changed(p, ("boxes", "device"), p["boxes"]["reader"]),
-                    "proposal", "header_invalid"),
-        entry_check("signature_without_device_box", changed(s, ("boxes", "device"), _DROP), "signature",
-                    "header_invalid"),
-        entry_check("meta_with_extra_key", changed(p, ("header", "meta", "commit"), "0" * 40), "proposal",
-                    "header_invalid"),
-        entry_check("request_id_upper_case", changed(p, ("header", "meta", "request"), rid.upper()), "proposal",
-                    "header_invalid"),
-        entry_check("fingerprint_malformed", changed(s, ("header", "meta", "fingerprint"), "SHA256:x"),
-                    "signature", "header_invalid"),
-        entry_check("box_too_short", changed(p, ("boxes", "reader"), b64u_encode(bytes(47))), "proposal",
-                    "header_invalid"),
-        entry_check("proposal_expired", p, "proposal", "header_invalid", now="2026-12-16T09:00:00Z"),
-        entry_check("proposal_valid_too_long", p, "proposal", "header_invalid", now="2026-12-15T08:54:59Z"),
-        entry_check("header_with_signature", changed(p, ("header", "sig"), "x"), "proposal", "header_invalid"),
-        negative(
-            "box_of_another_recipient_key",
-            "deploy_open_entry",
-            {"entry": p, "kem_sk": b64u_encode(fixed("deploy/other/kem")), "recipient": "reader"},
-            "decrypt_failed",
-        ),
-        negative(
-            "box_moved_to_another_header",
-            "deploy_open_entry",
-            {"entry": changed(p, ("header", "ts"), "2026-12-15T09:00:06.000Z"), "kem_sk": keys["reader_kem_sk"],
-             "recipient": "reader"},
-            "decrypt_failed",
-        ),
-        negative(
-            "device_box_opened_as_reader",
-            "deploy_open_entry",
-            {"entry": changed(s, ("boxes", "reader"), s["boxes"]["device"]), "kem_sk": keys["reader_kem_sk"],
-             "recipient": "reader"},
-            "decrypt_failed",
-        ),
-        negative(
-            "proposal_of_another_device",
-            "deploy_verify_device_body",
-            {"device_sig_pk": b64u_encode(ed25519_public_raw(other_device)), "entry": p,
-             "reader_kem_sk": keys["reader_kem_sk"]},
-            "signature_invalid",
-        ),
-        negative(
-            "proposal_with_wrong_request_id",
-            "deploy_verify_device_body",
-            {"device_sig_pk": keys["device_sig_pk"], "entry": _wrong_request_entry(k, proposal_sig, reader_pk),
-             "reader_kem_sk": keys["reader_kem_sk"]},
-            "signature_invalid",
-        ),
+    p = entries["proposal"]["entry"]
+    s = entries["signature"]["entry"]
+    upper = p["header"]["meta"]["request"].upper()
+    return [
+        case("entry_of_another_kind", p, "status"),
+        case("entry_of_another_target", _changed(p, ("header", "target"), fixed_id("deploy/other")), "proposal"),
+        case("proposal_with_device_box", _changed(p, ("boxes", "device"), p["boxes"]["reader"]), "proposal"),
+        case("signature_without_device_box", _changed(s, ("boxes", "device"), _DROP), "signature"),
+        case("meta_with_extra_key", _changed(p, ("header", "meta", "commit"), "0" * 40), "proposal"),
+        case("request_id_upper_case", _changed(p, ("header", "meta", "request"), upper), "proposal"),
+        case("fingerprint_malformed", _changed(s, ("header", "meta", "fingerprint"), "SHA256:x"), "signature"),
+        case("box_too_short", _changed(p, ("boxes", "reader"), b64u_encode(bytes(47))), "proposal"),
+        case("proposal_expired", p, "proposal", now="2026-12-16T09:00:00Z"),
+        case("proposal_valid_too_long", p, "proposal", now="2026-12-15T08:54:59Z"),
+        case("header_with_signature", _changed(p, ("header", "sig"), "x"), "proposal"),
     ]
 
+
+def _wrong_request_entry(keys: Json, signed: Json) -> Json:
+    """A proposal whose `meta.request` names another text than the one signed in its body."""
+    meta = {"not_after": "2026-12-16T09:00:00Z", "request": "0" * 64}
+    header = _header("proposal", "wrong-request", meta)
+    body = {"sig": signed["proposal"], "text": REQUEST_TEXT, "v": 1}
+    ephemerals = {"reader": x25519_private(fixed("deploy/eph/wrong-request/reader"))}
+    return mailbox.seal_entry(header, body, {"reader": _b(keys["reader_kem_pk"])}, ephemerals)
+
+
+def _open_negatives(keys: Json, signed: Json, entries: Json) -> list[Json]:
+    p = entries["proposal"]["entry"]
+    s = entries["signature"]["entry"]
+    reader_sk = keys["reader_kem_sk"]
+    moved = _changed(p, ("header", "ts"), "2026-12-15T09:00:06.000Z")
+    swapped = _changed(s, ("boxes", "reader"), s["boxes"]["device"])
+    other_kem = b64u_encode(fixed("deploy/other/kem"))
+    other_sig = b64u_encode(ed25519_public_raw(_sig_key("other")))
+    wrong = _wrong_request_entry(keys, signed)
+
+    def opened(name: str, entry: Json, kem_sk: str) -> Json:
+        args: Json = {"entry": entry, "kem_sk": kem_sk, "recipient": "reader"}
+        return negative(name, "deploy_open_entry", args, "decrypt_failed")
+
+    def device_body(name: str, entry: Json, device_sig_pk: str) -> Json:
+        args: Json = {"device_sig_pk": device_sig_pk, "entry": entry, "reader_kem_sk": reader_sk}
+        return negative(name, "deploy_verify_device_body", args, "signature_invalid")
+
+    return [
+        opened("box_of_another_key", p, other_kem),
+        opened("box_moved_to_another_header", moved, reader_sk),
+        opened("device_box_as_reader", swapped, reader_sk),
+        device_body("proposal_of_another_device", p, other_sig),
+        device_body("proposal_with_wrong_request_id", wrong, keys["device_sig_pk"]),
+    ]
+
+
+def build_deploy_mailbox() -> Json:
+    """Every positive and negative case of the deploy mailbox."""
+    keys = _keys()
+    signed = _signed()
+    entries = _entries(keys, signed)
+    requests = _requests(entries)
+    invalid = _request_negatives(keys, requests) + _check_negatives(entries) + _open_negatives(keys, signed, entries)
     return {
         "about": "Deploy mailbox of ADR-849 section 3: device keys, signed texts of the device, hub request "
         "authentication and one sealed entry of each kind (HPKE info binds recipient and header).",
-        "approval_sig": approval_sig,
-        "entries": {"proposal": proposal, "signature": signature, "status": status},
+        "entries": entries,
         "invalid": invalid,
         "keys": keys,
-        "now": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "requests": {"get": get_request, "post": post_request},
-        "request_id": rid,
+        "request_id": mailbox.request_id(REQUEST_TEXT),
         "request_text": REQUEST_TEXT,
-        "signed": {"proposal": proposal_sig, "status": status_sig},
+        "requests": requests,
+        "signed": signed,
         "status_text": STATUS_TEXT,
         "target": TARGET,
     }
 
 
-_DROP = object()
-
-
-def _wrong_request_entry(k: Json, proposal_sig: str, reader_pk: bytes) -> Json:
-    """A proposal whose `meta.request` names another text than the signed one in the body."""
-    header = {
-        "enc_alg": mailbox.ENC_ALG,
-        "id": fixed_id("deploy/entry/wrong-request"),
-        "kind": "proposal",
-        "meta": {"not_after": "2026-12-16T09:00:00Z", "request": "0" * 64},
-        "target": TARGET,
-        "ts": TS,
-        "v": 1,
-    }
-    eph = {"reader": x25519_private(fixed("deploy/eph/wrong-request/reader"))}
-    return mailbox.seal_entry(header, {"sig": proposal_sig, "text": REQUEST_TEXT, "v": 1}, {"reader": reader_pk}, eph)
-
-
-SECTIONS = [Section("deploy-mailbox", build_deploy_mailbox)]
+SECTIONS: list[Section] = []
+"""Empty until step 2 of ADR-849 registers `Section("deploy-mailbox", build_deploy_mailbox)`."""
