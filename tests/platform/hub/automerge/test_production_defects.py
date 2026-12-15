@@ -38,7 +38,7 @@ APP_CONFIG: dict[str, Any] = {
     "schema": "pr-guard/v1",
     "public_ci_on_github": True,
     "a38": {"enforce": ["develop"], "exclude": ["staging", "main"], "default": "enforce"},
-    "one_review_authors": ["davidleomay", "TaprootFreak", "TaprootFreakAI", "Danswar", "davidleomayAI", "Daniel-DFX"],
+    "one_review_authors": ["maintainer-one", "maintainer-two", "maintainer-bot"],
     "held_run_drain": {"enabled": True},
     "workflow_approval": {
         "enabled": True,
@@ -71,7 +71,8 @@ APP_CONFIG: dict[str, Any] = {
     },
 }
 """DFXswiss/app's trusted `.github/pr-guard.json` on its default branch `develop` as of 2026-12-15: its lifecycle
-requires the workflow `pr.yml` with the checks `Lint and Markdown format` and `Build and test`. The opener of the tests
+requires the workflow `pr.yml` with the checks `Lint and Markdown format` and `Build and test`. Its logins in
+`one_review_authors` are neutral placeholders: the tests only need the opener outside the list. The opener of the tests
 (`OPENER`) is not in its `one_review_authors`; since ADR-1153 the list waives no Review 2 for a merge anyway."""
 APP_CHECKS = [device.run("Lint and Markdown format"), device.run("Build and test")]
 """The check runs of `pr.yml` on a head where it ran and passed."""
