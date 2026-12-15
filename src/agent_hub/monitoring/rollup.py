@@ -620,7 +620,8 @@ def hours_statement(touched: str, *, kept: bool) -> str:
         " JOIN touched t ON h.ts = t.hour WHERE NOT EXISTS (SELECT 1 FROM sums s WHERE s.wg_id = h.wg_id"
         " AND s.ts = h.ts AND s.owner_id = h.owner_id AND s.kind = h.kind))"
         " INSERT INTO hub.runner_usage_hour (wg_id, ts, owner_id, kind, core_seconds)"
-        f" SELECT * FROM sums UNION ALL SELECT * FROM stale{_HOUR_UPSERT}"
+        " SELECT wg_id, ts, owner_id, kind, core_seconds FROM sums"
+        f" UNION ALL SELECT wg_id, ts, owner_id, kind, core_seconds FROM stale{_HOUR_UPSERT}"
         + (" WHERE hub.runner_usage_hour.ts >= %(kept)s" if kept else "")
     )
 
