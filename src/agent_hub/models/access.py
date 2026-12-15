@@ -1613,8 +1613,11 @@ def _outage(
     of them is usable (`rules.no_access_rule`): for an order that waits while the organization's subscriptions as a
     whole are in an outage (`org_outage`) - decided from the organization's state alone, never from what one session
     runs, asks or may use, so neither a deferral nor a model, a family or a device of one session makes one. The
-    notice names the earliest true release, none when one of the subscriptions has no known release."""
-    if order.wait_until is None:
+    notice names the earliest true release, none when one of the subscriptions has no known release. An order held by
+    the rule of the hold by urgency (`urgency.REASON`) waits with an access the walk gave it, so its organization is in
+    no outage (a used-up organization gives a quota wait, which ends the hold): it is never asked, also not for every
+    held session of a pass (ADR-1148 section 4 point 1)."""
+    if order.wait_until is None or order.reason == urgency.REASON:
         return []
     # the organization's state needs the verified platform state also for a session on a device of the organization
     found = org_outage(connection, reader.org, facts.now, facts.platform or platform(connection))
