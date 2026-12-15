@@ -759,6 +759,105 @@ def test_login_ready_resolves_the_login_program_like_the_login_and_the_doctor(tm
     assert ws_module.login_ready(SimpleNamespace(config=replaced, host=host)) is True
 
 
+def program_logins(program: Path | str, **more: Any) -> SimpleNamespace:
+    """The login settings of a daemon whose second program's login command starts `program` (`OPENAI_LOGIN_ARGV`)."""
+    return SimpleNamespace(login_argv=None, openai_login_argv=(str(program), "login", "--device-auth"), **more)
+
+
+def test_login_program_is_announced_only_while_the_programs_login_command_resolves(tmp_path: Path) -> None:
+    """The owner decision of 2026-12-14 (#1248): the hub sends `program.login` only to a device that announces
+    `login.program`, so the runner announces it only while its login area handles the kind and the second program's
+    login command resolves as the login would start it - never on a device where every login would end at once."""
+    host = SimpleNamespace(env={"PATH": str(tmp_path)})
+    program = tmp_path / "program"
+    assert ws_module.PROGRAM_LOGIN == "login.program"
+    assert ws_module.program_login_ready(SimpleNamespace()) is False  # no login settings: no login runs here
+    assert ws_module.program_login_ready(SimpleNamespace(config=SimpleNamespace(openai_login_argv=None))) is False
+    assert ws_module.program_login_ready(SimpleNamespace(config=program_logins(program), host=host)) is False
+    assert ws_module.PROGRAM_LOGIN not in ws_module.features(SimpleNamespace(config=program_logins(program), host=host))
+    program.mkdir()  # a directory has the execute bit, but is no program
+    assert ws_module.program_login_ready(SimpleNamespace(config=program_logins(program), host=host)) is False
+    program.rmdir()
+    program.write_text("", encoding="utf-8")  # not executable
+    assert ws_module.program_login_ready(SimpleNamespace(config=program_logins(program), host=host)) is False
+    program.chmod(0o755)
+    assert ws_module.program_login_ready(SimpleNamespace(config=program_logins(program))) is True  # absolute: no PATH
+    announced = ws_module.features(SimpleNamespace(config=program_logins(program), host=host))
+    assert announced == (*ws_module.FEATURES, ws_module.PROGRAM_LOGIN, *ws_module.CENTRAL_FEATURES)
+    # a command named without a path is looked up in the daemon's `PATH`, as the login starts it
+    named = SimpleNamespace(config=program_logins("program"), host=host)
+    assert ws_module.program_login_ready(named) is True
+    assert ws_module.program_login_ready(SimpleNamespace(config=program_logins("program"))) is False  # no `PATH`
+    # a central executor runs the login itself (`login.program_login`): it announces the feature too
+    central = program_logins(program, relay_url="https://relay.example/relay/v1", relay_listen=("127.0.0.1", 8443))
+    assert ws_module.features(SimpleNamespace(config=central, host=host))[-5:] == (
+        ws_module.PROGRAM_LOGIN,
+        *ws_module.RELAY_FEATURES,
+        *ws_module.CENTRAL_FEATURES,
+    )
+
+
+def test_login_program_needs_the_login_areas_handler(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_runner.login import requests as login_requests  # noqa: PLC0415
+
+    context = SimpleNamespace(config=program_logins(executable(tmp_path / "program")))
+    assert ws_module.program_login_ready(context) is True
+    handlers = {kind: handler for kind, handler in login_requests.HANDLERS.items() if kind != "program.login"}
+    monkeypatch.setattr(login_requests, "HANDLERS", handlers)
+    assert ws_module.program_login_ready(context) is False
+
+
+def test_the_announcement_and_the_doctor_check_agree(tmp_path: Path) -> None:
+    """One lookup (`login.relay.resolved`) for the feature `login.program` and the doctor check `program_login_cli`:
+    for every state of the program the device announces the feature exactly when the check finds the program."""
+    from agent_runner.doctor import checks  # noqa: PLC0415
+
+    program = tmp_path / "program"
+    path = str(tmp_path)
+    host = SimpleNamespace(env={"PATH": path})
+
+    def agree(argv: Path | str, expected: bool) -> None:
+        config = program_logins(argv)
+        found = checks.check_program_login_cli(config, path, 1.0)  # type: ignore[arg-type]
+        assert ws_module.program_login_ready(SimpleNamespace(config=config, host=host)) is expected, argv
+        assert (found.result == checks.OK) is expected, (argv, found)
+
+    from agent_runner.login import relay  # noqa: PLC0415
+
+    assert relay.resolved(None, path) is None  # no command set: nothing to start
+    assert relay.resolved((), path) is None
+    for argv in (program, "program"):
+        agree(argv, False)  # missing
+        program.mkdir()  # a directory
+        agree(argv, False)
+        program.rmdir()
+        program.write_text("", encoding="utf-8")  # not executable
+        agree(argv, False)
+        program.chmod(0o755)
+        agree(argv, True)
+        program.unlink()
+
+
+def test_a_device_announces_the_program_login_once_its_command_is_installed(harness: Harness, tmp_path: Path) -> None:
+    """Re-checked after every heartbeat: once the second program's login command is there, the session ends and the new
+    connection announces `login.program`."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            env.context.config = program_logins(tmp_path / "program")
+            env.clock.real[HEARTBEAT_S] = 0.05
+            task = asyncio.ensure_future(env.sync.ws.run(env.context.stopping))
+            await until(lambda: len(env.hub.frames) >= 2)
+            assert ws_module.PROGRAM_LOGIN not in (env.hub.ws_features[0] or "").split(",")
+            executable(tmp_path / "program")
+            await until(lambda: len(env.hub.ws_features) == 2)
+            assert ws_module.PROGRAM_LOGIN in (env.hub.ws_features[1] or "").split(",")
+            env.context.stopping.set()
+            await asyncio.wait_for(task, 10)
+
+    run(body)
+
+
 def test_default_heartbeat_frame(harness: Harness) -> None:
     async def body() -> None:
         async with harness.env() as env:

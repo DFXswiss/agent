@@ -153,7 +153,7 @@ from agent_runner.github import operator as operator_github
 from agent_runner.identity import Identity
 from agent_runner.install.layout import RUNNER_PROCESS_TYPE
 from agent_runner.login.profile import BROWSERS_DIR, extra_installed
-from agent_runner.login.relay import LoginFailed, login_env, resolve
+from agent_runner.login.relay import LoginFailed, login_env, resolve, resolved
 from agent_runner.model.operator import IGNORED, USABLE, Pool, configured
 from agent_runner.orgs.book import PLATFORM_STOP as PLATFORM_STOPPED
 from agent_runner.store import pool as store_pool
@@ -598,9 +598,8 @@ def check_program_login_cli(config: Config, search_path: str, timeout: float) ->
     """`program_login_cli` (module docstring); `search_path` only for a different command named without a path, as
     the login resolves it (`login.program_login`)."""
     missing = Check(PROGRAM_LOGIN_CLI, FAIL, "program_login_cli_missing")
-    try:
-        program = resolve(config.openai_login_argv, search_path)[0]
-    except LoginFailed:
+    program = resolved(config.openai_login_argv, search_path)  # the lookup of the feature `login.program` as well
+    if program is None:
         return missing
     if config.openai_login_argv != DEFAULT_OPENAI_LOGIN_ARGV:
         return Check(PROGRAM_LOGIN_CLI, OK, "executable")

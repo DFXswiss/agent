@@ -202,6 +202,30 @@ def login_ready(context: Any) -> bool:
     return True
 
 
+PROGRAM_LOGIN = "login.program"
+"""Announced while this device runs the second agent program's subscription login (`program.login`, the owner decision
+of 2026-12-14; `program_login_ready`): the hub offers the purpose `program_login` only to such a device and stores a
+`program.login` only for it (`agent_hub.device.features.PROGRAM_LOGIN`), a central executor included."""
+PROGRAM_LOGIN_KIND = "program.login"
+
+
+def program_login_ready(context: Any) -> bool:
+    """Whether this device runs `program.login`: the login area registers its handler (`login.requests.HANDLERS`) and
+    the program's login command (`OPENAI_LOGIN_ARGV`, by default the pinned build the installation puts on the host)
+    resolves in the daemon's `PATH` exactly as the login would start it (`login.relay.resolved`, the lookup of the
+    doctor check `program_login_cli`). A context without the login settings (no `config`) runs no login."""
+    argv = getattr(getattr(context, "config", None), "openai_login_argv", None)
+    if not argv:
+        return False
+    from agent_runner.login import relay  # noqa: PLC0415 - the login area is loaded only when a check is due
+    from agent_runner.login import requests as login_requests  # noqa: PLC0415
+
+    if PROGRAM_LOGIN_KIND not in login_requests.HANDLERS:
+        return False
+    env = getattr(getattr(context, "host", None), "env", None) or {}
+    return relay.resolved(tuple(argv), str(env.get("PATH", ""))) is not None
+
+
 def features(context: Any) -> tuple[str, ...]:
     """`FEATURES` and the GitHub ways set up on this device (KOR-65): `github.device_flow` - a device flow (the OAuth
     App or the GitHub App) has its client ID; `github.oauth_app` - the OAuth App's (its token reaches every
@@ -212,13 +236,17 @@ def features(context: Any) -> tuple[str, ...]:
     program is missing
     (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
-    program was installed. `RELAY_FEATURES` follow while the installation can serve the relay
+    program was installed. `PROGRAM_LOGIN` follows while the second program's login runs here (`program_login_ready`,
+    checked at the same moments, on every device including a central executor). `RELAY_FEATURES` follow while the
+    installation can serve the relay
     (`relay.tasks.configured`), and `CENTRAL_FEATURES` close the list on every device: the hub gives a device those
     functions only while a valid central certificate names it (ADR-538 section 1)."""
     config = getattr(context, "config", None)
     found = list(FEATURES)
     if not login_ready(context):
         found = [name for name in found if name not in LOGIN_FEATURES] + [LOGIN_CLI_MISSING]
+    if program_login_ready(context):
+        found.append(PROGRAM_LOGIN)
     oauth = getattr(config, "github_oauth_client_id", None)
     if oauth or getattr(config, "github_client_id", None):
         found.append(DEVICE_FLOW)

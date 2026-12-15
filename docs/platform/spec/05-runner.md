@@ -3443,6 +3443,8 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   checks its SHA-256, installs the one binary into `<payload>/host/codex-<sha12>/codex` and links
   `<payload>/host/bin/codex` (`install.hosttools.ensure_program`), exactly like Claude Code for the host.
   `agent-runner doctor` checks it (`program_login_cli`: missing, not executable or failing `program_login_cli_missing`; for the default command its `--version` against the pin, as `login_cli`).
+  The runner announces the device feature `login.program` on its live channel (`Agent-Features`, `sync.ws.program_login_ready`) while its login area handles `program.login` and that command resolves, with the same lookup as the doctor check (`login.relay.resolved`);
+  it checks this at every connection and after every heartbeat, on every device including a central executor, and the hub sends `program.login` only to a device that announced it.
 - **Renewal of the login.**
   One renewing party: the device the hub names in `quota_poll_owners` renews the login
   `renewal.RENEW_BEFORE_S` before it expires at `OPENAI_TOKEN_URL` with the program's grant, and only towards a hub

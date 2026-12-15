@@ -111,6 +111,19 @@ def resolve(argv: tuple[str, ...], path: str) -> list[str]:
     return [program, *argv[1:]]
 
 
+def resolved(argv: tuple[str, ...] | None, path: str) -> str | None:
+    """The program of a login command exactly as `resolve` finds it, None when it is missing or no executable file (or
+    no command is set). The one lookup of the second program's login command (`OPENAI_LOGIN_ARGV`) for both the
+    feature `login.program` of the live channel (`sync.ws.program_login_ready`) and the doctor check
+    `program_login_cli`, so the announcement and the check never disagree."""
+    if not argv:
+        return None
+    try:
+        return resolve(tuple(argv), path)[0]
+    except LoginFailed:
+        return None
+
+
 def login_env(workdir: Path, program: str, private_bin: Path | None = None) -> dict[str, str]:
     """The complete environment of the login command: paths only below `workdir`, the program's directory and the
     system directories in `PATH` (after `private_bin`, the refusing `security` of the full login); nothing
