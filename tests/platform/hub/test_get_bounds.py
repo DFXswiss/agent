@@ -203,6 +203,9 @@ BOUNDS: dict[str, str] = {
     # times their points, which only DEVICE_LINES (3) devices carry (`device_points`), so at most 3 x 360 device
     # points beside the 2 x 360 of the total and the available devices; the largest list is the devices
     "/v1/monitoring/capacity": "capped:10000",
+    # the hours of the window (at most some 2 200 of a 90-day range, the contract's `maxItems`), each line one value per
+    # hour; at most four people and the three kinds (ADR-1291)
+    "/v1/monitoring/runner-hours": "capped:2200",
     "/v1/monitoring/runner-usage": (
         "structural: one entry per person whose sessions of the organization measured CPU in the window (the people"
         " behind the organization's sessions, complete by design)"

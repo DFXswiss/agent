@@ -203,11 +203,30 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/monitoring/CapacityCharts.tsx',
       'src/ui/screens/monitoring/EntityCharts.tsx',
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
+      // the used device capacity per hour (ADR-1291)
+      'src/ui/screens/monitoring/RunnerHoursChart.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       'src/ui/subscriptions/HoursChart.tsx',
       'src/ui/subscriptions/WorkspaceHoursChart.tsx',
     ],
     reason: 'the chart building block (it shows the series it is given)',
+  },
+  // the device capacity on the start page (ADR-1291): by the owner's order of 2026-12-15 ("das sind die 2 wichtigsten
+  // Kernmarken") the devices' course of net free and the hourly charts of the used device capacity stand on the start
+  // page as well, from the same components, routes and range switch as on the monitoring page
+  CapacityChart: {
+    modules: ['src/ui/screens/monitoring/CapacityCharts.tsx', 'src/ui/screens/monitoring/StartDeviceCapacity.tsx'],
+    reason:
+      'the course of the free device capacity on the monitoring page (closed until asked for) and, by the ' +
+      "owner's order of 2026-12-15, open on the start page while the hub has `start_device_capacity` on (ADR-1291): " +
+      'one component with the same read of `GET /v1/monitoring/capacity` and the same range switch',
+  },
+  RunnerHoursChart: {
+    modules: ['src/ui/screens/monitoring/MonitoringScreen.tsx', 'src/ui/screens/monitoring/StartDeviceCapacity.tsx'],
+    reason:
+      'the used device capacity per hour by person and by kind on the monitoring page (closed until asked for) and, ' +
+      "by the owner's order of 2026-12-15, open on the start page below the devices' course of net free (ADR-1291): " +
+      'one component with the same read of `GET /v1/monitoring/runner-hours` and the same range switch',
   },
   NetFreeChart: {
     modules: ['src/ui/screens/home/NetFreeScreen.tsx', 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
@@ -473,6 +492,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
+  // the monitoring page: from the device capacity on the start page (ADR-1291), and the way back of its sub-page of
+  // the entries assigned to no device
+  '/o/:org/monitoring': [
+    'src/ui/screens/monitoring/StartDeviceCapacity.tsx',
+    'src/ui/screens/monitoring/UnassignedScreen.tsx',
+  ],
   '/o/:org/billing': [
     'src/ui/shell/header/billing.tsx',
     'src/ui/subscriptions/UsageOverview.tsx',

@@ -2743,6 +2743,11 @@
    "/properties/vms/maxItems": "answer",
    "/properties/workvms/maxItems": "answer"
   },
+  "contracts/api/monitoring-runner-hours.response.json": {
+   "/properties/hours/maxItems": "answer",
+   "/properties/kinds/maxItems": "answer",
+   "/properties/people/maxItems": "answer"
+  },
   "contracts/api/monitoring-runner-usage.response.json": {
    "/properties/people/items/properties/share/maximum": "integer"
   },

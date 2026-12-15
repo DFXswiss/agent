@@ -193,7 +193,7 @@ metric_rollup_2h: metrics | entity_kind:code entity_id:code ts:time device_id:uu
   cpu_sum:number mem_used_samples:number mem_used_sum:number mem_limit_samples:number mem_limit_sum:number
   cpu_seconds:number cpu_core_seconds:number
 metric_rollup_cursor: metrics | id:number received_through:time folded_through:time coarse_before:time
-  steps_before:time usage_before:time
+  steps_before:time usage_before:time hours_before:time
 device_capacity_step: metrics | device_id:uuid step:number ts:time cpu_ratio:number mem_used_bytes:number
   mem_limit_bytes:number
 runner_usage_entity: metrics | entity_kind:code entity_id:code session_id:uuid owner_id:uuid wg_id:uuid first_at:time
@@ -201,6 +201,10 @@ runner_usage_entity: metrics | entity_kind:code entity_id:code session_id:uuid o
 runner_usage_last: metrics | wg_id:uuid day:time owner_id:uuid entity_kind:code entities:number
 runner_usage_day: metrics | wg_id:uuid day:time owner_id:uuid entity_kind:code core_seconds:number cpu_seconds:number
 runner_usage_2h: metrics | wg_id:uuid ts:time owner_id:uuid entity_kind:code core_seconds:number cpu_seconds:number
+runner_usage_hour: metrics | wg_id:uuid ts:time owner_id:uuid kind:code core_seconds:number
+runner_usage_hour_kind: metrics | wg_id:uuid ts:time kind:code core_seconds:number
+runner_usage_person_day: metrics | wg_id:uuid day:time owner_id:uuid core_seconds:number
+ci_vm: metrics | vm_id:code session_id:uuid recorded_at:time
 metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
   measured_seconds:number cpu_seconds:number cpu_core_seconds:number cpu_peak:number mem_seconds:number
   mem_byte_seconds:number mem_peak_bytes:number first_at:time last_at:time net_tx_last:number

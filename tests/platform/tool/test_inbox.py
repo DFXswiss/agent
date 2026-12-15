@@ -387,6 +387,62 @@ def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, 
     assert tool.run("monitoring", "--org", "x", "--capacity")[1]["error"] == "invalid_argument"
 
 
+def test_monitoring_prints_the_used_device_capacity_per_hour(tool: Tool, hub: HubFake, account: User) -> None:
+    """The hourly charts of ADR-1291 (`web/src/core/monitoring/runner-hours.ts`): the tool prints the answer as it came,
+    asks for the default range 24h, and refuses a malformed hour, line, rest or answer; one chart at a time."""
+    org = private_org(hub, account)
+    path = "/v1/monitoring/runner-hours"
+    hours = json.loads((FIXTURES / "monitoring-runner-hours.response/valid/basic.json").read_text())
+    pending = json.loads((FIXTURES / "monitoring-runner-hours.response/valid/back-fill-pending.json").read_text())
+    hub.hooks[("GET", path)] = answering(hours)
+    code, shown = tool.run("monitoring", "--org", org, "--runner-hours")
+    assert code == 0, shown
+    assert shown == {"ok": True, "org_id": org, **hours}
+    assert [r.query for r in hub.requests if r.path == path][-1] == {"org": org, "range": "24h"}
+    rest = {"count": 3, "total": 12.5, "core_seconds": [10.0, 2.5]}
+    hub.hooks[("GET", path)] = answering({**hours, "people_rest": rest})
+    assert tool.run("monitoring", "--org", org, "--runner-hours", "--range", "7d")[1]["people_rest"] == rest
+    assert [r.query for r in hub.requests if r.path == path][-1] == {"org": org, "range": "7d"}
+    hub.hooks[("GET", path)] = answering(pending)
+    assert tool.run("monitoring", "--org", org, "--runner-hours")[1] == {"ok": True, "org_id": org, **pending}
+    person, kind = hours["people"][0], hours["kinds"][0]
+    for broken in (
+        {**hours, "hours": [{"start": "x", "core_seconds": 1.0}]},
+        {**hours, "hours": [{"start": hours["since"], "core_seconds": -1}]},
+        {**hours, "hours": ["x"]},
+        {**hours, "hours": None},
+        {**hours, "people": None},
+        {**hours, "people": [{**person, "total": None}]},
+        {**hours, "people": [{**person, "user_id": ""}]},
+        {**hours, "people": [{**person, "core_seconds": [1.0]}]},
+        {**hours, "people": [{**person, "core_seconds": None}]},
+        {**hours, "people": ["x"]},
+        {**hours, "kinds": hours["kinds"][:2]},
+        {**hours, "kinds": [*hours["kinds"][:2], "x"]},
+        {**hours, "kinds": None},
+        {**hours, "kinds": [{**kind, "total": "x"}, *hours["kinds"][1:]]},
+        {**hours, "since": "x"},
+        {**hours, "complete_from": "x"},
+        {**hours, "total": -1},
+        {**hours, "people_count": None},
+        {key: value for key, value in hours.items() if key != "complete_from"},
+        {key: value for key, value in hours.items() if key != "total"},
+        {**hours, "people_rest": {**rest, "count": 1}},
+        {**hours, "people_rest": "x"},
+        {**hours, "people_rest": {**rest, "count": None}},
+        {**hours, "people_rest": {**rest, "total": None}},
+        {**hours, "people_rest": {**rest, "core_seconds": [1.0]}},
+    ):
+        hub.hooks[("GET", path)] = answering(broken)
+        assert tool.run("monitoring", "--org", org, "--runner-hours")[1]["reason"] == "response_invalid", broken
+    for argv in (
+        ("--runner-hours", "--capacity"),
+        ("--runner-hours", "--runner-usage"),
+        ("--runner-hours", "--entity-kind", "session", "--entity-id", uuid7(), "--metric", "cpu_ratio"),
+    ):
+        assert tool.run("monitoring", "--org", org, *argv)[1]["error"] == "invalid_argument", argv
+
+
 def audit_row(org: str | None, actor: str, **extra: Any) -> dict[str, Any]:
     row = {
         "seq": 1,
