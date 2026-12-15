@@ -8,7 +8,9 @@ and a fake `WorkVms`; the handler gets a fake journal that resolves the session.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -722,7 +724,67 @@ def test_a_call_that_outlasts_the_guests_wait_is_answered_in_time(monkeypatch: p
     assert (calls.running, calls.tasks) == ({SESSION_A: 0}, set())
 
 
+def test_an_answer_cancelled_while_it_waits_cancels_the_calls_work() -> None:
+    """The daemon ends while a call waits for its work: the work ends with it, nothing is answered."""
+    started, ended = asyncio.Event(), list[str]()
+
+    async def forever(tool: str, arguments: Mapping[str, Any]) -> Json:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.append(tool)
+        return {}
+
+    env = FakeEnv()
+    calls = calls_with(FakeWorkVms(forever))
+
+    async def run() -> None:
+        task = calls.spawn(env, VM, session(), pending_id=PENDING, tool="workvm_status", arguments={})
+        assert task is not None
+        await started.wait()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        for _ in range(5):  # the cancellation of the work reaches its innermost await
+            await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert (ended, env.attempts, env.lines) == (["workvm_status"], [], [])
+    assert (calls.running, calls.tasks) == ({SESSION_A: 0}, set())
+
+
+def test_the_end_of_a_slow_call_names_how_it_ended() -> None:
+    """`_slow_end` (a call answered `timeout`): its work ended, was cancelled or raised."""
+
+    async def run() -> list[str]:
+        env, calls = FakeEnv(), calls_with(FakeWorkVms())
+
+        async def boom() -> None:
+            raise RuntimeError("x")
+
+        async def hang() -> None:
+            await asyncio.Event().wait()
+
+        failed = asyncio.ensure_future(boom())
+        with contextlib.suppress(RuntimeError):
+            await failed
+        cancelled = asyncio.ensure_future(hang())
+        await asyncio.sleep(0)
+        cancelled.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await cancelled
+        for work in (failed, cancelled):
+            calls.tasks.add(work)
+            calls._slow_end(env, PENDING, "workvm_exec", time.monotonic(), work)
+        assert calls.tasks == set()
+        return [line.split()[-1] for line in env.lines]
+
+    assert asyncio.run(run()) == ["error=RuntimeError", "error=cancelled"]
+
+
 def test_guest_waits_follows_the_guest() -> None:
+    assert journal.guest_waits({"wait_seconds": True}) == 33.0  # no integer: the guest's default
     assert journal.guest_waits({}) == 33.0
     assert journal.guest_waits({"wait_seconds": 30}) == 33.0
     assert journal.guest_waits({"wait_seconds": 10}) == 15.0

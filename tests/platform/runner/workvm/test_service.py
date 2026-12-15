@@ -449,6 +449,16 @@ def test_bases_with_slot_accounts_create_one_base_per_slot(tmp_path: Path) -> No
     )
     assert sorted(path.name for path in (tmp_path / "images").iterdir()) == ["agent-wimg-1.img", "agent-wimg-1.yaml"]
 
+    # a slot creates its base again while the spec is what it would write: the spec is used as it is, not touched
+    homes[1].instances.clear()
+    homes[1].calls.clear()
+    written = spec.read_text(encoding="utf-8")
+    touched = spec.stat().st_mtime_ns
+    assert asyncio.run(bases(1, "agent-wimg-1")) == name
+    assert homes[1].calls == [["list", "--json", name], ["create", "-y", f"--name={name}", str(spec)]]
+    assert (spec.read_text(encoding="utf-8"), spec.stat().st_mtime_ns) == (written, touched)
+    assert sorted(path.name for path in (tmp_path / "images").iterdir()) == ["agent-wimg-1.img", "agent-wimg-1.yaml"]
+
 
 def test_base_template_sets_the_disk_of_the_base() -> None:
     assert service.base_template("cpus: 4\ndisk: 50GiB\nmounts: []\n", Path("/x"), 15) == (
