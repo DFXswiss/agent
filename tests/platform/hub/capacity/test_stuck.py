@@ -11,7 +11,6 @@ run through the hub's real code; the device's answers are outbox items as the ru
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -46,12 +45,12 @@ class Rule(Moves):
 
 
 @pytest.fixture
-def moves(world: World, fleet: Fleet) -> Iterator[Rule]:
+def moves(world: World, fleet: Fleet) -> Rule:
     """The scene of `test_moves`, a round of the queue rule alone (`Rule`)."""
     desk = Desk(org_device_scene(world))
     desk.online(desk.scene.device, SHORT)
     desk.online(desk.scene.other_device, ROOM)
-    yield Rule(desk, fleet)
+    return Rule(desk, fleet)
 
 
 def waits(moves: Moves, task: str) -> list[dict[str, Any]]:
@@ -629,7 +628,9 @@ def test_the_candidates_of_an_early_move() -> None:
     """`early_candidates`: a device with a free slot that is strictly less strained than the full device stays, a full
     one goes, whatever their order in the plan."""
     full_mini = Capacity.of(FULL_MINI)
-    assert stuck.full(full_mini) and not stuck.full(Capacity.of(ROOM)) and not stuck.full(None)
+    assert stuck.full(full_mini)
+    assert not stuck.full(Capacity.of(ROOM))
+    assert not stuck.full(None)
     roomy = Candidate(device_id="b", online=True, capacity=Capacity.of(ROOM))
     no_slot = Capacity.of({**ROOM, "vm_slots_free": 0, "pool_ready": 0})
     other_full = Candidate(device_id="c", online=True, capacity=no_slot)

@@ -10,7 +10,6 @@ clients); the device's answers are outbox items as the runner of step 2 sends th
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -249,12 +248,12 @@ class Moves:
 
 
 @pytest.fixture
-def moves(world: World, fleet: Fleet) -> Iterator[Moves]:
+def moves(world: World, fleet: Fleet) -> Moves:
     """The scene with both devices online and bound to the org, `S` short (the moves need no gate, ADR-1284)."""
     desk = Desk(org_device_scene(world))
     desk.online(desk.scene.device, SHORT)
     desk.online(desk.scene.other_device, ROOM)
-    yield Moves(desk, fleet)
+    return Moves(desk, fleet)
 
 
 def reconciles(published: MemoryPublisher, device: Actor) -> int:

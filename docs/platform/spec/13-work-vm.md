@@ -42,7 +42,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 ## 2. Operations (03-api.md §9, ADR-012)
 
 - Type: `workvm.request`
-  - Params: `{cpus?, scope?: "task"|"session", command?, cwd?}` (`cpus` a size of the table of the device's class - M6: 1, 2, 4, 8, 12; M5: 1, 2, 4, 8, 16 -, required unless the declaration of `command` names it)
+  - Params: `{cpus?, scope?: "task"|"session", command?, cwd?}` (`cpus` a size of the table of the device's class - M6: 1, 2, 4, 8, 12; M5: 1, 2, 4, 8, 16 -; the only size input is the number of cores, from `cpus` or the declaration of `command`; without one, 1 core, KONZEPT E-84 point 2)
   - Result: `{workvm_id, state, scope, cpus, memory_mib, disk_gib, created, ready_ms, resources?}`
   - Dedupe: none (idempotent: an existing VM of the scope that is large enough is returned with `created:false`)
 - Type: `workvm.release`
@@ -50,7 +50,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   - Result: `{released, workvm_id?, in_use?}`
   - Dedupe: none (idempotent: nothing to release is `released:false`)
 - Type: `test.run` (KOR-43, §12)
-  - Params: `{kind, command, cwd?, timeout_seconds?, cpus?}` (`cpus` is required unless the declaration of `command` names it)
+  - Params: `{kind, command, cwd?, timeout_seconds?, cpus?}` (the only size input is the number of cores, from `cpus` or the declaration of `command`; without one, 1 core, KONZEPT E-84 point 2)
   - Result: `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources?}` (`resources` is absent only for a run an older runner began and this one ended after a restart, and for a guest before 0.25.0)
   - Dedupe: none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12)
 - Type: `browser.open` / `browser.close` (KOR-44, §13)

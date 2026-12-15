@@ -216,8 +216,8 @@ class _Op:
 def moving(desired: Mapping[str, Any] | None) -> bool:
     """Whether the hub sends `capacity_move` (contracts/changes/ADR-631.md). The runner takes it as its sign that the
     hub accepts the item `child_prompt` and the field `jobs` and may place children elsewhere; the hub of this tree
-    always sends it (ADR-1284, `agent_hub.capacity.device_state`). Without it (an older hub) this area sends the hub none of them, starts no child for a parent elsewhere and
-    keeps no `operation.params` of other devices."""
+    always sends it (ADR-1284, `agent_hub.capacity.device_state`). Without it (an older hub) this area sends the hub
+    none of them, starts no child for a parent elsewhere and keeps no `operation.params` of other devices."""
     return isinstance((desired or {}).get("capacity_move"), Mapping)
 
 

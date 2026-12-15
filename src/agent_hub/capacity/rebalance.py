@@ -249,7 +249,7 @@ class Early:
 def prepare(connection: Connection, config: Any, task_id: UUID, now: datetime) -> Early | None:
     """At the start of a prompt's transaction, without a lock: the room of the task when its newest main session waits
     (`idle`, `suspended`) on a short device and another device has room; None otherwise."""
-    row =connection.execute(
+    row = connection.execute(
         "SELECT id, device_id, state FROM hub.session WHERE task_id = %s AND depth = 0"
         " ORDER BY created_at DESC, id DESC LIMIT 1",
         (task_id,),

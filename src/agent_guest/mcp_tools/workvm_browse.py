@@ -2,8 +2,8 @@
 
 Forwarded as ``workvm.call`` (``_forward.workvm_tool``, no ``wait_seconds``: the guest waits up to 33 s). The runner
 drives the preinstalled Chromium of the session's work VM (obtaining a task VM of the call's ``cpus`` first when the
-session has none; without ``cpus`` 1 core, the default the hub names, KONZEPT E-84 point 2) and answers with the page; a screenshot is
-brought into the workspace at ``path``. While the implicit start of the VM goes on the runner answers in time with
+session has none; without ``cpus`` 1 core, the default the hub names, KONZEPT E-84 point 2) and answers with the
+page; a screenshot is brought into the workspace at ``path``. While the implicit start of the VM goes on the runner answers in time with
 ``state`` ``starting`` instead (13-work-vm.md §3). The result is checked against
 ``mcp/tools/workvm_browse.output.json``.
 """

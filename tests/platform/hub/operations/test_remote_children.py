@@ -174,9 +174,7 @@ def test_a_child_goes_to_a_device_with_room_when_its_parents_device_is_short(
     assert task in {row[0] for row in ops.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", child)}
 
 
-def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on_that_model(
-    ops: Ops
-) -> None:
+def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on_that_model(ops: Ops) -> None:
     """ADR-1032 section 6, the rule of the task's model (ADR-641, amendment 2026-12-12) for the subagent setting: a
     child that takes the setting is placed on another device only when that device announced `model.access_order`;
     a device that did not is not eligible, so the child stays with its parent."""
@@ -207,9 +205,7 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on
     ]
 
 
-def test_a_failed_remote_child_on_the_subagent_settings_model_is_listed_with_that_failure(
-    ops: Ops
-) -> None:
+def test_a_failed_remote_child_on_the_subagent_settings_model_is_listed_with_that_failure(ops: Ops) -> None:
     """ADR-1032 section 3: a child on another device that failed at its start because no model access serves the
     model it took from its owner's setting for subagents is listed to the parent's device with `setting_failure`
     (the model and the reason), so that device fails the request with the sentence that names the setting. Every
@@ -269,9 +265,7 @@ def test_a_child_on_another_device_runs_on_its_parents_model_unless_its_task_has
     assert "parent_elsewhere" not in local[child]
 
 
-def test_a_child_on_another_device_takes_its_parents_binding_unless_its_task_has_a_model(
-    ops: Ops
-) -> None:
+def test_a_child_on_another_device_takes_its_parents_binding_unless_its_task_has_a_model(ops: Ops) -> None:
     """ADR-791 section 2, as the hub binds a local child (`agent_hub.models.access.BOUND_FAMILY`): the child's device
     lists a child placed there without a binding of its own with its parent's binding - the parent's own, else that of
     the session the parent continues -, not with a model of its task or of its request (a model a person chose,
@@ -865,9 +859,7 @@ def test_an_instruction_refused_for_good_is_listed_to_the_parent_and_releases_th
     assert "refused" not in _state(ops, ops.device)["remote_children"][0]
 
 
-def test_each_list_of_a_child_holds_at_most_its_bound_oldest_first(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_each_list_of_a_child_holds_at_most_its_bound_oldest_first(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """The contract's `maxItems` (100): `child_prompts`, `accepted` and `refused` of a child, oldest first."""
     monkeypatch.setattr(remote, "LIST_MAX", 2)
     _task, parent, request, child = _remote_child(ops)

@@ -1255,8 +1255,8 @@ class WorkVms:
     ) -> dict[str, Any]:
         """The VM of the scope, of at least the requested `cpus` and of what the declaration of `command` needs (the
         larger of both, ADR-390; neither: the hub's default size, `default_cpus`, which never replaces a VM the scope
-        has - KONZEPT E-84 point 2): an existing VM that is smaller than a size the request names is replaced (`resized`) unless a job runs in it (`limit_exceeded`); a larger one is returned as it is -
-        a VM never shrinks. A new VM is a start in flight of the scope from before the queue until the answer
+        has - KONZEPT E-84 point 2): an existing VM that is smaller than a size the request names is replaced
+        (`resized`) unless a job runs in it (`limit_exceeded`); a larger one is returned as it is - a VM never shrinks. A new VM is a start in flight of the scope from before the queue until the answer
         (`_requesting`, `_held_by`), a resumed one until the request has it running (`_resuming`)."""
         requested = requested_cpus(params)
         command = params.get("command")

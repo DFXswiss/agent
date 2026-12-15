@@ -49,8 +49,9 @@ that fails one point is no candidate, whatever its score:
    without, one whose RAM is not short before one whose RAM is, the shorter queue (`vms_queued`) before the longer, and
    only then the score - so a full device with ten queued VMs never takes a new session while another device has a free
    slot, however their scores compare. Devices that are alike keep their order. The targets of ADR-631
-   (`agent_hub.capacity.room.eligible`: a move, a child) judge without this point: their own room test (`agent_hub.capacity.room.has_room`) already
-   asks for the RAM the start needs, and this point must not take a strained device with that room from them.
+   (`agent_hub.capacity.room.eligible`: a move, a child) judge without this point: their own room test
+   (`agent_hub.capacity.room.has_room`) already asks for the RAM the start needs, and this point must not take a
+   strained device with that room from them.
 8. **no repeated start failures while another device has fewer** (rule E-78 point 6; `agent_hub.scheduler.health`): a
    device with at least `health.FAILING_THRESHOLD` start failures in the window (`Candidate.start_failures`) is no
    candidate while at least one device that passed the points above has fewer; when every such device fails, all stay
@@ -612,8 +613,8 @@ def room_key(item: Candidate, fit: Fit) -> tuple[int, int, int]:
     device is least loaded"), smaller first: whether it has neither a free VM slot after the new VMs of its pending
     sessions nor a ready pool VM (`slots`), whether its really free or promisable RAM is short (`memory`), and how many
     work and CI VMs wait in its queue (`vms_queued`). `NOT_STRAINED` for a device that is not strained
-    (`Capacity.strain` empty). So among devices that are all strained, a device with a free slot and RAM and a short queue comes before a
-    full one with a long queue, whatever their scores; the score orders only what this key leaves equal."""
+    (`Capacity.strain` empty). So among devices that are all strained, a device with a free slot and RAM and a short
+    queue comes before a full one with a long queue, whatever their scores; the score orders only what this key leaves equal."""
     return strain_key(item.capacity, fit.slots_free)
 
 

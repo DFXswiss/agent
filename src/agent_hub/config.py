@@ -129,9 +129,7 @@ KNOWN_VARIABLES = frozenset(
         GITHUB_APP_KEY,
     }
 )
-RETIRED_VARIABLES = frozenset(
-    {"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING", "AGENT_HUB_CAPACITY_MOVE"}
-)
+RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING", "AGENT_HUB_CAPACITY_MOVE"})
 """Settings that no longer exist: the fixed numbers of what may run at once (ADR-075 addendum 2) and the former gate of
 ADR-631 `AGENT_HUB_CAPACITY_MOVE` (a bug fix never sits behind a switch, owner rule of 2026-12-15, ADR-1284: the moves,
 the child placement and the release requests are always on). Set in an older configuration they are ignored - no start

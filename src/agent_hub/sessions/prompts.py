@@ -361,9 +361,7 @@ def device_pending(connection: Connection, device_id: UUID | str) -> list[str]:
     return [prompt.event_id for row in sessions for prompt in found[str(row[0])].pending]
 
 
-def device_holder(
-    connection: Connection, device_id: UUID | str, task_id: UUID | str, event_id: str
-) -> str | None:
+def device_holder(connection: Connection, device_id: UUID | str, task_id: UUID | str, event_id: str) -> str | None:
     """The main session of the device that holds the prompt undelivered now (it is pending there and the session is
     neither `stopping` nor ended nor held back for a move: exactly when `GET /v1/device/state` lists it in that
     device's `pending_prompts`), None otherwise."""

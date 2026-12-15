@@ -6,7 +6,6 @@ follow-up prompt (`POST /v1/tasks/{task}/prompts`)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from uuid import UUID
 
 import pytest
@@ -27,12 +26,12 @@ TASK_ROW = "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.tas
 
 
 @pytest.fixture
-def scene(world: World, fleet: Fleet) -> Iterator[Moves]:
+def scene(world: World, fleet: Fleet) -> Moves:
     """`S` short, `B` with room (as `test_moves.moves`; no gate since ADR-1284)."""
     desk = Desk(org_device_scene(world))
     desk.online(desk.scene.device, SHORT)
     desk.online(desk.scene.other_device, ROOM)
-    yield Moves(desk, fleet)
+    return Moves(desk, fleet)
 
 
 def test_a_follow_up_after_a_move_without_room_goes_to_the_device_that_runs_the_model(scene: Moves) -> None:
