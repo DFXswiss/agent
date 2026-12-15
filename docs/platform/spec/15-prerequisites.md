@@ -1138,9 +1138,9 @@ packages that add them.
   - Handling: the step the platform starts (E-05): the message names the existing comment; the session posts a new review only for a new head or with another result, and the label `ci` set after the comment starts the light checks without a second comment
   - Started by: agent, person
 - Code: `device_failed`
-  - Where: operation (hub, after a device failure)
+  - Where: operation (hub, after a device failure, or when a device runs a runner below the minimum version)
   - Class: `technical`
-  - Why it is needed: the device that ran the operation failed and the hub moved its session to another device (KOR-58, ADR-087 §4); its outcome there is unknown
+  - Why it is needed: the device that ran the operation failed or runs a runner below the minimum version (KONZEPT E-88), and the hub moved its session to another device (KOR-58, ADR-087 §4, ADR-1299 §3); its outcome there is unknown
   - Handling: the step the platform starts (E-05): the continued session checks the external state and repeats the step when it is still needed; a test run is started again
   - Started by: agent
 - Code: `merge_unsupported`

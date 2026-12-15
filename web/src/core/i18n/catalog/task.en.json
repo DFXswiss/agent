@@ -110,7 +110,7 @@
   "sessions.device.reachable": "(reachable)",
   "sessions.device.unreachable": "(not reachable)",
   "sessions.runtime": "Runtime {duration}",
-  "sessions.device_failed": "Cancelled because the device failed",
+  "sessions.device_failed": "Cancelled because the device failed or runs a runner below the minimum version",
   "sessions.tmux": "Start tmux",
   "sessions.tmux.title": "Opens Terminal on your Mac and attaches it to this session's Claude Code",
   "sessions.tmux.missing": "No terminal opened? Run this once in Terminal on your Mac: {command}",

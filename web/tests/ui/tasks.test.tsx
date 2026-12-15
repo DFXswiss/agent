@@ -1411,7 +1411,7 @@ describe('task page', () => {
     );
     expect(screen.queryByTestId('task.device-failure.interrupted')).toBeNull();
     expect(screen.getByTestId('task.device-failure.failover')).toHaveTextContent(
-      'Continued after a device failure (from the last saved checkpoint)',
+      'Continued after a device failure or a runner below the minimum version (from the last saved checkpoint)',
     );
     expect(screen.queryByTestId('task.move')).toBeNull();
   });
@@ -1523,7 +1523,7 @@ describe('task page', () => {
     act(() => putSession(t.store, sessionRow(t, { state: 'working', failover_of: lost }) as never, [], 0));
     expect(screen.queryByTestId('task.move')).toBeNull();
     expect(screen.getByTestId('task.device-failure.failover')).toHaveTextContent(
-      'Nach einem Geräteausfall fortgesetzt',
+      'Nach einem Geräteausfall oder einem Runner unter der Mindestversion fortgesetzt',
     );
   });
 

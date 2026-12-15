@@ -175,8 +175,8 @@
     "action": "Sende den Prompt noch einmal."
   },
   "device_failed": {
-    "title": "Wegen Geräteausfall abgebrochen",
-    "body": "Das Gerät, auf dem dies lief, ist ausgefallen. Die Aufgabe läuft vom letzten gesicherten Stand aus weiter, sobald das Gerät zurück ist oder ein anderes passendes Gerät sie übernehmen kann.",
+    "title": "Abgebrochen, weil das Gerät ausgefallen ist oder mit einem Runner unter der Mindestversion läuft",
+    "body": "Das Gerät, auf dem dies lief, ist ausgefallen oder läuft mit einem Runner unter der Mindestversion. Die Aufgabe läuft vom letzten gesicherten Stand aus weiter, sobald das Gerät zurück oder aktualisiert ist oder ein anderes passendes Gerät sie übernehmen kann.",
     "action": "Nichts zu tun – die Aufgabe geht von selbst weiter."
   },
   "device_not_assigned": {

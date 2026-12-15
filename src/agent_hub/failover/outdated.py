@@ -10,7 +10,8 @@ does not speak:
   a follow-up prompt to such a main session sends no hint and tells its author that it waits for a device
   (`agent_hub.tasks.service.add_prompt`). A start the hub handed before (still in a start-up state) keeps its first
   instruction: work that was handed is not withdrawn.
-- **Moved like a failed device** (`sweep`, after the device-failure sweep of the same job, every 15 s): each task with a
+- **Moved like a failed device** (`sweep`, after the device-failure sweep of the same job, every 15 s; the due tasks
+  are found in one statement without a lock, `DUE`, and only they take the audit lock): each task with a
   session on such a device that rests (`idle`, `suspended`) and holds a pending prompt or an open instruction, while
   none of the task's sessions there is doing something (`QUIET`; running work is never ended, the task is taken once
   it rests). Its main session there: every session of the task on that device ends `stopped` with `device_failed`,
@@ -138,20 +139,32 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
     return bool(ended)
 
 
+DUE = (
+    "SELECT DISTINCT s.task_id FROM hub.session s WHERE s.device_id = ANY(%(old)s::uuid[])"
+    " AND s.state IN ('idle', 'suspended') AND ((s.depth = 0 AND EXISTS (SELECT 1 FROM hub.event e"
+    " WHERE e.task_id = s.task_id AND e.kind = 'prompt' AND e.received_at > COALESCE((SELECT max(t.received_at)"
+    " FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'), '-infinity'::timestamptz)))"
+    " OR (s.depth > 0 AND EXISTS (SELECT 1 FROM hub.child_prompt r JOIN hub.operation o ON o.id = r.operation_id"
+    f" WHERE r.session_id = s.id AND {remote.OPEN_SQL} AND o.type <> %(stop)s AND o.state IN {remote.LIVE_SQL})))"
+    " ORDER BY s.task_id"
+)
+"""The tasks that may be due, in one statement without a lock (`sweep`): a resting session on such a device whose
+task has a prompt received after the session's last `working` (a main session), or that holds an open instruction
+(a child placed apart from its parent). A superset of the due tasks - a withdrawn prompt still counts here -, so
+`handle` decides each under the audit lock with the exact routing (`_pending`); every other task takes no lock."""
+
+
 def sweep(context: Any) -> int:
-    """One pass (module docstring); the number of tasks whose sessions on such a device ended."""
+    """One pass (module docstring); the number of tasks whose sessions on such a device ended. The due tasks are read
+    in one statement (`DUE`); only those take the audit lock."""
     online = context.config.device_online_seconds
     with transaction(context.pool) as connection:
         now = context.clock()
         old = devices(connection, now, online)
-        affected = [
-            UUID(str(row[0]))
-            for row in connection.execute(
-                "SELECT DISTINCT task_id FROM hub.session WHERE device_id = ANY(%s::uuid[])"
-                " AND state IN ('idle', 'suspended') ORDER BY task_id",
-                (sorted(old),),
-            ).fetchall()
-        ]
+        if not old:
+            return 0
+        found = connection.execute(DUE, {"old": sorted(old), "stop": remote.STOP}).fetchall()
+        affected = [UUID(str(row[0])) for row in found]
     moved = 0
     for task_id in affected:
         effects = Effects()

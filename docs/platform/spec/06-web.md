@@ -1314,7 +1314,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   `session_failed`, `guest_error`, `device_unreachable`, `no_capacity` offer "Try again" (a follow-up prompt starts a
   new main session); `device_failed` ("Interrupted – the computer failed" / "Unterbrochen – der Rechner ist
   ausgefallen", `blocked`, ADR-087) offers nothing: the task moves by itself, also one pinned to the failed computer (rule E-78
-  point 6); `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
+  point 6); only a failed computer interrupts a task - a device whose runner is below the minimum version (KONZEPT E-88)
+  interrupts nothing, it ends resting sessions with the same code `device_failed`, whose session and operation texts name both triggers; `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
@@ -1552,6 +1553,7 @@ workgroup uploads nothing again and re-sends the identical prompt.
   (category `interrupted`, ADR-087) – `device_failed` ("Interrupted: the device failed – the task continues once the
   device is back or another suitable device can take it over"); no action: it moves by itself, also when a
   device was chosen for it (rule E-78 point 6).
+  Only a failed device interrupts; a device below the minimum runner version (KONZEPT E-88) interrupts no task, its successor waits with `device_outdated` (category `waiting_for_device`).
 - The task header and the sessions tab name device and VM of the running session ("on <device> · vm-…").
 - `working` reached: panel collapses into a one-line summary "Ready in 4.2 s" (kept in the chat timeline).
 - `failed`: error from the catalog (`state_reason`) and "Retry" (sends the same prompt as a follow-up, §5.2).
@@ -2145,15 +2147,17 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
   - Shown (en / de): warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}.
     The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", without an action (rule E-78 point 6: it moves by itself, also when pinned to the failed device)
 - Field: `failover_of` without `cut: true` and without `model_outdated: true`
-  - Shown (en / de): muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)"
+  - Shown (en / de): muted line "Continued after a device failure or a runner below the minimum version (from the last saved checkpoint)" / "Nach einem Geräteausfall oder einem Runner unter der Mindestversion fortgesetzt (Stand des letzten gesicherten Checkpoints)": the device failed, or it runs a runner below the minimum version (KONZEPT E-88)
 - Field: `failover_of` with `cut: true` (ADR-631 §6 step 4)
   - Shown (en / de): no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it
 - Field: `failover_of` with `model_outdated: true` (ADR-641 §2 as amended 2026-12-12)
   - Shown (en / de): no device failure line: muted line (`task.model-outdated`) "Continued on a device that runs the chosen model – the previous device could not run it, so its start there was ended" / "Auf einem Gerät fortgesetzt, das das gewählte Modell ausführt – das vorige Gerät konnte es nicht ausführen, darum wurde der Start dort beendet"
 
-The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed" / "Wegen
-Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation
-error code).
+The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed or runs a runner
+below the minimum version" / "Abgebrochen, weil das Gerät ausgefallen ist oder mit einem Runner unter der
+Mindestversion läuft"; the error catalog has `device_failed` (session end reason, scheduling reason, operation error
+code), naming both triggers: the device failed or runs a runner below the minimum version (KONZEPT E-88, which reuses the
+code, so an older guest needs no new text).
 
 **A move off a device short of room** (ADR-631 §9; the hub asks for a move only with `AGENT_HUB_CAPACITY_MOVE=1`,
 or without it for a task whose work VM start is stuck (ADR-953 decision 4), and writes the row at its end, also for a session released before the gate went off).
@@ -2914,7 +2918,8 @@ Logs stored before open as described.
 A work VM that starts implicitly (`workvm.state` `starting`) counts down like an
 open `workvm.request`; a stopped one (paused session) reads "stopped – starts again on the next use".
 A run whose own last event still says running while its operation is `failed` with `device_failed` is shown
-cancelled with "Reason: the device failed" / "Grund: Gerät ausgefallen" (the hub cannot write the encrypted run
+cancelled with "Reason: the device failed or runs a runner below the minimum version" / "Grund: Gerät ausgefallen oder
+Runner unter der Mindestversion" (KONZEPT E-88; the hub cannot write the encrypted run
 event; the operation state wins, ADR-087 §5).
 An ended test run and an ended `workvm.run` job of a work VM (not of a dedicated Mac, which records none) offer their
 memory timeline (JOB-TIMELINE, 08-monitoring.md §4.1) on their chat card, where the session page shows its runs

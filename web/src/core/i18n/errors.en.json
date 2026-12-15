@@ -175,8 +175,8 @@
     "action": "Send the prompt again."
   },
   "device_failed": {
-    "title": "Cancelled because the device failed",
-    "body": "The device this ran on failed. The task continues from the last saved checkpoint once the device is back or another suitable device can take it over.",
+    "title": "Cancelled because the device failed or runs a runner below the minimum version",
+    "body": "The device this ran on failed or runs a runner below the minimum version. The task continues from the last saved checkpoint once the device is back or updated, or another suitable device can take it over.",
     "action": "Nothing to do – the task continues by itself."
   },
   "device_not_assigned": {
