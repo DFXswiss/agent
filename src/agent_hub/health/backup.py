@@ -60,9 +60,11 @@ MIN_GENERATIONS = 2
 """Fewer further full backups than this that fit into the free space is `degraded`."""
 CACHE_SECONDS = 30
 """A computed state is served for this many seconds after its read ended (per hub process), and no longer."""
-WAIT_SECONDS = 2.0
+WAIT_SECONDS = 5.0
 """A request waits at most this long, counted from the start of the read, for the read in flight; a read still running
-after it is hung: its waiters and every later request answer `unknown` (`StateCache`)."""
+after it is hung: its waiters and every later request answer `unknown` (`StateCache`). A healthy read of a few hundred
+bytes takes milliseconds; 5 s leaves room for a slow volume and a busy process (a 500 ms read took over 2 s with 16
+busy Python threads in the process), and waiting holds no thread."""
 MAX_FIGURE = 2**53
 """The largest value of a gauge: every figure of the script (seconds, bytes, 0/1) is a whole number up to it, exact as
 a float, so no computation of the rule can overflow."""

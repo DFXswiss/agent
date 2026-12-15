@@ -650,7 +650,7 @@ def test_cache_slow_healthy_read_answers_everyone(
     """(a, f) A slow but healthy read (50 ms, 500 ms) with 25 requests at once - the first after a start (`gap`
     None), at expiry or after an idle gap - answers the true state to all of them, never `unknown`, with one read in
     one thread."""
-    assert backup.WAIT_SECONDS == 2.0
+    assert backup.WAIT_SECONDS == 5.0
     cache = StateCache()
     clock = MovingClock()
     write_status(tmp_path, gauges())
@@ -711,6 +711,7 @@ def test_cache_hung_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 def test_cache_waiters_hold_no_thread(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """(b, g) The first read after a start hangs and 30 requests come at once: they await it on the event loop, so this
     route holds one thread of a pool of 2, and an unrelated `asyncio.to_thread` job runs at once."""
+    monkeypatch.setattr(backup, "WAIT_SECONDS", 2.0)
     cache = StateCache()
     clock = MovingClock()
     write_status(tmp_path, gauges())

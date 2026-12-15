@@ -32,9 +32,9 @@
   When it holds the one estimate that is present (exactly that figure is enough), the answer is `ok` with `space_unknown` for the absent one.
 - Each hub process reads the file in a worker thread, never on the event loop, and at most one read runs at any time.
   A computed state is served for 30 seconds after its read ended; a clock that went back reads anew.
-  The next request then starts one read; every request in the meantime awaits that same read on the event loop (single-flight), holding no thread, at most 2 seconds after the read started, and the timeout of one request never cancels the read.
-  A read still running after 2 seconds is hung: its waiters and every later request answer `unknown` with `status_unreadable` at once, without another read, until it ends; its state, also `unknown` for an exception of the read, is then served as any other.
-  So a slow but healthy read under 2 seconds answers the true state to every request, and the route holds at most one thread of the pool, also when the first read after a start hangs.
+  The next request then starts one read; every request in the meantime awaits that same read on the event loop (single-flight), holding no thread, at most 5 seconds after the read started, and the timeout of one request never cancels the read.
+  A read still running after 5 seconds is hung: its waiters and every later request answer `unknown` with `status_unreadable` at once, without another read, until it ends; its state, also `unknown` for an exception of the read, is then served as any other.
+  So a slow but healthy read under 5 seconds answers the true state to every request, and the route holds at most one thread of the pool, also when the first read after a start hangs.
   No answer comes from a read that ended more than 30 seconds before it: `Cache-Control: public, max-age=<s>` gives the rest of those 30 seconds (30 for a state just read, 0 for `unknown` of a hung read), so a shared cache serves it no later either.
   The anonymous rate limit applies as to every anonymous route.
 - The answer names no path, no byte figure and no host name.

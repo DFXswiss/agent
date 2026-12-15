@@ -184,7 +184,7 @@ The hub is operated as exactly one process
   - Right: anon
   - Request → Response: → `{"status":"ok"|"degraded","reasons":[…],"last_success_at":<time>|null,"last_dump_at":<time>|null,"generations_fit":<number>|null}`, the state of the daily backup of the hub database for an outside monitor (contracts/changes/HEALTH-BACKUP.md).
     The hub reads only the status file `agent_hub_backup.prom` that the backup script writes into `AGENT_HUB_BACKUP_STATUS_DIR` (§2), only a regular file, at most 64 KiB, in a worker thread, at most one read at a time per process; no database access, and the hub sends nothing itself.
-    A computed state is served for 30 seconds after its read ended; then the next request starts one read, and every request in the meantime awaits that same read on the event loop, holding no thread, at most 2 seconds after the read started.
+    A computed state is served for 30 seconds after its read ended; then the next request starts one read, and every request in the meantime awaits that same read on the event loop, holding no thread, at most 5 seconds after the read started.
     A read still running then is hung: its waiters and every later request answer `unknown` with `status_unreadable` at once, without starting another read, until it ends; its state is then served as any other.
     So no answer comes from a read that ended more than 30 seconds before it, and `Cache-Control: public, max-age=<s>` gives the rest of those 30 seconds (0 for `unknown` of a hung read), so a shared cache serves it no later either.
     `failed`, `stale` and `unknown` are `503 backup_unhealthy` (§11), whose `detail` carries the same five fields with that `status`.
