@@ -540,7 +540,8 @@ def test_the_new_types_check_the_connection_and_the_repository(store_dsn: str, g
             # a type that sets labels names the facts of the label `ci` for the hub (ADR-983): no labels, nothing read
             no_ci = {
                 "label_ci": {"requested": False, "present": None, "review1": None},
-                "label_ci_detail": {"head": None, "reviewed": None},  # the reason of a refusal, kept on this device
+                # the reason of a refusal, kept on this device
+                "label_ci_detail": {"head": None, "reviewed": None, "unwritable": False},
             }
             assert (found.dedupe, found.data) == ({}, {**await own(env), **(no_ci if writes else {})})
             assert await refused(env, op_type, {"repo": "octo-org/nothing"}) == "repo_not_accessible"
