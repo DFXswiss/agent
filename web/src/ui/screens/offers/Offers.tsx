@@ -248,7 +248,7 @@ function Sizes({ offers }: { readonly offers: Offers }) {
  * of the largest VM) only while the hub names the same price for both, a comparison of two figures of the answer -
  * and how it is held: while the hub switch `mac_booking` is on, booked by the workgroup and shared by its agents
  * (E-86); otherwise held by one task or session (ADR-325). The minimum shows whenever the hub names minimum hours,
- * as the hub charges them: while the switch is on once per booking, at least 24 hours (12-billing.md section 4), while
+ * as the hub charges them: while the switch is on once per booking, at least 24 hours (ADR-1106 sections 1 and 4), while
  * it is off once per assignment (12-billing.md section 2).
  */
 function MacOfferLine({ mac, largest }: { readonly mac: MacOffer; readonly largest: VmOffer }) {

@@ -47,7 +47,7 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 744,
-      "description": "the hours the hub charges a dedicated Mac at least: while mac_booking is true those of one booking (the price list's mac_minimum_hours, never fewer than the 24 hours of the macOS licence, 12-billing.md section 4); while false the price list's mac_minimum_hours (0 when absent), charged once per assignment (12-billing.md section 2)"
+      "description": "the hours the hub charges a dedicated Mac at least: while mac_booking is true those of one booking (the price list's mac_minimum_hours, never fewer than the 24 hours of the macOS licence, ADR-1106 sections 1 and 4); while false the price list's mac_minimum_hours (0 when absent), charged once per assignment (12-billing.md section 2)"
     },
     "mac_minimum_charge_usd": {
       "type": "number",
