@@ -465,13 +465,14 @@ _SAME_BUCKET = f"r.entity_kind = t.entity_kind AND r.entity_id = t.entity_id AND
 _BUILT_BEFORE = f"r.received_through <= t.removed_at - make_interval(secs => {LATE_COMMIT_SECONDS})"
 """The rollup `r` ends at or below the sample `t`'s `removed_at` less the late-commit bound. A rollup a later pass
 writes is built from the samples live then and never took `t` in; its `received_through` is the earlier of that pass's
-start minus `LATE_COMMIT_SECONDS`, later than the bound, and the newest `received_at` of the counted samples it took in.
-Only a counted sample (`rollup.ran`) received since the pass's cursor less `LATE_COMMIT_SECONDS` touches a bucket
-(`rollup.ROLLUP`, #1279), and the cursor is at least the pruning pass's start, so that receipt is later than the bound
-too. A rollup a pass committed before the pruning pass's transaction began ends at that pass's start minus
-`LATE_COMMIT_SECONDS` at the latest, below the bound; one the pruning pass writes itself (or a pass that committed while the pruning pass waited for the cursor's
-lock) may end above it, but the trigger judged the sample against that rollup at its delete and copied it only when the
-rollup did not take it in."""
+start (`rollup.STARTED`) minus `LATE_COMMIT_SECONDS` and the newest `received_at` of the counted samples it took in.
+That start is never before the cursor the pass found after taking the cursor's lock, whatever order PostgreSQL handed
+the lock in, and that cursor is the pruning pass's start or later, which is later than `t.removed_at`. Only a counted
+sample (`rollup.ran`) received since that cursor less `LATE_COMMIT_SECONDS` touches a bucket (`rollup.ROLLUP`), so
+both terms are later than the bound (#1279). A rollup a pass committed before the pruning pass's transaction began
+ends at that pass's start minus `LATE_COMMIT_SECONDS` at the latest, below the bound; one the pruning pass writes
+itself (or a pass that committed while the pruning pass waited for the cursor's lock) may end above it, but the
+trigger judged the sample against that rollup at its delete and copied it only when the rollup did not take it in."""
 _LIVE_TOOK_IN = (
     f"EXISTS (SELECT 1 FROM hub.metric_rollup r WHERE {_SAME_BUCKET}"
     f" AND r.received_through IS NOT NULL AND t.received_at <= r.received_through AND {_BUILT_BEFORE})"

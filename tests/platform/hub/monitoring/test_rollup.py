@@ -11,7 +11,14 @@ import pytest
 
 from agent_hub.jobs import Job
 from agent_hub.monitoring import jobs, rollup
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, RAW_RETENTION, RollupPass, bucket_start, roll_up
+from agent_hub.monitoring.rollup import (
+    BUCKET_SECONDS,
+    LATE_COMMIT_SECONDS,
+    RAW_RETENTION,
+    RollupPass,
+    bucket_start,
+    roll_up,
+)
 from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.conftest import FixedClock, HubHarness
 from tests.platform.hub.monitoring.support import insert_sample
@@ -111,6 +118,31 @@ def test_the_cursor_skips_samples_seen_long_ago(hub: HubHarness) -> None:
     sample(hub, 20, cpu_ratio=3.0)
     run(hub)
     assert rollups(hub)[T0][1:3] == (3, 3.0)
+
+
+def test_a_pass_that_got_the_lock_after_a_later_cursor_starts_at_that_cursor(hub: HubHarness) -> None:
+    """Review 1 of #1279: PostgreSQL may hand the cursor row to a pass whose locking statement began before another
+    pass's transaction only after that pass committed a later cursor. The stored cursor ahead of the statement's time
+    stands for that: the pass takes it as its start (`rollup.STARTED`), so `received_through` of its rollups ends at
+    that cursor less `LATE_COMMIT_SECONDS`, not below, and the cursor does not move back."""
+    with hub.pool.connection() as connection:
+        found = connection.execute("SELECT statement_timestamp()").fetchone()
+        assert found is not None
+        ahead = found[0] + timedelta(minutes=4)
+        connection.execute(
+            "INSERT INTO hub.metric_rollup_cursor (id, received_through) VALUES (1, %s)"
+            " ON CONFLICT (id) DO UPDATE SET received_through = EXCLUDED.received_through",
+            (ahead,),
+        )
+    sample(hub, 0, cpu_ratio=1.0)  # received now: after the cursor less 300 s, so the pass touches its bucket
+    run(hub)
+    with hub.pool.connection() as connection:
+        through = connection.execute(
+            "SELECT received_through FROM hub.metric_rollup WHERE entity_id = %s", (DEVICE,)
+        ).fetchall()
+        cursor = connection.execute("SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1").fetchall()
+    assert through == [(ahead - timedelta(seconds=LATE_COMMIT_SECONDS),)]
+    assert cursor == [(ahead,)]
 
 
 def test_a_pass_after_an_outage_catches_up(hub: HubHarness) -> None:

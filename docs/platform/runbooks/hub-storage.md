@@ -141,6 +141,8 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
   after the first was pruned at 90 days.
   Only a sample that counts touches its bucket for the rollup pass (#1279), so a rollup built after the prune always
   took in a counted sample received after that bound.
+  A pass starts no earlier than the cursor it finds once it holds the cursor's lock (#1279), whatever order the passes
+  got the lock in, so its own cap on `received_through` is later than that bound as well.
   A rollup written before that column has none and counts as not known: its samples are not in this class.
 - `sample-unrolled-expired` (`metric_sample_removed`): archived raw samples no rollup took in, taken more than 90 days
   ago.

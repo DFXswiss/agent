@@ -749,7 +749,8 @@ def test_a_sample_that_does_not_count_builds_no_rollup_that_takes_an_archived_sa
     `LATE_COMMIT_SECONDS`, or the `PRUNE_BATCH` cap); then a sample of the stopped work VM arrives in that bucket. The
     pass touches a bucket only for a sample that counts (`rollup.ROLLUP`), so it builds no rollup from `left` whose
     `received_through` lies between `t.received_at` and `t.removed_at` less the late-commit bound, and `sample-archive`
-    keeps the copy of `t`. Before the fix the stopped sample made the pass build that rollup and the class removed it."""
+    keeps the copy of `t`. Before the fix the stopped sample made the pass build that rollup and the class removed it.
+    """
     [(clock,)] = store.rows("SELECT statement_timestamp()")
     bucket = bucket_start(clock - timedelta(days=2))
     workvm, session = "wvm-0e0e0e0e", str(store.session())
@@ -775,7 +776,8 @@ def test_a_sample_that_does_not_count_builds_no_rollup_that_takes_an_archived_sa
     assert store.rows("SELECT count(*) FROM hub.metric_rollup WHERE entity_id = %s", workvm) == [(0,)]
     assert store.rows("SELECT count(*) FROM hub.metric_sample WHERE entity_id = %s", workvm) == [(0,)]
     archived = {row[0] for row in store.rows("SELECT removed_seq FROM hub.metric_sample_removed")}
-    assert pruned in archived and len(archived) == 3  # `t`, `left` and the stopped sample: none was taken in
+    assert pruned in archived
+    assert len(archived) == 3  # `t`, `left` and the stopped sample: none was taken in
     done, _ = cleanup.apply(run_of(owner_pool, store, io.StringIO()), ("sample-archive",))
     assert done["sample-archive"].events == 0
     assert {row[0] for row in store.rows("SELECT removed_seq FROM hub.metric_sample_removed")} == archived
