@@ -166,7 +166,7 @@ def test_the_sweep_ends_the_holds_of_ended_sessions(keys: Keys) -> None:
     keys.execute("UPDATE hub.session SET state = 'failed' WHERE id = %s", failed)
     keys.hub.clock.advance(30)
     at = now(keys)
-    with keys.hub.pool.connection() as connection, connection.transaction():
+    with keys.hub.pool.connection() as connection:
         assert store.end_ended(connection, at) == 2
     for session, task in ((stopped, stopped_task), (failed, failed_task)):
         assert holds(keys, session)[0][5:] == (at, "ended", None)
@@ -176,7 +176,7 @@ def test_the_sweep_ends_the_holds_of_ended_sessions(keys: Keys) -> None:
             {"cause": "ended", "free_percent": None, "held_seconds": 30},
         )
     assert holds(keys, live)[0][5] is None
-    with keys.hub.pool.connection() as connection, connection.transaction():
+    with keys.hub.pool.connection() as connection:
         assert store.end_ended(connection, at) == 0
 
 
@@ -189,7 +189,7 @@ def test_the_sweep_ends_a_hold_that_began_after_its_time_with_the_others(keys: K
     late_task, late = _hold_of(keys)
     [(late_at,)] = keys.rows("SELECT held_at FROM hub.urgency_hold WHERE session_id = %s", late)
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = ANY(%s)", [early, late])
-    with keys.hub.pool.connection() as connection, connection.transaction():
+    with keys.hub.pool.connection() as connection:
         assert store.end_ended(connection, at) == 2
     assert holds(keys, early)[0][5:7] == (at, "ended")
     assert holds(keys, late)[0][5:7] == (late_at, "ended")
@@ -215,7 +215,7 @@ def test_a_hold_the_review_released_after_the_sweeps_read_is_not_ended_twice(
         return lock_task(connection, task_id)
 
     monkeypatch.setattr(store, "lock_task", lock_after_the_review)
-    with keys.hub.pool.connection() as connection, connection.transaction():
+    with keys.hub.pool.connection() as connection:
         assert store.end_ended(connection, now(keys)) == 0
     assert [row[6] for row in holds(keys, session)] == ["figure"]
     assert [action for action, *_rest in audits(keys, session)] == ["session.urgency_held", "session.urgency_released"]
@@ -235,8 +235,34 @@ def test_the_sweep_locks_each_task_once(keys: Keys) -> None:
     )
     recorded(keys, subject(keys, second, task), 4.0)
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", first)
-    with keys.hub.pool.connection() as connection, connection.transaction():
+    with keys.hub.pool.connection() as connection:
         assert store.end_ended(connection, now(keys)) == 2
+
+
+def test_the_sweep_ends_the_holds_of_each_task_in_a_transaction_of_its_own(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 3: the sweep holds a task row and the lock of the audit chain only for the holds of one task at
+    a time - a second connection sees the hold of the first task ended (committed) while the sweep locks the next task,
+    and a task that fails is logged and stops no other."""
+    found = sorted(_hold_of(keys) for _ in range(3))  # by task, the order of the sweep
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = ANY(%s)", [session for _task, session in found])
+    failing = found[1][0]
+    seen: list[list[str]] = []
+
+    def lock_seeing(connection: Any, task_id: Any) -> Any:
+        ended = keys.rows("SELECT session_id::text FROM hub.urgency_hold WHERE released_at IS NOT NULL ORDER BY 1")
+        seen.append([row[0] for row in ended])
+        if str(task_id) == failing:
+            raise RuntimeError("down")
+        return lock_task(connection, task_id)
+
+    monkeypatch.setattr(store, "lock_task", lock_seeing)
+    with keys.hub.pool.connection() as connection:
+        assert store.end_ended(connection, now(keys)) == 2
+    first = found[0][1]
+    assert seen == [[], [first], [first]]
+    assert [holds(keys, session)[0][6] for _task, session in found] == ["ended", None, "ended"]
 
 
 def test_the_counts_per_urgency(keys: Keys) -> None:

@@ -568,6 +568,45 @@ def test_switched_off_the_job_ends_a_hold_and_releases_its_session(keys: Keys) -
     assert jobs.sweep(off) == 0
 
 
+def test_switched_off_the_job_ends_each_tasks_holds_in_a_transaction_of_its_own(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 3: with the switch off the job ends the holds of one task and decides again for its sessions in
+    a short transaction of its own - a second connection sees the holds of the tasks before it ended (committed) and
+    its own still open while the decision runs - and a task that fails is logged and stops no other."""
+    _low(keys)
+    sessions = [_obeying(keys) for _ in range(3)]
+    for session in sessions:
+        _placed(keys, session)
+    _off(keys)
+    off = SimpleNamespace(
+        config=replace(keys.hub.config, features=Switches("stg")), clock=keys.hub.clock, pool=keys.hub.pool
+    )
+    tasks = {
+        session: keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0] for session in sessions
+    }
+    ordered = sorted(sessions, key=lambda session: tasks[session])  # by task, the order of the job
+    seen: list[tuple[str, int]] = []
+    real = access.decide_again
+
+    def deciding(connection: Any, asked: Any, now: datetime, **kwargs: Any) -> Any:
+        [session] = [str(one) for one in asked]
+        [(still,)] = keys.rows("SELECT count(*) FROM hub.urgency_hold WHERE released_at IS NULL")
+        seen.append((session, int(still)))
+        if session == ordered[1]:
+            raise RuntimeError("down")
+        return real(connection, asked, now, **kwargs)
+
+    monkeypatch.setattr(access, "decide_again", deciding)
+    _later(keys, 1)
+    assert jobs.sweep(off) == 2
+    assert seen == [(ordered[0], 3), (ordered[1], 2), (ordered[2], 2)]
+    assert [_holds(keys, session)[0][2] for session in ordered] == ["switch_off", None, "switch_off"]
+    assert _current(keys, ordered[0])[5]["reason"] is None
+    assert _current(keys, ordered[1])[5]["reason"] == rule.REASON
+    assert _current(keys, ordered[2])[5]["reason"] is None
+
+
 def test_a_pass_reads_the_open_holds_once_and_the_profile_only_below_a_threshold(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
