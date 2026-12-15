@@ -24,7 +24,8 @@ There is therefore no entry without a person and no reason code.
 - `POST /v1/workgroups/{wg}/pr-links` (`api/workgroup-pr-links-post.response.json`): the `link` of the answer adds `person_id`, so a client shows a new link with the hub's person at once.
 - `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` (`api/workgroup-pr-link-assignee-put.response.json`): the answer adds `person_id`, the link's responsible person after the change.
 - `GET /v1/config`: `features.pulls_stale_by_person` (`api/config.response.json`).
-- Fixtures: `workgroup-pr-links.response/valid/stale-people.json`, `invalid/stale-people-zero.json`, `invalid/stale-people-without-person.json`, `invalid/person-not-uuid.json`; `workgroup-pr-links-post.response/valid/person.json`, `invalid/person-null.json`; `workgroup-pr-link-assignee-put.response/valid/person.json`, `invalid/person-null.json`.
+- The schema refuses `stale_people` without `counts` (a top-level `anyOf`, the contracts' form of a dependency).
+- Fixtures: `workgroup-pr-links.response/valid/stale-people.json`, `invalid/stale-people-zero.json`, `invalid/stale-people-without-person.json`, `invalid/stale-people-without-counts.json`, `invalid/person-not-uuid.json`; `workgroup-pr-links-post.response/valid/person.json`, `invalid/person-null.json`; `workgroup-pr-link-assignee-put.response/valid/person.json`, `invalid/person-null.json`.
 
 ## Hub
 

@@ -101,5 +101,23 @@
     "items",
     "next_cursor"
   ],
+  "anyOf": [
+    {
+      "description": "the first page of a workgroup's open list: counts, with stale_people while the feature pulls_stale_by_person is on",
+      "required": [
+        "counts"
+      ]
+    },
+    {
+      "description": "every other answer: no stale_people without counts (contracts/changes/PR-STALE-BY-PERSON.md)",
+      "properties": {
+        "items": {},
+        "next_cursor": {},
+        "titles": {},
+        "counts": {}
+      },
+      "additionalProperties": false
+    }
+  ],
   "additionalProperties": false
 }
