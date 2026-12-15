@@ -709,8 +709,8 @@ class Pool:
         other areas' VMs (`Usage.disk_gib`) - and of those in flight without a row (the clones of `disk_reserved`, the
         pool VMs being filled). None: no bound - a device of a class that is not sold (M5: the owner's rule that only
         the sold class never overbooks the disk, so such a device holds as many VMs as before) or a volume of unknown
-        size. A stopped workgroup VM books what it really allocated (`VmEnv.allocated_gib`, `capacity.booked_disk_gib`):
-        it cannot grow until its restart books the rest. Call it under `slot_lock`."""
+        size. A stopped workgroup VM books what it really allocated (`VmEnv.allocated_gib`,
+        `capacity.booked_disk_gib`): it cannot grow until its restart books the rest. Call it under `slot_lock`."""
         if vm_size.overcommit(self.env.settings.vm_class):
             return None
         total = self.env.disk_total_gib()
