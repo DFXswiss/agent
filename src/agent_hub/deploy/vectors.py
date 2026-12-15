@@ -258,15 +258,16 @@ def _request_negatives(keys: Json, requests: Json) -> list[Json]:
 
 
 def _check_negatives(entries: Json) -> list[Json]:
-    def case(name: str, entry: Json, kind: str, now: str | None = None) -> Json:
+    def case(name: str, entry: Json, kind: str, now: str | None = None, error: str = "header_invalid") -> Json:
         args: Json = {"entry": entry, "kind": kind, "target": TARGET}
         if now is not None:
             args["now"] = now
-        return negative(name, "deploy_check_entry", args, "header_invalid")
+        return negative(name, "deploy_check_entry", args, error)
 
     p = entries["proposal"]["entry"]
     s = entries["signature"]["entry"]
     upper = p["header"]["meta"]["request"].upper()
+    not_ascii = _changed(p, ("header", "meta", "not_after"), "2026-12-16T09:00:00Zä")
     return [
         case("entry_of_another_kind", p, "status"),
         case("entry_of_another_target", _changed(p, ("header", "target"), fixed_id("deploy/other")), "proposal"),
@@ -279,6 +280,7 @@ def _check_negatives(entries: Json) -> list[Json]:
         case("proposal_expired", p, "proposal", now="2026-12-16T09:00:00Z"),
         case("proposal_valid_too_long", p, "proposal", now="2026-12-15T08:54:59Z"),
         case("header_with_signature", _changed(p, ("header", "sig"), "x"), "proposal"),
+        case("meta_not_ascii", not_ascii, "proposal", error="non_ascii"),
     ]
 
 
@@ -291,6 +293,17 @@ def _wrong_request_entry(keys: Json, signed: Json) -> Json:
     return mailbox.seal_entry(header, body, {"reader": _b(keys["reader_kem_pk"])}, ephemerals)
 
 
+def _non_ascii_entry(keys: Json, signed: Json) -> Json:
+    """A proposal whose text is not printable ASCII, sealed by hand (`seal_entry` refuses to seal it)."""
+    text = REQUEST_TEXT.replace("DFXswiss", "DFXschweizä")
+    header = _header("proposal", "non-ascii", {"not_after": "2026-12-16T09:00:00Z", "request": "0" * 64})
+    body = body_json({"sig": signed["proposal"], "text": text, "v": 1})
+    ephemeral = x25519_private(fixed("deploy/eph/non-ascii/reader"))
+    info = mailbox.box_info("reader", header)
+    sealed = hpke.seal(_b(keys["reader_kem_pk"]), info, body, ephemeral)
+    return {"boxes": {"reader": b64u_encode(sealed)}, "header": header}
+
+
 def _open_negatives(keys: Json, signed: Json, entries: Json) -> list[Json]:
     p = entries["proposal"]["entry"]
     s = entries["signature"]["entry"]
@@ -301,9 +314,9 @@ def _open_negatives(keys: Json, signed: Json, entries: Json) -> list[Json]:
     other_sig = b64u_encode(ed25519_public_raw(_sig_key("other")))
     wrong = _wrong_request_entry(keys, signed)
 
-    def opened(name: str, entry: Json, kem_sk: str) -> Json:
+    def opened(name: str, entry: Json, kem_sk: str, error: str = "decrypt_failed") -> Json:
         args: Json = {"entry": entry, "kem_sk": kem_sk, "recipient": "reader"}
-        return negative(name, "deploy_open_entry", args, "decrypt_failed")
+        return negative(name, "deploy_open_entry", args, error)
 
     def device_body(name: str, entry: Json, device_sig_pk: str) -> Json:
         args: Json = {"device_sig_pk": device_sig_pk, "entry": entry, "reader_kem_sk": reader_sk}
@@ -313,6 +326,7 @@ def _open_negatives(keys: Json, signed: Json, entries: Json) -> list[Json]:
         opened("box_of_another_key", p, other_kem),
         opened("box_moved_to_another_header", moved, reader_sk),
         opened("device_box_as_reader", swapped, reader_sk),
+        opened("proposal_text_not_ascii", _non_ascii_entry(keys, signed), reader_sk, "header_invalid"),
         device_body("proposal_of_another_device", p, other_sig),
         device_body("proposal_with_wrong_request_id", wrong, keys["device_sig_pk"]),
     ]

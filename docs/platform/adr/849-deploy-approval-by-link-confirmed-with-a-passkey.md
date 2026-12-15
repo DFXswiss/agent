@@ -1,6 +1,6 @@
 # ADR-849: Deploy approvals in the hub – the receiving device proposes and fetches through a sealed mailbox, a person signs on agent.dfx.swiss with a dedicated approval passkey, and the device alone counts two whitelisted keys
 
-Status: Proposed (2026-12-09); the owner decided Q1, Q2 and Q3 on 2026-12-12 and Q4, Q5 and Q6 on 2026-12-15 (section 10).
+Status: Proposed (2026-12-09); the owner decided Q1 to Q4 on 2026-12-12 and Q5 and Q6 on 2026-12-15 (section 10).
 Reworked on 2026-12-15: the approval mailbox moves from a Git repository into the hub (Q4), the gate is for production only (Q5), and a person may hold several approval passkeys (Q6).
 The request text and the gate's checks come from the two-key deploy gate of DFXServer/server (`docs/architecture/zwei-schluessel-deploy-gate.md`, `infrastructure/deploy-gate/deploy_gate.py`), which this decision follows and never redefines (section 6).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) with an attention record per deploy target and person (section 7).
@@ -8,7 +8,8 @@ Does not change the correction of 2026-12-14 of [ADR-758](758-three-environments
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
-- Summary: A member registers a **deploy target** in the hub with only public values (the device's Ed25519 and X25519 keys and a reader key pair made in the browser); the receiving device itself proposes each production deploy as a request text it signed, and the hub stores proposals, approval signatures and the device's signed status as sealed, append-only **mailbox entries** with a sequence number per target.
+- Summary: A member registers a **deploy target** in the hub with only public values (the device's Ed25519 and X25519 keys and a reader key pair made in the browser).
+  The receiving device itself proposes each production deploy as a request text it signed, and the hub stores proposals, approval signatures and the device's signed status as sealed, append-only **mailbox entries** with a sequence number per target.
   The device reads the mailbox through a small API it signs with `ssh-keygen -Y sign`, the people of the target are notified, and a person approves on a phone-sized page with one of their dedicated approval passkeys, whose WebAuthn assertion is unchanged a `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature in the namespace `dfx-deploy-prd`.
   The hub never sees a request text or a signature in the clear, holds no credential and has no access to any target; the device deploys once two valid signatures by two distinct keys of its own allowed-signers list exist, whatever their kind or person.
 
@@ -170,7 +171,8 @@ The header key set is exactly `{"v","id","target","kind","ts","meta","enc_alg"}`
   - `status`: the device's signature (3.2) and the status text names the target; `meta.deployed` is informational only.
 - **Sizes**: a proposal text at most 1024 bytes, an armored signature at most 16384 bytes (the gate's `MAX_SIGNATURE_BYTES`), a status text at most 16384 bytes; a request body at most 65536 bytes (`size_exceeded`, 413).
 - **What the hub checks** (it opens nothing): the exact key sets of entry, header and `meta`, the value formats, the kind of the endpoint, the boxes of the kind and nothing else, every box at least 48 bytes, and for a `proposal` that `meta.not_after` lies after the hub's time and at most 24 hours and 5 minutes ahead of it.
-  Every failure is `header_invalid` (400) unless named otherwise.
+  A string of the header or of `meta` outside printable ASCII is `non_ascii` (400), as canonical JSON of 04-crypto.md §1 refuses it; every other failure is `header_invalid` (400) unless named otherwise.
+- **Texts**: a proposal text and a status text are printable ASCII with LF line ends and a final LF, as the gate requires; a reader refuses any other text with `header_invalid` when it opens the box.
 
 #### 3.5 Endpoints
 | Method and path | Caller | Answer |
@@ -180,7 +182,8 @@ The header key set is exactly `{"v","id","target","kind","ts","meta","enc_alg"}`
 | `PUT /v1/deploy-targets/{id}/status` | the device | `201 {"seq": <seq>}` |
 | `POST /v1/deploy-targets/{id}/signatures` | a member who reads the target's workgroup | `201 {"seq": <seq>}` |
 
-- `after` is a decimal integer from `0` (default `0`), `limit` from `1` to `50` (default `20`); the answer holds the entries with `seq > after` in ascending order, each as `{"entry": <entry>, "received": "<hub time, header form>", "seq": <seq>}`, `next` is the highest `seq` returned (or `after` when none) and `more` says whether further entries exist.
+- `after` is a decimal integer from `0` (default `0`), `limit` from `1` to `50` (default `20`).
+  The answer holds the entries with `seq > after` in ascending order, each as `{"entry": <entry>, "received": "<hub time, header form>", "seq": <seq>}`; `next` is the highest `seq` returned (or `after` when none) and `more` says whether further entries exist.
   The page is bounded so the call answers within the 100 ms of [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md).
 - The body of a `POST`/`PUT` is one entry (3.4) whose `kind` is that of the endpoint and whose `target` is the path's.
 - **Idempotency**: an entry whose `id` the hub already stored with the same bytes answers `200` with its `seq`; with other bytes `event_conflict` (409).
@@ -190,7 +193,7 @@ The header key set is exactly `{"v","id","target","kind","ts","meta","enc_alg"}`
 - **No endpoint grants deploy power**: the hub stores and hands out sealed entries, and the device decides.
 
 #### 3.6 Device authentication
-A device request carries three headers; the hub refuses a device request without them (`signature_invalid`, 401):
+A device request carries three headers; the hub refuses a device request without them (`signature_invalid`, 401) and one whose header or request line breaks the forms below (`header_invalid`, 400):
 
 - `X-Deploy-Time`: the device's UTC time, `YYYY-MM-DDTHH:MM:SSZ`;
 - `X-Deploy-Nonce`: 32 lower-case hex characters, random per request;
@@ -207,7 +210,12 @@ body-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
 - Lines in this order with LF line ends and a final LF; `method` upper case; `path` exactly the request target as sent (path and query string, no scheme or host); `target` the target ID of the path; `body-sha256` the lower-case hex SHA-256 of the exact body bytes (of the empty string for a `GET`).
-- The hub checks, in this order: the headers' forms (`signature_invalid`); the target exists and is not retired (`not_found`); `|time − hub time| ≤ 300 s` (`time_skew`, 401); the signature verifies as in 3.2 with the target's device signing key and the namespace `dfx-deploy-hub` over the text rebuilt from the request it received (`signature_invalid`); the nonce was not used for this target within the last 600 seconds (`nonce_replayed`, 409), after which the hub keeps it for 600 seconds.
+- The hub checks, in this order:
+  1. the headers are present (`signature_invalid`, 401) and the headers and the request line have their forms (`header_invalid`, 400), as `device_request_text` and the vector cases refuse them;
+  2. the target exists and is not retired (`not_found`, 404);
+  3. `|time − hub time| ≤ 300 s` (`time_skew`, 401);
+  4. the signature verifies as in 3.2 with the target's device signing key and the namespace `dfx-deploy-hub` over the text rebuilt from the request it received (`signature_invalid`, 401);
+  5. the nonce was not used for this target within the last 600 seconds (`nonce_replayed`, 409), after which the hub keeps it for 600 seconds.
 - The authentication protects only against reading by others and against spam; the safety of a deploy never rests on it.
 
 #### 3.7 What the device does each run
@@ -229,7 +237,8 @@ body-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   Changing the people to ask is a new version of the plaintext row with the audit item of section 8; changing a key or the sealed body means retiring the target and creating a new one.
 
 ### 5. Approval passkeys
-- A section "Deploy approval keys" in the person's settings registers a dedicated credential with one WebAuthn `create` ceremony: `pubKeyCredParams` only ES256 (`-7`), `userVerification: "required"`, `residentKey: "required"`, a user handle of its own per credential (not the account's), a `user.name`/`displayName` that names the purpose ("agent.dfx.swiss deploy approval – <person> – <name the person gave>") and **no extensions**.
+- A section "Deploy approval keys" in the person's settings registers a dedicated credential with one WebAuthn `create` ceremony: `pubKeyCredParams` only ES256 (`-7`), `userVerification: "required"`, `residentKey: "required"` and **no extensions**.
+  Each credential gets a user handle of its own (not the account's) and a `user.name`/`displayName` that names the purpose ("agent.dfx.swiss deploy approval – <person> – <name the person gave>").
 - The hub verifies the attestation as for sign-in passkeys and refuses another algorithm (`credential_invalid`), a missing user-verification flag (`user_verification_missing`) and any extension output (`credential_invalid`).
   It stores the credential with the purpose `approval`: the sign-in refuses it (`credential_invalid`), and only the approval page offers it.
 - **A person may register several approval passkeys** (Q6), for example one synced passkey and one hardware key; each has a name of the person's choice, and the section lists them with their names.
@@ -251,7 +260,9 @@ The gate meets these already or gets them in its own repository; this decision o
 
 ### 7. Approval page and notification
 - **The page** `/deploy/<target>/<request ID>` (web client, signed in; a person who does not read the workgroup gets `forbidden`) is laid out for a phone first (one column from 360 px).
-  It opens the target, the proposal, the signatures and the newest status with the reader key and shows: a production warning; repository, environment, branch and target; the **full** commit and the base with the link to the GitHub compare `base...commit`; the artifact (for an image also the digest and the revision label the status names); issue time, expiry and nonce; the device's status (its time, the deployed commit, what it counted); and how many of the two signatures exist.
+  It opens the target, the proposal, the signatures and the newest status with the reader key.
+  It shows a production warning; repository, environment, branch and target; the **full** commit and the base with the link to the GitHub compare `base...commit`; the artifact (for an image also the digest and the revision label the status names).
+  Below them it shows issue time, expiry and nonce, the device's status (its time, the deployed commit, what it counted) and how many of the two signatures exist.
 - It refuses to offer signing when the device's signature over the proposal does not verify, when the text fails the gate's parser, when the request expired, or when a newer proposal or a deployed status superseded it, each with its reason.
 - **Counting on the page** follows T7 as far as the page can see it: it counts distinct fingerprints among the signatures that verify over the text; the number it shows is "signatures on the platform", and the device's status shows what the device counted against its list.
   A key that already signed this request is shown as such and not offered again; the page never counts it twice.
@@ -277,8 +288,10 @@ Never a request text, a signature, a status text, a label or a repository.
 ### 9. Steps
 Each step is one pull request, small enough for one worker, with its tests:
 
-1. **This rework**, the reference functions of section 3 (`agent_hub.deploy.mailbox`: entry seal and open, the hub's checks, the device request text and its verification; `agent_hub.deploy.sshsig`: SSHSIG parsing, Ed25519 verification and signing for the vectors) and the vector cases `agent_hub.deploy.vectors`, with tests that cross-check every device signature with the system's `ssh-keygen -Y verify`.
-2. **Signature format** (section 1): the passkey part of `agent_hub.deploy.sshsig` and `web/src/core/deploy/sshsig.ts`; tests build a software-key assertion, wrap it, verify it with `ssh-keygen -Y verify` and with the checks of `deploy_gate.py`, and show that two keys of one person count two, the same key twice one; the section `deploy-mailbox` is registered and its vectors file written.
+1. **This rework** and the reference functions of section 3: `agent_hub.deploy.mailbox` (entry seal and open, the hub's checks, the device request text and its verification) and `agent_hub.deploy.sshsig` (SSHSIG parsing, Ed25519 verification and signing for the vectors).
+   The vector cases `agent_hub.deploy.vectors` and tests cross-check every device signature with the system's `ssh-keygen -Y verify`.
+2. **Signature format** (section 1): the passkey part of `agent_hub.deploy.sshsig` and `web/src/core/deploy/sshsig.ts`.
+   Tests build a software-key assertion, wrap it, verify it with `ssh-keygen -Y verify` and with the checks of `deploy_gate.py`, and show that two keys of one person count two, the same key twice one; the section `deploy-mailbox` is registered and its vectors file written.
 3. **Approval passkeys** (section 5).
 4. **Deploy targets** (section 4).
 5. **Mailbox and device API** (section 3) with its hub migration.

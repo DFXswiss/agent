@@ -156,11 +156,16 @@ def _check_body(kind: str, body: object) -> dict[str, object]:
     if not isinstance(sig, str):
         fail("header_invalid")
     sshsig.blob_of_armored(sig)
-    if "text" in data:
-        text = data["text"]
-        if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_TEXT[kind]:
-            fail("header_invalid")
+    if "text" in data and not is_gate_text(data["text"], MAX_TEXT[kind]):
+        fail("header_invalid")
     return data
+
+
+def is_gate_text(text: object, limit: int) -> bool:
+    """Printable ASCII with LF line ends and a final LF, at most `limit` bytes (the gate's rule for its texts)."""
+    if not isinstance(text, str) or not text.endswith("\n") or len(text) > limit:
+        return False
+    return all(c == "\n" or " " <= c <= "~" for c in text)
 
 
 def seal_entry(
