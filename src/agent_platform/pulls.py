@@ -126,6 +126,7 @@ AUTO_MERGE_REASONS = (
     "workgroup_off",
     "no_merge_account",
     "unread",
+    "not_eligible",
     "closed",
     "draft",
     "fork",
@@ -149,6 +150,20 @@ AUTO_MERGE_REASONS = (
 )
 """The closed list of `enums/auto-merge-reasons.json` (ADR-695 section 10 point 7), in the order the hub checks them."""
 AUTO_MERGE_KEYS = frozenset({"setting", "conditions", "effective", "state", "reason", "refusals", "updated_at"})
+AUTO_MERGE_CLASS_REASONS = (
+    "unread",
+    "no_classes",
+    "undeclared",
+    "declaration_invalid",
+    "paths",
+    "flag_missing",
+    "flag_on",
+    "features_changed",
+    "flag_unused",
+    "no_regression_test",
+    "unconfirmed",
+)
+"""`auto_merge_class_reason` of contracts/api/objects.json (ADR-1276): why a head is in no class."""
 CONDITION_LIMITS = {"github_approvals": 10, "quiet_minutes": 1440}
 CHECKS_MAX = 20
 CHECK_NAME = re.compile(r"\S(?:.{0,198}\S)?")
@@ -268,10 +283,12 @@ def valid_conditions(value: object) -> bool:
 
 def valid_auto_merge(value: object) -> bool:
     """The link's `auto_merge` as the hub serves it (`pr_link_auto_merge` of contracts/api/objects.json): setting,
-    conditions, the hub's decision `effective`, `state`, `reason` of the closed list, `refusals` and `updated_at`."""
+    conditions, the hub's decision `effective`, `state`, `reason` of the closed list, `refusals` and `updated_at`;
+    optional `class_reason` of its closed list or null (ADR-1276, absent from a hub before it)."""
     return (
         isinstance(value, dict)
-        and set(value) == AUTO_MERGE_KEYS
+        and AUTO_MERGE_KEYS <= set(value) <= AUTO_MERGE_KEYS | {"class_reason"}
+        and value.get("class_reason") in (None, *AUTO_MERGE_CLASS_REASONS)
         and value["setting"] in AUTO_MERGE_SETTINGS
         and valid_conditions(value["conditions"])
         and isinstance(value["effective"], bool)
@@ -285,8 +302,9 @@ def valid_auto_merge(value: object) -> bool:
 
 
 def auto_merge_line(value: dict[str, Any] | None) -> str | None:
-    """`Auto-merge: <state> - <reason>` of the hub's answer (the tool decides nothing, KONZEPT E-58): without a state
-    the setting and whether the hub has it in effect; null without an `auto_merge` (an older hub)."""
+    """`Auto-merge: <state> - <reason>` of the hub's answer (the tool decides nothing, KONZEPT E-58), for
+    `not_eligible` with why the head is in no class (`not_eligible: <class_reason>`, ADR-1276): without a state the
+    setting and whether the hub has it in effect; null without an `auto_merge` (an older hub)."""
     if value is None:
         return None
     if value["state"] is None:
@@ -296,6 +314,8 @@ def auto_merge_line(value: dict[str, Any] | None) -> str | None:
         text = f"Auto-merge: {value['state']}"
     if value["reason"] is not None:
         text += f" - {value['reason']}"
+        if value["reason"] == "not_eligible" and value.get("class_reason") is not None:
+            text += f": {value['class_reason']}"
     if value["refusals"]:
         text += f" (refusals: {value['refusals']})"
     return text

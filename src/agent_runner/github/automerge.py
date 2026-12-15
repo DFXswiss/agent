@@ -97,20 +97,39 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   endless loop of orders; the head key pins the head and the hub checks the quiet time on the reported `head_at` - with
   the time of the read a quiet time never passes (fail closed), without a quiet time the merge goes on.
 
-**Classes** (ADR-695 addendum of 2026-12-14; `classes_of`, `change_class`). An order with `by_class` true is a link
-only the classes of its repository make a candidate; for it the facts carry `change_class` too (no other order does,
-so an older hub never gets the field). The class is decided from the trusted `.github/auto-merge.json` of the default
-branch's tip (`CLASSES_PATH`; schema `auto-merge/v1`: `classes.markdown` and `classes.tests`, each `paths` - 1-64
-`gitignore`-like globs, `matches` - and optional `except`) and the pull request's full list of changed paths at the
-head (`changed_paths`: every file, both paths of a rename; a deletion is a change of its path): `markdown` when every
-path is a `.md` file that the class's `paths` match and its `except` does not, else `tests` likewise without the `.md`
-rule, else `none` - also for an empty list, a list GitHub may have cut or that does not read, a missing file, a file
-out of form (an unknown key, a pattern out of form) or a class the file does not name. A head in no class needs no
-other fact: its facts are reported at once with every other fact at its failing value (`unclassed`), so a link in no
-class costs the trusted file and the file list, not the guard's reads. The patterns are the repository's, never the
-device's: a repository without the file has no class. After an attempt of such an order merged, the device posts one
-comment on the pull request with the merge account naming the class and the head (`report_merge`; a comment that
-fails changes nothing of the outcome).
+**Classes** (ADR-695 addendum of 2026-12-14, ADR-1276; `classes_of`, `classify`). An order with `by_class` true -
+since ADR-1276 the hub sends it for every candidate, because only a head in a class merges - has its facts carry
+`change_class` and, for `none`, `class_reason` (no other order does, so an older hub never gets the fields). The class
+is decided from the trusted `.github/auto-merge.json` of the default branch's tip (`CLASSES_PATH`; schema
+`auto-merge/v1`, `parse_classes`: `classes.markdown`, `classes.tests`, `classes.feature_off` and `classes.bugfix`,
+each `paths` - 1-64 `gitignore`-like globs, `matches` - and optional `except`; `feature_off` with `flags` `{file,
+environment}`, `bugfix` with an optional `regression_test`), the pull request's full list of changed paths at the head
+(`changed_paths`: every file, both paths of a rename; a deletion is a change of its path), its text, the repository's
+feature switches and the two counted review comments, in this order:
+
+- `markdown` when every path is a `.md` file that the class's `paths` match and its `except` does not, else `tests`
+  likewise without the `.md` rule (`change_class`): the paths alone decide, nothing is declared;
+- else the class the text declares in exactly one value of the lines `Auto-merge class: <class>` (`declaration`;
+  `undeclared` without one, `declaration_invalid` for a value that is no class or two that differ), whose `paths`
+  must take every path (`paths`: the repository leaves out migrations, CI and deploy files there);
+- `bugfix` with `regression_test` needs a changed path of the tests class (`no_regression_test`);
+- `feature_off` names its switches in lines `Feature flag: <name>` (`declared_flags`, `flag_missing` without one): in
+  the `features/v1` file `flags.file` at the head each is present (`flag_missing`) and off for `flags.environment`
+  at the head and at the base (`flag_on`), no other switch goes on in that environment or is removed while on
+  (`features_changed`, `switch_reason`), and each appears as a word in a line the change adds outside that file and
+  the tests (`flag_unused`, `used`; a patch GitHub does not show proves nothing);
+- a declared class counts only when the counted Review 1 and Review 2 comments of the head each name it once in a line
+  `Auto-merge class: <class>` (`confirmation`, read with the guard's selection in `guard_sync`): else `unconfirmed`,
+  with every other fact read, so the hub shows the reviews first.
+
+Everything else is `none`, also an empty list, a list GitHub may have cut or that does not read (`unread`), a
+missing file, a file out of form (an unknown key, a pattern out of form) or a class the file does not name
+(`no_classes`), and a switches file that does not read (`unread`). A head in no class for any reason but `unconfirmed`
+needs no other fact: its facts are reported at once with every other fact at its failing value (`unclassed`), so a
+link in no class costs the trusted file and the file list, not the guard's reads. The patterns are the repository's,
+never the device's: a repository without the file has no class. After an attempt merged, the device posts one comment
+on the pull request with the merge account naming the class and the head (`report_merge`; a comment that fails
+changes nothing of the outcome).
 
 **The checks of `github.merge` in the facts.** Three checks of `github.merge` that no fact of the contract names are
 reported as the failing value of the nearest fact, so the hub never orders a merge `github.merge` would refuse (the
@@ -195,11 +214,25 @@ CONFIG_PATH = ".github/pr-guard.json"
 CLASSES_PATH = ".github/auto-merge.json"
 """The trusted file of a repository's classes (module docstring, "Classes"), read on the default branch's tip."""
 CLASSES_SCHEMA = "auto-merge/v1"
-CLASS_NAMES = ("markdown", "tests")
-"""The classes in the order they are tried: a head of `.md` files the tests class also takes is `markdown`."""
+PATH_CLASSES = ("markdown", "tests")
+"""The classes the changed paths alone decide, in the order they are tried: a head of `.md` files the tests class also
+takes is `markdown`."""
+DECLARED_CLASSES = ("feature_off", "bugfix")
+"""The classes the pull request's text declares and both review comments confirm (ADR-1276, module docstring
+"Classes")."""
+CLASS_NAMES = (*PATH_CLASSES, *DECLARED_CLASSES)
 NO_CLASS = "none"
 MAX_CLASS_PATTERNS = 64
 CLASS_PATTERN_RE = re.compile(r"^[ -~]{1,255}$")
+FLAG_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+"""A feature switch's name as `features.json` names it."""
+MAX_FLAGS = 8
+"""At most this many `Feature flag:` lines in one pull request's text."""
+DECLARATION_LABEL = "auto-merge class"
+FLAG_LABEL = "feature flag"
+_EMPHASIS = re.compile(r"[*`]")
+"""Bold and code marks around a label or a value (`labelled`); an underscore belongs to a switch's name."""
+_LABELLED = re.compile(r"^(?:[-+]\s+)?_?([A-Za-z][A-Za-z -]*?)_?\s*:\s*(\S.*?)\s*$")
 DEFAULT_BASES = ("develop",)
 MIGRATIONS = "agent/migrations"
 MERGE_TYPE = "github.merge"
@@ -264,7 +297,7 @@ class Order:
     pending: str | None = None
     """The ID of `pending_attempt`: reported, never carried out (module docstring, "Pending attempt")."""
     by_class: bool = False
-    """Only the classes of the repository make the link a candidate (module docstring, "Classes")."""
+    """The facts carry the head's class (module docstring, "Classes"; every candidate of a hub of ADR-1276)."""
 
 
 @dataclass(frozen=True)
@@ -414,12 +447,24 @@ async def trusted_config(client: GitHubClient, repo: str, default_branch: str) -
 
 
 @dataclass(frozen=True)
+class Flags:
+    """Where the feature switches of a repository are (`feature_off.flags` of `.github/auto-merge.json`): the file of
+    the schema `features/v1` and the environment that is production."""
+
+    file: str
+    environment: str
+
+
+@dataclass(frozen=True)
 class ChangeClass:
     """One class of `.github/auto-merge.json`: the globs a path must match (`paths`) and those it must not
-    (`except_`)."""
+    (`except_`); for `feature_off` where the switches are (`flags`), for `bugfix` whether a changed path of the tests
+    class must prove the fix (`regression_test`)."""
 
     paths: tuple[str, ...]
     except_: tuple[str, ...] = ()
+    flags: Flags | None = None
+    regression_test: bool = False
 
     def takes(self, path: str) -> bool:
         return matches((path,), self.paths) and not matches((path,), self.except_)
@@ -435,6 +480,27 @@ def _patterns(value: object, *, low: int) -> tuple[str, ...]:
     return tuple(value)
 
 
+CLASS_KEYS: Mapping[str, frozenset[str]] = {
+    "markdown": frozenset({"paths", "except"}),
+    "tests": frozenset({"paths", "except"}),
+    "feature_off": frozenset({"paths", "except", "flags"}),
+    "bugfix": frozenset({"paths", "except", "regression_test"}),
+}
+"""The keys each class may have; `flags` is required for `feature_off`."""
+
+
+def _flags(value: object) -> Flags:
+    """`feature_off.flags`: `{file, environment}`, a path of the repository and a name; `ValueError` otherwise."""
+    if not isinstance(value, dict) or set(value) != {"file", "environment"}:
+        raise ValueError("flags out of form")
+    file, environment = value["file"], value["environment"]
+    if not isinstance(file, str) or not CLASS_PATTERN_RE.fullmatch(file) or any(c in file for c in "*?"):
+        raise ValueError("flags file out of form")
+    if not isinstance(environment, str) or not FLAG_RE.fullmatch(environment):
+        raise ValueError("flags environment out of form")
+    return Flags(file.strip("/"), environment)
+
+
 def parse_classes(text: str) -> dict[str, ChangeClass]:
     """The classes of a `.github/auto-merge.json` (module docstring, "Classes"); `ValueError` for a file out of form -
     any unknown key or value fails the whole file, so no class is taken from it."""
@@ -446,9 +512,19 @@ def parse_classes(text: str) -> dict[str, ChangeClass]:
         raise ValueError("unknown class")
     found: dict[str, ChangeClass] = {}
     for name, entry in raw.items():
-        if not isinstance(entry, dict) or "paths" not in entry or set(entry) - {"paths", "except"}:
+        if not isinstance(entry, dict) or "paths" not in entry or set(entry) - CLASS_KEYS[name]:
             raise ValueError("class out of form")
-        found[name] = ChangeClass(_patterns(entry["paths"], low=1), _patterns(entry.get("except", []), low=0))
+        if name == "feature_off" and "flags" not in entry:
+            raise ValueError("feature_off without flags")
+        regression = entry.get("regression_test", False)
+        if not isinstance(regression, bool):
+            raise ValueError("regression_test out of form")
+        found[name] = ChangeClass(
+            _patterns(entry["paths"], low=1),
+            _patterns(entry.get("except", []), low=0),
+            _flags(entry["flags"]) if "flags" in entry else None,
+            regression,
+        )
     return found
 
 
@@ -466,18 +542,200 @@ async def classes_of(client: GitHubClient, repo: str, default_branch: str) -> di
 
 
 def change_class(paths: list[str] | None, classes: Mapping[str, ChangeClass]) -> str:
-    """The class of every changed path (module docstring, "Classes"): the first of `CLASS_NAMES` that takes each path,
-    `markdown` only for `.md` files; `NO_CLASS` for no path, a list that may be cut or does not read, or no such
-    class."""
+    """The class the changed paths alone decide (module docstring, "Classes"): the first of `PATH_CLASSES` that takes
+    each path, `markdown` only for `.md` files; `NO_CLASS` for no path, a list that may be cut or does not read, or no
+    such class."""
     if not paths:
         return NO_CLASS
-    for name in CLASS_NAMES:
+    for name in PATH_CLASSES:
         found = classes.get(name)
         if found is None or (name == "markdown" and not all(path.endswith(".md") for path in paths)):
             continue
         if all(found.takes(path) for path in paths):
             return name
     return NO_CLASS
+
+
+def labelled(text: object, label: str) -> list[str]:
+    """The values of every line of `text` that reads `<label>: <value>` (module docstring, "Classes"): the label in
+    any case, as a list item (`-`, `*`, `+`) or not, bold, in `_..._` or in code marks; the value without them."""
+    if not isinstance(text, str):
+        return []
+    found: list[str] = []
+    for line in text.splitlines():
+        match = _LABELLED.fullmatch(_EMPHASIS.sub("", line).strip())
+        if match is not None and match.group(1).strip().lower() == label:
+            value = match.group(2)
+            if len(value) > 2 and value.startswith("_") and value.endswith("_"):
+                value = value[1:-1]
+            found.append(value)
+    return found
+
+
+def declaration(body: object) -> tuple[str | None, str | None]:
+    """The class the pull request's text declares (`Auto-merge class: <class>`, module docstring "Classes"):
+    `(class, None)`, `(None, "undeclared")` without such a line, `(None, "declaration_invalid")` for a value that is
+    no class or for two lines that differ."""
+    values = set(labelled(body, DECLARATION_LABEL))
+    if not values:
+        return None, "undeclared"
+    if len(values) != 1 or next(iter(values)) not in CLASS_NAMES:
+        return None, "declaration_invalid"
+    return next(iter(values)), None
+
+
+def declared_flags(body: object) -> tuple[str, ...] | None:
+    """The feature switches the text names (`Feature flag: <name>`, 1 to `MAX_FLAGS`); None for none, too many or a
+    name out of form."""
+    names = list(dict.fromkeys(labelled(body, FLAG_LABEL)))
+    if not 1 <= len(names) <= MAX_FLAGS or not all(FLAG_RE.fullmatch(name) for name in names):
+        return None
+    return tuple(names)
+
+
+def confirmation(comments: Iterable[Mapping[str, Any] | None]) -> str | None:
+    """The class every counted review comment confirms (`Auto-merge class: <class>` once in its body, module docstring
+    "Classes"); None when one is missing, names none, names two or they differ."""
+    found: set[str] = set()
+    for comment in comments:
+        values = set(labelled(None if comment is None else comment.get("body"), DECLARATION_LABEL))
+        if len(values) != 1:
+            return None
+        found |= values
+    return next(iter(found)) if len(found) == 1 else None
+
+
+def switches(text: str, environment: str) -> dict[str, bool]:
+    """The switches of a `features/v1` file in one environment; `ValueError` for a file out of form (a switch without a
+    boolean for the environment too)."""
+    data = json.loads(text)
+    features = data.get("features") if isinstance(data, dict) and data.get("schema") == "features/v1" else None
+    if not isinstance(features, dict):
+        raise ValueError("not a features/v1 file")
+    found: dict[str, bool] = {}
+    for name, entry in features.items():
+        environments = entry.get("environments") if isinstance(entry, dict) else None
+        value = environments.get(environment) if isinstance(environments, dict) else None
+        if not isinstance(value, bool):
+            raise ValueError("switch out of form")
+        found[str(name)] = value
+    return found
+
+
+async def _switches(client: GitHubClient, repo: str, flags: Flags, ref: str) -> dict[str, bool] | None:
+    """`switches` of the flags file at `ref`; `{}` when the file does not exist there, None when it does not read."""
+    try:
+        answer = await client.request("GET", f"/repos/{repo}/contents/{flags.file}", params={"ref": ref})
+    except GitHubError as error:
+        return {} if error.kind == "not_found" else None
+    content = answer.data.get("content") if isinstance(answer.data, dict) else None
+    try:
+        return None if not isinstance(content, str) else switches(base64.b64decode(content).decode(), flags.environment)
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
+def switch_reason(names: tuple[str, ...], head: Mapping[str, bool], base: Mapping[str, bool]) -> str | None:
+    """Why the switches do not keep the change out of production (module docstring, "Classes"), None when they do:
+    `flag_missing` for a named switch the head's file lacks, `flag_on` for one that is on in production at the head
+    or at the base, `features_changed` when the change switches any other feature on in production or removes one
+    that was on."""
+    for name in names:
+        if name not in head:
+            return "flag_missing"
+        if head[name] is not False or base.get(name, False) is not False:
+            return "flag_on"
+    if any(on and not base.get(name, False) for name, on in head.items()):
+        return "features_changed"
+    if any(on and name not in head for name, on in base.items()):
+        return "features_changed"
+    return None
+
+
+def used(names: tuple[str, ...], files: Iterable[Mapping[str, Any]], skip: Callable[[str], bool]) -> bool:
+    """Whether every named switch appears as a word in a line the change adds to a file `skip` does not leave out (the
+    flags file, the tests): the change reads the switch. A file whose patch GitHub does not show proves nothing."""
+    added: list[str] = []
+    for item in files:
+        name, patch = item.get("filename"), item.get("patch")
+        if not isinstance(name, str) or skip(name) or not isinstance(patch, str):
+            continue
+        added += [line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++")]
+    return all(any(re.search(rf"\b{re.escape(name)}\b", line) for line in added) for name in names)
+
+
+async def _feature_reason(
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    *,
+    body: object,
+    found: ChangeClass,
+    tests: ChangeClass | None,
+    head: str,
+    base_ref: str,
+) -> str | None:
+    """Why a head declared `feature_off` is not in the class (`flag_*`, `features_changed`, `unread`), None when its
+    switches keep it out of production (module docstring, "Classes")."""
+    names, flags = declared_flags(body), found.flags
+    if names is None or flags is None:
+        return "flag_missing"
+    at_head = await _switches(client, repo, flags, head)
+    at_base = await _switches(client, repo, flags, base_ref)
+    if at_head is None or at_base is None:
+        return "unread"
+    reason = switch_reason(names, at_head, at_base)
+    if reason is not None:
+        return reason
+    try:
+        files = [ops.obj(item) for item in await client.items(f"/repos/{repo}/pulls/{number}/files", max_pages=FILE_PAGES)]
+    except GitHubError:
+        return "unread"
+
+    def skip(path: str) -> bool:
+        return path == flags.file or (tests is not None and tests.takes(path))
+
+    return None if used(names, files, skip) else "flag_unused"
+
+
+async def classify(
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    pull: Mapping[str, Any],
+    *,
+    classes: Mapping[str, ChangeClass],
+    paths: list[str] | None,
+    head: str,
+    base_ref: str,
+) -> tuple[str, str | None]:
+    """The class of the head and, for `none`, why (module docstring, "Classes"): a class of the paths alone first, else
+    the class the text declares when its paths, its regression test or its switches hold. A declared class still needs
+    the reviews' confirmation (`confirmation`, in `read_facts`)."""
+    if not classes:
+        return NO_CLASS, "no_classes"
+    if not paths:
+        return NO_CLASS, "unread"
+    by_paths = change_class(paths, classes)
+    if by_paths != NO_CLASS:
+        return by_paths, None
+    body = pull.get("body")
+    declared, why = declaration(body)
+    if declared is None:
+        return NO_CLASS, why
+    found = classes.get(declared)
+    if found is None:
+        return NO_CLASS, "no_classes"
+    if declared in PATH_CLASSES or not all(found.takes(path) for path in paths):
+        return NO_CLASS, "paths"
+    tests = classes.get("tests")
+    if declared == "bugfix":
+        proven = tests is not None and any(tests.takes(path) for path in paths)
+        return ("bugfix", None) if proven or not found.regression_test else (NO_CLASS, "no_regression_test")
+    reason = await _feature_reason(
+        client, repo, number, body=body, found=found, tests=tests, head=head, base_ref=base_ref
+    )
+    return ("feature_off", None) if reason is None else (NO_CLASS, reason)
 
 
 def _listed(section: object, key: str, absent: tuple[str, ...]) -> tuple[str, ...]:
@@ -891,6 +1149,9 @@ class Guarded:
     merger: int | None = None
     people: frozenset[int] | None = None
     merger_login: str | None = None
+    confirmed: str | None = None
+    """The class both counted review comments confirm (`confirmation`, ADR-1276); None when they do not agree on one
+    or cannot be read."""
 
 
 def poster(comment: Mapping[str, Any]) -> int | None:
@@ -933,6 +1194,7 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
         return Guarded("unavailable", "missing")
     review2, first_head, first_created_at = "missing", "", ""
     people: frozenset[int] | None = None
+    confirmed: str | None = None
     try:
         comments = a38_guard.collect_comments(guard, repo, number)
         markdown_only = readme_only.pull_markdown_and_guard_docs(api, repo, number)[0]
@@ -958,6 +1220,7 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
             status, second = a38_review._second_run_selection(comments, **args)
             review2 = review2_of(status, second, review_rule.central_model(repo, snap.base_ref))
             people = people_of(snap.author_id, (first, second))
+            confirmed = confirmation((first, second))
             if first is not None:
                 record: dict[str, Any] = {}
                 a38_review._record_review_comment(record, "first", first)
@@ -965,17 +1228,17 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
     except Transient:
         raise
     except Exception:  # the review's facts fail closed; the hold is still read
-        review2, people = "missing", None
+        review2, people, confirmed = "missing", None, None
     try:
         status, hold = a38_guard.load_draft_hold(guard, repo, number, guard_user_id=guard_id)
     except Transient:
         raise
     except Exception:
-        return Guarded("unavailable", review2, guard_id, people, guard_login)
+        return Guarded("unavailable", review2, guard_id, people, guard_login, confirmed)
     found = hold_state(
         status, hold, draft=snap.draft, head=head, first_head=first_head, first_created_at=first_created_at
     )
-    return Guarded(found, review2, guard_id, people, guard_login)
+    return Guarded(found, review2, guard_id, people, guard_login, confirmed)
 
 
 async def _branches(client: GitHubClient, repo: str, pull: Mapping[str, Any]) -> tuple[str, str]:
@@ -1243,13 +1506,15 @@ UNCLASSED: Mapping[str, Any] = {
 docstring, "Classes")."""
 
 
-def unclassed(target: Target, order: Order, head: str, base_ref: str) -> Read:
-    """The facts of a head in no class (`UNCLASSED`, `change_class` `none`, `head_at` the time of the read)."""
+def unclassed(target: Target, order: Order, head: str, base_ref: str, reason: str | None = None) -> Read:
+    """The facts of a head in no class (`UNCLASSED`, `change_class` `none` with `class_reason`, `head_at` the time of
+    the read)."""
     facts: dict[str, Any] = {
         **UNCLASSED,
         "named_checks": "failure" if order.checks else "none",
         "head_at": _ms(datetime.now(UTC)),
         "change_class": NO_CLASS,
+        "class_reason": reason or "unread",
     }
     keys = {
         "head_key": prnotice.head_key(target.keys.head, head_sha=head, tag=target.tag),
@@ -1279,9 +1544,11 @@ async def read_facts(
         # the class first (module docstring, "Classes"): a head in no class needs no other read
         classes = await classes_of(client, repo, default)
         paths = await _paths(client, repo, number, pull) if classes else None
-        found_class = change_class(paths, classes)
+        found_class, why = await classify(
+            client, repo, number, pull, classes=classes, paths=paths, head=head, base_ref=base_ref
+        )
         if found_class == NO_CLASS:
-            return unclassed(target, order, head, base_ref)
+            return unclassed(target, order, head, base_ref, why)
     config = await trusted_config(client, repo, default)
     section = config.get("auto_merge")
     bases = _listed(section, "bases", DEFAULT_BASES)
@@ -1322,9 +1589,12 @@ async def read_facts(
         paths = await _paths(client, repo, number, pull)
     facts["protected"] = paths is None or matches(paths, (*order.protected_paths, *own_protected))
     facts["head_at"] = await head_time(client, repo, head, ops.obj(pull.get("head")).get("ref"))
-    if found_class is not None:
+    if found_class in DECLARED_CLASSES and guarded.confirmed != found_class:
+        # a declared class counts only once Review 1 and Review 2 of this head both confirm it (ADR-1276)
+        facts["change_class"], facts["class_reason"] = NO_CLASS, "unconfirmed"
+    elif found_class is not None:
         facts["change_class"] = found_class
-    again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
+    again =ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     if ops.obj(again.get("head")).get("sha") != head:
         raise Moved
     keys = {
@@ -1587,14 +1857,20 @@ async def carry_out(
     return outcome
 
 
-CLASS_TITLES: Mapping[str, str] = {"markdown": "Markdown-only", "tests": "tests-only"}
+CLASS_TITLES: Mapping[str, str] = {
+    "markdown": "a Markdown-only",
+    "tests": "a tests-only",
+    "feature_off": "a feature behind a switch that is off in production",
+    "bugfix": "a bug-fix",
+}
 
 
 def merge_comment(change: str, head: str) -> str:
     """The comment of a merge of the classes (module docstring, "Classes"): the class and the head, one sentence."""
+    noun = "" if change == "feature_off" else " pull request"
     return (
-        f"Merged automatically as a {CLASS_TITLES[change]} pull request (class `{change}` of the trusted"
-        f" `{CLASSES_PATH}`) at head {head}, after every auto-merge condition of ADR-695 held on that head."
+        f"Merged automatically as {CLASS_TITLES[change]}{noun} (class `{change}` of the trusted"
+        f" `{CLASSES_PATH}`, ADR-1276) at head {head}, after every auto-merge condition of ADR-695 held on that head."
     )
 
 

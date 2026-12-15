@@ -37,6 +37,7 @@
             "workgroup_off",
             "no_merge_account",
             "unread",
+            "not_eligible",
             "closed",
             "draft",
             "fork",
@@ -179,12 +180,31 @@
       ]
     },
     "change_class": {
-      "description": "ADR-695 addendum of 2026-12-14: the class of the head (markdown or tests) of a link only the classes of its repository make a candidate; absent for every other link",
+      "description": "ADR-695 addendum of 2026-12-14 and ADR-1276: the class of the head the hub decided on (markdown, tests, feature_off, bugfix or none); absent when the report carried none",
       "type": "string",
       "enum": [
         "markdown",
         "tests",
+        "feature_off",
+        "bugfix",
         "none"
+      ]
+    },
+    "class_reason": {
+      "description": "ADR-1276: why the head is in no class, only with reason not_eligible (contracts/changes/ADR-1276.md)",
+      "type": "string",
+      "enum": [
+        "unread",
+        "no_classes",
+        "undeclared",
+        "declaration_invalid",
+        "paths",
+        "flag_missing",
+        "flag_on",
+        "features_changed",
+        "flag_unused",
+        "no_regression_test",
+        "unconfirmed"
       ]
     }
   },

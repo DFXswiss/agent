@@ -15,11 +15,14 @@ import pytest
 
 from agent_hub.automerge.conditions import (
     CHECKS,
+    CLASS_REASONS,
     CLASSES,
     OUTCOMES,
     REASONS,
+    UNCONFIRMED,
     Conditions,
     Facts,
+    class_reason,
     classed,
     first_missing,
 )
@@ -48,6 +51,7 @@ PASSING = Facts(
     approvals=0,
     named_checks="none",
     head_at=NOW - timedelta(hours=1),
+    change_class="tests",
 )
 NONE = Conditions()
 
@@ -82,6 +86,9 @@ def test_the_workgroup_and_the_merge_account_come_first() -> None:
 
 
 CASES = [
+    # ADR-1276: only a head in a class merges, whatever wants the link
+    ("not_eligible", {"change_class": "none", "class_reason": "paths"}),
+    ("not_eligible", {"change_class": None}),
     # the pull request is closed or merged meanwhile
     ("closed", {"open": False}),
     ("draft", {"draft": True}),
@@ -145,6 +152,7 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
     """Every condition missing at once: removing them one by one names them in exactly the order of
     contracts/changes/ADR-695.md."""
     breaks: list[tuple[str, dict[str, Any]]] = [
+        ("not_eligible", {"class_reason": "undeclared"}),
         ("closed", {"open": False}),
         ("draft", {"draft": True}),
         ("fork", {"fork": True}),
@@ -153,6 +161,8 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
         ("draft_hold", {"draft_hold": "held"}),
         ("guard", {"guard": "failure"}),
         ("review2", {"review2": "missing"}),
+        # the same reason again: a class only the reviews have not confirmed yet waits after them
+        ("not_eligible", {"change_class": "none", "class_reason": "unconfirmed"}),
         ("checks", {"checks": "pending"}),
         ("migrations", {"migrations": "failure"}),
         ("not_mergeable", {"mergeable": False}),
@@ -169,10 +179,12 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
         changes: dict[str, Any] = {"approvals": 1, "named_checks": "success"}
         for _reason, change in breaks[position:]:
             changes.update(change)
+        if position == 0:
+            changes.update(breaks[0][1], change_class="none")  # a reason no review changes wins over `unconfirmed`
         named.append(missing(broken(**changes), conditions))
     assert named == [reason for reason, _change in breaks]
-    assert ["workgroup_off", "no_merge_account", "unread", *named] == list(REASONS)
-    assert [reason for reason, _check in CHECKS] == list(REASONS[3:])
+    assert ["workgroup_off", "no_merge_account", "unread", *dict.fromkeys(named)] == list(REASONS)
+    assert [reason for reason, _check in CHECKS] == named
 
 
 def test_an_unknown_value_never_passes() -> None:
@@ -205,17 +217,34 @@ def test_an_unknown_value_never_passes() -> None:
 
 
 def test_only_a_class_of_the_list_is_a_class() -> None:
-    """ADR-695 addendum of 2026-12-14: `markdown` and `tests` are classes; `none`, a class the device did not report
-    and any other value fail closed. A class decides no condition: every condition is still checked."""
-    assert CLASSES == ("markdown", "tests")
+    """ADR-695 addendum of 2026-12-14 and ADR-1276: `markdown`, `tests`, `feature_off` and `bugfix` are classes; `none`,
+    a class the device did not report and any other value fail closed. A class decides no other condition: every
+    condition is still checked."""
+    assert CLASSES == ("markdown", "tests", "feature_off", "bugfix")
     for change in CLASSES:
         assert classed(broken(change_class=change)) is True
         assert missing(broken(change_class=change)) is None
         assert missing(broken(change_class=change, guard="pending")) == "guard"
-    unknown: tuple[Any, ...] = (None, "none", "docs", "Markdown", "", 1, True)
+    unknown: tuple[Any, ...] = (None, "none", "docs", "Markdown", "", 1, True, "feature", "fix")
     for change in unknown:
         assert classed(broken(change_class=change)) is False, change
-    assert PASSING.change_class is None  # a report without the field (an older runner) is in no class
+        assert missing(broken(change_class=change)) == "not_eligible", change
+
+
+def test_a_head_in_no_class_waits_with_the_reason_of_the_device() -> None:
+    """ADR-1276: `not_eligible` comes right after `unread` for every reason no review changes, so a head that can never
+    merge shows why at once; `unconfirmed` waits behind the reviews; an unknown or absent reason is `unread`."""
+    for why in CLASS_REASONS:
+        facts = broken(change_class="none", class_reason=why, draft=True, guard="pending")
+        assert class_reason(facts) == why
+        assert missing(facts) == ("draft" if why == UNCONFIRMED else "not_eligible"), why
+        assert missing(replace(facts, draft=False)) == ("guard" if why == UNCONFIRMED else "not_eligible"), why
+    assert missing(broken(change_class="none", class_reason=UNCONFIRMED)) == "not_eligible"
+    for unknown in (None, "", "Paths", "merged", 1):
+        assert class_reason(broken(change_class="none", class_reason=unknown)) == "unread", unknown
+        assert missing(broken(change_class="none", class_reason=unknown, open=False)) == "not_eligible", unknown
+    # a reason beside a class changes nothing: the class decides
+    assert missing(broken(change_class="bugfix", class_reason="paths")) is None
 
 
 def test_the_reasons_are_the_closed_list_of_the_contract(repo_root: Path) -> None:

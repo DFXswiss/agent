@@ -12,6 +12,7 @@ const auto = (state: AutoMerge['state']): AutoMerge => ({
   effective: true,
   state,
   reason: null,
+  classReason: null,
   refusals: 0,
   updatedAt: null,
 });

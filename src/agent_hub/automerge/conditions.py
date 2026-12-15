@@ -24,11 +24,14 @@ the condition's reason.
 - `quiet_time`: only when the link sets a quiet time; it passes once at least that many minutes have passed since the
   head's commit.
 
-`classed` is the class of a link that only the repository's classes make a candidate (ADR-695 addendum of 2026-12-14,
-`agent_hub.automerge.store` "Classes"): it holds only for a `change_class` of `CLASSES` - `markdown` or `tests` - and
-fails closed for `none`, a class the device did not report (None) and any other value. It is no condition of
-`first_missing`: such a link waits for no reason it would show until its head falls in a class, and then on exactly the
-conditions above.
+`classed` is the class of the head (ADR-695 addendum of 2026-12-14, ADR-1276, `agent_hub.automerge.store` "Classes"):
+it holds only for a `change_class` of `CLASSES` - `markdown`, `tests`, `feature_off` or `bugfix` - and fails closed for
+`none`, a class the device did not report (None) and any other value. Since ADR-1276 it is a condition of every
+candidate, also of one its setting `on` or its task's mode wants: `not_eligible` is missing while the head is in no
+class. It is checked twice: right after `unread` for every reason the device names (`class_reason`) but `unconfirmed`,
+so a head that can never merge shows why at once, and right after `review2` for a head whose class only the reviews
+have not confirmed yet, so a head that waits for its reviews shows `guard` or `review2` first. A link only the classes
+make a candidate never reaches `first_missing` with a head in no class (`agent_hub.automerge.store._facts`).
 """
 
 from __future__ import annotations
@@ -41,6 +44,7 @@ REASONS = (
     "workgroup_off",
     "no_merge_account",
     "unread",
+    "not_eligible",
     "closed",
     "draft",
     "fork",
@@ -62,8 +66,25 @@ REASONS = (
 """The conditions in the order they are checked (contracts/changes/ADR-695.md, "Reasons")."""
 OUTCOMES = ("refused", "outdated", "stopped")
 """The reasons after an attempt (`refused`, `outdated`) and after three refusals of one head (`stopped`)."""
-CLASSES = ("markdown", "tests")
-"""The classes of a head that make a link a candidate without its setting or its task's mode (module docstring)."""
+CLASSES = ("markdown", "tests", "feature_off", "bugfix")
+"""The classes of a head that may merge automatically (module docstring, ADR-1276): only tests, a feature behind a
+switch that is off in production, or a bug fix - and the Markdown documents of the tests class's records."""
+CLASS_REASONS = (
+    "unread",
+    "no_classes",
+    "undeclared",
+    "declaration_invalid",
+    "paths",
+    "flag_missing",
+    "flag_on",
+    "features_changed",
+    "flag_unused",
+    "no_regression_test",
+    "unconfirmed",
+)
+"""Why the device found a head in no class (`Facts.class_reason`, contracts/changes/ADR-1276.md); shown after
+`not_eligible`."""
+UNCONFIRMED = "unconfirmed"
 
 
 @dataclass(frozen=True)
@@ -93,13 +114,28 @@ class Facts:
     named_checks: str
     head_at: datetime
     change_class: str | None = None
-    """The class of every changed path (`markdown`, `tests`, `none`), reported only for a link the hub assigned
-    `by_class`; None when the report carried none."""
+    """The class of the head (`markdown`, `tests`, `feature_off`, `bugfix`, `none`); None when the report carried none
+    (a runner before the classes)."""
+    class_reason: str | None = None
+    """Why the head is in no class (`CLASS_REASONS`), only with `change_class` `none`; None otherwise or from a runner
+    before ADR-1276."""
 
 
 def classed(facts: Facts) -> bool:
     """The head falls in one of `CLASSES` (module docstring); anything else fails closed."""
     return facts.change_class in CLASSES
+
+
+def class_reason(facts: Facts) -> str:
+    """The reason shown after `not_eligible` for a head in no class: the device's word when it is one of
+    `CLASS_REASONS`, else `unread` (no class reported, or a word the hub does not know)."""
+    found = facts.class_reason
+    return found if found is not None and found in CLASS_REASONS else "unread"
+
+
+def _ineligible(facts: Facts) -> bool:
+    """The head is in no class for a reason that no review can change (module docstring)."""
+    return not classed(facts) and class_reason(facts) != UNCONFIRMED
 
 
 @dataclass(frozen=True)
@@ -136,6 +172,7 @@ def _quiet(facts: Facts, conditions: Conditions, now: datetime) -> bool:
 
 Missing = Callable[[Facts, Conditions, datetime], bool]
 CHECKS: tuple[tuple[str, Missing], ...] = (
+    ("not_eligible", lambda facts, _conditions, _now: _ineligible(facts)),
     ("closed", lambda facts, _conditions, _now: facts.open is not True),
     ("draft", lambda facts, _conditions, _now: facts.draft is not False),
     ("fork", lambda facts, _conditions, _now: facts.fork is not False),
@@ -144,6 +181,7 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("draft_hold", lambda facts, _conditions, _now: facts.draft_hold != "none"),
     ("guard", lambda facts, _conditions, _now: facts.guard != "success"),
     ("review2", lambda facts, _conditions, _now: facts.review2 != "clean"),
+    ("not_eligible", lambda facts, _conditions, _now: not classed(facts)),  # the reviews have not confirmed it yet
     ("checks", lambda facts, _conditions, _now: facts.checks != "success"),
     ("migrations", lambda facts, _conditions, _now: facts.migrations not in ("success", "undeclared")),
     ("not_mergeable", lambda facts, _conditions, _now: facts.mergeable is not True),
@@ -154,8 +192,8 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("named_checks", lambda facts, conditions, _now: bool(conditions.checks) and facts.named_checks != "success"),
     ("quiet_time", _quiet),
 )
-"""The conditions on the facts, in the order of `REASONS` after `unread`: each predicate is true while its condition
-is missing."""
+"""The conditions on the facts, in the order of `REASONS` after `unread` (`not_eligible` twice, module docstring): each
+predicate is true while its condition is missing."""
 
 
 def first_missing(

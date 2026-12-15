@@ -3,7 +3,8 @@
 //
 // - `parseAutoMerge`: the link's `auto_merge` as the hub serves it (`pr_link_auto_merge`): the setting (`on`, `off`,
 //   `inherit`), the extra conditions, the hub's decision `effective`, its `state`, the `reason` of the closed list
-//   `AUTO_MERGE_REASONS`, the `refusals` and the time; anything else is null. A link row whose field is present and
+//   `AUTO_MERGE_REASONS` with, for `not_eligible`, why the head is in no class (`classReason`, ADR-1276), the
+//   `refusals` and the time; anything else is null. A link row whose field is present and
 //   malformed is refused as a whole (`isAutoMergeField`, used by `isLinkRow`). Nothing here computes whether the link
 //   is a candidate or what it waits for: the browser shows what the hub decided (KONZEPT E-58).
 // - `setAutoMerge`: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge {setting, conditions}` (`wg:write`; a
@@ -25,6 +26,7 @@ export const AUTO_MERGE_REASONS = [
   'workgroup_off',
   'no_merge_account',
   'unread',
+  'not_eligible',
   'closed',
   'draft',
   'fork',
@@ -45,6 +47,20 @@ export const AUTO_MERGE_REASONS = [
   'refused',
   'outdated',
   'stopped',
+] as const;
+/** `auto_merge_class_reason` (ADR-1276): why a head is in no class; every one has a text in de and en. */
+export const AUTO_MERGE_CLASS_REASONS = [
+  'unread',
+  'no_classes',
+  'undeclared',
+  'declaration_invalid',
+  'paths',
+  'flag_missing',
+  'flag_on',
+  'features_changed',
+  'flag_unused',
+  'no_regression_test',
+  'unconfirmed',
 ] as const;
 
 export const APPROVALS_MAX = 10;
@@ -74,11 +90,15 @@ function parseConditions(value: unknown): AutoMergeConditions | null | undefined
 }
 
 const KEYS = ['setting', 'conditions', 'effective', 'state', 'reason', 'refusals', 'updated_at'];
+/** Optional (ADR-1276): a hub before it sends none. */
+const OPTIONAL_KEYS = ['class_reason'];
 
 /** The hub's `auto_merge` of a link, null when it is not of the contract's form (module comment). */
 export function parseAutoMerge(value: unknown): AutoMerge | null {
-  if (!isRecord(value) || Object.keys(value).length !== KEYS.length || !KEYS.every((key) => key in value)) return null;
+  if (!isRecord(value) || !KEYS.every((key) => key in value)) return null;
+  if (!Object.keys(value).every((key) => KEYS.includes(key) || OPTIONAL_KEYS.includes(key))) return null;
   const { setting, effective, state, reason, refusals, updated_at: updatedAt } = value;
+  const classReason = value.class_reason ?? null;
   const conditions = parseConditions(value.conditions);
   if (
     !AUTO_MERGE_SETTINGS.includes(setting as AutoMergeSetting) ||
@@ -86,6 +106,7 @@ export function parseAutoMerge(value: unknown): AutoMerge | null {
     typeof effective !== 'boolean' ||
     !(state === null || (AUTO_MERGE_STATES as readonly unknown[]).includes(state)) ||
     !(reason === null || (AUTO_MERGE_REASONS as readonly unknown[]).includes(reason)) ||
+    !(classReason === null || (AUTO_MERGE_CLASS_REASONS as readonly unknown[]).includes(classReason)) ||
     !count(refusals, Number.MAX_SAFE_INTEGER) ||
     !(updatedAt === null || typeof updatedAt === 'string')
   ) {
@@ -97,6 +118,7 @@ export function parseAutoMerge(value: unknown): AutoMerge | null {
     effective,
     state: state as AutoMerge['state'],
     reason: reason as string | null,
+    classReason: reason === 'not_eligible' ? (classReason as string | null) : null,
     refusals,
     updatedAt,
   };

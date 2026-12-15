@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
+  AUTO_MERGE_CLASS_REASONS,
   AUTO_MERGE_REASONS,
   conditionsBody,
   conditionsOf,
@@ -40,6 +41,7 @@ describe('the link’s auto_merge', () => {
       effective: true,
       state: 'waiting',
       reason: 'checks',
+      classReason: null,
       refusals: 0,
       updatedAt: '2026-12-11T10:00:00.000Z',
     });
@@ -77,6 +79,21 @@ describe('the link’s auto_merge', () => {
     }
     expect(isAutoMergeField(undefined)).toBe(true);
     expect(isAutoMergeField(null)).toBe(true);
+  });
+
+  it('reads why a head is in no class only while it waits not_eligible (ADR-1276)', () => {
+    const waiting = { ...MERGE, reason: 'not_eligible' };
+    for (const classReason of AUTO_MERGE_CLASS_REASONS) {
+      expect(parseAutoMerge({ ...waiting, class_reason: classReason })!.classReason).toBe(classReason);
+    }
+    // a hub before ADR-1276 sends no field; a null or a reason beside another reason shows none
+    expect(parseAutoMerge(waiting)!.classReason).toBeNull();
+    expect(parseAutoMerge({ ...waiting, class_reason: null })!.classReason).toBeNull();
+    expect(parseAutoMerge({ ...MERGE, class_reason: 'paths' })!.classReason).toBeNull();
+    for (const wrong of ['because', 1, true, 'not_eligible']) {
+      expect(parseAutoMerge({ ...waiting, class_reason: wrong }), String(wrong)).toBeNull();
+    }
+    expect(isAutoMergeField(MERGE)).toBe(true);
     expect(isAutoMergeField(MERGE)).toBe(true);
     expect(isAutoMergeField({ ...MERGE, state: 'x' })).toBe(false);
   });

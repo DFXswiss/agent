@@ -1,9 +1,10 @@
 {
-  "description": "Closed list of the reasons of auto-merge (ADR-695 section 10, contracts/changes/ADR-695.md): the conditions in the order the hub checks them (agent_hub.automerge.conditions; the first one missing is the link's reason while it waits), then the outcomes of an attempt (refused, outdated) and stopped after three refusals of one head. The clients translate them; they compute none.",
+  "description": "Closed list of the reasons of auto-merge (ADR-695 section 10, contracts/changes/ADR-695.md): the conditions in the order the hub checks them (agent_hub.automerge.conditions; the first one missing is the link's reason while it waits; not_eligible, ADR-1276 and contracts/changes/ADR-1276.md, is checked once more after review2 for a class only the reviews have not confirmed), then the outcomes of an attempt (refused, outdated) and stopped after three refusals of one head. The clients translate them; they compute none.",
   "reasons": [
     "workgroup_off",
     "no_merge_account",
     "unread",
+    "not_eligible",
     "closed",
     "draft",
     "fork",

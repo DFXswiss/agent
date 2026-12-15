@@ -1,0 +1,40 @@
+{
+  "items": [
+    {
+      "wg_id": "0193002d-0000-7000-8000-000000000010",
+      "epoch": 1,
+      "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+      "state": "clean",
+      "conflict_key": null,
+      "auto_merge": {
+        "facts": {
+          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
+          "facts_key": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFQ",
+          "open": false,
+          "draft": true,
+          "fork": true,
+          "draft_hold": "unavailable",
+          "base_listed": false,
+          "base_release": true,
+          "base_default": true,
+          "base_excluded": true,
+          "base_release_rule": true,
+          "guard": "missing",
+          "review2": "missing",
+          "checks": "failure",
+          "migrations": "failure",
+          "mergeable": false,
+          "changes_requested": true,
+          "criteria": false,
+          "protected": true,
+          "approvals": 0,
+          "named_checks": "none",
+          "head_at": "2026-12-15T09:00:00.000Z",
+          "change_class": "none",
+          "class_reason": "src/agent_hub/db/migrations/0001_init.sql"
+        },
+        "attempt": null
+      }
+    }
+  ]
+}

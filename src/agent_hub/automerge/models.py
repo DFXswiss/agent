@@ -49,8 +49,25 @@ class FactsModel(BaseModel):
     approvals: int = Field(ge=0, le=100)
     named_checks: Literal["success", "failure", "pending", "missing", "none"]
     head_at: Time
-    change_class: Literal["markdown", "tests", "none"] | None = None
-    """Optional (ADR-695 addendum of 2026-12-14): only for an item whose assignment carried `by_class`."""
+    change_class: Literal["markdown", "tests", "feature_off", "bugfix", "none"] | None = None
+    """Optional (ADR-695 addendum of 2026-12-14, ADR-1276): for an item whose assignment carried `by_class`."""
+    class_reason: (
+        Literal[
+            "unread",
+            "no_classes",
+            "undeclared",
+            "declaration_invalid",
+            "paths",
+            "flag_missing",
+            "flag_on",
+            "features_changed",
+            "flag_unused",
+            "no_regression_test",
+            "unconfirmed",
+        ]
+        | None
+    ) = None
+    """Optional (ADR-1276): why the head is in no class, only with `change_class` `none`."""
 
     def facts(self) -> Facts:
         return Facts(**{**self.model_dump(), "head_at": parse_time(self.head_at)})

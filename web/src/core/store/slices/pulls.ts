@@ -173,6 +173,8 @@ export interface AutoMerge {
   readonly state: 'waiting' | 'merging' | 'merged' | 'stopped' | null;
   /** One of the closed list `enums/auto-merge-reasons.json`, or null. */
   readonly reason: string | null;
+  /** Why the head is in no class while `reason` is `not_eligible` (ADR-1276, `auto_merge_class_reason`), else null. */
+  readonly classReason: string | null;
   readonly refusals: number;
   readonly updatedAt: string | null;
 }

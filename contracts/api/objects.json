@@ -7096,6 +7096,7 @@
         "workgroup_off",
         "no_merge_account",
         "unread",
+        "not_eligible",
         "closed",
         "draft",
         "fork",
@@ -7278,6 +7279,17 @@
               "type": "null"
             }
           ]
+        },
+        "class_reason": {
+          "description": "contracts/changes/ADR-1276.md: optional (a hub before ADR-1276 sends none); why the head is in no class of its repository while reason is not_eligible, null otherwise",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/auto_merge_class_reason"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -7290,6 +7302,23 @@
         "updated_at"
       ],
       "additionalProperties": false
+    },
+    "auto_merge_class_reason": {
+      "description": "contracts/changes/ADR-1276.md: why the head of a candidate is in no class of its repository (the closed list of agent_hub.automerge.conditions.CLASS_REASONS); the clients translate it",
+      "type": "string",
+      "enum": [
+        "unread",
+        "no_classes",
+        "undeclared",
+        "declaration_invalid",
+        "paths",
+        "flag_missing",
+        "flag_on",
+        "features_changed",
+        "flag_unused",
+        "no_regression_test",
+        "unconfirmed"
+      ]
     },
     "auto_merge_order": {
       "type": "object",
@@ -7375,7 +7404,7 @@
           "additionalProperties": false
         },
         "by_class": {
-          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: present (true) only for a link that neither its setting nor its task's mode wants and that only the classes of its repository can make a candidate: the device reports change_class with the facts, and the hub decides the conditions only for a head in a class",
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: present (true) when the device reports change_class (and class_reason for none) with the facts; a hub of ADR-1276 sends it for every candidate, because only a head in a class merges (a hub before it only for a link that neither its setting nor its task's mode wants)",
           "const": true
         }
       },
@@ -7499,13 +7528,19 @@
           "$ref": "../common.json#/$defs/time"
         },
         "change_class": {
-          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: only for an item whose assignment carried by_class: markdown or tests when every changed path of the head (both paths of a rename) falls in that class of the trusted .github/auto-merge.json on the default branch, else none; with none every other fact is its failing value (not read)",
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: only for an item whose assignment carried by_class: markdown or tests when every changed path of the head (both paths of a rename) falls in that class of the trusted .github/auto-merge.json on the default branch; feature_off or bugfix when the pull request's text declares it, its paths, switches or regression test hold and both counted review comments confirm it; else none; with none every other fact is its failing value (not read), except for class_reason unconfirmed",
           "type": "string",
           "enum": [
             "markdown",
             "tests",
+            "feature_off",
+            "bugfix",
             "none"
           ]
+        },
+        "class_reason": {
+          "description": "contracts/changes/ADR-1276.md: optional, only with change_class none: why the head is in no class",
+          "$ref": "#/$defs/auto_merge_class_reason"
         }
       },
       "required": [
