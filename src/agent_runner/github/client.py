@@ -210,6 +210,13 @@ class ReadyRefused(GitHubError):
         self.refusal = refusal
 
 
+def refused_here(error: GitHubError) -> bool:
+    """Whether the client itself refused the request before it was sent (`TextRefused`, `ReadyRefused`): a handler
+    that reads GitHub's `unprocessable` or `conflict` as an answer of GitHub (an existing branch, a lease) raises such a
+    refusal on instead, so it reaches the session with its own code and sentence (`ops.failure`)."""
+    return isinstance(error, TextRefused | ReadyRefused)
+
+
 WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 
 

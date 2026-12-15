@@ -28,17 +28,17 @@ current head. Three places use this module:
   body does not ask for `draft: true` (GitHub opens a pull request without `draft` as ready). A new pull request of a
   task is never permitted (its head carries no review comment yet); the id of `/repos/{o}/{r}/pulls` is `release_key`
   of its head and base, for the one exception below, and any other path is its own id, which no permit names.
-- REST update: any other write to a path of pull requests whose body names `draft` with anything but `true`; the id
-  of `/repos/{o}/{r}/pulls/{n}` is `<owner>/<name>#<n>` in lower case (`pull_key`), any other path is its own id (the
-  form by the repository's ID, a subresource), which no permit names.
+- REST update: any write to one pull request (`/repos/{o}/{r}/pulls/{n}`, `/repositories/{id}/pulls/{n}`) whose body
+  names `draft` with anything but `true`; the id of `/repos/{o}/{r}/pulls/{n}` is `<owner>/<name>#<n>` in lower case
+  (`pull_key`), the form by the repository's ID is its own id, which no permit names.
 
-**The paths** (`pull_paths`), as `label_names` reads a label path, since GitHub accepts more spellings than a list of
-routes keeps up with (`/repositories/{id}` - also where it redirects a renamed repository -, API prefixes, escaped
-slashes, dot segments): a path of pull requests is one that names `pulls` in any case in any reading - the path as sent
-and every decoding of its percent escapes - without its query and fragment, each reading normalised (repeated slashes,
-dot segments, a trailing slash). A path still escaped after `label_names.DECODE_ROUNDS` counts as a create (fail
-closed). The routes (`ROUTE_RE`) are matched at the end of a reading, so an API prefix (`/api/v3` of a GitHub
-Enterprise server) is matched too.
+**The paths** (`pull_routes`): every reading of the path - as sent and every decoding of its percent escapes, as
+`label_names` reads a label path -, without its query and fragment, normalised (repeated slashes, dot segments, a
+trailing slash), is matched as a whole against the routes of pull requests (`ROUTE_RE`): `/repos/{o}/{r}/pulls[/{n}]`
+and `/repositories/{id}/pulls[/{n}]` (where GitHub also redirects a renamed repository), in any case, with the API
+prefix `/api/v3` of a GitHub Enterprise server or none. Any other path - a branch, a file, a label or a subresource
+that only ends in `pulls` - is no path of pull requests. A path still escaped after `label_names.DECODE_ROUNDS` counts
+as a create (fail closed).
 
 **The query string** (`query_refusal`): of every write, in every reading of its percent escapes and as its keys and
 values (split on `&` and `;`, as `label_names` reads a query): a text that names either mutation refuses, and on a path
@@ -76,14 +76,12 @@ READY = "markpullrequestreadyforreview"
 CREATE = "createpullrequest"
 """The GraphQL mutation that opens a pull request, case-folded (`names_create`)."""
 WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-PULLS_WORD_RE = re.compile(r"pulls", re.IGNORECASE)
-"""A path that names `pulls` in any case, in any reading (`pull_paths`): a path of pull requests."""
-COLLECTION_RE = re.compile(r"/pulls$", re.IGNORECASE)
-"""A normalised path of the list of pull requests (a write there opens one): `/repos/{o}/{r}/pulls`,
-`/repositories/{id}/pulls`, with any prefix."""
-ROUTE_RE = re.compile(r"/(?:repos/([^/]+)/([^/]+)|repositories/([0-9]+))/pulls(?:/([0-9]+))?$", re.IGNORECASE)
-"""The routes of a repository's pull requests by its name or by its ID, at the end of a normalised path: the list
-(no number) or one pull request (`{n}`)."""
+ROUTE_RE = re.compile(
+    r"(?:/api/v3)?/(?:repos/([^/]+)/([^/]+)|repositories/([0-9]+))/pulls(?:/([0-9]+))?", re.IGNORECASE
+)
+"""The routes of a repository's pull requests by its name or by its ID, matched as a whole normalised path (`fullmatch`,
+`pull_routes`), with the API prefix of a GitHub Enterprise server (`/api/v3`) or none: the list (no number, a write
+there opens one) or one pull request (`{n}`)."""
 LITERAL_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 """A string literal of a GraphQL query (a node id given inline instead of in `variables`)."""
 _SPACE = re.compile(r"\s+")
@@ -159,52 +157,50 @@ def _graphql(body: object) -> Shape | None:
     return Shape("graphql", frozenset({*_strings(body.get("variables")), *LITERAL_RE.findall(query)}))
 
 
-def pull_paths(path: str) -> tuple[list[str], bool]:
-    """Every reading of `path` that names `pulls` (module docstring, "The paths"), each normalised
-    (`posixpath.normpath`: repeated slashes, dot segments and a trailing slash removed), and whether escapes are left
-    after `label_names.DECODE_ROUNDS` (such a path counts as a create, fail closed)."""
+def pull_routes(path: str) -> tuple[list[re.Match[str]], bool]:
+    """The readings of `path` that are a route of pull requests (module docstring, "The paths"): every reading of its
+    percent escapes, without query and fragment, normalised (`posixpath.normpath`: repeated slashes, dot segments and
+    a trailing slash removed), matched as a whole by `ROUTE_RE`; and whether escapes are left after
+    `label_names.DECODE_ROUNDS` (such a path counts as a create, fail closed)."""
     from agent_runner.github.label_names import readings  # noqa: PLC0415 - the client imports this module early
 
     found, escaped = readings(path.partition("?")[0].partition("#")[0])
-    named = [posixpath.normpath(reading) for reading in found if PULLS_WORD_RE.search(reading)]
-    return named, escaped
+    normal = ("/" + posixpath.normpath(reading).lstrip("/") for reading in found)
+    return [route for route in (ROUTE_RE.fullmatch(reading) for reading in normal) if route is not None], escaped
 
 
 def _rest(method: str, path: str, body: object) -> Shape | None:
     """The REST shapes of a create and an update (module docstring, "The shapes" and "The paths")."""
-    named, escaped = pull_paths(path)
-    if not named and not escaped:
+    routes, escaped = pull_routes(path)
+    if not routes and not escaped:
         return None
     fields = body if isinstance(body, Mapping) else {}
-    routes = [ROUTE_RE.search(reading) for reading in named]
-    if escaped or any(COLLECTION_RE.search(reading) for reading in named):
+    if escaped or any(route.group(4) is None for route in routes):
         if fields.get("draft") is True:
             return None
-        keys = {_create_key(reading, route, fields) for reading, route in zip(named, routes, strict=True)}
+        keys = {_create_key(route, fields) for route in routes if route.group(4) is None}
         return Shape("create", frozenset(keys | ({"create:escaped"} if escaped else set())))
     if "draft" not in fields or fields["draft"] is True:
         return None
-    ids = {_update_key(reading, route) for reading, route in zip(named, routes, strict=True)}
-    return Shape("update", frozenset(ids))
+    return Shape("update", frozenset(_update_key(route) for route in routes))
 
 
-def _create_key(reading: str, route: re.Match[str] | None, fields: Mapping[str, Any]) -> str:
+def _create_key(route: re.Match[str], fields: Mapping[str, Any]) -> str:
     """The id of a create by one reading of its path: `release_key` for `/repos/{o}/{r}/pulls` with a head and a base,
     else the reading itself, which no permit names (fail closed): only the plain path of a release rule's own create can
     pass, under its release permit."""
     head, base = fields.get("head"), fields.get("base")
-    named = route is not None and bool(route.group(1)) and route.group(4) is None
-    if route is not None and named and isinstance(head, str) and isinstance(base, str):
+    if route.group(1) and isinstance(head, str) and isinstance(base, str):
         return release_key(f"{route.group(1)}/{route.group(2)}", head, base)
-    return f"create:{reading}"
+    return f"create:{route.group(0)}"
 
 
-def _update_key(reading: str, route: re.Match[str] | None) -> str:
+def _update_key(route: re.Match[str]) -> str:
     """The id of an update by one reading of its path: `pull_key` for `/repos/{o}/{r}/pulls/{n}`, else the reading
-    itself, which no permit names (fail closed)."""
-    if route is not None and route.group(1) and route.group(4) is not None:
+    itself (the route by the repository's ID), which no permit names (fail closed)."""
+    if route.group(1):
         return pull_key(f"{route.group(1)}/{route.group(2)}", int(route.group(4)))
-    return f"update:{reading}"
+    return f"update:{route.group(0)}"
 
 
 def release_key(repo: str, head: str, base: str) -> str:
@@ -279,9 +275,9 @@ def query_refusal(method: str, path: str, query: str) -> str | None:
     texts = [*found, *(text for pair in pairs for text in pair)]
     if any(names_ready(text) or names_create(text) for text in texts):
         return MESSAGE
-    named, path_escaped = pull_paths(path)
+    routes, path_escaped = pull_routes(path)
     drafts = [value for key, value in pairs if key.strip().casefold() == "draft"]
-    if (named or path_escaped) and any(value.strip().casefold() != "true" for value in drafts):
+    if (routes or path_escaped) and any(value.strip().casefold() != "true" for value in drafts):
         return MESSAGE
     return None
 
@@ -301,7 +297,7 @@ def web_refusal(method: str, path: str, body: str, texts: list[str] | None, quer
         parsed: Any = json.loads(body) if body.strip() else {}
     except ValueError:
         parsed = None
-    named, escaped = pull_paths(path)
-    if (named or escaped) and not isinstance(parsed, Mapping):
+    routes, escaped = pull_routes(path)
+    if (routes or escaped) and not isinstance(parsed, Mapping):
         return MESSAGE  # a path of pull requests with a body that is no JSON object: fail closed
     return MESSAGE if shape(method, path, parsed) is not None else None

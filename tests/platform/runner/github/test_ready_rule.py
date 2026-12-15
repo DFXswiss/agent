@@ -17,11 +17,20 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import httpx
 import pytest
 
 from agent_hub.pulls import github_app
 from agent_runner.github import approval_policy, ops, pull_update, ready_rule, ready_shapes, text_gate
-from agent_runner.github.client import GitHubClient, RateGate, ReadyRefused, graphql_url
+from agent_runner.github.client import (
+    GitHubClient,
+    GitHubError,
+    RateGate,
+    ReadyRefused,
+    TextRefused,
+    graphql_url,
+    refused_here,
+)
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.vaultuse import web
@@ -30,6 +39,8 @@ from ..credentials.kit import Env
 from .comment_texts import FIRST_RUN, SECOND_RUN, example
 from .conftest import PUBLIC, REPO, TOKEN, GitHub
 from .run10_kit import R10, refused, run10
+from .run10_kit import world as run10_world
+from .test_app_pipeline import mock_client
 from .test_executors import fails, precheck_request, with_env
 from .test_merge_reviews import FABLE, LIGHT, merge_base_into_head, policy
 
@@ -708,3 +719,97 @@ def test_the_hubs_reader_never_sends_the_mutation() -> None:
             await app.graphql("mutation { markPullRequestReadyForReview(input: {}) { a } rateLimit { remaining } }")
 
     asyncio.run(main())
+
+
+# --- writes whose path only ends in `pulls` are no pull request writes -----------------------------------------------
+
+
+NOT_ROUTES = [
+    ("PATCH", "/repos/o/r/git/refs/heads/x/pulls", {"sha": "a" * 40, "force": False}),
+    ("DELETE", "/repos/o/r/git/refs/heads/x/pulls", None),
+    ("PUT", "/repos/o/r/contents/a/pulls", {"message": "m", "content": "eA==", "draft": False}),
+    ("PUT", "/repos/o/r/contents/repos/a/b/pulls", {"message": "m", "content": "eA=="}),
+    ("DELETE", "/repos/o/r/labels/pulls", None),
+    ("POST", "/repos/o/r/issues/1/pulls", {"title": "t"}),
+    ("PATCH", "/repos/o/r/pulls/1/reviews", {"draft": False}),
+    ("POST", "/repos/o/r/git/refs/heads/x/pulls?draft=false", {"sha": "a" * 40}),
+]
+"""Writes of a branch, a file, a label or a subresource whose path only ends in (or holds) `pulls`."""
+
+
+@pytest.mark.parametrize(("method", "path", "body"), NOT_ROUTES)
+def test_a_path_that_only_ends_in_pulls_is_no_route(method: str, path: str, body: Any) -> None:
+    """Only a path that is as a whole a route of pull requests is judged (ADR-1298 decision 6): a branch `x/pulls`, a
+    file `pulls`, a label `pulls` or a subresource go out as they are, also with `draft` in body or query."""
+    plain, query = path.partition("?")[::2]
+    assert ready_shapes.refusal(method, plain, body) is None
+    assert ready_shapes.query_refusal(method, plain, query) is None
+    assert ready_shapes.pull_routes(plain) == ([], False)
+
+
+def test_the_client_sends_writes_whose_path_only_ends_in_pulls() -> None:
+    """The client lets those writes go out (a recording transport stands in for GitHub, whose double has no routes for
+    ref deletes, contents or labels), while the real routes are still refused before anything is sent."""
+    sent: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(f"{request.method} {request.url.path}")
+        return httpx.Response(200, json={})
+
+    async def main() -> None:
+        async with mock_client(handle) as client:
+            for method, path, body in NOT_ROUTES:
+                await client.request(method, path, body=body)
+            for method, path, body in (
+                ("POST", "/repos/o/r/pulls", {"title": "t"}),
+                ("PATCH", "/repositories/7/pulls/1", {"draft": False}),
+                ("PATCH", "/repos/o/r/git/../pulls/1", {"draft": False}),
+            ):
+                with pytest.raises(ReadyRefused):
+                    await client.request(method, path, body=body)
+
+    asyncio.run(main())
+    assert sent == [f"{method} {path.partition('?')[0]}" for method, path, _body in NOT_ROUTES]
+
+
+def test_a_client_refusal_is_raised_on_past_the_handlers_of_github_answers() -> None:
+    """`refused_here`: a refusal the client made before sending (`TextRefused`, `ReadyRefused`) is no answer of GitHub;
+    the handlers of `unprocessable` and `conflict` (`push`, `rebase`, `branches`, `actions`, `dispatch`, `fork`) raise it
+    on."""
+    assert refused_here(ReadyRefused(ready_shapes.MESSAGE))
+    assert refused_here(TextRefused("body", "no"))
+    assert not refused_here(GitHubError("unprocessable", message="Reference update failed"))
+    assert not refused_here(GitHubError("conflict"))
+
+
+def test_a_push_to_a_branch_named_pulls_works_end_to_end(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`github.push` of a branch `x/pulls` (`PATCH /repos/{r}/git/refs/heads/x/pulls`) reaches the double and moves the
+    branch; a refusal of the client during a push reaches the session as `rights_denied`, never as a settled push."""
+    github = start_github(world=run10_world())
+
+    async def body(r: R10) -> None:
+        sid = await settled(r)
+        made = await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "x/pulls", "from": "main"})
+        assert made.state == "succeeded", made.answer
+        assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "x/pulls"})).state == "succeeded"
+        work = r.guest.work(sid) / "repos" / "octo-org" / "hello"
+        commits: list[str] = []
+        for index in (1, 2):
+            (work / "a.txt").write_text(f"change {index}\n")
+            commit = await r.run(sid, "github.commit", {"repo": REPO, "branch": "x/pulls", "message": f"Change {index}."})
+            assert commit.state == "succeeded", commit.answer
+            assert commit.result is not None
+            commits.append(str(commit.result["commit_sha"]))
+        pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "x/pulls", "commit_sha": commits[0]})
+        assert pushed.state == "succeeded", pushed.answer
+        assert repo(github).refs["refs/heads/x/pulls"] == commits[0]
+        assert "PATCH /repos/octo-org/hello/git/refs/heads/x/pulls" in github.paths()
+        # a refusal of the client is raised on, past push's handling of GitHub's own `unprocessable`
+        monkeypatch.setattr(ready_shapes, "refusal", lambda *_args: ready_shapes.MESSAGE)
+        again = await r.run(sid, "github.push", {"repo": REPO, "branch": "x/pulls", "commit_sha": commits[1]})
+        assert again.error_code == "rights_denied", again.answer
+        assert repo(github).refs["refs/heads/x/pulls"] == commits[0]
+
+    run10(store_dsn, github, tmp_path, body)

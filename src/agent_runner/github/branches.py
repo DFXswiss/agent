@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import quote
 
 from agent_runner.github import fork, ops, push
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import FULL_SHA_RE, SHA_RE
 
@@ -69,7 +69,7 @@ async def create_branch(ctx: OperationContext, client: GitHubClient) -> dict[str
             await client.request("POST", f"/repos/{target}/git/refs", body=body)
     except GitHubError as error:
         exists = error.kind == "conflict" or (error.kind == "unprocessable" and EXISTS_TEXT in error.message.lower())
-        if not exists:
+        if refused_here(error) or not exists:
             raise
         if ctx.attempt > 1 and await _head(client, target, branch) == sha:
             return done
