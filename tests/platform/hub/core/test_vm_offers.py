@@ -107,10 +107,11 @@ def test_the_offers_are_the_five_offered_sizes_of_class_m6_only(hub: HubHarness)
 @switched_off
 def test_mac_booking_follows_the_hub_switch(hub: HubHarness) -> None:
     """Rule E-86 lives behind the hub switch `mac_booking` (`src/agent_hub/features.json`): while it is off the route
-    says so, and the page shows no 24-hour minimum; the figures of the Mac stay those of the price list."""
+    says so; the figures of the Mac stay those of the price list, its minimum included, because the hub charges the
+    minimum once per assignment whatever the switch (`agent_hub.billing.outbox.mac_minimum`)."""
     body = _get(hub, agent_ram_gib="8", agents="1").json()
     assert body["mac_booking"] is False
-    assert (body["mac_per_hour_usd"], body["mac_minimum_hours"]) == (0.864, 24)
+    assert (body["mac_per_hour_usd"], body["mac_minimum_hours"], body["mac_minimum_charge_usd"]) == (0.864, 24, 20.736)
 
 
 def test_the_prices_are_those_of_the_list_of_2026_12_14() -> None:

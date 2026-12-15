@@ -13,8 +13,9 @@ none (rule E-58):
   disk 180 GiB;
 - the package price, the hour of a dedicated Mac (`mac_packages` packages, derived), its minimum hours and the
   minimum charge (derived), and `mac_booking`: whether the hub switch `mac_booking` is on (`agent_hub.features`,
-  rule E-86, ADR-1106) - only then a Mac is booked by the workgroup for at least the minimum hours; while it is off a
-  Mac is held by a task or session without a minimum (ADR-325), and the page says so;
+  rule E-86, ADR-1106) - only then a Mac is booked by the workgroup; while it is off a Mac is held by a task or session
+  (ADR-325). Either way the minimum hours are charged once per assignment (`agent_hub.billing.outbox.mac_minimum`), so
+  the page shows the minimum whenever they are above 0;
 - `charged`: whether a price list that names `per_package_hour` is in force now, with its `valid_from`; while none is
   (billing is off) the figures are those of the price list `docs/platform/billing/price-list-2026-12-14.json`
   (ADR-1085 D11), kept here as `PER_PACKAGE_HOUR`, `MAC_PACKAGES` and `MAC_MINIMUM_HOURS` (the docs directory is not

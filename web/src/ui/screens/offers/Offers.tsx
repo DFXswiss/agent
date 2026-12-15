@@ -1,8 +1,8 @@
 // The prices of the page `/offers` (KONZEPT E-84 point 8, ADR-1085 D14): the price message, the sizes of a VM the
 // route offers with their price per hour (`ResponsiveTable`, at most ten rows), the whole Mac mini with its hour
-// (E-84 point 10) - and, only while the hub switch `mac_booking` is on, the booking by the workgroup with its 24-hour
-// minimum (E-86), otherwise the Mac of a task or session without a minimum (ADR-325) - and the calculator for a number
-// of autonomous agents, whose need the route rounds up to the next size offered: its result as the figures of an
+// (E-84 point 10), its minimum of one assignment whenever the hub names minimum hours, and, only while the hub switch
+// `mac_booking` is on, the booking by the workgroup (E-86), otherwise the Mac of a task or session (ADR-325) - and
+// the calculator for a number of autonomous agents, whose need the route rounds up to the next size offered: its result as the figures of an
 // `Overview`, its breakdown closed until it is asked for (`Disclosure`). "Billed to the second" is said of the Ubuntu
 // VMs only, never of the Mac, and only while the route names a unit of a second or finer. Every figure is the answer of
 // the public hub route (`offers.ts`); the page formats it and computes nothing (rule E-58). While the route does not
@@ -237,8 +237,9 @@ function Sizes({ offers }: { readonly offers: Offers }) {
 /**
  * The whole Mac mini: its hour, as the hub names it - "as much as an Ubuntu VM with N cores" (E-84 point 10: the hour
  * of the largest VM) only while the hub names the same price for both, a comparison of two figures of the answer -
- * and how it is held: while the hub switch `mac_booking` is on, booked by the workgroup, shared by its agents and the
- * minimum of one booking (E-86); otherwise held by one task or session without a minimum (ADR-325).
+ * and how it is held: while the hub switch `mac_booking` is on, booked by the workgroup and shared by its agents
+ * (E-86); otherwise held by one task or session (ADR-325). The minimum of one booking or assignment shows whenever the
+ * hub names minimum hours: the hub charges them once per assignment whatever the switch (12-billing.md section 2).
  */
 function MacOfferLine({ mac, largest }: { readonly mac: MacOffer; readonly largest: VmOffer }) {
   const { t, locale } = useI18n();
@@ -254,20 +255,20 @@ function MacOfferLine({ mac, largest }: { readonly mac: MacOffer; readonly large
           : t('offers.mac.price.only', { price })}
       </p>
       {mac.booking ? (
-        <>
-          <p className="text-gray-700" data-testid="offers.mac.booking">
-            {t('offers.mac.booking')}
-          </p>
-          <p className="text-gray-700" data-testid="offers.mac.minimum">
-            {t('offers.mac.minimum', {
-              hours: formatNumber(mac.minimumHours, locale),
-              charge: formatMoney(mac.minimumChargeUsd, locale),
-            })}
-          </p>
-        </>
+        <p className="text-gray-700" data-testid="offers.mac.booking">
+          {t('offers.mac.booking')}
+        </p>
       ) : (
         <p className="text-gray-700" data-testid="offers.mac.task">
           {t('offers.mac.task')}
+        </p>
+      )}
+      {mac.minimumHours > 0 && (
+        <p className="text-gray-700" data-testid="offers.mac.minimum">
+          {t(mac.booking ? 'offers.mac.minimum' : 'offers.mac.task.minimum', {
+            hours: formatNumber(mac.minimumHours, locale),
+            charge: formatMoney(mac.minimumChargeUsd, locale),
+          })}
         </p>
       )}
     </section>

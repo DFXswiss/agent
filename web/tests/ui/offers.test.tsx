@@ -191,22 +191,33 @@ describe('the page of the offers and prices', () => {
     {
       languages: ['en-US'],
       locale: 'en' as const,
-      task: 'A Mac mini is held for one task or session, without a minimum duration',
+      task: 'A Mac mini is held for one task or session and erased completely before the next one gets it.',
+      minimum: 'Because of the macOS licence, each assignment of a Mac mini is charged for at least 24 hours',
     },
     {
       languages: ['de-CH'],
       locale: 'de' as const,
-      task: 'Ein Mac mini gehört einem Task oder einer Session, ohne Mindestdauer',
+      task: 'Ein Mac mini gehört einem Task oder einer Session und wird vollständig gelöscht',
+      minimum: 'Wegen der macOS-Lizenz wird jede Zuteilung eines Mac mini mit mindestens 24 Stunden berechnet',
     },
-  ])('shows the Mac of a task or session without a minimum while mac_booking is off ($languages)', async (row) => {
-    // with the switch of E-86 off: no workgroup booking and no 24-hour minimum, the hour stays
+  ])('shows the Mac of a task or session with its minimum while mac_booking is off ($languages)', async (row) => {
+    // with the switch of E-86 off: no workgroup booking; the hub still charges the minimum once per assignment
+    // (12-billing.md section 2), so the page shows it, and the hour stays
     await openOffers(row.languages, { mac_booking: false });
     const macOffer = await screen.findByTestId('offers.mac');
     expect(within(macOffer).getByTestId('offers.mac.task')).toHaveTextContent(row.task);
     expect(within(macOffer).queryByTestId('offers.mac.booking')).toBeNull();
-    expect(within(macOffer).queryByTestId('offers.mac.minimum')).toBeNull();
-    expect(macOffer.textContent).not.toMatch(/24/);
+    expect(within(macOffer).getByTestId('offers.mac.minimum')).toHaveTextContent(row.minimum);
+    expect(within(macOffer).getByTestId('offers.mac.minimum')).toHaveTextContent(money(MAC.charge, row.locale));
+    expect(macOffer.textContent).not.toMatch(/without a minimum|ohne Mindestdauer/);
     expect(within(macOffer).getByTestId('offers.mac.price')).toHaveTextContent(money(MAC.hour, row.locale));
+  });
+
+  it.each([true, false])('shows no minimum while the hub names no minimum hours (mac_booking %s)', async (booking) => {
+    await openOffers(['en-US'], { mac_booking: booking, mac_minimum_hours: 0, mac_minimum_charge_usd: 0 });
+    const macOffer = await screen.findByTestId('offers.mac');
+    expect(within(macOffer).queryByTestId('offers.mac.minimum')).toBeNull();
+    expect(within(macOffer).getByTestId(booking ? 'offers.mac.booking' : 'offers.mac.task')).toBeInTheDocument();
   });
 
   it.each([

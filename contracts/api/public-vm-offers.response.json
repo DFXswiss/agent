@@ -55,7 +55,7 @@
     },
     "mac_booking": {
       "type": "boolean",
-      "description": "whether the hub switch mac_booking is on (rule E-86, ADR-1106): only then a Mac is booked by the workgroup for at least mac_minimum_hours and moves between its agents; while false a Mac is held by a task or session without a minimum (ADR-325)"
+      "description": "whether the hub switch mac_booking is on (rule E-86, ADR-1106): only then a Mac is booked by the workgroup and moves between its agents; while false a Mac is held by a task or session (ADR-325). Either way each assignment is charged mac_minimum_hours at least (12-billing.md section 2)"
     },
     "offers": {
       "type": "array",

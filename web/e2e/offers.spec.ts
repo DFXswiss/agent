@@ -44,17 +44,16 @@ test('the offers, the Mac and the calculator show the route', async ({ page }) =
   }
   await expect(page.getByTestId('offers.mac.price')).toContainText('$0.8640');
   await expect(page.getByTestId('offers.mac.price')).toContainText('as much as an Ubuntu VM with 12 CPU cores');
-  // the Mac follows the test hub's switch `mac_booking` (`GET /v1/config`): on, the workgroup booking and its minimum;
-  // off, the Mac of a task or session without a minimum
+  // the Mac follows the test hub's switch `mac_booking` (`GET /v1/config`): on, the workgroup booking; off, the Mac of
+  // a task or session; its minimum shows either way, because the hub charges it once per assignment
   const config = (await (await page.request.get('/v1/config')).json()) as { features?: Record<string, boolean> };
   if (config.features?.mac_booking === true) {
     await expect(page.getByTestId('offers.mac.booking')).toBeVisible();
-    await expect(page.getByTestId('offers.mac.minimum')).toContainText('24 hours');
-    await expect(page.getByTestId('offers.mac.minimum')).toContainText('$20.74');
   } else {
     await expect(page.getByTestId('offers.mac.task')).toBeVisible();
-    await expect(page.getByTestId('offers.mac.minimum')).toHaveCount(0);
   }
+  await expect(page.getByTestId('offers.mac.minimum')).toContainText('24 hours');
+  await expect(page.getByTestId('offers.mac.minimum')).toContainText('$20.74');
   await expect(page.getByTestId('offers.calc.total')).toHaveText('40');
   await page.getByTestId('offers.calc.ram').selectOption('4');
   await page.getByTestId('offers.calc.agents').fill('30');
