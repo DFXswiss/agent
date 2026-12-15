@@ -238,13 +238,13 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
           <div className="flex flex-wrap gap-4">
             <Toggle
               on={release}
-              label={release ? t('repos.repo.feature') : t('repos.repo.release')}
+              label={t('repos.repo.release')}
               onClick={() => setRelease(release ? null : '1')}
               testId="repos.repo.release"
             />
             <Toggle
               on={ignored}
-              label={ignored ? t('repos.repo.hide-ignored') : t('repos.repo.show-ignored')}
+              label={t('repos.repo.show-ignored')}
               onClick={() => setIgnored(ignored ? null : '1')}
               testId="repos.repo.ignored"
             />
@@ -253,9 +253,11 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
         </div>
       }
       empty={
-        <p className="text-sm text-gray-600" data-testid="repos.repo.empty">
-          {status.kind === 'ready' ? t('repos.repo.empty') : t('repos.loading')}
-        </p>
+        status.kind === 'error' ? null : (
+          <p className="text-sm text-gray-600" data-testid="repos.repo.empty">
+            {status.kind === 'loading' ? t('repos.loading') : t('repos.repo.empty')}
+          </p>
+        )
       }
       testId="repos.repo"
     />

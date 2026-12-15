@@ -244,12 +244,21 @@ describe('a repository', () => {
       expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.class)).toEqual(['release']),
     );
     expect(queries.at(-1)!.get('release')).toBe('1');
-    expect(screen.getByTestId('repos.repo.release')).toHaveTextContent('Feature pull requests');
+    // one fixed label per switch; its state is aria-pressed alone
+    expect(screen.getByRole('button', { name: 'Release pull requests', pressed: true })).toBe(
+      screen.getByTestId('repos.repo.release'),
+    );
+    expect(screen.getByTestId('repos.repo.ignored')).toHaveTextContent(/^Show ignored$/);
+    expect(screen.getByTestId('repos.repo.ignored')).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(screen.getByTestId('repos.repo.release'));
+    expect(screen.getByRole('button', { name: 'Release pull requests', pressed: false })).toBe(
+      screen.getByTestId('repos.repo.release'),
+    );
     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
     await waitFor(() => expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['5']));
     expect(queries.at(-1)!.get('ignored')).toBe('1');
     expect(screen.getByTestId('repos.repo.ignored')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('repos.repo.ignored')).toHaveTextContent(/^Show ignored$/);
     expect(screen.getByTestId('repos.pull.ignored')).toHaveTextContent('ignored by you');
   });
 
@@ -325,6 +334,9 @@ describe('a repository', () => {
     fail = true;
     act(() => frames.pulls(t.store, { org_id: t.org }));
     expect(await screen.findByTestId('repos.error')).toHaveAttribute('data-code', 'not_found');
+    // the failed read is no read in progress: no loading text stays next to the error
+    expect(screen.queryByText('Reading the overview…')).toBeNull();
+    expect(screen.queryByTestId('repos.repo.empty')).toBeNull();
   });
 
   it('shows no facts for a repository the summary does not list', async () => {

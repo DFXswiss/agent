@@ -301,6 +301,55 @@ def test_the_overview_filters_as_the_hub_and_pages_on(
         assert tool.run("repo", "overview", "--org", org, *bad)[0] != 0
 
 
+def test_repositories_without_an_alias_list_only_their_own_pull_requests(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """A repository without an alias (`alias` null, as most core repositories) names nothing by it: it lists its own
+    pull requests only, never those of another repository without one."""
+    org, _wg, _keys = place(hub, account)
+    core(hub, org)
+    docs = summary_repo(id="01a2742e-0000-7000-8000-0000000000a3", repo="dfxswiss/docs", alias=None, blocked=False)
+    repos(hub).summaries[org]["repos"].append(docs)
+    repos(hub).pulls.append(core_pull(8, repo="dfxswiss/docs", alias=None))
+    code, shown = tool.run("repo", "overview", "--org", org, "--fields", "number")
+    assert code == 0, shown
+    assert {repo["repo"]: [item["number"] for item in repo["pulls"]] for repo in shown["repos"]} == {
+        "dfxswiss/backend": [1, 2],
+        "dfxswiss/app": [7],
+        "dfxswiss/docs": [8],
+    }
+
+
+def test_repo_none_names_no_repository_without_an_alias(tool: Tool, hub: HubFake, account: User) -> None:
+    """`--repo none` is an alias nobody has: a null alias never reads as the text `none`, also not with `--since`."""
+    org, _wg, _keys = place(hub, account)
+    core(hub, org)
+    repos(hub).changes = [
+        {
+            "id": uuid7(),
+            "repo": "dfxswiss/app",
+            "alias": None,
+            "number": 7,
+            "at": NOW,
+            "kind": "opened",
+            "from": None,
+            "to": "open",
+            "cause": "delivery",
+            "delivery_seq": None,
+        }
+    ]
+    for extra in ((), ("--summary",)):
+        code, shown = tool.run("repo", "overview", "--org", org, "--repo", "none", *extra)
+        assert code == 0, shown
+        assert shown["repos"] == []
+    since = ("--since", "2026-12-12T11:00:00Z")
+    code, shown = tool.run("repo", "overview", "--org", org, "--repo", "none", *since)
+    assert code == 0, shown
+    assert shown["changes"] == []
+    code, shown = tool.run("repo", "overview", "--org", org, "--repo", "dfxswiss/app", *since)
+    assert [item["number"] for item in shown["changes"]] == [7]
+
+
 def test_the_changes_since_a_time(tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> None:
     org, _wg, _keys = place(hub, account)
 

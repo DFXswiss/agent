@@ -179,11 +179,17 @@ def _fields(text: str | None) -> tuple[str, ...]:
     return found
 
 
+def _names(item: dict[str, Any]) -> set[str]:
+    """The full name and the alias of a row of the hub, lower case; a missing or null value names nothing (a repository
+    without an alias must never match the text `none`, nor another repository without one)."""
+    return {value.lower() for value in (item.get("repo"), item.get("alias")) if isinstance(value, str)}
+
+
 def _listed(item: dict[str, Any], wanted: set[str] | None) -> bool:
     """Whether a row of the hub (a repository, a pull request or a change) is one of `--repo` (full name or alias)."""
     if wanted is None:
         return True
-    return str(item.get("repo")).lower() in wanted or str(item.get("alias")).lower() in wanted
+    return bool(_names(item) & wanted)
 
 
 def _wanted(names: list[str] | None) -> set[str] | None:
@@ -272,7 +278,7 @@ def overview(account: Account, args: Any) -> dict[str, Any]:
         return found
     pulls, more = _pulls(account, org, args, args.repo)
     for line in lines:
-        mine = [item for item in pulls if _listed(item, {str(line["repo"]).lower(), str(line["alias"]).lower()})]
+        mine = [item for item in pulls if _listed(item, _names(line))]
         kept = [{**item, "task": task_of(account, org, item["task"])} for item in mine]
         line["pulls"] = [
             {name: item[name] for name in fields} for item in kept if not args.cls or item["class"] in args.cls
@@ -404,7 +410,7 @@ def _ignore_rows(account: Account, org: str) -> list[dict[str, Any]]:
 
 
 def _named(row: dict[str, Any], repo: str, number: int) -> bool:
-    return row.get("number") == number and repo.lower() in (str(row.get("repo")), str(row.get("alias")))
+    return row.get("number") == number and repo.lower() in _names(row)
 
 
 def ignore_list(account: Account, org: str) -> dict[str, Any]:
