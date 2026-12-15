@@ -24,3 +24,8 @@ Every figure is the hub's (`agent_hub.monitoring.capacity`): the free percent of
 
 `api/config.response.json` gets the optional boolean `features.device_capacity_charts`.
 An older hub sends no such key, which every client reads as off, so the hub and the clients may be updated in any order.
+
+## `enums/ui-views.json`: `monitoring.runners` (additive)
+
+The view type `monitoring.runners` (`/o/:org/monitoring/runner-usage`), listed after `monitoring.unassigned`, so the UI health report names the full list of "Who used how much" instead of counting it as `other`; the hub's copy (`agent_hub.telemetry.views`) carries it.
+A hub that does not know the type yet counts reports of `monitoring.runners` as `other`, as the file says.
