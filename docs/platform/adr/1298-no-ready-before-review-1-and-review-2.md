@@ -28,7 +28,7 @@ The evidence:
 It was no single case.
 Across the organization DFXswiss on 2026-12-15, the platform's App marked pull requests ready 60 times:
 
-- 28 of them without a first-review comment at the head, among them agent#1252, #1117, #1257, #1070, #1264, #1256, #1076, #1269, #1167, #1215, #1275, #1278, #1248, #1290, #1282; app#2025, #2037, #2046, #2051, #1955, #2071; backend#6940, #6947, #6949, #6952; wallet-api#160, #191.
+- 28 of them without a first-review comment at the head, among them agent#1252, #1117, #1257, #1070, #1264, #1256, #1076, #1269, #1167, #1215, #1275, #1278, #1248, #1290, #1282; app#2025, #2037, #2046, #2051, #1955, #2071; wallet-api#160, #191; and four pull requests of a private repository of the organization.
 - 2 of them without a second review: pricing-proxy#20, wallet-api#160.
 
 The rule therefore applies to every repository the platform writes to, also one the approval policy does not serve (decision 1).
