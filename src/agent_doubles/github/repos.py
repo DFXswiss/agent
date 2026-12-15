@@ -415,6 +415,11 @@ class Pull:
     merged_at: int | None = None
     source: Repo | None = None
     """The fork the head branch is in (``head: "<owner>:<branch>"``, HOT-33); None for a branch of the repository."""
+    base_sha: str | None = None
+    """The base commit GitHub names as ``base.sha`` / ``baseRefOid``: the base branch's tip when the pull request was
+    opened or its head last moved, not the branch's current tip (`Repo.recorded_base`)."""
+    base_for: str | None = None
+    """The head commit `base_sha` was recorded for."""
 
 
 @dataclass
@@ -497,6 +502,8 @@ class WorkflowRun:
     run_attempt: int = 1
     created: int = 0
     jobs: list[WorkflowJob] = field(default_factory=list)
+    path: str | None = None
+    """The workflow file (GitHub's ``path``); None: ``.github/workflows/<name>.yml``."""
 
 
 @dataclass
@@ -616,6 +623,15 @@ class Repo:
     def head_of(self, pull: Pull) -> str | None:
         """The head commit of a pull request of this repository: its head branch here or in its fork."""
         return (pull.source or self).branch(pull.head)
+
+    def recorded_base(self, pull: Pull) -> str:
+        """``base.sha`` of a pull request as GitHub keeps it: the base branch's tip when the pull request was opened or
+        its head moved last (recorded then, and at the first read after a move of the head the double did not see),
+        never moved by later commits on the base branch alone."""
+        head = self.head_of(pull) or ""
+        if pull.base_sha is None or pull.base_for != head:
+            pull.base_sha, pull.base_for = self.branch(pull.base) or "", head
+        return pull.base_sha
 
     def resolve(self, ref: str) -> str | None:
         """The commit `ref` names: a branch, a tag, ``heads/…``/``tags/…``/``refs/…``, a full or abbreviated SHA."""
@@ -1572,6 +1588,7 @@ class World:
         pull = Pull(repo.next_number, self.new_id(), title, body, head, base, draft, state, user, when, when, closed)
         repo.pulls[pull.number] = pull
         repo.next_number += 1
+        repo.recorded_base(pull)  # the base GitHub names from the opening on
         return pull
 
     def add_issue(

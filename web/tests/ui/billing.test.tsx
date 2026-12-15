@@ -71,6 +71,36 @@ describe('credit and usage', () => {
     expect(await screen.findByTestId('billing.load-failed')).toHaveAttribute('data-code', 'not_found');
   });
 
+  it("shows the hub's price per package and hour and the Mac's hour as the price of a number of packages", async () => {
+    const t = await credWorld();
+    // VM packages (owner rules of 2026-12-14): the hub derives both figures; the web shows them unchanged (rule E-58)
+    const customer = { tokens: [], per_package_hour: 1.25, mac_usd_per_hour: 8.75, mac_packages: 7, hourly: [] };
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, () => ({
+      ...BILLING,
+      price_list: { ...BILLING.price_list, customer },
+    }));
+    act(() => setActiveOrg(t.store, t.org));
+    mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
+    expect(await screen.findByTestId('billing.prices.package')).toHaveTextContent(
+      'VM package (1 CPU core, 2 GiB RAM and 15 GiB disk): $1.25 per hour, RAM and disk included',
+    );
+    expect(screen.getByTestId('billing.prices.mac')).toHaveTextContent(
+      'Dedicated Mac: $8.75 per hour (the price of 7 packages)',
+    );
+  });
+
+  it("shows the Mac's hour alone when the hub names no number of packages for it", async () => {
+    const t = await credWorld();
+    const customer = { tokens: [], per_package_hour: 1.25, mac_usd_per_hour: 8.75, hourly: [] };
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, () => ({
+      ...BILLING,
+      price_list: { ...BILLING.price_list, customer },
+    }));
+    act(() => setActiveOrg(t.store, t.org));
+    mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
+    expect(await screen.findByTestId('billing.prices.mac')).toHaveTextContent(/^Dedicated Mac: \$8\.75 per hour$/);
+  });
+
   it('shows the section on the page "Credit and usage" of the organization (/o/:org/billing)', async () => {
     const t = await credWorld();
     t.client.on(`GET /v1/orgs/${t.org}/billing`, () => BILLING);

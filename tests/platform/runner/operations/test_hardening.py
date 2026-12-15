@@ -244,6 +244,46 @@ def test_an_operation_accepted_too_long_ago_is_expired_and_not_executed(rig: Rig
     run(rig, body)
 
 
+@pytest.mark.parametrize("state", ["accepted", "executing"])
+@pytest.mark.parametrize("mark", ["handed_to", "handed_in"])
+def test_a_run_handed_over_before_the_withdrawal_ends_visibly_and_never_runs(rig: Rig, mark: str, state: str) -> None:
+    """ADR-631, addendum of 2026-12-12: an accepted operation an older runner marked as handed to another device
+    (`handed_to`) or taken from one (`handed_in`), also one found `executing` after the update, is never run or waited
+    for; it ends `failed` (`upstream_error`, retryable) with the reason. One this device handed away tells the hub
+    (event and transition); one it took writes nothing for the hub and answers no session here."""
+
+    async def body(env: Any) -> None:
+        kit_, runs = await counting(env)
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
+        found = await kit_.pipeline._checks(await kit_.op(op_id))
+        assert found is not None
+        op, error, checked = found
+        prepared = await kit_.pipeline._prepare(op, env.clock() + 600, error, checked)
+        assert prepared is not None
+        async with env.pool.connection() as conn:
+            marked = {**(prepared.checked or {}), mark: {"object_id": uuid7()} if mark == "handed_in" else uuid7()}
+            await records.update(conn, op_id, state=state, checked=marked)
+        await kit_.pipeline.process(op_id)
+        op = await kit_.op(op_id)
+        assert runs == []
+        assert (op.state, op.error_code, op.retryable) == ("failed", "upstream_error", True)
+        assert op.answer is not None
+        assert op.answer["error"]["code"] == "upstream_error"
+        assert "withdrawn" in op.answer["error"]["message"]
+        items = await kit_.outbox()
+        if mark == "handed_to":
+            assert [kind for kind, _ in items] == ["event", "operation_transition"]
+            assert (items[1][1]["state"], items[1][1]["error_code"]) == ("failed", "upstream_error")
+            assert kit_.answers() == [op.answer]
+        else:
+            assert items == []
+            assert kit_.answers() == []
+            assert op.answered_at is not None
+
+    run(rig, body)
+
+
 def test_an_expiry_before_any_registration_writes_nothing_for_the_hub(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_, _ = await counting(env)
@@ -377,8 +417,13 @@ def test_a_request_older_than_its_row_counts_from_the_request(rig: Rig) -> None:
 
 
 def test_hub_codes_outside_the_closed_list_are_not_a_decision() -> None:
-    with pytest.raises(ValueError, match="decision"):
-        register.parse_decision({"state": "denied", "error_code": "made_up"})
+    """A code outside the form of an operation error code is no decision; a well-formed code this runner does not know
+    (a newer hub's) is the hub's refusal and ends as `upstream_error`, never as the code itself (#1111)."""
+    for code in ("Made-Up", "made up", "", "x" * 65, 7):
+        with pytest.raises(ValueError, match="decision"):
+            register.parse_decision({"state": "denied", "error_code": code})
+    decided = register.parse_decision({"state": "denied", "error_code": "made_up"})
+    assert (decided.state, decided.error_code) == ("denied", "upstream_error")
 
 
 def test_parameters_that_cannot_be_encoded_are_params_invalid(rig: Rig) -> None:

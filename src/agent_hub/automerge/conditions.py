@@ -16,12 +16,19 @@ the condition's reason.
   default branch that is no allowed base is a release branch, ADR-695 section 2). A listed default branch such as
   `develop` is allowed.
 - `base_not_allowed`: the base is not listed in `auto_merge.bases` (default `["develop"]`).
-- `review2`: `clean` (a second run with defects 0) and `waived` (an opener of `one_review_authors` without a second
-  run) pass; `defects` and `missing` do not.
+- `review2`: only `clean` (a second run with defects 0) passes; `defects`, `missing` and `waived` (the word of an older
+  runner for an opener of `one_review_authors` without a second run) do not - `one_review_authors` waives no Review 2
+  for a merge (ADR-1153).
 - `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass.
 - `named_checks`: only when the link names checks; then only `success` passes.
 - `quiet_time`: only when the link sets a quiet time; it passes once at least that many minutes have passed since the
   head's commit.
+
+`classed` is the class of a link that only the repository's classes make a candidate (ADR-695 addendum of 2026-12-14,
+`agent_hub.automerge.store` "Classes"): it holds only for a `change_class` of `CLASSES` - `markdown` or `tests` - and
+fails closed for `none`, a class the device did not report (None) and any other value. It is no condition of
+`first_missing`: such a link waits for no reason it would show until its head falls in a class, and then on exactly the
+conditions above.
 """
 
 from __future__ import annotations
@@ -55,6 +62,8 @@ REASONS = (
 """The conditions in the order they are checked (contracts/changes/ADR-695.md, "Reasons")."""
 OUTCOMES = ("refused", "outdated", "stopped")
 """The reasons after an attempt (`refused`, `outdated`) and after three refusals of one head (`stopped`)."""
+CLASSES = ("markdown", "tests")
+"""The classes of a head that make a link a candidate without its setting or its task's mode (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -83,6 +92,14 @@ class Facts:
     approvals: int
     named_checks: str
     head_at: datetime
+    change_class: str | None = None
+    """The class of every changed path (`markdown`, `tests`, `none`), reported only for a link the hub assigned
+    `by_class`; None when the report carried none."""
+
+
+def classed(facts: Facts) -> bool:
+    """The head falls in one of `CLASSES` (module docstring); anything else fails closed."""
+    return facts.change_class in CLASSES
 
 
 @dataclass(frozen=True)
@@ -126,7 +143,7 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("base_not_allowed", lambda facts, _conditions, _now: facts.base_listed is not True),
     ("draft_hold", lambda facts, _conditions, _now: facts.draft_hold != "none"),
     ("guard", lambda facts, _conditions, _now: facts.guard != "success"),
-    ("review2", lambda facts, _conditions, _now: facts.review2 not in ("clean", "waived")),
+    ("review2", lambda facts, _conditions, _now: facts.review2 != "clean"),
     ("checks", lambda facts, _conditions, _now: facts.checks != "success"),
     ("migrations", lambda facts, _conditions, _now: facts.migrations not in ("success", "undeclared")),
     ("not_mergeable", lambda facts, _conditions, _now: facts.mergeable is not True),

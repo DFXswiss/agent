@@ -64,6 +64,7 @@ request's files need `pull_requests: read`.
 Since PR #1002 every App token of `github.merge` holds it (the merge reads
 the pull request itself, which GitHub refuses without it on a private repository, ADR-681 §2), so the check's client
 (`merge.MIGRATION_READS`) has the same permissions and reuses the kept token.
+Since ADR-1153 the check opens no client of its own: it reads the files with the gates' client of every merge, whose reads hold `pull_requests` through the light-check rule (`merge.LIGHT_READS`), and auto-merge with its facts client (`automerge.READS`).
 
 Two merges of the platform at once: on a declaring base the executor merges one pull request at a time per
 repository and base (`merge.serialised`): an in-process lock first, so a waiting merge holds no store connection, then

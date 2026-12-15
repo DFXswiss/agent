@@ -1,0 +1,522 @@
+// U-WEB-ui-monitoring-capacity (08-monitoring.md section 6.3, 06-web.md section 9.1): the device capacity charts of the
+// monitoring page - only while the hub has `device_capacity_charts` on, each closed until asked for -: "Net free over
+// time" with the range switch, its legend labels and data table, gaps, the note of a cut or long device list; "Who used
+// how much" with the hub's figures, the ten people who used most and "Show all"; the full list on its sub-page with the
+// range kept, search and order; loading, failure with its reason and "Reload", empty answers, a new read per range and the
+// refresh - in jsdom over a fake hub (phone layout: sparklines; the uPlot chart itself is covered in the browser).
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PlatformConfig } from '../../src/core/config/check';
+import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
+import { createStore } from '../../src/core/store';
+import { setConfig } from '../../src/core/store/slices/config';
+import { putEvents } from '../../src/core/store/slices/events';
+import { DEVICE_CAPACITY_CHARTS } from '../../src/core/work/features';
+import { I18nProvider } from '../../src/ui/i18n';
+import { MonitoringScreen } from '../../src/ui/screens/monitoring/MonitoringScreen';
+import { RunnerUsageScreen } from '../../src/ui/screens/monitoring/RunnerUsageScreen';
+import { POLL_MS } from '../../src/ui/screens/monitoring/view';
+import { AppEnvProvider } from '../../src/ui/shell/context';
+import { CONFIG } from '../core/account/hub';
+import {
+  CAPACITY,
+  capacityWithoutDevicePoints,
+  ORG,
+  RUNNER_USAGE,
+  USER_A,
+  USER_B,
+} from '../core/monitoring/capacity-fixtures';
+
+const OVERVIEW = {
+  devices: [],
+  vms: [],
+  sessions: [],
+  workvms: [],
+  summary: { capacity_low: 0, memory_alarms: 0, unassigned: 0 },
+};
+
+/** The hub's answer to a request target: a body, a promise or a thrown refusal. */
+type Answer = (target: string) => unknown;
+
+const hub =
+  (capacity: Answer = () => CAPACITY, runners: Answer = () => RUNNER_USAGE): Answer =>
+  (target) => {
+    if (target.startsWith('/v1/monitoring/capacity')) return capacity(target);
+    if (target.startsWith('/v1/monitoring/runner-usage')) return runners(target);
+    if (target.startsWith('/v1/monitoring/overview')) return OVERVIEW;
+    return { events: [], next_after: null, head: 0 };
+  };
+
+function open(path: string, answer: Answer = hub(), options: { on?: boolean; locale?: 'en' | 'de' } = {}) {
+  const store = createStore();
+  setConfig(store, {
+    ...CONFIG,
+    features: { [DEVICE_CAPACITY_CHARTS]: options.on ?? true },
+  } as PlatformConfig);
+  store.update('me', (me) => ({ ...me, userId: USER_A }));
+  putEvents(store, ORG, [
+    {
+      org: ORG,
+      scopeId: ORG,
+      scopeSeq: 1,
+      receivedAt: null,
+      event: {},
+      status: 'verified' as const,
+      code: null,
+      header: { kind: 'member.profile', ref: USER_B, author: USER_B, wg: '', id: 'e1' },
+      body: { display_name: 'Bob Builder' },
+    },
+  ]);
+  const request = vi.fn(async (_method: string, target: string) => answer(target));
+  const app = {
+    store,
+    get tasks() {
+      return { store, client: { request }, now: () => Date.now() };
+    },
+    watchMonitoring: () => () => undefined,
+  };
+  const router = createMemoryRouter(
+    [
+      { path: '/o/:org/monitoring', element: <MonitoringScreen /> },
+      { path: '/o/:org/monitoring/runner-usage', element: <RunnerUsageScreen /> },
+      { path: '/o/:org/devices', element: <p>devices</p> },
+    ],
+    { initialEntries: [path] },
+  );
+  const view = render(
+    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+      <I18nProvider value={createI18n(options.locale ?? 'en')}>
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </AppEnvProvider>,
+  );
+  const reads = (route: string) =>
+    request.mock.calls.map((call) => call[1]).filter((target) => target.startsWith(`/v1/monitoring/${route}`));
+  const search = () => router.state.location.search;
+  return { router, request, reads, search, view };
+}
+
+const MONITORING = `/o/${ORG}/monitoring`;
+const FULL = `/o/${ORG}/monitoring/runner-usage`;
+
+beforeEach(() => {
+  window.matchMedia = vi.fn(() => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  })) as never;
+});
+afterEach(() => {
+  vi.useRealTimers();
+  delete (window as { matchMedia?: unknown }).matchMedia;
+});
+
+/** A promise the test settles itself. */
+function deferred() {
+  let resolve: (value: unknown) => void = () => undefined;
+  let reject: (error: unknown) => void = () => undefined;
+  const promise = new Promise((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('the switch', () => {
+  it('shows neither chart and reads nothing while the hub has the feature off', async () => {
+    const t = open(MONITORING, hub(), { on: false });
+    await screen.findByTestId('monitoring.calm');
+    expect(screen.queryByTestId('monitoring.capacity-charts')).toBeNull();
+    expect(t.reads('capacity')).toEqual([]);
+    expect(t.reads('runner-usage')).toEqual([]);
+  });
+
+  it('shows both charts closed while it is on, and reads an answer only when its chart is opened', async () => {
+    const t = open(MONITORING);
+    const charts = await screen.findByTestId('monitoring.capacity-charts');
+    expect(within(charts).getByTestId('monitoring.capacity.disclosure.toggle')).toHaveTextContent('Net free over time');
+    expect(within(charts).getByTestId('monitoring.runners.disclosure.toggle')).toHaveTextContent('Who used how much');
+    expect(screen.getByTestId('monitoring.capacity.disclosure')).toHaveAttribute('data-open', 'false');
+    expect(t.reads('capacity')).toEqual([]);
+    fireEvent.click(screen.getByTestId('monitoring.capacity.disclosure.toggle'));
+    await screen.findByTestId('monitoring.chart');
+    expect(t.reads('capacity')).toEqual([`/v1/monitoring/capacity?org=${ORG}&range=24h`]);
+    expect(t.search()).toBe('?capacity=1');
+    expect(t.reads('runner-usage')).toEqual([]);
+  });
+});
+
+describe('Net free over time', () => {
+  it('draws the total and each device with its name, gaps as dashes in the data table', async () => {
+    open(`${MONITORING}?capacity=1`);
+    const chart = await screen.findByTestId('monitoring.chart');
+    expect(chart).toHaveAttribute('data-chart', 'monitoring-capacity');
+    expect(screen.getByTestId('monitoring.capacity')).toHaveAttribute('data-range', '24h');
+    fireEvent.click(within(chart).getByTestId('monitoring.chart.table-toggle'));
+    const table = screen.getByTestId('monitoring.chart.table');
+    const heads = within(table)
+      .getAllByRole('columnheader')
+      .map((cell) => cell.textContent);
+    expect(heads).toEqual(['Time', 'Total', 'Mac Studio M5 Ultra', 'Device 2']);
+    // newest first: the gap step of the total and the first device, then the measured one
+    const rows = within(table).getAllByTestId('monitoring.chart.table.row');
+    expect(
+      within(rows[0]!)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    ).toEqual(['–', '–', '12.5%']);
+    expect(
+      within(rows[1]!)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    ).toEqual(['41.3%', '63%', '–']);
+    expect(screen.queryByTestId('monitoring.capacity.devices-hidden')).toBeNull();
+    expect(screen.queryByTestId('monitoring.capacity.truncated')).toBeNull();
+  });
+
+  it('reads the range a button chooses again, keeps it in the address and drops it for the default', async () => {
+    const t = open(`${MONITORING}?capacity=1`);
+    await screen.findByTestId('monitoring.chart');
+    const later = deferred();
+    t.request.mockImplementationOnce(() => later.promise);
+    fireEvent.click(screen.getByTestId('monitoring.capacity.range.7d'));
+    expect(await screen.findByTestId('monitoring.capacity.loading')).toHaveTextContent('Loading chart');
+    expect(screen.queryByTestId('monitoring.chart')).toBeNull();
+    expect(t.search()).toBe('?capacity=1&capacity_range=7d');
+    expect(t.reads('capacity').at(-1)).toBe(`/v1/monitoring/capacity?org=${ORG}&range=7d`);
+    await act(async () => later.resolve({ ...CAPACITY, step: 1800, rollup: true }));
+    expect(await screen.findByTestId('monitoring.chart')).toBeInTheDocument();
+    expect(screen.getByTestId('monitoring.capacity.range.7d')).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByTestId('monitoring.capacity.range.24h'));
+    await waitFor(() => expect(t.search()).toBe('?capacity=1'));
+    expect(t.reads('capacity').at(-1)).toBe(`/v1/monitoring/capacity?org=${ORG}&range=24h`);
+  });
+
+  it('draws the total alone for more devices and says when the hub cut them', async () => {
+    // the hub's answer above the device lines: every device without points (`device_points` false)
+    open(
+      `${MONITORING}?capacity=1`,
+      hub(() => capacityWithoutDevicePoints(4, true)),
+    );
+    expect(await screen.findByTestId('monitoring.capacity.devices-hidden')).toHaveTextContent(
+      'With more than 3 devices the chart shows the total line only',
+    );
+    expect(screen.getByTestId('monitoring.capacity.truncated')).toHaveTextContent('the list of the devices is cut');
+    fireEvent.click(screen.getByTestId('monitoring.chart.table-toggle'));
+    expect(within(screen.getByTestId('monitoring.chart.table')).getAllByRole('columnheader')).toHaveLength(2);
+  });
+
+  it('says "no data" for a range without any figure', async () => {
+    open(
+      `${MONITORING}?capacity=1`,
+      hub(() => ({ ...CAPACITY, points: [], devices: [] })),
+    );
+    expect(await screen.findByTestId('monitoring.chart.empty')).toBeInTheDocument();
+  });
+
+  it('names a failed read with its reason, reads again on "Reload" and forgets it for another range', async () => {
+    let fail = true;
+    const t = open(
+      `${MONITORING}?capacity=1`,
+      hub(() => {
+        if (fail) throw new HubError('forbidden', 403);
+        return CAPACITY;
+      }),
+    );
+    const error = await screen.findByTestId('monitoring.capacity.failed');
+    expect(error).toHaveAttribute('data-code', 'forbidden');
+    // the reason in words (never the raw code) and the shared "Reload"
+    expect(error.textContent).toMatch(/^The free device capacity could not be read: \S.* Reload$/);
+    expect(error).not.toHaveTextContent('(forbidden)');
+    expect(screen.getByTestId('monitoring.capacity.reload')).toHaveTextContent(/^Reload$/);
+    fail = false;
+    fireEvent.click(screen.getByTestId('monitoring.capacity.reload'));
+    expect(await screen.findByTestId('monitoring.chart')).toBeInTheDocument();
+    expect(t.reads('capacity')).toHaveLength(2);
+    fail = true;
+    const later = deferred();
+    t.request.mockImplementationOnce(() => later.promise);
+    fireEvent.click(screen.getByTestId('monitoring.capacity.range.1h'));
+    expect(await screen.findByTestId('monitoring.capacity.loading')).toBeInTheDocument();
+    await act(async () => later.reject(new HubError('unavailable', 503)));
+    expect(await screen.findByTestId('monitoring.capacity.failed')).toHaveAttribute('data-code', 'unavailable');
+    // the failure belongs to its range: another range starts with "loading"
+    t.request.mockImplementationOnce(() => deferred().promise);
+    fireEvent.click(screen.getByTestId('monitoring.capacity.range.5h'));
+    expect(await screen.findByTestId('monitoring.capacity.loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('monitoring.capacity.failed')).toBeNull();
+  });
+
+  it('reads the open chart again every poll and drops an answer that arrives after it was closed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const pending: (() => unknown)[] = [];
+    const t = open(
+      `${MONITORING}?capacity=1`,
+      hub(() => pending.shift()?.() ?? CAPACITY),
+    );
+    await screen.findByTestId('monitoring.chart');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(t.reads('capacity')).toHaveLength(2);
+    const late = deferred();
+    const failed = deferred();
+    pending.push(
+      () => late.promise,
+      () => failed.promise,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(t.reads('capacity')).toHaveLength(3);
+    fireEvent.click(screen.getByTestId('monitoring.capacity.range.90d'));
+    await waitFor(() => expect(t.reads('capacity')).toHaveLength(4));
+    fireEvent.click(screen.getByTestId('monitoring.capacity.disclosure.toggle'));
+    await act(async () => {
+      late.resolve(CAPACITY);
+      failed.reject(new HubError('unavailable', 503));
+    });
+    expect(screen.getByTestId('monitoring.capacity.disclosure')).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('monitoring.capacity.failed')).toBeNull();
+  });
+
+  it('speaks German like the page', async () => {
+    open(`${MONITORING}?capacity=1`, hub(), { locale: 'de' });
+    expect(await screen.findByTestId('monitoring.capacity.disclosure.toggle')).toHaveTextContent(
+      'Netto frei im Verlauf',
+    );
+    fireEvent.click(await screen.findByTestId('monitoring.chart.table-toggle'));
+    expect(
+      within(screen.getByTestId('monitoring.chart.table'))
+        .getAllByRole('columnheader')
+        .map((cell) => cell.textContent),
+    ).toEqual(['Zeit', 'Gesamt', 'Mac Studio M5 Ultra', 'Gerät 2']);
+  });
+});
+
+/** `count` people of the hub's order, the first with one session and one work VM. */
+const people = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    ...RUNNER_USAGE.people[1]!,
+    user_id: `0193002d-0000-7000-8000-${String(index).padStart(12, '0')}`,
+    sessions: index === 0 ? 1 : 2,
+    workvms: index === 0 ? 1 : 0,
+  }));
+
+describe('Who used how much', () => {
+  it('shows the hub figures and the people in its order, named by the member list', async () => {
+    const t = open(`${MONITORING}?runners=1`);
+    const overview = await screen.findByTestId('monitoring.runners.overview');
+    expect(t.reads('runner-usage')).toEqual([`/v1/monitoring/runner-usage?org=${ORG}&range=24h`]);
+    const figure = (id: string) => within(overview).getByTestId(`monitoring.runners.overview.figure.${id}`);
+    expect(figure('people')).toHaveTextContent('2');
+    expect(figure('core-hours')).toHaveTextContent('30.00 core hours');
+    expect(figure('mean')).toHaveTextContent('0.18 cores');
+    expect(figure('sessions')).toHaveTextContent('5');
+    expect(figure('workvms')).toHaveTextContent('2');
+    expect(figure('top')).toHaveTextContent('you');
+    const rows = screen.getAllByTestId('monitoring.runners.row');
+    expect(rows.map((row) => row.dataset.user)).toEqual([USER_A, USER_B]);
+    expect(within(rows[0]!).getByTestId('monitoring.runners.name')).toHaveTextContent('you');
+    expect(within(rows[0]!).getByTestId('monitoring.runners.core-hours')).toHaveTextContent('24.00 core hours');
+    expect(within(rows[0]!).getByTestId('monitoring.runners.secondary')).toHaveTextContent('3 sessions · 2 work VMs');
+    expect(within(rows[0]!).getByRole('meter')).toHaveAttribute('aria-valuenow', '80');
+    expect(within(rows[1]!).getByTestId('monitoring.runners.name')).toHaveTextContent('Bob Builder');
+    expect(within(rows[1]!).getByTestId('monitoring.runners.secondary')).toHaveTextContent('2 sessions · 0 work VMs');
+    expect(screen.queryByTestId('monitoring.runners.overview.show-all')).toBeNull();
+  });
+
+  it('shows ten people and the way to all of them with the range kept', async () => {
+    open(
+      `${MONITORING}?runners=1&runners_range=30d`,
+      hub(undefined, () => ({ ...RUNNER_USAGE, people: people(11) })),
+    );
+    await screen.findByTestId('monitoring.runners.overview');
+    expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(10);
+    expect(screen.getAllByTestId('monitoring.runners.secondary')[0]).toHaveTextContent('1 session · 1 work VM');
+    const all = screen.getByTestId('monitoring.runners.overview.show-all');
+    expect(all).toHaveTextContent('Show all 11');
+    expect(all).toHaveAttribute('href', `${FULL}?runners_range=30d`);
+  });
+
+  it('links the default range without a query', async () => {
+    open(
+      `${MONITORING}?runners=1`,
+      hub(undefined, () => ({ ...RUNNER_USAGE, people: people(11) })),
+    );
+    expect(await screen.findByTestId('monitoring.runners.overview.show-all')).toHaveAttribute('href', FULL);
+  });
+
+  it('says so when nobody used measurable capacity, and reads another range', async () => {
+    const t = open(
+      `${MONITORING}?runners=1`,
+      hub(undefined, () => ({
+        ...RUNNER_USAGE,
+        people: [],
+        total: { people: 0, core_seconds: null, measured_seconds: 0, sessions: 0, workvms: 0, mean_cores: null },
+      })),
+    );
+    expect(await screen.findByTestId('monitoring.runners.empty')).toHaveTextContent(
+      'Nobody used measurable runner capacity in this range.',
+    );
+    expect(screen.queryByTestId('monitoring.runners.overview')).toBeNull();
+    fireEvent.click(screen.getByTestId('monitoring.runners.range.1h'));
+    await waitFor(() => expect(t.reads('runner-usage').at(-1)).toBe(`/v1/monitoring/runner-usage?org=${ORG}&range=1h`));
+    expect(t.search()).toBe('?runners=1&runners_range=1h');
+  });
+
+  it('shows a dash for totals the hub could not measure', async () => {
+    open(
+      `${MONITORING}?runners=1`,
+      hub(undefined, () => ({
+        ...RUNNER_USAGE,
+        total: { ...RUNNER_USAGE.total, core_seconds: null, mean_cores: null },
+      })),
+    );
+    const overview = await screen.findByTestId('monitoring.runners.overview');
+    expect(within(overview).getByTestId('monitoring.runners.overview.figure.core-hours')).toHaveTextContent('–');
+    expect(within(overview).getByTestId('monitoring.runners.overview.figure.mean')).toHaveTextContent('–');
+  });
+
+  it('names a failed read', async () => {
+    open(
+      `${MONITORING}?runners=1`,
+      hub(undefined, () => {
+        throw new HubError('forbidden', 403);
+      }),
+    );
+    const error = await screen.findByTestId('monitoring.runners.failed');
+    expect(error).toHaveAttribute('data-code', 'forbidden');
+    expect(error.textContent).toMatch(/^The use of the runner capacity could not be read: \S.* Reload$/);
+    expect(error).not.toHaveTextContent('(forbidden)');
+  });
+
+  it('says a failed read in German with "Neu laden"', async () => {
+    open(
+      `${MONITORING}?runners=1`,
+      hub(undefined, () => {
+        throw new HubError('forbidden', 403);
+      }),
+      { locale: 'de' },
+    );
+    const error = await screen.findByTestId('monitoring.runners.failed');
+    expect(error.textContent).toMatch(/^Die Nutzung der Runner-Kapazität konnte nicht gelesen werden: \S.* Neu laden$/);
+    expect(screen.getByTestId('monitoring.runners.reload')).toHaveTextContent(/^Neu laden$/);
+  });
+});
+
+describe('the full list of the runner usage', () => {
+  it('lists every person for the range of its address, searches and orders them and leads back', async () => {
+    const t = open(`${FULL}?runners_range=7d`);
+    expect(await screen.findByTestId('monitoring.runners.page.title')).toHaveTextContent(
+      'Who used how much – every person',
+    );
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(2));
+    expect(t.reads('runner-usage')).toEqual([`/v1/monitoring/runner-usage?org=${ORG}&range=7d`]);
+    expect(screen.getByTestId('monitoring.runners.range.7d')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('monitoring.runners.page.back')).toHaveAttribute(
+      'href',
+      `${MONITORING}?runners=1&runners_range=7d`,
+    );
+    const names = () => screen.getAllByTestId('monitoring.runners.name').map((node) => node.textContent);
+    expect(names()).toEqual(['you', 'Bob Builder']);
+    fireEvent.change(screen.getByTestId('monitoring.runners.page.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(names()).toEqual(['Bob Builder', 'you']));
+    fireEvent.change(screen.getByTestId('monitoring.runners.page.sort'), { target: { value: 'consumed' } });
+    await waitFor(() => expect(names()).toEqual(['you', 'Bob Builder']));
+  });
+
+  it('keeps the hub order among people of the same name', async () => {
+    const [first, second] = people(2);
+    open(
+      `${FULL}?sort=name`,
+      hub(undefined, () => ({ ...RUNNER_USAGE, people: [second, first] })),
+    );
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(2));
+    expect(screen.getAllByTestId('monitoring.runners.row').map((row) => row.dataset.user)).toEqual([
+      second!.user_id,
+      first!.user_id,
+    ]);
+  });
+
+  it('leads back to the default range without a query, shows loading, failure and an empty answer', async () => {
+    const later = deferred();
+    let answer: () => unknown = () => later.promise;
+    const t = open(
+      FULL,
+      hub(undefined, () => answer()),
+    );
+    expect(await screen.findByTestId('monitoring.runners.loading')).toBeInTheDocument();
+    expect(screen.getByTestId('monitoring.runners.page.back')).toHaveAttribute('href', `${MONITORING}?runners=1`);
+    await act(async () => later.reject(new HubError('forbidden', 403)));
+    expect(await screen.findByTestId('monitoring.runners.failed')).toHaveAttribute('data-code', 'forbidden');
+    answer = () => ({
+      ...RUNNER_USAGE,
+      people: [],
+      total: { people: 0, core_seconds: null, measured_seconds: 0, sessions: 0, workvms: 0, mean_cores: null },
+    });
+    fireEvent.click(screen.getByTestId('monitoring.runners.reload'));
+    expect(await screen.findByTestId('monitoring.runners.empty')).toBeInTheDocument();
+    expect(t.reads('runner-usage')).toHaveLength(2);
+  });
+
+  it('says a failed re-read above the kept rows with its reason and "Reload"', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    const t = open(
+      FULL,
+      hub(undefined, () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return RUNNER_USAGE;
+      }),
+    );
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(2));
+    expect(screen.queryByTestId('monitoring.runners.failed')).toBeNull();
+    fail = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    const error = await screen.findByTestId('monitoring.runners.failed');
+    expect(error).toHaveAttribute('data-code', 'unavailable');
+    expect(error.textContent).toMatch(/^The use of the runner capacity could not be read: \S.* Reload$/);
+    // the rows of the last answer stay, below the failure
+    expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(2);
+    expect(screen.queryByTestId('monitoring.runners.loading')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByTestId('monitoring.runners.reload'));
+    await waitFor(() => expect(screen.queryByTestId('monitoring.runners.failed')).toBeNull());
+    expect(t.reads('runner-usage')).toHaveLength(3);
+    expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(2);
+  });
+});
+
+describe('a failed re-read of the open charts', () => {
+  it('names the failure above the kept chart and the kept list of people, each with "Reload"', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    const refuse = (body: unknown) => () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return body;
+    };
+    const t = open(`${MONITORING}?capacity=1&runners=1`, hub(refuse(CAPACITY), refuse(RUNNER_USAGE)));
+    await screen.findByTestId('monitoring.chart');
+    await screen.findByTestId('monitoring.runners.overview');
+    fail = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(await screen.findByTestId('monitoring.capacity.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(await screen.findByTestId('monitoring.runners.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('monitoring.chart')).toBeInTheDocument();
+    expect(screen.getByTestId('monitoring.runners.overview')).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByTestId('monitoring.capacity.reload'));
+    fireEvent.click(screen.getByTestId('monitoring.runners.reload'));
+    await waitFor(() => expect(screen.queryByTestId('monitoring.capacity.failed')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('monitoring.runners.failed')).toBeNull());
+    expect(t.reads('capacity')).toHaveLength(3);
+    expect(t.reads('runner-usage')).toHaveLength(3);
+  });
+});

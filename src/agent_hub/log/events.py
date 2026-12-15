@@ -106,6 +106,7 @@ class KindRule:
 _ORG_ENTRY = {"wg": "empty", "task": "empty", "ref": "entry"}
 _WG_ENTRY = {"wg": "scope_id", "ref": "entry"}
 _WG_TASK = {"wg": "scope_id", "task": "set", "session": "empty", "ref": "empty"}
+_WG_WORKLOG = {"wg": "scope_id", "task": "set", "session": "empty", "ref": "set"}
 _SESSION = {"wg": "scope_id", "task": "set", "session": "set"}
 _SESSION_INPUT = {"wg": "scope_id", "task": "set", "session": "set", "ref": "empty"}
 _LEVEL_RULES = {"task": "empty", "session": "empty", "ref": "empty"}
@@ -128,10 +129,11 @@ KIND_RULES: tuple[KindRule, ...] = (
         for kind in ("topic.fields", "label.profile", "view.profile", "filter.profile")
     ),
     # the names of a workflow with its statuses and transitions and of a resolution, an admin's configuration
-    # (ADR-906 section 1)
+    # (ADR-906 section 1), of an own issue type, the key prefix of a topic (section 2) and the names and quick
+    # filters of a board (section 3)
     *(
         KindRule(kind, "org", (USER,), ORG_ADMIN, {"wg": "empty", "task": "empty", "ref": "set"})
-        for kind in ("workflow.profile", "resolution.profile", "type.profile", "topic.key")
+        for kind in ("workflow.profile", "resolution.profile", "type.profile", "topic.key", "board.profile")
     ),
     # the title and goal of a milestone and the text of its checklist items (ADR-1049 section 2): the org scope for a
     # milestone of the organization, its workgroup's scope otherwise; taken only through the milestone routes, which
@@ -187,6 +189,8 @@ KIND_RULES: tuple[KindRule, ...] = (
     KindRule("task.fields", "wg", (USER,), WG_WRITE, _WG_TASK),
     # the name of the task's main agent (ADR-095 section 2): written by people only, with the right of the title
     KindRule("task.agent_name", "wg", (USER,), WG_WRITE, _WG_TASK),
+    # the note of a work log (ADR-906 section 9): ref = the log's ID, written by people with the right of the title
+    KindRule("task.worklog", "wg", (USER,), WG_WRITE, _WG_WORKLOG),
     KindRule("prompt", "wg", (USER,), WG_WRITE, _WG_TASK),
     # keys the starter types into a local session (ADR-308 section 6)
     KindRule("session.input", "wg", (USER,), WG_WRITE, _SESSION_INPUT),
@@ -223,6 +227,9 @@ KIND_RULES: tuple[KindRule, ...] = (
         {**_SESSION, "ref": "set"},
         "only for a run this device wrote first, under the same task (hub)",
     ),
+    # The instruction "fix merge conflicts" the device handed to a session as priority 1 (ADR-1088 section 10; the
+    # feature auto_fix_conflicts, `agent_hub.features.KIND_FEATURES`)
+    KindRule("pr.fix_instruction", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION),
 )
 _BY_KEY = {(rule.kind, rule.scope, author): rule for rule in KIND_RULES for author in rule.authors}
 

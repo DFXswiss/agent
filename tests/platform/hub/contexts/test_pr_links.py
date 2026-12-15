@@ -12,13 +12,18 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.contexts.store import STALE_AFTER
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time, parse_time
 from tests.platform.hub.agents.support import agent_client
+from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import NO_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import audit_rows
+
+pytestmark = without_auto_fix
+"""The conflict watch as ADR-608 specifies it: auto-fix off (ADR-1088 section 1; `tests.platform.hub.autofix`)."""
 
 TAG = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 17)
 OTHER = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 18)
@@ -55,6 +60,7 @@ def test_a_pull_request_leads_to_its_task(checkpoints: Checkpoints) -> None:
     found["watch"] = None
     found["untold"] = None  # ADR-608 amendment 2026-12-12: within the bound
     found["auto_merge"] = NO_AUTO_MERGE
+    found["obligation"] = None  # ADR-1153 decision 8: no merge left anything open
     for client in (scene.writer.browser, scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
         assert error(client.get(path)) == (200, found)
     for client in (scene.stranger.browser, agent_client(hub, UUID(scene.stranger.id))):
@@ -137,12 +143,16 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
         **OPEN,
     }
     single = {key: value for key, value in row.items() if key not in ("epoch", "tag")}
-    assert error(scene.reader.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, single)
+    # the single read names what a merge left open too (ADR-1153 decision 8), null without an obligation
+    assert error(scene.reader.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, {**single, "obligation": None})
+    # the list adds the link's own responsible person and its age flag (PR-AGE-RESPONSIBLE); the single read does not
+    listed = {**row, "assignee_id": None, "stale": False}
     for client in (scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
         # `titles`: the listed task has no title event yet (PR-LIST-OPEN)
         assert error(client.get(links(checkpoints))) == (
             200,
-            {"items": [row], "next_cursor": None, "titles": {task: None}},
+            # the list adds what a merge left open (ADR-1153), null for a link without an obligation
+            {"items": [{**listed, "obligation": None}], "next_cursor": None, "titles": {task: None}},
         )
     for client in (scene.stranger.browser, agent_client(hub, UUID(scene.stranger.id))):
         assert error(client.get(links(checkpoints))) == (404, {"error": "not_found"})
@@ -309,6 +319,7 @@ def test_the_device_link_replaces_a_persons_link(checkpoints: Checkpoints) -> No
     single["watch"] = None
     single["untold"] = None
     single["auto_merge"] = NO_AUTO_MERGE
+    single["obligation"] = None  # ADR-1153 decision 8
     assert error(scene.writer.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, single)
     assert [(r[0], r[1], r[2], r[3]) for r in audit_rows(desk, "pr.linked")][1:] == [
         ("device", UUID(checkpoints.outbox.device.id), TAG, {"epoch": 1, "replaced": True})
@@ -506,11 +517,25 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
     # the list and the browser's single read add `watch` (ADR-608), null without a report of the conflict watch, and
     # `auto_merge` (ADR-695 section 10 point 7)
     watched = [{**item, "watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE} for item in expected]
+    # the list adds the link's own responsible person and its age flag by the hub's clock (PR-AGE-RESPONSIBLE); the
+    # shared fixture keeps the form without them, which the clients read as an older hub's; only an open link (no
+    # outcome) is ever flagged as old (Review 2)
+    old = checkpoints.outbox.hub.clock() - STALE_AFTER
+    listed = [
+        {
+            **item,
+            "obligation": None,  # the list adds `obligation` (ADR-1153)
+            "assignee_id": None,
+            "stale": item["outcome"] is None and parse_time(item["created_at"]) <= old,
+        }
+        for item in watched
+    ]
     status, page = error(scene.reader.browser.get(links(checkpoints), params={"task": task}))
-    assert (status, page) == (200, {"items": watched, "next_cursor": None, "titles": {task: None}})
+    assert (status, page) == (200, {"items": listed, "next_cursor": None, "titles": {task: None}})
     merged = {key: value for key, value in expected[0].items() if key not in ("epoch", "tag")}
     found = error(scene.reader.browser.get(f"{links(checkpoints)}/1/{expected[0]['tag']}"))
-    assert found == (200, {**merged, "watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE})
+    # the browser's single read adds `obligation` too (ADR-1153 decision 8); the device's read does not
+    assert found == (200, {**merged, "watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE, "obligation": None})
     assert error(checkpoints.client().get(f"/v1/device/pr-links/{scene.wg}/1/{expected[0]['tag']}")) == (200, merged)
     row = error(scene.reader.browser.get(f"/v1/tasks/{task}"))[1]["task"]
     counts = json.loads(COUNTS.read_text())["task"]
@@ -542,3 +567,139 @@ def test_exactly_one_origin_per_row(checkpoints: Checkpoints) -> None:
             task,
             session,
         )
+
+
+# --- PR-AGE-RESPONSIBLE: the age, the counts of every open link and the responsible person of a link ---------------
+
+
+def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints: Checkpoints) -> None:
+    """The first page of a workgroup's open list carries `counts` over every open link, not only the page's (the
+    owner's order of 2026-12-14: no "of the loaded ones"); every row of a list carries `stale`, older than 24 hours by
+    the hub's clock, and a figure agrees with the rows it counts. A later page, a task's list and the list of every
+    link carry no `counts`."""
+    hub, scene, desk = checkpoints.outbox.hub, checkpoints.scene, checkpoints.outbox.desk
+    task, _ = checkpoints.outbox.session()
+    # a workgroup without an open link counts zeros
+    empty = error(scene.reader.browser.get(links(checkpoints), params={"state": "open"}))
+    assert empty == (
+        200,
+        {
+            "items": [],
+            "next_cursor": None,
+            "titles": {},
+            "counts": {"open": 0, "conflict": 0, "untold": 0, "waiting": 0, "stale": 0},
+        },
+    )
+    tags = [context.pr_link_tag(context.pr_link_key(WK), "o/r", number) for number in range(1, 5)]
+    old, conflict, fresh, ended = tags
+    for tag in tags:
+        assert link(checkpoints, task, tag=tag, sealed=sealed(task, f"user:{scene.writer.id}", tag=tag))[0] == 201
+        hub.clock.advance(1)  # one second between the links: their order
+    # `old` and `ended` are made exactly 24 hours older (a day of the hub's clock would end the browser session of the
+    # test); `ended` is merged, so it is never flagged as old (Review 2)
+    for tag in (old, ended):
+        desk.execute("UPDATE hub.pr_link SET created_at = created_at - %s WHERE tag = %s", STALE_AFTER, tag)
+    desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at,"
+        " conflict_since) VALUES (%s, 1, %s, 'conflict', %s, now(), now(), now())",
+        scene.wg,
+        conflict,
+        "A" * 43,
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
+        " VALUES (%s, 1, %s, 'merged', now(), now())",
+        scene.wg,
+        ended,
+    )
+    every: list[dict[str, Any]] = []
+    cursor = None
+    while True:
+        query = {"state": "open", "limit": "1", **({"cursor": cursor} if cursor else {})}
+        status, page = error(scene.reader.browser.get(links(checkpoints), params=query))
+        assert status == 200
+        if cursor is None:
+            first = page
+        else:
+            assert "counts" not in page  # only the first page counts
+        every += page["items"]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert [item["tag"] for item in every] == [fresh, conflict, old]
+    assert {item["tag"]: item["stale"] for item in every} == {fresh: False, conflict: False, old: True}
+    assert first["counts"] == {
+        "open": 3,
+        "conflict": 1,
+        "untold": sum(1 for item in every if item["untold"] is not None),
+        "waiting": 0,
+        "stale": 1,
+    }
+    assert len(first["items"]) == 1  # the page holds one row, the figures count all three
+    for query in ({"state": "open", "task": task}, {}):
+        found = error(scene.reader.browser.get(links(checkpoints), params=query))[1]
+        assert "counts" not in found
+        assert all(isinstance(item["stale"], bool) and "assignee_id" in item for item in found["items"])
+    # the list of every link (as a task's list) holds the merged one too: old, but not flagged
+    found = error(scene.reader.browser.get(links(checkpoints), params={"task": task}))[1]["items"]
+    assert {item["tag"]: item["stale"] for item in found} == {fresh: False, conflict: False, old: True, ended: False}
+
+
+def assignee(checkpoints: Checkpoints, value: str | None, client: Any = None, tag: str = TAG) -> tuple[int, Any]:
+    path = f"{links(checkpoints)}/1/{tag}/assignee"
+    return error((client or checkpoints.scene.writer.browser).put(path, json={"assignee_id": value}))
+
+
+def test_a_member_sets_the_responsible_person_of_a_link(checkpoints: Checkpoints) -> None:
+    """`PUT .../pr-links/{epoch}/{tag}/assignee` (`task:write`, the right a task's person is changed with): an active
+    user member of the organization, or null for the responsible person of the task; audited `pr.assignee`, the same
+    value again changes nothing; the list shows it. The value before a change stays in `row_history` (E-66)."""
+    hub, scene, desk = checkpoints.outbox.hub, checkpoints.scene, checkpoints.outbox.desk
+    _task, session = checkpoints.outbox.session()
+    assert post(checkpoints, session) == (200, {"replayed": False})  # also a device's link has a person
+
+    def listed() -> Any:
+        return error(scene.reader.browser.get(links(checkpoints)))[1]["items"][0]["assignee_id"]
+
+    assert listed() is None
+    assert assignee(checkpoints, scene.reader.id) == (200, {"assignee_id": scene.reader.id})
+    assert listed() == scene.reader.id
+    assert assignee(checkpoints, scene.reader.id) == (200, {"assignee_id": scene.reader.id})  # unchanged
+    # the user's agent may set it like its user (ADR-056)
+    assert assignee(checkpoints, scene.writer.id, agent_client(hub, UUID(scene.writer.id))) == (
+        200,
+        {"assignee_id": scene.writer.id},
+    )
+    assert assignee(checkpoints, None) == (200, {"assignee_id": None})
+    assert listed() is None
+    assert [(r[0], r[2], r[3]) for r in audit_rows(desk, "pr.assignee")] == [
+        ("user", TAG, {"epoch": 1, "assignee_id": scene.reader.id}),
+        ("user", TAG, {"epoch": 1, "assignee_id": scene.writer.id}),
+        ("user", TAG, {"epoch": 1, "assignee_id": None}),
+    ]
+    updates = [old["assignee_id"] for op, _key, old, _kind, _sel in history(hub.pool, "pr_link") if op == "update"]
+    assert updates == [None, scene.reader.id, scene.writer.id]
+
+
+def test_refused_responsible_persons(checkpoints: Checkpoints) -> None:
+    scene, desk = checkpoints.scene, checkpoints.outbox.desk
+    task, _ = checkpoints.outbox.session()
+    assert link(checkpoints, task)[0] == 201
+    # a reader may not change it, nor may a stranger (a write on a known workgroup is refused as such)
+    for client in (scene.reader.browser, scene.stranger.browser):
+        assert assignee(checkpoints, scene.writer.id, client) == (403, {"error": "forbidden"})
+    # not a member of the organization, or no user at all
+    invalid = (400, {"error": "request_invalid", "detail": {"pointers": ["/assignee_id"]}})
+    assert assignee(checkpoints, scene.stranger.id) == invalid
+    assert assignee(checkpoints, new_id()) == invalid
+    assert assignee(checkpoints, scene.writer.id, tag=OTHER) == (404, {"error": "not_found"})
+    for epoch, tag in (("0", TAG), ("2147483648", TAG), ("1", "short")):
+        path = f"{links(checkpoints)}/{epoch}/{tag}/assignee"
+        found = scene.writer.browser.put(path, json={"assignee_id": None}, extensions=NOT_CONTRACT)
+        assert error(found) == (404, {"error": "not_found"})
+    malformed = scene.writer.browser.put(
+        f"{links(checkpoints)}/1/{TAG}/assignee", json={"assignee_id": "x"}, extensions=NOT_CONTRACT
+    )
+    assert error(malformed)[0] == 400
+    assert audit_rows(desk, "pr.assignee") == []
+    assert desk.rows("SELECT assignee_id FROM hub.pr_link") == [(None,)]

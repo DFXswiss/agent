@@ -1,17 +1,21 @@
 // The actions and selectors of the slice `pulls` (`core/store/slices/pulls.ts`, KOR-48): keys of links, lists and
 // statuses, the list load states and pages, a new or removed link in every loaded list, and the statuses of pull
-// requests (a status that is not `ready` keeps the last checked state). Kept apart from the slice registration so
+// requests (a status that is not `ready` keeps the last checked state), and the hub's auto-fix per pull request
+// (ADR-1088). Kept apart from the slice registration so
 // that they load with the pull-request code, not with the first screen (06-web.md section 12.2).
 import '../i18n/lazy/pulls';
 import {
+  type AutoFix,
   type AutoMerge,
   type LinkList,
+  type PullCounts,
   type PullLink,
   type PullsState,
   type PullStatus,
   supersede,
 } from '../store/slices/pulls';
 import type { Store } from '../store/store';
+import { type PullRef, pullKey } from './address';
 import type { PullState } from './checks';
 
 /** The newest checked state of a status (its own, or the one it kept), else null. */
@@ -20,10 +24,12 @@ export function lastState(status: PullStatus | null): PullState | null {
   return status.status === 'ready' ? status.state : (status.last ?? null);
 }
 
-export type { LinkList, LinkListStatus, PullLink, PullsState, PullStatus } from '../store/slices/pulls';
+export type { LinkList, LinkListStatus, PullCounts, PullLink, PullsState, PullStatus } from '../store/slices/pulls';
 
 export const linkId = (wg: string, epoch: number, tag: string): string => `${wg} ${epoch} ${tag}`;
 export const listKey = (wg: string, task: string | null): string => `${wg} ${task ?? ''}`;
+/** The workgroup's list of the links whose merge obligation is open (ADR-1153, `state=obligation`). */
+export const obligationsKey = (wg: string): string => `${wg} obligation`;
 /** `wg` and the pull request's key (`core/pulls/address.ts` `pullKey`). */
 export const statusKey = (wg: string, key: string): string => `${wg} ${key}`;
 
@@ -50,14 +56,16 @@ export function listFailed(store: Store, key: string, code: string): void {
   }));
 }
 
-/** A page of a list: the links enter `links`; the first page replaces the IDs, a further one appends. A link whose
- *  kept state changed supersedes the device answer of its pull request (`supersede`). */
+/** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts`, absent
+ *  from an older hub), a further one appends and keeps them. A link whose kept state changed supersedes the device
+ *  answer of its pull request (`supersede`). */
 export function listPage(
   store: Store,
   key: string,
   items: readonly PullLink[],
   nextCursor: string | null,
   first: boolean,
+  counts: PullCounts | null = null,
 ): void {
   store.update('pulls', (state) => {
     const links = { ...state.links };
@@ -68,12 +76,38 @@ export function listPage(
     }
     const before = first ? [] : linkList(state, key).ids;
     const ids = [...new Set([...before, ...items.map(idOf)])];
+    const kept = first ? counts : (linkList(state, key).counts ?? null);
     return {
       ...state,
       links,
       status,
-      lists: { ...state.lists, [key]: { ids, nextCursor, status: 'ready', code: null } },
+      lists: {
+        ...state.lists,
+        [key]: { ids, nextCursor, status: 'ready', code: null, ...(kept !== null && { counts: kept }) },
+      },
     };
+  });
+}
+
+/** The responsible person a member set for a link (null: the one of its task again) replaces the one it had; a link no
+ *  longer loaded stays out. */
+export function setLinkAssignee(store: Store, link: PullLink, assignee: string | null): void {
+  const id = idOf(link);
+  store.update('pulls', (state) => {
+    const known = state.links[id];
+    if (known === undefined) return state;
+    const { assigneeId: _old, ...rest } = known;
+    const changed: PullLink = assignee === null ? rest : { ...rest, assigneeId: assignee };
+    return { ...state, links: { ...state.links, [id]: changed } };
+  });
+}
+
+/** The hub's figures of a loaded list read anew (`core/pulls/links.ts` `refreshCounts`); a list not loaded stays out. */
+export function setListCounts(store: Store, key: string, counts: PullCounts): void {
+  store.update('pulls', (state) => {
+    const list = state.lists[key];
+    if (list === undefined) return state;
+    return { ...state, lists: { ...state.lists, [key]: { ...list, counts } } };
   });
 }
 
@@ -98,6 +132,36 @@ export function setLinkAutoMerge(store: Store, link: PullLink, autoMerge: AutoMe
     if (known === undefined) return state;
     return { ...state, links: { ...state.links, [id]: { ...known, autoMerge } } };
   });
+}
+
+/** The key of a pull request's auto-fix: the organization and `pullKey` (`owner/name#n`, the repository in lower case,
+ *  as the hub answers `pull`). */
+export const autoFixKey = (org: string, ref: PullRef): string => `${org} ${pullKey(ref)}`;
+
+/** The hub's answers of a read by repository and number or of the setting (ADR-1088 section 13) replace what the
+ *  browser held for those pull requests of `org`: the value, null (the hub holds none), or undefined - no answer (a
+ *  failed read): the entry is removed, so nothing older is shown. */
+export function setAutoFixes(
+  store: Store,
+  org: string,
+  entries: readonly (readonly [PullRef, AutoFix | null | undefined])[],
+): void {
+  if (entries.length === 0) return;
+  store.update('pulls', (state) => {
+    const autoFix = { ...state.autoFix };
+    for (const [ref, value] of entries) {
+      const key = autoFixKey(org, ref);
+      if (value === undefined) delete autoFix[key];
+      else autoFix[key] = value;
+    }
+    return { ...state, autoFix };
+  });
+}
+
+/** The auto-fix of a pull request of `org` as the hub last answered it: the value, null when the hub holds none,
+ *  undefined while it was not read. */
+export function autoFixOf(state: PullsState, org: string, ref: PullRef): AutoFix | null | undefined {
+  return state.autoFix[autoFixKey(org, ref)];
 }
 
 /** A removed link leaves every list. */

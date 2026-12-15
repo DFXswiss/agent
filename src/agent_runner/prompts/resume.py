@@ -82,7 +82,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreach
 from agent_runner.model import access, orders
 from agent_runner.prompts import queue
 from agent_runner.sessions import failure, harness, records
-from agent_runner.sessions.desired import Desired, desired_sessions, program_fields, vm_choice
+from agent_runner.sessions.desired import Desired, desired_sessions, program_fields, vm_choice, workgroup_cpus
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
@@ -156,10 +156,20 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
         owner_id=session.owner_id or "",
         model_access_pref=session.model_access or "auto",
         model_id_pref=model,
+        # the size of a new VM: the hub's `child_vm_cpus` of a child's registration answer, else its `vm_cpus` of the
+        # listed sessions of the workgroup; None: no new VM for it (`VmManager.ensure_vm`, ADR-1085)
+        vm_cpus=_named_cpus(env, session),
         model_required=required,
         # a child the hub does not list yet: the order its registration answer named (ADR-818 section 5)
         access=orders.remembered(env.context, session.id),
     )
+
+
+def _named_cpus(env: SessionEnv, session: LocalSession) -> int | None:
+    """The size of a new VM the hub named for a session it does not list (ADR-1085): `child_vm_cpus` of a child's
+    registration answer (`orders.remembered_cpus`), else the `vm_cpus` of the listed sessions of its workgroup."""
+    named = orders.remembered_cpus(env.context, session.id)
+    return named if named is not None else workgroup_cpus(env.desired, session.wg_id)
 
 
 def requested(desired: Desired, model: str) -> Desired:

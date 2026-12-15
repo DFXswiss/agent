@@ -1,7 +1,8 @@
 // The sentence of a notification for the center and the toasts: kind + decrypted names (`core/notifications/text.ts`),
 // neutral fallbacks while a name is not read yet; the names are pulled once per row set. The center reads the names
 // of all its rows with one selector (`namesSelector`), a toast with its own (`NotificationText`). A model switch
-// names its access kinds and the release time in the user's zone (ADR-081 section 5).
+// names its access kinds and the release time in the user's zone (ADR-081 section 5), and a notice that no subscription
+// of the organization is usable names its release the same way.
 import { useEffect } from 'react';
 import { formatClock, localTimeZone } from '../../../core/i18n';
 import { pullNames } from '../../../core/notifications/actions';
@@ -13,20 +14,28 @@ import { cachedSelector } from '../../hooks/cachedSelector';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { useWorkTasksOf } from '../../work/hooks';
 
-/** Pulls the names `rows` refer to (profiles, device labels, task titles). */
+/** Pulls the names `rows` refer to (profiles, device labels, task titles, and the key prefixes of work management). */
 export function useNames(rows: readonly NotificationRow[]): void {
   const { app } = useAppEnv();
   useEffect(() => {
     if (rows.length > 0) void pullNames(app.tasks, rows);
   }, [app, rows]);
+  // a notification names its task by its key while work management is on (ADR-906 section 2; WM-06): the names and
+  // the rows of its tasks, also of a task no list has loaded
+  useWorkTasksOf(
+    rows.flatMap((row) =>
+      row.task_id !== null && row.org_id !== null ? [{ org: row.org_id, task: row.task_id }] : [],
+    ),
+  );
 }
 
 /** Notification ID → the names of its text for every row; recomputed only when the `events`, `agents` or `support`
- *  slice changed. */
+ *  slice, the task rows, the hub's configuration (the switch) or the organizations' logs changed. */
 export function namesSelector(rows: readonly NotificationRow[]): Selector<ReadonlyMap<string, Names>> {
   return cachedSelector(
-    (state) => [state.events, state.agents, state.support],
+    (state) => [state.events, state.agents, state.support, state.tasks.tasks, state.config, state.orgs],
     (state) => new Map(rows.map((row) => [row.notification_id, notificationNames(state, row)])),
   );
 }
@@ -62,6 +71,9 @@ export function NotificationMessage({ row, names }: { readonly row: Notification
         time: formatClock(switched.until, { locale, timeZone: localTimeZone(), now }),
       }),
     };
+  }
+  if (message.until !== undefined) {
+    params = { ...params, time: formatClock(message.until, { locale, timeZone: localTimeZone(), now }) };
   }
   return <span data-testid="notifications.text">{t(message.key, params)}</span>;
 }

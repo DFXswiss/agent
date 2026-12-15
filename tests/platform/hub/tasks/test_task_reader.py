@@ -21,14 +21,16 @@ from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import fields, reader
 from agent_hub.watchers.store import watched
 from agent_hub.workitems.task_reader import children
+from agent_hub.worklogs.store import children_sums, total_sums
 from tests.platform.hub.conftest import FixedClock, start_hub, switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, frames
 
 CALLS: list[tuple[str, list[str]]] = []
-DISCOVERED = {"watching": watched, "children": children}
+DISCOVERED = {"watching": watched, "children": children, "time_children": children_sums, "time_total": total_sums}
 """The fields the areas register, areas sorted (`agent_hub.watchers.task_reader`, its own tests in
-tests/platform/hub/watchers; `agent_hub.workitems.task_reader`, ADR-906 section 2, in tests/platform/hub/workitems)."""
+tests/platform/hub/watchers; `agent_hub.workitems.task_reader`, ADR-906 section 2, in tests/platform/hub/workitems;
+`agent_hub.worklogs.task_reader`, ADR-906 section 9, in tests/platform/hub/worklogs)."""
 
 
 def _watching(connection: Any, user: UUID, tasks: Sequence[UUID]) -> Mapping[UUID, Any]:
@@ -76,7 +78,8 @@ def test_the_app_discovers_both_registries_when_it_is_built(
     fields._state.clear()
     reader._state.clear()
     with contextlib.contextmanager(start_hub)(hub_config, hub_pool, clock):
-        assert list(fields._state["fields"])[:6] == [
+        assert list(fields._state["fields"])[:7] == [
+            "rank",
             "status",
             "urgency",
             "assignee_id",
@@ -93,7 +96,8 @@ def test_the_app_discovers_both_registries_when_it_is_built(
         patch.setattr(fields, "merge_mappings", lambda _point: {"Bad Name": 1})
         with pytest.raises(RegistryError, match=r"task_fields\.py FIELDS"):
             create_app(hub_config, pool=hub_pool, clock=clock, run_jobs=False)
-    assert list(fields.configure())[:6] == [
+    assert list(fields.configure())[:7] == [
+        "rank",
         "status",
         "urgency",
         "assignee_id",
@@ -104,8 +108,9 @@ def test_the_app_discovers_both_registries_when_it_is_built(
 
 
 def test_the_areas_register_their_fields() -> None:
-    """The fields the areas register: `watching` of the watchers (ADR-906 section 9, work package WM-16a) and
-    `children` of the hierarchy (ADR-906 section 2, work package WM-03)."""
+    """The fields the areas register: `watching` of the watchers (ADR-906 section 9, work package WM-16a),
+    `children` of the hierarchy (ADR-906 section 2, work package WM-03) and the time sums `time_children` and
+    `time_total` (ADR-906 section 9, work package WM-16b)."""
     assert reader.configure() == DISCOVERED
     reader._state.clear()
     assert reader.registered() == DISCOVERED

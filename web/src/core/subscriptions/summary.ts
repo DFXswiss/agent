@@ -14,6 +14,9 @@
 //   and provider, the orders of "Sort by" that follow a figure (`orders`), the preview of the next 7 days with its
 //   milestones and per line the subscriptions that do not recover without an action (`held`), and the course of the
 //   range (`history`);
+// - once for both variants the keys of the subscriptions that ask the user to act (`owner_requests`, `Summary.asking`):
+//   the figure "Action needed" and the list "Waiting for your login or check" show exactly the ones of them the page
+//   lists (`waiting` of `overview-view.ts`);
 // - the token files of the holder of the platform role `operator` (KOR-50) come with their entry of `GET
 //   /v1/orgs/{org}/quotas` (`operatorSubscription`); a record the hub matched to a file of its name carries the file's
 //   reading in the summary.
@@ -190,7 +193,8 @@ export interface Milestone {
 }
 
 /** Why a subscription does not recover without further use (the hub's `held`, ADR-091 section 3d as of 2026-12-12):
- *  the provider refused it (a new login is needed), or it is not usable without any known end. */
+ *  the provider refused it (a new login is needed, unless for a further record whose block is not confirmed a reading
+ *  or an answered request shows its current version works), or it is not usable without any known end. */
 export type HeldReason = 'blocked' | 'unknown_release';
 export const HELD_REASONS: readonly HeldReason[] = ['blocked', 'unknown_release'];
 
@@ -239,9 +243,18 @@ export interface Variant {
 export interface Summary {
   /** Unix ms of the hub's clock the figures are computed at. */
   readonly at: number;
-  readonly general: Variant;
-  readonly fable: Variant;
+  /** The keys of the subscriptions that ask the user to act, as the hub names them (`owner_requests`, the same in both
+   *  variants and in an answer of one variant); null from an older hub, which names none, or for a malformed
+   *  `owner_requests`. */
+  readonly asking: readonly string[] | null;
+  /** Null only when the read asked for the other variant (`VariantName`, SUB-VARIANT). */
+  readonly general: Variant | null;
+  readonly fable: Variant | null;
 }
+
+/** The one variant of the switch "Fable" a read asks for (SUB-VARIANT): the page shows one at a time, and the hub then
+ *  computes and sends only that one (06-web.md section 12.2a); null asks for both. */
+export type VariantName = 'general' | 'fable';
 
 // --- the query ---
 
@@ -260,6 +273,7 @@ export async function summaryTarget(
   window: HistoryWindow | null,
   withNames: boolean,
   ahead: number | null = null,
+  only: VariantName | null = null,
 ): Promise<string> {
   const records = rows.filter((row) => row.source === 'record');
   const named = withNames ? records.filter((row) => !unverifiable(row) && !unloaded(row) && row.name !== null) : [];
@@ -272,6 +286,7 @@ export async function summaryTarget(
     query.set('step', String(window.step));
     if (ahead !== null) query.set('ahead', String(ahead));
   }
+  if (only !== null) query.set('variant', only);
   const text = query.toString();
   return text === '' ? SUMMARY : `${SUMMARY}?${text}`;
 }
@@ -289,14 +304,19 @@ export async function loadSummary(
   rows: readonly SubscriptionRow[],
   range: HistoryRange | null,
   now: number,
+  only: VariantName | null = null,
 ): Promise<Summary> {
   const target = await summaryTarget(
     rows,
     range === null ? null : historyWindow(leadRange(range), now),
     operatorOrgs(context).length > 0,
     range === null ? null : range.seconds,
+    only,
   );
-  return parseSummary(await context.client.request('GET', target));
+  const found = parseSummary(await context.client.request('GET', target));
+  // the variant asked for must be there (the other one is null only when one was asked for)
+  if (only !== null ? found[only] === null : found.general === null || found.fable === null) return unavailable();
+  return found;
 }
 
 // --- the answer ---
@@ -545,11 +565,25 @@ function variant(value: unknown): Variant {
   };
 }
 
+/** The keys of `owner_requests`: null when it is absent (an older hub) or malformed (no list of texts, or a `count`
+ *  that is not their number). */
+function asking(value: unknown): string[] | null {
+  if (!isRecord(value) || !Array.isArray(value.subscriptions) || value.count !== value.subscriptions.length)
+    return null;
+  const keys: unknown[] = value.subscriptions;
+  return keys.every((key): key is string => typeof key === 'string') ? keys : null;
+}
+
 /** The answer of `GET /v1/me/subscriptions/summary` (module comment). */
 export function parseSummary(body: unknown): Summary {
   const at = isRecord(body) ? time(body.at) : null;
   if (!isRecord(body) || at === null) return unavailable();
-  return { at, general: variant(body.general), fable: variant(body.fable) };
+  return {
+    at,
+    asking: asking(body.owner_requests),
+    general: body.general === null ? null : variant(body.general),
+    fable: body.fable === null ? null : variant(body.fable),
+  };
 }
 
 // --- what the page shows ---
@@ -575,7 +609,7 @@ export function entries(rows: readonly SubscriptionRow[], variant: Variant): Map
 /** The own records and the token files of the summary (`operatorRow`, with the switch "Fable" off: the entries are
  *  the same in both variants): every subscription that may need its owner ("Needs your decision" of the home page). */
 export function withFiles(rows: readonly SubscriptionRow[], summary: Summary | null): SubscriptionRow[] {
-  const files = (summary?.general.accounts ?? []).flatMap((account) =>
+  const files = (summary?.general?.accounts ?? []).flatMap((account) =>
     account.entry === null ? [] : [operatorRow(account.entry)],
   );
   return [...rows, ...files];

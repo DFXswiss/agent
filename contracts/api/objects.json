@@ -170,6 +170,10 @@
             "mentioned": {
               "type": "boolean",
               "description": "task.mentioned"
+            },
+            "conflict_fixes": {
+              "type": "boolean",
+              "description": "pr.conflict_unfixable (ADR-1088 section 8, contracts/changes/PR-AUTO-FIX.md): only while the feature auto_fix_conflicts is on as well"
             }
           },
           "required": [
@@ -493,6 +497,17 @@
           "minimum": 0,
           "description": "contracts/changes/PR-LINKS.md: the number of the task's links without an outcome (open, or nothing reported)"
         },
+        "monitor_state": {
+          "type": "string",
+          "enum": [
+            "running",
+            "degraded",
+            "stale",
+            "paused",
+            "off"
+          ],
+          "description": "the state of the task's monitor as GET /v1/tasks/{task}/monitor names it (ADR-940 section 8): the record's state while the mode monitor is on and the task open (running while no record is written yet), off for a monitor whose mode is off or whose task is closed (closing the task ends the monitor); absent for a task that never had the mode and from an older hub"
+        },
         "combination": {
           "$ref": "#/$defs/agent_combination",
           "description": "ADR-1027 (contracts/changes/ADR-1027.md): the agent program, provider family, access kind and model the task was created with and keeps for its whole life; absent for a task created before that or while the feature multi_agent was off (it runs on the first agent program as before) and from an older hub"
@@ -581,6 +596,10 @@
             }
           ],
           "description": "the current key of the task, null in a topic without keys; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "time": {
+          "$ref": "objects.json#/$defs/task_time",
+          "description": "the two time estimates and the time spent (ADR-906 section 9); only while the hub serves work management, absent otherwise and from an older hub"
         }
       },
       "required": [
@@ -768,7 +787,7 @@
               "type": "null"
             }
           ],
-          "description": "why the combination cannot be chosen now, null when it can: owner_decision_open for access kind subscription of openai and google (ADR-1027 section 12 b and c; a task pin or workgroup default of it is 409 combination_unavailable with detail.reason owner_decision_open). The client shows it and keeps no list of its own"
+          "description": "why the combination cannot be chosen now, null when it can: owner_decision_open for access kind subscription of google (ADR-1027 section 12 b and c; a task pin or workgroup default of it is 409 combination_unavailable with detail.reason owner_decision_open; the subscription of openai is no longer held since the owner decision of 2026-12-14). The client shows it and keeps no list of its own"
         }
       },
       "required": [
@@ -783,7 +802,7 @@
     },
     "task_reader": {
       "type": "object",
-      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a), children (WM-03)",
+      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a), children (WM-03), time_children and time_total (WM-16b), time_children and time_total (WM-16b), time_children and time_total (WM-16b)",
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -795,6 +814,14 @@
         "children": {
           "$ref": "objects.json#/$defs/task_children",
           "description": "the progress of the task's children (ADR-906 section 2); every task of an answer has it while the hub serves work management"
+        },
+        "time_children": {
+          "$ref": "objects.json#/$defs/task_time_sums",
+          "description": "the time sums over the task's children (ADR-906 section 9); every task of an answer has it while the hub serves work management"
+        },
+        "time_total": {
+          "$ref": "objects.json#/$defs/task_time_sums",
+          "description": "the task's own time plus that of its children (ADR-906 section 9); every task of an answer has it while the hub serves work management"
         }
       },
       "required": [
@@ -2467,6 +2494,7 @@
         "skills.failed",
         "monitor.alert",
         "host.waiting",
+        "model.access_none",
         "milestone.at_risk",
         "milestone.overdue",
         "milestone.reached",
@@ -2474,7 +2502,8 @@
         "task.status",
         "task.changed",
         "task.mentioned",
-        "message.direct"
+        "message.direct",
+        "pr.conflict_unfixable"
       ]
     },
     "notification_ref": {
@@ -2539,6 +2568,11 @@
           "description": "the kinds of work management (ADR-906 section 9; contracts/changes/WM-16a.md): <by>:<what>, <by> the person who made the change (empty: no person did - the hub, an agent's session, a rule). task.assigned: <by>: ; task.status and task.changed: <by>:<names of the changed task fields, at most 32, separated by commas>; task.mentioned: <by>:<the event that holds the mention>"
         },
         {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+          "description": "model.access_none (2026-12-14): the release until which no subscription of the organization (its further subscriptions and the token files of its pool) is usable; null while nobody knows it"
+        },
+        {
           "type": "null"
         }
       ],
@@ -2589,6 +2623,26 @@
           },
           "required": [
             "operation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "model.access_none (2026-12-14): the release until which no subscription of the organization is usable; until null while nobody knows it (a time of the next try is no release)",
+          "properties": {
+            "until": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "until"
           ],
           "additionalProperties": false
         },
@@ -3017,6 +3071,27 @@
         },
         {
           "type": "null"
+        },
+        {
+          "type": "object",
+          "description": "pr.conflict_unfixable (contracts/changes/PR-AUTO-FIX.md): the order row, its pull request and why",
+          "properties": {
+            "order_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "pull_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "reason": {
+              "$ref": "#/$defs/auto_fix_reason"
+            }
+          },
+          "required": [
+            "order_id",
+            "pull_id",
+            "reason"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -3934,10 +4009,59 @@
         },
         "runtime": {
           "type": "object",
+          "description": "exactly one of two forms (12-billing.md section 2, ADR-1085 D11): the package form {per_package_hour, mac_packages} - a Lima VM costs its packages of 1 core, 2 GiB RAM and 15 GiB disk times per_package_hour, a dedicated Mac mac_packages times per_package_hour - or the size form of the lists stored before {per_hour: {<size>..., default}}; the hub refuses a list with both forms or neither",
           "properties": {
+            "per_package_hour": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,4}(\\.[0-9]{1,18})?$"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "M6": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9]{1,4}(\\.[0-9]{1,18})?$"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "M6"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "USD per package (1 CPU core and the RAM and disk of its class's size) and hour (package form), keyed by device class (ADR-1085 D16): only a class sold has a price, today M6; a bare number is the price of M6 (a list written before the classes)"
+            },
+            "mac_packages": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "description": "the package hours one hour of a dedicated Mac costs (package form; the price of a whole Mac mini is derived, never a second number)"
+            },
+            "mac_minimum_hours": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 744,
+              "description": "the hours a dedicated Mac costs at least (package form, optional, 0 when absent; the minimum charge is derived: mac_minimum_hours x mac_packages x per_package_hour)"
+            },
             "per_hour": {
               "type": "object",
-              "description": "USD per VM hour per size",
+              "description": "USD per VM hour per size (size form)",
               "properties": {
                 "session": {
                   "anyOf": [
@@ -4016,9 +4140,6 @@
               "additionalProperties": false
             }
           },
-          "required": [
-            "per_hour"
-          ],
           "additionalProperties": false
         },
         "note": {
@@ -4042,8 +4163,23 @@
     },
     "customer_prices": {
       "type": "object",
-      "description": "the prices an organization pays under the price list in force (12-billing.md section 9), computed by the hub: per model of the list, in the order of its document, USD per million input and output tokens times the factor of the platform access; per VM size except default, USD per hour",
+      "description": "the prices an organization pays under the price list in force (12-billing.md section 9), computed by the hub: per model of the list, in the order of its document, USD per million input and output tokens times the factor of the platform access; per VM size except default, USD per hour (hourly, empty under a list of the package form, which names per_package_hour, mac_usd_per_hour and mac_packages instead)",
       "properties": {
+        "per_package_hour": {
+          "type": "number",
+          "minimum": 0,
+          "description": "USD per package (1 CPU core, 2 GiB RAM, 15 GiB disk) and hour (price list key runtime.per_package_hour); absent under a list of the size form"
+        },
+        "mac_usd_per_hour": {
+          "type": "number",
+          "minimum": 0,
+          "description": "USD per hour of a dedicated Mac under a list of the package form: mac_packages x per_package_hour, computed by the hub; absent under a list of the size form, whose hourly rows name it"
+        },
+        "mac_packages": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "the package hours one hour of a dedicated Mac costs (price list key runtime.mac_packages); absent under a list of the size form"
+        },
         "tokens": {
           "type": "array",
           "items": {
@@ -4767,9 +4903,27 @@
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
+            },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
+            },
+            "assignee_id": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list (GET /v1/workgroups/{wg}/pr-links) - the responsible person a member set for the link by hand; null: the responsible person of its task (its assignee_id, else who opened it, which the client reads from the task)"
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
             }
           },
           "required": [
@@ -4833,9 +4987,27 @@
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
+            },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
+            },
+            "assignee_id": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list (GET /v1/workgroups/{wg}/pr-links) - the responsible person a member set for the link by hand; null: the responsible person of its task (its assignee_id, else who opened it, which the client reads from the task)"
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
             }
           },
           "required": [
@@ -4892,9 +5064,27 @@
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
+            },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
+            },
+            "assignee_id": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list (GET /v1/workgroups/{wg}/pr-links) - the responsible person a member set for the link by hand; null: the responsible person of its task (its assignee_id, else who opened it, which the client reads from the task)"
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
             }
           },
           "required": [
@@ -5530,7 +5720,7 @@
     },
     "subscription_need": {
       "type": "object",
-      "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something",
+      "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed; derived by the hub without a need of the measuring device: provider_refused - the provider refused a session's use of the record (401/403, a blocked limit of the hub, ADR-818 section 6) and a new version of the record ends it or, unless the block is confirmed, a reading or an answered request that shows its current version works after the block (ADR-818 section 6), since the time of that block; unreadable - an older device reported an unreadable reading, since that reading; both with blocker manual); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something",
       "properties": {
         "cause": {
           "type": "string",
@@ -5539,7 +5729,8 @@
             "token_expired",
             "token_refused",
             "renewal_failed",
-            "unreadable"
+            "unreadable",
+            "provider_refused"
           ]
         },
         "blocker": {
@@ -6095,6 +6286,9 @@
             "current": {
               "type": "boolean",
               "description": "the hub's decision, on its own clock, whether the state may be shown as it is: merged always, clean, conflict and closed while the report that read them is at most 15 minutes old, checking never; a client reads a state that is not current fresh through a device, except the state of a link with an outcome, which no client reads by itself (agent-platform never, the web only on a person's \"Check again\"; contracts/changes/PR-LINKS.md)"
+            },
+            "text": {
+              "$ref": "#/$defs/pr_text"
             }
           },
           "required": [
@@ -6110,6 +6304,58 @@
           "type": "null"
         }
       ]
+    },
+    "pr_text": {
+      "description": "whether the pull request's title and text keep the binding rule of its repository (CONTRIBUTING.md \"Pull request text\", ADR-702 as amended on 2026-12-14), as the watching device last judged them: codes empty when they keep it, else the refusal codes of the comment gate (text_rules.CODES); checked_at the hub's time of that report; null while no report judged them (also a device or pull request whose rule or changed files could not be read)",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "codes": {
+              "$ref": "#/$defs/pr_text_codes"
+            },
+            "checked_at": {
+              "$ref": "../common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "codes",
+            "checked_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pr_text_codes": {
+      "description": "the codes of the rules a pull request's title and text break, empty when they keep the rule (text_rules.CODES)",
+      "type": "array",
+      "maxItems": 17,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "details_unclosed",
+          "summary_missing",
+          "summary_labels",
+          "summary_too_long",
+          "section_unknown",
+          "section_repeated",
+          "section_too_long",
+          "section_missing",
+          "section_line_missing",
+          "section_line_repeated",
+          "section_line_empty",
+          "section_line_none_reason",
+          "docs_only_impact",
+          "title_prefix",
+          "review_mixed",
+          "review_unmarked",
+          "local_ci_report_invalid"
+        ]
+      }
     },
     "pr_untold": {
       "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
@@ -6959,6 +7205,73 @@
       ],
       "additionalProperties": false
     },
+    "pr_link_obligation": {
+      "description": "ADR-1153: what a merge of the link's pull request left open - review (merged, review pending: Review 1 or Review 2 of the merged head is missing), fix (merged, fix pending: Review 2 found a defect and no fix pull request of the task merged yet) or met - with the time the hub opened it and the link or core pull request of the fix pull request; null for a link without one (its reviews were complete and clean at the merge, or it did not merge); in every row of GET /v1/workgroups/{wg}/pr-links, in GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag} and in the link of the involvement read (GET .../pr-involvement/{epoch}/{tag}, GET /v1/me/pr-involvement)",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "review",
+                "fix",
+                "met"
+              ]
+            },
+            "opened_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "fix": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "epoch": {
+                      "$ref": "../common.json#/$defs/epoch"
+                    },
+                    "tag": {
+                      "$ref": "../common.json#/$defs/b64u_32"
+                    }
+                  },
+                  "required": [
+                    "epoch",
+                    "tag"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "description": "ADR-1153 with ADR-1137: the fix pull request as a core pull request of the same repository, by its number",
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "number"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "opened_at",
+            "fix"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "pr_link_auto_merge": {
       "type": "object",
       "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not stopped or merged it), the state (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown, and merging while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken, also instead of waiting with workgroup_off or no_merge_account; a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
@@ -7112,6 +7425,10 @@
             "id"
           ],
           "additionalProperties": false
+        },
+        "by_class": {
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: present (true) only for a link that neither its setting nor its task's mode wants and that only the classes of its repository can make a candidate: the device reports change_class with the facts, and the hub decides the conditions only for a head in a class",
+          "const": true
         }
       },
       "required": [
@@ -7232,6 +7549,15 @@
         },
         "head_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "change_class": {
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: only for an item whose assignment carried by_class: markdown or tests when every changed path of the head (both paths of a rename) falls in that class of the trusted .github/auto-merge.json on the default branch, else none; with none every other fact is its failing value (not read)",
+          "type": "string",
+          "enum": [
+            "markdown",
+            "tests",
+            "none"
+          ]
         }
       },
       "required": [
@@ -7419,6 +7745,9 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                },
+                "obligation": {
+                  "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
               },
               "required": [
@@ -7473,6 +7802,9 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                },
+                "obligation": {
+                  "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
               },
               "required": [
@@ -7520,6 +7852,9 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                },
+                "obligation": {
+                  "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
               },
               "required": [
@@ -8558,6 +8893,588 @@
       ],
       "additionalProperties": false
     },
+    "auto_fix_state": {
+      "type": "string",
+      "description": "contracts/changes/PR-AUTO-FIX.md: the state of an order to fix a conflict, exactly enums/auto-fix-states.json",
+      "enum": [
+        "ordered",
+        "handed",
+        "taken",
+        "outdated",
+        "superseded",
+        "lost",
+        "blocked"
+      ]
+    },
+    "auto_fix_reason": {
+      "type": "string",
+      "description": "contracts/changes/PR-AUTO-FIX.md: why the hub could not order or deliver the fix of a conflict, exactly enums/auto-fix-reasons.json",
+      "enum": [
+        "fork_unwritable",
+        "branch_protected",
+        "repo_not_allowed",
+        "identity",
+        "not_connected",
+        "merge_unsupported",
+        "no_task",
+        "wake_failed",
+        "undelivered"
+      ]
+    },
+    "pr_link_auto_fix": {
+      "type": "object",
+      "description": "contracts/changes/PR-AUTO-FIX.md: auto-fix of a pull request as the hub decides it on its central pull request state (ADR-1088 section 10), present only while the feature auto_fix_conflicts is on and read by repository and number (GET /v1/orgs/{org}/pulls/auto-fix, the answer of the PUT; no link row carries it): the setting (on without a row), whether it is in effect (the setting is on, the pull request is open, its repository is live and a task is linked to it), the state (idle, or that of the newest order: ordered, handed, taken, blocked), the reason of a blocked state, when the hub last ordered a fix, the newest order and the step that unblocks a blocked state (for fork_unwritable the install link of the platform's App on the fork's owner, else the reason with a null url)",
+      "properties": {
+        "setting": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ]
+        },
+        "effective": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "ordered",
+            "handed",
+            "taken",
+            "blocked"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/auto_fix_reason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_ordered_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "order": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "state": {
+                  "$ref": "#/$defs/auto_fix_state"
+                },
+                "at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "id",
+                "state",
+                "at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "$ref": "#/$defs/auto_fix_reason"
+                },
+                "url": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^https://github\\.com/apps/[a-z0-9-]{1,100}/installations/new/permissions\\?target_id=[0-9]{1,20}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "reason",
+                "url"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "setting",
+        "effective",
+        "state",
+        "reason",
+        "last_ordered_at",
+        "order",
+        "step"
+      ],
+      "additionalProperties": false
+    },
+    "board_column": {
+      "type": "object",
+      "properties": {
+        "column_id": {
+          "type": "string",
+          "maxLength": 36,
+          "description": "the column's ID; on the computed default board the status key of its one status"
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/board_status_key"
+          },
+          "maxItems": 103,
+          "description": "the statuses the column shows, in the order of the topic's workflow; none for an archived column"
+        },
+        "wip_max": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/board_wip"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "column_id",
+        "statuses",
+        "wip_max",
+        "archived_at"
+      ],
+      "additionalProperties": false,
+      "description": "a column of a board (ADR-906 section 3, hub.board_column with its live rows of hub.board_column_status); its name is in the sealed board.profile"
+    },
+    "board": {
+      "type": "object",
+      "properties": {
+        "board_id": {
+          "type": "string",
+          "maxLength": 44,
+          "description": "the board's ID, or default-<topic ID> for the computed default board"
+        },
+        "topic_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "computed": {
+          "type": "boolean",
+          "description": "the computed default board of a topic without a live stored board, stored nowhere"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "scrum",
+            "kanban"
+          ]
+        },
+        "swimlane": {
+          "type": "string",
+          "enum": [
+            "none",
+            "assignee",
+            "epic",
+            "urgency"
+          ]
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "created_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/board_column"
+          },
+          "maxItems": 50
+        },
+        "unmapped": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/board_status_key"
+          },
+          "maxItems": 103,
+          "description": "the live statuses of the topic's workflow that stand in no live column"
+        }
+      },
+      "required": [
+        "board_id",
+        "topic_id",
+        "computed",
+        "mode",
+        "swimlane",
+        "position",
+        "version",
+        "created_by",
+        "created_at",
+        "updated_by",
+        "updated_at",
+        "archived_at",
+        "columns",
+        "unmapped"
+      ],
+      "additionalProperties": false,
+      "description": "a board of a topic (ADR-906 section 3, hub.board): its mode, swimlane, place among the topic's boards, version and every stored column in its order; the computed default board has version 0 and no author. Names and quick filters are the sealed board.profile of ref board_id"
+    },
+    "board_view_column": {
+      "type": "object",
+      "properties": {
+        "column_id": {
+          "type": "string",
+          "maxLength": 36
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/board_status_key"
+          },
+          "maxItems": 103
+        },
+        "wip_max": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/board_wip"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "the hub's number of the column's cards the caller reads under the request's filters (per reader)"
+        },
+        "wip_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "the hub's number of all tasks of the board's topic in the column, in every workgroup and without the request's filters: the same for every reader, the exception of a bound of ADR-906 section 12, invariant 2 (a number, never a task)"
+        },
+        "over_limit": {
+          "type": "boolean",
+          "description": "wip_count is above wip_max: a mark, never a refusal; the same for every reader"
+        },
+        "cards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/task_row"
+          },
+          "maxItems": 10,
+          "description": "the first ten cards by rank"
+        }
+      },
+      "required": [
+        "column_id",
+        "statuses",
+        "wip_max",
+        "count",
+        "wip_count",
+        "over_limit",
+        "cards"
+      ],
+      "additionalProperties": false,
+      "description": "a live column of the board view (ADR-906 section 3)"
+    },
+    "board_lane": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "maxLength": 36,
+          "description": "a user ID (assignee), an epic's task ID (epic), an urgency code (urgency), or none for the cards without a value"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "key",
+        "count"
+      ],
+      "additionalProperties": false,
+      "description": "a lane of a board's swimlane with the number of its cards (ADR-906 section 3)"
+    },
+    "board_summary": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "by_category": {
+          "type": "object",
+          "properties": {
+            "todo": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "inProgress": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "completed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "todo",
+            "inProgress",
+            "completed"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "total",
+        "by_category"
+      ],
+      "additionalProperties": false,
+      "description": "the number of the board's cards and of its cards per category, under the request's filters (ADR-906 section 3)"
+    },
+    "task_time": {
+      "type": "object",
+      "description": "the time of a task (ADR-906 section 9; contracts/changes/WM-16b.md), in seconds: original and remaining the two estimates (null without one), spent the sum of the task's live work logs - voided and replaced logs count nowhere",
+      "properties": {
+        "original": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/estimate_seconds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remaining": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/estimate_seconds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1209600000
+        }
+      },
+      "required": [
+        "original",
+        "remaining",
+        "spent"
+      ],
+      "additionalProperties": false
+    },
+    "task_time_sums": {
+      "type": "object",
+      "description": "time sums of the per-reader object (ADR-906 section 9; contracts/changes/WM-16b.md), in seconds: the original and the remaining estimates summed over the tasks that hold one (null when none does), the time spent over their live work logs",
+      "properties": {
+        "original": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remaining": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "original",
+        "remaining",
+        "spent"
+      ],
+      "additionalProperties": false
+    },
+    "work_log": {
+      "type": "object",
+      "description": "one work log of a task (ADR-906 section 9; contracts/changes/WM-16b.md): who worked, from when, how long, written by whom and when; voided_at and voided_by once it was voided or replaced, replaces_id the log it replaced. The note is the sealed event task.worklog whose ref is worklog_id",
+      "properties": {
+        "worklog_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "user_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "started_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "seconds": {
+          "$ref": "../common.json#/$defs/work_seconds"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "voided_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "voided_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "replaces_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "worklog_id",
+        "user_id",
+        "started_at",
+        "seconds",
+        "created_at",
+        "created_by",
+        "voided_at",
+        "voided_by",
+        "replaces_id"
+      ],
+      "additionalProperties": false
+    },
     "milestone_target": {
       "type": "object",
       "description": "ADR-1049 section 3: the target of a milestone; time null is the end of the day in zone",
@@ -8992,6 +9909,113 @@
         "created_at",
         "outcome",
         "outcome_at"
+      ],
+      "additionalProperties": false
+    },
+    "auto_fix_open": {
+      "type": "object",
+      "description": "contracts/changes/PR-AUTO-FIX.md: the auto_fix of an item of GET /v1/device/pr-watch while the feature auto_fix_conflicts is on: open is true while the link's watching task has an order that is open (ordered, handed) or taken while its turn runs, and fixing names the pull requests (owner/name#n) of those orders; the device holds back a link's conflict notice only for the pull request named in an open order's chat {repo, number} (or in fixing), tells every other conflicting pull request of the task as before, and reports that link told by the session that took the order (told_session_id); the hub cannot read which pull request a link names (ADR-1088 section 6)",
+      "properties": {
+        "open": {
+          "type": "boolean"
+        },
+        "fixing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}#[1-9][0-9]{0,9}$"
+          },
+          "maxItems": 50,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "open",
+        "fixing"
+      ],
+      "additionalProperties": false
+    },
+    "fix_order": {
+      "type": "object",
+      "description": "contracts/changes/PR-AUTO-FIX.md: an order of the hub to hand the instruction 'fix merge conflicts' (v2) as priority 1 (ADR-1088 section 6): its ID, the task and its newest main session, the priority, the prompt ID (derived from the order and the session, so a repeated hand-over to the same session is the same prompt and a session the hub woke for the order gets a prompt of its own), the text the hub built, the facts of the sealed chat event, the seconds after which the device hands a handed, not taken order again (rehand_after_s) and the longest it holds a person's prompt back behind it (hold_s)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "prompt_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "chat": {
+          "type": "object",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$"
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "base_ref": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+            },
+            "base_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "head_sha",
+            "base_ref",
+            "base_sha"
+          ],
+          "additionalProperties": false
+        },
+        "rehand_after_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "hold_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "id",
+        "task_id",
+        "session_id",
+        "priority",
+        "prompt_id",
+        "text",
+        "chat",
+        "rehand_after_s",
+        "hold_s"
       ],
       "additionalProperties": false
     }

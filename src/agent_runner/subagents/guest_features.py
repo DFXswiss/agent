@@ -36,6 +36,9 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
 - A guest without `LABELS` (ADR-983) knows no operation error code `label_forbidden` (the label `ci` before a
   defect-free Review 1 of the current head): `without_label_codes(answer)` and `code_for` name it `params_invalid`
   with the same message (`LABEL_CODES`).
+- A guest without `REVIEWS` (ADR-1145) knows no operation error code `review_duplicate` (a review comment that repeats
+  one of the same kind and head): `without_review_codes(answer)` and `code_for` name it `params_invalid` with the same
+  message (`REVIEW_CODES`).
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
@@ -49,6 +52,8 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   `workvm.release` (a task VM another session holds stays): `without_in_use(answer)` leaves it out (the answer stays
   `released: false`). A guest before `APP_LOGINS` refuses the bot login `<slug>[bot]` of a company account's GitHub
   App in `github.list_identities` (ADR-681): `without_app_logins(answer)` leaves such an identity out of the list.
+  A guest before `MAC_BOOKING` knows no scope `workgroup` of a dedicated Mac (ADR-1106): `task_scope(answer)` names
+  the scope `task` in the result of `mac.request`.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
@@ -129,6 +134,17 @@ def without_in_use(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def task_scope(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `MAC_BOOKING` accepts: a `mac.request` result of a Mac of the
+    workgroup's booking (scope `workgroup`, ADR-1106) names scope `task`, the scope such a guest knows; the Mac is the
+    same."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and result.get("scope") == "workgroup" and "mac_id" in result:
+        out["result"] = {**result, "scope": "task"}
+    return out
+
+
 def without_verification(answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form a guest before `VERIFICATION` accepts: its result without the list `commits`
     (of `github.push`; the count `commits` of `github.rebase` stays) and without `written`."""
@@ -147,8 +163,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
     """An operation answer in the form the guest of `vm_id` accepts (`older_answer` before `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
     `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
-    `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_app_logins` before
-    `APP_LOGINS`)."""
+    `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
+    without `REVIEWS`, `without_app_logins` before `APP_LOGINS`, `task_scope` before `MAC_BOOKING`)."""
     out = dict(answer)
     if not await current_guest(db_or_conn, vm_id, FORKS):
         out = older_answer(out)
@@ -158,6 +174,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
         out = without_host_codes(out)
     if not await current_guest(db_or_conn, vm_id, LABELS):
         out = without_label_codes(out)
+    if not await current_guest(db_or_conn, vm_id, REVIEWS):
+        out = without_review_codes(out)
     if not await current_guest(db_or_conn, vm_id, RESOURCES):
         out = without_resources(out)
     if not await current_guest(db_or_conn, vm_id, RELEASE_IN_USE):
@@ -170,6 +188,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
         out = without_sha256(out)
     if not await current_guest(db_or_conn, vm_id, APP_LOGINS):
         out = without_app_logins(out)
+    if not await current_guest(db_or_conn, vm_id, MAC_BOOKING):
+        out = task_scope(out)
     return out
 
 
@@ -246,14 +266,17 @@ def without_host_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def code_for(code: Any, *, forks: bool, moves: bool, hosts: bool = True, labels: bool = True) -> Any:
+def code_for(
+    code: Any, *, forks: bool, moves: bool, hosts: bool = True, labels: bool = True, reviews: bool = True
+) -> Any:
     """An operation error code in the form a guest accepts: `older_code` before `FORKS`, `move_code` without
-    `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS` (`list_operations`,
-    `list_workgroup_operations`)."""
+    `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS`, `review_code` without `REVIEWS`
+    (`list_operations`, `list_workgroup_operations`)."""
     found = code if forks else older_code(code)
     found = found if moves else move_code(found)
     found = found if hosts else host_code(found)
-    return found if labels else label_code(found)
+    found = found if labels else label_code(found)
+    return found if reviews else review_code(found)
 
 
 LABELS = Change("ADR-983")
@@ -278,6 +301,28 @@ def without_label_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+REVIEWS = Change("ADR-1145")
+"""The guest change that knows the operation error code `review_duplicate` (a review comment that repeats one of the
+same kind and head, ADR-1145)."""
+REVIEW_CODES = {"review_duplicate": "params_invalid"}
+"""Operation error codes of ADR-1145 -> the code a guest without `REVIEWS` knows (the message stays)."""
+
+
+def review_code(code: Any) -> Any:
+    """The code a guest without `REVIEWS` knows; any other value as it is."""
+    return REVIEW_CODES.get(code, code) if isinstance(code, str) else code
+
+
+def without_review_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `REVIEWS` accepts: `review_duplicate` named `params_invalid`,
+    with its message."""
+    out = dict(answer)
+    error = out.get("error")
+    if isinstance(error, dict):
+        out["error"] = {**error, "code": review_code(error.get("code"))}
+    return out
+
+
 SHA256 = Change("SHA256-REPOS")
 """The guest change that knows the full object IDs of SHA-256 repositories (64 hex digits) in the `sha` fields of
 operation parameters and results, and in the expected blobs of an import of changes."""
@@ -288,6 +333,10 @@ ADR-072 addendum 2026-12-12) and refuses an order without it (`contexts.checkpoi
 
 RELEASE_IN_USE = Change("WORKVM-RELEASE-IN-USE")
 """The guest change that knows `in_use` in the result of `workvm.release` (a task VM another session holds stays)."""
+
+MAC_BOOKING = Change("ADR-1106")
+"""The guest change that knows the scope `workgroup` of a dedicated Mac of a workgroup's booking (ADR-1106) in the
+result of `mac.request` and in `workvm_status` with `target: "mac"`."""
 
 FSCRYPT = Change("GUEST-FSCRYPT")
 """The guest change that encrypts a session's folder with the key of its start or resume (`fs_key`) and of the stage of

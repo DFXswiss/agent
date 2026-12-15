@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import vm_size
 from agent_runner.ci import install
 from agent_runner.ci.controller import _parser, main
 from agent_runner.ci.install import (
@@ -37,7 +38,7 @@ from agent_runner.ci.install import (
 from agent_runner.ci.repos import parse
 from agent_runner.workvm import firewall
 
-from .kit import FIXED_SESSION, FIXED_TASK, ORG, REPO, WG
+from .kit import FIXED_SESSION, FIXED_TASK, ORG, REPO, SIZES, WG
 
 BASE = Path("/var/agent-ci")
 RECORD_DIR = Path("/var/db/agent-ci")
@@ -378,7 +379,7 @@ def test_a_second_install_keeps_what_setup_wrote_and_starts_the_service() -> Non
     data["repositories"][0]["installation_id"] = 77
     host.files[CONFIG] = (json.dumps(data).encode(), 0o600, 601, 601)
     calls = len(host.calls)
-    second = f"repo=example-org/second,org={ORG},wg={WG},task={FIXED_TASK},session={FIXED_SESSION},size=large"
+    second = f"repo=example-org/second,org={ORG},wg={WG},task={FIXED_TASK},session={FIXED_SESSION},statuses=checks"
     code, lines = _install(
         host, repositories=(repository_option(REPOSITORY), repository_option(second)), start=True, task_url=None
     )
@@ -734,7 +735,8 @@ def test_install_and_uninstall_on_a_fresh_tree_with_the_real_host(
 
 
 def test_repository_options() -> None:
-    assert repository_option(REPOSITORY + ",size=xlarge")["size"] == "xlarge"
+    assert "size" not in repository_option(REPOSITORY)  # each check names its cores in `.agent/ci.json`
+    assert "build_cpus" not in repository_option(REPOSITORY)  # no build rule: no build VM to size
     assert "releases" not in repository_option(REPOSITORY)
     releases = repository_option(REPOSITORY + ",release=develop>main,release=release/2026.12>main")["releases"]
     assert releases == [{"head": "develop", "base": "main"}, {"head": "release/2026.12", "base": "main"}]
@@ -755,7 +757,6 @@ def test_repository_options() -> None:
         REPOSITORY + ",color=red",
         REPOSITORY + ",size",
         REPOSITORY.replace(REPO, "no-slash"),
-        REPOSITORY + ",size=huge",
         REPOSITORY.replace(ORG, "not-a-uuid"),
         REPOSITORY + ",release=develop",
         REPOSITORY + ",release=develop>main>x",
@@ -765,6 +766,40 @@ def test_repository_options() -> None:
     ):
         with pytest.raises(InstallFailed, match="repository_invalid"):
             repository_option(bad)
+
+
+@pytest.mark.parametrize("name", ["standard", "large", "xlarge", "huge", "4"])
+def test_the_former_size_option_is_refused_vm_size_invalid(name: str) -> None:
+    """`size=` named the repository's default size of its checks; each check names its own `cpus` now (D10)."""
+    with pytest.raises(InstallFailed) as refused:
+        repository_option(REPOSITORY + f",size={name}")
+    assert refused.value.code == "vm_size_invalid"
+    assert refused.value.detail == f"size=: {vm_size.message(f'size names are gone: {name}')}"
+
+
+@pytest.mark.parametrize("cpus", SIZES)
+def test_every_one_of_the_twelve_sizes_is_a_build_cpus_option(cpus: int) -> None:
+    rule = ",build=develop>example-org/example-api:beta"
+    entry = repository_option(REPOSITORY + rule + f",build_cpus={cpus}")
+    assert entry["build_cpus"] == cpus
+    assert parse(configuration(None, _options(repositories=(entry,)))).repositories[0].build_cpus == cpus
+
+
+@pytest.mark.parametrize(
+    ("option", "reason"),
+    [
+        (",build=develop>example-org/example-api:beta", "cores missing"),  # required with a build rule
+        (",build=develop>example-org/example-api:beta,build_cpus=0", "cores not offered: 0"),
+        (",build=develop>example-org/example-api:beta,build_cpus=13", "cores not offered: 13"),
+        (",build_cpus=13", "cores not offered: 13"),
+        (",build_cpus=large", "cores not offered: large"),
+    ],
+)
+def test_a_build_cpus_option_out_of_range_is_refused_vm_size_invalid(option: str, reason: str) -> None:
+    with pytest.raises(InstallFailed) as refused:
+        repository_option(REPOSITORY + option)
+    assert refused.value.code == "vm_size_invalid"
+    assert refused.value.detail == f"build_cpus=: {vm_size.message(reason)}"
 
 
 def test_install_writes_and_changes_the_release_rules() -> None:

@@ -84,8 +84,8 @@ setting for subagents (ADR-1032 section 6) while the requesting device has not a
 (`agent_hub.operations.placement.device_for`), as for a task's model and `task.model`: an older runner would start the
 child on another model.
 
-`ci.checks` (ADR-631 section 8): the device has a CI area that runs checks (`ci/area.json` with a spool). The hub hands
-a CI check of a device short of room only to such a device (`agent_hub.handover.target`).
+`ci.checks`: the device has a CI area that runs checks (`ci/area.json` with a spool). A fact the hub keeps; since the
+ADR-631 addendum of 2026-12-12 no check is handed to another device, so no choice of the hub reads it.
 
 `telegram` (ADR-706): the runner has the Telegram bridge of the hosted orchestrator and handles `telegram.link`. The
 hub refuses a `telegram.link` to a device that has not announced it (`agent_hub.requests.store`, `409 peer_outdated`
@@ -102,12 +102,24 @@ of its profile - `withheld_tools`, `brief` and `children_at_hub` of `contracts/c
 `child_profile` only for such a device (`agent_hub.profiles.device_state.device_json`): the parser of an older runner
 refuses unknown fields of a profile.
 
+`vm.cpus` (ADR-1085): the runner reads `child_vm_cpus` of the registration answer of `subagent.request`, the size of a
+new VM of the child before the next device state lists it, and starts no VM of a size the hub did not name. The hub
+answers the field only to such a device (`agent_hub.operations.register`): the parser of an older runner refuses
+unknown fields of that answer.
+
 `agent.codex-app-server` and `agent.antigravity-cli` (ADR-1027 section 6): the device runs the agent program in its
 guests - announced only with an attested golden that contains the program. The hub places a session of a task pinned
 to such a program only on a device that announced the program's feature, on every path that places one
 (`agent_hub.agents.combinations.RUNTIME_FEATURES`, `agent_hub.scheduler.load.with_runtime`); without one the session
 waits with `combination_unavailable` (`device_runtime`). No device is asked for them while the switch `multi_agent` is
 off.
+
+`login.program` (the owner decision of 2026-12-14): the runner runs the second agent program's subscription login
+`program.login` - its login area handles the kind and the program's device-code login command resolves exactly as the
+login starts it: the absolute path of the pinned build the installation puts on the host, fixed in the runner's code
+(no device setting), and only where the first program's login is offered too (`PROGRAM_LOGIN`). The hub offers the
+purpose `program_login` only to such a device and stores a `program.login` only for it (`409 peer_outdated` with that
+device otherwise), a central executor included.
 """
 
 from __future__ import annotations
@@ -145,7 +157,7 @@ PROMPT_WITHDRAW = "prompt.withdraw"
 AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
 CI_CHECKS = "ci.checks"
-"""The runner has a CI area that runs checks: the hub hands CI checks only to such a device (ADR-631 section 8)."""
+"""The runner has a CI area that runs checks (module docstring)."""
 TASK_MODEL = "task.model"
 """The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
 TELEGRAM = "telegram"
@@ -160,15 +172,30 @@ AGENT_CODEX = "agent.codex-app-server"
 """The device runs the program `codex-app-server` (ADR-1027 section 6)."""
 AGENT_ANTIGRAVITY = "agent.antigravity-cli"
 """The device runs the program `antigravity-cli` (ADR-1027 section 6)."""
-MAX_FEATURES = 40
-"""Room for every token a runner announces (at most 37 since `profile.tools`, ADR-1012, `agent.codex-app-server` and
-`agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 and P3: the 27 of `agent_runner.sync.ws.FEATURES` with
-`telegram`, ADR-706, `orchestrator.lookups`, ADR-912, and `profile.tools`, the three GitHub ways and `ci.checks`
-after a CI area, ADR-631, the two `agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings,
-the two
-`agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces and the two runtime features of an
-attested golden) and some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a
-hub test keeps the runner's full announcement whole."""
+MAC_BOOKING = "mac.booking"
+"""The runner carries out the hub's booking order of a dedicated Mac (`mac_booking` of the registration answer of
+`mac.request` and `mac.release`, the section `mac_bookings` of the device state, ADR-1106): the hub answers the order
+only to such a device, whose parser takes the field."""
+VM_CPUS = "vm.cpus"
+"""The runner reads `child_vm_cpus` of the registration answer of `subagent.request` (ADR-1085): the hub answers the
+field only to such a device, whose parser takes it."""
+PROGRAM_LOGIN = "login.program"
+"""The runner runs the second agent program's subscription login (`program.login`, the owner decision of 2026-12-14):
+its login area handles the kind and the program's device-code login command resolves exactly as the login starts it:
+the absolute path of the pinned build the installation puts on the host, fixed in the runner's code (no device
+setting), announced only together with `subscriptions` (the login takes the first program's paths only) - the second
+program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
+such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
+`agent_hub.requests.store`): every login on another device would end at once."""
+MAX_FEATURES = 48
+"""Room for every token a runner announces (at most 40 since `login.program`, `vm.cpus`, ADR-1085, `mac.booking`,
+ADR-1106, `profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538
+steps P2 and P3: the 29 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, `orchestrator.lookups`, ADR-912,
+`profile.tools`, `mac.booking` and `vm.cpus`, the three GitHub ways and `ci.checks` after a CI area, ADR-631, the two
+`agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings, the two
+`agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces, the two runtime features of an
+attested golden and `login.program` of a device that runs the second program's login) and some more; a token cut off
+here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

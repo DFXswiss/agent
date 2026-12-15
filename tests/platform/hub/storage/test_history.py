@@ -168,6 +168,12 @@ DYNAMIC = {
     # the restore replaces the seeded rows of an empty database by exported ones (`TableRule.seeded`)
     "backup/restore.py": "seeded tables only",
 }
+MANUAL_CLEANUP = {
+    # the owner's manual cleanup (E-67: "Manuelles Löschen zum Aufräumen ist erlaubt"): `agent-hub storage-cleanup
+    # --apply --class <name>` removes a named class of a keep table, as the owner, only by name; no job and no route
+    # reaches it (task 01a2699c). The archives are named by a composed identifier, which the scan does not see.
+    ("storage/classes.py", "delete", "row_history"),
+}
 
 
 def _text(node: ast.AST) -> str | None:
@@ -225,14 +231,18 @@ def sources() -> dict[str, set[tuple[str, str, str]]]:
 def test_every_delete_and_overwrite_of_the_hub_is_kept() -> None:
     missing = []
     dynamic = set()
+    manual = set()
     for name, operations in sources().items():
         for operation, table, column in operations:
             if operation == "dynamic":
                 dynamic.add(name)
+            elif (name, operation, table) in MANUAL_CLEANUP:
+                manual.add((name, operation, table))
             elif not covered(operation, table, column):
                 missing.append((name, operation, table, column))
     assert missing == []
     assert dynamic == set(DYNAMIC)
+    assert manual == MANUAL_CLEANUP
     # the scan finds the known places (a scan that finds nothing would pass as well)
     found = {(table, operation) for operations in sources().values() for operation, table, _ in operations}
     known = {("passkey", "delete"), ("quota_snapshot", "update"), ("invite", "null"), ("metric_sample", "delete")}
@@ -388,11 +398,19 @@ def _credential(connection: Connection, owner: UUID, kind: str, owner_kind: str)
     return record
 
 
-def test_a_credential_keeps_its_owner_and_only_the_personal_rules_keep_their_text(writer: Connection) -> None:
+SECRET_KINDS = ("anthropic_api_key", "claude_subscription", "openai_api_key", "openai_subscription")
+"""The model-access records of both agent programs: the second program's are kept like the first program's (the owner
+decision of 2026-12-14) - the history never holds their ciphertext."""
+
+
+@pytest.mark.parametrize("secret_kind", SECRET_KINDS)
+def test_a_credential_keeps_its_owner_and_only_the_personal_rules_keep_their_text(
+    writer: Connection, secret_kind: str
+) -> None:
     org = _org(writer)
     user = _principal(writer)
     company = _credential(writer, org, "github", "org")
-    secret = _credential(writer, user, "anthropic_api_key", "user")
+    secret = _credential(writer, user, secret_kind, "user")
     rules = _credential(writer, user, "personal_rules", "user")
     writer.execute("UPDATE hub.credential SET ct = %s, version = 2 WHERE id = %s", (b"new", secret))
     writer.execute("DELETE FROM hub.credential")
@@ -447,6 +465,26 @@ def test_an_update_is_kept_in_the_scope_the_row_had(writer: Connection) -> None:
     writer.execute("UPDATE hub.subscription_usage SET owner_id = %s", (second,))
     [(op, _key, old, kind, sel)] = _history(writer, "subscription_usage")
     assert (op, old, kind, sel) == ("update", {"owner_id": str(first)}, "user", first)
+
+
+def test_a_mac_booking_keeps_its_earlier_duration(writer: Connection) -> None:
+    """A request that takes a pending booking raises its duration (`macbooking/store.py:take`); the history keeps the
+    value before (20261214170512_mac_booking_duration)."""
+    booking, wg = uuid7(), uuid7()
+    until = FIXED_NOW + timedelta(hours=24)
+    writer.execute(
+        "INSERT INTO hub.mac_booking (id, org_id, wg_id, device_id, operation_id, state, minimum_hours, created_at,"
+        " minimum_until, ends_at, duration_minutes) VALUES (%s, %s, %s, %s, %s, 'pending', 24, %s, %s, %s, 60)",
+        (booking, uuid7(), wg, uuid7(), uuid7(), FIXED_NOW, until, until),
+    )
+    writer.execute("UPDATE hub.mac_booking SET minimum_charged = true")  # not watched
+    assert _history(writer, "mac_booking") == []
+    writer.execute("UPDATE hub.mac_booking SET duration_minutes = 1800")
+    writer.execute("UPDATE hub.mac_booking SET duration_minutes = 2400")
+    assert _history(writer, "mac_booking") == [
+        ("update", {"id": str(booking)}, {"duration_minutes": 60}, "wg", wg),
+        ("update", {"id": str(booking)}, {"duration_minutes": 1800}, "wg", wg),
+    ]
 
 
 def test_a_notification_of_an_org_is_selected_by_the_org(writer: Connection) -> None:
@@ -511,10 +549,11 @@ def test_a_github_app_of_a_users_record_is_the_users(writer: Connection) -> None
     assert [(row[3], row[4]) for row in _history(writer, "github_app")] == [("user", user)]
 
 
-def test_a_change_of_a_secret_alone_applies_and_keeps_nothing(writer: Connection) -> None:
+@pytest.mark.parametrize("secret_kind", SECRET_KINDS)
+def test_a_change_of_a_secret_alone_applies_and_keeps_nothing(writer: Connection, secret_kind: str) -> None:
     """R4: the BEFORE trigger of a credential returns the row when only its secret changed: the update applies."""
     user = _principal(writer)
-    record = _credential(writer, user, "anthropic_api_key", "user")
+    record = _credential(writer, user, secret_kind, "user")
     assert writer.execute("UPDATE hub.credential SET ct = %s WHERE id = %s", (b"rotated", record)).rowcount == 1
     assert writer.execute("SELECT ct FROM hub.credential WHERE id = %s", (record,)).fetchone() == (b"rotated",)
     assert _history(writer, "credential") == []
@@ -760,6 +799,17 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
     assert {table for table, found in HISTORY.items() for kept in found if kept.bumped} == {
         "dfx_issuer",
         "personal_rules_use",
+        # ADR-1137 section 4: a re-read that changes nothing but its time and source (20261214110324_core_pulls)
+        "core_repo",
+        "core_branch",
+        "core_pull",
+        "core_check",
+        "core_review",
+        # ADR-1088 section 11: the sweep's last look at an order (20261214082911_pr_auto_fix)
+        "pr_fix",
+        # TASK-GLANCE: a re-check that changes only its time and the branch head it saw
+        # (20261214173809_core_pull_stages)
+        "core_pull_stage",
     }
 
 

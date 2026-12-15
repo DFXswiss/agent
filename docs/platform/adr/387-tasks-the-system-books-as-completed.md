@@ -37,6 +37,7 @@ situations of the display.
 
 - **Who knows the state of a pull request.**
   Repository and number never reach the hub (zero knowledge).
+  Changed by rule E-83 (2026-12-14) for the core repositories: the hub reads their pull requests itself and keeps repository and number in the clear ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   The device
   that opened a pull request (`github.create_pull_request`) reads its state at GitHub and reports only the outcome to
   the hub: `POST /v1/device/pr-outcomes {items: [{session_id, epoch, tag, outcome, at}]}` (`device:session`), with

@@ -1,6 +1,8 @@
 // Chat item `workvm.run` (13-work-vm.md sections 8 and 10): a job of the session's work VM – kind, command, a state
-// badge, exit code and duration, the size the job got and why (`resources`, ADR-390); the output tail in a collapsed monospace block ("show all" opens it) and, when the
-// output was longer than the event keeps, "Open full log" (the encrypted log object, `ui/logs`); an ended job offers its
+// badge, exit code and duration, the size the job got and why (`resources`, ADR-390); the output tail in a collapsed
+// monospace block ("show all" opens it) and, when the output was longer than the event keeps, its log reference
+// (`ui/logs`: the size and that the output stays on the machine, or "Open full log" for a log the hub stored before
+// 2026-12-12); an ended job offers its
 // memory timeline (JOB-TIMELINE, `OpenJobMemory`; on the chat card only, not in the work VM panel's list of the same
 // jobs, and not for a job of a dedicated Mac, which records none). The timeline keeps
 // only the latest event of a job, so a running item is replaced by its final one (`core/chat/workvm.ts`). A body
@@ -37,8 +39,9 @@ export function Invalid() {
 }
 
 /**
- * The size a job (or a test run) got and why (ADR-390): the declaration of its script and the VM, or – amber – that the
- * script declares nothing and the job ran on the standard size.
+ * The size a job (or a test run) got and why (ADR-390): the declaration of its script or the cores the request named,
+ * and the VM (its cores in packages of 1 CPU core, 2 GiB RAM, 15 GiB disk; an old size name for a record written before), or –
+ * amber – that the script declares nothing (a record written before the packages, which ran on the standard size).
  */
 /** The text of the size a job got and why, and whether its script declared what it needs. */
 export function useResourcesText(): (resources: WorkvmResources) => {
@@ -58,8 +61,10 @@ export function useResourcesText(): (resources: WorkvmResources) => {
             memory: gib.format(shown.need.memory_mib / 1024),
             disk: shown.need.disk ?? 0,
           });
-    const text = t(shown.key, { size: t(`workvm.state.size.${shown.size}`), sources: shown.need?.sources ?? '', need });
-    return { text, declared: shown.need !== null };
+    const size = t(shown.size.key, shown.size.values);
+    const text = t(shown.key, { size, sources: shown.need?.sources ?? '', need });
+    // a size the request named (`cpus`) is as deliberate as a declaration: no amber
+    return { text, declared: shown.need !== null || resources.reason === 'requested' };
   };
 }
 
@@ -70,7 +75,7 @@ export function ResourcesLine({ resources }: { readonly resources: WorkvmResourc
       className={`text-xs ${declared ? 'text-gray-600' : 'text-amber-800'}`}
       data-testid="chat.workvm.resources"
       data-reason={resources.reason}
-      data-size={resources.size}
+      data-size={resources.size ?? resources.cpus}
     >
       {text}
     </p>

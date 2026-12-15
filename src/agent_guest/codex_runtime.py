@@ -4,8 +4,10 @@ Carried over from #431 by joshuakrueger-dfx. This module does not select the pro
 only for a start that names ``agent_program`` ``codex-app-server`` and only while the root-owned golden build manifest
 attests the pinned capability (``load_capability``). The executable path and release digest are constants, not request
 data. The program's model provider is the guest gateway's Responses wire (``/model/openai/v1``, ``wires.py``), whose
-only upstream is the central model relay (ADR-538 section 3); it authenticates with the session token alone
-(``env_key`` ``PLATFORM_SESSION_TOKEN``), never with a provider key or a login (``requires_openai_auth`` false).
+upstream is the central model relay (ADR-538 section 3) or, in the direct form, the provider with the owner's key or
+login token that the gateway injects (owner decision of 2026-12-14, ``relay_gateway``); either way the program
+authenticates with the session token alone (``env_key`` ``PLATFORM_SESSION_TOKEN``), never with a provider key or a
+login (``requires_openai_auth`` false): the key and the token never enter its process or its files.
 """
 
 from __future__ import annotations

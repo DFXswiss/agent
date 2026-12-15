@@ -17,7 +17,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import commit, ops, pulls, text_gate, vendor_names
+from agent_runner.github import commit, ops, pulls, review_once, text_gate, vendor_names
 from agent_runner.github.client import GitHubClient, RateGate, TextRefused
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
@@ -305,11 +305,14 @@ NO_TEXT = (
     re.compile(r"/repos/o/r/forks"),
     re.compile(r"/repos/o/r/merge-upstream"),
     re.compile(r"/repos/o/r/actions/runs/1/[^/]+"),
+    re.compile(r"/repos/o/r/actions/workflows/[^/]+/dispatches"),
+    re.compile(r"/repos/o/r/issues/1/labels/[^/]+"),
     re.compile(r"/app/installations/1/access_tokens"),
     re.compile(r"/app-manifests/1/conversions"),
 )
 """The write requests of `agent_runner` that carry no text: file content, refs, forks, the new run of a workflow (an
-empty body), App tokens and the App's manifest."""
+empty body), the dispatch of the gate (a ref and the pull request's number, ADR-1145), the removal of a label (no body,
+ADR-1145), App tokens and the App's manifest."""
 
 
 def _sample(path: str) -> str:
@@ -545,7 +548,8 @@ def test_the_wiring_of_the_pre_checks() -> None:
     for op_type in ("github.create_issue", "github.update_issue"):
         assert PRECHECKS[op_type].__wrapped__ is text_gate.issue_checked  # type: ignore[attr-defined]
     for op_type in text_gate.GATED:
-        assert PRECHECKS[op_type].__wrapped__ is text_gate.checked  # type: ignore[attr-defined]
+        wanted = review_once.checked if op_type == text_gate.COMMENT else text_gate.checked  # ADR-1145
+        assert PRECHECKS[op_type].__wrapped__ is wanted  # type: ignore[attr-defined]
 
 
 def test_a_review_title_with_the_review_session_passes_the_rule() -> None:

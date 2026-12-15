@@ -1,30 +1,37 @@
-"""The one-time cleanup of the stored screen content (HOT-37, ADR-111 section 1; E-46): `agent-hub storage-cleanup`.
+"""The cleanup of what is no real data in the hub (HOT-37, ADR-111 section 1; E-46, E-66, E-67; task 01a2699c):
+`agent-hub storage-cleanup`.
 
-It runs beside the live hub, as the hub's writer role (the configuration of the hub process), in small batches - each
-batch its own short transaction, with a pause of `--pause-ms` between batches - and can be stopped and started again
-at any time: every phase finds its remaining work anew. Phases (`--phase` runs a subset):
+**A dry run by default.** Without `--apply` the command removes nothing: it prints the size of the database and of
+every table (`before`) and, per class of `agent_hub.storage.classes` (all, or those named with `--class`), one line
+`{"class", "table", "rows", "bytes", "reason"}` - what the class would remove now. It runs as the hub's writer role
+(the configuration of the hub process), which may read every table. A class whose table does not exist on this hub
+(an archive that `20261214104832_drop_unneeded_archives` dropped before `20261214151831_restore_archives` of #1182
+restored it) reports 0 rows and adds `"blocked"` with the reason,
+in the dry run and in an apply. The classes are counted one by one.
 
-1. `terminal`: every stored terminal event (`agent_hub.storage.terminal`, rule E-46: the hub refuses the kind, so
-   one run removes them all), `--batch` events per transaction.
-2. `browser` - only when named with `--phase browser`, never in a default run: every stored `browser.action` event,
-   the platform browser's record, the same way as `terminal`. Before 2026-12-12 an entry carried a JPEG of the page
-   per action; since the owner's decision of that day (ADR-085 amendment: the hub stores no pictures) an entry is text
-   only (readers show the older ones without their pictures). The hub cannot tell the sealed entries apart, so the
-   phase removes the text record with the pictures (rule E-66). Done on production: on 2026-12-12 it removed all
-   19,155 stored `browser.action` events (1.13 GB) from the production hub; for DEV and STG no run is recorded.
-   Still stored: the pictures of the checks for humans in the `verify` responses written before that day (sealed rows
-   of `hub.device_response`, not cleaned, E-66) and the pictures inside the context checkpoints stored before it.
+**`--apply --class <name>`** (repeatable; never a default set: `--apply` without a class is refused) removes the named
+classes, in the order of `classes.CLASSES`, as the database owner (`AGENT_HUB_OWNER_DATABASE`, like `agent-hub
+migrate`): only the owner may lift the refuse-change trigger of a keep table for a batch (`classes.delete_batch`). It
+works in small batches - each its own short transaction, with a pause of `--pause-ms` after every full batch - and can
+be stopped and started again at any time: every class finds its remaining work anew, and a second run finds nothing.
+One line per class `{"class", "table", "removed", "bytes", "seconds"}`, or `{"class", "table", "skipped":
+"lock_timeout"}` when a batch did not get its table's lock within `--lock-timeout-ms` (the batches before it stay
+removed; run it again for that class), framed by `before` and `after`.
 
-The checkpoints, outbox receipts and raw metric samples have no phase any more (rule E-66: the hub does not delete):
-their retention jobs move the old rows into archives (`hub.<table>_removed`, migration
-`20261210092541_removed_archives`), which keeps the live tables small for their readers but frees no space, so a
-one-time run of the rules over a backlog would only move it.
+The archive classes clean the rows already in the archives as the owner decided on 2026-12-14
+(`agent_hub.storage.classes`); #1182 restored the archives; `20261214164822_narrow_archives` narrows what the hub
+archives from then on (decision B, `agent_hub.storage.history.ARCHIVED_WHEN`, `NOT_ARCHIVED`).
 
-It is measurable: one JSON line per phase on stdout - `{"phase", "removed", "bytes", "seconds"}` (`bytes`: the sealed
-bytes removed) - framed by a `before` and an `after` line with the size of the database and of
-every table (`agent_hub.storage.sizes`, the archives included), and with `--kinds` the events and sealed bytes per
-event kind. Deleted rows free space inside the tables for new rows at once (autovacuum); giving the space back to the
-file system is the separate step `agent-hub storage-reclaim` (`agent_hub.storage.reclaim`).
+Since the owner's decision of 2026-12-12 an entry of `browser.action` is text only; the class `browser-pictures` still
+removes the stored record with the older pictures and was run as the phase `browser` on production on 2026-12-12
+(19,155 events, 1.13 GB). The old option `--phase terminal|browser` names the classes `terminal` and
+`browser-pictures` and is measured or applied like `--class`.
+
+**`--measure`** prints the read-only figures of `agent_hub.storage.measure` instead (as the writer).
+
+`--kinds` adds the events and sealed bytes per event kind to `before` and `after`. Deleted rows free space inside the
+tables for new rows at once (autovacuum); giving the space back to the file system is the separate step `agent-hub
+storage-reclaim` (`agent_hub.storage.reclaim`).
 """
 
 from __future__ import annotations
@@ -32,41 +39,48 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, TextIO
 
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.storage import sizes, terminal
+from agent_hub.storage import classes, sizes
 from agent_hub.storage.counts import Pruned
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-PHASES = ("terminal", "browser")
-DEFAULT_PHASES = ("terminal",)
-"""The phases of a run without `--phase`: all but `browser`."""
+PHASES = {"terminal": "terminal", "browser": "browser-pictures"}
+"""The former phases and the class each names."""
 DEFAULT_BATCH = 2000
 DEFAULT_PAUSE_MS = 50
 
 
 @dataclass(frozen=True)
 class Settings:
-    """How gently the run removes: the batch and the pause."""
+    """How gently the run removes: the batch, the pause and how long a batch waits for its table's lock."""
 
     batch: int = DEFAULT_BATCH
     pause_ms: int = DEFAULT_PAUSE_MS
+    lock_timeout_ms: int = classes.DEFAULT_LOCK_TIMEOUT_MS
 
 
 @dataclass
 class Run:
-    """One run: the pool, the hub clock, the settings, the output and the pause between batches."""
+    """One run: the pool (the writer for a dry run, the owner for an apply), the hub clock, the settings, the output and
+    the pause between batches."""
 
     pool: Pool
     now: datetime
     settings: Settings
     out: TextIO
     sleep: Callable[[float], None] = time.sleep
+    fault: Callable[[str], None] = lambda _name: None
+    """A test seam inside each batch of an archive or history class (`classes.Batches.fault`)."""
+    timings: dict[str, list[float]] = field(default_factory=dict)
+    """Seconds each batch of a class held its table's lock."""
+    sizes: dict[str, list[int]] = field(default_factory=dict)
+    """Rows each batch of a class deleted (archive and history classes)."""
 
     def pause(self) -> None:
         if self.settings.pause_ms:
@@ -74,20 +88,6 @@ class Run:
 
     def emit(self, record: dict[str, Any]) -> None:
         print(json.dumps(record, separators=(",", ":")), file=self.out, flush=True)
-
-
-def _terminal(run: Run) -> Pruned:
-    return terminal.prune_all(run.pool, run.now, run.settings.batch, pause=run.pause)
-
-
-def _browser(run: Run) -> Pruned:
-    return terminal.prune_all(run.pool, run.now, run.settings.batch, terminal.BROWSER, pause=run.pause)
-
-
-STEPS: dict[str, Callable[[Run], Pruned]] = {
-    "terminal": _terminal,
-    "browser": _browser,
-}
 
 
 def _sizes(run: Run, label: str, kinds: bool) -> None:
@@ -99,16 +99,71 @@ def _sizes(run: Run, label: str, kinds: bool) -> None:
     run.emit(record)
 
 
-def cleanup(run: Run, phases: tuple[str, ...] = DEFAULT_PHASES, *, kinds: bool = False) -> dict[str, Pruned]:
-    """Run the phases in their order (module docstring); what each removed."""
+def chosen(names: tuple[str, ...] | None) -> tuple[classes.Class, ...]:
+    """The classes named (all for None), in the order of `classes.CLASSES`; an unknown name is a `KeyError`."""
+    if names is None:
+        return classes.CLASSES
+    wanted = {classes.BY_NAME[name].name for name in names}
+    return tuple(found for found in classes.CLASSES if found.name in wanted)
+
+
+def dry_run(run: Run, names: tuple[str, ...] | None = None, *, kinds: bool = False) -> dict[str, Pruned]:
+    """What each class would remove (module docstring); removes nothing."""
+    _sizes(run, "before", kinds)
+    found: dict[str, Pruned] = {}
+    for item in chosen(names):
+        with run.pool.connection() as connection:
+            blocked = item.blocked(connection)
+            found[item.name] = item.found(connection, run.now)
+        record: dict[str, Any] = {
+            "class": item.name,
+            "table": item.table,
+            "rows": found[item.name].events,
+            "bytes": found[item.name].bytes,
+            "reason": item.reason,
+        }
+        if blocked:
+            record["blocked"] = blocked
+        run.emit(record)
+    return found
+
+
+def apply(run: Run, names: tuple[str, ...], *, kinds: bool = False) -> tuple[dict[str, Pruned], int]:
+    """Remove the named classes (module docstring): what each removed and how many were skipped for a lock."""
+    if not names:
+        raise ValueError("--apply needs at least one --class")
     _sizes(run, "before", kinds)
     done: dict[str, Pruned] = {}
-    for phase in PHASES:
-        if phase not in phases:
-            continue
+    skipped = 0
+    for item in chosen(names):
+        batches = classes.Batches(
+            batch=run.settings.batch,
+            pause=run.pause,
+            lock_timeout_ms=run.settings.lock_timeout_ms,
+            fault=run.fault,
+        )
+        run.timings[item.name] = batches.timings
+        run.sizes[item.name] = batches.sizes
+        with run.pool.connection() as connection:
+            blocked = item.blocked(connection)
         started = time.monotonic()
-        done[phase] = STEPS[phase](run)
+        try:
+            done[item.name] = item.remove(run.pool, run.now, batches)
+        except psycopg.errors.LockNotAvailable:
+            skipped += 1
+            run.emit({"class": item.name, "table": item.table, "skipped": "lock_timeout"})
+            continue
         seconds = round(time.monotonic() - started, 3)
-        run.emit({"phase": phase, "removed": done[phase].events, "bytes": done[phase].bytes, "seconds": seconds})
+        removed = done[item.name]
+        record: dict[str, Any] = {
+            "class": item.name,
+            "table": item.table,
+            "removed": removed.events,
+            "bytes": removed.bytes,
+            "seconds": seconds,
+        }
+        if blocked:
+            record["blocked"] = blocked
+        run.emit(record)
     _sizes(run, "after", kinds)
-    return done
+    return done, skipped

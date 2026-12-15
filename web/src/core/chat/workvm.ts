@@ -4,7 +4,9 @@
 //   (`body_workvm_run`, `body_workvm_state`: every field required except the optional `log`, `resources`, `output`
 //   and command measures of a run and `requested_at` of a state, no other field); anything else is null and the chat
 //   shows a neutral row;
-// - `resourcesText`: the size a job got and why (ADR-390) as a translation key and its values;
+// - `resourcesText`: the size a job got and why (ADR-390) as a translation key and its values; `sizeText`: the size
+//   of a VM - its cores, in packages of 1 CPU core, 2 GiB RAM, 15 GiB disk (owner rule of 2026-12-14), or the old size name of a
+//   record written before (history);
 // - `latestRuns`: a job (and a test run, `testrun.ts`) is written when it starts and again when it is final; the
 //   timeline keeps only the latest item per `job_id` / `run_id`, so a running item is replaced by the final one;
 // - `workvmRuntime`: the runtime of a set of work VMs (KONZEPT idea 46): `runtime_ms` of a VM's `deleted` or
@@ -28,6 +30,7 @@ import {
   logRef,
   matches,
   nullable,
+  oldSize,
   oneOf,
   pattern,
   resources,
@@ -35,6 +38,7 @@ import {
   text,
   time,
   type WorkvmResources,
+  type WorkvmSize,
 } from './shape';
 import { parseTestRun, TEST_RUN_KIND } from './testrun';
 import { FINAL_STATES, type OperationRow } from '../store/slices/operations';
@@ -79,7 +83,8 @@ export interface WorkvmRun extends CommandMeasures {
    * 2026-12-12, `body_workvm_run`). */
   readonly output?: string;
   readonly output_bytes: number;
-  /** The complete output as an encrypted log object when it was longer than `output` (optional, ADR-080 §3). */
+  /** The log reference when the output was longer than the event keeps (optional, ADR-080): its size and where it
+   * stays, or an encrypted log object the hub stored before 2026-12-12. */
   readonly log?: LogRef | null;
   /** The declared need, the size and the reason of an `exec` job (optional, ADR-390). */
   readonly resources?: WorkvmResources;
@@ -89,7 +94,9 @@ export interface WorkvmState {
   readonly workvm_id: string;
   readonly state: VmState;
   readonly scope: 'task' | 'session';
-  readonly size: 'standard' | 'large' | 'xlarge';
+  /** The size name of a state written before the VM packages (history); a state written since names only its cores,
+   *  memory and disk. */
+  readonly size?: WorkvmSize;
   readonly cpus: number;
   readonly memory_mib: number;
   readonly disk_gib: number;
@@ -122,11 +129,11 @@ const RUN_SHAPE: Readonly<
 };
 const RUN_OPTIONAL = { log: logRef, resources, output: text(65536), ...COMMAND_MEASURES };
 
-const STATE_SHAPE: Readonly<Record<Exclude<keyof WorkvmState, 'requested_at'>, Check>> = {
+const STATE_SHAPE: Readonly<Record<Exclude<keyof WorkvmState, 'requested_at' | 'size'>, Check>> = {
   workvm_id: workvmId,
   state: oneOf(...VM_STATES),
   scope: oneOf('task', 'session'),
-  size: oneOf('standard', 'large', 'xlarge'),
+  // up to 64: a VM of the old size names had up to 16 cores
   cpus: integer(1, 64),
   memory_mib: integer(512, 262144),
   disk_gib: integer(1, 4096),
@@ -143,16 +150,31 @@ export const parseWorkvmRun = (body: unknown): WorkvmRun | null =>
 
 /** A `workvm.state` body, or null when it does not follow the contract. */
 export const parseWorkvmState = (body: unknown): WorkvmState | null =>
-  matches(body, STATE_SHAPE, { requested_at: time }) ? (body as unknown as WorkvmState) : null;
+  matches(body, STATE_SHAPE, { requested_at: time, size: oldSize }) ? (body as unknown as WorkvmState) : null;
+
+/** How the size of a VM is named: `workvm.state.size.cores` with its cores for a record of the VM packages (owner rule
+ *  of 2026-12-14), the label of its old size name for a record written before (history). */
+export interface SizeText {
+  readonly key: string;
+  readonly values: Readonly<Record<string, number>>;
+}
+
+export function sizeText(record: { readonly size?: WorkvmSize; readonly cpus?: number }): SizeText {
+  if (record.size !== undefined) return { key: `workvm.state.size.${record.size}`, values: {} };
+  return { key: 'workvm.state.size.cores', values: { cpus: record.cpus ?? 0 } };
+}
 
 /**
- * The line of a job's `resources` (ADR-390): which text (`workvm.resources.<reason>`), the size (shown by its label
- * `workvm.state.size.*`; its CPUs and memory are the work VM's own, which `workvm.state.resources` shows) and what the
- * declaration asks for.
+ * The line of a job's `resources` (ADR-390): which text (`workvm.resources.<reason>`), the size (`sizeText`; its CPUs
+ * and memory are the work VM's own, which `workvm.state.resources` shows) and what the declaration asks for.
  */
 export interface ResourcesText {
-  readonly key: 'workvm.resources.declared' | 'workvm.resources.not_declared' | 'workvm.resources.enlarged';
-  readonly size: WorkvmResources['size'];
+  readonly key:
+    | 'workvm.resources.declared'
+    | 'workvm.resources.not_declared'
+    | 'workvm.resources.enlarged'
+    | 'workvm.resources.requested';
+  readonly size: SizeText;
   /** The declaration: `path:line` of each, what it asks for; null without one. */
   readonly need: {
     readonly sources: string;
@@ -167,9 +189,11 @@ export function resourcesText(given: WorkvmResources): ResourcesText {
   return {
     key:
       declared === null
-        ? 'workvm.resources.not_declared'
+        ? given.reason === 'requested'
+          ? 'workvm.resources.requested'
+          : 'workvm.resources.not_declared'
         : `workvm.resources.${given.reason === 'enlarged' ? 'enlarged' : 'declared'}`,
-    size: given.size,
+    size: sizeText(given),
     need:
       declared === null
         ? null

@@ -72,7 +72,7 @@ class Intercept(httpx.AsyncBaseTransport):
         return found if found is not None else await self.inner.handle_async_request(request)
 
     async def aclose(self) -> None:
-        await self.inner.aclose()
+        await self.inner.close()  # this transport is the test's own: closing it ends the shared one too
 
 
 def intercept(r: R10, github: Any, answer: Callable[[httpx.Request], httpx.Response | None]) -> None:

@@ -32,6 +32,7 @@ ENTRY = {
     "owner_id": "01a1ee56-5e00-7005-8f1b-340691d99f05",
     "model_access_pref": "api_key",
     "model_id_pref": None,
+    "vm_cpus": 4,
     "agent_program": "antigravity-cli",
     "program": PROGRAM,
 }

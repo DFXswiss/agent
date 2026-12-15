@@ -33,9 +33,17 @@
 // | `support.people` | "A person joined DFX support …" / "A person left DFX support …" | `{change, user}` |
 // | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
 //   now" (no org, 2026-12-01) | `{blocker, subscription, cause}` |
+// | `monitor.alert` | "The monitor of task Y is degraded: …" / "… has reported no run for a while" / "… was paused: too
+//   many wake-ups …" / "… was paused: the daily cost cap …" / "… runs again" (ADR-940 section 7; without a known event:
+//   "The monitor of task Y reports") | `{event}` |
 // | `host.waiting` | "A session of task Y wants your laptop – switch the laptop bridge on" (ADR-904 stage S4b) |
 //   `{operation}` |
 // | `message.direct` | "New message from Z in X" (ADR-1050 C5; the target is the conversation with Z) | `{from, message}` |
+// | `pr.conflict_unfixable` | "Task Y: a merge conflict could not be fixed automatically: <reason> – its pull requests
+//   show the next step" (ADR-1088 section 8; without a known reason the sentence without it) | `{order_id, pull_id,
+//   reason}` |
+// | `model.access_none` | "No subscription of X is usable until 21:40 – sessions on them wait" (to its admins, once per
+//   outage; without a known release: "… for an unknown time") | `{until}` |
 //
 // A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
 // are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of confidential objects; unknown kinds get a
@@ -45,6 +53,7 @@
 import { isRecord } from '../registry';
 import { reasonKey } from '../attention/view';
 import { selectDirectory, selectTitle } from '../tasks/directory';
+import { keyedTitle } from '../work/label';
 import { agentName } from '../store/slices/agents';
 import { newestByRef } from '../tasks/org-events';
 import { MILESTONE_PROFILE } from '../work/kinds';
@@ -57,6 +66,7 @@ import {
   SUBSCRIPTION_KIND,
 } from '../store/slices/notifications';
 import { ASSIGNED } from '../store/slices/attention';
+import { AUTO_FIX_REASONS } from '../store/slices/pulls';
 import type { StoreState } from '../store/store';
 import { boardPath } from '../whiteboards/location';
 import { DIRECT_MESSAGES } from '../work/features';
@@ -103,6 +113,18 @@ export interface Message {
   readonly reason?: string;
   /** The access kinds of a `model.switched` the UI names as `from` and `to`, and the release it formats as `time`. */
   readonly switched?: ModelSwitched;
+  /** Unix ms of the release a `model.access_none` names, which the UI formats as `time`. */
+  readonly until?: number;
+}
+
+/** No subscription of the organization is usable until the release, or for an unknown time (to its admins, once per
+ *  outage); the hub's detail is `{until}` (null when unknown) and its target the organization's home. */
+export const ACCESS_NONE_KIND = 'model.access_none';
+
+/** The release a `model.access_none` row names (its detail), null without one. */
+export function accessNoneUntil(row: Pick<NotificationRow, 'detail'>): number | null {
+  const at = Date.parse(detailText(row, 'until'));
+  return Number.isFinite(at) ? at : null;
 }
 
 /** The access kinds a switch names: those of `model_access` and `operator` (an operator subscription, ADR-081). */
@@ -142,12 +164,23 @@ export const REPLY_KIND = 'task.reply';
  *  `{setting, error}` and its target `org_skills` (the page "Organization skills" of that organization). */
 export const SKILLS_KIND = 'skills.failed';
 
+/** A brake of a monitor, a stale monitor or its recovery (ADR-940 section 7); the hub's detail is `{event}` and its
+ *  target the task. */
+export const MONITOR_KIND = 'monitor.alert';
+
+/** The events of a `monitor.alert` (`agent_hub.notifications.view.MONITOR_EVENTS`). */
+export const MONITOR_EVENTS = ['degraded', 'stale', 'wake_cap', 'cost_cap', 'recovered'];
+
 /** A session waits for the owner's laptop bridge (ADR-904 stage S4b); the hub's detail is `{operation}` and its target
  *  the task. */
 export const HOST_WAITING_KIND = 'host.waiting';
 
 /** A direct message from another member of the organization (ADR-1050 C5); the hub's detail is `{from, message}`. */
 export const DIRECT_KIND = 'message.direct';
+
+/** The hub could not order the fix of a merge conflict (ADR-1088 section 8, feature `auto_fix_conflicts`); the hub's
+ *  detail is `{order_id, pull_id, reason}`. */
+export const CONFLICT_UNFIXABLE_KIND = 'pr.conflict_unfixable';
 
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
@@ -237,12 +270,34 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       const check = detailText(row, 'blocker') === 'human_check';
       return { key: `notifications.text.subscription.${check ? 'check' : 'login'}`, params: {} };
     }
+    case CONFLICT_UNFIXABLE_KIND: {
+      // the reason the hub could not order the fix (ADR-1088 section 8); the step stands on the pull request's row
+      const reason = detailText(row, 'reason');
+      if (!(AUTO_FIX_REASONS as readonly string[]).includes(reason)) {
+        return { key: 'notifications.text.pr.conflict_unfixable', params: { task, org } };
+      }
+      return {
+        key: 'notifications.text.pr.conflict_unfixable.reason',
+        params: { task, org },
+        reason: `notifications.conflict-fix.${reason}`,
+      };
+    }
     case 'model.switched': {
       const switched = switchedOf(row);
       if (switched === null) return { key: 'notifications.text.model.switched', params: { task, org } };
       const key =
         switched.until === null ? 'notifications.text.model.switched.to' : 'notifications.text.model.switched.until';
       return { key, params: { task, org }, switched };
+    }
+    case ACCESS_NONE_KIND: {
+      const until = accessNoneUntil(row);
+      if (until === null) return { key: 'notifications.text.model.access_none', params: { org } };
+      return { key: 'notifications.text.model.access_none.until', params: { org }, until };
+    }
+    case MONITOR_KIND: {
+      const event = detailText(row, 'event');
+      const known = MONITOR_EVENTS.includes(event) ? event : 'unknown';
+      return { key: `notifications.text.monitor.${known}`, params: { task, org } };
     }
     case 'milestone.at_risk':
     case 'milestone.overdue':
@@ -334,20 +389,28 @@ function deviceLabel(state: StoreState, org: string, device: string): string | n
   return label;
 }
 
-const named = new WeakMap<object, WeakMap<object, WeakMap<object, WeakMap<NotificationRow, Names>>>>();
+/** Nested caches, one level per slice the names depend on, then the row. */
+type Level = WeakMap<object, Level | Names>;
+const named: Level = new WeakMap();
 
 /**
  * The decrypted names a notification refers to (null where not read yet or not readable); the same object while the
- * `events`, `agents` and `support` slices and the row are unchanged (a stable selector for `useStore`).
+ * `events`, `agents` and `support` slices, the task rows, the hub's configuration (the switch of work management), the
+ * organizations' logs (who can open the sealed names) and the row are unchanged (a stable selector for `useStore`).
  */
 export function notificationNames(state: StoreState, row: NotificationRow): Names {
-  const byAgents = named.get(state.events) ?? new WeakMap<object, WeakMap<object, WeakMap<NotificationRow, Names>>>();
-  named.set(state.events, byAgents);
-  const bySupport = byAgents.get(state.agents) ?? new WeakMap<object, WeakMap<NotificationRow, Names>>();
-  byAgents.set(state.agents, bySupport);
-  const byRow = bySupport.get(state.support) ?? new WeakMap<NotificationRow, Names>();
-  bySupport.set(state.support, byRow);
-  const known = byRow.get(row);
+  const path: object[] = [state.events, state.agents, state.support, state.tasks.tasks, state.config, state.orgs];
+  let level = named;
+  for (const key of path) {
+    let next = level.get(key) as Level | undefined;
+    if (next === undefined) {
+      next = new WeakMap();
+      level.set(key, next);
+    }
+    level = next;
+  }
+  const byRow = level;
+  const known = byRow.get(row) as Names | undefined;
   if (known !== undefined) return known;
   const names = readNames(state, row);
   byRow.set(row, names);
@@ -382,7 +445,8 @@ function readNames(state: StoreState, row: NotificationRow): Names {
   return {
     org: directory.orgName,
     wg: row.wg_id === null ? null : (directory.workgroups.get(row.wg_id) ?? null),
-    task: title?.status === 'verified' ? title.text : null,
+    // work management on: the task's key (or handle) before its title (ADR-906 section 2; WM-06)
+    task: title?.status === 'verified' ? keyedTitle(state, row.task_id!, title.text) : null,
     subject,
     agent: null,
     ...(MILESTONE_KINDS.includes(row.kind) && { milestone: milestoneTitle(state, row) }),

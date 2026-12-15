@@ -1,6 +1,6 @@
 # ADR-1035: The central repository overview
 
-Status: Accepted (2026-12-12)
+Status: Accepted (2026-12-12); amended by [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (2026-12-14)
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -10,6 +10,20 @@ Status: Accepted (2026-12-12)
   Behind the feature switch `repo_overview` (`src/agent_hub/features.json`).
 
 (Numbered after its pull request, `adr/README.md`.)
+
+Amended 2026-12-14 (owner decision of that day, pull request #1137): the hub itself reads the pull requests of the core repositories of `docs/a38.md` with a read-only GitHub App and keeps their state in the clear.
+Sections 1 to 5, 9 and 10 of this ADR are retired by ADR-1137 (`agent-platform repo watch add` and the watched list are gone; the owner's steps are those of the runbook `hub-operation.md` section 2.1).
+Of sections 6 to 8, ADR-1137 section 9 names each part; in short:
+
+- Stays: the counting rule, the classes `release`, `superseded`, `draft`, `conflict`, `red` and `waiting`, the counts and `blocked`; the page `/o/:org/repos` with its table, total row, summary figures, list and filters; the CLI `agent-platform repo overview` and its options.
+- Replaced:
+  - the classes decided by the executor → computed by the hub at write time (ADR-1137 section 5);
+  - class 6 `ready`, its count and the filter value `ready` → `merge_ready` (ADR-1137 section 5);
+  - the task join over `pr_link` tags → the clear join of ADR-1137 section 6;
+  - the address `:watch` → `/o/:org/repos/:owner/:name`;
+  - the frame `repo_overview` per workgroup → the frame `pulls` `{org_id}`;
+  - `GET /v1/orgs/{org}/repo-overview` with `watch=`, the watched list and the opening with workgroup keys → the clear routes per organization of ADR-1137 section 7.
+- Retired: `/o/:org/repos/manage`.
 
 ## Context
 
@@ -22,6 +36,7 @@ for pull requests linked to tasks.
 
 The hub cannot read GitHub (it holds no credential, rule [E-62](../KONZEPT.md#e-62)) and stores no repository, commit, pull request number or
 text in the clear (04-crypto.md section 7; ADR-608 for links, ADR-798 A1.3a for webhook deliveries).
+Changed by rule E-83 (2026-12-14) for the core repositories: the hub reads their pull requests itself and keeps them in the clear (ADR-1137).
 The central
 executor holds the credentials, the workgroup keys of the organizations it serves and the platform key the webhook
 deliveries are sealed for (ADR-538, ADR-798 addendum 1).
@@ -167,8 +182,11 @@ The class of an open pull request, the first that applies:
 3. `draft`;
 4. `conflict`: GitHub reports `mergeable` `CONFLICTING`;
 5. `red`: the CI rollup of the head is `FAILURE` or `ERROR`;
-6. `ready`: CI `SUCCESS` (or no checks), mergeable, review not `CHANGES_REQUESTED`;
-7. `waiting`: everything else (CI running, mergeable unknown, changes requested).
+6. `merge_ready`: open and not a draft, `mergeable` clean for the current head and base, CI `success` on the head, and Review 1 and Review 2 (or the one-review waiver of `.github/pr-guard.json`) naming the current head without defects.
+   Amended 2026-12-14 by [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 5 (the owner's rule): it replaces `ready` (CI `SUCCESS` or no checks, mergeable, review not `CHANGES_REQUESTED`);
+7. `waiting`: everything else (CI running, mergeable unknown, a review missing or with defects).
+
+The count `ready` of this section is the count `merge_ready` since that amendment; GitHub's `reviewDecision` decides no class.
 
 `counted` is true for a pull request that is no release pull request and whose base is `develop`, or the default
 branch in a repository without `develop` (the owner's counting rule).
@@ -243,9 +261,27 @@ that file in its own pull request.
 3. The identity of the workgroup must read every listed repository (the DFX GitHub App installed on them, or the
    admin's account a collaborator of the private ones); an entry it cannot read shows its error.
 
+## Amendment 1: a personal ignore list (2026-12-14)
+
+The owner, 2026-12-14: a person leaves pull requests they chose to ignore out of their own repository overview, in the agent tool and on the web, and later out of their own notices.
+[ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) ("Coordination with open pull requests") re-keys the list from the tags the client computed and sealed onto the hub's own row of the pull request, `hub.core_pull`, and lets the hub filter the ignored ones out of the reader's answer; this amendment is written as re-keyed.
+
+- `hub.core_pull_ignore` (migration `20261214222314_core_pull_ignore`) keeps one row per person and pull request of a core repository, on its row of `hub.core_pull`.
+- Removing a row sets `removed_at` (rule [E-66](../KONZEPT.md#e-66)); ignoring the pull request again adds a new row.
+- `GET /v1/orgs/{org}/pulls/ignores`, `POST /v1/orgs/{org}/pulls/ignores {repo, number}` (`owner/name` or the alias) and `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` are open to every member of the organization, each only for their own rows (at most 500 active rows per person and organization).
+  A row of a repository no longer listed is kept and counted, and listed again once the repository is.
+- They are audited as `pull_ignore.add` and `pull_ignore.remove`; the list is the read `read.org.pull_ignores`.
+- The reads of ADR-1137 section 7 are the caller's: `GET /v1/orgs/{org}/pulls/summary` leaves the caller's ignored open pull requests out of the counts and totals and names per repository and in total how many it left out (`ignored`); the counts are thereby per person, and the hub still counts them (rule [E-58](../KONZEPT.md#e-58)) in its one statement.
+- `GET /v1/orgs/{org}/pulls` and `GET /v1/orgs/{org}/pulls/changes` leave them out with `ignored=0`, the default, and list only them with `ignored=1` (the list: release or not, unless `release` or `class` says otherwise), in the statement itself, so a page, `more` and `next` count only what the caller gets.
+- `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers an ignored pull request as well; every pull request says whether the caller ignores it (`ignored`).
+- `agent-platform repo ignore add|remove|list --org <org> <owner/name>#<n>` names a pull request by its repository and number.
+- The page `/o/:org/repos` offers "Ignore", "Unignore" and "Show ignored" once it reads the routes of ADR-1137 section 7; until then the agent tool is the only client (`agent-parity.md`, action `pull-ignores`).
+- The overview sends no notices today, so there is no notice to filter yet; notices of the core pull requests leave a person's ignored ones out from their first version.
+
 ## Rejected alternatives
 
 - **The hub reads GitHub itself**: the hub holds no credential (rule [E-62](../KONZEPT.md#e-62)) and must not see repositories in the clear.
+  Chosen after all by the owner's decision of 2026-12-14 (rule E-83, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)) for the core repositories.
 - **One sealed snapshot per repository**: the hub could not count, total or filter (the client would compute figures,
   E-58), and every change would store the whole repository again (some 30 KB each, several hundred times a day per
   busy repository, kept forever by E-66).

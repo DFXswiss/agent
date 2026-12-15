@@ -10,11 +10,13 @@ secrets). A migration file that breaks a rule adds the rule and every file that 
 operator must see which files to fix. The files are numbered `0001`... or carry an ID (ADR-504,
 `agent_hub.db.migration_files`); the applied versions are a set, and `hub.schema_version.version` is widened to
 `bigint` by the run itself. `agent-hub migrate --plan` (`run_plan`) only reads: the applied and the pending
-migrations, late ones marked (ADR-504 section 9).
+migrations, late ones marked (ADR-504 section 9). A migration of `RECORDED_ONLY` is stored as applied without running
+its text while the migration that undoes it is loaded too (ADR-111 addendum 2026-12-14).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from importlib import resources
 from importlib.resources.abc import Traversable
@@ -33,14 +35,32 @@ from agent_core.record.connection import (
 from agent_hub.db.migration_files import MigrationFile, MigrationFileError, load, version_text
 
 __all__ = [
+    "RECORDED_ONLY",
     "Migration",
     "MigrationChecksumMismatch",
     "MigrationFileError",
     "load_migrations",
     "pending",
+    "recorded_only",
     "run_migrate",
     "run_plan",
 ]
+
+RECORDED_ONLY: tuple[tuple[str, str, str], ...] = (
+    (
+        "20261214104832_drop_unneeded_archives",
+        "0a120e49f47b8dee70c9eb9215d3998fc353982e069ce2aa96eba8710dd4969e",
+        "20261214151831_restore_archives",
+    ),
+)
+"""Migrations that a run records in `hub.schema_version` without running their text: (stem, checksum, the migration
+that undoes it). `20261214104832_drop_unneeded_archives` (#1133) drops the six archives of
+`20261210092541_removed_archives` with all their rows, and `20261214151831_restore_archives` creates them again,
+empty; in one run the drop would only lose the rows (ADR-111 addendum 2026-12-14, the owner's decision R2: production
+never runs the full drop). So when both files are loaded and the drop is pending, the run stores its row with its
+version, name and checksum like any applied migration and runs nothing of it; the restore then changes nothing where
+the archives exist. DEV and STG ran the drop before this rule. A file of the drop with other bytes is not matched and
+runs."""
 
 OWNER_VARIABLE = "AGENT_HUB_OWNER_DATABASE"
 WRITER_VARIABLE = "AGENT_HUB_DATABASE"
@@ -111,9 +131,34 @@ def load_migrations(directory: Traversable | None = None) -> list[Migration]:
     return load(default_directory() if directory is None else directory)
 
 
+_PLACEHOLDER = re.compile(r"\{\{|\}\}|\{(database|writer)\}")
+"""What `compose` replaces in the text of a migration: `{{` and `}}` (one brace each) and the two placeholders."""
+
+
 def compose(migration: Migration, database: str, writer: str) -> sql.Composed:
-    """The text of a migration with `{database}` and `{writer}` bound as identifiers (`{{`/`}}` are braces)."""
-    return sql.SQL(migration.text).format(database=identifier(database), writer=identifier(writer))
+    """The text of a migration with `{database}` and `{writer}` bound as identifiers; `{{` and `}}` are one brace each,
+    and every other brace stays as written, for example the quantifier of a regular expression (`{0,15}`).
+
+    `sql.SQL(text).format(...)` read such a quantifier as a placeholder and failed before any statement ran (#1085,
+    `20261214092727_device_vm_class`). For every migration it accepted this gives the same statement text; a field with
+    a format spec or conversion (`{writer:}`, `{writer!r}`), which no migration uses, now stays as written.
+    """
+    values = {"database": identifier(database), "writer": identifier(writer)}
+    text = migration.text
+    parts: list[sql.Composable] = []
+    start = 0
+    for match in _PLACEHOLDER.finditer(text):
+        parts.append(sql.SQL(text[start : match.start()]))
+        token = match.group(0)
+        if token == "{{":
+            parts.append(sql.SQL("{"))
+        elif token == "}}":
+            parts.append(sql.SQL("}"))
+        else:
+            parts.append(values[match.group(1)])
+        start = match.end()
+    parts.append(sql.SQL(text[start:]))
+    return sql.Composed(parts)
 
 
 def pending(migrations: list[Migration], applied: Iterable[tuple[int, str, str]]) -> list[Migration]:
@@ -136,6 +181,18 @@ def pending(migrations: list[Migration], applied: Iterable[tuple[int, str, str]]
     if any(not migration.is_id and migration.version < newest for migration in todo):
         raise MigrationChecksumMismatch()
     return todo
+
+
+def recorded_only(migrations: list[Migration]) -> frozenset[int]:
+    """The versions of `RECORDED_ONLY` that a run with these files records without running: the file has the stem and
+    checksum named there, and the migration that undoes it is loaded as well."""
+    stems = {migration.stem for migration in migrations}
+    return frozenset(
+        migration.version
+        for migration in migrations
+        for stem, checksum, undone_by in RECORDED_ONLY
+        if (migration.stem, migration.checksum) == (stem, checksum) and undone_by in stems
+    )
 
 
 def _failed(step: str, detail: str = "") -> tuple[str, int]:
@@ -250,10 +307,12 @@ def _run(owner: ConnectionString, writer: str, migrations: list[Migration], lock
                 if not todo:
                     return f"unchanged {len(migrations)}", 0
                 _check_writer_exists(connection, writer)
+                skipped = recorded_only(migrations)
                 for migration in todo:
                     if migration.is_id:
                         widen_version_column(connection)
-                    connection.execute(compose(migration, owner.database, writer))
+                    if migration.version not in skipped:
+                        connection.execute(compose(migration, owner.database, writer))
                     connection.execute(
                         "INSERT INTO hub.schema_version (version, name, checksum, applied_at)"
                         " VALUES (%s, %s, %s, pg_catalog.now())",

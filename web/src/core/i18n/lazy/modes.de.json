@@ -13,6 +13,7 @@
   "way.sentence": "aus der Anweisung",
   "way.inherited": "weitergegeben von Task #{number}",
   "way.inherited.unknown": "weitergegeben von einer anderen Task",
+  "way.inherited.key": "weitergegeben von Task {key}",
   "off": "Ausschalten",
   "off.label": "{title} ausschalten",
   "on.label": "Arbeitsweise einschalten",

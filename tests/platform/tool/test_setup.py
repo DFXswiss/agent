@@ -39,7 +39,7 @@ def private_org(hub: HubFake, user: User) -> str:
 
 
 def team(tool: Tool, name: str = "Acme") -> str:
-    code, document = tool.run("org", "create", "--name", name)
+    code, document = tool.run("org", "create", "--session-vm-cpus", "4", "--name", name)
     assert code == 0, document
     return str(document["org_id"])
 
@@ -167,11 +167,11 @@ def test_org_list_create_show(tool: Tool, hub: HubFake, account: User) -> None:
 def test_org_create_needs_a_display_name(tool: Tool, hub: HubFake) -> None:
     user = hub.add_user(private_org=False)
     pair_user(tool, hub, user)
-    assert tool.run("org", "create", "--name", "Acme")[1]["reason"] == "display_name_missing"
-    created = tool.run("org", "create", "--name", "Acme", "--display-name", " Bea ")[1]
+    assert tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Acme")[1]["reason"] == "display_name_missing"
+    created = tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", " Bea ")[1]
     shown = tool.run("org", "show", "--org", created["org_id"])[1]
     assert shown["members"][0]["name"] == "Bea"
-    assert tool.run("org", "create", "--name", " ")[1]["error"] == "invalid_argument"
+    assert tool.run("org", "create", "--session-vm-cpus", "4", "--name", " ")[1]["error"] == "invalid_argument"
 
 
 def test_org_create_in_german(tool: Tool, hub: HubFake, account: User) -> None:
@@ -183,7 +183,7 @@ def test_org_create_in_german(tool: Tool, hub: HubFake, account: User) -> None:
 
 def test_org_create_answer_must_match(tool: Tool, hub: HubFake, account: User) -> None:
     hub.hooks[("POST", "/v1/orgs")] = lambda b, r: (200, {"org_id": "x", "default_wg": "y"})
-    assert tool.run("org", "create", "--name", "Acme")[1]["reason"] == "response_invalid"
+    assert tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Acme")[1]["reason"] == "response_invalid"
 
 
 def test_org_show_of_an_unknown_org(tool: Tool, account: User) -> None:
@@ -229,8 +229,8 @@ def test_bad_log_pages(
 def test_log_pages_are_followed(tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(account_module, "PAGE", 1)
     org = team(tool)
-    tool.run("wg", "create", "--org", org, "--name", "One")
-    tool.run("wg", "create", "--org", org, "--name", "Two")
+    tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "One")
+    tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Two")
     assert len(tool.run("wg", "list", "--org", org)[1]["workgroups"]) == 3
     original = hub.r_log
 
@@ -324,7 +324,7 @@ def test_names_of_non_admins_and_wrong_refs_are_ignored(tool: Tool, hub: HubFake
 
 def test_invite_and_join(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     org = team(tool)
-    wg = tool.run("wg", "create", "--org", org, "--name", "Research")[1]["wg_id"]
+    wg = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")[1]["wg_id"]
     invited = tool.run("org", "invite", "--org", org, "--role", "admin", "--wg", f"{wg}:read")[1]
     assert invited["secret_fields"] == ["invite_link"]
     assert invited["invite_link"].startswith(f"{hub.origin}/invite#")
@@ -555,7 +555,7 @@ def test_invite_refusals(tool: Tool, hub: HubFake, account: User, tmp_path: Path
     other_tool.run("org", "join", stdin=invited["invite_link"])
     for argv in (
         ["org", "invite", "--org", org],
-        ["wg", "create", "--org", org, "--name", "X"],
+        ["wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "X"],
         ["device", "assign", "--wg", hub.orgs[org].log.state.default_wg],
     ):
         assert other_tool.run(*argv)[1]["error"] == "not_admin", argv
@@ -588,7 +588,7 @@ def test_foreign_wraps_are_ignored(tool: Tool, hub: HubFake, account: User) -> N
     hub.wraps = [wrap for wrap in hub.wraps if not (wrap["scope_id"] == org and wrap["recipient_id"] == account.id)]
     hub.add_wrap(stranger, WrapSlot(ORG, org, 1, account.id), account.identity.kem_public(), b"s" * 32)
     assert tool.run("org", "invite", "--org", org)[1]["reason"] == "epoch_stale"
-    assert tool.run("wg", "create", "--org", org, "--name", "R")[1]["reason"] == "epoch_stale"
+    assert tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "R")[1]["reason"] == "epoch_stale"
     hub.hooks[("GET", "/v1/wraps")] = lambda b, r: (200, {"wraps": "x"})
     assert tool.run("org", "invite", "--org", org)[1]["reason"] == "response_invalid"
 
@@ -639,8 +639,8 @@ def test_wg_grant_follows_the_web(tool: Tool, hub: HubFake, account: User, tmp_p
     """`grantPlan`: neither the default nor an archived workgroup (`forbidden`); nothing to do for the same access."""
     org = team(tool)
     default = hub.orgs[org].log.state.default_wg
-    research = tool.run("wg", "create", "--org", org, "--name", "Research")[1]["wg_id"]
-    old = tool.run("wg", "create", "--org", org, "--name", "Old")[1]["wg_id"]
+    research = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")[1]["wg_id"]
+    old = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Old")[1]["wg_id"]
     invited = tool.run("org", "invite", "--org", org)[1]
     other_tool = make_tool(tmp_path / "other")
     bob = hub.add_user(display_name="Bob")
@@ -662,9 +662,15 @@ def test_wg_grant_follows_the_web(tool: Tool, hub: HubFake, account: User, tmp_p
 def test_wg_create_seq_conflict_gives_up(tool: Tool, hub: HubFake, account: User) -> None:
     org = team(tool)
     hub.hooks[("POST", f"/v1/orgs/{org}/log")] = lambda b, r: (409, {"error": "seq_conflict"})
-    assert tool.run("wg", "create", "--org", org, "--name", "R")[1]["hub_error"] == "seq_conflict"
+    assert (
+        tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "R")[1]["hub_error"]
+        == "seq_conflict"
+    )
     hub.hooks[("POST", f"/v1/orgs/{org}/log")] = lambda b, r: (200, {"head": {"seq": 99, "hash": "x"}})
-    assert tool.run("wg", "create", "--org", org, "--name", "R")[1]["reason"] == "response_invalid"
+    assert (
+        tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "R")[1]["reason"]
+        == "response_invalid"
+    )
 
 
 # --- platform device ---
@@ -972,6 +978,114 @@ def test_diagnose_a_session_that_does_not_get_its_prompt(
     if reason == "session_start_stuck":
         assert "agent-platform session stop" in found["next"]
         assert document["healthy"] is False
+
+
+_IDLE = "01a1ee56-5e00-7242-9e24-f87629ad2979"
+_WORKING = "01a1ee56-5e00-7242-9e24-f87629ad297a"
+_PAUSED = "01a1ee56-5e00-7242-9e24-f87629ad297b"
+_HELD = "01a1ee56-5e00-7242-9e24-f87629ad297d"
+_CREDIT = "01a1ee56-5e00-7242-9e24-f87629ad297e"
+_BUDGET = "01a1ee56-5e00-7242-9e24-f87629ad297f"
+
+
+def _queued(state: str, received: _Ago, session: str = _IDLE, **extra: Any) -> dict[str, Any]:
+    return {
+        "event_id": "01a1ee56-5e00-7242-9e24-f87629ad2978",
+        "state": state,
+        "received_at": received,
+        "session_id": session,
+        **extra,
+    }
+
+
+def _late(reason: str, session: str = _IDLE, state: str = "waiting") -> dict[str, Any]:
+    return _queued(state, _at(400), session, undelivered={"since": _at(100), "reason": reason})
+
+
+@pytest.mark.parametrize(
+    ("queue", "reason"),
+    [
+        # 2026-12-15: a prompt to an idle session waited minutes on a device whose delivery was held up
+        ({"prompts": [_queued("waiting", _at(240))]}, "prompt_undelivered"),
+        ({"prompts": [_queued("waiting", _at(30)), _late("not_taken")]}, "prompt_undelivered"),
+        ({"prompts": [_late("session_paused", _PAUSED)]}, "prompt_undelivered"),
+        # a session paused without a holding reason (here `user_paused`) does not hold its prompts on purpose
+        ({"prompts": [_queued("waiting", _at(240), _PAUSED)]}, "prompt_undelivered"),
+        # a session in a quota wait or a credit or budget stop holds its prompts on purpose: no finding before five
+        # minutes (no mark yet) or after them (the hub's `session_held`, or no mark at all)
+        ({"prompts": [_queued("waiting", _at(240), _HELD)]}, "task_running"),
+        ({"prompts": [_queued("waiting", _at(240), _CREDIT), _queued("waiting", _at(240), _BUDGET)]}, "task_running"),
+        ({"prompts": [_late("session_held", _HELD)]}, "task_running"),
+        ({"prompts": [_queued("waiting", _at(400), _HELD)]}, "task_running"),
+        # a follow-up behind a running turn waits on purpose, also past five minutes (`session_working`)
+        ({"prompts": [_queued("waiting", _at(240), _WORKING)]}, "task_running"),
+        ({"prompts": [_late("session_working", _WORKING)]}, "task_running"),
+        # a device that is offline (the devices check names it), a session that holds its prompts on purpose, one
+        # that is not among the task's sessions, a delivery in progress or a withdrawal is no finding
+        ({"prompts": [_late("device_offline", state="waiting_for_device")]}, "task_running"),
+        ({"prompts": [_late("session_held", _PAUSED), _late("session_ending")]}, "task_running"),
+        ({"prompts": [_queued("waiting", _at(240), "01a1ee56-5e00-7242-9e24-f87629ad297c")]}, "task_running"),
+        ({"prompts": [_queued("waiting", _at(30))]}, "task_running"),
+        ({"prompts": [_queued("waiting_for_device", _at(240)), _queued("withdrawing", _at(240))]}, "task_running"),
+        ({"prompts": []}, "task_running"),
+        # rows that do not have the contract's form are left out
+        ({"prompts": "x"}, "task_running"),
+        ({"prompts": ["x", _queued("waiting", _at(240), received_at="garbage"), {"state": "waiting"}]}, "task_running"),
+    ],
+)
+def test_diagnose_a_prompt_that_does_not_reach_the_agent(
+    tool: Tool, hub: HubFake, account: User, queue: dict[str, Any], reason: str
+) -> None:
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    states = {
+        _IDLE: ("idle", None),
+        _WORKING: ("working", None),
+        _PAUSED: ("suspended", "user_paused"),
+        _HELD: ("suspended", "model_quota_exhausted"),
+        _CREDIT: ("suspended", "credit_exhausted"),
+        _BUDGET: ("suspended", "budget_exceeded"),
+    }
+    sessions = [
+        {"session": {"session_id": key, "state": state, "state_reason": reason}}
+        for key, (state, reason) in states.items()
+    ]
+    hub.tasks[task_id] = {"task": {"state": "idle"}, "sessions": [*sessions, "x", {"session": "x"}], "transitions": []}
+    answer = {"task_id": task_id, "withdrawals": [], **_resolved(queue)}
+    hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
+    document = tool.run("diagnose", "--task", task_id)[1]
+    found = document["findings"][-1]
+    assert found["reason"] == reason
+    if reason == "prompt_undelivered":
+        assert "agent-platform task queue" in found["next"]
+        assert document["healthy"] is False
+
+
+@pytest.mark.parametrize(
+    ("attention", "reason"),
+    [
+        # a model-quota wait reported with `session_wait` sets the hub's `wait_until` without a `state_reason`: the
+        # task's attention record names it (`quota_wait`, or `quota_choice` while DFX access could take over)
+        ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
+        ({"reason": "quota_choice", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
+        # a quota wait of another session, another reason or no record holds nothing
+        ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _PAUSED}, "prompt_undelivered"),
+        ({"reason": "idle", "ref_kind": None, "ref_id": None}, "prompt_undelivered"),
+        (None, "prompt_undelivered"),
+    ],
+)
+def test_diagnose_a_prompt_held_by_a_quota_wait(
+    tool: Tool, hub: HubFake, account: User, attention: dict[str, Any] | None, reason: str
+) -> None:
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    sessions = [
+        {"session": {"session_id": _IDLE, "state": "idle", "state_reason": None}},
+        {"session": {"session_id": _PAUSED, "state": "suspended", "state_reason": "user_paused"}},
+    ]
+    record = None if attention is None else {"task_id": task_id, **attention}
+    hub.tasks[task_id] = {"task": {"state": "idle"}, "sessions": sessions, "transitions": [], "attention": record}
+    answer = {"task_id": task_id, "withdrawals": [], **_resolved({"prompts": [_queued("waiting", _at(240))]})}
+    hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
+    assert tool.run("diagnose", "--task", task_id)[1]["findings"][-1]["reason"] == reason
 
 
 # --- the generic call, status, display name ---

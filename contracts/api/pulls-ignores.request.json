@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pulls-ignores.request.json",
+  "title": "GET /v1/orgs/{org}/pulls/ignores request",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/ignores (03-api.md section 4.20, ADR-1035 amendment 1 as ADR-1137 re-keys it): the caller's own active rows of pull requests of the listed core repositories, oldest first, at most 500, each with the pull request's repository, number, title and state",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

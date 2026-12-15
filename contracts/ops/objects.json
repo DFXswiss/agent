@@ -1150,7 +1150,10 @@
         "large",
         "xlarge"
       ],
-      "description": "standard 4 CPU/8 GiB/50 GiB, large 8/16/100, xlarge 16/32/200 (13-work-vm.md section 2)"
+      "description": "a size name of a stored record written before the VM packages (standard 4 CPU/8 GiB/50 GiB, large 8/16/100, xlarge 16/32/200): readable history only, never an input and never written into a new record; a request that names a size is refused with vm_size_invalid (13-work-vm.md section 2)"
+    },
+    "vm_cpus": {
+      "$ref": "../common.json#/$defs/vm_cpus"
     },
     "workvm_scope": {
       "type": "string",
@@ -1208,7 +1211,7 @@
     },
     "workvm_resources": {
       "type": "object",
-      "description": "the size a work VM job got and why (13-work-vm.md section 2.1, ADR-390): the declared need (null: no declaration), the chosen size, the reason (declared: the declaration chose it; not_declared: no declaration, standard or the VM the job ran on; enlarged: a smaller VM or requested size was replaced) and the sentence shown for it",
+      "description": "the size a work VM job got and why (13-work-vm.md section 2.1, ADR-390): the declared need (null: no declaration), the chosen number of packages cpus (a record names cpus; one written before the VM packages names a size instead: history only), the reason (requested: the request's cpus chose it; declared: the declaration chose it, the larger of both when both name one; enlarged: a smaller VM was replaced; not_declared: history only) and the sentence shown for it",
       "properties": {
         "declared": {
           "anyOf": [
@@ -1220,12 +1223,16 @@
             }
           ]
         },
+        "cpus": {
+          "$ref": "#/$defs/vm_cpus"
+        },
         "size": {
           "$ref": "#/$defs/workvm_size"
         },
         "reason": {
           "type": "string",
           "enum": [
+            "requested",
             "declared",
             "not_declared",
             "enlarged"
@@ -1240,7 +1247,6 @@
       },
       "required": [
         "declared",
-        "size",
         "reason",
         "message"
       ],
@@ -1248,9 +1254,10 @@
     },
     "params_workvm_request": {
       "type": "object",
+      "description": "cpus is required unless command carries a resource declaration with cpus; with both the larger number is taken (13-work-vm.md section 2.1); the runner refuses a missing or invalid size and a request that names size with vm_size_invalid before any other check",
       "properties": {
-        "size": {
-          "$ref": "#/$defs/workvm_size"
+        "cpus": {
+          "$ref": "#/$defs/vm_cpus"
         },
         "scope": {
           "$ref": "#/$defs/workvm_scope"
@@ -1281,6 +1288,7 @@
     },
     "result_workvm_request": {
       "type": "object",
+      "description": "the VM's capacity is cpus, memory_mib (2048 per core) and disk_gib; size names the size of a result written before the VM packages (history only, absent from a new result)",
       "properties": {
         "workvm_id": {
           "$ref": "#/$defs/workvm_id"
@@ -1327,7 +1335,6 @@
         "workvm_id",
         "state",
         "scope",
-        "size",
         "cpus",
         "memory_mib",
         "disk_gib",
@@ -1408,7 +1415,13 @@
           ]
         },
         "scope": {
-          "$ref": "#/$defs/workvm_scope"
+          "type": "string",
+          "enum": [
+            "task",
+            "session",
+            "workgroup"
+          ],
+          "description": "task or session (ADR-325), or workgroup: the Mac of the workgroup's booking the session now holds (ADR-1106; until is the booking's end, at least 24 hours after its start)"
         },
         "box": {
           "$ref": "#/$defs/mac_box"
@@ -1601,6 +1614,26 @@
         {
           "type": "object",
           "properties": {
+            "bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "kept": {
+              "type": "string",
+              "enum": [
+                "machine",
+                "nowhere"
+              ]
+            }
+          },
+          "required": [
+            "bytes",
+            "kept"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "object_id": {
               "$ref": "../common.json#/$defs/uuid"
             },
@@ -1626,7 +1659,7 @@
           "type": "null"
         }
       ],
-      "description": "the complete output as an encrypted log object (GET /v1/tasks/{task}/logs/{object}); truncated: only the last stored_bytes of bytes are kept"
+      "description": "the log of a run or job (ADR-080, addendum of 2026-12-12): the hub stores no full log - bytes is the full length of the output and kept where the complete output stays: machine (on the job's work VM or dedicated Mac while it lives, read with workvm_output and an offset) or nowhere (a test run or CI check: its VM goes with it; the result keeps its tail and counts). The form {object_id, bytes, stored_bytes, truncated} names a log the hub stored before 2026-12-12 (GET /v1/tasks/{task}/logs/{object}; truncated: only the last stored_bytes of bytes are kept); no runner writes it any more"
     },
     "params_test_run": {
       "type": "object",
@@ -1649,8 +1682,9 @@
           "minimum": 1,
           "maximum": 86400
         },
-        "size": {
-          "$ref": "#/$defs/workvm_size"
+        "cpus": {
+          "$ref": "#/$defs/vm_cpus",
+          "description": "required unless command carries a resource declaration with cpus; with both the larger number is taken; the runner refuses a missing or invalid size and a request that names size with vm_size_invalid before any other check"
         },
         "vault": {
           "$ref": "../common.json#/$defs/vault_vm_items"
@@ -2290,7 +2324,7 @@
           },
           "minItems": 0,
           "maxItems": 20,
-          "description": "replaces every label of the pull request; the label ci (any case, trimmed) only while the pull request carries it already or a defect-free Review 1 comment names its current head (ADR-983: the hub refuses it otherwise with label_forbidden, on the facts the runner's pre-check reads; a schema cannot see the pull request, so it allows the name)"
+          "description": "replaces every label of the pull request; the label ci (any case, trimmed) only while the pull request carries it already or a defect-free Review 1 comment names its current head (ADR-983: the hub refuses it otherwise with label_forbidden, on the facts the runner's pre-check reads; a schema cannot see the pull request, so it allows the name); on an open draft, adding ci starts the gate of the light checks for the head (ADR-1145). The platform's own github.comment of a defect-free Review 1 sets ci itself, only after the A38 guard check of that very comment passed for the current head and immediately before posting it (ADR-1145), so no label update is needed for it"
         },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
@@ -6703,8 +6737,12 @@
           "minimum": 1,
           "maximum": 86400
         },
+        "cpus": {
+          "$ref": "#/$defs/vm_cpus"
+        },
         "size": {
-          "$ref": "#/$defs/workvm_size"
+          "$ref": "#/$defs/workvm_size",
+          "description": "a size of a record written before the VM packages: history only, never written into a new record"
         },
         "vault": {
           "$ref": "../common.json#/$defs/vault_vm_items"
@@ -6800,8 +6838,12 @@
     "stored_params_workvm_request": {
       "type": "object",
       "properties": {
+        "cpus": {
+          "$ref": "#/$defs/vm_cpus"
+        },
         "size": {
-          "$ref": "#/$defs/workvm_size"
+          "$ref": "#/$defs/workvm_size",
+          "description": "a size of a record written before the VM packages: history only, never written into a new record"
         },
         "scope": {
           "$ref": "#/$defs/workvm_scope"

@@ -49,6 +49,8 @@ import { NoName } from '../../names/names';
 import { useDeviceNames } from '../devices/labels';
 import { useRetiredDevices } from '../devices/retired';
 import { useDirectory, useOrgView } from '../tasks/hooks';
+import { SESSION_VM_CPUS_DEFAULT } from '../../../core/vmsize';
+import { VmCpusSelect } from '../../vm/VmCpusSelect';
 import '../../../core/i18n/lazy/names';
 import '../../../core/i18n/lazy/workgroups';
 
@@ -135,6 +137,8 @@ function CreateDialog({ org, state, userId, directory, retired, onClose }: Creat
   const [name, setName] = useState('');
   const [grants, setGrants] = useState<Record<string, Access>>({});
   const [devices, setDevices] = useState<string[]>([]);
+  // ADR-1085 D5: the person submits the size of the session VM; the form shows 4 first
+  const [sessionVmCpus, setSessionVmCpus] = useState(SESSION_VM_CPUS_DEFAULT);
   const others = useMemo(
     () => memberRows(state, userId, directory).filter((row) => !row.isMe),
     [state, userId, directory],
@@ -175,7 +179,12 @@ function CreateDialog({ org, state, userId, directory, retired, onClose }: Creat
       confirmLabel={t('workgroups.create.confirm')}
       ready={workgroupName(name) !== null}
       run={(progress) =>
-        submitBatch(app.tasks, org, createWorkgroupPlan({ wg, name, grants, devices }, app.tasks.now), progress)
+        submitBatch(
+          app.tasks,
+          org,
+          createWorkgroupPlan({ wg, name, grants, devices, sessionVmCpus }, app.tasks.now),
+          progress,
+        )
       }
       onDone={onClose}
       onClose={onClose}
@@ -192,6 +201,12 @@ function CreateDialog({ org, state, userId, directory, retired, onClose }: Creat
         data-testid="workgroups.create.name"
       />
       <p className="text-sm text-gray-700">{t('workgroups.create.note')}</p>
+      <VmCpusSelect
+        value={sessionVmCpus}
+        onChange={setSessionVmCpus}
+        label={t('workvm.size.session')}
+        testId="workgroups.create.session-vm-cpus"
+      />
       {members.length > 0 && (
         <fieldset className="flex flex-col gap-2">
           <legend className="font-medium">{t('workgroups.create.members')}</legend>
@@ -305,25 +320,31 @@ function OrgRenameDialog({
 }
 
 /** Where the tasks of a workgroup run: always a device the platform chooses (rules E-78 and E-79, no default device;
- * saving clears one stored before), and whether every task gets a fresh VM of its own (ADR-112). */
+ * saving clears one stored before), whether every task gets a fresh VM of its own (ADR-112), and - for an admin of
+ * the organization - the size of the workgroup's session VM (`session_vm_cpus`, ADR-1085 D5: exactly the sizes on
+ * offer; sent only when the admin changed it; shown read-only to everyone else). */
 function PlacementDialog(props: {
   readonly row: WorkgroupRow;
+  readonly admin: boolean;
   readonly onSaved: () => void;
   readonly onClose: () => void;
 }) {
-  const { row, onSaved, onClose } = props;
+  const { row, admin, onSaved, onClose } = props;
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const devices = useWorkgroupDevices(row.id);
   const [perTask, setPerTask] = useState<boolean | null>(null);
+  const [cpus, setCpus] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
   const vmPerTask = perTask ?? devices?.vmPerTask ?? false;
+  const current = devices?.sessionVmCpus ?? null;
   const save = async () => {
     setBusy(true);
     setCode(null);
     try {
-      await setWorkgroupPlacement(app.tasks, row.id, vmPerTask);
+      const changed = admin && cpus !== null && cpus !== current ? cpus : undefined;
+      await setWorkgroupPlacement(app.tasks, row.id, vmPerTask, changed);
       onSaved();
     } catch (failure) {
       setCode(actionErrorCode(failure));
@@ -348,6 +369,23 @@ function PlacementDialog(props: {
             <span className="block text-gray-700">{t('workgroups.placement.vm_per_task_note')}</span>
           </span>
         </label>
+      )}
+      {devices !== null && admin && (cpus ?? current) !== null && (
+        <div className="flex flex-col gap-1">
+          <VmCpusSelect
+            value={(cpus ?? current)!}
+            onChange={setCpus}
+            disabled={busy}
+            label={t('workvm.size.session')}
+            testId="workgroups.placement.session-vm-cpus"
+          />
+          <p className="text-sm text-gray-700">{t('workvm.size.session.note')}</p>
+        </div>
+      )}
+      {devices !== null && !admin && current !== null && (
+        <p className="text-sm" data-testid="workgroups.placement.session-vm-cpus.shown">
+          {t('workvm.size.session')}: {t('workvm.size.option', { cpus: current })}
+        </p>
       )}
       {code !== null && (
         <p role="alert" className="text-red-800" data-testid="workgroups.placement.error" data-code={code}>
@@ -709,6 +747,7 @@ export function WorkgroupsScreen() {
       {open?.kind === 'placement' && (
         <PlacementDialog
           row={open.row}
+          admin={admin}
           onSaved={() => {
             setVersion((n) => n + 1);
             close();

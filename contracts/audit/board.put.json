@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/board.put.json",
+  "title": "audit detail board.put",
+  "description": "detail of audit rows with action board.put: an admin created a board of a topic or changed its configuration (ADR-906 section 3); the target is the board; topic_id its topic, version the version after the request, mode and swimlane as stored, columns the number of its live columns, created whether the request created it. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "topic_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "scrum",
+        "kanban"
+      ]
+    },
+    "swimlane": {
+      "type": "string",
+      "enum": [
+        "none",
+        "assignee",
+        "epic",
+        "urgency"
+      ]
+    },
+    "columns": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    },
+    "created": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "topic_id",
+    "version",
+    "mode",
+    "swimlane",
+    "columns",
+    "created"
+  ],
+  "additionalProperties": false
+}

@@ -116,10 +116,26 @@ itself. It decides centrally **who** watches what and keeps the result:
   main session, a session on no device or on a device that is not online, a session that ended while the conflict
   waits - then the device's; the job
   `contexts.pr_watch_untold` audits it on the task once per reason (`untold_pass`), also when no device reports at all.
+- **Auto-fix** (ADR-1088, feature `auto_fix_conflicts`): the decision is the hub's own on its central pull request state
+  (`agent_hub.autofix`). While the switch is on, an item carries `auto_fix {open, fixing}`: whether the link's watching
+  task has an order that is open, or taken while its turn runs, and the pull requests (`owner/name#n`) of those orders
+  (`autofix.store.fixing`); the device hands no conflict notice of its own only for a link whose pull request it opened
+  an open order's `chat {repo, number}` names, and reports that link told by the session that took the order
+  (`told_session_id`). A session auto-fix started
+  (`prompts.CONFLICT_FIX_REASON`) is never followed by a start of this watch (`_may_restart`).
+- **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended): an
+  item may carry `text`, the codes of the rules the pull request's title and text break under the binding rule of its
+  repository as the watching device judged them (`TEXT_CODES`; empty: they keep it) - also a text changed on GitHub
+  outside the platform. The hub keeps them on the link's watch row (`text_codes`, `text_at`; `_text`) and shows them as
+  `text {codes, checked_at}` of the link's `watch` (`watches`; absent before the first judgement), with a live frame
+  when they changed; `nonconforming` reads them for the hub's central pull request state. A report without `text` (not
+  judged) keeps what is stored. The device tells the task's live main session itself, once per text (`agent_runner.
+  github.watch`), and `github.merge` and auto-merge refuse such a pull request on their own reads.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast, get_args
@@ -133,6 +149,7 @@ from agent_hub.automerge import store as automerge
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
+from agent_hub.features import Switches
 from agent_hub.scheduler import load
 from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.derive import ENDING, STOPPING
@@ -199,6 +216,46 @@ repositories, `quota` the account's quota is kept for persons, `github` GitHub r
 failure) or did not tell its conflict (`conflict`: `handed` handed and not taken yet, `waiting` a person's prompt, a
 pause or the session's lock comes first, `in_turn` the session in its turn took the same files on the same head,
 `keeper` left to the branch keeper's round). Stored with the link's state (`pr_link_watch.reason`)."""
+TEXT_CODES = (
+    "details_unclosed",
+    "summary_missing",
+    "summary_labels",
+    "summary_too_long",
+    "section_unknown",
+    "section_repeated",
+    "section_too_long",
+    "section_missing",
+    "section_line_missing",
+    "section_line_repeated",
+    "section_line_empty",
+    "section_line_none_reason",
+    "docs_only_impact",
+    "title_prefix",
+    "review_mixed",
+    "review_unmarked",
+    "local_ci_report_invalid",
+)
+"""The codes a device reports for a pull request text (`Item.text`): the comment gate's `text_rules.CODES` (a test
+compares them; the hub does not import the runner)."""
+TextCode = Literal[
+    "details_unclosed",
+    "summary_missing",
+    "summary_labels",
+    "summary_too_long",
+    "section_unknown",
+    "section_repeated",
+    "section_too_long",
+    "section_missing",
+    "section_line_missing",
+    "section_line_repeated",
+    "section_line_empty",
+    "section_line_none_reason",
+    "docs_only_impact",
+    "title_prefix",
+    "review_mixed",
+    "review_unmarked",
+    "local_ci_report_invalid",
+]
 HUB_REASONS = ("unsealed", "no_session", "unplaced", "device_away", "session_ended", "unreported", "untold", "unread")
 """Why a link is `untold`, decided by the hub from its own rows before a device's reason (`_reason`)."""
 _PENDING = automerge.OUTCOME_PENDING.format(link="l")
@@ -229,6 +286,9 @@ def watched_for(link: str) -> str:
 
 
 _TASK = "COALESCE(i.task_id, l.task_id)"
+WATCHER, WATCHING_TASK = _WATCHER, _TASK
+"""`_WATCHER` and the watching task `_TASK`, imported by auto-fix (`agent_hub.autofix.store.fixing`, ADR-1088 section
+6), so an item names the pull requests the orders of the task this watch watches the link for fix."""
 _OPEN = "(t.state <> 'closed' OR i.task_id IS NOT NULL)"
 _TOLD = f"CASE WHEN ts.task_id = {_TASK} THEN w.told_key END"
 """The conflict a session of the watching task was told of: a key a session of another task took (the closed task
@@ -310,6 +370,9 @@ class Item:
     """The facts and the attempt outcome of a candidate for auto-merge (ADR-695 section 10, module docstring)."""
     reason: str | None = None
     """Why the report did not read the link or did not tell its conflict (`DEVICE_REASONS`), None when it gave none."""
+    text: tuple[str, ...] | None = None
+    """The codes of the rules the pull request's title and text break (`TEXT_CODES`, empty: they keep the rule), None
+    when the device did not judge them this round (module docstring, "Pull request text")."""
 
 
 def _tell(row: tuple[Any, ...], now: datetime) -> bool:
@@ -321,10 +384,13 @@ def _tell(row: tuple[Any, ...], now: datetime) -> bool:
     return bool(noticed) or cast(datetime, since) <= now - timedelta(seconds=TELL_AFTER_S)
 
 
-def assigned(connection: Connection, view: DeviceView, device: UUID, *, now: datetime) -> dict[str, Any]:
+def assigned(
+    connection: Connection, view: DeviceView, device: UUID, *, now: datetime, switches: Switches | None = None
+) -> dict[str, Any]:
     """`{items, notices}` of `GET /v1/device/pr-watch` (module docstring, "Assignment"); the item of a candidate for
     auto-merge carries `auto_merge` (`agent_hub.automerge.store.assignments`, ADR-695 section 10 point 2); every item
-    carries `tell` (`_tell`, module docstring, "Bound")."""
+    carries `tell` (`_tell`, module docstring, "Bound"), and `auto_fix {open, fixing}` while auto-fix is on (`switches`,
+    module docstring "Auto-fix")."""
     wgs = [UUID(wg) for _org, wg in view.assigned()]
     rows = connection.execute(_ASSIGNED, (wgs, device, ASSIGNED_MAX)).fetchall()
     candidates = automerge.assignments(connection, ((str(row[0]), row[1], row[2]) for row in rows))
@@ -349,6 +415,13 @@ def assigned(connection: Connection, view: DeviceView, device: UUID, *, now: dat
         candidate = candidates.get((item["wg_id"], item["epoch"], item["tag"]))
         if candidate is not None:
             item["auto_merge"] = candidate
+    if autofix_on(switches):
+        from agent_hub.autofix import store as autofix  # noqa: PLC0415 - auto-fix imports this module
+
+        fixing = autofix.fixing(connection, [(UUID(i["wg_id"]), i["epoch"], i["tag"]) for i in items])
+        for item in items:
+            named = fixing[(UUID(item["wg_id"]), item["epoch"], item["tag"])]
+            item["auto_fix"] = {"open": bool(named), "fixing": named}
     found = connection.execute(_NOTICES, (wgs, device, list(ENDING), NOTICES_MAX)).fetchall()
     notices = [
         {
@@ -418,6 +491,22 @@ def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime) -> 
     if item.state in ("clean", *ENDED_STATES):
         _drop_notice(connection, item)
     return None if previous is None else cast(str | None, previous[3])
+
+
+def _text(connection: Connection, item: Item, now: datetime) -> bool:
+    """Keep the device's judgement of the pull request's title and text (`Item.text`, module docstring "Pull request
+    text") on the link's watch row, which `_watch` wrote; True when the codes changed (the live frame shows them). A
+    report that did not judge them (None) keeps the stored judgement and its time."""
+    if item.text is None:
+        return False
+    codes = sorted(set(item.text), key=TEXT_CODES.index)
+    found = connection.execute(
+        "WITH old AS (SELECT text_codes FROM hub.pr_link_watch WHERE wg_id = %s AND epoch = %s AND tag = %s)"
+        " UPDATE hub.pr_link_watch SET text_codes = %s, text_at = %s WHERE wg_id = %s AND epoch = %s AND tag = %s"
+        " RETURNING (SELECT text_codes FROM old)",
+        (item.wg_id, item.epoch, item.tag, codes, now, item.wg_id, item.epoch, item.tag),
+    ).fetchone()
+    return found is not None and found[0] != codes
 
 
 def _polled(connection: Connection, item: Item, now: datetime) -> None:
@@ -523,7 +612,7 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
         " AND a.at >= s.created_at) FROM hub.session s WHERE s.id = %s",
         (session,),
     ).fetchone()
-    if row is None or row[2] == WAKE_REASON or row[3]:
+    if row is None or row[2] in (WAKE_REASON, prompts.CONFLICT_FIX_REASON) or row[3]:
         # a session the watch started, or one the closing of the task ended (a reopened task waits for a person)
         return False
     if row[0] != "failed":
@@ -532,10 +621,22 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
     return applies and recovery.attempt_number(connection, task.id) <= recovery.MAX_ATTEMPTS
 
 
-def _start(connection: Connection, task: TaskRow, *, now: datetime, online_seconds: int, effects: Effects) -> str:
-    """A new main session of the task for the notice, created at least one tick after the task's newest main session
+def _start(
+    connection: Connection,
+    task: TaskRow,
+    *,
+    now: datetime,
+    online_seconds: int,
+    effects: Effects,
+    reason: str = WAKE_REASON,
+    placed: Callable[[], None] | None = None,
+) -> str:
+    """A new main session of the task for the notice (or, `reason` `platform_conflict_fix`, for an order of auto-fix,
+    ADR-1088 section 6a), created at least one tick after the task's newest main session
     (as `agent_hub.tasks.service._prompt_time`: the order of the sessions never depends on a clock read before the
-    locks were taken)."""
+    locks were taken). `placed` runs after the placement is decided and before the session is created and audited: the
+    sweep of auto-fix takes the audit lock there (`autofix.wake`), so the placement's reads run without it; it may
+    raise to give the start up."""
     from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
 
     newest = connection.execute(
@@ -552,8 +653,10 @@ def _start(connection: Connection, task: TaskRow, *, now: datetime, online_secon
         task=task.id,
         model=load.task_model(connection, task.id),
     )
+    if placed is not None:
+        placed()
     created = UUID(uuid7(int(at.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`
-    create_main_session(connection, task, created, decision, at, actor=HUB, effects=effects, reason=WAKE_REASON)
+    create_main_session(connection, task, created, decision, at, actor=HUB, effects=effects, reason=reason)
     return "started"
 
 
@@ -658,6 +761,7 @@ def _one(
     previous: tuple[Any, ...] | None = None
     told_key: str | None = None
     before: Any = None
+    texted = False
     if scope.task_open:  # a closed task stores nothing of the watch: a reopened task detects the conflict anew
         previous = connection.execute(
             "SELECT conflict_key, state, checked_at FROM hub.pr_link_watch"
@@ -666,6 +770,7 @@ def _one(
         ).fetchone()
         before = _untold_of(connection, item.wg_id, (item.epoch, item.tag), now, online)
         told_key = _watch(connection, item, scope.task_id, now)
+        texted = _text(connection, item, now)
     else:  # only the assignment order: the link moves to the end like every reported one, its stored state stays
         _polled(connection, item, now)
     merged: list[str] = []
@@ -691,7 +796,7 @@ def _one(
     # the live frame of what the report changed of the link (PR-LIST-OPEN): its kept state, or its `untold` - also a
     # session told or another reason, which leave the state as it was
     shown = _untold_of(connection, item.wg_id, (item.epoch, item.tag), now, online)
-    if _shown_anew(previous, item, now) or shown != before:
+    if _shown_anew(previous, item, now) or shown != before or texted:
         link_frame(connection, effects, scope.org_id, (item.wg_id, item.epoch, item.tag), now=now, shown=shown)
     return answer, events, merged
 
@@ -752,6 +857,13 @@ def _shown_anew(previous: tuple[Any, ...] | None, item: Item, now: datetime) -> 
 def _untold_of(connection: Connection, wg_id: str, key: tuple[int, str], now: datetime, online: int) -> Any:
     """`untold` of one link as the list serves it (`untold`), None within the bound."""
     return untold(connection, UUID(wg_id), [key], now=now, online_seconds=online).get(key)
+
+
+def autofix_on(switches: Switches | None) -> bool:
+    """Whether auto-fix is on for the hub of `switches` (ADR-1088; None: a caller without switches, off)."""
+    from agent_hub.autofix import store as autofix  # noqa: PLC0415 - auto-fix imports this module
+
+    return autofix.enabled(switches)
 
 
 def link_frame(
@@ -867,7 +979,8 @@ def watches(
     rows = connection.execute(
         "SELECT w.epoch, w.tag, COALESCE(l.outcome, w.state), w.checked_at,"
         " CASE WHEN l.outcome IS NULL THEN w.conflict_since END, CASE WHEN l.outcome IS NULL AND w.state = 'conflict'"
-        " AND w.told_key = w.conflict_key THEN w.told_at END FROM hub.pr_link_watch w JOIN hub.pr_link l"
+        " AND w.told_key = w.conflict_key THEN w.told_at END, w.text_codes, w.text_at"
+        " FROM hub.pr_link_watch w JOIN hub.pr_link l"
         " ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag WHERE w.wg_id = %s"
         " AND (w.epoch, w.tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))",
         (wg_id, [epoch for epoch, _tag in links], [tag for _epoch, tag in links]),
@@ -880,9 +993,24 @@ def watches(
             "conflict_since": None if row[4] is None else format_time(row[4]),
             "told_at": None if row[5] is None else format_time(row[5]),
             "current": row[2] == "merged" or (row[2] != "checking" and row[3] >= oldest),
+            # the judgement of the pull request's title and text, once a report judged them ("Pull request text")
+            **({} if row[7] is None else {"text": {"codes": list(row[6] or []), "checked_at": format_time(row[7])}}),
         }
         for row in rows
     }
+
+
+def nonconforming(connection: Connection, wg_id: UUID | str, epoch: int, tag: str) -> tuple[str, ...] | None:
+    """The codes of the rules the link's pull request text breaks as its watching device last judged them (module
+    docstring, "Pull request text"); empty when it keeps the rule, None while no report judged it. The interface the
+    hub's central pull request state (ADR-1137) reads."""
+    found = connection.execute(
+        "SELECT text_codes, text_at FROM hub.pr_link_watch WHERE wg_id = %s AND epoch = %s AND tag = %s",
+        (wg_id, epoch, tag),
+    ).fetchone()
+    if found is None or found[1] is None:
+        return None
+    return tuple(found[0] or ())
 
 
 _UNTOLD = (
@@ -980,18 +1108,22 @@ def untold(
     return found
 
 
-def task_untold(connection: Connection, task_id: UUID | str, *, now: datetime) -> bool:
-    """Whether a link the task watches (its own or one it adopted) is in a stored `conflict` past the bound
-    (`_untold`): the input of its attention record `blocked/conflict_untold` (`agent_hub.attention.derive`, rule 6),
-    which names a merge conflict. A link no report read past the bound - never reported, `checking`, or a `clean` read
-    that is old - claims no conflict: it is `untold` with its reason on the link (`untold`) and audited
-    (`untold_pass`), and leaves the task's record as it is. Whether a device is online decides only the reason, not
-    this; the scope reads only the task's links in a conflict, never every link of its workgroup."""
+def tasks_untold(connection: Connection, task_ids: Sequence[UUID | str], *, now: datetime) -> set[UUID]:
+    """The tasks of `task_ids` of which a link they watch (their own or one they adopted) is in a stored `conflict`
+    past the bound (`_untold`), in one query for all of them (ADR-1191; `agent_hub.attention.store.refresh_all`): the
+    input of a task's attention record `blocked/conflict_untold` (`agent_hub.attention.derive`, rule 6), which names a
+    merge conflict. A link no report read past the bound - never reported, `checking`, or a `clean` read that is old -
+    claims no conflict: it is `untold` with its reason on the link (`untold`) and audited (`untold_pass`), and leaves
+    the task's record as it is. Whether a device is online decides only the reason, not this; the scope reads only each
+    task's links in a conflict of its own workgroup, never every link of a workgroup."""
     scope = (
-        f"l.wg_id = (SELECT wg_id FROM hub.task WHERE id = %(task)s) AND {_TASK} = %(task)s AND w.state = 'conflict'"
+        "l.wg_id IN (SELECT wg_id FROM hub.task WHERE id = ANY(%(tasks)s::uuid[]))"
+        f" AND l.wg_id = (SELECT wg_id FROM hub.task WHERE id = {_TASK}) AND {_TASK} = ANY(%(tasks)s::uuid[])"
+        " AND w.state = 'conflict'"
     )
-    rows = connection.execute(_UNTOLD.format(scope=scope), {"task": task_id, "online": now}).fetchall()
-    return any(_untold(row, now) is not None for row in rows)
+    tasks = [UUID(str(task_id)) for task_id in task_ids]
+    rows = connection.execute(_UNTOLD.format(scope=scope), {"tasks": tasks, "online": now}).fetchall()
+    return {cast(UUID, row[14]) for row in rows if _untold(row, now) is not None}
 
 
 UNTOLD_EVENT = "untold"

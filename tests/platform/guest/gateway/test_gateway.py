@@ -33,13 +33,19 @@ from tests.platform.guest.gateway.conftest import (
     HOLD_COST,
     KINDS,
     OPUS,
+    PROGRAM_ACCOUNT,
+    PROGRAM_KINDS,
+    PROGRAM_MODEL,
+    PROGRAM_ROUTE,
     SECRETS,
     Api,
+    ResponsesUpstream,
     Started,
     all_journal_text,
     credential_body,
     journal_bodies,
     messages,
+    responses_body,
     sse_events,
     text_step,
 )
@@ -66,10 +72,57 @@ def wait_for_usage(context: ControlContext, count: int) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------------------------- the three kinds
 
 
-@pytest.mark.parametrize("kind", sorted(KINDS))
+def second_programs_request(
+    kind: str, request: pytest.FixtureRequest, provision: Provision, api: Api, context: ControlContext
+) -> str:
+    """The same request of the second program on its route, in the direct form (owner decision of 2026-12-14): the
+    provider gets exactly the injected credential, the program reads no credential, one usage record is journaled.
+    Returns everything the journal and the provider's side recorded, for the scan of the secrets."""
+    request.getfixturevalue("second_program")
+    upstream: ResponsesUpstream = request.getfixturevalue("responses_upstream")(kind)
+    provision(kind, upstream.url)
+    answer = api.request("POST", PROGRAM_ROUTE, responses_body())
+    assert answer.status == 200, answer.body
+    assert answer.body == upstream.answer
+    assert upstream.ok, upstream.seen
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["model"], usage["input_tokens"], usage["output_tokens"]) == (PROGRAM_MODEL, 10, 5)
+    assert usage["context_window_tokens"] == 400_000
+    read = answer.body + json.dumps(dict(answer.headers)).encode()  # everything the program reads
+    # a request that can make the agent act passes the same turn check as the first program's (confirmed here)
+    acting = {**responses_body(), "tools": [{"type": "function", "name": "exec_command"}]}
+    forwarded = api.request("POST", PROGRAM_ROUTE, acting)
+    assert (forwarded.status, len(upstream.seen)) == (200, 2)
+    # a spent budget is refused by the same gateway and journaled, never forwarded
+    provision(kind, upstream.url, budget={"usd_per_day": 1.0, "spent_usd": 1.0})
+    refused = api.request("POST", PROGRAM_ROUTE, responses_body())
+    assert (refused.status, refused.json()["error"]["code"]) == (429, "budget_exceeded")
+    assert len(upstream.seen) == 2
+    assert [usage["status"] for usage in wait_for_usage(context, 3)] == [200, 200, 429]
+    read += forwarded.body + refused.body
+    for secret in (*SECRETS, PROGRAM_ACCOUNT):
+        assert secret.encode() not in read
+    return json.dumps([(path, body.decode()) for path, _lines, body in upstream.seen])
+
+
+@pytest.mark.parametrize("kind", [*sorted(KINDS), *sorted(PROGRAM_KINDS)])
 def test_streaming_request_per_access_kind(
-    kind: str, start_double: StartDouble, provision: Provision, api: Api, context: ControlContext
+    *,
+    kind: str,
+    start_double: StartDouble,
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    request: pytest.FixtureRequest,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
+    if kind in PROGRAM_KINDS:
+        recorded = second_programs_request(kind, request, provision, api, context)
+        captured = capfd.readouterr()
+        text = all_journal_text(context) + recorded + captured.out + captured.err
+        for secret in (*SECRETS, PROGRAM_ACCOUNT):
+            assert secret not in text
+        return
     started = start_double(kind, text_step("Hello there.", usage={"cache_creation_input_tokens": 4}))
     provision(kind, started.url, models={KINDS[kind][4]: 200_000})
     answer = api.request("POST", MESSAGES, messages(KINDS[kind][4]))
@@ -82,8 +135,8 @@ def test_streaming_request_per_access_kind(
     assert text == "Hello there."
     state = started.client.state()
     assert state["ok"], state
-    [request] = started.client.journal()
-    assert (request["path"], request["query"]) == ("/v1/messages", "beta=true")
+    [seen] = started.client.journal()
+    assert (seen["path"], seen["query"]) == ("/v1/messages", "beta=true")
     [usage] = wait_for_usage(context, 1)
     final = next(data["usage"] for name, data in events if name == "message_delta")
     assert usage["model"] == KINDS[kind][4]
@@ -102,7 +155,8 @@ def test_streaming_request_per_access_kind(
         assert "provider" not in usage
         assert "cost_usd" not in usage
     assert "provider_outside_allowlist" not in usage
-    journal_text = all_journal_text(context) + json.dumps(started.client.journal())
+    captured = capfd.readouterr()
+    journal_text = all_journal_text(context) + json.dumps(started.client.journal()) + captured.out + captured.err
     for secret in SECRETS:
         assert secret not in journal_text
 
@@ -346,6 +400,7 @@ def test_model_outside_the_allow_list_is_refused(
     assert (usage["status"], usage["model"], usage["context_window_tokens"]) == (400, "anthropic/claude-opus-5-5", 0)
     assert usage["response_bytes"] == len(answer.body)
     assert usage["request_id"].startswith("gw_")
+    assert usage["gateway_refusal"] is True
     assert api.request("POST", MESSAGES, messages("not a model id")).status == 400
     assert len(usage_records(context)) == 1
 
@@ -372,7 +427,7 @@ def test_missing_credential_is_reported(
     assert answer.json()["error"]["message"] == "Model access is not available for this session right now."
     assert journal_bodies(context, "guest.error") == [(SESSION_ID, {"code": "credential_missing"})]
     [usage] = usage_records(context)
-    assert usage["status"] == 503
+    assert (usage["status"], usage["gateway_refusal"]) == (503, True)
 
 
 def test_budget_is_enforced(start_double: StartDouble, provision: Provision, api: Api, context: ControlContext) -> None:
@@ -390,8 +445,10 @@ def test_budget_is_enforced(start_double: StartDouble, provision: Provision, api
     # the hub counted it: the limit is raised and the observed cost is not counted twice
     provision("platform", started.url, budget={"usd_per_day": 0.005, "spent_usd": 0.004})
     assert api.request("POST", MESSAGES, messages(DEEPSEEK)).status == 400  # double: no step left
-    statuses = [usage["status"] for usage in wait_for_usage(context, 6)]
-    assert statuses == [429, 200, 200, 429, 429, 400]
+    records = wait_for_usage(context, 6)
+    assert [usage["status"] for usage in records] == [429, 200, 200, 429, 429, 400]
+    # only the gateway's own refusals are marked; the provider's answers (also its 400) never are
+    assert [usage.get("gateway_refusal") for usage in records] == [True, None, None, True, True, None]
 
 
 def test_refreshed_credential_replaces_the_old_one(

@@ -10,7 +10,9 @@
 //   section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and the token use per hour
 //   as bars over the range of its switch (`TokenUseChart`: the whole workspace with `workspace_usage`, ADR-896 section 8;
 //   else `HoursChart`, SUB-HOURS). Below them only the subscriptions that ask their
-//   owner for a login or a check (as "Action needed" counts them, at most three), and the list itself closed behind
+//   owner for a login or a check (exactly the ones "Action needed" counts, the page's rows whose key the hub names in
+//   `owner_requests`: the first three in the open, the next ten behind a closed line of their own and, for more,
+//   "Show all {n}" to `/subscriptions/all?waiting=1`, the full list of exactly them), and the list itself closed behind
 //   one line "Show subscriptions (n)" (`?list=1` opens it: at most ten subscriptions, the least free first – the hub's
 //   order –, one line each, `OverviewRow`: name, usable or not, the share left as a bar, the time to its reset) with
 //   the way to the full list beside it. `?charts=1` of older links is ignored.
@@ -23,7 +25,9 @@
 //   nutzbar … und natürlich noch eine Version alphabetisch") orders the subscriptions inside every category and
 //   provider – alphabetical (the default: the own subscription first, then by name), least free or usable now first,
 //   then the soonest usable again (the hub's orders); it sorts, it never leaves one out. Every figure has its (i): how
-//   it is computed, with the numbers of its line (`Why`).
+//   it is computed, with the numbers of its line (`Why`). Its filter "Action needed" (`?waiting=1`, a chip with
+//   "Reset" back to the whole list) makes it the full list of exactly the waiting ones (`WaitingBody`: titled "Waiting
+//   for your login or check", one windowed list, with the same search and "Sort by", the least free first by default).
 //
 // On both: every figure is the hub's, computed once and shown as it is (`useSummary`, `core/subscriptions/summary.ts`,
 // ADR-091 sections 3b-3d as of 2026-12-04: "Ich erwarte nicht von dir, dass du das berechnest. Ich erwarte von dir,
@@ -45,14 +49,12 @@
 // (ADR-103) is the page `/subscriptions/usage`, linked below the heading; these pages do not read that overview
 // (`GET /v1/me/subscriptions/usage`), only the hub's hourly sums of the bar chart (`HoursChart`).
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
-import { formatPercent } from '../../../core/monitoring/units';
-import { leastFreeFirst, overviewCounts } from '../../../core/subscriptions/overview-view';
-import { asksOwner, LOGIN_PARAM, loginPath, opening } from '../../../core/subscriptions/subscriptions';
+import { leastFreeFirst, overviewCounts, waiting } from '../../../core/subscriptions/overview-view';
+import { LOGIN_PARAM, loginPath, opening } from '../../../core/subscriptions/subscriptions';
 import {
   DEFAULT_HISTORY_RANGE,
-  entries,
   type Entry,
   historyRange,
   SORT_ORDERS,
@@ -60,56 +62,44 @@ import {
   type Variant,
 } from '../../../core/subscriptions/summary';
 import { Disclosure } from '../../calm/Disclosure';
+import type { FilterDef } from '../../calm/FilterBar';
+import { useChartCode } from '../../charts/Chart';
 import { FullListPage, type ListView, type SortChoice } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
-import { useNow } from '../../countdown/useNow';
-import { useStore } from '../../hooks/useStore';
-import { useAppEnv } from '../../shell/context';
-import { loginTarget } from '../../shell/guard';
-import { ChartControls, FreeChart, useCourse } from '../../subscriptions/FreeChart';
+import { WindowedList } from '../../lists/WindowedList';
+import { NetFreeChart, useFreeFigure, useSubscriptionsRead } from '../../subscriptions/NetFree';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
-import { type OnLogin, SectionList, useOwnerNames } from '../../subscriptions/ProviderList';
+import { type OnLogin, SectionList, shownEntries, useOwnerNames } from '../../subscriptions/ProviderList';
 import { overviewAttributes, type OverviewEntry, overviewKey, OverviewRow } from '../../subscriptions/SubscriptionRows';
-import { OwnerNames, TICK_MS, useTexts } from '../../subscriptions/texts';
-import { useNamedSummary, useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
+import { OwnerNames, useTexts } from '../../subscriptions/texts';
 import { type TokenUse, TokenUseChart, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
 import '../../../core/i18n/lazy/subscription-login';
 
 const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
 const LINK = 'inline-flex min-h-11 items-center self-start text-blue-800 underline';
 /** The most subscriptions that need an action standing in the open below the charts, to keep the page short (ADR-796
- *  section 8 point 5); further ones are in the closed list, the hub's order. */
+ *  section 8 point 5); further ones are behind the closed line of the waiting list, in the hub's order. */
 const ACTING_LIMIT = 3;
 /** The key of the switch "Fable" in the address. */
 const FABLE_KEY = 'fable';
+/** The key of the waiting ones in the address: on `/subscriptions` the closed line of the waiting list opened, on
+ *  `/subscriptions/all` the full list of exactly the waiting ones (`waiting`). */
+const WAITING_KEY = 'waiting';
 
 /** What both pages share: the user's subscriptions with the hub's figures in the variant of the switch "Fable", and
  *  the login that runs on the page. `rangeId`: the range of the chart the summary is read with (null: no course). */
 function useSubscriptionsPage(rangeId: string | null) {
-  const { app } = useAppEnv();
-  const location = useLocation();
-  const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
-  // the figures first (owner rule 2026-12-12: within 100 ms): the records are opened once they are there or failed -
-  // at once for the holder of the role `operator`, whose figures need the names of the opened records
-  const named = useNamedSummary();
-  const [figured, setFigured] = useState(false);
-  const { rows, error, reload } = useSubscriptions(!named && !figured);
-  const now = useNow(true, TICK_MS);
   // ADR-091 section 3a: off, no Fable information; on, everything as if only Fable were used
   const [fableValue, setFableValue] = useQueryParam(FABLE_KEY);
   const fable = fableValue === '1';
   const setFable = useCallback((on: boolean) => setFableValue(on ? '1' : null), [setFableValue]);
-  const read = useSummary(rows, rangeId);
-  if (!figured && (read.summary !== null || read.error !== null)) setFigured(true);
-  const variant = read.summary === null ? null : fable ? read.summary.fable : read.summary.general;
-  // the list joined with the figures of the variant of the switch "Fable", once both are there
-  const page = useMemo(
-    () => (rows === null || variant === null ? null : { variant, entries: entries(rows, variant) }),
-    [rows, variant],
-  );
+  // the reads the start page of net free shares (`NetFree.tsx`), in the variant of the switch "Fable": only that
+  // variant is read (SUB-VARIANT), `page.asking` names the subscriptions that ask their owner to act, as the hub names
+  // them, and `listed` holds while a variant just switched to is read
+  const { locked, rows, listed, now, page, read, load, reload } = useSubscriptionsRead(rangeId, fable);
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   // the subscription whose login runs on this page (one at a time), by its key
@@ -152,19 +142,15 @@ function useSubscriptionsPage(rangeId: string | null) {
     if (own !== null) void navigate(loginPath(own));
   }, [own, navigate]);
   return {
-    locked: unlocked ? null : loginTarget(location.pathname, location.search, location.hash),
+    locked,
     rows,
+    listed,
     now,
     fable,
     setFable,
     page,
     read,
-    // the list and its figures: loading until both are there, a failure of either with "Reload"
-    load: {
-      rows: page === null ? null : rows,
-      error: error ?? read.error,
-      reload: error !== null ? reload : read.reload,
-    },
+    load,
     onLogin,
     login,
     round,
@@ -238,16 +224,19 @@ function Figures({
   state,
   variant,
   found,
+  asking,
 }: {
   readonly state: PageState;
   readonly variant: Variant;
   readonly found: ReadonlyMap<string, Entry>;
+  /** The hub's keys of the subscriptions that ask their owner to act (`Summary.asking`). */
+  readonly asking: readonly string[] | null;
 }) {
   const { t, locale } = useTexts();
+  const free = useFreeFigure();
   const { now } = state;
-  const counts = overviewCounts(found, variant);
+  const counts = overviewCounts(found, variant, asking);
   const { workspace } = counts;
-  const headline = workspace?.headline ?? null;
   const release = workspace?.nextRelease ?? null;
   const count = (value: number) => formatNumber(value, locale);
   const figures: Figure[] = [
@@ -262,11 +251,8 @@ function Figures({
       ...(workspace !== null &&
         workspace.counted > 0 && { tone: workspace.usable === 0 ? ('bad' as const) : ('good' as const) }),
     },
-    {
-      id: 'free',
-      label: t('subscriptions.figure.free'),
-      value: headline === null ? '–' : formatPercent(headline.freePercent / 100, locale),
-    },
+    // the one figure the start page of net free shows as well (`NetFree.tsx`)
+    free(workspace),
     {
       id: 'asking',
       label: t('subscriptions.figure.asking'),
@@ -285,18 +271,24 @@ function Figures({
 }
 
 /** The subscriptions of the landing page below the charts (owner, 2026-12-11: "irgendwelche Listen, die kannst du
- *  verstecken"): only those that ask their owner for a login or a check – the ones the figure "Action needed" counts
- *  –, at most three, in the open, so the action is not hunted for; then the ten least free of the others behind one
- *  closed line "Show subscriptions (n)" ("Show the other subscriptions (n)" below the ones that need an action;
- *  `?list=1` opens it), with the way to the full list beside it. */
+ *  verstecken"): first the list "Waiting for your login or check", exactly the subscriptions the figure "Action needed"
+ *  counts (`waiting`, the rows whose key the hub names in `owner_requests`), the first three in the open, so the action
+ *  is not hunted for, the next ten of them behind its own closed line "Show the other waiting ones (n)" (`?waiting=1`
+ *  opens it) and, for more, beside it "Show all {n}" to the full list of exactly the waiting ones
+ *  (`/subscriptions/all?waiting=1`, `WaitingBody`); then the ten
+ *  least free of the other subscriptions behind one closed line "Show subscriptions (n)" ("Show the other subscriptions
+ *  (n)" below the waiting ones; `?list=1` opens it), with the way to the full list beside it. */
 function Rows({
   state,
   variant,
   found,
+  asking,
 }: {
   readonly state: PageState;
   readonly variant: Variant;
   readonly found: ReadonlyMap<string, Entry>;
+  /** The hub's keys of the subscriptions that ask their owner to act (`Summary.asking`). */
+  readonly asking: readonly string[] | null;
 }) {
   const { t, locale } = useTexts();
   const { now, onLogin, fable } = state;
@@ -305,14 +297,16 @@ function Rows({
     () => leastFreeFirst(found, variant).map((entry): OverviewEntry => ({ entry, now, onLogin })),
     [found, variant, now, onLogin],
   );
-  // the rows that ask their owner for a login or a check – the ones the figure "Action needed" counts (`asksOwner`) –
+  // the rows that ask their owner for a login or a check – the ones the figure "Action needed" counts (`waiting`) –
   // and the others, each in the hub's order: a row is shown once on the page (ADR-796 section 1). At most
-  // `ACTING_LIMIT` in the open below the two charts (ADR-796 C2), the rest of them with the others
-  const acting = useMemo(
-    () => items.filter((item) => asksOwner(item.entry.row.status)).slice(0, ACTING_LIMIT),
-    [items],
+  // `ACTING_LIMIT` of the waiting ones in the open below the two charts (ADR-796 C2), the rest of them behind the
+  // closed line of the waiting list
+  const named = useMemo(
+    () => new Set(waiting(found, variant, asking).map((entry) => entry.account.key)),
+    [found, variant, asking],
   );
-  const others = useMemo(() => items.filter((item) => !acting.includes(item)), [items, acting]);
+  const acting = useMemo(() => items.filter((item) => named.has(item.entry.account.key)), [items, named]);
+  const others = useMemo(() => items.filter((item) => !named.has(item.entry.account.key)), [items, named]);
   const all = `/subscriptions/all${fable ? `?${FABLE_KEY}=1` : ''}`;
   const shown = formatNumber(others.length, locale);
   // the way to the full list stays in sight, the list closed or open: "Show all {n}" (ADR-796 C3) or, for ten and
@@ -342,9 +336,40 @@ function Rows({
             getKey={overviewKey}
             Row={OverviewRow}
             label={t('subscriptions.acting')}
+            limit={ACTING_LIMIT}
             rowAttributes={overviewAttributes}
             testId="subscriptions.acting.list"
           />
+          {acting.length > ACTING_LIMIT && (
+            // the closed line and, for more than ten behind it, the way to all of them on one row (ADR-796 C3)
+            <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="subscriptions.acting.others">
+              <Disclosure
+                summary={t('subscriptions.acting.more', { n: formatNumber(acting.length - ACTING_LIMIT, locale) })}
+                urlKey={WAITING_KEY}
+                inline
+                testId="subscriptions.acting.more"
+              >
+                <OverviewList
+                  items={acting.slice(ACTING_LIMIT)}
+                  getKey={overviewKey}
+                  Row={OverviewRow}
+                  label={t('subscriptions.acting')}
+                  rowAttributes={overviewAttributes}
+                  testId="subscriptions.acting.rest"
+                />
+              </Disclosure>
+              {acting.length - ACTING_LIMIT > OVERVIEW_LIMIT && (
+                <Link
+                  className={`${LINK} text-sm`}
+                  to={`/subscriptions/all?${WAITING_KEY}=1${fable ? `&${FABLE_KEY}=1` : ''}`}
+                  data-testid="subscriptions.acting.show-all"
+                  data-total={acting.length}
+                >
+                  {t('calm.overview.show-all', { count: formatNumber(acting.length, locale) })}
+                </Link>
+              )}
+            </div>
+          )}
         </section>
       )}
       {/* the closed line and the way to the full list on one row; the opened list takes a line of its own below */}
@@ -384,43 +409,44 @@ function Charts({
   rangeId,
   onRange,
   use,
+  foresee,
+  onForesee,
 }: {
   readonly state: PageState;
   readonly variant: Variant;
   readonly rangeId: string;
   readonly onRange: (id: string) => void;
   readonly use: TokenUse;
+  /** The switch "Preview" (ADR-091 section 3d), kept by the page: it stays while a switched variant is read. */
+  readonly foresee: boolean;
+  readonly onForesee: (on: boolean) => void;
 }) {
   const { t } = useTexts();
-  // the preview (ADR-091 section 3d): on by default, off the chart is the course alone
-  const [foresee, setForesee] = useState(true);
-  const range = historyRange(rangeId);
-  const course = useCourse(variant, state.read.range === rangeId, foresee);
   return (
-    // each chart carries its own title (`Chart`): the section is named, not headed twice
-    <section
-      className="flex min-w-0 flex-col gap-4"
-      aria-label={t('subscriptions.charts')}
-      data-testid="subscriptions.charts"
-    >
-      <ChartControls range={range} onRange={onRange} foresee={foresee} onForesee={setForesee} />
-      <FreeChart
-        variant={variant}
-        course={course}
-        range={range}
-        foresee={foresee}
-        fable={state.fable}
-        now={state.now}
-      />
-      {/* the bars in the positions and colours of the course's lines (ADR-896) */}
-      <TokenUseChart
-        range={range}
-        course={variant.history?.series.map((series) => series.metric)}
-        axis={course.axis}
-        hours={use.hours}
-        workspace={use.workspace}
-      />
-    </section>
+    // the course with its controls in the full form (`NetFree.tsx`; the start page of net free shows the compact one),
+    // the token use below it
+    <NetFreeChart
+      variant={variant}
+      ready={state.read.range === rangeId}
+      rangeId={rangeId}
+      onRange={onRange}
+      foresee={foresee}
+      onForesee={onForesee}
+      now={state.now}
+      fable={state.fable}
+      label={t('subscriptions.charts')}
+      testId="subscriptions.charts"
+      below={(course, range) => (
+        // the bars in the positions and colours of the course's lines (ADR-896)
+        <TokenUseChart
+          range={range}
+          course={variant.history?.series.map((series) => series.metric)}
+          axis={course.axis}
+          hours={use.hours}
+          workspace={use.workspace}
+        />
+      )}
+    />
   );
 }
 
@@ -428,10 +454,15 @@ export function SubscriptionsScreen() {
   const { t } = useTexts();
   // the range of the chart: the summary is read with its window (ADR-091 section 3c)
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
+  // the preview (ADR-091 section 3d): on by default, off the chart is the course alone; kept here, beside the range, so
+  // it stays while a variant just switched to is read
+  const [foresee, setForesee] = useState(true);
   const state = useSubscriptionsPage(rangeId);
   // the token use per hour is read with the list and the figures, not once the charts stand (owner rule 2026-12-12)
   // (the whole workspace's with `workspace_usage`, else the listed subscriptions' - `useTokenUse`)
   const use = useTokenUse(historyRange(rangeId));
+  // the charts' code is read beside their data, not after it (06-web.md section 12.2a)
+  useChartCode();
   const { page, rows } = state;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   return (
@@ -444,7 +475,7 @@ export function SubscriptionsScreen() {
           <Link className={LINK} to="/subscriptions/usage" data-testid="subscriptions.usage.link">
             {t('subscriptions.usage.link')}
           </Link>
-          {page !== null && page.entries.size > 0 && <FableSwitch state={state} />}
+          {state.listed && <FableSwitch state={state} />}
         </div>
       </header>
       <SubscriptionsLoadState {...state.load} />
@@ -469,14 +500,23 @@ export function SubscriptionsScreen() {
           </section>
         </>
       )}
+      {/* the login stays while a variant just switched to is read: it depends on the rows, not on a variant */}
+      {state.listed && <LoginSection state={state} />}
       {page !== null && page.entries.size > 0 && (
         // owner, 2026-12-11 (amends ADR-796 C6 for this page): the figures, then the charts open at the top, then only
         // the subscriptions that need an action; the list itself is closed (`?charts=1` of older links is ignored)
         <>
-          <LoginSection state={state} />
-          <Figures state={state} variant={page.variant} found={page.entries} />
-          <Charts state={state} variant={page.variant} rangeId={rangeId} onRange={setRangeId} use={use} />
-          <Rows state={state} variant={page.variant} found={page.entries} />
+          <Figures state={state} variant={page.variant} found={page.entries} asking={page.asking} />
+          <Charts
+            state={state}
+            variant={page.variant}
+            rangeId={rangeId}
+            onRange={setRangeId}
+            use={use}
+            foresee={foresee}
+            onForesee={setForesee}
+          />
+          <Rows state={state} variant={page.variant} found={page.entries} asking={page.asking} />
         </>
       )}
       {/* with subscriptions listed, "Add subscription" stands on the row of the closed list (`Rows`) */}
@@ -494,8 +534,12 @@ function AllBody({ state, view }: { readonly state: PageState; readonly view: Li
   const { page, rows, now, fable } = state;
   // "Sort by" (2026-12-04): alphabetical by default; the search narrows the subscriptions of the second level
   const order: SortOrder = isOrder(view.sort) ? view.sort : 'name';
+  // the hub's keys of the ones that ask their owner: the number "action needed" of every line counts by them
   const shown = useMemo(
-    () => (page === null ? null : { entries: page.entries, order, orders: page.variant.orders, query: view.query }),
+    () =>
+      page === null
+        ? null
+        : { entries: page.entries, order, orders: page.variant.orders, query: view.query, asking: page.asking },
     [page, order, view.query],
   );
   return (
@@ -506,13 +550,84 @@ function AllBody({ state, view }: { readonly state: PageState; readonly view: Li
           {t('subscriptions.empty')}
         </p>
       )}
+      {state.listed && <LoginSection state={state} />}
       {page !== null && shown !== null && page.entries.size > 0 && (
-        <>
-          <LoginSection state={state} />
-          <SectionList sections={page.variant.sections} shown={shown} now={now} fable={fable} onLogin={state.onLogin} />
-        </>
+        <SectionList sections={page.variant.sections} shown={shown} now={now} fable={fable} onLogin={state.onLogin} />
       )}
       {rows !== null && <AddLink />}
+    </>
+  );
+}
+
+/** The rows a move of the window of the waiting ones adds, and the most it renders (as `FullListPage` does). */
+const WAITING_PAGE = 25;
+const WAITING_MAX_ROWS = 200;
+
+/** The order of the full list of the waiting ones without `?sort=`: the hub's order of "least free first", in which
+ *  the landing page lists them, as its first choice of "Sort by". */
+const WAITING_SORTS: readonly SortOrder[] = ['least-free', 'name', 'usable-again'];
+
+/** The full list filtered to exactly the waiting ones (`/subscriptions/all?waiting=1`, ADR-796 C3–C5): every
+ *  subscription the figure "Action needed" counts (`waiting`: the page's rows whose key the hub names in
+ *  `owner_requests`), searched and ordered as the three levels are (`shownEntries`; the least free first without a
+ *  choice), windowed (`WindowedList`), each with its action. The way to it is "Show all {n}" beside the closed line of
+ *  the waiting list of `/subscriptions`, shown when more wait than that line holds. */
+function WaitingBody({ state, view }: { readonly state: PageState; readonly view: ListView }) {
+  const { t, locale, rowTitle } = useTexts();
+  const { page, now, onLogin } = state;
+  const order: SortOrder = isOrder(view.sort) ? view.sort : WAITING_SORTS[0]!;
+  // the hub's set; the search only narrows it and the order only orders it
+  const named = useMemo(
+    () => (page === null ? [] : waiting(page.entries, page.variant, page.asking).map((entry) => entry.account.key)),
+    [page],
+  );
+  const items = useMemo(
+    () =>
+      page === null
+        ? []
+        : shownEntries(
+            { entries: page.entries, order, orders: page.variant.orders, query: view.query, asking: page.asking },
+            named,
+            rowTitle,
+            locale,
+          ).map((entry): OverviewEntry => ({ entry, now, onLogin })),
+    [page, order, view.query, named, rowTitle, locale, now, onLogin],
+  );
+  const owners = useOwnerNames(useMemo(() => items.map((item) => item.entry.row), [items]));
+  const count = (value: number) => formatNumber(value, locale);
+  return (
+    <>
+      <SubscriptionsLoadState {...state.load} />
+      {state.listed && <LoginSection state={state} />}
+      {page !== null && (
+        <OwnerNames.Provider value={owners}>
+          <p className="text-sm text-gray-600" role="status" data-testid="subscriptions.waiting.count">
+            {view.query !== ''
+              ? t('calm.list.count.filtered', { shown: count(items.length), total: count(named.length) })
+              : named.length === 1
+                ? t('calm.list.count.one')
+                : t('calm.list.count', { count: count(named.length) })}
+          </p>
+          <WindowedList
+            listId="subscriptions.waiting"
+            items={items}
+            getKey={overviewKey}
+            Row={OverviewRow}
+            rowAttributes={overviewAttributes}
+            newest="start"
+            page={WAITING_PAGE}
+            maxRows={WAITING_MAX_ROWS}
+            testId="subscriptions.waiting.list"
+            className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
+            rowClassName="min-w-0 px-3 py-2"
+            empty={
+              <p className="text-sm text-gray-600" data-testid="subscriptions.waiting.none">
+                {t(named.length > 0 ? 'calm.list.none' : 'subscriptions.waiting.none')}
+              </p>
+            }
+          />
+        </OwnerNames.Provider>
+      )}
     </>
   );
 }
@@ -521,24 +636,39 @@ export function SubscriptionsAllScreen() {
   const { t } = useTexts();
   // the full list shows no chart: its figures are read without a course
   const state = useSubscriptionsPage(null);
-  const { page, fable } = state;
+  const { fable } = state;
+  // the filter "Action needed" (`?waiting=1`, ADR-796 C5): the full list of exactly the waiting ones (`WaitingBody`)
+  // in place of the three levels; its chip and "Reset" lead back to the whole full list
+  const [waitingValue] = useQueryParam(WAITING_KEY);
+  const only = waitingValue === '1';
   const sorts = useMemo<readonly SortChoice[]>(
-    () => SORT_ORDERS.map((id) => ({ id, label: t(`subscriptions.sort.${id}`) })),
+    () => (only ? WAITING_SORTS : SORT_ORDERS).map((id) => ({ id, label: t(`subscriptions.sort.${id}`) })),
+    [t, only],
+  );
+  const filters = useMemo<readonly FilterDef[]>(
+    () => [
+      {
+        key: WAITING_KEY,
+        label: t('subscriptions.figure.asking'),
+        options: [{ value: '1', label: t('subscriptions.acting') }],
+      },
+    ],
     [t],
   );
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
-  // the search, the order and the switch "Fable" only once there is something to search, order and switch
-  const listed = page !== null && page.entries.size > 0;
+  // the search, the order, the filter and the switch "Fable" only once there is something to search, order, filter and
+  // switch
+  const { listed } = state;
   return (
-    // the shell of every full list (ADR-796: way back, heading, marker, search and order in the address) around a
-    // body of its own – the three levels are no flat list of rows
+    // the shell of every full list (ADR-796: way back, heading, marker, search, filter and order in the address) around
+    // a body of its own – the three levels are no flat list of rows
     <FullListPage
-      title={t('subscriptions.all.title')}
+      title={t(only ? 'subscriptions.acting' : 'subscriptions.all.title')}
       back={{ to: `/subscriptions${fable ? `?${FABLE_KEY}=1` : ''}`, label: t('subscriptions.title') }}
       search={listed}
       searchLabel={t('subscriptions.all.search')}
-      {...(listed && { sorts, intro: <FableSwitch state={state} /> })}
-      body={(view) => <AllBody state={state} view={view} />}
+      {...(listed && { sorts, filters, intro: <FableSwitch state={state} /> })}
+      body={(view) => (only ? <WaitingBody state={state} view={view} /> : <AllBody state={state} view={view} />)}
       testId="subscriptions.all"
     />
   );

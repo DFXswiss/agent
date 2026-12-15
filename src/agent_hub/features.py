@@ -71,6 +71,40 @@ DIRECT_MESSAGES = "direct_messages"
 MILESTONES = "milestones"
 """Dated goals decided by pull requests and checklist items (ADR-1049): the routes of `agent_hub.milestones`, its job,
 the operation types `milestone.*` and the sealed kinds `milestone.profile` and `milestone.item`."""
+MAC_BOOKING = "mac_booking"
+"""A dedicated Mac is booked by a workgroup for at least 24 hours and moved between its sessions (ADR-1106): the
+booking decisions of the registration of `mac.request` and `mac.release` (`agent_hub.macbooking.registration`), the
+device-state section `mac_bookings` and the routes of `agent_hub.macbooking`. While it is off a Mac is ordered per task
+or session as ADR-325 built it; bookings made while it was on keep their rows and charges."""
+
+REFERRAL = "referral"
+"""Referral credit (ADR-1104, rule E-85): the settle records what a referred customer's VM charges earn for the
+referrer, whose own settle books it (`agent_hub.billing.referral`). The relation of an invitation and the purchased
+and other credit of every organization are recorded whatever the switch: a period switched on later must already know
+them."""
+START_NET_FREE = "start_net_free"
+"""The start page of the web client (`/o/:org`) shows the net free figure of the subscription "DFX Workspace", its
+course and the numbers of the situations without a single task instead of the situation view. The hub only publishes
+the switch: no route, field or sealed event kind is behind it, and the page reads the routes of "My subscriptions" and
+the counters of the situation view (`GET /v1/me/attention/summary`) that answer whatever the switch."""
+TASK_GLANCE = "task_glance"
+"""The task at a glance (contracts/changes/TASK-GLANCE.md): the route `GET /v1/tasks/{task}/glance`, the job
+`glance.stages` that checks the stages of the merged core pull requests at GitHub, the `glance` of
+`agent-platform task show` and the page that reads it."""
+VM_CLASSES = "vm_classes"
+"""The organization rule of the device classes (ADR-1085 D12, D15): a device of a class that is not sold serves only the
+workgroups of the organization that owns it (`agent_hub.scheduler.load.class_allows`). While it is off such a device
+serves every workgroup assigned to it, as before the classes. Not behind it: the classes themselves - the class of a
+device, the sizes, RAM and disk, the device state, the prices - and the rule that a device's class must offer the
+session VM size (a device without a class takes nothing), which moves no organization."""
+DEVICE_CAPACITY_CHARTS = "device_capacity_charts"
+"""The two charts of the monitoring page (08-monitoring.md section 6.3): the routes `GET /v1/monitoring/capacity` and
+`GET /v1/monitoring/runner-usage` of `agent_hub.monitoring.capacity`. They only read the stored samples and rollups,
+so nothing is recorded behind the switch."""
+AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
+"""The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
+`agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
+ADR-608 works as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -81,6 +115,13 @@ FEATURES = (
     TASK_HANDLING,
     DIRECT_MESSAGES,
     MILESTONES,
+    MAC_BOOKING,
+    REFERRAL,
+    START_NET_FREE,
+    TASK_GLANCE,
+    VM_CLASSES,
+    DEVICE_CAPACITY_CHARTS,
+    AUTO_FIX_CONFLICTS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -90,8 +131,11 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "resolution.profile": WORK_MANAGEMENT,
         "type.profile": WORK_MANAGEMENT,
         "topic.key": WORK_MANAGEMENT,
+        "board.profile": WORK_MANAGEMENT,
         "milestone.profile": MILESTONES,
         "milestone.item": MILESTONES,
+        "task.worklog": WORK_MANAGEMENT,
+        "pr.fix_instruction": AUTO_FIX_CONFLICTS,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

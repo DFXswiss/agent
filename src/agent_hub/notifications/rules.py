@@ -13,7 +13,10 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   `created_at` = the hub receive time of the `idle` transition.
 - `task.failed` (`task_rule`): to the task owner when the task became `failed`; `created_at` = the task transition.
   Both task rules notify an owner only while the owner still reads the task's workgroup. No `task.idle` is written
-  while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5).
+  while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5),
+  and no `task.failed` while it is `needs_decision` for another reason than an open question or approval
+  (`ASKED_REASONS`): the question was notified when it opened, and the owner must still learn of the failure (ADR-076
+  addendum 2026-12-14).
 - `task.attention` (`attention_rule`, KOR-39): to the task owner (while the owner reads the workgroup) when the task's
   attention record entered an occasion of `needs_decision` or `blocked` and still is in it - for `needs_decision/
   assigned` (a task captured for another person, ADR-351) to that person instead -, once per occasion
@@ -63,6 +66,15 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   operation (an operation is admitted once) and not again for the same task while an earlier one is unread, only
   while the owner reads the task's workgroup. It names no command, path
   or parameter; written in the admitting transaction and sent after its commit (also as a push notification).
+- `model.access_none` (`no_access_rule`, 2026-12-14): to every admin of an organization when the hub's access decision
+  orders a session a wait, or the periodic job finds a session of the organization waiting
+  (`agent_hub.models.occasions.outage`), while every subscription of the organization (its further subscriptions and
+  the token files of its pool) is used up as a whole or exhausted or blocked by a limit the hub keeps
+  (`agent_hub.models.access.org_outage`, the organization's state alone) - `ref` the earliest true release, none while
+  one of them has no known release (a time of the next try is no release). Once per outage: not again for an
+  admin while no session of the organization got an order on one of its subscriptions without a wait since the
+  earlier row, so many waiting sessions and every next try notify once; written in the deciding transaction or the
+  job's transaction of that organization and sent after its commit (also as a push notification).
 - `message.direct` (`direct_message_rule`, ADR-1050 C5): to the recipient person of a new direct message, inside the
   transaction that stores it (`agent_hub.directmessages.store`); `ref` = `<sender person>:<message>`.
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
@@ -81,15 +93,15 @@ import asyncio
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.agents.store import acting_user
-from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION, OCCASIONS, WG_WIDE
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION, OCCASIONS, QUESTION_TYPES, WG_WIDE
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import pings, view
@@ -296,6 +308,8 @@ _IDLE_AT = (
     " AND i.seq = (SELECT max(seq) FROM hub.session_transition WHERE session_id = i.session_id AND state = 'idle')"
     " AND w.state = 'working' AND i.at - w.at >= %(after)s"
 )
+ASKED_REASONS = frozenset(reason for _category, reason in QUESTION_TYPES.values())
+"""The reasons of an open question or approval: a failed task whose record shows one still gets `task.failed`."""
 _FAILED_AT = (
     "SELECT at FROM hub.task_transition WHERE task_id = %(task)s AND state = 'failed' ORDER BY seq DESC LIMIT 1"
 )
@@ -308,7 +322,9 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
     task = connection.execute("SELECT org_id, wg_id, owner_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
     if task is None or not _wg_reader(connection, task[1], task[2]):
         return []
-    if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,)):
+    # a failure with an open question is no decision the record notifies: the question was notified when it opened
+    passed = frozenset[str]() if state == "idle" else ASKED_REASONS
+    if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
         return []
     kind, query = (TASK_IDLE, _IDLE_AT) if state == "idle" else (TASK_FAILED, _FAILED_AT)
     at = connection.execute(query, {"task": task_id, "after": IDLE_AFTER}).fetchone()
@@ -317,9 +333,13 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
     return _write(connection, task[2], kind, at[0], org_id=task[0], wg_id=task[1], task_id=task_id, once=True)
 
 
-def _needs_attention(connection: Connection, task_id: UUID, categories: Iterable[str]) -> bool:
+def _needs_attention(
+    connection: Connection, task_id: UUID, categories: Iterable[str], passed: Iterable[str] = ()
+) -> bool:
+    """Whether the task's record is in one of `categories` with a reason not in `passed`."""
     found = connection.execute(
-        "SELECT 1 FROM hub.task_attention WHERE task_id = %s AND category = ANY(%s)", (task_id, sorted(categories))
+        "SELECT 1 FROM hub.task_attention WHERE task_id = %s AND category = ANY(%s) AND NOT reason = ANY(%s::text[])",
+        (task_id, sorted(categories), sorted(passed)),
     ).fetchone()
     return found is not None
 
@@ -500,6 +520,78 @@ def host_waiting_rule(
     if unread is not None:
         return []
     return _write(connection, owner, HOST_WAITING, now, org_id=org, wg_id=wg, task_id=task, ref=str(operation))
+
+
+WRITTEN = "notification.written"
+"""The signal of a row a transaction wrote whose caller has no list of rows to publish (`notification_id`): the
+notification worker publishes it after the commit (`agent_hub.notifications.signals.on_written`)."""
+
+
+def written_row(connection: Connection, notification_id: UUID) -> list[Notification]:
+    """The row `notification_id` as written (none when it is not there)."""
+    found = connection.execute(f"SELECT {COLUMNS} FROM hub.notification WHERE id = %s", (notification_id,)).fetchone()
+    return [] if found is None else [row(found)]
+
+
+MODEL_ACCESS_NONE = "model.access_none"
+NOTICE_LOCK = 742180112
+"""The class of the advisory lock per organization around writing its notice of an outage (`no_access_rule`)."""
+_ADMINS = (
+    "SELECT principal_id FROM hub.org_member WHERE org_id = %s AND kind = 'user' AND role = 'admin'"
+    " AND removed_seq IS NULL ORDER BY principal_id"
+)
+_SERVED = (
+    "SELECT d.decided_at FROM hub.access_decision d WHERE d.org_id = %s AND d.source IN ('shared', 'file')"
+    " AND d.wait IS NULL ORDER BY d.decided_at DESC LIMIT 1"
+)
+"""The newest order of a session of the organization on one of its subscriptions without a wait: one row read
+backwards from the end of the partial index `access_decision_served`, at any size of the log (rule E-87)."""
+_TOLD = (
+    "SELECT 1 FROM hub.notification n WHERE n.recipient_id = %(admin)s AND n.kind = %(kind)s AND n.org_id = %(org)s"
+    " AND n.created_at >= %(since)s"
+)
+"""An earlier notice of the same outage: no session of the organization got an order on one of its subscriptions
+without a wait (`_SERVED`; `hub.access_decision`, `agent_hub.models.access.record`) since it was written. The
+candidates of a decision (`agent_hub.models.access._shared`, `_files`) read the same whole-subscription rule
+(`agent_hub.models.quotas.subscription_state`) and the same limits the hub keeps as the state of the organization
+(`agent_hub.models.access.org_outage`; a token file on several devices by its newest reading in both,
+`agent_hub.subscriptions.summary.newest_files`), and a used-up or blocked candidate gives no such order. So while
+that state is an outage no new one is recorded, and the next one marks a moment the organization's subscriptions
+served again.
+A time of the next try or a passed release alone ends no outage. Orders of the hosted orchestrator are logged under
+its own organization and end none of the organization whose subscriptions it uses."""
+
+
+def no_access_rule(connection: Connection, org_id: UUID, until: datetime | None, now: datetime) -> list[Notification]:
+    """`model.access_none` to every admin of the organization (module docstring): once per outage, read or not;
+    `ref` the true release `until`, none while nobody knows it."""
+    if not _untold(connection, org_id):
+        return []  # every admin was told of this outage: a look without locks, nothing is held up
+    # one writer of the organization's notice at a time (a decision and the periodic job's check run side by side):
+    # the second sees the first's row once it commits and looks again under the locks. The lock of the audit chain
+    # comes first, as in every placing transaction (a decision that reached `pool` holds it already; a waiting
+    # decision that did not - the second program's own step - and the job take it here), so every transaction takes
+    # them in one order: audit, then the organization's notice; nothing takes a lock after it (`_write` only inserts)
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (NOTICE_LOCK, str(org_id)))
+    ref = None if until is None else format_time(until)
+    written: list[Notification] = []
+    for admin in _untold(connection, org_id):
+        written += _write(connection, admin, MODEL_ACCESS_NONE, now, org_id=org_id, ref=ref)
+    return written
+
+
+def _untold(connection: Connection, org_id: UUID) -> list[UUID]:
+    """The admins of the organization not told of its current outage yet (`_SERVED`, `_TOLD`)."""
+    served = connection.execute(_SERVED, (org_id,)).fetchone()
+    # read once for all admins; never served: every earlier notice belongs to this outage
+    since = datetime.min.replace(tzinfo=UTC) if served is None else served[0]
+    found = []
+    for (admin,) in connection.execute(_ADMINS, (org_id,)).fetchall():
+        told = {"admin": admin, "kind": MODEL_ACCESS_NONE, "org": org_id, "since": since}
+        if connection.execute(_TOLD, told).fetchone() is None:
+            found.append(admin)
+    return found
 
 
 TASK_REPLY = "task.reply"

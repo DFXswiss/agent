@@ -11,6 +11,7 @@ import {
   loginPath,
   need,
   needStatus,
+  ownerAsks,
   ownerRequests,
   type SubscriptionRow,
 } from '../../../src/core/subscriptions/subscriptions';
@@ -47,6 +48,17 @@ describe('the need of a subscription', () => {
       since: ms(AT),
     });
     expect(need({ cause: 'token_refused', blocker: null, since: AT })).toMatchObject({ blocker: null });
+    // the provider refused it (`401`/`403`): its owner logs it in again
+    const refused = need({ cause: 'provider_refused', blocker: 'manual', since: AT });
+    expect(refused).toEqual({ cause: 'provider_refused', blocker: 'manual', since: ms(AT) });
+    expect(needStatus(refused!)).toBe('login_needed');
+    // as the hub lists one refused before any reading: no reading, the state of its block (`further_state`)
+    const blocked = { usable: false, binding: null, release: null };
+    expect(
+      listedItems({
+        subscriptions: [item(1, { state: blocked, need: { cause: 'provider_refused', blocker: 'manual', since: AT } })],
+      }),
+    ).toMatchObject([{ need: { cause: 'provider_refused', blocker: 'manual' } }]);
     for (const bad of [
       null,
       'x',
@@ -125,7 +137,11 @@ describe('the need of a subscription', () => {
       row('e', 'login_needed', 20),
       row('f', 'login_needed', 0, { need: null }),
     ];
-    expect(ownerRequests(rows).map((found) => found.key)).toEqual(['f', 'a', 'b', 'e']);
+    // an older hub names none: the statuses that ask
+    expect(ownerRequests(rows, null).map((found) => found.key)).toEqual(['f', 'a', 'b', 'e']);
+    // else exactly the rows the hub names (`owner_requests`), whatever their status, the longest waiting first
+    expect(ownerRequests(rows, ['b', 'c', 'gone']).map((found) => found.key)).toEqual(['c', 'b']);
+    expect(rows.filter(ownerAsks([])).map((found) => found.key)).toEqual([]);
     expect(loginPath({ key: 'a b', source: 'record', primary: false })).toBe('/subscriptions?login=a%20b');
     expect(loginPath({ key: 'own', source: 'record', primary: true })).toBe(
       '/subscriptions/access#settings-credentials',

@@ -20,6 +20,7 @@ amended by the owner's decision of 2026-12-11 ([ADR-796](796-calm-pages.md) sect
 `/subscriptions` the two charts stand open directly below the figures (one below the other in the full width, ADR-796 section 8 point 6), up to three
 of the subscriptions the figure "Action needed" counts below them, the milestones of §3d folded behind their line and
 the switch "Fable" (§3a) in the head of the page, the list of the ten least free closed behind one line (`?list=1`); `?charts=1` is no longer read
+Amended 2026-12-14 by the owner's order in [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the course of §3c in the general variant also stand on the start page, from the same reads and components as this page.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -96,6 +97,7 @@ subscriptions of the operator, records measured by the central executor, and end
      the whole subscription with the highest use (a window whose reset has passed counts 0; the week on a tie; a week
      per model binds only its model); a subscription is exhausted until the latest reset of its full windows (or by
      its latest observed limit); an unreadable one counts as usable.
+     Amended 2026-12-15 (ADR-818 §6, "Amendment 2026-12-15"): a full window of the whole subscription without a known reset exhausts it too, for a time nobody knows (no release).
    - **Provider line** (the first level, below).
      The total of all its subscriptions, never its fullest one: "net x%
      free", the mean of the one figure of each subscription (below; 2026-11-27: "wenn ein abo im 5h limit aufgebraucht
@@ -405,13 +407,17 @@ subscriptions of the operator, records measured by the central executor, and end
        ADR-818 §6, or a token file in the state `blocked`: a new login or reading is needed) or not usable without any
        known end that a reset or a release would bring (a limit without an end, a state that names none) – counts at now
        as on the list and is left out of the line just after now (1 ms, so the point at now stays the list's figure).
+       (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-14: the `blocked` limit of a record ends at a reading or an answered request on it after the block, when it is of the record's current version and the block is not confirmed (ADR-818 §6).)
        The hub names them per line with their reason (`held`: `blocked`, `unknown_release`, with a count); the page
        says it in one sentence below the chart, never folded, and the (i) explains it; the agent tool prints it.
+       Each item of `held` also names its subscriptions by their keys, in the order of the list.
        So
        the line reaches 100 % (or the value of the subscriptions that recover) and never ends lower unexplained.
        Not
        chosen: keeping them at 0 % in the line – that is the value the list will show if nobody acts, but it hides
        which subscriptions hold the line down and makes "when 100 % again" never come.
+       A refused record of the caller asks its owner for a login in its `need` (`provider_refused`, 03-api.md §4.8),
+       unless the measuring device stored a need of its own.
    - **One time axis, "now" in its middle** (2026-12-04: "Der Jetzt-Balken soll immer in der Mitte sein, also die linke
      und die rechte Seite von Jetzt soll immer gleich sein.
      Wenn ich 24 Stunden auswähle, will ich 24 Stunden links, 24
@@ -441,6 +447,18 @@ subscriptions of the operator, records measured by the central executor, and end
      milestones over the next 7 days (the milestones of the page) and `held`, the subscriptions that do not recover
      without an action (since 2026-12-12), as the hub gives them (§3e); `subscriptions summary` names the milestones of
      each category and, as `not_recovering` and at the end of its line, those subscriptions per reason.
+     Both name each of those subscriptions by its name; from a hub that sends no keys in `held` they name none.
+     In `not_recovering` and in `held` one of them also carries the command that logs it in again as `next`, exactly
+     when its entry of `subscriptions list` has that command as `next`; the line never holds a command.
+     Those names and that command are the tool's own: the page's sentence below the chart gives the count per reason, a
+     written exception of `docs/platform/agent-parity.md` (`subscriptions-summary`, `subscriptions-preview`), because the
+     page names the subscriptions in lists of their own – on the landing page the list "Waiting for your login or
+     check" with three of those that ask their owner for a login or a check in the open, up to ten more behind its own
+     closed line and all of them on `/subscriptions/all?waiting=1`, and behind one closed line the ten least free of
+     the others, each with its state, and every one in its full list `/subscriptions/all`, its status among its facts on
+     a click –, while the tool's summary is one answer of its own, and an agent must know which one to log in without a
+     second call.
+     `subscriptions summary` also gives the hub's `owner_requests` – the figure "Action needed" and the subscriptions behind it, each named with `next` as above – as `owner_requests` and as its line "Action needed: n (names)", which `subscriptions list` carries as well; from an older hub neither.
      A written exception (`docs/platform/agent-parity.md`): the tool does not
      follow the chart's preview of the range, because it answers with data and has no time axis whose middle "now" would
      be; its 7 days are those of the milestones.
@@ -468,6 +486,9 @@ subscriptions of the operator, records measured by the central executor, and end
      The page renders it and computes nothing (the client computation is removed); the tool prints
      it: `agent-platform subscriptions summary [--fable] [--sort]` with every figure and one line per category as the
      page shows it, `subscriptions list` the same lines, `subscriptions history` the hub's course and preview.
+     The tool's own additions are the names of the subscriptions that do not recover, in that line, in `not_recovering`
+     and in `held` of `subscriptions history --preview`, and their login command as `next` in `not_recovering` and in
+     that `held` (§3d); every figure stays the page's.
      The
      guide tells agents to use `subscriptions summary` for every "how much is left" question and never to compute it.
    - **What only the owner can see comes with the query** (§1: the hub never sees names or bodies): the IDs of the
@@ -519,6 +540,7 @@ subscriptions of the operator, records measured by the central executor, and end
    (Since [ADR-642](642-every-view-in-one-place.md), 2026-12-04: the card on the home page and in the
    settings is gone; the page `/subscriptions`, the overview of the category "AI subscriptions", is the one place, and
    the home page shows the link "Go to your AI subscriptions" instead.)
+   While the feature `start_net_free` is on, the home page shows no such link, and the navigation entry "My subscriptions" leads there ([ADR-1189](1189-start-page-net-free.md) §1).
 5. **Only the owner.**
    The data are the caller's own records; the token files only for the operator.
    Organizations,

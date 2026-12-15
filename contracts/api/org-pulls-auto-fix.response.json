@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pulls-auto-fix.response.json",
+  "title": "GET /v1/orgs/{org}/pulls/auto-fix response",
+  "description": "Body of a successful response (ADR-1088 section 13): per asked pull request, in the order asked, its address in lower case and its auto_fix, null for one the hub's central state does not hold",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "properties": {
+          "pull": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}#[1-9][0-9]{0,9}$"
+          },
+          "auto_fix": {
+            "anyOf": [
+              {
+                "$ref": "objects.json#/$defs/pr_link_auto_fix"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "pull",
+          "auto_fix"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "items"
+  ],
+  "additionalProperties": false
+}

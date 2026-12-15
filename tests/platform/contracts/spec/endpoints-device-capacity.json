@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints added by the device capacity charts (08-monitoring.md section 6.3, 03-api.md section 4.11): the free device capacity of an organization over time and who used how much runner capacity; only while the feature device_capacity_charts is on.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/monitoring/capacity",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.11"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/monitoring/runner-usage",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.11"
+    }
+  ]
+}

@@ -4,6 +4,7 @@ Status: Accepted (2026-11-24); amended by [ADR-681](681-github-app-company-ident
 App company record GitHub signs the merge commit (section 4); amended by
 [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-04): the hub keeps the merge state
 of each link (amendment below).
+Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (2026-12-14): its section 9 replaces the instruction text of section 3 with version 2.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `github.pull_status` and the merge commit's GitHub calls run in the central executor for sessions on platform devices, never on the device assigned to the workgroup; the workspace transfers are sealed between the guest and the central executor (§4, P4);
 devices of an organization keep this decision until D-538-1 (§6).
 
@@ -128,6 +129,8 @@ instruction (web `core/pulls/instruction.ts`, the same text in `agent_platform/p
 > `github.commit` with `merge: true` on the pull request's branch, then `github.push` of that
 > commit to the same branch; 6. never merge, close or force anything; 7. when a resolution needs a decision of a
 > person, ask with `human.question` and wait for the answer.
+
+Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 9 (2026-12-14): the text above is version 1; version 2 replaces it for every sender, and it lives in three places that `tests/platform/test_fix_instruction_twins.py` keeps equal.
 
 Because every follow-up continues the original conversation (ADR-072), the AI that wrote the pull request resolves
 its conflicts with its full context; when the context cannot be restored, the new AI starts with ADR-072's reported
@@ -295,6 +298,7 @@ type and code; parameters and results stay sealed.
   Rejected.
 - Rebase onto the base with a forced update: forbidden by A2.
 - A plaintext pull-request table: violates the zero-knowledge hub (ADR-003).
+  Changed by rule E-83 (2026-12-14) for the core repositories: the hub keeps such a table for them ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   An encrypted per-workgroup event
   stream: more than the button needs (§11 Punkt 7).
 - The client reading pull-request results from all task events: does not cover linked foreign pull requests and

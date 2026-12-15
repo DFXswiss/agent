@@ -21,7 +21,7 @@ at once through the areas' `RECLAIM` when a VM needs the room, so it counts as r
 but not for a speculative start (`room_now_mib`: the pool refill).
 
 The counters `vm_slots_total` and `vm_slots_free` of the heartbeat stay for the hub's placement (contract
-`common.json#/$defs/capacity`, no schema change): they now say how many VMs of the default size (`VM_MEMORY_MIB`) the
+`common.json#/$defs/capacity`, no schema change): they now say how many VMs of the pool's size (`VM_POOL_CPUS`) the
 RAM above the reserve holds and how many fit into `room_mib` now - derived from the bytes, no number of their own.
 `vm_memory_used_mib` is the measured use. `capacity_low` is the runner's warning (its metric and alert): less than
 10 % of the RAM above the reserve is free for a new VM - by the real room or by the promise room, whichever is smaller.
@@ -78,6 +78,9 @@ class Usage:
     """Of `vms`, those the area gives back when a workgroup VM needs the room (its `RECLAIM`, ADR-059 addendum 4)."""
     yielding_mib: int = 0
     """Their memory (part of `memory_mib`)."""
+    disk_gib: int = 0
+    """The disks of every VM of the area that is not deleted - running, stopped or in a warm pool (`disk_room_gib`,
+    ADR-1085 D3)."""
 
     def __add__(self, other: Usage) -> Usage:
         return Usage(
@@ -85,6 +88,7 @@ class Usage:
             self.memory_mib + other.memory_mib,
             self.yielding_vms + other.yielding_vms,
             self.yielding_mib + other.yielding_mib,
+            self.disk_gib + other.disk_gib,
         )
 
 
@@ -278,6 +282,37 @@ def disk_free_mib(path: str, usage: Callable[[str], Any] = shutil.disk_usage) ->
         return int(usage(path).free) // MIB
     except OSError:
         return None
+
+
+GIB = 1024 * MIB
+HOST_DISK_RESERVE_GIB = 40
+"""The disk of the VM volume (`$LIMA_HOME`) that no VM may be promised (ADR-1085 D3: the disks the device hands out
+never add up to more than it has). It covers what the host itself keeps on that volume: macOS (about 20 GB), the golden
+and work VM images (about 4 GiB each really used: ADR-539, and a work VM measured 2026-12-14), the runner's store, its
+logs and context checkpoints, and room for a macOS update. The smallest sold device, a Mac mini M6 with a 256 GB SSD
+(an APFS container of about 245 GB, 228 GiB), then keeps 188 GiB for VMs: its 12 packages need 12 x 15 = 180 GiB, so
+they always fit. A device of class M5 is handed out several times over and is not held to this sum (ADR-1085 D15:
+its disk checks stay those of before the packages, `vm_size.overcommit`)."""
+LEGACY_VM_DISK_GIB = 20
+"""The disk of a workgroup VM created before the packages (the former default of `VM_DISK_GIB`): a row without
+`disk_gib` counts with it (ADR-1085: a running VM keeps its disk)."""
+
+
+def disk_total_gib(path: str, usage: Callable[[str], Any] = shutil.disk_usage) -> int | None:
+    """Size of the volume holding `path` (`$LIMA_HOME`) in whole GiB, None when it cannot be read."""
+    try:
+        return int(usage(path).total) // GIB
+    except OSError:
+        return None
+
+
+def disk_room_gib(total_gib: int | None, promised_gib: int) -> int | None:
+    """The disk a new VM may still be promised: the volume less `HOST_DISK_RESERVE_GIB` less the disks of every VM
+    of the device that is not deleted - running, stopped, in a warm pool, of every kind (`promised_gib`); negative when
+    more is promised than there is, None when the volume's size is unknown (the check then holds nothing back)."""
+    if total_gib is None:
+        return None
+    return total_gib - HOST_DISK_RESERVE_GIB - promised_gib
 
 
 def physical_memory_mib(sysconf: Callable[[str], int] = os.sysconf) -> int:

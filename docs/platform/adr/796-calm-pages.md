@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-08); amended 2026-12-11 by the owner for `/subscriptions` (section 8: the charts open at
 the top, the list closed; C6, C2 and the row of section 5)
+Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md) (section 9): while the feature `start_net_free` is on, the start page of WP-1 is the start page of net free.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -273,11 +274,13 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   Every summary figure follows rule E-58 in exactly this way: it is a value the hub
   delivers, or the plain number of rows the hub delivered, or the number of those rows that carry one exact value of
   a field of the hub (a status, a category, a flag) or one of the values an existing shared predicate of the client
-  names (the figure of `/subscriptions` that counts the subscriptions asking their owner to act counts the statuses
+  names (the figure of `/subscriptions` that counts the subscriptions asking their owner to act, read from a hub
+  without `owner_requests`, counts the statuses
   `login_needed` and `check_needed` of `asksOwner` over every row of the page, a status the browser derives from what
   the hub delivers – the `need` of a record, except one that does not verify, and the `readable` of a token file –
   and, from an older hub, from an unreadable reading of a record holding a token) – never a threshold, a
   level or a sum the client makes up; sorting by a value of the hub is presentation.
+  From a hub that sends `owner_requests` with its summary that figure is the number of the page's rows whose key the hub names in `owner_requests`.
   *Reason:* that 21 of 61
   subscriptions were full could only be found by counting; the figure a person came for belongs at the top.
 
@@ -376,6 +379,9 @@ The sub-pages built here:
   - Sub-page: `/subscriptions/all`
   - What it is: every subscription in its category on three levels (the presentation of ADR-091 §3) as the body of the sub-page shell, with "Fable", the order "Sort by" and a search over the names of the subscriptions; its levels are closed when it opens and stand open while a search is set, which narrows the lines of the subscriptions and never a total;
     the subscriptions of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l), are a windowed list per group inside their category (`subscriptions.shared`), so the landing page stays at its ten rows however many are shared
+- Landing page: `/subscriptions`
+  - Sub-page: `/subscriptions/limits/:subscription`
+  - What it is: the refusals and limits of one own subscription, newest first, with what ended each (SUB-LIMITS); reached from the subscription's third level on the full list, so the landing page stays as it is
 - Landing page: `/subscriptions/usage`
   - Sub-page: `/subscriptions/usage/people`
   - What it is: the full list of the people of the period (search, order); since the owner's decision of 2026-12-11 the landing page lists people, the subscriptions are a detail ([ADR-103](103-subscription-usage-per-person.md) §7)
@@ -511,8 +517,11 @@ For this page only, therefore:
    hunted for: when there are some, the first three of them in the hub's order stand in the open below the charts,
    a record with its button, an unreadable token file of the operator without one (the operator replaces it on the
    device), and the closed line then reads "Show the other subscriptions (n)" and holds the others (a
-   fourth one that asks among them, and a further subscription that holds no token yet, with its "Log in now"), so
+   further subscription that holds no token yet among them, with its "Log in now"), so
    no row is shown twice.
+   The next ten that ask stand behind a closed line of their own below the first three, "Show the other waiting ones (n)" (`?waiting=1`), at most ten as every list of a landing page (C3).
+   When more ask than these thirteen, "Show all {n}" beside that line leads to the full list of exactly them, `/subscriptions/all?waiting=1`: the full list `/subscriptions/all` with its filter "Action needed" set (a chip with "Reset", C5), which shows only the waiting ones in place of its three levels, windowed, with its search and its "Sort by" (C4).
+   So the list "Waiting for your login or check" – its open rows, the rows behind its line and, beyond them, that full list – holds exactly the subscriptions the figure "Action needed" counts (owner, 2026-12-14).
    Three, not ten: the two open charts take most of the height of C2 (point 6).
 4. `?charts=1`, the address of the opened charts since section 5, is no longer read and nothing replaces it: the
    charts are always open, so an older link shows the page as it is.
@@ -542,6 +551,15 @@ For this page only, therefore:
 Nothing is removed (section 1, rule 3): every row is one click away or in the open, the full list is unchanged.
 C3
 holds and the guard still checks the route, C2 aside (point 6); its measurement waits for the course of "net free".
+
+### 9. Amendment 2026-12-14: the start page of net free
+
+The owner ordered on 2026-12-14 that the figure "Net free (DFX Workspace)" of "My subscriptions" and its course stand on the start page, and that what the start page showed before can go (quoted in [ADR-1189](1189-start-page-net-free.md)).
+While the feature `start_net_free` (`src/agent_hub/features.json`) is on, the landing page `/o/:org` of WP-1 (section 6) is therefore the start page of net free of ADR-1189: that one figure beside the controls of the chart "Net free over time" and the chart open below them.
+Below the chart stands the summary of the tasks as numbers without a single task (ADR-1189 §9, the owner's order of 2026-12-15).
+The exception of section 8 point 1 to C6 holds for this chart on that page as well.
+The situation view's parts are not removed: ADR-1189 §5 lists each of them with its place, and the sub-pages `/o/:org/situation` and `/o/:org/people` of WP-1 stay.
+While the switch is off, WP-1 holds as built.
 
 ## Consequences
 

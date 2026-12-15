@@ -59,6 +59,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/landing (the public page at `/` before sign-in, 06-web.md §2.4a: it presents the platform and reads nothing of a user)
   - Command: (a page for people who have not signed in yet; an agent is paired with `pair` and reads its own state with `status`)
   - State: n/a
+- Action: offers-read
+  - Screen: screens/offers (the public page of the offers and prices at `/offers`, 06-web.md §2.4b, rule E-84 point 8: the VM sizes with their prices and the cost calculator, read without sign-in)
+  - Command: (a public page for people who have not signed in yet; its route `GET /v1/public/vm-offers` takes no sign-in, so an agent reads the same figures from it directly)
+  - State: n/a
 - Action: register
   - Screen: screens/invite
   - Command: `register`
@@ -207,12 +211,22 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: subscriptions-summary
   - Screen: screens/subscriptions, the one place of the subscriptions (ADR-642): every figure of the page – per category and provider the number of subscriptions, "usable now:
     x of y", "net x% free", the next release, when free again and the subscriptions that do not recover without an action (`free_again`, `not_recovering`), per subscription its figure and windows, the control "Sort by" of the full list `/subscriptions/all` (alphabetical, least free, usable again;
-    until ADR-796 "Sorted by") – computed by the hub (`GET /v1/me/subscriptions/summary`, SUB-SUMMARY, ADR-091 §3e)
+    until ADR-796 "Sorted by") – computed by the hub (`GET /v1/me/subscriptions/summary`, SUB-SUMMARY, ADR-091 §3e).
+    Written exception: the tool's line and its `not_recovering` name each subscription behind a reason, and `not_recovering` also gives its login command as `next` where `subscriptions list` asks for it, while the page's sentence below the chart gives the count per reason – reason:
+    the page names the subscriptions in lists of their own – on the landing page the list "Waiting for your login or check" with three of those that ask their owner for a login or a check in the open,
+    up to ten more behind its own closed line and all of them on `/subscriptions/all?waiting=1`, and behind one closed line the ten least free of the others, each with its state, and every one in its full list `/subscriptions/all`, its status among its facts on a click –;
+    the tool's summary is one answer of its own, and an agent must know which subscription to log in without a second call.
+    The tool also gives the figure "Action needed" and the subscriptions behind it as `owner_requests` (the hub's `count` and its keys, each named with `next` as in `not_recovering`) and as the line "Action needed: n (names)", which `subscriptions list` carries in `summary` as well.
+    Written exception: the tool prints the hub's `count` and names every key the hub sends, while the page's figure counts the rows of the page whose key the hub names – reason: a record added between the page's read of its list and its read of the figures is no row of the page until its next read, while the tool has one answer and names such a key `unnamed`.
   - Command: `subscriptions summary --fable --sort`
   - State: done
 - Action: subscriptions-history
   - Screen: screens/subscriptions, the chart at the top (the course of "net x% free" per category – "DFX Workspace", "View only" – and provider over 1, 5 or 24 hours, 7, 30 or 90 days, following the switch "Fable"; gaps where nothing was measured; the hub's course, SUB-HISTORY, ADR-091 §3c and §3e)
   - Command: `subscriptions history --range --fable`
+  - State: done
+- Action: subscriptions-limits
+  - Screen: screens/subscriptions, the page "Refusals and limits" of one own subscription (`/subscriptions/limits/:subscription`, from its third level on the full list): every limit the hub made of it, newest first, with kind, time, status, model, record version, reason, until, what ended it and when, session, task and device (`GET /v1/subscriptions/{id}/limits`, SUB-LIMITS)
+  - Command: `subscriptions limits --id --cursor`
   - State: done
 - Action: subscriptions-hours
   - Screen: screens/subscriptions, the bar chart "Token use per hour" below the chart "net free" (per hour of the range of that chart everybody's use of the subscriptions the page lists – every use of the own ones and of the workspace's by the sessions of the user's organizations –, one stacked part per line of the course – \"DFX Workspace\",
@@ -227,7 +241,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: subscriptions-preview
   - Screen: screens/subscriptions, the switch "Preview" of the chart at the top (on by default: how each line recovers over the next R of the chosen range R if nothing more is used, the axis `[now − R, now + R]` with "now" in the middle – steps at the resets and releases, the line "now" – and below the chart when each line reaches 50,
     75 and 100 % free within 7 days and which subscriptions do not recover without an action - the tool's `held` per line; written exception: the agent tool gives the same rule over those 7 days, whatever the range, and not the chart's preview of the range – reason:
-    it answers with data, has no time axis whose middle "now" would be, and its points and milestones are the 7 days of the milestones the page shows; the hub's `preview` and `ahead` of `GET /v1/me/subscriptions/summary`; ADR-091 §3d and §3e)
+    it answers with data, has no time axis whose middle "now" would be, and its points and milestones are the 7 days of the milestones the page shows; the hub's `preview` and `ahead` of `GET /v1/me/subscriptions/summary`; ADR-091 §3d and §3e).
+    Written exception: the tool's `held` names each subscription behind a reason and, where `subscriptions list` asks for it, gives its login command as `next`, while the page's sentence below the chart gives the count per reason – reason:
+    the page names the subscriptions in lists of their own – on the landing page the list "Waiting for your login or check" with three of those that ask their owner for a login or a check in the open,
+    up to ten more behind its own closed line and all of them on `/subscriptions/all?waiting=1`, and behind one closed line the ten least free of the others, each with its state, and every one in its full list `/subscriptions/all`, its status among its facts on a click –;
+    the tool's answer is one of its own, and an agent must know which subscription to log in without a second call.
   - Command: `subscriptions history --preview --fable`
   - State: done
 - Action: subscriptions-add
@@ -675,6 +693,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/workgroups
   - Command: `wg vm-switch --wg --vm [--preview]`
   - State: done
+- Action: wg-mac-booking
+  - Screen: screens/wg-settings (the workgroup's booking of a whole Mac mini for at least 24 hours: shown, booked for an agent, given to another agent, ended, ADR-1106)
+  - Command: `wg mac-booking --wg --book --hours --assign --end`
+  - State: done
 - Action: devices-unassign
   - Screen: screens/devices
   - Command: `device unassign`
@@ -852,6 +874,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/pulls, screens/task (the auto-merge of a linked pull request: on, off or as the task, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10)
   - Command: `pr auto-merge --task --pr --approvals --check --quiet-minutes`, `pr show` (its links' field auto_merge)
   - State: done
+- Action: pr-assignee
+  - Screen: screens/pulls (the responsible person of a linked pull request, set by hand: a member of the organization, or "As the task", contracts/changes/PR-AGE-RESPONSIBLE.md)
+  - Command: `pr assign --task --pr --assignee|--as-task`
+  - State: done
 - Action: wg-auto-merge
   - Screen: screens/wg-settings (the workgroup's auto-merge switch and merge account, set by the admins of the organization, ADR-695 §10)
   - Command: `wg auto-merge --wg --on|--off --identity|--no-identity`
@@ -875,6 +901,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: monitoring
   - Screen: screens/devices (the one card of a device with its VMs, sessions and work VMs below it, ADR-760), screens/monitoring (warnings, the unassigned VMs and sessions)
   - Command: `monitoring --org --entity-kind --entity-id --metric --range`
+  - State: done
+- Action: device-capacity
+  - Screen: screens/monitoring (the chart of the free device capacity over time, in total and per device, over 1, 5 or 24 hours, 7, 30 or 90 days; feature `device_capacity_charts`, 08-monitoring.md section 6.3)
+  - Command: `monitoring --org --capacity --range`
+  - State: done
+- Action: runner-usage
+  - Screen: screens/monitoring (who used how much runner capacity, core-seconds per person with the total, and its full list `/o/:org/monitoring/runner-usage`; feature `device_capacity_charts`)
+  - Command: `monitoring --org --runner-usage --range`
   - State: done
 - Action: job-timeline
   - Screen: task-tabs/ci (the job of an ended check), chat cards `test.run` and `workvm.run` (the memory and CPU timeline of an ended job; JOB-TIMELINE)
@@ -1025,19 +1059,19 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task show --task`
   - State: done
 - Action: monitor-create
-  - Screen: – (the task form's "Arbeitsweisen" with the mode `monitor`; the interval of the web's monitor block follows with package P4 of ADR-940: the shorthand of the mode plus its interval, ADR-940 §1)
+  - Screen: screens/tasks (the task form's "Arbeitsweisen" with the mode `monitor`; the web sets no interval, the monitor runs at the hub's default until the agent tool sets one, ADR-940 §1)
   - Command: `task create --monitor`
   - State: done
 - Action: monitors-list
-  - Screen: – (the page "Monitors" and the chip in the task list follow with package P4 of ADR-940: every monitor the user reads with its state, ADR-940 §8)
-  - Command: `monitor list`
+  - Screen: screens/monitors (the page "Monitors", `/monitors` and `/monitors/all`: every monitor the user reads with its state, the figures `total` and `by_state`, and the monitor chip in the task list, ADR-940 §8)
+  - Command: `monitor list` (the same figures, total and by_state, in its first line, then each monitor with its state)
   - State: done
 - Action: monitor-view
-  - Screen: – (the monitor block of the task page follows with package P4 of ADR-940: state, reason, interval, last run, open hits, ADR-940 §8)
+  - Screen: screens/task (the monitor block of the Details tab: state, reason, interval, last run, open hits, ADR-940 §8)
   - Command: `monitor show --task`
   - State: done
 - Action: monitor-pause
-  - Screen: – (pause and resume in the monitor block of the task page follow with package P4 of ADR-940, ADR-940 §6)
+  - Screen: screens/task (Pause and Resume in the monitor block of the Details tab, ADR-940 §6)
   - Command: `task pause --task`, `task resume --task`
   - State: done
 - Action: task-capture
@@ -1055,6 +1089,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: task-details
   - Screen: screens/task (tab "Details": the task as a ticket – number, title, workgroup, creator, created, last change, the state of its agent from the attention record, the costs total as a link to the tab "Costs", the ticket fields and the link to the tab "Pull requests"; 06-web.md §5.2b, ADR-642)
   - Command: `task show --task`, `task edit --task`, `task charges --task`, `pr list --task`
+  - State: done
+- Action: task-glance
+  - Screen: screens/task (the head of the task page with the task at a glance while the hub has the feature `task_glance` on: the state word with since when, the last step, what it waits for, the model, the subagents and the task's pull requests of the core repositories with their state, reviews on the head, CI, merge state, revert and stages; `GET /v1/tasks/{task}/glance`, TASK-GLANCE)
+  - Command: `task show --task` (its field glance)
   - State: done
 - Action: task-topics
   - Screen: screens/tasks (the topics of the organization, chosen or created while capturing; ADR-107 §3)
@@ -1097,6 +1135,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: – (agent only until the status control of work package WM-08: the moves a task may take now and a move to a status of the workflow of its topic, judged by the hub; behind the feature `work_management`; ADR-906 §1)
   - Command: `task transitions --task`, `task move --task --to --resolution`
   - State: done
+- Action: work-parts
+  - Screen: screens/tasks, screens/task (the shared parts of WM-06, ADR-906 §10: a task's key before its title, the type and priority icons, the status lozenge, the epic and the children's progress, a key in sealed text as a link, a row moved between the status groups by drag and drop, keyboard or "Move to …"; only with work management on)
+  - Command: `task key --key`, `task children --task`, `type list --org --archived`, `task move --task --to --resolution`
+  - State: done
 - Action: issue-types
   - Screen: – (agent only until the configuration pages of work package WM-19: the built-in and own issue types of an organization, the types a topic offers, the key prefix of a topic and the start of its keys with the adoption of an existing number list; behind the feature `work_management`; ADR-906 §2)
   - Command: `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply`
@@ -1104,6 +1146,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: task-hierarchy
   - Screen: – (agent only until the task page of work package WM-08: a task's type, parent and an epic's colour, its children with their progress, and the resolution of a key; a key is taken wherever a command names a task; behind the feature `work_management`; ADR-906 §2)
   - Command: `task hierarchy --task --type --parent --color`, `task children --task`, `task key --key --org`
+  - State: done
+- Action: boards
+  - Screen: – (agent only until the board page of work package WM-20 and the configuration pages of WM-19: the boards of a topic with their columns, status map, WIP limits, swimlane and quick filters, the computed default board, and the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3)
+  - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes`
+  - State: done
+- Action: task-rank
+  - Screen: – (agent only until the board and backlog pages of work packages WM-20 and WM-21: a task moved before or after another one in the one order of its organization, one or several at once; the task list by rank; behind the feature `work_management`; ADR-906 §3)
+  - Command: `task rank --task --before --after`
   - State: done
 - Action: tasks-table
   - Screen: screens/tasks (the view switch "List | Table | Board" of the dashboard: chosen columns – custom fields of the chosen topic too –, sort and filter per column, inline edit, widths and order; ADR-455 §5)
@@ -1124,8 +1174,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `session starts --org --task`, `task pin --task`, `task unpin --task`
   - State: done
 - Action: repo-overview
-  - Screen: screens/repos (the central repository overview: per watched repository open pull requests, drafts, conflicts, red CI, ready, open issues, CI of develop / staging / main, the total row; one repository's pull requests with filters; the watched list of an org admin; live; ADR-1035)
+  - Screen: screens/repos (the central repository overview: per core repository open pull requests, drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the reader's state, the total row; one repository's pull requests with filters and pages; live; ADR-1035 section 7, ADR-1137 sections 7 and 9; `repo watch`, retired there, has no screen)
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
+  - State: done
+- Action: pull-ignores
+  - Screen: screens/repos ("Ignore", "Unignore" and "Show ignored" on a repository's page: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
+  - Command: `repo ignore list --org`, `repo ignore add --org`, `repo ignore remove --org`
   - State: done
 - Action: task-watchers
   - Screen: – (agent only until the web package WM-17 builds them on the task page: watch a task and stop watching it, the list of its watchers with the hub's total, add another person as a watcher; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work package WM-16a)
@@ -1138,6 +1192,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: notification-preferences
   - Screen: – (agent only until the web package WM-17 builds the preferences page: the user's switch per notification kind of work management, stored with the settings on the hub; work management, behind its switch; ADR-906 §9, work package WM-16a)
   - Command: `notifications settings --set`
+  - State: done
+- Action: task-time
+  - Screen: – (agent only until the web package WM-17 builds time tracking on the task page: log work on a task with a sealed note, correct a log by one that replaces it, void a log, list the logs of a task with their notes, set the original and the remaining estimate, read the time of a task and the hub's sums over its children; work management, behind its switch; ADR-906 §9, work package WM-16b)
+  - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
   - State: done
 - Action: task-import
   - Screen: – (agent only: the bulk import of a CSV or JSON file, dry run by default, idempotent on a unique field; the web client has no import, ADR-455 §7)
@@ -1278,6 +1336,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: subscriptions-workspace-hours
 - Route: `GET /v1/subscriptions/{id}`
   - Actions: subscriptions-list, subscriptions-edit, subscriptions-use, subscriptions-logout
+- Route: `GET /v1/subscriptions/{id}/limits`
+  - Actions: subscriptions-limits
 - Route: `PUT /v1/subscriptions/{id}`
   - Actions: subscriptions-edit, subscriptions-use, subscriptions-logout, subscriptions-add, subscriptions-add-many, subscriptions-mailbox
 - Route: `DELETE /v1/subscriptions/{id}`
@@ -1316,6 +1376,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: monitoring
 - Route: `GET /v1/monitoring/job`
   - Actions: test-runs, job-timeline
+- Route: `GET /v1/monitoring/capacity`
+  - Actions: device-capacity
+- Route: `GET /v1/monitoring/runner-usage`
+  - Actions: runner-usage
 - Route: `GET /v1/community`
   - Actions: community-read
 - Route: `POST /v1/community/join`
@@ -1360,6 +1424,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: notifications-list
 - Route: `POST /v1/notifications/read`
   - Actions: notifications-read
+- Route: `GET /v1/public/vm-offers`
+  - Actions: offers-read
 - Route: `GET /v1/push/key`
   - Actions: push-subscribe
 - Route: `GET /v1/me/push-subscriptions`
@@ -1422,11 +1488,23 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-watchers
 - Route: `POST /v1/tasks/{task}/mentions`
   - Actions: task-mentions
+- Route: `GET /v1/tasks/{task}/worklogs`
+  - Actions: task-time
+- Route: `POST /v1/tasks/{task}/worklogs`
+  - Actions: task-time
+- Route: `POST /v1/tasks/{task}/worklogs/{worklog}/void`
+  - Actions: task-time
 - Route: `PUT /v1/tasks/{task}/pin`
   - Actions: session-starts
 - Route: `DELETE /v1/tasks/{task}/pin`
   - Actions: session-starts
 - Route: `GET /v1/orgs/{org}/repo-overview`
+  - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/pulls/summary`
+  - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/pulls`
+  - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/pulls/changes`
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/repo-watches`
   - Actions: repo-overview
@@ -1434,6 +1512,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: repo-overview
 - Route: `POST /v1/orgs/{org}/repo-watches/{id}/remove`
   - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/pulls/ignores`
+  - Actions: pull-ignores
+- Route: `POST /v1/orgs/{org}/pulls/ignores`
+  - Actions: pull-ignores
+- Route: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove`
+  - Actions: pull-ignores
 - Route: `GET /v1/orgs/{org}/audit`
   - Actions: audit, task-model-switch, audit-agent-actor, task-history
 - Route: `GET /v1/orgs/{org}/audit/verify`
@@ -1517,7 +1601,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/tasks`
   - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling
 - Route: `PUT /v1/tasks/{task}/fields`
-  - Actions: task-fields, tasks-table
+  - Actions: task-fields, tasks-table, work-parts
+- Route: `GET /v1/orgs/{org}/issue-types`
+  - Actions: issue-types, work-parts
+- Route: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`
+  - Actions: work-parts
 - Route: `POST /v1/tasks/{task}/links`
   - Actions: task-links
 - Route: `GET /v1/tasks/{task}/links`
@@ -1525,11 +1613,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `DELETE /v1/tasks/{task}/links/{link}`
   - Actions: task-links
 - Route: `GET /v1/tasks/{task}`
-  - Actions: task-view, task-runtime, task-modes-view, task-details
+  - Actions: task-view, task-runtime, task-modes-view, task-details, work-parts
 - Route: `GET /v1/tasks/{task}/charges`
   - Actions: task-charges, consumption-per-person, task-details
 - Route: `GET /v1/tasks/{task}/consumption`
   - Actions: task-consumption, task-details
+- Route: `GET /v1/tasks/{task}/glance`
+  - Actions: task-glance
 - Route: `POST /v1/tasks/{task}/close`
   - Actions: task-close
 - Route: `GET /v1/tasks/{task}/logs/{object}`
@@ -1582,6 +1672,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: prompt-attachments
 - Route: `POST /v1/workgroups/{wg}/vms/{vm}/switch`
   - Actions: wg-vm-switch
+- Route: `GET /v1/workgroups/{wg}/mac-booking`
+  - Actions: wg-mac-booking
+- Route: `POST /v1/workgroups/{wg}/mac-booking`
+  - Actions: wg-mac-booking
+- Route: `PUT /v1/workgroups/{wg}/mac-booking/holder`
+  - Actions: wg-mac-booking
+- Route: `POST /v1/workgroups/{wg}/mac-booking/end`
+  - Actions: wg-mac-booking
 - Route: `GET /v1/workgroups/{wg}/tasks`
   - Actions: tasks-list, tasks-overview, tasks-filters, tasks-dashboard, task-order-consumption
 - Route: `GET /v1/workgroups/{wg}/pr-links`
@@ -1594,6 +1692,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: pr-unlink
 - Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`
   - Actions: pr-auto-merge
+- Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`
+  - Actions: pr-assignee
 - Route: `GET /v1/workgroups/{wg}/auto-merge`
   - Actions: wg-auto-merge
 - Route: `PUT /v1/workgroups/{wg}/auto-merge`
@@ -1776,6 +1876,9 @@ persons.
   - Kind: outside
 - Step: next:no_write_access
   - Way without a person: `wg grant` (an admin of the organization, person or agent)
+  - Kind: built
+- Step: next:worklog_not_yours
+  - Way without a person: `task log-work --task --user`, `task worklogs --task --void` (another person's work: an admin of the organization, person or agent, logs, corrects or voids it; ADR-906 section 9)
   - Kind: built
 - Step: next:not_inviter
   - Way without a person: `platform invite` (an agent whose account holds the role, or any agent while the switch of open invitations is on, creates invitations itself; `platform settings` shows which; the operator grants the role as for a person)

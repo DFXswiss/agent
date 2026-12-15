@@ -24,10 +24,14 @@ What `model.ordered` and the renewal (`model.gateways`) build an ordered access 
   (`platform_budget` of `GET /v1/device/state`, plus what the hub has not counted yet);
 - `serves(env, desired, step)`: the catalog of an access kind allows the session's required model
   (`Desired.model_required`, ADR-641 section 2) - a required model is never replaced by another one;
-- `logs_read(env, desired)` and `anthropic(kind)`: **production logs stay with Anthropic** (ADR-775 section 3). The
-  hub leaves an access outside Anthropic (DFX access) out of its decision once the task has read production logs
-  (`agent_hub.models.access`); the runner's check of a start or resume on an ordered DFX access refuses it as well
-  when the task read them - by the hub's mark or a query on this device - or when the hub refuses its claim
+- `logs_read(env, desired)` and `anthropic(kind, family)`: **production logs stay with Anthropic** (ADR-775 section
+  3). An access is Anthropic's only when it is an access kind of the first program's family `claude` - the second
+  program's family `openai` has access kinds of the same names (owner decision of 2026-12-14), and an unknown family
+  is never Anthropic's. The hub leaves an access outside Anthropic out of its decision once the task has read
+  production logs (`agent_hub.models.access`); the runner's check of a start or resume on an ordered access outside
+  Anthropic (`model.ordered.outside`: DFX access, and every own access of the second program's family, on the direct
+  path and in the relay form) refuses it as well when the task read them - by the hub's mark or a query on this
+  device - or when the hub refuses its claim
   (`model.ordered`, `loki.claims`), and an unanswered claim ends the try with `ClaimUnanswered`: the start or resume
   is tried again (`CLAIM_UNANSWERED`), never moved outside on a guess.
 
@@ -47,6 +51,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
 from agent_runner.loki import reads as log_reads
@@ -101,10 +106,14 @@ async def binding(env: Any, desired: Desired) -> tuple[str | None, str | None]:
     return desired.bound_family, desired.bound_model_id
 
 
-def anthropic(kind: str) -> bool:
-    """The access kind (or label) `kind` runs Anthropic's models: the kinds of `provision.CREDENTIAL_KINDS`
-    (`loki.access.ANTHROPIC_ACCESS`); the organization's subscriptions are reported as `subscription`."""
-    return ("subscription" if kind == OPERATOR else kind) in provision.CREDENTIAL_KINDS
+def anthropic(kind: str, family: str | None) -> bool:
+    """The access kind (or label) `kind` of the provider family `family` runs Anthropic's models: the family `claude`
+    and one of its kinds of `provision.CREDENTIAL_KINDS` (`loki.access.ANTHROPIC_ACCESS`); the organization's
+    subscriptions are reported as `subscription`. The second program's family has kinds of the same names, so the
+    family decides first; an unknown family (None) is never Anthropic (fail closed)."""
+    if family != provision.CLAUDE:
+        return False
+    return ("subscription" if kind == OPERATOR else kind) in provision.CREDENTIAL_KINDS[provision.CLAUDE]
 
 
 async def logs_read(env: Any, desired: Desired) -> bool:
@@ -217,6 +226,23 @@ def upstream_anthropic(context: Any) -> str:
     return value if isinstance(value, str) else DEFAULT_UPSTREAM_ANTHROPIC
 
 
+UPSTREAMS = {
+    (provision.OPENAI, "api_key"): PROGRAM_API_UPSTREAM,
+    (provision.OPENAI, "subscription"): PROGRAM_SUBSCRIPTION_UPSTREAM,
+}
+"""`(family, access kind)` -> the upstream of the second program's own access: fixed in the code, no device setting
+(`config.PROGRAM_API_UPSTREAM`, `config.PROGRAM_SUBSCRIPTION_UPSTREAM`); a test points it at a double by patching
+this table."""
+
+
+def upstream_of(context: Any, family: str, kind: str) -> str:
+    """The upstream of an owner's own access of `family`: `MODEL_UPSTREAM_ANTHROPIC` for the first program, the fixed
+    base of `UPSTREAMS` for the second (`model.provision`)."""
+    if family == provision.CLAUDE:
+        return upstream_anthropic(context)
+    return UPSTREAMS[(family, kind)]
+
+
 def key_digest(key: str) -> str:
     return hashlib.sha256(key.encode("ascii")).hexdigest()
 
@@ -240,6 +266,25 @@ async def owner_secret(env: Any, owner: str, credential_kind: str) -> tuple[str,
     return None if isinstance(found, str) else found
 
 
+def own_body(env: Any, desired: Desired, kind: str, opened: Opened, family: str | None = None) -> dict[str, Any]:
+    """The provisioning of the owner's own record of the access kind `kind` for the session's program family
+    (`provision.owner_credential`): the first program's catalog and `MODEL_UPSTREAM_ANTHROPIC`, or for the second
+    program its family's upstream and the hub's model allow-list (`Desired.program`). `family`: the family the caller
+    knows (the program this device provisioned the session for), else the entry's."""
+    if family is None:
+        family = provision.family_of(desired.agent_program) or provision.CLAUDE
+    program = desired.program
+    return provision.owner_credential(
+        kind=kind,
+        secret=opened.secret,
+        upstream=upstream_of(env.context, family, kind),
+        catalog=env.catalog,
+        family=family,
+        models=None if program is None else list(program.models()),
+        account=opened.account,
+    )
+
+
 async def owner_status(env: Any, owner: str, credential_kind: str) -> tuple[str, int] | str:
     """`(secret, record version)` of the owner's credential when it opens on this device, `MISSING` when the owner has
     no such record, when the record carries the body of a further subscription (measured only, or shared: never the
@@ -247,12 +292,31 @@ async def owner_status(env: Any, owner: str, credential_kind: str) -> tuple[str,
     the hub or the transport failed while fetching). The version is the cached one before and after opening; when they
     differ (a new version arrived meanwhile) it is `UNKNOWN_VERSION`, so the stamp never claims a version the gateway
     does not hold."""
+    found = await owner_opened(env, owner, credential_kind)
+    return found if isinstance(found, str) else (found.secret, found.version)
+
+
+@dataclass(frozen=True, repr=False)
+class Opened:
+    """An owner's credential as it opened on this device: the secret, the record version (`owner_status`) and, for an
+    `openai_subscription`, the login's account (`provision.owner_account`)."""
+
+    secret: str
+    version: int
+    account: str | None = None
+
+    def __repr__(self) -> str:
+        return f"Opened(version={self.version!r}, secret=<redacted>)"
+
+
+async def owner_opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
+    """`owner_status` with the account of an `openai_subscription` (`Opened`)."""
     if env.context is None:
         return MISSING
     return await _opened(env, owner, credential_kind)
 
 
-async def _opened(env: Any, owner: str, credential_kind: str) -> tuple[str, int] | str:
+async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
     context = env.context
     try:
         async with store_session(context.pool) as conn:
@@ -260,6 +324,7 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> tuple[str, int]
         async with cache.opened(context, owner, credential_kind) as body:
             further = provision.further(credential_kind, body)
             secret = provision.owner_secret(credential_kind, body)
+            account = provision.owner_account(credential_kind, body)
         async with store_session(context.pool) as conn:
             found = await cache.cached(conn, owner, credential_kind)
     except cache.CredentialUnavailable as exc:
@@ -278,8 +343,8 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> tuple[str, int]
             _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
         return MISSING if further else UNUSABLE
     if found is None or (before is not None and before[0] != found[0]):
-        return secret, UNKNOWN_VERSION
-    return secret, found[0]
+        return Opened(secret, UNKNOWN_VERSION, account)
+    return Opened(secret, found[0], account)
 
 
 def _select(env: Any, request: selection.Request) -> Choice | None:
@@ -343,20 +408,29 @@ LABEL_SQL = "SELECT model_label, model_key FROM runner.session WHERE id = %s"
 
 
 async def remember(
-    env: Any, session_id: str, label: str, key: str | None, bound: tuple[str | None, str | None] = (None, None)
+    env: Any,
+    session_id: str,
+    label: str,
+    key: str | None,
+    bound: tuple[str | None, str | None] = (None, None),
+    *,
+    program: str | None = None,
 ) -> None:
     """Keep the label and the access key of the access the session was provisioned with (`runner.session.model_label`,
     `model_key`): they survive a pause, a restart of the daemon and a binding the renewal dropped. `bound`: the
     provider family and model the hub bound the session to (`Desired.bound_family`, `bound_model_id`; ADR-791,
     ADR-818 section 11) - kept with the session once (`bound_family`, `bound_model_id`), so the check of what this
     device serves (`binding`, `model.gateways.misbound`) knows it without the session's entry; this device binds
-    nothing itself."""
+    nothing itself. `program`: the agent program the session was provisioned for (`runner.session.agent_program`,
+    kept once; None writes nothing): the Anthropic-only rule of production logs reads it (`loki.reads.task_outside`),
+    since the access kinds of every provider family have the same names."""
     family, model = bound
     async with store_session(env.context.pool) as conn:
         await conn.execute(
             "UPDATE runner.session SET model_label = %s, model_key = %s, bound_family = COALESCE(bound_family, %s),"
-            " bound_model_id = CASE WHEN bound_family IS NULL THEN %s ELSE bound_model_id END WHERE id = %s",
-            (label, key, family, model, session_id),
+            " bound_model_id = CASE WHEN bound_family IS NULL THEN %s ELSE bound_model_id END,"
+            " agent_program = COALESCE(agent_program, %s) WHERE id = %s",
+            (label, key, family, model, program, session_id),
         )
 
 

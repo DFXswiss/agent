@@ -51,7 +51,7 @@ def test_a_typed_turn_runs_a_test_run_through_the_real_executor(world: World, ru
             with attached.writing(typed.sid, BOB):  # bob's window, paired with `write` by the hub
                 await typed.typed()
                 op = await typed.run(
-                    "test.run", {"kind": "unit", "command": "pytest -q", "cwd": "/workspace/repos/o/r"}
+                    "test.run", {"cpus": 4, "kind": "unit", "command": "pytest -q", "cwd": "/workspace/repos/o/r"}
                 )
             return op, kit.hub.requests, typed.sid
 

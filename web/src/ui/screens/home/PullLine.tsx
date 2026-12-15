@@ -7,7 +7,9 @@
 // read lazily – only for the entries on the screen (the window of a group), batched into one device request, and never
 // for a link the hub knows as merged or closed; the state the platform keeps (`watch`) shows meanwhile (PR-LIST-OPEN).
 // A link past the bound of ADR-608 shows the hub's `untold` - why its conflict was not told to the agent, or why nobody
-// read it, and since when - the reason the task's attention text `blocked/conflict_untold` points to. At most
+// read it, and since when - the reason the task's attention text `blocked/conflict_untold` points to. A merged link
+// whose reviews or fixes are still owed shows "merged, review pending" or "merged, fix pending" (ADR-1153,
+// `pulls/Obligation`). At most
 // `LINE_MAX` links are named (ADR-086 section 1), the rest of the
 // hub's number are counted with a link to the task's "Pull requests" tab (the windowed list of all of them).
 import { useEffect, useMemo, useState } from 'react';
@@ -26,6 +28,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { usePull } from '../../pulls/hooks';
+import { MergeObligation } from '../../pulls/Obligation';
 import { useAppEnv } from '../../shell/context';
 
 /** The most links one entry names. */
@@ -101,6 +104,7 @@ function PullEntry({ org, link, writer }: { readonly org: string; readonly link:
           {conflict !== null && ` · ${t(`pulls.conflict.${conflict}`)}`}
         </span>
       )}
+      <MergeObligation link={link} testId="attention.pull.obligation" />
       {link.untold !== undefined && <Untold untold={link.untold} />}
       {canFix(display, writer) && status.kind !== 'sent' && (
         <button

@@ -1,7 +1,8 @@
 """Tasks and sessions beyond chat (11-agent-access.md section 8.4; twins of `web/src/core/chat/actions.ts`,
 `operations/load.ts`, `store/slices/sessions.ts` and `tasks/overview.ts`).
 
-- `task close`: `POST /v1/tasks/{task}/close {}`; the answer's row must be the task.
+- `task close`: `POST /v1/tasks/{task}/close {}`; the answer's row must be the task, and carries its link `url`
+  (`agent_platform.weblinks`), as every row of `task overview` does.
 - `task operations`: the task's operations newest first (`GET /v1/tasks/{task}/operations`, a hub must not slip in
   another task's row) with their `operation.params`/`operation.result` events opened and verified; with
   `--operation` one operation with its transitions (`GET /v1/operations/{id}`) and its events (`ref=<operation>`).
@@ -44,7 +45,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode
 
-from agent_platform import customfields, grouping, identities, tickets
+from agent_platform import customfields, grouping, identities, stalled, tickets, weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -76,11 +77,16 @@ def task_row(account: Account, task: str) -> dict[str, Any]:
 
 
 def task_close(account: Account, task: str) -> dict[str, Any]:
+    """`task close`: the hub's row of the closed task with its link (`url`). The task's row is read and its
+    organization resolved before the close is sent, so a refused read or lookup closes nothing; the answer's row must
+    name the task and the same workgroup."""
+    found = task_row(account, task)
+    wg, org = str(found["wg_id"]), weblinks.org_of(account, found)
     answer = account.call("POST", f"/v1/tasks/{segment(uuid_argument(task))}/close", {})
     row = answer.get("task")
-    if not isinstance(row, dict) or row.get("task_id") != task:
+    if not isinstance(row, dict) or row.get("task_id") != task or row.get("wg_id") != wg:
         raise unverified("response_invalid")
-    return {"task": row}
+    return {"task": {**row, **weblinks.linked(account, org, row)}}
 
 
 def _operation_events(account: Account, wg: str, operation: str) -> tuple[list[dict[str, Any]], int]:
@@ -109,6 +115,7 @@ def task_operations(account: Account, task: str, before: str | None, operation: 
     following = answer.get("next_before")
     return {
         "task_id": task,
+        "url": weblinks.task_url(account, find_org(account, wg), task),
         "operations": listed,
         "next_before": following if isinstance(following, str) else None,
         "unverified": skipped,
@@ -131,11 +138,13 @@ def _operation(account: Account, task: str, operation: str) -> dict[str, Any]:
     row = answer.get("operation")
     if not isinstance(row, dict) or row.get("operation_id") != operation or row.get("task_id") != task:
         raise unverified("response_invalid")
-    events, skipped = _operation_events(account, str(task_row(account, task)["wg_id"]), operation)
+    wg = str(task_row(account, task)["wg_id"])
+    events, skipped = _operation_events(account, wg, operation)
     found = {**row, "events": events}
     _name_accounts(account, [found])
     return {
         "task_id": task,
+        "url": weblinks.task_url(account, find_org(account, wg), task),
         "operation": found,
         "transitions": rows_of(answer, "transitions"),
         "unverified": skipped,
@@ -233,6 +242,8 @@ class Reading:
     read: int = 0
     checked: bool = True
     unchecked: set[str] = field(default_factory=set)
+    places: dict[str, tuple[str, str, dict[str, Any]]] = field(default_factory=dict)
+    """Per listed task its organization, workgroup and the hub's row (with its `attention`), for `stalled`."""
 
 
 def wg_tasks(
@@ -339,6 +350,8 @@ def _org_rows(
         ticket_meta = tickets.ticket_meta(account, org, wg) if sealed or query.details else {}
         values = customfields.Values(account, org, wg, bulk=True)
         state = None if query.state == OPEN else query.state
+        if _stalled_only(query) and state is None:
+            state = "idle"  # a stalled task is idle (`agent_platform.stalled`): the hub lists only those
         listed = [
             row
             for row in wg_tasks(
@@ -355,8 +368,11 @@ def _org_rows(
             if sealed and not cast(tickets.Filters, query.filters).matches(ticket_meta.get(task, {})):
                 continue
             title, owner = metas_of.get(task, (None, None))
+            if reading is not None:
+                reading.places[task] = (org, wg, row)
             found = {
                 "task_id": row.get("task_id"),
+                **weblinks.linked(account, org, row),
                 "number": row.get("number"),
                 "org_id": org,
                 "wg_id": wg,
@@ -447,6 +463,9 @@ OVERVIEW_HELP = (
     "only open tasks: in progress (working), waiting for a question (waiting), without an agent (no-agent), or one"
     " situation of the start page (answer, person, merge, decision, stuck, paused, result, todo)"
 )
+LIST_OVERVIEW_HELP = (
+    OVERVIEW_HELP + ", or stalled: idle tasks whose agent announced further work of its own (read in the task's chat)"
+)
 FIELD_FILTER_HELP = (
     "only tasks whose custom field has this value: NAME=VALUE (empty: no value), NAME>=VALUE or NAME<=VALUE for an"
     " integer or date field; repeatable"
@@ -481,6 +500,18 @@ def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
     wanted = search_text(query.search)
     # "My tasks" is the hub's filter of every list read above (`MINE_QUERY`): nothing of it is decided here
     rows = [row for row in merged if not wanted or (row["title"] is not None and wanted in search_text(row["title"]))]
+    # the category `stalled` alone (`--overview stalled`): found here in the opened chat, in the list's order
+    # (`agent_platform.stalled`); a plain overview reads nothing more for it
+    counted: dict[str, Any] = {}
+    if _stalled_only(query):
+        checker = stalled.Checker(account)
+        for row in rows:
+            org, wg, listed = reading.places[str(row["task_id"])]
+            found = checker.of(org, wg, listed)
+            if found is not None:
+                row[stalled.STALLED] = found
+        rows = [row for row in rows if stalled.STALLED in row]
+        counted = checker.counts()
     return {
         "org_id": query.org,
         "organizations": [org for org, _wgs in places],
@@ -491,7 +522,13 @@ def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
         "complete": reading.complete and reading.checked and not reading.unchecked,
         "read": reading.read,
         **({"unchecked": len(reading.unchecked)} if query.filters is not None and query.filters.not_unique else {}),
+        **counted,
     }
+
+
+def _stalled_only(query: Dashboard) -> bool:
+    """The query asks for the category `stalled` alone (`--overview stalled`)."""
+    return query.filters is not None and query.filters.overview == tickets.STALLED
 
 
 # --- commands ---
@@ -613,7 +650,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--field", action="append", metavar="NAME=VALUE", help=FIELD_FILTER_HELP)
     sub.add_argument("--not-unique", action="store_true", help=NOT_UNIQUE_HELP)
     sub.add_argument("--group-by", metavar="GROUP", help=GROUP_HELP)
-    sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=OVERVIEW_HELP)
+    sub.add_argument("--overview", choices=tickets.LIST_OVERVIEWS, help=LIST_OVERVIEW_HELP)
     sub.add_argument(
         "--order",
         choices=tickets.ORDERS,

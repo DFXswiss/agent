@@ -54,10 +54,14 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   (`check_app_id`, the rulesets' `integration_id`) created - `success` for a completed run that succeeded, `pending`
   while it is not completed, `failure` for any other conclusion, `missing` without such a run; a run of that name from
   another App counts for nothing, and a list that does not read whole is `failure`;
-- `review2`: the newest second-run review comment the guard counts on the head (`agent_cli.a38_review`, the selection
-  of `evaluate_review_gate`): `clean` with defects 0, `defects` with any (also a blocking one), `waived` for an opener
-  in `one_review_authors` of the trusted file with no second run (or only a stale one), else `missing` - also when it
-  cannot be read;
+- `review2`: the newest second-run review comment the guard counts on the head (`agent_cli.a38_review`: its first- and
+  second-run selection functions, without the reduced review's cover of `evaluate_review_gate`, ADR-1193 - a Review 2
+  carried over a head that only merged the base counts for Ready only, never for a merge, ADR-1153 - judged as the
+  review rule of every merge judges it, `review_rule.review2_of`): `clean`
+  with defects 0 and, where the central approval policy names a Review 2 model for the base
+  (`review_rule.central_model`), that model on every pass lane; `defects` with any (also a blocking one), else
+  `missing` - also for a run of another model, for an opener in `one_review_authors` of the trusted file (it waives no
+  Review 2 for a merge, ADR-1153) and when it cannot be read;
 - `checks`: the check runs and statuses of the head together with those of GitHub's merge commit (`merge_commit_sha`)
   as Ready reads them (`merge.checks_state` over both lists): `failure`, `pending`, `success`, `none`; a list read only
   in part, or not at all, `failure`. Stricter for what the trusted file's `lifecycle` requires (`required_lifecycle`:
@@ -93,12 +97,32 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   endless loop of orders; the head key pins the head and the hub checks the quiet time on the reported `head_at` - with
   the time of the read a quiet time never passes (fail closed), without a quiet time the merge goes on.
 
-**The checks of `github.merge` in the facts.** Two checks of `github.merge` that no fact of the contract names are
+**Classes** (ADR-695 addendum of 2026-12-14; `classes_of`, `change_class`). An order with `by_class` true is a link
+only the classes of its repository make a candidate; for it the facts carry `change_class` too (no other order does,
+so an older hub never gets the field). The class is decided from the trusted `.github/auto-merge.json` of the default
+branch's tip (`CLASSES_PATH`; schema `auto-merge/v1`: `classes.markdown` and `classes.tests`, each `paths` - 1-64
+`gitignore`-like globs, `matches` - and optional `except`) and the pull request's full list of changed paths at the
+head (`changed_paths`: every file, both paths of a rename; a deletion is a change of its path): `markdown` when every
+path is a `.md` file that the class's `paths` match and its `except` does not, else `tests` likewise without the `.md`
+rule, else `none` - also for an empty list, a list GitHub may have cut or that does not read, a missing file, a file
+out of form (an unknown key, a pattern out of form) or a class the file does not name. A head in no class needs no
+other fact: its facts are reported at once with every other fact at its failing value (`unclassed`), so a link in no
+class costs the trusted file and the file list, not the guard's reads. The patterns are the repository's, never the
+device's: a repository without the file has no class. After an attempt of such an order merged, the device posts one
+comment on the pull request with the merge account naming the class and the head (`report_merge`; a comment that
+fails changes nothing of the outcome).
+
+**The checks of `github.merge` in the facts.** Three checks of `github.merge` that no fact of the contract names are
 reported as the failing value of the nearest fact, so the hub never orders a merge `github.merge` would refuse (the
 least change of the contract, `contracts/changes/ADR-695.md`): a base the workgroup protects (`protected_branches`,
 `operations.rules.protected`; `github.merge` refuses it `branch_protected`) is `criteria` false - a merge rule of the
-workgroup that does not hold; agent CI's merge gate of a gated repository (`merge.gate_of`, spec 16 section 18.1 step 7)
-that holds the head (`gate_passes`: `merge._decide` with the gate alone) is `checks` `failure`.
+workgroup that does not hold; a title or text of the pull request that breaks the binding rule of its repository
+(`text_keeps`, `merge.text_refusal`, CONTRIBUTING.md "Pull request text"; a rule or file list that does not read
+breaks it) is `criteria` false as well; agent CI's merge gate of a gated repository (`merge.gate_of`, spec 16 section
+18.1 step 7) that holds the head (`gate_passes`: `merge._decide` with the gate alone) is `checks` `failure`, and so
+is a head the light-check rule of every merge holds (`light_passes`, `checks_rule`, ADR-1153 decision 10). The
+attempt runs the text check once more right before the call (`merge_checks`): a text edited since is `refused`
+`rights_denied`.
 
 **Attempt** (`carry_out`): an attempt ID is carried out at most once on this device - its row in
 `runner.auto_merge_attempt` is written before anything else (`begin`), and an ID with a row is never carried out again,
@@ -108,7 +132,9 @@ no `github.merge` of this device and no other attempt passes its checks against 
 the facts again, and only when the head key and the facts key are the ones the hub decided on and the base is still the
 locked one (`same`) does it run `github.merge`'s own checks (`merge_checks`): `merge._decide` with the merger as no
 session - open and not a draft, exactly the head, the workgroup's protected branches, merge criteria and separate
-duties, agent CI's merge gate - and the migration check against the current tip of the base (`merge.migration_refusal`).
+duties, agent CI's merge gate, the text rule, the A38 review rule of the head (`review_rule.refusal`, ADR-1153) and
+its light checks (`checks_rule.refusal`) - and the migration check against the current tip of the base
+(`merge.migration_refusal`).
 A protected base or a rule or gate that does not hold is `refused` `rights_denied`, a migration refusal `refused`
 `merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the device
 call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`, with the merge account
@@ -132,6 +158,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -142,7 +169,18 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.pr_guard_config import load_pr_guard_config
 from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
-from agent_runner.github import app, approval_gate, approval_policy, keeper, merge, migration_numbers, ops
+from agent_runner.github import (
+    app,
+    approval_gate,
+    approval_policy,
+    checks_rule,
+    keeper,
+    merge,
+    migration_numbers,
+    ops,
+    pull_text,
+    review_rule,
+)
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import settings as workgroup_settings
@@ -154,6 +192,14 @@ from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 
 CONFIG_PATH = ".github/pr-guard.json"
+CLASSES_PATH = ".github/auto-merge.json"
+"""The trusted file of a repository's classes (module docstring, "Classes"), read on the default branch's tip."""
+CLASSES_SCHEMA = "auto-merge/v1"
+CLASS_NAMES = ("markdown", "tests")
+"""The classes in the order they are tried: a head of `.md` files the tests class also takes is `markdown`."""
+NO_CLASS = "none"
+MAX_CLASS_PATTERNS = 64
+CLASS_PATTERN_RE = re.compile(r"^[ -~]{1,255}$")
 DEFAULT_BASES = ("develop",)
 MIGRATIONS = "agent/migrations"
 MERGE_TYPE = "github.merge"
@@ -217,6 +263,8 @@ class Order:
     attempt: Attempt | None
     pending: str | None = None
     """The ID of `pending_attempt`: reported, never carried out (module docstring, "Pending attempt")."""
+    by_class: bool = False
+    """Only the classes of the repository make the link a candidate (module docstring, "Classes")."""
 
 
 @dataclass(frozen=True)
@@ -297,7 +345,9 @@ def order_of(value: object) -> Order | None:
     checks = _names(value.get("checks"), 0, 20)
     if identity is not None and (not isinstance(identity, str) or not UUID_RE.fullmatch(identity)):
         return None
-    if attempt is ... or paths is None or bases is None or checks is None:
+    # the contract knows only `by_class: true` (absent otherwise)
+    by_class_out_of_form = "by_class" in value and value["by_class"] is not True
+    if attempt is ... or paths is None or bases is None or checks is None or by_class_out_of_form:
         return None
     ordered = attempt_of(attempt)
     if attempt is not None and (ordered is None or identity is None):
@@ -307,7 +357,7 @@ def order_of(value: object) -> Order | None:
         pending = pending_of(value["pending_attempt"])
         if pending is None or ordered is not None:
             return None
-    return Order(identity, paths, frozenset(bases), checks, ordered, pending)
+    return Order(identity, paths, frozenset(bases), checks, ordered, pending, "by_class" in value)
 
 
 # -- the facts -------------------------------------------------------------------------------------------------------
@@ -361,6 +411,73 @@ async def trusted_config(client: GitHubClient, repo: str, default_branch: str) -
         return load_pr_guard_config(base64.b64decode(content).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):  # `PrGuardConfigError` is a `ValueError`
         raise Unread("out of form") from None
+
+
+@dataclass(frozen=True)
+class ChangeClass:
+    """One class of `.github/auto-merge.json`: the globs a path must match (`paths`) and those it must not
+    (`except_`)."""
+
+    paths: tuple[str, ...]
+    except_: tuple[str, ...] = ()
+
+    def takes(self, path: str) -> bool:
+        return matches((path,), self.paths) and not matches((path,), self.except_)
+
+
+def _patterns(value: object, *, low: int) -> tuple[str, ...]:
+    if not isinstance(value, list) or not low <= len(value) <= MAX_CLASS_PATTERNS:
+        raise ValueError("patterns out of form")
+    if not all(isinstance(item, str) and CLASS_PATTERN_RE.fullmatch(item) for item in value):
+        raise ValueError("pattern out of form")
+    if len(set(value)) != len(value):
+        raise ValueError("duplicate pattern")
+    return tuple(value)
+
+
+def parse_classes(text: str) -> dict[str, ChangeClass]:
+    """The classes of a `.github/auto-merge.json` (module docstring, "Classes"); `ValueError` for a file out of form -
+    any unknown key or value fails the whole file, so no class is taken from it."""
+    data = json.loads(text)
+    if not isinstance(data, dict) or set(data) - {"schema", "classes"} or data.get("schema") != CLASSES_SCHEMA:
+        raise ValueError("not an auto-merge/v1 file")
+    raw = data.get("classes", {})
+    if not isinstance(raw, dict) or set(raw) - set(CLASS_NAMES):
+        raise ValueError("unknown class")
+    found: dict[str, ChangeClass] = {}
+    for name, entry in raw.items():
+        if not isinstance(entry, dict) or "paths" not in entry or set(entry) - {"paths", "except"}:
+            raise ValueError("class out of form")
+        found[name] = ChangeClass(_patterns(entry["paths"], low=1), _patterns(entry.get("except", []), low=0))
+    return found
+
+
+async def classes_of(client: GitHubClient, repo: str, default_branch: str) -> dict[str, ChangeClass]:
+    """The classes of the trusted `.github/auto-merge.json` on the default branch's tip; none for a missing file, one
+    out of form or one that does not read (fail closed: a head is then in no class)."""
+    try:
+        answer = await client.request("GET", f"/repos/{repo}/contents/{CLASSES_PATH}", params={"ref": default_branch})
+        content = answer.data.get("content") if isinstance(answer.data, dict) else None
+        if not isinstance(content, str):
+            return {}
+        return parse_classes(base64.b64decode(content).decode("utf-8"))
+    except (GitHubError, ValueError, UnicodeDecodeError):
+        return {}
+
+
+def change_class(paths: list[str] | None, classes: Mapping[str, ChangeClass]) -> str:
+    """The class of every changed path (module docstring, "Classes"): the first of `CLASS_NAMES` that takes each path,
+    `markdown` only for `.md` files; `NO_CLASS` for no path, a list that may be cut or does not read, or no such
+    class."""
+    if not paths:
+        return NO_CLASS
+    for name in CLASS_NAMES:
+        found = classes.get(name)
+        if found is None or (name == "markdown" and not all(path.endswith(".md") for path in paths)):
+            continue
+        if all(found.takes(path) for path in paths):
+            return name
+    return NO_CLASS
 
 
 def _listed(section: object, key: str, absent: tuple[str, ...]) -> tuple[str, ...]:
@@ -665,6 +782,14 @@ async def changed_paths(client: GitHubClient, repo: str, number: int, changed: o
     return found
 
 
+async def _paths(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any]) -> list[str] | None:
+    """`changed_paths`, None also when the list does not read."""
+    try:
+        return await changed_paths(client, repo, number, pull.get("changed_files"))
+    except GitHubError:
+        return None
+
+
 def _ms(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.microsecond // 1000:03d}Z"
 
@@ -746,21 +871,12 @@ def hold_state(status: str, hold: Any, *, draft: bool, head: str, first_head: st
     return "none" if released else "held"
 
 
-def review2_of(status: str, comment: Mapping[str, Any] | None, one_review: bool) -> str:
-    """`review2` of the guard's selection of the newest second run (module docstring)."""
-    from agent_cli.a38_review import ReviewError, is_stale_review_reason, parse_review_block  # noqa: PLC0415
-
-    if status == "blocking":
-        return "defects"
-    if status == "clear" and comment is not None:
-        try:
-            defects = parse_review_block(str(comment.get("body") or "")).get("defects")
-        except ReviewError:
-            return "missing"
-        return "clean" if defects == 0 else "defects"
-    if status == "absent" or is_stale_review_reason(status):
-        return "waived" if one_review else "missing"
-    return "missing"
+def review2_of(status: str, comment: Mapping[str, Any] | None, model: str | None = None) -> str:
+    """`review2` of the guard's selection of the newest second run (module docstring): the review rule of every merge
+    (`review_rule.review2_of`, no waiver) in the words of the contract - a stale run or one of another model than
+    `model` is `missing`."""
+    found = review_rule.review2_of(status, comment, model)
+    return found if found in ("clean", "defects") else "missing"
 
 
 @dataclass(frozen=True)
@@ -801,9 +917,11 @@ def people_of(author_id: object, comments: Iterable[Mapping[str, Any] | None]) -
 
 
 def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping[str, Any]) -> Guarded:
-    """The guard's facts as it reads them (`Guarded`; synchronous: in a worker thread); any failure of the guard's code
-    is the failing value, only a transient GitHub failure is raised."""
-    from agent_cli import a38_guard, a38_review, pr_guard_config, readme_only  # noqa: PLC0415
+    """The guard's facts as it reads them (`Guarded`; synchronous: in a worker thread) with the guard's selection
+    functions, not its whole judgement of Ready: no reduced review's cover (`a38_review._reduced_review_cover`,
+    ADR-1193), so a Review 2 counts only for exactly `head` (ADR-1153). Any failure of the guard's code is the failing
+    value, only a transient GitHub failure is raised."""
+    from agent_cli import a38_guard, a38_review, readme_only  # noqa: PLC0415
 
     guard: Any = api
     try:
@@ -838,7 +956,7 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
             }
             first, _reasons = a38_review.select_review_comment(comments, **args)
             status, second = a38_review._second_run_selection(comments, **args)
-            review2 = review2_of(status, second, pr_guard_config.one_review_for(config, snap.author_login))
+            review2 = review2_of(status, second, review_rule.central_model(repo, snap.base_ref))
             people = people_of(snap.author_id, (first, second))
             if first is not None:
                 record: dict[str, Any] = {}
@@ -1082,6 +1200,64 @@ async def gate_passes(
     return True
 
 
+async def light_passes(client: GitHubClient, repo: str, number: int, head: str) -> bool:
+    """Whether the light-check rule of every merge lets the head merge (`checks_rule.refusal`, as `github.merge`
+    judges it); a refusal or a read that fails holds the merge."""
+    try:
+        await checks_rule.refusal(client, repo, number, head=head, failure=Refusal)
+    except (Refusal, GitHubError):
+        return False
+    return True
+
+
+async def text_keeps(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any]) -> bool:
+    """Whether the pull request's title and text keep the binding rule of its repository (`pull_text`, as
+    `merge.text_refusal` judges them); a rule or file list that does not read does not."""
+    try:
+        return not pull_text.judged(pull, await pull_text.facts_of(client, repo, number, pull))
+    except GitHubError:
+        return False
+
+
+UNCLASSED: Mapping[str, Any] = {
+    "open": False,
+    "draft": True,
+    "fork": True,
+    "draft_hold": "unavailable",
+    "base_listed": False,
+    "base_release": True,
+    "base_default": True,
+    "base_excluded": True,
+    "base_release_rule": True,
+    "guard": "missing",
+    "review2": "missing",
+    "checks": "failure",
+    "migrations": "failure",
+    "mergeable": False,
+    "changes_requested": True,
+    "criteria": False,
+    "protected": True,
+    "approvals": 0,
+}
+"""Every fact but the class at its failing value: the facts of a head in no class, which are not read (module
+docstring, "Classes")."""
+
+
+def unclassed(target: Target, order: Order, head: str, base_ref: str) -> Read:
+    """The facts of a head in no class (`UNCLASSED`, `change_class` `none`, `head_at` the time of the read)."""
+    facts: dict[str, Any] = {
+        **UNCLASSED,
+        "named_checks": "failure" if order.checks else "none",
+        "head_at": _ms(datetime.now(UTC)),
+        "change_class": NO_CLASS,
+    }
+    keys = {
+        "head_key": prnotice.head_key(target.keys.head, head_sha=head, tag=target.tag),
+        "facts_key": prnotice.facts_key(target.keys.facts, facts=facts, head_sha=head, tag=target.tag),
+    }
+    return Read({**keys, **facts}, head, base_ref)
+
+
 async def read_facts(
     client: GitHubClient,
     *,
@@ -1097,6 +1273,15 @@ async def read_facts(
     pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE)
     base_ref, default = await _branches(client, repo, pull)
+    found_class: str | None = None
+    paths: list[str] | None = None
+    if order.by_class:
+        # the class first (module docstring, "Classes"): a head in no class needs no other read
+        classes = await classes_of(client, repo, default)
+        paths = await _paths(client, repo, number, pull) if classes else None
+        found_class = change_class(paths, classes)
+        if found_class == NO_CLASS:
+            return unclassed(target, order, head, base_ref)
     config = await trusted_config(client, repo, default)
     section = config.get("auto_merge")
     bases = _listed(section, "bases", DEFAULT_BASES)
@@ -1118,6 +1303,8 @@ async def read_facts(
     facts.update(await _check_facts(client, repo, number, pull, config, head=head, base_ref=base_ref, order=order))
     if not await gate_passes(client, pool, settings, target=target, head=head, gate=gate):
         facts["checks"] = "failure"  # agent CI's merge gate holds the merge as `github.merge` would
+    if not await light_passes(client, repo, number, head):
+        facts["checks"] = "failure"  # the light-check rule holds the merge as `github.merge` would (`checks_rule`)
     api = FactsApi(client, asyncio.get_running_loop())
     try:
         guarded = await asyncio.to_thread(guard_sync, api, repo, number, head, config)
@@ -1129,12 +1316,14 @@ async def read_facts(
     )
     if protected(base_ref, settings.protected_branches):
         facts["criteria"] = False  # `github.merge` refuses a base the workgroup protects (`branch_protected`)
-    try:
-        paths = await changed_paths(client, repo, number, pull.get("changed_files"))
-    except GitHubError:
-        paths = None
+    if not await text_keeps(client, repo, number, pull):
+        facts["criteria"] = False  # `github.merge` refuses a text that breaks the repository's rule (`text_refusal`)
+    if found_class is None:  # a head in a class has its full list already
+        paths = await _paths(client, repo, number, pull)
     facts["protected"] = paths is None or matches(paths, (*order.protected_paths, *own_protected))
     facts["head_at"] = await head_time(client, repo, head, ops.obj(pull.get("head")).get("ref"))
+    if found_class is not None:
+        facts["change_class"] = found_class
     again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     if ops.obj(again.get("head")).get("sha") != head:
         raise Moved
@@ -1321,16 +1510,17 @@ async def merge_checks(
         return (OUTDATED, None) if code is None else (REFUSED, code)
     if found != base_ref:
         return OUTDATED, None
-    refused = await merge.migration_refusal(
-        client, _no_reader, repo=target.repo, number=target.number, base_ref=base_ref, reads=frozenset(READS)
-    )
+    try:
+        await merge.text_refusal(client, target.repo, target.number, Refusal)
+        # the A38 review rule of every merge on exactly this head (`github.merge`'s check, ADR-1153)
+        await review_rule.refusal(client, target.repo, target.number, head=head, base_ref=base_ref, failure=Refusal)
+        # the light checks of exactly this head (`github.merge`'s check, ADR-1153 decision 10)
+        await checks_rule.refusal(client, target.repo, target.number, head=head, failure=Refusal)
+    except Refusal:
+        return REFUSED, "rights_denied"  # the text, reviews or light checks broke the rule since the facts were read
+    # the facts' client reads the pull request's files (`READS` has `pull_requests`, `merge.MIGRATION_READS`)
+    refused = await merge.migration_refusal(client, repo=target.repo, number=target.number, base_ref=base_ref)
     return None if refused is None else (REFUSED, "merge_outdated")
-
-
-def _no_reader() -> contextlib.AbstractAsyncContextManager[GitHubClient]:
-    """`merge.migration_refusal` opens a reader only for reads its client lacks; the facts' client holds them (`READS`
-    has `pull_requests`)."""
-    raise ops.NotConnected
 
 
 async def _carried(
@@ -1339,11 +1529,13 @@ async def _carried(
     order: Order,
     attempt: Attempt,
     reader: Callable[[], Awaitable[Read | None]],
+    *,
+    seen: list[Read],
 ) -> tuple[str, str | None]:
     """The attempt under `github.merge`'s lock of the repository and base (`merge.serialised`, ADR-855 section 1): the
     base read first, then under the lock the facts read again and compared (`same`), `github.merge`'s own checks
     (`merge_checks`), and only then the merge call. A failure once the call answered (letting go of the reader's
-    client) does not change its outcome."""
+    client) does not change its outcome. `seen` takes the facts the merge call was made on."""
     called: list[tuple[str, str | None]] = []
     try:
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
@@ -1357,6 +1549,7 @@ async def _carried(
                 )
                 if refused is not None:
                     return refused
+                seen.append(found)
                 called.append(await merge_call(env, target, order, found.head_sha))
     except Exception:
         if not called:
@@ -1377,8 +1570,9 @@ async def carry_out(
     if not await begin(env, target, attempt):
         return None
     reader = read or (lambda: facts_of(env, target, order))
+    seen: list[Read] = []
     try:
-        outcome, code = await _carried(env, target, order, attempt, reader)
+        outcome, code = await _carried(env, target, order, attempt, reader, seen=seen)
     except ops.NotConnected:
         outcome, code = REFUSED, "github_not_connected"
     except Exception:
@@ -1388,7 +1582,36 @@ async def carry_out(
         outcome, code = OUTDATED, None
     await finish(env, attempt.id, outcome, code)
     env.log(f"runner.github auto_merge session_id={target.session_id} outcome={outcome} code={code or '-'}")
+    if outcome == MERGED and order.by_class and seen:
+        await report_merge(env, target, order, seen[0])
     return outcome
+
+
+CLASS_TITLES: Mapping[str, str] = {"markdown": "Markdown-only", "tests": "tests-only"}
+
+
+def merge_comment(change: str, head: str) -> str:
+    """The comment of a merge of the classes (module docstring, "Classes"): the class and the head, one sentence."""
+    return (
+        f"Merged automatically as a {CLASS_TITLES[change]} pull request (class `{change}` of the trusted"
+        f" `{CLASSES_PATH}`) at head {head}, after every auto-merge condition of ADR-695 held on that head."
+    )
+
+
+async def report_merge(env: SessionEnv, target: Target, order: Order, found: Read) -> bool:
+    """Post `merge_comment` on the merged pull request with the merge account; False when it could not be posted (the
+    merge stands, nothing is tried again)."""
+    change = found.facts.get("change_class")
+    if change not in CLASS_TITLES:
+        return False
+    path = f"/repos/{target.repo}/issues/{target.number}/comments"
+    try:
+        async with merger_client(env, target, order, "github.comment") as (client, _settings):
+            await client.request("POST", path, body={"body": merge_comment(str(change), found.head_sha)})
+    except Exception as exc:  # the merge happened; the comment is its report only
+        env.log(f"runner.github auto_merge comment_failed session_id={target.session_id} error={type(exc).__name__}")
+        return False
+    return True
 
 
 async def merged_now(env: SessionEnv, target: Target, order: Order) -> bool | None:

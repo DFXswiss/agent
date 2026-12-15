@@ -1,0 +1,7 @@
+{
+  "summary": "The results of the milestone operations (milestone.list, milestone.show, milestone.link_pr, milestone.link_task) and the milestone objects they carry, merged in #1049 without a change file.",
+  "parts": [],
+  "covers": [
+    "cd5a9d6bfddd84aa9341f3d39432fb063b59e9d0"
+  ]
+}

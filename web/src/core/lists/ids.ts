@@ -24,14 +24,16 @@ export const LIST_IDS = [
   'workgroups',
   'platform-invites',
   'platform.fleet',
-  // every watched repository, the pull requests of one repository and the watched list of the manage page (ADR-1035)
+  // every core repository and the pull requests of one repository (ADR-1035 section 7, ADR-1137 section 7)
   'repos.all',
   'repos.pulls',
-  'repos.watches',
   // the VMs of one group of a device on its page (ADR-796)
   'platform.fleet.vms',
   'settings.agents.activity',
   'monitoring.tree',
+  // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
+  // section 6.3)
+  'monitoring.runners',
   'task.charges',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
@@ -39,6 +41,8 @@ export const LIST_IDS = [
   'community.messages',
   'pulls',
   'task.pulls',
+  // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
+  'task.glance.pulls',
   // the history of a task (ADR-455 section 1)
   'task.history',
   // the links of a task (ADR-455 section 4, at most 1000)
@@ -57,6 +61,8 @@ export const LIST_IDS = [
   'subscriptions.usage.sessions',
   // the full list of "Manage subscriptions" (KOR-69, ADR-796)
   'subscriptions.manage',
+  // the refusals and limits of one own subscription, newest first, 50 a page from the hub (SUB-LIMITS)
+  'subscriptions.limits',
   // the record of the production log queries of a workgroup (ADR-775 section 3)
   'wg-settings.logs',
   // who started whom (ADR-715): the start tree of the sessions of an organization
@@ -64,8 +70,13 @@ export const LIST_IDS = [
   // the subscriptions of other owners the sessions of the user may use, one list per group of "My subscriptions":
   // every one, never cut (ADR-788 section 2 l)
   'subscriptions.shared',
+  // the full list of the subscriptions waiting for a login or a check of their owner, `/subscriptions/all?waiting=1`
+  // (ADR-796 C3: the landing page shows three of them and ten more behind a closed line)
+  'subscriptions.waiting',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
+  // the full list of the page "Monitors" (ADR-940 P4, at most 100)
+  'monitors',
   // the cost monitoring (ADR-1010): every person of the period, the tasks of one person, every task of the period
   'costs.people',
   'costs.person.tasks',

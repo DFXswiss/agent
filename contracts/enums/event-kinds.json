@@ -194,6 +194,19 @@
       }
     },
     {
+      "kind": "board.profile",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_admin",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
       "kind": "milestone.profile",
       "scope": "org",
       "authors": [
@@ -449,6 +462,20 @@
         "task": "set",
         "session": "empty",
         "ref": "empty"
+      }
+    },
+    {
+      "kind": "task.worklog",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "wg_write",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "empty",
+        "ref": "set"
       }
     },
     {
@@ -727,6 +754,19 @@
         "ref": "set"
       },
       "note": "only for a run this device wrote first, under the same task (hub)"
+    },
+    {
+      "kind": "pr.fix_instruction",
+      "scope": "wg",
+      "authors": [
+        "device"
+      ],
+      "right": "device_assigned_wg_session",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "set"
+      }
     }
   ]
 }

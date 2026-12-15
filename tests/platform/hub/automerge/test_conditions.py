@@ -13,7 +13,16 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge.conditions import CHECKS, OUTCOMES, REASONS, Conditions, Facts, first_missing
+from agent_hub.automerge.conditions import (
+    CHECKS,
+    CLASSES,
+    OUTCOMES,
+    REASONS,
+    Conditions,
+    Facts,
+    classed,
+    first_missing,
+)
 
 NOW = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
 PASSING = Facts(
@@ -55,9 +64,9 @@ def broken(**changes: Any) -> Facts:
 
 def test_every_condition_met_orders_the_merge() -> None:
     assert missing() is None
-    # the passing values of each condition (ADR-695 section 3): a waived second run, an undeclared migration series,
-    # a listed default branch such as develop, approvals beyond what the link asks
-    assert missing(broken(review2="waived")) is None
+    # the passing values of each condition (ADR-695 section 3): an undeclared migration series, a listed default
+    # branch such as develop, approvals beyond what the link asks; a waived second run is none (ADR-1153)
+    assert missing(broken(review2="waived")) == "review2"
     assert missing(broken(migrations="undeclared")) is None
     assert missing(broken(base_default=True)) is None
     assert missing(broken(approvals=3), Conditions(github_approvals=2)) is None
@@ -193,6 +202,20 @@ def test_an_unknown_value_never_passes() -> None:
     assert missing(broken(named_checks="unknown"), Conditions(checks=("e2e",))) == "named_checks"
     assert missing(enabled=None) == "workgroup_off"  # type: ignore[arg-type]
     assert missing(account=1) == "no_merge_account"  # type: ignore[arg-type]
+
+
+def test_only_a_class_of_the_list_is_a_class() -> None:
+    """ADR-695 addendum of 2026-12-14: `markdown` and `tests` are classes; `none`, a class the device did not report
+    and any other value fail closed. A class decides no condition: every condition is still checked."""
+    assert CLASSES == ("markdown", "tests")
+    for change in CLASSES:
+        assert classed(broken(change_class=change)) is True
+        assert missing(broken(change_class=change)) is None
+        assert missing(broken(change_class=change, guard="pending")) == "guard"
+    unknown: tuple[Any, ...] = (None, "none", "docs", "Markdown", "", 1, True)
+    for change in unknown:
+        assert classed(broken(change_class=change)) is False, change
+    assert PASSING.change_class is None  # a report without the field (an older runner) is in no class
 
 
 def test_the_reasons_are_the_closed_list_of_the_contract(repo_root: Path) -> None:

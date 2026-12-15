@@ -245,6 +245,94 @@ def test_only_the_measuring_device_writes_a_renewal_once_it_is_central(desk: Des
     assert device_put(desk, executor, writer, again, 3).json() == {"version": 4}
 
 
+PROGRAM_KIND = "openai_subscription"
+PROGRAM_LOGIN = {"token": "t", "refresh_token": "r", "account_id": "acc-1", "kind": "oauth_login"}
+"""The second agent program's subscription login, renewed without a request (`renewal: true`, `subscriptions.api` 7)
+by the device the real election names - the owner decision of 2026-12-14 (`agent_hub.credentials.renewal`)."""
+
+
+def program_login(desk: Desk, owner: Actor) -> Json:
+    """The owner's stored login of the second program, written by the owner under the current epoch."""
+    record = desk.record(owner, PROGRAM_KIND, body=PROGRAM_LOGIN)
+    assert desk.put(owner, record, 0).json() == {"version": 1}
+    return record
+
+
+def program_renewal(desk: Desk, device: Actor, owner: Actor, stored: Json, version: int) -> Any:
+    """The device's renewal of the owner's stored login as `version` (`PUT /v1/device/credentials/{owner}/{kind}` with
+    `renewal: true`), authored by the device."""
+    record = desk.record(
+        owner, PROGRAM_KIND, author=device, version=version, record_id=stored["header"]["id"], body=PROGRAM_LOGIN
+    )
+    body = {"record": record, "expected_version": version - 1, "renewal": True}
+    return desk.client(device).put(f"/v1/device/credentials/{owner.id}/{PROGRAM_KIND}", json=body)
+
+
+def test_the_second_programs_login_is_renewed_by_the_measuring_central_executor_only(
+    desk: Desk, pair: tuple[Actor, Actor]
+) -> None:
+    """With a central executor that takes the measurement, the real election names it: its renewal is stored, and an
+    eligible runner device of the platform - the one that measured before - is refused."""
+    runner, executor = pair
+    writer = desk.scene.writer
+    stored = program_login(desk, writer)
+    name(desk, executor)
+    assert (polls(desk, executor), polls(desk, runner)) == ([writer.id], [])
+    # the runner device reads the record (it is eligible for the owner's `CK`), but it does not measure the owner
+    assert desk.client(runner).get(f"/v1/device/credentials/{writer.id}/{PROGRAM_KIND}").status_code == 200
+    assert program_renewal(desk, runner, writer, stored, 2).json() == {"error": "forbidden"}
+    assert program_renewal(desk, executor, writer, stored, 2).json() == {"version": 2}
+
+
+def test_without_a_central_executor_the_lower_online_device_renews_the_second_programs_login(
+    desk: Desk, pair: tuple[Actor, Actor]
+) -> None:
+    """Without a central executor that takes the measurement the election of before holds: the online device with the
+    lower ID measures and renews the owner's login; the other eligible device is refused."""
+    lower, higher = pair  # sorted by ID, both online, neither named
+    writer = desk.scene.writer
+    stored = program_login(desk, writer)
+    assert (polls(desk, lower), polls(desk, higher)) == ([writer.id], [])
+    assert desk.client(higher).get(f"/v1/device/credentials/{writer.id}/{PROGRAM_KIND}").status_code == 200
+    assert program_renewal(desk, higher, writer, stored, 2).json() == {"error": "forbidden"}
+    assert program_renewal(desk, lower, writer, stored, 2).json() == {"version": 2}
+
+
+def test_the_measuring_device_renews_no_second_programs_login_the_owner_does_not_hold(
+    desk: Desk, pair: tuple[Actor, Actor]
+) -> None:
+    """The owner holds only the first program's subscription: the real election names the central executor for the
+    owner, but there is no stored login of the second program to renew - `404 not_found`, nothing is stored (a new
+    login comes with its request)."""
+    _runner, executor = pair
+    writer = desk.scene.writer
+    further(desk, writer)
+    name(desk, executor)
+    assert polls(desk, executor) == [writer.id]
+    absent = desk.record(writer, PROGRAM_KIND, body=PROGRAM_LOGIN)
+    for version in (1, 2):
+        answer = program_renewal(desk, executor, writer, absent, version)
+        assert (answer.status_code, answer.json()) == (404, {"error": "not_found"}), answer.text
+    assert desk.client(executor).get(f"/v1/device/credentials/{writer.id}/{PROGRAM_KIND}").status_code == 404
+
+
+def test_a_device_that_wrote_the_stored_login_but_no_longer_measures_is_refused(
+    desk: Desk, pair: tuple[Actor, Actor]
+) -> None:
+    """Unlike the first program's further subscriptions, the second program's renewal without a request has no
+    exception for the author of the stored version: once the measurement moved to the central executor, the device
+    that renewed the login before is refused, and the executor the real election names renews it."""
+    lower, executor = pair  # sorted by ID, both online: the lower one measures until the executor is named
+    writer = desk.scene.writer
+    stored = program_login(desk, writer)
+    assert program_renewal(desk, lower, writer, stored, 2).json() == {"version": 2}  # `lower` authored version 2
+    name(desk, executor)
+    assert (polls(desk, executor), polls(desk, lower)) == ([writer.id], [])
+    answer = program_renewal(desk, lower, writer, stored, 3)
+    assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"}), answer.text
+    assert program_renewal(desk, executor, writer, stored, 3).json() == {"version": 3}
+
+
 def test_a_second_central_executor_writes_the_renewal_handed_to_it(desk: Desk, pair: tuple[Actor, Actor]) -> None:
     """Two central executors: the one that does not measure the owner took a hand-over and writes it; a runner device
     of the platform does not, and neither does an executor that does not take the measurement."""

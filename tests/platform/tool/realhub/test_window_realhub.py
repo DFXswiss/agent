@@ -18,8 +18,12 @@ from .support import RealHub, pair, person, run_ok
 def test_the_window_names_the_prompt_of_the_paired_agent_by_its_person(real: RealHub, tmp_path: Path) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada Lovelace")["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada Lovelace")[
+            "org_id"
+        ]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     task = str(run_ok(ada.tool, "task", "create", "--wg", wg, "--text", "Fix the login bug")["task_id"])
     account: Account = Context(ada.tool.env, io.StringIO()).account(argparse.Namespace())
     said: list[str] = []

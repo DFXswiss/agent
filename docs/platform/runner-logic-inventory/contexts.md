@@ -11,7 +11,6 @@
 `src/agent_runner/contexts/gitpart.py` | CT-08, CT-09
 `src/agent_runner/contexts/offload.py` | CT-02
 `src/agent_runner/contexts/prlinks.py` | CT-21
-`src/agent_runner/contexts/logs.py` | CT-10, CT-11
 `src/agent_runner/contexts/involvement.py` | CT-22
 `src/agent_runner/contexts/outcomes.py` | CT-23
 `src/agent_runner/contexts/session_request.py` | none - registers the amender
@@ -88,7 +87,8 @@
 - where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
 - names: `agent_runner.contexts.session_state:CHECKPOINT_STATES`, `agent_runner.contexts.session_state:observe`, `agent_runner.contexts.store:mark_due`, `agent_runner.contexts.store:mark_periodic`, `agent_runner.contexts.store:_NOT_ORCHESTRATOR`, `agent_runner.contexts.store:_SETTLED`, `agent_runner.contexts.env:ContextEnv.interval_s`, `agent_runner.config:context_interval_seconds`
 - kind: schedule, threshold, local-state
-- decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600), and that an orchestrator session or an "impossible" session is never due.
+- decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the `prompt_accepted` that opens a turn (`store.turn_ended`, `store.working_since`), and that an orchestrator session or an "impossible" session is never due.
+  Every mark is a numbered request (`due_seq`): a take reads it again right before its export (`store.current`), so a request marked until then is coalesced, and a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
 - inputs: guest `session.state` records, local session rows, the setting `AGENT_RUNNER_CONTEXT_INTERVAL_SECONDS`, local `runner.context_session` and `runner.orchestrator`.
 - hub knows today: the outcome only (a committed object and its audit `session.context_saved`, `src/agent_hub/contexts/store.py`); not the period and not that a checkpoint was due.
 - two devices differ: with different periods the work lost at a device failure differs per device (10 minutes on one, any other value on another).
@@ -365,13 +365,15 @@
 - risk: medium
 
 ### CT-22  Who took part in a pull request (role and which pull request a push belongs to)
-- where: `src/agent_runner/contexts/involvement.py` `target` (80), `register` (118), `_retry` (181); `src/agent_runner/contexts/store.py` `pull_of_branch` (736), `read_before` (773), `involvement_work` (718)
+- where: `src/agent_runner/contexts/involvement.py` `target` (92), `core_repos` (136), `register` (152), `_post` (167), `_retry` (219), `round` (229); `src/agent_runner/contexts/store.py` `involvement_work` (786), `pull_of_branch` (804), `read_before` (841)
 - names: `agent_runner.contexts.involvement:NUMBERED`, `agent_runner.contexts.involvement:BRANCHED`, `agent_runner.contexts.involvement:UNMOVED`, `agent_runner.contexts.involvement:RESOLVE_WINDOW`, `agent_runner.contexts.involvement:target`, `agent_runner.contexts.involvement:register`, `agent_runner.contexts.store:pull_of_branch`, `agent_runner.contexts.store:read_before`,
   `agent_runner.contexts.store:own_creation`, `agent_runner.contexts.store:INVOLVEMENT_TYPES`
 - kind: policy-check, choose, schedule, retry-policy
 - decides: the role of each operation (`created`, `adopted`, `pushed`, `reviewed`, `read` once per session, ...), which pull request a push or rebase of a branch belongs to (the task's own, after 2 days the nearest in time of another task), and when to give up as `skipped`.
-- inputs: this device's `runner.operation` rows, the local clock.
-- hub knows today: the role and time it is sent (`src/agent_hub/contexts/involvement.py`); it knows every operation's type and state but not its parameters.
+  It also decides that a round sends nothing while the hub's list of core repositories (ADR-1137 §6) is not answered, also after a refusal or an older hub's `404`, never with a default list: one log line, and every due row takes the backoff of `_retry`.
+  It adds `pull` only for a row whose operation's organization is the core organization the hub answers, never for another organization's row.
+- inputs: this device's `runner.operation` rows, the local clock, the hub's core organization and its repositories (`GET /v1/device/core-repos`), the organization of each operation.
+- hub knows today: the role and time it is sent (`src/agent_hub/contexts/involvement.py`); it knows every operation's type and state but not its parameters - for a core repository it gets the pull request in the clear and names the repositories itself (ADR-1137 §6).
 - two devices differ: a push on one device and the pull request opened on another are never matched (skipped after 2 days), so the recorded participants depend on which devices the task ran on.
 - verdict: moves
 - why: the central executor executes all these operations from P4 on and sees them across devices; it should derive role and pull request.

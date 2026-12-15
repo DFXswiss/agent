@@ -21,16 +21,29 @@ from agent_platform import subsummary
 
 from .conftest import Tool
 from .fakes.account_views import grant_inviter, platform_entry
-from .fakes.subscriptions import KIND, add, state_of
+from .fakes.subscriptions import add, state_of
 from .hubfake import HubFake, Json, User
+from .summary_stubs import (
+    ANSWER,
+    FILE,
+    NAMED,
+    ORG,
+    POOL,
+    PRIMARY,
+    SKIPPED,
+    _settle,
+    added,
+    assert_hub_order,
+    beside,
+    hold,
+    operator,
+    seed,
+)
 from .test_subscriptions import body, sealed
 
-FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
-ANSWER: Json = json.loads((FIXTURES / "valid" / "fixed-readings.json").read_text())
 SHOWN: Json = json.loads(
     (Path(__file__).resolve().parents[1] / "hub" / "models" / "subscriptions-summary.shown.json").read_text()
 )
-PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNOPENED = (f"0193002d-0000-7000-8000-0000000000a{n}" for n in range(1, 7))
 NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
 
 
@@ -38,37 +51,6 @@ NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
 def fixed_clock(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> None:
     monkeypatch.setattr(subsummary, "now_ms", lambda: int(NOW.timestamp() * 1000))
     state_of(hub).announce = True
-
-
-ORG = "01930001-0000-7000-8000-0000000000aa"
-"""An organization the user is not a member of."""
-
-
-def own_org(hub: HubFake, account: User) -> str:
-    """The user's own (private) organization."""
-    return next(org.id for org in hub.orgs.values() if org.log.state.member(account.id) is not None)
-
-
-def operator(hub: HubFake, account: User, org: str | None = None) -> None:
-    """The platform log grants the user the role `operator` and an organization (the user's own by default) the
-    operator's subscriptions."""
-    grant_inviter(hub, account.id, "operator")
-    platform_entry(hub, type="org_operator_subscriptions", org=org or own_org(hub, account), granted=True)
-
-
-def seed(hub: HubFake, account: User) -> None:
-    """The records of the fixture with their names; the one the hub skipped does not verify here either."""
-    primary = sealed(hub, account, body(name="Main"), record_id=PRIMARY)
-    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
-    for record, name, use in (
-        (POOL, "Zeta", {"pool": True, "orgs": []}),
-        (NAMED, "seat-a", {"pool": False, "orgs": ["01930001-0000-7000-8000-0000000000aa"]}),
-        (VIEW, "Look", {"pool": False, "orgs": []}),
-        (UNOPENED, "alpha", {"pool": True, "orgs": []}),
-    ):
-        add(hub, account.id, sealed(hub, account, body(name=name, use=use), record_id=record))
-    add(hub, account.id, sealed(hub, account, body(name="Forged"), record_id=SKIPPED, key=b"\x01" * 32))
-    state_of(hub).summary = ANSWER
 
 
 @pytest.mark.parametrize("fable", [False, True])
@@ -174,10 +156,18 @@ def test_a_subscription_of_another_owner_is_named_by_its_label_and_counted(
 
 
 def test_the_lines_of_the_page(tool: Tool, hub: HubFake, account: User) -> None:
+    """The fixture beside the list the hub sends with it (`beside`): the measured readings of its records and the
+    role `operator` that lets it list the token file `operator:seat-b`."""
     seed(hub, account)
+    answer = json.loads(json.dumps(ANSWER))
+    state_of(hub).summary = answer
+    beside(hub, account, answer)
+    assert_hub_order(answer, hub, account)
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
-    workspace, view = found["lines"]
+    workspace, view, asking = found["lines"]
+    # the figure "Action needed" of the page: the hub names none in the fixture
+    assert asking == "Action needed: 0"
     general = ANSWER["general"]
     section = general["sections"][0]
     assert workspace.startswith(
@@ -242,11 +232,18 @@ def test_an_unknown_order_is_refused(tool: Tool, hub: HubFake, account: User) ->
     assert (found["error"], found.get("reason")) == ("invalid_argument", "sort")
 
 
-def test_the_list_carries_the_line_of_every_category(tool: Tool, hub: HubFake, account: User) -> None:
+def test_the_list_carries_the_line_of_every_category_and_the_one_of_action_needed(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """The fixture beside the list the hub sends with it (`beside`), as in `test_the_lines_of_the_page`."""
     seed(hub, account)
+    answer = json.loads(json.dumps(ANSWER))
+    state_of(hub).summary = answer
+    beside(hub, account, answer)
+    assert_hub_order(answer, hub, account)
     code, found = tool.run("subscriptions", "list")
     assert code == 0, found
-    assert [line.split(":")[0] for line in found["summary"]] == ["DFX Workspace", "View only"]
+    assert [line.split(":")[0] for line in found["summary"]] == ["DFX Workspace", "View only", "Action needed"]
 
 
 def test_without_any_subscription_nothing_is_counted(tool: Tool, hub: HubFake, account: User) -> None:
@@ -301,7 +298,11 @@ def test_the_course_and_its_preview_are_the_hubs(tool: Tool, hub: HubFake, accou
 
 def test_the_subscriptions_that_do_not_recover_are_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
     """The hub's `held` of a line (ADR-091 section 3d as of 2026-12-12) ends the category's line of `summary`, is its
-    `not_recovering`, and comes with the line of `history --preview`."""
+    `not_recovering`, and comes with the line of `history --preview`.
+
+    Deliberately not paired with the list (`beside`, `assert_hub_order`): an answer of a hub of 2026-12-12, whose
+    `held` names only counts, without keys and without rows shaped as held (`hold`); the test checks only that the tool
+    passes those counts on, and the older hub without `held` at its end."""
     seed(hub, account)
     held = [{"reason": "blocked", "count": 3}, {"reason": "unknown_release", "count": 1}]
     answer = json.loads(json.dumps(ANSWER))
@@ -333,6 +334,323 @@ def test_the_subscriptions_that_do_not_recover_are_the_hubs(tool: Tool, hub: Hub
     assert [line["held"] for line in found["preview"]["lines"]] == [[], []]
 
 
+def test_the_stub_of_a_held_subscription_keeps_the_hubs_totals() -> None:
+    """`_settle` gives every section of the shared fixture the figures the real hub computed for it, so a stub of
+    `hold` keeps the sections as the hub would send them."""
+    answer = json.loads(json.dumps(ANSWER))
+    for variant in (answer["general"], answer["fable"]):
+        for section in variant["sections"]:
+            _settle(variant, section)
+    assert answer == ANSWER
+
+
+def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_one(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """2026-12-14: the hub names the subscriptions behind every reason of `held` by their keys; the tool names each as
+    its list does - a record by its name, a token file by its label, a shared one by its label and never by its owner,
+    the primary one as `own sessions` - in the hub's order, in `not_recovering`, at the end of the line and in
+    `history --preview`, and gives the command that logs one in again exactly where `subscriptions list` gives it."""
+    seed(hub, account)
+    other = "0193002d-0000-7000-8000-00000000b0b0"
+    # in the hub's order of the rows: the records (in the fixture a3, a2, a1), the token file, the shared one - neither
+    # alphabetical nor by key, so the test proves the tool keeps the hub's order
+    blocked = [NAMED, POOL, PRIMARY, "operator:seat-b", other]
+    # the provider refuses seat-a (the hub's need: a login); the primary one too, which is also a `duplicate` (its
+    # `next` removes it); the device of Zeta stored a need without a blocker, which wins over the block: renewing
+    needs, since = state_of(hub).needs, "2026-12-14T08:00:00.000Z"
+    needs[NAMED] = needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    needs[POOL] = {"cause": "token_refused", "blocker": None, "since": since}
+    state_of(hub).duplicates.add(PRIMARY)
+    answer = json.loads(json.dumps(ANSWER))
+    for key in blocked:
+        hold(answer, key, source="shared" if key == other else "record", category="workspace")
+    hold(answer, FILE, source="operator", category="workspace")  # a token file: no entry of the list, no command
+    for name in ("general", "fable"):
+        line = answer[name]["preview"]["lines"][0]
+        # every counted subscription of "DFX Workspace" is held: its preview reaches no mark (`milestones`)
+        line["milestones"] = [{"mark": mark, "at": None} for mark in (50, 75, 100)]
+        line["held"] = [
+            {"reason": "blocked", "count": 5, "subscriptions": blocked},
+            {"reason": "unknown_release", "count": 1, "subscriptions": [FILE]},
+        ]
+    assert [row["key"] for row in answer["general"]["subscriptions"]][-3:] == ["operator:seat-b", FILE, other]
+    state_of(hub).summary = answer
+    beside(hub, account, answer)  # the shared row is under `shared` of the list too, usable through the pool
+    # the hub names seat-a and the primary one as asking their owner - not Zeta (renewing), the token files (readable)
+    # or the shared one
+    assert_hub_order(answer, hub, account)
+    assert answer["owner_requests"]["subscriptions"] == [NAMED, PRIMARY]
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    entries = {item["id"]: item for item in listed["subscriptions"]}
+    assert (entries[POOL]["status"], "next" in entries[POOL]) == ("renewing", False)
+    assert entries[PRIMARY]["next"] == f"agent-platform subscriptions remove --id {PRIMARY}"
+    assert [item["id"] for group in listed["shared"] for item in group["subscriptions"]] == [other]
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    shown = [
+        {
+            "reason": "blocked",
+            "count": 5,
+            "subscriptions": [
+                {"id": NAMED, "name": "seat-a", "next": f"agent-platform subscriptions login --id {NAMED}"},
+                {"id": POOL, "name": "Zeta"},
+                {"id": PRIMARY, "name": "own sessions"},
+                {"id": "operator:seat-b", "name": "seat-b"},
+                {"id": other, "name": "shared-0000b0b0"},
+            ],
+        },
+        # not usable without a known end: a token file has no entry of `subscriptions list`, so no command
+        {"reason": "unknown_release", "count": 1, "subscriptions": [{"id": FILE, "name": "seat-c"}]},
+    ]
+    assert [category["not_recovering"] for category in found["categories"]] == [shown, []]
+    # Zeta's week is used up and resets at 13:00, after the block's "now": the hub names that its release, the next
+    # release of DFX Workspace (`subscription_state`, `totals`)
+    assert found["lines"][0] == (
+        "DFX Workspace: 7 subscriptions, usable now: 0 of 6, net 0% free, next release 2026-11-21T13:00:00.123Z,"
+        " 1 not verifiable, not recovering without an action (left out of the preview): 5 refused by the provider"
+        " (a new login: seat-a, Zeta, own sessions, seat-b, shared-0000b0b0), 1 not usable without a known end"
+        " (seat-c)"
+    )
+    assert "not recovering" not in found["lines"][1]
+    assert found["lines"][-1] == "Action needed: 2 (seat-a, own sessions)"
+    code, found = tool.run("subscriptions", "history", "--preview")
+    assert code == 0, found
+    assert [line["held"] for line in found["preview"]["lines"]] == [shown, []]
+    # keys that are not a list of texts: a malformed answer, in `summary` and in `history --preview`
+    for broken in ("x", [1]):
+        for name in ("general", "fable"):
+            answer[name]["preview"]["lines"][0]["held"] = [{"reason": "blocked", "count": 1, "subscriptions": broken}]
+        for argv in (("summary",), ("history", "--preview")):
+            code, found = tool.run("subscriptions", *argv)
+            assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid"), argv
+
+
+def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """The list's rule decides alone: a held record whose entry of `subscriptions list` asks for a login
+    (`login_needed`, `check_needed`) gets the same command in `summary`, in both variants; one the platform renews
+    (`renewing`) and the primary one get none.
+
+    As the hub can send it: a record the provider refuses always has a need (`need_of`: its device's stored one, else
+    `provider_refused`), so it is `login_needed`, `check_needed` or `renewing`, and held as `blocked` in both variants.
+    Further records without a use are "View only"; the primary one is in "DFX Workspace"."""
+    seed(hub, account)
+    since = "2026-12-14T08:00:00.000Z"
+    records = {
+        "login_needed": add(hub, account.id, sealed(hub, account, body(name="L"), record_id=added(1))),
+        "check_needed": add(hub, account.id, sealed(hub, account, body(name="C"), record_id=added(2))),
+        "renewing": add(hub, account.id, sealed(hub, account, body(name="R"), record_id=added(3))),
+    }
+    needs = state_of(hub).needs
+    needs[records["login_needed"]] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    needs[records["check_needed"]] = {"cause": "token_expired", "blocker": "human_check", "since": since}
+    needs[records["renewing"]] = {"cause": "token_refused", "blocker": None, "since": since}
+    # the primary one needs a login as well, but `subscriptions list` gives it no login command: none here either
+    needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    answer = json.loads(json.dumps(ANSWER))
+    hold(answer, PRIMARY, category="workspace")
+    for key in records.values():
+        hold(answer, key)
+    # in the hub's order: the newest change first, so the record added last leads
+    refused = [row["key"] for row in answer["general"]["subscriptions"] if row["key"] in records.values()]
+    assert refused == list(reversed(records.values()))
+    for name in ("general", "fable"):
+        lines = answer[name]["preview"]["lines"]
+        lines[0]["held"] = [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
+        lines[1]["held"] = [{"reason": "blocked", "count": len(refused), "subscriptions": refused}]
+    state_of(hub).summary = answer
+    beside(hub, account, answer)
+    # the hub names the ones whose need names a blocker - never the renewing one
+    assert_hub_order(answer, hub, account)
+    asking = [records["check_needed"], records["login_needed"], PRIMARY]
+    assert answer["owner_requests"]["subscriptions"] == asking
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    statuses = {item["id"]: item["status"] for item in listed["subscriptions"]}
+    assert {status: statuses[key] for status, key in records.items()} == {status: status for status in records}
+    assert statuses[PRIMARY] == "login_needed"
+    login = {"login_needed", "check_needed"}
+    expected = {
+        PRIMARY: None,
+        **{key: subsummary.login_command(key) if status in login else None for status, key in records.items()},
+    }
+    for argv in ((), ("--fable",)):
+        code, found = tool.run("subscriptions", "summary", *argv)
+        assert code == 0, found
+        parts = [
+            part
+            for category in found["categories"]
+            for item in category["not_recovering"]
+            for part in item["subscriptions"]
+        ]
+        assert {part["id"]: part.get("next") for part in parts} == expected, argv
+        assert found["lines"][-1] == "Action needed: 3 (C, L, own sessions)"
+
+
+def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """SUB-REFUSED: the hub names the subscriptions that ask the caller to act (`owner_requests`, the figure "Action
+    needed" and the list "Waiting for your login or check" of the page) once for both variants. The tool gives the hub's
+    `count` as it is and names each subscription as `not_recovering` does, in the hub's order, with the login command
+    exactly where `subscriptions list` gives it, and ends its lines - and the list's `summary` - with the line "Action
+    needed".
+
+    As the hub can send it: the keys are the verified own records whose need names a blocker (`owner_keys`, in the order
+    of the rows): the further ones the provider refused (login) or that wait for a check, and the primary one the
+    provider refused - never the renewing one, the shared refused one or the one that does not verify."""
+    seed(hub, account)
+    since = "2026-12-14T08:00:00.000Z"
+    records = {
+        "L": add(hub, account.id, sealed(hub, account, body(name="L"), record_id=added(1))),
+        "C": add(hub, account.id, sealed(hub, account, body(name="C"), record_id=added(2))),
+        "R": add(hub, account.id, sealed(hub, account, body(name="R"), record_id=added(3))),
+    }
+    needs = state_of(hub).needs
+    needs[records["L"]] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    needs[records["C"]] = {"cause": "token_expired", "blocker": "human_check", "since": since}
+    needs[records["R"]] = {"cause": "token_refused", "blocker": None, "since": since}
+    needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    other = "0193002d-0000-7000-8000-00000000b0b0"
+    answer = json.loads(json.dumps(ANSWER))
+    hold(answer, PRIMARY, category="workspace")
+    hold(answer, other, source="shared", category="workspace")
+    for key in records.values():
+        hold(answer, key)
+    rows = [row["key"] for row in answer["general"]["subscriptions"]]
+    asking = [key for key in rows if key in {records["L"], records["C"], PRIMARY}]
+    refused = [key for key in rows if key in records.values()]
+    for name in ("general", "fable"):
+        lines = answer[name]["preview"]["lines"]
+        lines[0]["held"] = [{"reason": "blocked", "count": 2, "subscriptions": [PRIMARY, other]}]
+        lines[1]["held"] = [{"reason": "blocked", "count": len(refused), "subscriptions": refused}]
+    state_of(hub).summary = answer
+    beside(hub, account, answer)
+    assert_hub_order(answer, hub, account)
+    assert answer["owner_requests"] == {"count": len(asking), "subscriptions": asking}
+    names = {records["L"]: "L", records["C"]: "C", PRIMARY: "own sessions"}
+    shown = [
+        {
+            "id": key,
+            "name": names[key],
+            # the primary one logs in in its credentials: `subscriptions list` gives it no login command
+            **({} if key == PRIMARY else {"next": subsummary.login_command(key)}),
+        }
+        for key in asking
+    ]
+    line = f"Action needed: 3 ({', '.join(names[key] for key in asking)})"
+    for argv in ((), ("--fable",)):
+        code, found = tool.run("subscriptions", "summary", *argv)
+        assert code == 0, found
+        assert found["owner_requests"] == {"count": 3, "subscriptions": shown}, argv
+        assert found["lines"][-1] == line
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    assert listed["summary"][-1] == line
+    # an older hub sends none: no `owner_requests` and no line of it
+    del answer["owner_requests"]
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    assert "owner_requests" not in found
+    assert not any(text.startswith("Action needed") for text in found["lines"])
+    # a malformed field is a malformed answer
+    for broken in (
+        "x",
+        {"count": 1},
+        # a truth value is no number, also where it would equal the number of the keys
+        {"count": True, "subscriptions": [records["L"]]},
+        {"count": 1, "subscriptions": "x"},
+        {"count": 1, "subscriptions": [1]},
+        # a count that is not the number of the keys
+        {"count": 2, "subscriptions": [records["L"]]},
+    ):
+        answer["owner_requests"] = broken
+        code, found = tool.run("subscriptions", "summary")
+        assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid"), broken
+
+
+def test_an_unreadable_token_file_that_needs_an_action_is_named_by_its_label() -> None:
+    """A token file that cannot be read asks its operator (`owner_keys`): the tool names it by its label and gives no
+    command, as it has no entry of `subscriptions list`."""
+    key = "operator:seat-b"
+    item: dict[str, Any] = {"key": key, "source": "operator", "verdict": "verified"}
+    found = subsummary._owner_requests({"owner_requests": {"count": 1, "subscriptions": [key]}}, {key: item}, {})
+    assert found == {"count": 1, "subscriptions": [{"id": key, "name": "seat-b"}]}
+    assert subsummary._asking_line(found) == "Action needed: 1 (seat-b)"
+    assert subsummary._owner_requests({}, {}, {}) is None
+
+
+def test_a_held_record_the_hub_would_not_hold_follows_the_list_rule_as_well(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """Robustness only: the hub never holds an own further record that is `relogin`, `not_logged_in` or `logged_in` -
+    held as `blocked` it always has a need (`need_of`), and without a block no limit leaves it not usable without a
+    known end (`further_state`; a used-up week of Fable recovers at its latest reset, `outlook`). Should an answer name
+    one all the same, the tool still follows the list's rule: the login command for `relogin` and `not_logged_in`, none
+    for `logged_in`."""
+    seed(hub, account)
+    records = {
+        "relogin": add(
+            hub,
+            account.id,
+            sealed(hub, account, body(token=None, name="A", relogin="renewal_refused"), record_id=added(1)),
+        ),
+        "not_logged_in": add(hub, account.id, sealed(hub, account, body(token=None, name="O"), record_id=added(2))),
+        "logged_in": add(hub, account.id, sealed(hub, account, body(name="G"), record_id=added(3))),
+    }
+    answer = json.loads(json.dumps(ANSWER))
+    for key in records.values():
+        hold(answer, key)
+    keys = [row["key"] for row in answer["general"]["subscriptions"] if row["key"] in records.values()]
+    for name in ("general", "fable"):
+        answer[name]["preview"]["lines"][1]["held"] = [{"reason": "unknown_release", "count": 3, "subscriptions": keys}]
+    state_of(hub).summary = answer
+    beside(hub, account, answer)
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    statuses = {item["id"]: item["status"] for item in listed["subscriptions"]}
+    assert {status: statuses[key] for status, key in records.items()} == {status: status for status in records}
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    [item] = found["categories"][1]["not_recovering"]
+    assert {part["id"]: part.get("next") for part in item["subscriptions"]} == {
+        records["relogin"]: subsummary.login_command(records["relogin"]),
+        records["not_logged_in"]: subsummary.login_command(records["not_logged_in"]),
+        records["logged_in"]: None,
+    }
+
+
+def test_a_held_key_the_hub_would_not_send_is_still_named_safely() -> None:
+    """Robustness only: the hub holds only a verified subscription of its own list with a figure (`held_of`, `outlook`),
+    so it never sends one that does not verify or a key outside `subscriptions[]`; the tool still names such a key
+    without failing and never gives it a command."""
+    key = "0193002d-0000-7000-8000-0000000000c1"
+    refused: dict[str, Any] = {"key": key, "source": "record", "verdict": "unverifiable"}
+    listed: dict[str, Any] = {"id": key, "primary": False, "status": "unverifiable"}
+    assert subsummary._held_one(key, {key: refused}, {key: listed}) == {"id": key, "name": "not verifiable"}
+    assert subsummary._held_one(key, {}, {}) == {"id": key, "name": "unnamed"}
+
+
+def test_only_the_login_command_of_the_listed_entry_is_taken() -> None:
+    """`next` of a held subscription is the login command of its entry only: another command of the entry (a
+    `duplicate` one's removal) or an entry without one gives none; a record the tool did not list is named like an
+    unlisted record."""
+    key = "0193002d-0000-7000-8000-0000000000c1"
+    item: dict[str, Any] = {"key": key, "source": "record", "verdict": "verified"}
+    login = subsummary.login_command(key)
+    assert login == f"agent-platform subscriptions login --id {key}"
+    listed: dict[str, Any] = {"id": key, "primary": False, "status": "login_needed", "name": "Own", "next": login}
+    assert subsummary._held_one(key, {key: item}, {key: listed}) == {"id": key, "name": "Own", "next": login}
+    removal = {**listed, "next": f"agent-platform subscriptions remove --id {key}"}
+    assert subsummary._held_one(key, {key: item}, {key: removal}) == {"id": key, "name": "Own"}
+    other = {**listed, "next": subsummary.login_command("0193002d-0000-7000-8000-0000000000c2")}
+    assert subsummary._held_one(key, {key: item}, {key: other}) == {"id": key, "name": "Own"}
+    assert subsummary._held_one(key, {key: item}, {}) == {"id": key, "name": "unnamed"}
+
+
 def test_a_reason_the_tool_does_not_know_is_named_as_the_hub_names_it() -> None:
     """A reason of a newer hub without a text of the tool is printed as the hub names it, never dropped."""
     section: Json = {
@@ -349,6 +667,9 @@ def test_a_reason_the_tool_does_not_know_is_named_as_the_hub_names_it() -> None:
         "DFX Workspace: 0 subscriptions, no figure, not recovering without an action (left out of the preview):"
         " 1 refused by the provider (a new login), 2 some_new_reason"
     )
+    # with the subscriptions behind it: their names in brackets
+    named = [{"reason": "some_new_reason", "count": 2, "subscriptions": [{"name": "a"}, {"name": "b"}]}]
+    assert subsummary._sentence(section, [], named).endswith(": 2 some_new_reason (a, b)")
 
 
 def test_a_course_is_refused_for_an_unknown_range_or_without_it(tool: Tool, hub: HubFake, account: User) -> None:

@@ -4,7 +4,6 @@ sweep, the countdown of an implicit start and the log of a long job."""
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 from collections import Counter
 from datetime import timedelta
@@ -20,7 +19,7 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.manager import RUN_OUTPUT_LIMIT, CallFailed, Identity, WorkVms
+from agent_runner.workvm.manager import RUN_OUTPUT_LIMIT, CallFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import CHILD, ORG, SESSION, TASK, TASK_B, World, session
@@ -67,14 +66,14 @@ def states(world: World) -> list[tuple[str, str | None]]:
 
 def test_a_paused_session_stops_its_vms_and_a_call_starts_them_again(world: World, active: dict[str, int]) -> None:
     async def body(vms: WorkVms) -> tuple[list[str], list[str], dict[str, Any]]:
-        await vms.request(session(), {})
-        await vms.request(session(), {"scope": "session"})
+        await vms.request(session(), {"cpus": 4})
+        await vms.request(session(), {"cpus": 4, "scope": "session"})
         active["n"] = 1  # another session of the task works: the task VM stays
         first = await vms.pause(session(), reason="session_paused")
         active["n"] = 0
         second = await vms.pause(session(), reason="credit_exhausted")
         assert await vms.stop(await records.get(vms.deps.db, first[0]), reason="x") is False  # type: ignore[arg-type]
-        result = await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
+        result = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
         return first, second, result
 
     first, second, result = world.run(body)
@@ -96,8 +95,10 @@ def test_a_paused_session_with_a_running_job_keeps_its_vm(world: World, active: 
     world.scripts["sleep 600"] = (b"", "running", None)
 
     async def body(vms: WorkVms) -> tuple[list[str], list[str], list[str]]:
-        await vms.request(session(), {})
-        await vms.call(None, session(), "workvm_exec", {"command": "sleep 600", "sync": "none", "wait_seconds": 0})
+        await vms.request(session(), {"cpus": 4})
+        await vms.call(
+            None, session(), "workvm_exec", {"cpus": 4, "command": "sleep 600", "sync": "none", "wait_seconds": 0}
+        )
         busy = await vms.pause(session(), reason="session_paused", when_idle=True)
         world.helper_fail["list"] = ShellResult(1, b"", False)
         unreadable = await vms.pause(session(), reason="session_paused", when_idle=True)
@@ -115,13 +116,13 @@ def test_stopped_vms_hold_no_slot_and_are_deleted_after_the_keep_time(world: Wor
     its disk for `WORKVM_KEEP_STOPPED_SECONDS`, then it is deleted (`idle`)."""
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], list[str], list[str]]:
-        await vms.request(session(), {})
-        await vms.request(session(CHILD, task_id=TASK_B), {})
+        await vms.request(session(), {"cpus": 4})
+        await vms.request(session(CHILD, task_id=TASK_B), {"cpus": 4})
         for vm in await records.live(vms.deps.db, "running"):
             await vms.stop(vm, reason="session_paused")
         assert await records.used_slots(vms.deps.db) == set()
         third = session("0193000a-0000-7000-8000-0000000000c3", task_id="0193000a-0000-7000-8000-0000000000c4")
-        created = await vms.request(third, {})
+        created = await vms.request(third, {"cpus": 4})
         world.now += timedelta(seconds=vms.deps.settings.idle_seconds)
         first = await vms.idle_pass()  # the third VM is idle now: stopped; the stopped ones are kept
         world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
@@ -140,7 +141,7 @@ def test_resume_waits_for_its_slot_and_memory_and_a_failing_start_gives_a_new_vm
     world.settings = dataclasses.replace(world.settings, queue_seconds=4)
 
     async def body(vms: WorkVms) -> list[Any]:
-        first = await vms.request(session(), {})
+        first = await vms.request(session(), {"cpus": 4})
         vm = await records.get(vms.deps.db, first["workvm_id"])
         assert vm is not None
         await vms.stop(vm, reason="session_paused")
@@ -153,7 +154,7 @@ def test_resume_waits_for_its_slot_and_memory_and_a_failing_start_gives_a_new_vm
         world.fail.add("start")
         gone = await vms._resume(vm)  # the start fails: deleted, the caller gets a new VM
         world.fail.discard("start")
-        second = await vms.request(session(), {})
+        second = await vms.request(session(), {"cpus": 4})
         current = await records.get(vms.deps.db, second["workvm_id"])
         assert current is not None
         running = await vms._resume(current)  # not stopped (any more): returned as it is
@@ -169,7 +170,7 @@ def test_resume_waits_for_its_slot_and_memory_and_a_failing_start_gives_a_new_vm
 
 def test_a_failing_stop_deletes_the_vm(world: World) -> None:
     async def body(vms: WorkVms) -> bool:
-        created = await vms.request(session(), {})
+        created = await vms.request(session(), {"cpus": 4})
         world.fail.add("stop")
         return await vms.stop(await records.get(vms.deps.db, created["workvm_id"]), reason="session_paused")  # type: ignore[arg-type]
 
@@ -183,18 +184,18 @@ def test_a_failing_stop_deletes_the_vm(world: World) -> None:
 
 def test_without_credit_no_new_vm_and_no_restart(world: World) -> None:
     async def body(vms: WorkVms) -> list[str]:
-        created = await vms.request(session(), {})
+        created = await vms.request(session(), {"cpus": 4})
         await vms.stop(await records.get(vms.deps.db, created["workvm_id"]), reason="credit_exhausted")  # type: ignore[arg-type]
         world.exhausted.add(ORG)
         found: list[str] = []
         with pytest.raises(OperationFailed) as failed:
-            await vms.request(session(), {})
+            await vms.request(session(), {"cpus": 4})
         found.append(failed.value.code)
         with pytest.raises(OperationFailed) as failed:
-            await vms.request(session(CHILD, task_id=TASK_B), {})
+            await vms.request(session(CHILD, task_id=TASK_B), {"cpus": 4})
         found.append(failed.value.code)
         with pytest.raises(CallFailed) as call:
-            await vms.call(None, session(), "workvm_exec", {"command": "true"})
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true"})
         found.append(call.value.error)
         return found
 
@@ -206,11 +207,11 @@ def test_without_credit_no_new_vm_and_no_restart(world: World) -> None:
 
 def test_closing_a_task_deletes_every_vm_of_it(world: World) -> None:
     async def body(vms: WorkVms) -> list[str]:
-        await vms.request(session(), {})
-        await vms.obtain(session(), scope="run", size="standard")
-        going = await vms.request(session(CHILD), {"scope": "session"})
+        await vms.request(session(), {"cpus": 4})
+        await vms.obtain(session(), scope="run", cpus=4)
+        going = await vms.request(session(CHILD), {"cpus": 4, "scope": "session"})
         await records.update(vms.deps.db, going["workvm_id"], state="deleting")
-        await vms.request(session(CHILD, task_id=TASK_B), {})
+        await vms.request(session(CHILD, task_id=TASK_B), {"cpus": 4})
         return await vms.close_task(TASK)
 
     world.settings = dataclasses.replace(world.settings, slots=4)
@@ -224,8 +225,8 @@ def test_run_vms_skip_the_idle_pass(world: World) -> None:
     world.settings = dataclasses.replace(world.settings, slots=3)
 
     async def body(vms: WorkVms) -> list[str]:
-        await vms.request(session(), {})
-        run = await vms.obtain(session(), scope="run", size="standard")
+        await vms.request(session(), {"cpus": 4})
+        run = await vms.obtain(session(), scope="run", cpus=4)
         world.now += timedelta(seconds=10_000)
         removed = await vms.idle_pass()
         assert run.id not in removed
@@ -237,8 +238,8 @@ def test_run_vms_skip_the_idle_pass(world: World) -> None:
 
 def test_a_failed_deletion_keeps_the_row_until_the_sweep_deletes_it(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[int, int, int]:
-        created = await vms.request(session(), {})
-        run = await vms.obtain(session(), scope="run", size="standard")
+        created = await vms.request(session(), {"cpus": 4})
+        run = await vms.obtain(session(), scope="run", cpus=4)
         world.fail.add("delete")
         await vms.delete(await records.get(vms.deps.db, created["workvm_id"]), reason="released")  # type: ignore[arg-type]
         await vms.delete(run, reason="run_ended")
@@ -275,7 +276,7 @@ def test_the_sweep_deletes_orphan_instances_and_logs_a_failure(world: World) -> 
 
 def test_a_sweep_finds_a_row_that_changed_meanwhile(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(vms: WorkVms) -> int:
-        created = await vms.request(session(), {})
+        created = await vms.request(session(), {"cpus": 4})
         await records.update(vms.deps.db, created["workvm_id"], state="deleting")
         original = records.get
 
@@ -299,91 +300,41 @@ def test_a_sweep_finds_a_row_that_changed_meanwhile(world: World, monkeypatch: p
 
 
 def test_an_implicit_start_announces_itself_first(world: World) -> None:
-    world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"}))
+    world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"}))
     assert [state for state, _reason in states(world)] == ["starting", "created"]
 
 
-def test_a_long_job_is_kept_as_a_log_and_the_teardown_waits_for_it(world: World) -> None:
-    long_output = b"x" * (RUN_OUTPUT_LIMIT + 10)
-    world.scripts["noisy"] = (long_output, "exited", 0)
-    world.scripts["broken"] = (long_output, "exited", 0)
-    captured: list[tuple[str, str, int]] = []
-
-    async def capture(vm: WorkVm, identity: Identity, job_id: str, output_bytes: int) -> dict[str, Any] | None:
-        await asyncio.sleep(0.01)
-        if len(captured) == 1:
-            captured.append((vm.id, job_id, output_bytes))
-            raise OSError("disk full")
-        captured.append((vm.id, job_id, output_bytes))
-        return {
-            "object_id": "0193000a-0000-7000-8000-0000000000c1",
-            "bytes": output_bytes,
-            "stored_bytes": 1,
-            "truncated": True,
-        }
-
-    world.capture = capture
+def test_a_long_job_names_its_log_on_the_machine_and_uploads_nothing(world: World) -> None:
+    """The final event of a job with more output than it keeps names the size and that the complete output stays in
+    the work VM (`workvm_output` with an offset reads it while the VM lives); no log object is written - the hub stores
+    no full log (ADR-080, addendum of 2026-12-12). A job within the limit names no log."""
+    world.scripts["noisy"] = (b"x" * (RUN_OUTPUT_LIMIT + 10), "exited", 0)
+    world.scripts["quiet"] = (b"short", "exited", 0)
 
     async def body(vms: WorkVms) -> None:
-        await vms.call(None, session(), "workvm_exec", {"command": "noisy", "sync": "none"})
-        await vms.call(None, session(), "workvm_exec", {"command": "broken", "sync": "none"})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "noisy", "sync": "none"})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "quiet", "sync": "none"})
         vm = await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
         assert vm is not None
-        assert vms.captures[vm.id]
         await vms.delete(vm, reason="released")
-        assert not vms.captures[vm.id]
 
     world.run(body)
-    assert [output for _vm, _job, output in captured] == [RUN_OUTPUT_LIMIT + 10] * 2
     finals = [body for _i, kind, body in world.events if kind == "workvm.run" and body["state"] == "exited"]
-    assert finals[0]["log"]["truncated"] is True
-    # owner decision of 2026-12-12: the event keeps no output at all, only its size (the log is the capture's)
+    assert finals[0]["log"] == {"bytes": RUN_OUTPUT_LIMIT + 10, "kept": "machine"}
+    # owner decision of 2026-12-12: the event keeps no output at all, only its size (the log stays on the machine)
     assert all("output" not in final for final in finals)
     assert finals[0]["output_bytes"] == RUN_OUTPUT_LIMIT + 10
     assert "log" not in finals[1]
-    assert any("capture_failed" in line for line in world.logs)
-
-
-def test_a_capture_of_a_vm_that_is_gone_records_the_run_without_a_log(world: World) -> None:
-    world.scripts["noisy"] = (b"y" * (RUN_OUTPUT_LIMIT + 1), "exited", 0)
-    calls: list[str] = []
-
-    async def capture(*_args: Any) -> dict[str, Any] | None:
-        calls.append("called")
-        return None
-
-    world.capture = capture
-
-    async def body(vms: WorkVms) -> None:
-        original = records.get
-
-        async def gone(db: Any, workvm_id: str) -> WorkVm | None:
-            return None if asyncio.current_task() is not main else await original(db, workvm_id)
-
-        main = asyncio.current_task()
-        records_get = records.get
-        records.get = gone
-        try:
-            await vms.call(None, session(), "workvm_exec", {"command": "noisy", "sync": "none"})
-            for tasks in vms.captures.values():
-                await asyncio.gather(*tasks)
-        finally:
-            records.get = records_get
-
-    world.run(body)
-    assert calls == []
-    finals = [body for _i, kind, body in world.events if kind == "workvm.run" and body["state"] == "exited"]
-    assert "log" not in finals[0]
 
 
 def test_a_request_starts_a_stopped_vm_again_and_pause_skips_a_vm_that_does_not_run(
     world: World, active: dict[str, int]
 ) -> None:
     async def body(vms: WorkVms) -> tuple[dict[str, Any], list[str], list[str]]:
-        first = await vms.request(session(), {})
+        first = await vms.request(session(), {"cpus": 4})
         assert await vms.pause(session(), reason="session_paused") == [first["workvm_id"]]
         again = await vms.pause(session(), reason="session_paused", when_idle=True)  # stopped: not busy, not running
-        resumed = await vms.request(session(), {})
+        resumed = await vms.request(session(), {"cpus": 4})
         return resumed, again, [first["workvm_id"]]
 
     resumed, again, first = world.run(body)
@@ -396,7 +347,7 @@ def test_a_run_vm_from_the_pool_writes_no_work_vm_event(world: World) -> None:
 
     async def body(vms: WorkVms) -> WorkVm:
         assert await vms.pool_pass() == 1
-        return await vms.obtain(session(), scope="run", size="standard")
+        return await vms.obtain(session(), scope="run", cpus=4)
 
     vm = world.run(body)
     assert vm.scope == "run"
@@ -414,13 +365,13 @@ def test_a_failed_implicit_start_ends_its_countdown(world: World) -> None:
     world.free_mib = 1024  # no VM fits: the queue times out
 
     with pytest.raises(CallFailed):
-        world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"}))
+        world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"}))
     assert states(world) == [("starting", None), ("deleted", "failed")]
 
 
 def test_a_failing_stop_whose_deletion_fails_too_writes_no_deleted_event(world: World) -> None:
     async def body(vms: WorkVms) -> bool:
-        created = await vms.request(session(), {})
+        created = await vms.request(session(), {"cpus": 4})
         world.fail.update({"stop", "delete"})
         vm = await records.get(vms.deps.db, created["workvm_id"])
         assert vm is not None
@@ -433,7 +384,7 @@ def test_a_failing_stop_whose_deletion_fails_too_writes_no_deleted_event(world: 
 
 def test_a_session_of_a_closed_task_takes_its_vms_with_the_reason(world: World, active: dict[str, int]) -> None:
     async def body(vms: WorkVms) -> None:
-        await vms.request(session(), {})
+        await vms.request(session(), {"cpus": 4})
         await vms.session_ended(session(), reason="task_closed")
 
     world.run(body)

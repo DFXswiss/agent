@@ -7,6 +7,8 @@ import { putEvents } from '../../../src/core/store/slices/events';
 import { createStore } from '../../../src/core/store';
 import { setAgents } from '../../../src/core/store/slices/agents';
 import {
+  ACCESS_NONE_KIND,
+  accessNoneUntil,
   agentChange,
   AGENT_ACTIONS,
   attentionOf,
@@ -16,6 +18,8 @@ import {
   notificationNames,
   notificationOrg,
   notificationTarget,
+  MONITOR_EVENTS,
+  MONITOR_KIND,
   OPERATOR_REASONS,
   REPLY_KIND,
   SKILLS_KIND,
@@ -336,6 +340,39 @@ describe('a skill source that could not be used (ADR-433 section 5)', () => {
   });
 });
 
+describe('the alerts of a monitor (ADR-940 section 7)', () => {
+  const alert = (detail: Detail) =>
+    notification('n1', {
+      kind: MONITOR_KIND,
+      wg_id: WG,
+      task_id: TASK,
+      ref: 'degraded',
+      detail,
+      target: { kind: 'task', org: ORG, task: TASK },
+    });
+
+  it("names the task and the hub's event, and leads to the task", () => {
+    for (const event of MONITOR_EVENTS) {
+      expect(notificationMessage(alert({ event }), NAMES, FALLBACK)).toEqual({
+        key: `notifications.text.monitor.${event}`,
+        params: { task: 'Fix the build', org: 'Acme' },
+      });
+    }
+    expect(notificationTarget(alert({ event: 'stale' }))).toBe(`/o/${ORG}/t/${TASK}`);
+  });
+
+  it('says it generically for an event it does not know or without a detail the hub could split', () => {
+    expect(notificationMessage(alert({ event: 'exploded' }), NAMES, FALLBACK)).toEqual({
+      key: 'notifications.text.monitor.unknown',
+      params: { task: 'Fix the build', org: 'Acme' },
+    });
+    expect(notificationMessage(alert(null), NONE, FALLBACK)).toEqual({
+      key: 'notifications.text.monitor.unknown',
+      params: { task: 'a task', org: 'an organization' },
+    });
+  });
+});
+
 describe('account-level notifications of an agent (11-agent-access.md section 8)', () => {
   const AGENT = '0190f000-0000-7000-8000-0000000000a1';
   const change = (detail: Detail) =>
@@ -437,6 +474,29 @@ describe('model switches (ADR-081 section 5)', () => {
     expect(notificationMessage(switched(null), NAMES, FALLBACK)).toEqual({
       key: 'notifications.text.model.switched',
       params: { task: 'Fix the build', org: 'Acme' },
+    });
+  });
+});
+
+describe('no usable subscription of the organization (2026-12-14)', () => {
+  const none = (detail: Detail) => notification('n1', { kind: ACCESS_NONE_KIND, detail });
+
+  it('reads the release from the detail and refuses anything else', () => {
+    const until = '2026-12-14T21:40:00.000Z';
+    expect(accessNoneUntil({ detail: { until } })).toBe(Date.parse(until));
+    for (const detail of [null, {}, { until: null }, { until: 'soon' }]) expect(accessNoneUntil({ detail })).toBeNull();
+  });
+
+  it('names the organization and the release, without one only the organization', () => {
+    const until = '2026-12-14T21:40:00.000Z';
+    expect(notificationMessage(none({ until }), NAMES, FALLBACK)).toEqual({
+      key: 'notifications.text.model.access_none.until',
+      params: { org: 'Acme' },
+      until: Date.parse(until),
+    });
+    expect(notificationMessage(none(null), NONE, FALLBACK)).toEqual({
+      key: 'notifications.text.model.access_none',
+      params: { org: 'an organization' },
     });
   });
 });

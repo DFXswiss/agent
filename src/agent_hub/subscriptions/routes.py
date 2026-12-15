@@ -8,6 +8,7 @@
 | `GET /v1/me/subscriptions/usage/hours` | `user`: the tokens per hour (`hours.answer`, SUB-HOURS) |
 | `GET /v1/orgs/{org}/usage/hours` | `org:member`: a workspace's tokens per hour (`tokens.answer`, ADR-896 §8) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
+| `GET /v1/subscriptions/{id}/limits` | `user`: the history of an own record's limits (`refusals.answer`, SUB-LIMITS) |
 | `PUT /v1/subscriptions/{id}` | `user`: an own further subscription (never the primary record) |
 | `DELETE /v1/subscriptions/{id}` | `user`: an own subscription record (also the primary one) |
 | `GET /v1/device/subscriptions?owner_id=` | `device_eligible`: the metadata of every subscription of the owner |
@@ -55,8 +56,7 @@ from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.notify import account_change
-from agent_hub.central.store import is_platform_device, measuring
-from agent_hub.credentials import notices, records
+from agent_hub.credentials import notices, records, renewal
 from agent_hub.credentials.eligibility import holds, is_eligible
 from agent_hub.credentials.routes import user_author
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -70,11 +70,8 @@ from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
-from agent_hub.subscriptions import hours, store, summary, tokens, usage
-from agent_hub.usage import binding
-from agent_hub.usage.polling import central_for, polls_for
+from agent_hub.subscriptions import hours, refusals, store, summary, tokens, usage
 from agent_hub.workgroups.routes import path_id
-from agent_hub.wraps.rules import cred_epoch
 
 router = HubRouter()
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -257,6 +254,7 @@ async def get_subscriptions_summary(
     until: str | None = None,
     step: str | None = None,
     ahead: str | None = None,
+    variant: str | None = None,
 ) -> Response:
     # `skip` and `unloaded` of older clients stay declared - the pipeline refuses an undeclared parameter, and such a
     # client must keep its page - but are never read (owner rule 2026-12-10: no client verdict changes a figure)
@@ -268,6 +266,7 @@ async def get_subscriptions_summary(
         "until": until,
         "step": step,
         "ahead": ahead,
+        "variant": variant,
     }
     query = summary.checked(params, now)
 
@@ -285,6 +284,17 @@ async def get_subscriptions_summary(
 async def get_subscription(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
     user, record_id = user_id(principal), _path(id)
     return await _in_transaction(context, lambda c: store.answer(store.own(c, record_id, user)))
+
+
+@router.get("/v1/subscriptions/{id}/limits", auth="browser", right="user", read_resource="subscription.limits")
+async def get_subscription_limits(
+    context: Context, principal: CurrentPrincipal, id: str, *, cursor: str | None = None
+) -> dict[str, Any]:
+    """The history of the limits of an own subscription record (`refusals.answer`); another caller's record and an
+    unknown one are `404 not_found`."""
+    user, record_id, now = user_id(principal), _path(id), context.clock()
+    after = refusals.checked(cursor)
+    return await _in_transaction(context, lambda c: refusals.answer(c, store.own(c, record_id, user), user, after, now))
 
 
 @router.put("/v1/subscriptions/{id}", auth="browser", right="user", max_body=EVENT_BATCH_BYTES)
@@ -375,16 +385,17 @@ def _device_write_allowed(
     found = records.load_identity(connection, record_id, KIND)
     if found is None or found.owner.id != owner or found.primary:
         return False
-    current = cred_epoch(connection, str(owner))
-    if current is not None and found.epoch < current:
-        return True
-    central = measuring(connection, root_key)
-    window = binding.online_window()
-    if polls_for(connection, device, owner, now, window, central=central):
-        return True
-    if is_platform_device(connection, device) and central_for(connection, owner, now, window, central):
-        return device in central
-    return bool(json.loads(found.header_text).get("author") == str(device))
+    # rules 1 to 4 of a write without a request (`renewal.may_renew`); the second program's subscription login takes
+    # only rules 2 and 3 (`renewal.measures_owner`)
+    return renewal.may_renew(
+        connection,
+        owner=owner,
+        device=device,
+        epoch=found.epoch,
+        header_text=found.header_text,
+        now=now,
+        root_key=root_key,
+    )
 
 
 @router.put("/v1/device/subscriptions/{id}", auth="device", right="device_eligible")

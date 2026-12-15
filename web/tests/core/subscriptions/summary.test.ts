@@ -35,6 +35,7 @@ import {
 import {
   account,
   answer,
+  assertHubAnswer,
   entry,
   factor,
   figure,
@@ -43,8 +44,10 @@ import {
   part,
   preview,
   ranked,
+  requests,
   section,
   totals,
+  unchecked,
   variant,
   window,
 } from './answer';
@@ -165,6 +168,22 @@ describe('the query', () => {
     expect(window.from).toBe(historyWindow(historyRange('24h'), NOW).from - 300_000);
     expect(query.get('ahead')).toBe('86400');
   });
+
+  it('asks for one variant of the switch "Fable" and refuses an answer without it (SUB-VARIANT)', async () => {
+    const client = new FakeClient();
+    const both = answer(NOW, variant(NOW, [])) as Record<string, unknown>;
+    const one: Record<string, unknown> = { ...both, fable: null };
+    client.on(`GET ${SUMMARY}`, () => one);
+    const context = { client, store: { getState: () => ({ me: { userId: 'u', profile: null }, orgs: {} }) } } as never;
+    const found = await loadSummary(context, [], null, NOW, 'general');
+    expect(client.calls[0]!.target).toBe(`${SUMMARY}?variant=general`);
+    expect(found.fable).toBeNull();
+    expect(found.general).not.toBeNull();
+    // the variant asked for is missing, or both were asked for and one is missing: no figures
+    await expect(loadSummary(context, [], null, NOW, 'fable')).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(loadSummary(context, [], null, NOW)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(parseSummary({ ...one, general: null, fable: one.general }).general).toBeNull();
+  });
 });
 
 describe('the answer', () => {
@@ -192,17 +211,10 @@ describe('the answer', () => {
           }),
         ],
         {
+          // the hub's orders (`orders`): 0 % before 40 %; usable now before usable again in an hour
           orders: {
             least_free: ranked(['operator:team-a', id(1)]),
-            // a malformed item is left out, a repeated key keeps its first rank
-            usable_again: [
-              ...ranked([[id(1), 'operator:team-a']]),
-              { key: id(1), rank: 3 },
-              { key: 5, rank: 1 },
-              { key: 'x', rank: -1 },
-              { key: 'y', rank: 1.5 },
-              'x',
-            ],
+            usable_again: ranked([id(1), 'operator:team-a']),
           },
           sections: [
             section('workspace', [part(id(1), 40), part('operator:team-a', 0)], {
@@ -244,10 +256,20 @@ describe('the answer', () => {
   const copy = () => JSON.parse(JSON.stringify(good()));
 
   it('reads every figure of a good answer', () => {
-    const found = parseSummary(good());
+    // a malformed item of an order is left out, a repeated key keeps its first rank (no answer the hub sends: these
+    // items are added to its answer only here, for the parser)
+    const body = copy();
+    body.general.orders.usable_again.push(
+      { key: id(1), rank: 3 },
+      { key: 5, rank: 1 },
+      { key: 'x', rank: -1 },
+      { key: 'y', rank: 1.5 },
+      'x',
+    );
+    const found = parseSummary(body);
     expect(found.at).toBe(NOW);
-    expect(found.fable.accounts).toEqual([]);
-    const general = found.general;
+    expect(found.fable!.accounts).toEqual([]);
+    const general = found.general!;
     expect(general.accounts[0]).toEqual({
       key: id(1),
       source: 'record',
@@ -283,7 +305,7 @@ describe('the answer', () => {
       ]),
       usableAgain: new Map([
         [id(1), 0],
-        ['operator:team-a', 0],
+        ['operator:team-a', 1],
       ]),
     });
     expect(general.sections).toEqual([
@@ -334,7 +356,7 @@ describe('the answer', () => {
     for (const name of readdirSync(join(dir, 'valid'))) {
       const body = read(`valid/${name}`) as { general: { subscriptions: unknown[] } };
       // nothing of a valid answer is left out
-      expect(parseSummary(body).general.accounts, name).toHaveLength(body.general.subscriptions.length);
+      expect(parseSummary(body).general!.accounts, name).toHaveLength(body.general.subscriptions.length);
     }
     expect(codeOf(() => parseSummary(read('invalid/missing-orders.json')))).toBe('unavailable');
   });
@@ -390,7 +412,7 @@ describe('the answer', () => {
       { ...line, values: [1] },
       { ...line, provider: 'openai' },
     ];
-    const found = parseSummary(body).general;
+    const found = parseSummary(body).general!;
     expect([...found.preview.lines.keys()]).toEqual(['workspace:openai']);
     expect(found.preview.milestones.get('workspace:openai')).toBeNull();
     expect(found.history!.series.map((series) => series.metric)).toEqual(['workspace:openai']);
@@ -406,12 +428,76 @@ describe('the answer', () => {
       { reason: 'blocked', count: 1.5 },
       'x',
     ];
-    expect(parseSummary(body).general.preview.held.get('workspace:claude')).toEqual([
+    expect(parseSummary(body).general!.preview.held.get('workspace:claude')).toEqual([
       { reason: 'blocked', count: 3 },
       { reason: 'unknown_release', count: 1 },
     ]);
     body.general.preview.lines[0].held = 'x';
-    expect(parseSummary(body).general.preview.held.get('workspace:claude')).toEqual([]);
+    expect(parseSummary(body).general!.preview.held.get('workspace:claude')).toEqual([]);
+  });
+
+  it('reads the held subscriptions with and without the keys the hub names (the page lists them by their need)', () => {
+    // the good answer with its token file refused by the provider (state `blocked`), as the hub sends it: not usable
+    // without a release (`other`, 0 %), no next release; it counts at now and leaves the line just after now (the
+    // usable one alone, 40 %, 100 % after its week resets), named in `held` by its key
+    const body = copy();
+    const file = body.general.subscriptions.find((found: { key: string }) => found.key === 'operator:team-a');
+    Object.assign(file, {
+      state: 'other',
+      release: null,
+      figure: figure(0, false, null),
+      entry: entry('team-a', { state: 'blocked', used_percent: 100, fetched_at: iso(NOW) }),
+    });
+    for (const totals_ of [body.general.sections[0], body.general.sections[0].groups[0]]) totals_.next_release = null;
+    const held = { reason: 'blocked', count: 1, subscriptions: ['operator:team-a'] };
+    const line = {
+      category: 'workspace',
+      provider: 'claude',
+      values: [20, 40, 100, 100],
+      milestones: [
+        { mark: 50, at: iso(NOW + DAY) },
+        { mark: 75, at: iso(NOW + DAY) },
+        { mark: 100, at: iso(NOW + DAY) },
+      ],
+      held: [held],
+    };
+    body.general.preview = preview(NOW, [line], [NOW, NOW + 1, NOW + DAY, NOW + 7 * DAY]);
+    // the chart's preview of a range of 7 days: the same
+    body.general.ahead = structuredClone(body.general.preview);
+    assertHubAnswer(body);
+    const found = parseSummary(body).general!;
+    expect(found.preview.held.get('workspace:claude')).toEqual([{ reason: 'blocked', count: 1 }]);
+    expect(found.ahead!.held.get('workspace:claude')).toEqual([{ reason: 'blocked', count: 1 }]);
+    // an older hub names no keys
+    body.general.preview.lines[0].held = [{ reason: 'blocked', count: 1 }];
+    expect(parseSummary(body).general!.preview.held.get('workspace:claude')).toEqual([{ reason: 'blocked', count: 1 }]);
+  });
+
+  it('reads the keys of the subscriptions the hub names as asking the user to act, none from an older hub', () => {
+    const body = copy();
+    // an older hub sends no `owner_requests`
+    expect(parseSummary(body).asking).toBeNull();
+    // the record whose need names a blocker (the token file can be read: it asks nobody)
+    body.owner_requests = requests([id(1)]);
+    assertHubAnswer(body);
+    expect(parseSummary(body).asking).toEqual([id(1)]);
+    body.owner_requests = requests([]);
+    expect(parseSummary(body).asking).toEqual([]);
+    // a malformed one names none: no object, no list, a count that is not their number, a key that is no text
+    for (const value of [
+      'x',
+      { count: 0 },
+      { count: 0, subscriptions: 'x' },
+      { count: 2, subscriptions: [id(1)] },
+      { count: 1, subscriptions: [5] },
+    ]) {
+      body.owner_requests = value;
+      expect(parseSummary(body).asking).toBeNull();
+    }
+    // an answer of one variant (SUB-VARIANT) names them as well
+    body.owner_requests = requests([id(1)]);
+    body.fable = null;
+    expect(parseSummary(body)).toMatchObject({ asking: [id(1)], fable: null });
   });
 
   it('leaves a malformed subscription out', () => {
@@ -530,15 +616,17 @@ describe('the answer', () => {
       { ...sec, groups: ['x', { ...sec.groups[0], provider: 5 }] },
       { ...sec, category: 'view', groups: [{ ...sec.groups[0], counted: 'x' }, sec.groups[0]] },
     ];
-    const found = parseSummary(body).general;
+    const found = parseSummary(body).general!;
     expect(found.sections.map((found_) => [found_.category, found_.groups.length])).toEqual([['view', 1]]);
   });
 });
 
 describe('what the page shows', () => {
+  // kept as it was, no answer the hub sends (`unchecked`): figures without a reading; its tests read the join and the
+  // orders, written before the check of `answer`
   const general = (): Variant =>
     parseSummary(
-      answer(
+      unchecked(
         NOW,
         variant(
           NOW,
@@ -562,7 +650,7 @@ describe('what the page shows', () => {
           },
         ),
       ),
-    ).general;
+    ).general!;
   const rows = [
     row(id(3), { name: 'Beta' }),
     row(id(1), { name: 'alpha' }),
@@ -613,7 +701,7 @@ describe('what the page shows', () => {
           [1, 2, 3, 9].map((n) => account(id(n))),
         ),
       ),
-    ).general;
+    ).general!;
     const order = (rows_: SubscriptionRow[]) =>
       sorted(
         entries(rows_, variant_),

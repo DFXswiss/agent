@@ -136,17 +136,37 @@ ORDERED = "order_withdrawn"
 """`target` of a session whose access order names no access (ADR-818 section 6); also the cause of its withdrawal."""
 REFUSED = "order_refused"
 """`target` of a session whose ordered access the runner's own check refused; also the cause of its withdrawal."""
-IN_PLACE = frozenset(provision.CREDENTIAL_KINDS)
-"""The access kinds one gateway upstream serves (`subscription`: the owner's own or one of the organization, and
-`api_key`; `access.upstream_anthropic`): an order from one to the other is provisioned into a running gateway in
-place. DFX access goes through another upstream, with other model names: a session reaches it only by a resume."""
+IN_PLACE = provision.ACCESS_KINDS
+"""The access kinds one gateway route serves (`subscription`: the owner's own or one of the organization, and
+`api_key`; `access.upstream_of`, for the second program its family's): an order from one to the other is provisioned
+into a running gateway in place. DFX access goes through another upstream, with other model names: a session reaches
+it only by a resume."""
 MOVED = "order_other_kind"
 """`target` of a subagent whose access order names a kind its gateway cannot take in place (`IN_PLACE`): nothing
 suspends and resumes a subagent, so its gateway would keep the former token; also the cause of its withdrawal. The
 hub does not order this for a running subagent (ADR-818 section 6: it orders a wait instead)."""
 WITHDRAWALS = frozenset({ENDED, ORDERED, REFUSED, MOVED})
 """The targets that take the access away at once without a deleted record."""
-ACCESS_OF = {credential: kind for kind, credential in provision.CREDENTIAL_KINDS.items()}
+PROGRAM_SQL = "SELECT agent_program FROM runner.session WHERE id = %s"
+
+
+async def family_of_session(env: SessionEnv, session: LocalSession) -> str:
+    """The provider family of the session's own records: the program this device provisioned it for
+    (`runner.session.agent_program`, `access.remember`), also for a session the hub no longer lists; else the program
+    of the hub's entry (`desired_of`), the first program's family for none. A relay-only program has no family of its
+    own records (`provision.family_of`: None) and takes the first program's here: its guest refuses that body, so it
+    fails closed - its access was never provisioned on this device."""
+    program = await stored_program(env, session)
+    if program is None:
+        program = desired_of(env, session).agent_program
+    return provision.family_of(program) or provision.CLAUDE
+
+
+async def stored_program(env: SessionEnv, session: LocalSession) -> str | None:
+    """The program this device provisioned the session for (`runner.session.agent_program`), None before that."""
+    async with store_session(env.db) as conn:
+        row = await (await conn.execute(PROGRAM_SQL, (session.id,))).fetchone()
+    return None if row is None or row[0] is None else str(row[0])
 
 
 def _line(env: SessionEnv, text: str) -> None:
@@ -196,7 +216,7 @@ async def target(
     name = await operator.bound(env.context, session.id) if kind == "subscription" else None
     if name is not None:
         return await bound_target(env, session, name)
-    return await owner_target(env, session)
+    return await owner_target(env, session, wanted)
 
 
 Target = tuple[Stamp, dict[str, Any] | None] | str
@@ -352,7 +372,8 @@ async def taken(
     """The session after a renewal (`before`: the stamp its gateway held until then; `read`: the entry and order
     the renewal's target was made for, `read_order` - never read again here). When the renewal provisioned
     the access its order names, the session's row follows: the label and the access key of the ordered access
-    (`access.remember`) whenever they differ from the stored ones - an order of the same kind moves a session in
+    (`access.remember`, with the session's agent program, which a row keeps once) whenever they differ from the stored
+    ones - an order of the same kind moves a session in
     place between the owner's own subscription and a subscription of the organization, which are both `subscription`
     (`_ordered_entry`), and the usage of its requests, the continuation sentence and its next pause name the access
     by that label and key (`model.served`, `model.fallback`) -, and for a gateway that took an access of another
@@ -368,7 +389,10 @@ async def taken(
     assert order.kind == stamp.access
     label, key = str(order.label), ordered.key_of(env, wanted, order)
     if await access.stored_access(env, session) != (label, key):
-        await access.remember(env, session.id, label, key)
+        # the program the session runs, as its start keeps it (`ordered.provide`): kept once, never replaced, so a
+        # renewal never leaves the row without one (`loki.reads.task_outside` counts none as outside)
+        program = getattr(wanted, "agent_program", None) or provision.FIRST_PROGRAM
+        await access.remember(env, session.id, label, key, program=program)
         _line(env, f"order_access session_id={session.id} seq={order.seq} access={label}")
     if stamp.access == session.model_access:
         return session
@@ -416,10 +440,22 @@ def note_order(env: SessionEnv, session: LocalSession, stamp: Stamp, read: Read)
         orders.memory(env.context).held[session.id] = order.seq
 
 
-async def owner_target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, dict[str, Any] | None] | str | None:
-    """`target` of a session on the owner's own `subscription` or `api_key` credential."""
+async def owner_target(
+    env: SessionEnv, session: LocalSession, wanted: Any = None
+) -> tuple[Stamp, dict[str, Any] | None] | str | None:
+    """`target` of a session on the owner's own `subscription` or `api_key` credential - of the second program's
+    family for a session of that program (`wanted`: its entry, `read_order`), renewed by the same rule: a new record
+    version is opened and provisioned (for a subscription login the version the one renewing device wrote,
+    `quota.program_renewal`)."""
     kind, owner = session.model_access, session.owner_id or ""
-    credential_kind = provision.CREDENTIAL_KINDS[str(kind)]
+    # the program this device provisioned the session for wins over an entry the hub no longer lists
+    program = await stored_program(env, session) if env.context is not None else None
+    if program is None and wanted is not None:
+        program = wanted.agent_program
+    family = provision.family_of(program) or provision.CLAUDE
+    if family != provision.CLAUDE and (wanted is None or wanted.program is None):
+        return KEEP  # no hub entry to take the family's allow-list from: the gateway keeps what it holds
+    credential_kind = provision.credential_kind(family, str(kind))
     async with store_session(env.db) as conn:
         found = await cache.cached(conn, owner, credential_kind)
     if found is None:
@@ -427,10 +463,24 @@ async def owner_target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, d
     known = provisions(env.context).stamps.get(session.id)
     if known is not None and known.version == found[0]:
         return known, None
-    opened = await access.owner_secret(env, owner, credential_kind)
-    if opened is None:
+    return await _opened_target(env, session, wanted, family)
+
+
+async def _opened_target(env: SessionEnv, session: LocalSession, wanted: Any, family: str) -> Target:
+    """`owner_target` once the record must be opened: the stamp and the body of the new version, `KEEP` when it does
+    not open on this device right now."""
+    kind, owner = session.model_access, session.owner_id or ""
+    credential_kind = provision.credential_kind(family, str(kind))
+    if family != provision.CLAUDE:
+        opened = await access.owner_opened(env, owner, credential_kind)
+        if isinstance(opened, str):
+            return KEEP
+        body = access.own_body(env, wanted, str(kind), opened, family)
+        return Stamp(access=str(kind), owner_id=owner, version=opened.version), body
+    secret_version = await access.owner_secret(env, owner, credential_kind)
+    if secret_version is None:
         return KEEP
-    secret, version = opened
+    secret, version = secret_version
     upstream = access.upstream_anthropic(env.context)
     body = provision.owner_credential(kind=str(kind), secret=secret, upstream=upstream, catalog=env.catalog)
     return Stamp(access=str(kind), owner_id=owner, version=version), body
@@ -534,8 +584,9 @@ async def withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
 
 async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     kind = str(session.model_access)
-    upstream = env.upstream_openrouter if kind == "platform" else access.upstream_anthropic(env.context)
-    await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream))
+    family = provision.CLAUDE if kind == "platform" else await family_of_session(env, session)
+    upstream = env.upstream_openrouter if kind == "platform" else access.upstream_of(env.context, family, kind)
+    await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream, family=family))
     provisions(env.context).stamps.pop(session.id, None)
     if await _paused(env, session):
         _line(env, f"access_withdrawn session_id={session.id} access={kind} cause={cause} paused=true")
@@ -643,6 +694,7 @@ async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dic
     assert body is not None  # `target` builds the body whenever the stamp changed
     if await put(env, session, body):
         stamps[session.id] = stamp
+        orders.provisioned(env.context, session.id, stamp.operator, env.wall())
         revocation.provisioned(env.context, session.id, env.clock())
         _line(env, f"credential_renewed session_id={session.id} access={stamp.access}")
 
@@ -685,13 +737,18 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
 
 
 async def on_purge(context: Any, owner: str, credential_kind: str) -> None:
-    """Listener of the credential cache: a deleted owner credential is withdrawn from that owner's sessions."""
-    kind = ACCESS_OF.get(credential_kind)
+    """Listener of the credential cache: a deleted owner credential is withdrawn from that owner's sessions of its
+    family (a deleted `openai_subscription` from the second program's sessions on `subscription`, never from the first
+    program's)."""
+    found = provision.family_of_kind(credential_kind)
     service = running_service(context)
-    if kind is None or service is None:
+    if found is None or service is None:
         return
+    family, kind = found
     for session in await live_sessions(service.env, set(service.tasks)):
         if session.owner_id != owner or session.model_access != kind:
+            continue
+        if await family_of_session(service.env, session) != family:
             continue
         if await operator.bound(context, session.id) is None:
             await withdraw(service.env, session, "credential_deleted")
@@ -812,6 +869,7 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
         assert body is not None  # no stamp: the body is built
         if await put(env, session, body):
             found.stamps[session_id] = stamp
+            orders.provisioned(env.context, session_id, stamp.operator, env.wall())
             reprovisions(env.context).done_at[session_id] = env.clock()
             note_order(env, await taken(env, session, stamp, read), stamp, read)
             revocation.provisioned(env.context, session_id, env.clock())

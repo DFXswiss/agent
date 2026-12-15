@@ -645,6 +645,174 @@ and its drag and drop by WM-06): routes
 and their fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and
 their routes, commands and options, tests.
 
+**Built by WM-05** (amendment of this section; the contract is 03-api.md §4.6.12, the tables 02-data-model.md §2.4.9,
+the contract changes `contracts/changes/WM-05.md`).
+
+- **The rank** is `task.rank`, a text of base-36 digits compared byte by byte, at most 40 characters and never ending
+  in `0`, so a rank between any two always exists (`agent_hub.boards.rank`).
+  It is hub-internal, as the table above says (in clear for the hub): no answer, audit detail, frame or cursor names a
+  rank, so neither a rank nor the distance between two ranks reaches a reader (invariant 2); a client reads the order -
+  a list ordered by rank, a board's cards - and moves by anchor, which is all the order needs (WM-20's drag and drop,
+  WM-21's planning, the children by rank).
+  It is unique per organization (the
+  deferrable constraint `task_rank_unique`).
+  The rank of a new task is a head (`hub.rank_head`): ten base-36 digits and `i`, the value being the moment of its
+  insert in microseconds since 1970 plus its organization's offset (`rank_offset`, 0 until the clock first falls
+  behind); where that does not pass the organization's last head (`rank_last`), the value is one above it and the
+  offset rises by the difference, so the heads after it follow the clock again from there.
+  The source is the organization's own row `hub.task_counter`, which the trigger `task_rank_assign` reads and writes
+  for every writer and whatever the switch says (invariants 6 and 10) - the row of the task counter every insert of a
+  task locks already (`task_number`), so a create takes no lock it did not take before.
+  The source being the organization's own, no rank depends on another organization's creates.
+  When the source stands ahead of the clock (a restore onto a clock that is behind, an explicit head ahead of the
+  clock written from outside, a clock stepped back; no route of the hub reaches that state by itself), only the first
+  create after such a jump takes the value one above the last head, and every later one follows the clock plus the
+  raised offset.
+  Inside the hub two heads can still differ by exactly one per create between them - creates that follow each other
+  within one microsecond, or a clock that stands still -; that is one reason more why no rank is ever answered.
+  The row is exported and restored with the organization; a head written from outside - a restore, a statement with
+  an explicit rank - raises the source to it in the same trigger (`hub.rank_value`), so after a restore the next create
+  and a move to the end are answered as before and the new task stands last.
+  A create that still meets a stored head (a writer that bypassed the trigger) is `409 conflict` (`rank`) and may be
+  sent again.
+  A rank of another form written from outside above every head (a statement, not a route: a move never takes a rank at
+  or above the next head) stays above every later create, as any order a statement writes stands; the hub's routes
+  never write one.
+  From the last head on (the year 2085 less the offset, also for a stored source at the type's maximum) a create is
+  `409 conflict` (`rank`), never a failure.
+  The migration gave every existing task the head of its `created_at`, raised to one above the previous one of its
+  organization where that is not later, and set each organization's source to its highest head (offset 0).
+  The rule of the order beside creates in flight: every head (of any value, whether a task holds it, holds it in a
+  transaction not committed yet, or nobody does) is a fixed boundary no move and no spread crosses.
+  A moved task takes the midpoint of its gap below the next head above the gap's lower end
+  (`agent_hub.boards.rank.limit`); a spread re-ranks only moved tasks strictly between two neighbouring heads.
+  So a new task, committed or still in flight, stands after every task that stood before it when it took its value,
+  and an older task stands after it only when it was moved behind it or behind a task created later.
+  "At the end" means right after the last task the mover sees: a create that commits later sorts after the moved task.
+  The gap of a move is the one between the tasks the mover reads, and a person's move appends three digits of the moved
+  task's own ID to the midpoint (`agent_hub.boards.ranks.salt`), so where the moved task stands among the tasks the
+  mover reads depends on nothing the mover cannot read; only where that rank is held all the same (a task of another
+  workgroup moved there with the same three digits) does the move take the midpoint below it.
+  A spread keeps the order of every task in its band, readable or not, and shifts a run of them by one fixed distance
+  (`agent_hub.boards.rank.SHIFT`).
+  Which tasks the run takes - and whether a move needs a spread at all - depends on every task of the band: the run
+  stops at the first task with room behind it, so a readable task further up is shifted exactly when the tasks before
+  it, readable or not, stand packed.
+  So nothing a reader can fetch may depend on the spread: nothing a client reads of a shifted task changes, it gets no
+  frame, and the number of the audit chain's rows a move writes depends on the moved tasks alone (below).
+  Why the counter row and no sequence or lock: the first build ranked a new task after the last of its organization
+  under the organization's lock, which every create then held from before its events to its commit, and the previous
+  hub code, which takes the audit lock before its insert, deadlocked with a create of this release; one sequence of the
+  hub told every organization how many tasks the others created.
+- **Moves.**
+  One task: the write-only `rank {before_task_id | after_task_id}` of `PUT /v1/tasks/{task}/fields`, alone
+  or with `status_id`/`status` - the drop on a board is one request; it answers the task row, without a rank.
+  Several tasks of one organization:
+  `POST /v1/tasks/rank` (1-100, in their new order), a route of its own because the fields route sets values of one
+  task and cannot express the order of several relative to an anchor in one transaction; it answers the moved task
+  rows in the order named.
+  The audit row of a moved task (`task.fields` with `rank` `moved`, or `task.rank` with `cause` `moved`) names the
+  anchor only where it stands in the task's own workgroup, so every reader of the row reads it; never a rank.
+  A moved task needs
+  `task:write`; the anchor `task:read` (an unreadable anchor is answered like an unknown one, invariant 2).
+  A
+  repetition changes nothing.
+  The task list orders by rank with `order=rank` (the children of a task by rank are that
+  list with the query `parent = <task>`); its cursor, like the one of a board column's cards, names the page's last
+  task and never a rank.
+- **A spread.**
+  A gap whose midpoint would pass 40 characters is widened: up to 1600 neighbours from the next task above the gap
+  upwards - where the band up to the next head has no room, from the gap's lower end downwards - are shifted by the one
+  distance until the first of them with room behind it, in the same transaction, their order kept, and the moved tasks
+  take their ranks in the widened gap - the midpoints, or where a midpoint is a prefix of the rank above it and leaves
+  no room for the next, the shortest rank of each of equal parts of the gap (`agent_hub.boards.rank.place`), so a move
+  of several tasks fits whenever the gap holds as many ranks and `409 conflict` (`rank`) means no room.
+  A shifted neighbour gets no audit row and no frame: its overwritten rank is kept by the history trigger
+  `task_history_rank` in `hub.row_history`, in the move's transaction, which no route answers.
+  The act is audited by the request's one spread row: every move request that changes a rank - `PUT
+  /v1/tasks/{task}/fields` with `rank`, `POST /v1/tasks/rank` - writes exactly one row `task.rank` with `cause`
+  `spread` on its (first) moved task, `shifted` the number of neighbours shifted (0 without a spread), as the last of
+  its audit rows (the fields route's final step `finish`, after every other area's rows), whether a spread happened or
+  not; no list answers it to a client (`agent_hub.audit.query.HIDDEN`).
+  For invariant 5 the overwritten values stay in the history, and the change is audited by that one row of the request
+  that made it - on the moved task, not on each neighbour: a deviation from "an audit row of the task it changes"
+  decided here, because a row per neighbour would count them in the chain.
+  Invariant 2 holds: the audit chain numbers every row of the hub (`seq`), and one request's rows stand together in
+  it (the audit lock is held to the commit), so the number of rows a move writes, and their order, must not depend on
+  the neighbours; they depend on the moved tasks alone (`tests/platform/hub/boards/test_unseen.py`).
+  No list answering a row has a precedent: a row without an organization written by the hub or a device
+  (`invite.release`, `relay_grant.put`) reaches no list either; the chain is verified at the hub over every row
+  (03-api.md §4.11).
+  What `seq` still shows is the base's numbering of rows a reader does not see between two requests - rows of other
+  organizations, a `task.create` in a workgroup the reader cannot read -; a move adds a constant to it.
+  A bound the hub accepts: a move is refused (`409 conflict`, `rank`) when the 1600 neighbours on each side of its gap
+  stand packed, readable or not - which needs more than 1600 moves into one place, each closer than the shift to the
+  next -, so that refusal depends on unseen tasks and can tell that unseen tasks stand packed there (so many that,
+  with the readable ones, 1600 fill a side), never an ID or a content; it is a further exception to invariant 2 beside the two that section 12 lists, accepted here like the bound
+  of a sprint, because the order needs a bound on the length of a rank.
+  This
+  changes tasks the caller may not write or read - an integrity change of the order that changes no order, like the
+  container rule of invariant 1, recorded here as such; the answer names none of them (invariant 2).
+  No room, or a
+  deadlock with a writer of a neighbour's row, is `409 conflict` (`rank`) and moves nothing.
+- **Concurrent writes.**
+  The organization's advisory lock of its ranks (`RANK_LOCK`) is place 2b of the one lock
+  order `agent_hub.workitems.store.LOCK_ORDER`: after the tree and keys locks, before the base's order and the audit
+  lock.
+  Only a move takes it: the fields route for a request that names `rank`, the route of many before its rows.
+  No insert takes it, so a create and a person request wait for no move, and a write of other fields - also the write
+  routes of work logs - takes it not.
+  Creates of one organization still follow each other on the row of its task counter from their insert to their
+  commit, as before this package.
+  The advisory locks never close a circle, rows of tasks still can (a spread locks neighbours after the moved row, and
+  the previous hub code takes its locks after its audit row): no path relies on the order alone.
+  A deadlock or a serialization failure of a move is `409 conflict` (`rank`); of a move that also names a field of the
+  hierarchy or the keys, of every create of a task (with or without a topic) and of the registration of a person
+  request after its one retry `409 conflict` (`hierarchy`) - never a failure.
+  The tests hold a lock in an open transaction and start the second writer only then, seen waiting (or seen not
+  waiting) in `pg_stat_activity`, so every wait and every absence of a wait is shown deterministically; a create is
+  driven into a real deadlock the same way, and the deadlocks of the other paths, which no two writers of this release
+  reach, are raised by a stand-in at the statement where the database would raise them
+  (`tests/platform/hub/boards/test_concurrency.py`, `test_lock_order.py`,
+  `tests/platform/hub/operations/test_person_request.py`).
+- **Boards.**
+  `hub.board` (topic, mode, swimlane, position, version), `hub.board_column` (position, `wip_max`) and
+  `hub.board_column_status` (a default status by its category, any other by its ID; a status in at most one live
+  column; a change ends the row).
+  A topic without a live stored board has the computed default board, addressed
+  `default-<topic ID>`: kanban, no swimlane, one column per live status of its workflow.
+  A board is written whole with
+  `expected_version`; its topic never changes; an archived column stays archived (a new column does what a restored one
+  would); bounds 10 live and 50 stored boards per topic, 10 live and 50 stored columns per board, a WIP limit 1-9999.
+  Rights by D-906-2's recommendation: admins configure, members read.
+- **The board the hub computes** (`GET …/boards/{board}/view`, `…/columns/{column}/cards`, `…/lanes`): over the tasks
+  of the topic in the workgroups the caller reads, each live column with its count and its first ten cards by rank, the
+  summary by category, and the lanes of the swimlane (assignee, epic - derived from the parents, as `epic_id` -,
+  urgency) by their count; all of these are the reader's.
+  The WIP count of a column (`wip_count`) and its mark (`over_limit`, never a refusal) are the hub's over all tasks of
+  the topic in the column, in every workgroup and without the request's filters, the same for every reader: the
+  exception of a bound that invariant 2 names, a number and never a card, key, title or field of an unreadable task.
+  The hub part of a query
+  (`query`, `tz`) filters every figure but the WIP count; a board is ordered by rank, so a query's order is refused.
+- **A status that goes** (the extension of section 1's path for boards): the archive of a status and the change of a
+  topic's workflow end, in the same transaction, every row of a board's map naming a status that goes and map the
+  status that takes over to the same column where the board shows it nowhere (`board.remap`); each changed board
+  gets its next `version`.
+  A card stands in the
+  column of the status the stored configuration gives its task (`hub.board_status_key`, the twin of `final_status`),
+  also while the task waits for the job `workflows.moves`.
+- **Watchers:** a move tells no watcher (`notifies` false, WM-16a's rule): the order is no change of the task a person
+  is told of; a drop into a column tells them through its status.
+- **Sealed:** `board.profile` `{name, columns, quick_filters}` (org scope, admins).
+  The quick filters are stored with
+  the board here, edited by WM-19 and applied by WM-20; the unit a board counts in is added to this configuration by
+  WM-07.
+- **Commands of the agent tool:** `board list|show|save|archive|unarchive|view`, `task rank`
+  (`agent_platform.boards`); `--before` and `--after` of `task rank` take a key.
+- **Not built here, with the package that owns it:** the board page and the label of the situation board (WM-20), the
+  configuration page with the quick filters (WM-19), the card and drag and drop (WM-06), sprints, the backlog, the unit
+  a board counts in and the refusal to archive a board with an active sprint (WM-07).
+
 ### 4. Sprints, the backlog and story points
 
 **Decision.**
@@ -1205,6 +1373,7 @@ What it settled:
   The agent tool ends a search with `hub_refused`, `query_too_expensive`.
   Nothing is configured: the value is a constant
   of the hub (`STATEMENT_TIMEOUT_MS`) like its other bounds.
+  This timeout and the time it allows are open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 - **Refusals.**
   The hub: `400 request_invalid` with the pointer of the place inside the parameter, `/tz`, `/group`,
   `/order` (an order of the tree beside the parameter `order`), `/query/order` (a counter with an order), `/before` (a
@@ -1774,6 +1943,91 @@ What it settled beyond the decision above:
 - **Not built here, with the owner named by the package list:** the action of a rule that adds a watcher is WM-14's,
   which calls `agent_hub.watchers.store.add` with the source `rule`.
 
+#### Built by WM-16b
+
+Work package WM-16b built time logging and estimates - the hub with its contracts, its migration and the agent tool's
+side.
+The contracts are `contracts/changes/WM-16b.md`; the routes and rules are 03-api.md §4.6 (the three routes) and
+§4.6.10; the tables 02-data-model.md §2.4.8.
+What it settled beyond the decision above:
+
+- **Work logs** (`hub.work_log`, `agent_hub.worklogs.store`).
+  Routes: `GET /v1/tasks/{task}/worklogs` (`task:read`,
+  every log, live and voided, newest first, paged, with the task's `time`), `POST /v1/tasks/{task}/worklogs`
+  (`task:write`, a log with a client-chosen ID, a repetition changes nothing) and `POST …/worklogs/{worklog}/void`
+  (`task:write`).
+  A log is 60 to 604800 seconds and starts in the years 1900 to 2999.
+  **A log is never changed and
+  never deleted:** a void sets `voided_at` and `voided_by` once, and an edit is a new log that names the log it
+  replaces (`replaces_id`), which the same transaction voids; a log is replaced at most once, and a voided log is
+  neither voided nor replaced again (`409 conflict`, `voided`).
+  The trigger `work_log_kept` refuses every other change
+  for every writer, also with the switch off (invariant 10).
+  At most 2000 live logs per task (`413 quota_exceeded`,
+  scope `task`); an edit adds none.
+- **The time spent** is the sum of a task's live logs, computed when it is read: a voided or replaced log counts
+  nowhere.
+  `task_row.time {original, remaining, spent}`; the hub sends the task's frame after every log, edit and
+  void.
+  A log is no activity of the task: `last_activity_at` stays (the one rule of the Context).
+- **Estimates** are `task.estimate_seconds` and `task.remaining_seconds`, 0 to 999999999 seconds or null
+  (`agent_hub.worklogs.store.ESTIMATE_MAX`, one value in the CHECKs, the contract `estimate_seconds`, the fields route
+  and the agent tool; a test compares them), written by the fields route as they are - the original estimate does not
+  set the remaining one.
+  **The remaining estimate follows a log** (`adjust`): `auto` lowers it by the logged seconds,
+  not below zero, from the remaining estimate or, while the task has none, from the original one, and not at all while
+  it has neither; an edit moves it by the difference between the new and the replaced log, never above the bound;
+  `set` sets it; `leave` leaves it.
+  A void leaves it unless it names `remaining_seconds` (the working draft's rule, built
+  as written; the difference rule of an edit keeps an edit from lowering it twice).
+  *Why the bound:* nine digits stay
+  within a 32-bit integer for every client and the database, and with the bounds of a log and of the live logs every sum
+  stays below 2^53, so no sum overflows (a task's time spent is at most 1209600000, the sums over the 500 children of a
+  parent below 6.1 × 10^11).
+- **Who** (open decision D-906-2, built by its recommendation: what is more than one's own is an admin's): a person who
+  may write the task logs their own work and corrects and voids their own logs; logging for another person and
+  correcting or voiding another person's log need an admin of the organization who may write the task (`403
+  forbidden`).
+  The person of a log is an active member with access to the task's workgroup (`400 request_invalid` at
+  `/user_id` for anybody else): a support person logs nothing and is logged for by nobody (invariant 16).
+  An edit that names no person keeps the person of the log it replaces: an admin who corrects another person's log
+  never moves that work to the admin.
+- **Sums of the children** stand in the per-reader object (section 11): `time_children {original, remaining, spent}`
+  over the direct children, as the progress `children` of WM-03 counts them - the estimates summed over the children
+  that hold one (null when none does), the time spent over their live logs -, and `time_total`, the task's own figures
+  plus those, so no client adds them up (invariant 7).
+  The sums join only children of the parent's own workgroup.
+- **Concurrency.**
+  Every write of the time takes the task's row lock first, after the right is checked without a lock
+  (step 3 of the one order of `agent_hub.workitems.store.LOCK_ORDER`), and the audit lock last; WM-16b adds no lock.
+  Logs, edits, voids and the fields route's write of the estimates of one task therefore run one after the other
+  (`tests/platform/hub/worklogs/test_concurrency.py`: two voids, two edits, a void beside an edit, two logs that lower
+  the remaining estimate, a log beside the fields route).
+  A deadlock or serialization failure the database still chooses such a transaction for (the previous hub code during a rollout) is rolled back and answered `409 conflict` with `detail.reason` `hierarchy`, the answer of `agent_hub.workitems.store.concurrent`, never a `5xx`; the request may be sent again.
+  The ID of a log is unique over every task, and the insert takes a conflict as an answer (`ON CONFLICT DO NOTHING`): an ID or a replacement that a writer outside the task's row lock committed meanwhile is answered as a repetition, `409 id_conflict` or `409 conflict` `voided`, never a `5xx`.
+- **Audit and history** (invariant 5): `task.worklog {worklog_id, user_id, started_at, seconds, replaces_id?,
+  replaced_seconds?, remaining_before, remaining_after}` and `task.worklog_void {worklog_id, user_id, seconds,
+  remaining_before, remaining_after}`; `task.fields` names the two estimates; the history trigger `task_history_time`
+  keeps every overwritten estimate, whichever writer overwrites it.
+- **Watchers** (section 9's "watchers are notified of the task's changes", WM-16a's mechanism): the two estimate
+  fields are `notifies` without a `notify_kind` (`task.changed` with the field's name); a log, an edit and a void tell
+  the watchers `task.changed` with the field names `worklogs`, and `remaining_seconds` when the remaining estimate
+  changed.
+  No kind is added.
+- **The note** is the sealed workgroup event `task.worklog` `{note}` (1 to 500 characters; header `task` the task,
+  `ref` the log's ID; written by a person with write access to the workgroup), entered in every list of kinds and at
+  the switch gate (`KIND_FEATURES`).
+  The newest verified event of a ref is the note; the hub never sees it.
+- **The query** (section 6): the hub fields `original_estimate`, `remaining_estimate` (the list is ordered by both) and
+  `time_spent` (derived from the live logs, no order), each a number of seconds; the rows carry all three.
+  A client
+  turns a written unit into seconds before it sends a tree (units are presentation).
+- **The agent tool** (`agent_platform.worklogs`): `task log-work`, `task worklogs [--void]`, `task estimate`; it reads
+  and writes `2w 3d 4h 30m` with a day of 8 hours and a week of 5 days and seals the note on its computer.
+- **Not built here, with the owner named by the package list:** time tracking and estimates on the task page (WM-17),
+  the unit `time` of a board (WM-07, which reads the remaining estimate, else the original one), the reports in time
+  (WM-12), the table columns, groups and import columns of the fields (WM-25).
+
 ### 10. Navigation and visual design
 
 **Decision.**
@@ -1808,7 +2062,8 @@ are not used.
   A status is a lozenge in the colour of its category, built on the existing state
   label.
   Type and priority icons continue the client's own pattern of icon path data, with path data from an open
-  icon set under a free licence that is named in the client's third-party notices; no icon package is added.
+  icon set under a free licence whose licence text stands beside the drawings (`web/src/ui/work/LICENSE-Lucide.txt`);
+  no icon package is added.
   The
   client draws one icon per code of the hub's list of type icons (section 2), and a code without a drawing fails its
   test, so a new code is added in both places in one pull request.
@@ -1966,6 +2221,67 @@ bounds, pages and their routes, commands and options, tests.
 - *Design acceptance.*
   The pictures – light and dark, desktop and phone – are
   [design-acceptance/WM-04](../design-acceptance/WM-04/README.md).
+- *Exceptions to the invariants:* none.
+
+**Built by WM-06: the shared parts** (pull request #1078; the specification is 06-web.md §12.3a, "The shared parts
+of work management").
+
+- *What it is.*
+  `web/src/core/work/` (the shared read of the per-reader object `reader.ts` with `refresh.ts`, the
+  sealed names `names.ts`, what each reader sees `naming.ts` and `label.ts`, keys in text `keys.ts`, the closed
+  codes `codes.ts`, the own types `types.ts`, the state of a move `dnd.ts`) and `web/src/ui/work/` (lozenge, type
+  and priority icons, avatar, progress, epic badge, the part that names a task, the key link, the ticket parts of the
+  existing row and card, drag and drop with "Move to …").
+  No page, route, navigation entry, hub route, table or event
+  kind is added; the client newly calls `GET /v1/orgs/{org}/issue-types` (the icons of own types) and
+  `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (the key link) of WM-03 (agent-parity.md, row `work-parts`).
+- *Where it is used now.*
+  The rows and board cards of every task list, the key before the title at every kind of
+  place 06-web.md §12.3a names, the key link in prompts, agent output, whiteboard entries and descriptions, and drag
+  and drop in the task list grouped by status - the first and so far only place that moves a task, by its category;
+  WM-20, WM-21 and WM-22 put the same behaviour on the board, the backlog and the timeline.
+- *Settled here because the design left it open.* (1) A place that names a task by its ID only - a notification in
+  the center and in a toast, an audit row, a monitoring row, a session of "Who used how much" - has the row of a task
+  the store does not hold read (`GET /v1/tasks/{task}` once per task and sign-in, through the client's one throttle,
+  at most 50 a round), as the epic badge reads its epic, and shows the key once the row is there; until then, and for
+  a task the reader cannot read, the title as the hub answers it, no key and no error.
+  A place that holds the row (a list, a pull request's task) reads nothing. (2) The epic badge reads an epic the store does not hold once per
+  sign-in. (3) A reader without the
+  organization key sees an own type by the icon of its level: the own type's icon is a hub code (invariant 16), but
+  the route that answers it is org:member, which such a reader is not. (4) No drag-and-drop library was added
+  (the working draft named one): pointer events, the keyboard and a menu cover pointer, touch and keyboard in about
+  400 lines, so `CONTRIBUTING.md`'s rule against a dependency where something fits holds. (5) Where the handle
+  `#<number>` stands before a title, the agent's label beside it leaves its own handle out (E-70). (6) The keyboard
+  focus stays with a moved item - the control the move came from, at the item's new place, after every step of the
+  move; while a move waits the controls stay focusable and ignore activation; where the new place hides its items (a
+  collapsed group) its own control (the header, which names the waiting item) takes the focus and keeps it after the
+  hub accepted; the dismissal of a refusal the place kept while the person was away gives the focus to the item's
+  handle where it is mounted, else to the place's named element (the task's row link, else the list itself with
+  `tabindex=-1`), never to the page's body; a refusal brings itself into view, above a phone's bottom navigation -
+  and this rule is the shared behaviour's, so WM-20, WM-21 and WM-22 inherit it. (7) The web's shared read of the per-reader object checks only
+  the fields it reads and keeps every other field as it came: the object is an extension point, and a closed check
+  would drop every reader (and read it again in each round) as soon as the hub answers a later package's field.
+  The
+  contract's `task_reader` stays closed (`additionalProperties: false`); each package that adds a field adds it there.
+  (8) A place that names a task in a text through the store pulls the names and the rows of (1) itself
+  (`useWorkTasksOf`) and keys its cached texts by the switch and the logs. (9) The progress bar fills only with the completed share; a begun share drawn into it made
+  "0 of 1 children completed" look done.
+  (10) A key link keeps the focus while it resolves and after every answer but the opened task (marked unavailable,
+  not disabled), says a miss in parentheses inside the reader's sentence, and is one component in Markdown, so a
+  re-read of the names keeps it; a key inside an address (path, query, fragment) is no link.
+  (11) A move that waits or that the hub refused is kept in the store under its place (`useDragDrop`, `place`): a
+  refusal that arrives after the person left the list is shown when the list is shown again, in whatever grouping it
+  opens, and said once it is shown; a sign-out lets it go.
+  A collapsed group names a row that waits there below its header.
+  (12) The history names a move into an own status by that status's name through `statusLabel` (the category for a
+  reader without the names).
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, no part renders, nothing is read and every
+  existing place renders as before.
+- *Calm pages* (invariant 13).
+  No new page; no entry of the calm guard's allow-list; the one-place check needs no
+  entry, because no new view or page exists.
+- *Design acceptance.* [design-acceptance/WM-06](../design-acceptance/WM-06/README.md).
 - *Exceptions to the invariants:* none.
 
 ### 11. The feature switch per environment
@@ -2247,7 +2563,7 @@ later reader looks for when lines have moved.
   - Place: `src/agent_hub/audit/chain.py:54` (`ACTOR_KINDS`), `:56` (`AGENT_ACTORS`)
   - Built on by: every change; a rule as an actor (§8); the report projections (§7)
 - Existing element: the storage classes of the deletion ban
-  - Place: `src/agent_hub/storage/history.py:182` (`HISTORY`), `:359` (`CLASSES`)
+  - Place: `src/agent_hub/storage/history.py:194` (`HISTORY`), `:521` (`CLASSES`)
   - Built on by: every new table (§12, invariant 5)
 - Existing element: hub jobs
   - Place: `src/agent_hub/jobs/runner.py:28` (`Job`)

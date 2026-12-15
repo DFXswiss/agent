@@ -21,6 +21,7 @@ import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/c
 import {
   account,
   answer,
+  assertServedPair,
   figure,
   headline,
   iso,
@@ -159,7 +160,8 @@ async function world(milestones: unknown = MILESTONES): Promise<CredWorld> {
         epoch: 1,
         created_at: iso(NOW),
         updated_at: iso(NOW),
-        reading: null,
+        // the reading the hub's row of it comes from (`measured_at` of `figures`)
+        reading: { fetched_at: iso(NOW - 5 * 60_000), device_id: null, unreadable: false, windows: [] },
       },
     ],
   }));
@@ -179,6 +181,7 @@ async function world(milestones: unknown = MILESTONES): Promise<CredWorld> {
       figures(15, query, milestones === null ? null : MILESTONES.map((found) => ({ ...found, at: iso(NOW + 3 * H) }))),
     );
   });
+  await assertServedPair(t.client);
   return t;
 }
 
@@ -231,13 +234,43 @@ describe('the course of "net free"', () => {
     expect(rows[1]).toHaveTextContent(/30%$/);
     expect(rows[2]).toHaveTextContent('–');
     expect(within(section_).getByTestId('uplot')).toHaveAttribute('data-first', String(DAY.from / 1000));
-    // the switch "Fable" of the page: the course of what is left for Fable, from the same read
+    // the switch "Fable" of the page: the course of what is left for Fable, read behind the shown variant (SUB-VARIANT)
+    // and read again with the switch
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(await within(section_).findByTestId('uplot')).toHaveTextContent(
       'Net free for Fable over time: DFX Workspace · Claude',
     );
     expect(within(section_).getAllByTestId('monitoring.chart.table.row')[0]).toHaveTextContent(/15%$/);
-    expect(t.client.of(SUMMARY)).toHaveLength(1);
+    const asked = t.client.of(SUMMARY).map((call) => new URLSearchParams(call.target.split('?')[1]).get('variant'));
+    expect(asked[0]).toBe('general');
+    expect(asked.slice(1)).toContain('fable');
+  });
+
+  it('keeps the preview switched off while the variant switched to is still read (SUB-VARIANT)', async () => {
+    const t = await world();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // the shown variant at once, every read of the other one only once released
+    t.client.on(SUMMARY, async (_body: unknown, target: string) => {
+      const query = queryOf(target);
+      if (query.get('variant') === 'fable') await held;
+      return answer(NOW, figures(54, query), figures(15, query));
+    });
+    page(t);
+    await within(await screen.findByTestId('subscriptions.history')).findByTestId('uplot');
+    fireEvent.click(screen.getByTestId('subscriptions.preview.switch'));
+    expect(screen.getByTestId('subscriptions.preview.switch')).not.toBeChecked();
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    // the charts are gone while the variant switched to is read
+    expect(screen.queryByTestId('subscriptions.charts')).toBeNull();
+    await act(async () => release());
+    const section_ = await screen.findByTestId('subscriptions.history');
+    expect(await within(section_).findByTestId('uplot')).toHaveTextContent(
+      'Net free for Fable over time: DFX Workspace · Claude',
+    );
+    // the switch still off, and the chart the course alone
+    expect(screen.getByTestId('subscriptions.preview.switch')).not.toBeChecked();
+    expect(within(section_).getByTestId('uplot')).not.toHaveAttribute('data-from');
   });
 
   it('previews as far as the range: the recovery without further use, its milestones, and the switch', async () => {

@@ -3,7 +3,10 @@
 Status: Accepted (2026-12-04); amends [ADR-014](014-pull-request-model-deferred.md) and
 [ADR-084](084-fix-conflicts-by-merge-commit.md) section 1; section 3 amended by
 [ADR-930](930-who-made-a-pull-request-in-one-read.md) (2026-12-11: every tag in one read, with the person and the title)
+Amended by [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6 (2026-12-14, rule E-83): a device's involvement row of a core repository also carries the repository and number in the clear (`pull`, only for a repository of `GET /v1/device/core-repos`), and the hub writes the pull request's task link `core_pull_task`; every other row stays opaque as decided here.
+Its responsible task follows the rule of ADR-1137 §6 (the owner's requirement of 2026-12-14, point 3, with the conflict watch's working roles of ADR-608): the open creator, else the newest open task with a row in a working role (`WORKING_ROLES`, never a `read` row alone), else the closed creator, else the title's task.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §2: a runner device of the platform loses the workgroup key with P7, so who tags, seals and registers the involvement rows from then on is part of open decision D-538-3 (recommendation: the central executor, which runs the GitHub operations from P4); until then the runner does it as decided here.
+Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (2026-12-14): its section 3 names the responsible task of a pull request from the task links (`created`, else the last pusher), the task the hub's order to fix a conflict goes to.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -30,6 +33,7 @@ Measured on 2026-12-04 with the agent tool:
 
 The hub cannot read which pull request an operation names: its parameters and results are sealed events (ADR-003,
 ADR-014).
+For the core repositories [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6 (rule E-83, 2026-12-14) decides that the device names their repository and number in the clear (amendment in section 1).
 Only a device (which executed the operation) and a member (who holds the workgroup key) can.
 
 ## Decision
@@ -63,6 +67,9 @@ their task.
 
 The device registers its row with `POST /v1/device/pr-involvement {session_id, operation_id, epoch, tag, role,
 sealed}` (`device:session`, a subagent's session too).
+Amended 2026-12-14 (rule E-83): [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6 decides that for a pull request of a core repository (the list the device is to read from `GET /v1/device/core-repos`) the request also carries `pull: {repo, number}` in the clear.
+By that decision the hub writes the row as before and the pull request's task also into `hub.core_pull_task`; for every other repository the request stays as above, with the sealed tag only.
+The request described above is the one built until the implementation of ADR-1137 section 6 lands.
 The row's ID is the operation's: the hub checks that the
 operation is the session's, `succeeded` and of a type that allows the role, and takes the time of its end from
 `hub.operation` - no device clock.

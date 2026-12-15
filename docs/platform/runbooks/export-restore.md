@@ -107,6 +107,8 @@ Only into an **empty, migrated** database:
    the owner role only during the restore.
    Output `restored <rows>` or `failed <step>`; a non-empty target database
    is refused.
+   The files must name the target's applied migrations (`failed schema` otherwise).
+   One difference is allowed: a file written while the drop of #1133 stood (`20261214104832_drop_unneeded_archives` applied, `20261214151831_restore_archives` not yet) lacks only the latter, has no archive rows and restores as it is ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
    The restore streams as well: it reads each file line by line, copies the rows into staging tables of
    its transaction and lets the database merge and insert them; it verifies events and the audit chain in the same
    bounded blocks as the export.
@@ -142,6 +144,8 @@ Only into an **empty, migrated** database:
 append-only sources; `--check` only compares (exit 1 on differences).
 Use it after a suspected projection bug; it
 never changes source rows.
+While the hub keeps running, its one transaction holds an EXCLUSIVE lock on every table that is not append-only, also with `--check`, so every request that writes to one of these tables waits until it ends (`agent_hub.backup.rebuild`).
+The wait of these writers is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 
 ## 5. Runner store wipe
 

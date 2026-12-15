@@ -1,0 +1,19 @@
+{
+  "description": "Closed list of the states of an order of auto-fix (ADR-1088 sections 4 to 8, contracts/changes/PR-AUTO-FIX.md): ordered, handed, taken, then the ends outdated, superseded and lost, and blocked (no order could be made, with a reason of auto-fix-reasons.json). A link shows idle or the state of its newest open or blocked order. The clients translate them; they compute none.",
+  "states": [
+    "ordered",
+    "handed",
+    "taken",
+    "outdated",
+    "superseded",
+    "lost",
+    "blocked"
+  ],
+  "link_states": [
+    "idle",
+    "ordered",
+    "handed",
+    "taken",
+    "blocked"
+  ]
+}

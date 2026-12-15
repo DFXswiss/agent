@@ -73,6 +73,7 @@ describe('viewOf', () => {
     ['/o/org-1/audit', '', 'audit'],
     ['/o/org-1/monitoring', '', 'monitoring'],
     ['/o/org-1/monitoring/unassigned', '', 'monitoring.unassigned'],
+    ['/o/org-1/monitoring/runner-usage', '', 'monitoring.runners'],
     ['/o/org-1/starts', '', 'starts'],
     ['/o/org-1/monitoring/elsewhere', '', 'other'],
     // the plain link of a task opens the task, its tab "Details" (the owner's decision of 2026-12-02, ADR-105 addendum)
@@ -95,6 +96,9 @@ describe('viewOf', () => {
     ['/o/org-1/s/sess-1', '?tab=nope', 'session.chat'],
     // the former session tab of the terminal recording (KONZEPT E-46): an old link opens the chat
     ['/o/org-1/s/sess-1', '?tab=terminal', 'session.chat'],
+    // the page "Monitors" (ADR-940 P4) is `other` until the hub knows a view type for it
+    ['/monitors', '', 'other'],
+    ['/monitors/all', '?state=paused', 'other'],
     ['/nowhere', '', 'other'],
     ['/o/org-1/t', '', 'other'],
     ['/o/org-1/t/task-1/extra', '', 'other'],

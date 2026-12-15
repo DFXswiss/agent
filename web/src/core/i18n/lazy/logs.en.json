@@ -11,5 +11,7 @@
   "download": "Download",
   "downloading": "Downloading…",
   "download-failed": "Download failed: {reason}",
-  "truncated": "Truncated: only the last {kept} MiB of {total} MiB are kept."
+  "truncated": "Truncated: only the last {kept} MiB of {total} MiB are kept.",
+  "not-kept-machine": "Full log not kept by the hub ({size} of output): it stays in the work VM or on the Mac while that runs.",
+  "not-kept-nowhere": "Full log not kept by the hub ({size} of output): the complete output ended with its VM."
 }

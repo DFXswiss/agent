@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/monitoring-capacity.response.json",
+  "title": "GET /v1/monitoring/capacity response",
+  "description": "the free device capacity of an organization over time (08-monitoring.md section 6.3, agent_hub.monitoring.capacity): one point per step of the window [from, to), ts the step's start; free_percent (0..100) the product of the device-free values (1 - CPU utilisation) x (1 - RAM utilisation) of the devices available in the step, null without an available device or when an available device has no figure; available the number of devices that sent a sample in each step; devices each device that was the organization's device in the window with its own free percent per step (null where it was not available or had no figure), only while at most DEVICE_LINES (3) devices are listed (device_points). Every figure is the hub's. Only while the feature device_capacity_charts is on.",
+  "$defs": {
+    "free_points": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minItems": 2,
+        "maxItems": 2
+      },
+      "minItems": 0,
+      "maxItems": 360
+    }
+  },
+  "type": "object",
+  "properties": {
+    "from": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "to": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "step": {
+      "type": "integer",
+      "enum": [
+        300,
+        1800,
+        7200,
+        21600
+      ]
+    },
+    "rollup": {
+      "type": "boolean"
+    },
+    "points": {
+      "$ref": "#/$defs/free_points"
+    },
+    "available": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ]
+        },
+        "minItems": 2,
+        "maxItems": 2
+      },
+      "minItems": 0,
+      "maxItems": 360
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "name_hint": {
+            "$ref": "../common.json#/$defs/device_name_hint"
+          },
+          "cpus": {
+            "description": "the CPUs of the device's reported capacity, null when it reports none",
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "points": {
+            "$ref": "#/$defs/free_points"
+          }
+        },
+        "required": [
+          "device_id",
+          "cpus",
+          "points"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 10000
+    },
+    "devices_truncated": {
+      "type": "boolean"
+    },
+    "device_points": {
+      "description": "true when every device carries its points; false when more devices are listed than the chart draws lines for (agent_hub.monitoring.capacity.DEVICE_LINES, 3): then every device's points is empty and the chart draws the total alone",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "from",
+    "to",
+    "step",
+    "rollup",
+    "points",
+    "available",
+    "devices",
+    "devices_truncated",
+    "device_points"
+  ],
+  "additionalProperties": false
+}

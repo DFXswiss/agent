@@ -147,8 +147,10 @@ end tracks them.
 
 ### M4 Subscription status and model access (after #637)
 
-- Where (web): `core/subscriptions/subscriptions.ts:110,114,891` `needStatus`, `asksOwner`, `ownerRequests`
+- Where (web): `core/subscriptions/subscriptions.ts:108,112,118,667` `needStatus`, `asksOwner`, `ownerAsks`, `ownerRequests`
   - What: status from `need`, "asks the owner", the decision list (its count in the tile is the hub's `subscription_requests` since #898; the need of an unreadable reading is the hub's, `store.need_of`)
+  - Moved by #1143: the figure "Action needed" of "My subscriptions" and its list "Waiting for your login or check" (with the full list `/subscriptions/all?waiting=1`) are the page's rows whose key the hub names in `owner_requests` of `GET /v1/me/subscriptions/summary` (`core/subscriptions/overview-view.ts` `waiting`); `asksOwner` decides them only for an older hub without that field.
+  - Moved by #1233: by the same rule (`ownerAsks`) the number "action needed" of every category and provider line of `/subscriptions/all` (`ui/subscriptions/ProviderList.tsx` `TotalLine`) and the subscriptions of "Needs a decision" on the home page (`ownerRequests`) are the rows the hub names in `owner_requests`; `asksOwner` decides them only while the hub names none.
   - Hub data: `need` (`hub/subscriptions/need.py`)
   - CLI twin: `cli/subscriptions.py:340`
   - Target: `need.status`, `need.asks_owner` per item
@@ -271,7 +273,7 @@ end tracks them.
 
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/monitoring/audit.ts:498,504` | time filter applied on loaded pages | `/v1/orgs/{org}/audit` | none (no filter) | `from`/`to` parameters |
+| `core/monitoring/audit.ts:503,504` | time filter applied on loaded pages | `/v1/orgs/{org}/audit` | none (no filter) | `from`/`to` parameters |
 | `core/monitoring/actors.ts:40` | agent handles `#42.1` | audit `actors` | `cli/inbox.py:256` | `handle` per actor |
 
 ### M12 Placement, VM switch and orchestrator

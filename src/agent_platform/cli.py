@@ -47,6 +47,8 @@ from agent_platform import (
     tickets,
     trust,
     upkeep,
+    vmsize,
+    weblinks,
     work,
 )
 from agent_platform.account import Account
@@ -61,7 +63,7 @@ from agent_platform.commands import (
     trimmed,
     with_account,
 )
-from agent_platform.credentials import put_record, read_record
+from agent_platform.credentials import put_record, read_record, valid_body
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
@@ -338,11 +340,34 @@ def cmd_settings_set(account: Account, args: argparse.Namespace, context: Contex
         raise modelaccess.model_refusal(error, modelaccess.SUBAGENT_POINTER) from None
 
 
-def cmd_set_api_key(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    key = context.read_stdin().strip()
-    if not key or not all("!" <= char <= "~" for char in key) or len(key) > 4096:
+API_KEY_KINDS = {"claude": "anthropic_api_key", "openai": "openai_api_key"}
+"""The own API key record of each provider family `credentials set-api-key --family` stores: the first program's and
+the second program's, both under the owner's `CK` (the owner decision of 2026-12-14, ADR-1027)."""
+
+
+def _printable(text: str) -> str:
+    """A key or token read from stdin: printable ASCII without spaces, 1 to 4096 characters."""
+    value = text.strip()
+    if not value or not all("!" <= char <= "~" for char in value) or len(value) > 4096:
         raise PlatformError("invalid_argument")
-    return {**put_record(account, "anthropic_api_key", {"key": key}), "kind": "anthropic_api_key"}
+    return value
+
+
+def cmd_set_api_key(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    kind = API_KEY_KINDS[getattr(args, "family", None) or "claude"]
+    key = _printable(context.read_stdin())
+    return {**put_record(account, kind, {"key": key}), "kind": kind}
+
+
+def cmd_set_program_subscription(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    """`credentials set-subscription --family openai`: the token of the second agent program's login (stdin), with
+    `--expires-at` when the login names an expiry, as the owner's `openai_subscription` record under `CK`."""
+    body: dict[str, Any] = {"token": _printable(context.read_stdin())}
+    if args.expires_at is not None:
+        body["expires_at"] = args.expires_at
+    if not valid_body("openai_subscription", body):
+        raise PlatformError("invalid_argument")
+    return {**put_record(account, "openai_subscription", body), "kind": "openai_subscription"}
 
 
 def cmd_org_list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -350,7 +375,7 @@ def cmd_org_list(account: Account, args: argparse.Namespace, context: Context) -
 
 
 def cmd_org_create(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return orgs.org_create(account, args.name, args.display_name)
+    return orgs.org_create(account, args.name, args.display_name, args.session_vm_cpus)
 
 
 def cmd_org_show(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -393,7 +418,7 @@ def cmd_wg_list(account: Account, args: argparse.Namespace, context: Context) ->
 
 
 def cmd_wg_create(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return orgs.wg_create(account, args.org, args.name)
+    return orgs.wg_create(account, args.org, args.name, args.session_vm_cpus)
 
 
 def cmd_org_admit(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -414,7 +439,7 @@ def cmd_wg_grant(account: Account, args: argparse.Namespace, context: Context) -
 
 def cmd_wg_placement(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     per_task = None if args.vm_per_task is None else args.vm_per_task == "on"
-    return orgs.wg_placement(account, args.wg, args.auto, vm_per_task=per_task)
+    return orgs.wg_placement(account, args.wg, args.auto, vm_per_task=per_task, session_vm_cpus=args.session_vm_cpus)
 
 
 def cmd_wg_logs(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -622,6 +647,9 @@ def writing(work: Work) -> Handler:
 
 
 MESSAGE_HELP = "a personal message shown where the request is approved (one line, up to 500 characters), or - for stdin"
+SESSION_VM_CPUS_HELP = (
+    "the cores of the workgroup's session VM, one of " + ", ".join(str(cpus) for cpus in vmsize.SIZES) + " (ADR-1085)"
+)
 MODEL_HELP = (
     "the task's model, a model ID of `agent-platform models` (default: the organization's role model of the task's"
     " handling while task handling is on, else the model of your settings)"
@@ -630,6 +658,36 @@ STARTED_HELP = (
     "how the task is handled: session (one session works on it) or orchestrator (a main session that writes no code"
     " and coordinates subagents); default: the hub applies the organization's (`org task-handling`)"
 )
+
+
+def _credential_commands(tree: Tree) -> None:
+    """The group `credentials`: the own API key of each provider family and the second agent program's subscription
+    login, records under the owner's `CK`."""
+    credentials = tree.group("credentials", "credential records")
+    sub = tree.add(
+        credentials,
+        "set-api-key",
+        writing(cmd_set_api_key),
+        "store an API key (stdin): Anthropic, or with --family openai the second agent program's",
+        example="printf '%s' \"$KEY\" | agent-platform credentials set-api-key",
+        words="anthropic-schlüssel schlüssel hinterlegen speichern store openai codex",
+    )
+    sub.add_argument(
+        "--family",
+        choices=sorted(API_KEY_KINDS),
+        default="claude",
+        help="the provider family of the key: claude (default) or openai, the second agent program's",
+    )
+    sub = tree.add(
+        credentials,
+        "set-subscription",
+        writing(cmd_set_program_subscription),
+        "store the token of the second agent program's subscription login (stdin)",
+        example="printf '%s' \"$TOKEN\" | agent-platform credentials set-subscription --family openai",
+        words="abo anmeldung login token hinterlegen speichern store openai codex chatgpt",
+    )
+    sub.add_argument("--family", choices=["openai"], required=True, help="the provider family of the login")
+    sub.add_argument("--expires-at", help="the token's expiry (YYYY-MM-DDTHH:MM:SS.mmmZ) when the login names one")
 
 
 def _account_commands(tree: Tree) -> None:
@@ -769,15 +827,7 @@ def _account_commands(tree: Tree) -> None:
         choices=["on", "off"],
         help="when the organization's subscriptions are used up, continue on DFX access over OpenRouter (default on)",
     )
-    credentials = tree.group("credentials", "credential records")
-    tree.add(
-        credentials,
-        "set-api-key",
-        writing(cmd_set_api_key),
-        "store an Anthropic API key (stdin)",
-        example="printf '%s' \"$KEY\" | agent-platform credentials set-api-key",
-        words="anthropic-schlüssel schlüssel hinterlegen speichern store",
-    )
+    _credential_commands(tree)
     sub = tree.add(
         tree.commands,
         "diagnose",
@@ -837,7 +887,7 @@ def _task_commands(tree: Tree) -> None:
         "a new task with its first prompt",
         example="agent-platform task create --wg <wg_id> --text -  < prompt.txt",
         words="beauftragen aufgabe auftrag starten anlegen neu start job new order",
-        then="agent-platform task follow --task <task_id>",
+        then=f"agent-platform task follow --task <task_id> {weblinks.REPORT}",
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
     sub.add_argument("--text", required=True, help="the prompt, or - to read it from stdin")
@@ -973,7 +1023,7 @@ def _filter_arguments(sub: Parser) -> None:
     sub.add_argument("--field", action="append", metavar="NAME=VALUE", help=sessions.FIELD_FILTER_HELP)
     sub.add_argument("--not-unique", action="store_true", help=sessions.NOT_UNIQUE_HELP)
     sub.add_argument("--group-by", metavar="GROUP", help=sessions.GROUP_HELP)
-    sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=sessions.OVERVIEW_HELP)
+    sub.add_argument("--overview", choices=tickets.LIST_OVERVIEWS, help=sessions.LIST_OVERVIEW_HELP)
     sub.add_argument("--search", help="only tasks whose title contains this text (any case)")
     sub.add_argument("--order", choices=tickets.ORDERS, help="activity (default), created or urgency")
 
@@ -1017,7 +1067,7 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
             "erfassen ticket jira notieren vormerken thema zuordnen person dringlichkeit ohne agent später capture"
             " backlog todo note assign urgency later"
         ),
-        then="agent-platform task start --task <task_id>",
+        then=f"agent-platform task start --task <task_id> {weblinks.REPORT}",
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
     sub.add_argument(
@@ -1052,7 +1102,7 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
         "start the agent of a captured task (its first prompt; default title and description)",
         example="agent-platform task start --task <task_id>",
         words="starten agent beginnen loslegen übergeben ausführen start agent run begin hand over",
-        then="agent-platform task follow --task <task_id>",
+        then=f"agent-platform task follow --task <task_id> {weblinks.REPORT}",
     )
     sub.add_argument("--task", required=True)
     sub.add_argument("--text", help="the first prompt instead of title and description, or - to read it from stdin")
@@ -1152,6 +1202,37 @@ def _claude_commands(tree: Tree) -> None:
     )
 
 
+def _wg_create_command(tree: Tree, group: Any) -> None:
+    """`wg create`: `--session-vm-cpus` is checked by the command itself (`vm_size_invalid` when it is missing or no
+    size on offer, ADR-1085 D5), not by argparse."""
+    sub = tree.add(
+        group,
+        "create",
+        writing(cmd_wg_create),
+        "create a workgroup",
+        example='agent-platform wg create --org <org_id> --name "Research" --session-vm-cpus 4',
+        words="projektgruppe arbeitsgruppe gruppe anlegen neu projekt group new project",
+        then="agent-platform device assign --wg <wg_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--name", required=True)
+    sub.add_argument("--session-vm-cpus", help=SESSION_VM_CPUS_HELP)
+
+
+def _placement_arguments(sub: Parser) -> None:
+    """The options of `wg placement`."""
+    sub.add_argument("--wg", required=True)
+    sub.add_argument(
+        "--auto", action="store_true", help="clear an old default device (no default device is applied any more)"
+    )
+    sub.add_argument(
+        "--vm-per-task",
+        choices=["on", "off"],
+        help="test workgroup: every task runs in a fresh VM of its own, deleted after the task (ADR-112)",
+    )
+    sub.add_argument("--session-vm-cpus", help=f"change: {SESSION_VM_CPUS_HELP} (admins of the organization)")
+
+
 def _org_commands(tree: Tree) -> None:
     group = tree.group("org", "organizations")
     tree.add(
@@ -1169,12 +1250,13 @@ def _org_commands(tree: Tree) -> None:
         "create",
         writing(cmd_org_create),
         "create a team organization",
-        example='agent-platform org create --name "Acme"',
+        example='agent-platform org create --name "Acme" --session-vm-cpus 4',
         words="gründen organisation firma anlegen neu found company new",
-        then='agent-platform wg create --org <org_id> --name "Research"',
+        then='agent-platform wg create --org <org_id> --name "Research" --session-vm-cpus 4',
     )
     sub.add_argument("--name", required=True)
     sub.add_argument("--display-name")
+    sub.add_argument("--session-vm-cpus", help=SESSION_VM_CPUS_HELP)
     sub = tree.add(
         group,
         "show",
@@ -1268,17 +1350,7 @@ def _org_commands(tree: Tree) -> None:
         trim="first",
     )
     sub.add_argument("--org", required=True)
-    sub = tree.add(
-        group,
-        "create",
-        writing(cmd_wg_create),
-        "create a workgroup",
-        example='agent-platform wg create --org <org_id> --name "Research"',
-        words="projektgruppe arbeitsgruppe gruppe anlegen neu projekt group new project",
-        then="agent-platform device assign --wg <wg_id>",
-    )
-    sub.add_argument("--org", required=True)
-    sub.add_argument("--name", required=True)
+    _wg_create_command(tree, group)
     sub = tree.add(
         group,
         "grant",
@@ -1354,15 +1426,7 @@ def _placement_commands(tree: Tree, wg_group: Any) -> None:
         " eigene vm je aufgabe test workgroup own vm per task",
         then="agent-platform task create --wg <wg_id> --text -",
     )
-    sub.add_argument("--wg", required=True)
-    sub.add_argument(
-        "--auto", action="store_true", help="clear an old default device (no default device is applied any more)"
-    )
-    sub.add_argument(
-        "--vm-per-task",
-        choices=["on", "off"],
-        help="test workgroup: every task runs in a fresh VM of its own, deleted after the task (ADR-112)",
-    )
+    _placement_arguments(sub)
     group = tree.group("device", "execution devices")
     sub = tree.add(
         group,

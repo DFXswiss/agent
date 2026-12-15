@@ -26,6 +26,7 @@ from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from agent_hub.stream import publish
 from agent_hub.webhooks import deliveries, store
+from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.orgs.support import Actor
@@ -112,7 +113,8 @@ def counts(watch: Watch) -> dict[tuple[str, str], int]:
 
 
 def secret_of(hook: dict[str, Any]) -> bytes:
-    return bytes.fromhex(hook["secret"])
+    """The key GitHub signs with: the secret exactly as the hub answered it and the operator pasted it."""
+    return str(hook["secret"]).encode("ascii")
 
 
 def hints(published: publish.MemoryPublisher) -> list[UUID]:
@@ -185,6 +187,17 @@ def test_a_missing_header_or_an_unknown_secret_is_refused(watch: Watch) -> None:
     other = gh.deliver("push", gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000), b"\x01" * 32)
     assert send(watch, other, checked=False).status_code == 401
     assert counts(watch) == {("refused", "headers"): 2, ("refused", "signature"): 2}
+
+
+def test_the_pasted_text_verifies_and_the_raw_bytes_do_not(watch: Watch) -> None:
+    """GitHub signs with the text pasted into its form, the hex the hub answered once; a signature made with the raw
+    bytes behind that hex is not what GitHub sends and is refused (the App webhook got only 401s before)."""
+    hook = create(admin(watch))
+    payload = gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000)
+    raw = gh.deliver("push", payload, bytes.fromhex(hook["secret"]))
+    assert send(watch, raw, checked=False).status_code == 401
+    pasted = gh.deliver("push", payload, str(hook["secret"]).encode("ascii"))
+    assert send(watch, pasted).status_code == 200
 
 
 def test_without_a_hook_nothing_verifies(watch: Watch) -> None:
@@ -348,6 +361,17 @@ def test_only_platform_devices_read_the_feed(watch: Watch) -> None:
     assert bad.status_code == 400
 
 
+def test_polls_of_the_feed_with_a_moving_after_are_one_read(watch: Watch) -> None:
+    """ADR-063 section 3, addendum of 2026-12-14: `after` is the device's position in the feed, not a new read - its
+    polls are one row and a counted repeat per window, not a row per poll."""
+    create(admin(watch), watch=watch)
+    platform = watch.world.device("platform")
+    reader = watch.fleet.client(platform)
+    for after in ("0", "1", "2"):
+        assert reader.get("/v1/device/github-events", params={"after": after}).status_code == 200
+    assert feed_reads(watch.hub, platform.id, "read.device.github_events") == (1, [2])
+
+
 def test_the_feed_reads_one_delivery_per_hook_not_the_whole_history(watch: Watch) -> None:
     # every device reads the feed after each hint: the hooks' last deliveries come from the index
     # `github_delivery_hook`, one row per hook (a `Limit` over it), never from an aggregate over every past delivery
@@ -447,6 +471,22 @@ def test_the_textfile_shows_deliveries_refusals_and_lag(watch: Watch) -> None:
     assert 'agent_hub_github_deliveries_refused_total{reason="signature"} 1' in text
     assert f"agent_hub_github_delivery_lag_seconds_max {round(found.lag_max, 3)}" in text
     assert "agent_hub_github_delivery" not in textfile.render(Sizes(1, ()), 1, 0.0)
+    # every event the hand-off takes has its line of failed hand-offs from the start (ADR-1137)
+    assert found.handoff_failed == ()
+    assert 'agent_hub_github_handoff_failures_total{event="push"} 0' in text
+
+
+def test_the_textfile_shows_the_failed_hand_offs(watch: Watch) -> None:
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        store.count(connection, store.HANDOFF_FAILED, "push", watch.now())
+        store.count(connection, store.HANDOFF_FAILED, "push", watch.now())
+    with watch.hub.pool.connection() as connection:
+        found = store.measure(connection, watch.now())
+    assert (found.received, found.refused, found.handoff_failed) == ((), (), (("push", 2),))
+    text = textfile.render(Sizes(1, ()), 1, 0.0, found)
+    assert "# TYPE agent_hub_github_handoff_failures_total counter" in text
+    assert 'agent_hub_github_handoff_failures_total{event="push"} 2' in text
+    assert 'agent_hub_github_handoff_failures_total{event="check_run"} 0' in text
 
 
 def test_webhooks_have_a_rate_class_of_their_own() -> None:
@@ -485,6 +525,16 @@ def test_signatures_compare_every_secret() -> None:
     assert deliveries.signature_valid(deliveries.digest(secrets[1], body), body, secrets) == 1
     assert deliveries.signature_valid(None, body, secrets) is None
     assert deliveries.signature_valid("sha256=" + "G" * 64, body, secrets) is None
+
+
+def test_the_key_is_the_pasted_hex() -> None:
+    # GitHub's documented example: secret "It's a Secret to Everybody", payload "Hello, World!"
+    body = b"Hello, World!"
+    expected = "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"
+    assert deliveries.digest(b"It's a Secret to Everybody", body) == expected
+    secret = bytes(range(32))
+    assert deliveries.pasted_key(secret) == secret.hex().encode("ascii")
+    assert len(deliveries.pasted_key(secret)) == 64
 
 
 def test_extraction_drops_what_does_not_fit() -> None:

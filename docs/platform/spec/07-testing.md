@@ -311,7 +311,7 @@ and the agent tool.
   - Name: Work VM on request (KOR-29, ADR-059)
   - Topology: T1
   - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of one); the session checks out a repository through the platform, gets a work VM, runs the failing tests as root, fixes the code, runs them green and opens a draft pull request; a follow-up prompt starts a web service in the same VM and reads its page with the VM's browser;
-    a VM above the device's size limit is requested (`limit_exceeded`); the task is closed
+    a VM with more cores than the device's `WORKVM_MAX_CPUS` is requested (`limit_exceeded`), and a request without `cpus` or with a size that is not in the table of the device's class (M6: 1, 2, 4, 8, 12) is refused (`vm_size_invalid`, ADR-1085); the task is closed
   - Asserted outcomes: Pool entry assigned (start time measured, cold start of the pool entry measured); `workvm.run` items in the chat with exit codes 1 then 0; draft PR #1 on the double; the page text in the answer; `limit_exceeded` named in the answer; one VM per task;
     after closing the task the VM row is `deleted` with `task_closed` (KOR-43: the device state names the task closed and the runner deletes its VMs before its sessions stop); no plaintext at the hub.
     Deviation from the egress rule: connections of a work VM's host agent are recorded, not refused (a work VM has internet by design, ADR-059); the scenario itself needs none.
@@ -414,8 +414,9 @@ and the agent tool.
 - ID: E2E-62
   - Name: Test runs as platform operations (KOR-43, ADR-080)
   - Topology: T1
-  - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of two); the session runs one command in its work VM (implicit start), runs the tests with `test.run` (red, printing more than 1 MiB), fixes the code, runs them again (green) and opens a draft pull request; the user opens the red run's log in the browser and downloads it; the task is closed
-  - Asserted outcomes: Operation results `failed` (exit code 1, log over 1 MiB, not truncated) then `passed` (exit code 0), each in its own run VM deleted with `run_ended` right after its run; `test.run` events and chat cards for both runs; the log viewer shows the last line and the download has exactly the logged bytes; the implicit start wrote `starting` before `created`;
+  - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of two); the session runs one command in its work VM (implicit start), runs the tests with `test.run` (red, printing more than 1 MiB), fixes the code, runs them again (green) and opens a draft pull request; the user sees the red run's card; the task is closed
+  - Asserted outcomes: Operation results `failed` (exit code 1, a log reference over 1 MiB, kept nowhere) then `passed` (exit code 0), each in its own run VM deleted with `run_ended` right after its run; the hub holds no object of kind `log` or `workspace` of the task (ADR-080 and ADR-631, addenda of 2026-12-12); `test.run` events and chat cards for both runs;
+    the red card says "Full log not kept by the hub" without a viewer; the implicit start wrote `starting` before `created`;
     after closing the task the work VM is `deleted` with `task_closed`; run VM start times in the artefacts; no plaintext at the hub.
     Duplicates during a run, a restart in the middle of a run, the time limit, credit used up and the runtime charges of work and run VMs are covered by the runner's tests with real PostgreSQL
 - ID: E2E-63
@@ -440,7 +441,7 @@ and the agent tool.
   - Steps (summary): A task opens a pull request through the platform operations (checkout, branch, file, commit, push, `github.create_pull_request`) beside a foreign pull request seeded in the GitHub double; the base advances with a change conflicting with both (`POST /_double/commits`), the double keeps the first `mergeable` reads unknown; "Fix conflicts" in the task's "Pull requests" tab;
     the session calls `github.merge_base`, `github.commit` with `merge: true` while the markers are left, reads the file, writes it resolved, commits with `merge: true` and pushes; the foreign pull request is linked by pasting its address in the workgroup's "Pull requests" view;
     the paired agent runs `pr list --task --fresh`, `pr show`, `pr link` and `pr fix-conflicts` for it, which the same session resolves the same way after checking the foreign branch out
-  - Asserted outcomes: The tab shows "being checked" before "conflict", never "no conflict" first; the prompt is exactly the platform instruction v1 and its request holds the whole earlier turn with the same Claude session ID; the first merge commit is `rejected` `conflict_markers`;
+  - Asserted outcomes: The tab shows "being checked" before "conflict", never "no conflict" first; the prompt is exactly the platform instruction v2 without its reason line (ADR-1088 section 9) and its request holds the whole earlier turn with the same Claude session ID; the first merge commit is `rejected` `conflict_markers`;
     the branch points to a merge commit with the parents old head and base tip (git ID of the stored object), updated without force; the pull requests stay open and nothing merges them; "Conflicts fixed, branch updated" with the merge commit, then "no conflict";
     the tool lists both pull requests with origin and state, the existing link answers `created: false`, `pr fix-conflicts` sends the same instruction and the foreign branch gets its merge commit; the hub holds two links (device, person) with sealed bodies of fixed length; zero-knowledge scan green
 - ID: E2E-67
@@ -452,7 +453,7 @@ and the agent tool.
     Second part: an org device that is the only device of its workgroup is killed while its session works and started again with its VMs; killed again during the next turn, its VMs deleted before it starts (a reboot)
   - Asserted outcomes: Before the deadline nothing moves and the prompt waits for the device; after it the lost session has `interrupted_at` and the audit `session.interrupted`, ends `stopped/device_failed`, its run `failed/device_failed`;
     the successor runs on B with `failover_of`, first transition `requested/device_failed`, the same Claude session (`--resume <id>`, recorded ID), the first turn and the failover notice with the cancelled run in the model request, the interrupted instruction first (the session repeats the run, it passes on B), then the waiting prompt; the task shows the failover line;
-    A back: no live session of the task on A, no transition or operation of the lost session after its end, the cancelled run unchanged at the hub, its log captured by A (`error/restart` with log, a complete log object of the lost session).
+    A back: no live session of the task on A, no transition or operation of the lost session after its end, the cancelled run unchanged at the hub, its record ended by A (`error/restart` with a log reference kept `nowhere`, no log object of the lost session at the hub, ADR-080 addendum of 2026-12-12).
     The interruption (kill to the successor's first `working`) is printed (`KOR58 interruption_ms=`).
     One device: the task is `scheduling/device_failed` (API), attention `blocked/device_failed`, the interrupted notice on the task, no move; after the restart the same session goes on (mark cleared, audit `session.interruption_ended`, the held answer arrives);
     after the reboot the lost session is `failed` (`device_shutdown`/`guest_unreachable`) and the successor on the same device (`failover_of`) continues the conversation with the interrupted instruction; plaintext scan clean
@@ -518,7 +519,8 @@ and the agent tool.
   - Pass criterion: pool held empty (the runner's pool is fixed at 1; the suite holds it empty with `AGENT_RUNNER_TEST_POOL_EMPTY=1` in test mode, ADR-009 addendum), 10 runs: max < 10 s and p95 < 10 s
 - ID: PERF-03
   - Name: Event latency
-  - Pass criterion: runner outbox write → browser frame, 1000 events: p95 < 300 ms (T1 and T2)
+  - Pass criterion: runner outbox write → browser frame, 1000 events: p95 < 300 ms (T1 and T2).
+    The chain holds the outbox push and the live channel of the hub; its percentile above 100 ms is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9), and so is PERF-05, which holds PERF-03
 - ID: PERF-04
   - Name: Terminal live latency – retired
   - Pass criterion: Gone with the terminal view (KONZEPT E-46); the live latency of the session's text is PERF-03
@@ -529,7 +531,8 @@ and the agent tool.
   - Name: Device capacity (KOR-60)
   - Pass criterion: Stepwise load on one runner device with the model double, only with `E2E_PERF_CAPACITY=1` in the exclusive measuring mode:
     sessions in one workgroup VM, then workgroup VMs with one session each, until a fixed bound breaks (start p95 ≤ 30 s, first answer p95 ≤ 45 s, hub health p95 ≤ 1 s, runner status p95 ≤ 10 s, device memory ≤ 85 %, session memory of one VM ≤ 80 % of the VM, every new session answered, every sample present) or no VM slot is left.
-    Records the capacity statement (section 2.2.1), no target: fails only when no step stayed within the bounds
+    Records the capacity statement (section 2.2.1), no target: fails only when no step stayed within the bounds.
+    Its bound of the hub's health (p95 ≤ 1 s) is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9)
 
 #### 2.2.1 Capacity statement of one execution device (PERF-06, KOR-60)
 
@@ -538,6 +541,7 @@ Measured on 2026-11-24 with PERF-06 in the exclusive measuring mode on a test ru
 session answers one question and stays open (`idle`, its Claude Code process in its sandbox).
 A capacity statement,
 not a target (KONZEPT E-02); raw data in the PERF-06 output and `perf-perf06-*.csv` of each run.
+The settings below are those of the measurement; since [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) `VM_MEMORY_MIB` is gone, and the VMs of 8, 4 and 2 GiB are the packages of 4, 2 and 1 cores.
 
 - Dimension: Sessions in one workgroup VM
   - Setting: `VM_MEMORY_MIB` 8192
@@ -752,6 +756,8 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   per kind costs at most twice the chat at 1 000 (time until usable, heap).
   `measure(page, info, id, …)` prints
   `KOR-35 <project> <id>: …` with every value and appends the measurement to `web/test-results/.volume/measured.jsonl`.
+- **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and must show its content within 100 ms (phone 400 ms), with every request of the visit within 50 ms at the hub (`Server-Timing`), both scaled by the slowdown.
+  A visit that reads nothing from the hub, or a request without `Server-Timing`, fails as well; each visit prints a `PAGE-BUDGET …` line.
 - **Load independence** (ADR-086 §4): before the count, `measure` uses the list's window controls up to five times
   (earlier rows, next page), so a list that is not windowed exceeds the element bound; the time budgets are
   multiplied by the slowdown of the tab calibrated in the run (`web/e2e/volume/speed.ts`: a fixed piece of work timed
@@ -771,6 +777,13 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   `test.fail(true, 'KOR-35 gap: <reason>')`, so the gate stays green, the gap stays visible, and a fixed view fails
   as "expected to fail" until its entry is removed.
   The budgets are never relaxed.
+
+**Requirement of rule [E-87](../KONZEPT.md#e-87) that no test meets yet** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 7; open in [part D](../KONZEPT.md#d-offen)).
+The rule requires a test in CI that fails when a single request of a route of the hub, or a statement behind it, takes longer than 100 ms, measured as ADR-1191 section 2 says, at a volume like production's; this test does not exist, and none of the parts of the volume suite above is it.
+The required test measures every route as ADR-1191 section 2 says, for every single request and not as a percentile, and the database statements behind the routes against the same bound.
+That measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or, when the client leaves first, to the end of the hub's work on the request, receiving the body and every wait inside the hub included.
+Its volume is a data set like production's in the number of rows of the tables a route reads; a check on an empty or small database does not meet the requirement.
+The page budget above stays as it is and is the stricter bound for the requests of a held page.
 
 ## 4. Contract tests
 
@@ -925,6 +938,7 @@ same branch cancels the older run in the same workflow, because only the newest 
 The guard keeps at most one waiting run per pr group: one group per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed run that names no pull request (docs/a38-guard.md).
 This repository itself runs no guard since ADR-871
 phase 3; that sentence holds for the repositories of the rule that install it.
+A shard of `tests/platform` collects only its own test files below a directory argument (`pytest_ignore_collect` of `scripts/pytest_shard.py`), because each of its four xdist workers would otherwise import and rewrite the whole suite before its first test.
 
 No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md)): no light check
 starts on an ordinary pull request before a Review 1 comment names its current head; the gate `ci after review 1`
@@ -968,14 +982,21 @@ A fork's pull request gets no CI from the gate, and no workflow approves a held 
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the platform paths its script lists (a release pull request takes it from the push run of its head on every commit), and
-`platform-pr-check`, one job of seconds.
+`platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
-`scripts/affected_tests.py`, #621) selects all twenty-eight shards, the guest tests and the whole gate for an event that
-is no pull request; the shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 490 measured
-worker-seconds of `tests/platform/shard_seconds.json`, at most about 365 s of tests on the slowest GitHub runner seen,
-0.745 s per worker-second, within the 390 s a 9-minute job leaves after its setup), and `combine` checks that every
-module of the gate is in the coverage data (`scripts/ci_plan.py measured`) and enforces 100 %.
+`scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
+pull request.
+The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 360 measured worker-seconds of
+`tests/platform/shard_seconds.json`, at most about 360 s of tests on the slowest GitHub runner seen, about 1.0 s per
+worker-second on 14 December, 504 s with the longest setup seen, 7 % below the 9 minutes).
+`plan` computes their count on every run, the fewest that keep each within that limit, a file the table lacks at the
+shard plugin's default (`whole_suite_shards`, at most `MAX_SHARDS`), so new test files raise it without a change of
+the scripts.
+A test file that alone holds more than the limit runs in a shard of its own, and the log of `plan` names it to be split
+(ADR-552).
+`combine` checks that every module of the gate is in the coverage data (`scripts/ci_plan.py measured`) and enforces
+100 %.
 A manual run of `test`
 runs the four legacy shards, `timing` and `pytest` with `fail_under`.
 The selection of `plan` for a pull request (the
@@ -991,7 +1012,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Jobs: `static`: ubuntu-latest, a light check, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types` (ruff, the migration series check `scripts/check_migrations.py`, mypy); the required A38 job `platform-static` of `.github/a38.json` runs the same commands
 - Workflow: `platform-runner.yml`
   - Trigger: manual on any branch only (ADR-863)
-  - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: twenty-eight shards of `tests/platform` (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432,
+  - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432,
     `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`;
     `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads all coverage artefacts, combines with path mapping, checks that every module of the gate is in the data (`scripts/ci_plan.py measured`) and enforces 100 % over everything. macOS is not needed:
     the macOS code paths run on Linux with injected tools

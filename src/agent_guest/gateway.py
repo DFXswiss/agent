@@ -43,18 +43,20 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    ``Accept-Encoding: identity``; a provider that cannot be reached is ``502 api_error``.
 7. **Stream back unchanged** - status, body and the end-to-end headers; chunks of at most 64 KiB (``read1``), so
    server-sent events reach Claude Code as they arrive. ``UsageMeter`` reads the usage on the way.
-8. **Journal ``usage``** once per request after the response ended (also for refusals 4-6 and provider errors, and
+8. **Journal ``usage``** once per request after the response ended (also for refusals 3-6 and provider errors, and
    for a response that is dropped unread: ``Relay``; for a platform response the session stopped reading, the gateway
    reads the rest of the upstream answer through ``UsageMeter`` under the request's slot of step 2, so its final
    usage and cost still count: ``_drain``; the control process takes this record also when the session stopped
    meanwhile), with
    request/response bytes and status; ``provider_outside_allowlist`` when OpenRouter named a provider outside the
-   provisioned list (never blocked, 05 §10.2). OpenRouter ``usage.cost`` is charged against the budget. An error
-   answer of the provider whose message says the subscription does not cover the model ("Usage credits are required
-   for this model", ``refusal_of``) adds ``refusal: "model_not_in_plan"`` (HOT-26: no used-up quota). An error answer
-   whose message says the prompt is too long for the model's context window (``overflow_of``) is journaled as the fact
-   ``guest.error context_overflow``; the hub decides what follows (``agent_hub.sessions.overflow``). The first
-   accepted request of the agent's own loop after it - and after the process started - carries
+   provisioned list (never blocked, 05 §10.2); ``gateway_refusal: true`` when the gateway answered the request itself
+   (refusals 3-6: ``_refuse``), so the runner never takes its status for an answer of the provider about the access.
+   OpenRouter ``usage.cost`` is charged against the budget. An error answer of the provider whose message says the
+   subscription does not cover the model ("Usage credits are required for this model", ``refusal_of``) adds
+   ``refusal: "model_not_in_plan"`` (HOT-26: no used-up quota). An error answer whose message says the prompt is too
+   long for the model's context window (``overflow_of``) is journaled as the fact ``guest.error context_overflow``;
+   the hub decides what follows (``agent_hub.sessions.overflow``). The first accepted request of the agent's own loop
+   after it - and after the process started - carries
    ``context_answered: true`` in its ``usage`` (``_journal_usage``): the conversation fit again. An error answer
    of the provider with a ``Retry-After`` of whole seconds adds them as ``retry_after`` (``provider_wait``; FIX-02
    amendment 2026-12-11: the runner continues a turn a rate limit ended not before that time).
@@ -134,6 +136,9 @@ REQUEST_ID_HEADERS = ("request-id", "x-request-id", "x-generation-id")
 ROUTING_FIELDS = frozenset({"models", "provider", "route", "transforms", "preset"})
 # The only query parameter forwarded to the provider (Claude Code sends `?beta=true`).
 FORWARDED_QUERY = frozenset({"beta"})
+# The `usage` field of a request the gateway answered itself (`Gateway._refuse`): its status is no answer of the
+# provider and says nothing about the access (guest change OWN-REFUSAL).
+GATEWAY_REFUSAL = "gateway_refusal"
 # Model requests may hold at most half the API process's handlers (hooks and MCP keep the rest); measured on the VM,
 # no fixed number (`capacity.model_requests`, HOT-42). A request holds its slot until its answer ended (`_Stream.slot`).
 # A number replaces the measured value (tests).
@@ -654,6 +659,19 @@ class Gateway:
         found = self._credential(session_id)
         return found if found is not None else self._await_credential(session_id)
 
+    def model_slot(self) -> _Slot:
+        """One of the VM's model-request slots (step 2), not taken yet: the direct path of a further program's family
+        shares them with this gateway (``relay_gateway``), so no program's requests starve the handlers of the other."""
+        return _Slot(self._slots)
+
+    def turn(self, session_id: str) -> tuple[bool, bool]:
+        """``(confirmed, compaction window open)`` of the session's turn (step 4, op ``turn.check``)."""
+        return self._turn(session_id)
+
+    def journal(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:
+        """Journal a record of the session (``usage``, ``guest.error``); its ``seq``, None when it failed."""
+        return self._append(kind, body, session_id)
+
     def unknown(self, request: Request) -> Response:
         try:
             session_id = authenticate(self.control, request, api_key=True, table=self.peer_table)
@@ -769,7 +787,8 @@ class Gateway:
     def _admit(self, call: _Call, found: tuple[Credential, float] | None) -> Credential:
         """The session's credential if there is one, the model is allowed and the budget not used up; else
         ``_Refusal``."""
-        if found is None:
+        if found is None or found[0].wire is not None:
+            # none, or the direct provisioning of another program's wire (`relay_gateway`): never sent to this upstream
             self._refuse(call, 503, "api_error", "Model access is not available for this session right now.")
         credential, observed = found
         window = credential.policy.context_window(call.model)
@@ -804,7 +823,7 @@ class Gateway:
         response = anthropic_error(status, error_type, message)
         if call.record_usage:
             assert isinstance(response.body, bytes)
-            self._usage(call, status, len(response.body), UsageMeter(streaming=False), outside=False)
+            self._usage(call, status, len(response.body), UsageMeter(streaming=False), outside=False, own=True)
         raise _Refusal(response)
 
     def _await_credential(self, session_id: str) -> tuple[Credential, float] | None:
@@ -933,8 +952,12 @@ class Gateway:
                     return self._append("usage", {**body, "context_answered": True}, session_id)
         return self._append("usage", body, session_id)
 
-    def _usage(self, call: _Call, status: int, response_bytes: int, meter: UsageMeter, *, outside: bool) -> int | None:
-        """Journal ``usage``; its ``seq``, or None when nothing was journaled."""
+    def _usage(
+        self, call: _Call, status: int, response_bytes: int, meter: UsageMeter, *, outside: bool, own: bool = False
+    ) -> int | None:
+        """Journal ``usage``; its ``seq``, or None when nothing was journaled. ``own``: the gateway answered the
+        request itself (``_refuse``), so the record carries ``GATEWAY_REFUSAL``: its status is no answer of the
+        provider."""
         if not MODEL_ID_RE.fullmatch(call.model):
             return None
         body: dict[str, Any] = {
@@ -954,6 +977,8 @@ class Gateway:
             body["provider"] = meter.provider
         if outside:
             body["provider_outside_allowlist"] = True
+        if own:
+            body[GATEWAY_REFUSAL] = True
         if meter.cost is not None:
             body["cost_usd"] = meter.cost
         if meter.refusal is not None and status >= 400:

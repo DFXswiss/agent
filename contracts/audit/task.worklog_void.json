@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.worklog_void.json",
+  "title": "audit detail task.worklog_void",
+  "description": "detail of audit rows with action task.worklog_void: a work log of the task was voided (task_id of the row; ADR-906 section 9); the row of the log stays (E-66): worklog_id, user_id whose work it was, seconds, remaining_before and remaining_after the task's remaining estimate before and after (null: none). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "worklog_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "user_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "seconds": {
+      "$ref": "../common.json#/$defs/work_seconds"
+    },
+    "remaining_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/estimate_seconds"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "remaining_after": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/estimate_seconds"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "worklog_id",
+    "user_id",
+    "seconds",
+    "remaining_before",
+    "remaining_after"
+  ],
+  "additionalProperties": false
+}

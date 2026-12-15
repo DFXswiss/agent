@@ -44,9 +44,10 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "task.complete": ({"result"}, set()),
     # ADR-098 (KOR-75)
     "task.mode": ({"mode", "on"}, {"quote"}),
-    "workvm.request": (set(), {"size", "scope", "command", "cwd"}),
+    # VM packages (owner rules of 2026-12-14): the only size input is `cpus`, a size of the catalogue
+    "workvm.request": (set(), {"cpus", "scope", "command", "cwd"}),
     "workvm.release": (set(), {"scope"}),
-    "test.run": ({"kind", "command"}, {"cwd", "timeout_seconds", "size", "vault"}),
+    "test.run": ({"kind", "command"}, {"cpus", "cwd", "timeout_seconds", "vault"}),
     # ADR-085 (KOR-44)
     "browser.open": (set(), {"url", "idle_seconds"}),
     "browser.close": (set(), set()),
@@ -158,6 +159,12 @@ MANDATORY = [
     # HOT-09: a missing or connecting platform tool never ends the turn with an announcement
     "wait a few seconds and call the tool again",
     "Never end your turn with an announcement of what you will do once the tools are there",
+    # 2026-12-15: sessions ended their turn waiting for a work VM job or a CI run, and nothing woke them
+    "Only two things wake a main session that ended its turn: an operation that answered `pending` becoming final,"
+    " and a turn of one of your subagents ending.",
+    "Nothing else wakes you: not a job of your work VM, not a work VM that is still starting,",
+    "Wait for such work inside your turn:",
+    "Never end your turn with an announcement of a next step that waits for something",
     "`per_page` and `page` count issues",
     "Use `mcp__platform__get_notifications`",
     "Every blocked attempt",
@@ -168,9 +175,16 @@ MANDATORY = [
     "You run nothing in your own sandbox.",
     "this is the platform's controlled interface",
     "`workvm_exec` and `workvm_browse` obtain a work VM automatically when you have none.",
-    # ADR-390: the size comes from the script; agents put a declaration into every script they write
-    "The size of the VM comes from the script you run.",
-    "`agent-resources: cpus=8 memory=16GiB`",
+    # ADR-390 and the VM packages (owner rules of 2026-12-14): the size is a number of cores of the catalogue's
+    # `sizes`, from the script's declaration or the request's `cpus`; agents put a declaration into every script
+    "A VM comes in packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: its size is the number of CPU cores N, one of",
+    "1, 2, 4, 8 or 12;",
+    "so a VM of 12 cores has 24 GiB RAM.",
+    "The sizes depend on the class of the device the VM runs on",
+    "a refused size names the device's class and its sizes.",
+    "as is any other number of cores (3, for example)",
+    "`agent-resources: cpus=8`",
+    "A start of a VM with neither is refused with `vm_size_invalid`",
     "type `workvm.request` only with `scope` `session` when you are",
     "a subagent that needs its own VM",
     "The work VM is temporary",
@@ -180,8 +194,8 @@ MANDATORY = [
     "gives its results in its answer (or on the task's whiteboard), never as files only",
     # ADR-080: tests, lint and formatting go through `test.run`; everything else stays free in the work VM
     "Run tests, lint and formatting checks with the operation `test.run`",
-    "its state, summary, exit code and complete log are kept and visible to the user (the tail",
-    "of its output reaches only you).",
+    "its state, summary, exit code and output size are kept and visible to the user (the tail",
+    "of its output reaches only you; the complete output goes with the run's VM).",
     "bring them into your workspace with `workvm_sync` direction `from_vm` first.",
     "you run in the work VM without asking.",
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"
@@ -372,8 +386,13 @@ MANDATORY = [
     "Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform"
     " refuses every operation of an agent, task, subagent or bot that would add `ci`",
     "So an agent sets `ci` on a draft only after that comment",
-    "a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment"
-    " again.",
+    # ADR-1145: the platform dispatches the gate when it adds ci, and a second Review 1 of the same head is refused
+    "the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI"
+    " controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever"
+    " set the label (ADR-1145).",
+    "The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same"
+    " kind for the same head with the same result (`review_duplicate`, ADR-1145).",
+    "it sets `ci` right before the comment, so the gate finds the label (ADR-1145).",
     "The CI controller polls, so for the checks of `.agent/ci.json` either order works.",
     "Heavy suites never start automatically",
     "the platform command `/agent-ci run <head sha> [<check> ...]`",
@@ -603,6 +622,17 @@ def test_the_orchestrator_session_comes_after_the_hosted_orchestrator(text: str)
     assert text.index("\n## Hosted orchestrator\n") < text.index("\n## Orchestrator session\n")
     assert "Orchestrator session" not in orchestrator_section(text)
     assert text.count("\n## Orchestrator session\n") == 1
+
+
+def test_the_vm_sizes_are_those_of_the_catalogue(text: str) -> None:
+    """The sizes the rules name are the size table of the class sold in `contracts/vm/packages.json` (owner decision of
+    2026-12-14)."""
+    catalogue = json.loads((REPO_ROOT / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8"))
+    [sold] = [found for found in catalogue["classes"].values() if found["sold"]]
+    sizes = [str(size["cpus"]) for size in sold["sizes"]]
+    listed = f"{', '.join(sizes[:-1])} or {sizes[-1]}"
+    flat = " ".join(text.split())
+    assert flat.count(listed) >= 4, listed
 
 
 def test_the_guide_of_the_agent_tool_says_the_same() -> None:

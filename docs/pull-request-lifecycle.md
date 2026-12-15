@@ -75,10 +75,12 @@ The full test suite of the pull request (the A38 local CI run, `agent a38 job`, 
 This repository's CI follows [ADR-902](platform/adr/902-no-ci-before-review-1.md), "No CI before Review 1" (GitHub Actions and the platform checks of agent.dfx.swiss): on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists; the label `ci` does not lift that gate, and a new commit voids it.
 Then only the light checks start automatically - the gate `ci after review 1` dispatches them for exactly that head, and a draft needs the label `ci` as well -; the heavy suites run only on an explicit manual start (`workflow_dispatch`, or the platform command `/agent-ci run <head sha> [<check> ...]`); a newer commit cancels everything of the older one at once.
 On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
-If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again.
+If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
+The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
 The CI controller polls, so for the checks of `.agent/ci.json` either order works.
 Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
-So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by hand or the Review 1 comment is posted again.
+The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label (ADR-1145).
+So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
 Once the light checks of the head passed, the guard marks the draft ready, and leaving draft starts nothing.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
 Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
@@ -272,7 +274,8 @@ Auto-merge ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md))
 for a task (working mode `auto_merge`) or for one pull request, the platform - not a session and not a model - merges
 that pull request into an allowed base (`develop` by default) once every condition of ADR-695 §3 holds on exactly its
 current head, with the organization's separate merge account.
-It is never on by default.
+It is never on by default for a task or a pull request.
+A repository may switch on the classes of the ADR-695 addendum of 2026-12-14 in its trusted `.github/auto-merge.json`: then a pull request whose every changed file is Markdown, or whose every changed file is a test file, is merged the same way without a setting or a mode, on the same conditions.
 A person still merges every
 release pull request (`develop` -> `staging`, `staging` -> `main`), every pull request from a fork and every pull
 request that changes a protected path of ADR-695 §4, this document included.

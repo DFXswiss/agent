@@ -34,14 +34,20 @@ export const NOTIFICATION_KINDS = [
   'task.reply',
   // the organization's skill source could not be used for a session start (ADR-433), to the admins
   'skills.failed',
+  // a brake of a monitor, a stale monitor or its recovery (ADR-940 section 7), to the task's owner
+  'monitor.alert',
   // a session waits for the owner's laptop bridge (ADR-904 stage S4b), to the task owner
   'host.waiting',
   // a direct message from another member of the organization (ADR-1050 C5)
   'message.direct',
+  // no model access of the organization is usable until a release, to its admins once per outage (2026-12-14)
+  'model.access_none',
   // a milestone turned at risk, overdue or reached, to its responsible person (ADR-1049 section 4)
   'milestone.at_risk',
   'milestone.overdue',
   'milestone.reached',
+  // the hub could not order the fix of a merge conflict, to the task's assignee or owner (ADR-1088 section 8)
+  'pr.conflict_unfixable',
 ] as const;
 
 /** The notification kinds of milestones (ADR-1049 section 4): detail `{milestone, seq}`, target `milestone`. */

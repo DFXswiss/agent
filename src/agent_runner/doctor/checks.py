@@ -32,11 +32,24 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   `version_unknown` (no answer within the limit, or no version in the output) or `pin_missing` (the pin cannot be
   read; value: the version found). A different `LOGIN_ARGV` (a test double) is only checked for being executable: ok
   `executable`. It stays until the strip of ADR-538 (step P6), while the login still runs on the device.
+- `program_login_cli`: the host program of the second agent program's subscription login (`config.PROGRAM_LOGIN_ARGV`,
+  fixed in the code and no device setting: the pinned build the installation put at `host/bin/codex`,
+  `install.hosttools.ensure_program`; `program.login` takes the first program's paths only, ADR-1027 amendment
+  decision A), as `login_cli`: resolved with `relay.resolve` (an absolute program, never looked up in a `PATH`); ok
+  `stripped` when it is absent (no file at its path) on a device without the login browser (`<home>/ms-playwright`:
+  stripped per rule E-62, the release brings no login program back, `scripts/release/runner_update.py`
+  `program_login`); fail `program_login_cli_missing` when it is missing elsewhere, cannot be executed, cannot start or
+  exits with a failure;
+  `<program> --version` runs like the login's version check of `login_cli`, ok `version` when it equals the golden's
+  pin (`images/versions.json` `codex`), else warn `version_mismatch`, `version_unknown` or `pin_missing` as there.
 - `hardware_only` (rule E-62, ADR-538 section 6): a runner device is only hardware. Ok `clean` when none of the items
   below is left on the device; warn `credential_functions` otherwise, the value naming each item left
   (never a value of it): `setting:<NAME>` for every setting of `CREDENTIAL_SETTINGS` set in the caller's environment or
-  in the installed LaunchDaemon plist, `program:<name>` for every login program of `LOGIN_PROGRAMS` in the daemon's
-  `PATH` (the plist's, without a plist the caller's), `extra:login` while the `login` extra is importable,
+  in the installed LaunchDaemon plist, `program:<name>` for every login program of `LOGIN_PROGRAMS` (`claude`,
+  `codex`) in the daemon's `PATH` (the plist's, without a plist the caller's) or in the directory of the second
+  program's fixed login command, and `program:codex` also while a build folder `codex-<sha12>` of the installation is
+  left in the directory above it (`host/`, `install.hosttools`: deleting only the link `host/bin/codex` leaves the
+  binary there), `extra:login` while the `login` extra is importable,
   `browser:chromium` while `<home>/ms-playwright` (`login.profile.BROWSERS_DIR`) exists, and `store:<table>` for every
   table of `CREDENTIAL_TABLES` with a row and `store:scope_key` for a held credential or platform key, and
   `store:unknown` when a store exists but cannot be read (so `clean` always means the tables were looked at). It warns
@@ -131,6 +144,7 @@ import httpx
 import psycopg
 from psycopg import sql
 
+from agent_runner import config as runner_config
 from agent_runner import files
 from agent_runner.central import role
 from agent_runner.config import DEFAULT_LOGIN_ARGV, PREFIX, Config
@@ -144,7 +158,7 @@ from agent_runner.github import operator as operator_github
 from agent_runner.identity import Identity
 from agent_runner.install.layout import RUNNER_PROCESS_TYPE
 from agent_runner.login.profile import BROWSERS_DIR, extra_installed
-from agent_runner.login.relay import LoginFailed, login_env, resolve
+from agent_runner.login.relay import LoginFailed, login_env, resolve, resolved
 from agent_runner.model.operator import IGNORED, USABLE, Pool, configured
 from agent_runner.orgs.book import PLATFORM_STOP as PLATFORM_STOPPED
 from agent_runner.store import pool as store_pool
@@ -174,6 +188,9 @@ ORG_STOPPED = "org_stopped_"
 REVOKED = "device_revoked"
 REMOVED = "device_removed"
 LOGIN_CLI = "login_cli"
+PROGRAM_LOGIN_CLI = "program_login_cli"
+PROGRAM_PIN = "codex"
+"""The second program's pin in `images/versions.json` (the golden's build, `install.hosttools.ensure_program`)."""
 OPERATOR_SUBSCRIPTIONS = "operator_subscriptions"
 LOGIN_VERSION_TIMEOUT_S = 10.0
 _CLI_VERSION_RE = re.compile(r"(?<![\w.])(\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)(?![\w.-])")
@@ -211,14 +228,17 @@ CREDENTIAL_SETTINGS = (
 )
 """The settings of credential functions that ADR-538 section 6 moves to the central executor (`MAC_MDM_COMMAND`: the
 operator's MDM connector of the dedicated Macs, which calls the MDM's API with the operator's credential)."""
-LOGIN_PROGRAMS = ("claude",)
-"""Login programs a runner device does not need (ADR-538 section 1)."""
+LOGIN_PROGRAMS = ("claude", "codex")
+"""Login programs a runner device does not need (ADR-538 section 1): the first program's and the second program's,
+looked up in the daemon's `PATH` and in the directory of the second program's fixed login command
+(`config.PROGRAM_LOGIN_ARGV`)."""
 CREDENTIAL_TABLES = (
     "credential_cache",
     "github_identity_cache",
     "github_minted",
     "subscription_cache",
     "subscription_renewal",
+    "credential_renewal",
     "operator_binding",
     "operator_origin",
     "operator_github_user",
@@ -568,6 +588,39 @@ def check_login_cli(config: Config, search_path: str, timeout: float) -> Check:
     return Check(LOGIN_CLI, OK, "version", found) if found == pin else Check(LOGIN_CLI, WARN, "version_mismatch", found)
 
 
+def program_pin(template: Path | None) -> str | None:
+    """The second program's version the golden build pins (`PROGRAM_PIN`); None when unreadable."""
+    try:
+        found = golden_module.load_source(template).versions.get(PROGRAM_PIN)
+    except RunnerError:
+        return None
+    return found if isinstance(found, str) else None
+
+
+def check_program_login_cli(config: Config, search_path: str, timeout: float) -> Check:
+    """`program_login_cli` (module docstring); the lookup the login makes (`login.program_login`), which never uses
+    `search_path` for the absolute fixed command."""
+    missing = Check(PROGRAM_LOGIN_CLI, FAIL, "program_login_cli_missing")
+    program = resolved(runner_config.PROGRAM_LOGIN_ARGV, search_path)  # the lookup of the feature `login.program` too
+    if program is None:
+        # absent on a stripped device (no login browser, rule E-62): the release brings no login program back; one
+        # that is there and does not resolve (not executable) is a broken install, which the release installs again
+        stripped = not _present(config.home / BROWSERS_DIR) and not _present(Path(runner_config.PROGRAM_LOGIN_ARGV[0]))
+        return Check(PROGRAM_LOGIN_CLI, OK, "stripped") if stripped else missing
+    try:
+        found = login_cli_version(program, timeout)
+    except OSError:
+        found = FAILED_EXIT
+    if found == FAILED_EXIT:
+        return missing
+    if found is None:
+        return Check(PROGRAM_LOGIN_CLI, WARN, "version_unknown")
+    pin = program_pin(config.golden_template)
+    if pin is None:
+        return Check(PROGRAM_LOGIN_CLI, WARN, "pin_missing", found)
+    return Check(PROGRAM_LOGIN_CLI, *((OK, "version") if found == pin else (WARN, "version_mismatch")), found)
+
+
 def _present(path: Path) -> bool:
     """Whether `path` exists; a path that cannot be examined counts as present (it may still hold the browser)."""
     try:
@@ -577,6 +630,18 @@ def _present(path: Path) -> bool:
     except OSError:
         return True
     return True
+
+
+def _build_copies(host: Path, program: str) -> bool:
+    """Whether `host` (the directory above the second program's fixed login command) holds a build folder
+    `<program>-<sha12>` of the installation (`install.hosttools`): the binary stays there when only the link
+    `host/bin/<program>` is deleted. A directory that cannot be read counts as holding one, as in `_present`."""
+    try:
+        return any(entry.name.startswith(f"{program}-") for entry in host.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
 
 
 def central_named(root: str | None, identity: Identity | None, state: StateRead, facts: StoreFacts) -> bool:
@@ -608,7 +673,14 @@ def check_hardware_only(
     if central:
         return Check(HARDWARE_ONLY, OK, "central_executor")
     left = [f"setting:{name}" for name in CREDENTIAL_SETTINGS if env.get(PREFIX + name, "")]
-    left += [f"program:{name}" for name in LOGIN_PROGRAMS if shutil.which(name, path=search_path) is not None]
+    login = Path(runner_config.PROGRAM_LOGIN_ARGV[0])
+    programs = os.pathsep.join([search_path, str(login.parent)])
+    copies = _build_copies(login.parent.parent, login.name)
+    left += [
+        f"program:{name}"
+        for name in LOGIN_PROGRAMS
+        if shutil.which(name, path=programs) is not None or (name == login.name and copies)
+    ]
     if login_extra():
         left.append("extra:login")
     if _present(home / BROWSERS_DIR):

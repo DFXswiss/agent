@@ -99,25 +99,6 @@
           ],
           "additionalProperties": false
         },
-        "workspace_copy": {
-          "type": "object",
-          "description": "for test.run, only to a hub that sends capacity_move (ADR-631 section 8): the device is short of room for the run's VM and uploaded the sealed copy of the workspace the run uses as an object of kind workspace; the hub hands the operation to a device with room (handed_runs of its device state). Absent: the run starts on the session's device as today; memory_mib is the RAM of the run's VM (its size after the resource declaration, ADR-390), which the hub books on the device it hands the run to",
-          "properties": {
-            "object_id": {
-              "$ref": "../common.json#/$defs/uuid"
-            },
-            "memory_mib": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1048576
-            }
-          },
-          "required": [
-            "object_id",
-            "memory_mib"
-          ],
-          "additionalProperties": false
-        },
         "child_model": {
           "$ref": "../common.json#/$defs/model_id",
           "description": "for subagent.request: the model the request asked for (its parameter model_id, which the runner allowed; plaintext, the ID only), only to a hub with subscriptions.api >= 6: the hub decides the access of the child for that model as a required model (ADR-818 section 5); absent: the task's or the owner's model"
@@ -157,6 +138,144 @@
           ],
           "additionalProperties": false
         },
+        "review_once": {
+          "type": "object",
+          "description": "for the types that can write a review comment (github.comment, web.request), only to a hub with limits.api >= 3 (ADR-1145): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - review: the comment carries the A38 review marker or asks for a38_review (for web.request: the request's body carries the marker; the other facts then stay null); run: first or second, the kind of the new review; head: the head the review's machine block names (else the pull request's current head); defects: the new review's number of defects; blocks_merge: for a second run the boolean blocks_merge of its block (null when it names none, always null for a first run, whose result is its defects alone); posted: the review comments of the same kind the pull request's author already posted for that head, each with its comment ID, its defects (null: its block names none) and its blocks_merge (as above); null where a fact was not read. pull: the pull request as its link tag (null for a comment that is no review and for web.request). The hub refuses a review with review_duplicate when run, head, defects, posted or pull is null, when another accepted operation that has not failed holds the same pull request, head, kind and result (defects, and for a second run blocks_merge), or a posted review has the same result or an unknown number of defects, and refuses such a type without review_once with params_invalid (fail closed, with a code every runner knows)",
+          "properties": {
+            "review": {
+              "type": "boolean"
+            },
+            "run": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "first",
+                    "second"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "head": {
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/sha"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defects": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "blocks_merge": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "posted": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "maxItems": 1000,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "comment_id": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "defects": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 2147483647
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "blocks_merge": {
+                        "anyOf": [
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "comment_id",
+                      "defects",
+                      "blocks_merge"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pull": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "description": "the pull request of a review comment as a link of a pull request is named: crypto.pr_link_tag of repository and number under the workgroup key of epoch; the hub keeps one live review of a kind per pull request, head and result under it (hub.review_claim) and reads neither repository nor number",
+                  "properties": {
+                    "epoch": {
+                      "$ref": "../common.json#/$defs/epoch"
+                    },
+                    "tag": {
+                      "$ref": "../common.json#/$defs/b64u_32"
+                    }
+                  },
+                  "required": [
+                    "epoch",
+                    "tag"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "review",
+            "run",
+            "head",
+            "defects",
+            "blocks_merge",
+            "posted",
+            "pull"
+          ],
+          "additionalProperties": false
+        },
         "milestone_query": {
           "type": "object",
           "description": "for milestone.list and milestone.show (ADR-1049 section 8), exactly then: the clear fields the hub answers from (the parameters stay sealed): the state of the list, or the milestone to show",
@@ -191,6 +310,18 @@
           "required": [
             "milestone_id"
           ],
+          "additionalProperties": false
+        },
+        "mac_booking": {
+          "type": "object",
+          "description": "for a mac.request that passed the local checks, only to a hub whose device state carries mac_bookings (ADR-1106): the request's duration in plaintext, because the hub never sees the parameters; the hub decides the workgroup's booking with it (absent duration: 240 minutes)",
+          "properties": {
+            "duration_minutes": {
+              "type": "integer",
+              "minimum": 15,
+              "maximum": 10080
+            }
+          },
           "additionalProperties": false
         }
       },

@@ -131,13 +131,23 @@
       "TIMEOUT_SECONDS": "transport"
     },
     "agent_runner.ci.area": {
-      "IMAGE_COPY_TIMEOUT": "transport"
+      "ATTEMPTS_MAX": "format",
+      "Area.retry": "transport",
+      "BACKOFF_MAX_S": "format",
+      "IMAGE_COPY_TIMEOUT": "transport",
+      "schedule_of": "format"
     },
     "agent_runner.ci.budgets": {
       "REPORT_TIMEOUT_S": "transport"
     },
     "agent_runner.ci.controller": {
-      "ARCHIVE_KEEP_S": "bound"
+      "ARCHIVE_KEEP_S": "bound",
+      "Controller._ask_retry": "transport",
+      "UNJUDGED_KEEP_S": "transport"
+    },
+    "agent_runner.ci.github": {
+      "AppGitHub.gate_due.read": "format",
+      "GATE_RUN_CREATED_S": "transport"
     },
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
@@ -333,6 +343,9 @@
     "agent_runner.selfcheck.check": {
       "JOIN_S": "transport"
     },
+    "agent_runner.sessions.desired": {
+      "vm_size_choice": "format"
+    },
     "agent_runner.sessions.lookahead": {
       "BACKOFF_S": "transport"
     },
@@ -429,6 +442,9 @@
       "DEFAULT_TIMEOUT": "transport",
       "MAX_TIMEOUT": "bound"
     },
+    "agent_runner.vm.device_class": {
+      "INTERVAL_S": "transport"
+    },
     "agent_runner.vm.golden": {
       "HEALTH_POLL_S": "transport",
       "HEALTH_TIMEOUT_S": "physics",
@@ -449,6 +465,9 @@
       "HEALTH_TIMEOUT_S": "physics",
       "SELFTEST_POLL_S": "transport",
       "_admission": "format"
+    },
+    "agent_runner.vm_size": {
+      "takes_budget": "format"
     },
     "agent_runner.vnc.requests": {
       "MARGIN_SECONDS": "transport"

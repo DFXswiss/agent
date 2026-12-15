@@ -41,7 +41,7 @@
               "openai",
               "google"
             ],
-            "description": "the provider family of the model (ADR-1027), named only while the feature multi_agent is on: claude or openrouter for a model of the catalog (claude when a Claude access may serve it), openai or google for a model of a relayed family (agent_hub.agents.programs.FAMILY_MODELS), whose only access is the caller's own api_key record of the family sealed to the central executor; absent while the feature is off"
+            "description": "the provider family of the model (ADR-1027), named only while the feature multi_agent is on: claude or openrouter for a model of the catalog (claude when a Claude access may serve it), openai or google for a model of a further program's family (agent_hub.agents.programs.FAMILY_MODELS), whose accesses are the caller's own records of the family - for openai its api_key and subscription records under the caller's CK like the first program's (owner decision of 2026-12-14), for google its api_key record sealed to the central executor; absent while the feature is off"
           },
           "model_id": {
             "$ref": "../common.json#/$defs/model_id"

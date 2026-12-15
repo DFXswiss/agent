@@ -2,8 +2,9 @@
 by. Pure functions, no database.
 
 **Signature** (`signature_valid`): GitHub signs the raw body with the hook's secret, HMAC SHA-256, and sends
-`X-Hub-Signature-256: sha256=<64 hex>`. The comparison is constant-time (`hmac.compare_digest`) against the digest
-of each active secret; a missing, malformed or wrong header verifies against none.
+`X-Hub-Signature-256: sha256=<64 hex>`; the key is the text pasted into GitHub's form, the secret's hex (`pasted_key`).
+The comparison is constant-time (`hmac.compare_digest`) against the digest of each active secret's key; a missing,
+malformed or wrong header verifies against none.
 
 **Fields** (`extract`): of the events in `EVENTS` only what routes the delivery - the action, the repository
 (`owner/name` in lower case, GitHub's names ignore case), the head commit, the pull request number and a state - and
@@ -13,8 +14,8 @@ the time the payload names (`sent_at`, for the lag). Everything else of the payl
   `<event>.pull_requests`, state its `conclusion`, else its `status`; time `completed_at`, else `started_at` of a check
   run, `updated_at` of the others.
 - `status`: head commit `sha`, state `state`, time `updated_at`.
-- `pull_request`, `pull_request_review`: head commit `pull_request.head.sha`, number `pull_request.number`, state
-  `pull_request.state`, time `pull_request.updated_at`.
+- `pull_request`, `pull_request_review`, `pull_request_review_comment`: head commit `pull_request.head.sha`, number
+  `pull_request.number`, state `pull_request.state`, time `pull_request.updated_at`.
 - `issue_comment`: number `issue.number` of a pull request's issue, time `comment.updated_at`.
 - `push`: head commit `after` (none for a deleted branch), time `head_commit.timestamp`.
 - `issues`: the repository only (ADR-1035: the count of open issues is read again).
@@ -45,6 +46,7 @@ EVENTS = frozenset(
         "status",
         "pull_request",
         "pull_request_review",
+        "pull_request_review_comment",
         "issue_comment",
         "push",
         "issues",
@@ -52,7 +54,8 @@ EVENTS = frozenset(
     }
 )
 """The events the platform subscribes to (the owner's checklist, ADR-798 A1.7; `issues` for the count of open issues of
-the repository overview, ADR-1035 section 3); any other is acknowledged and dropped."""
+the repository overview, ADR-1137 section 3; `pull_request_review_comment` for the hub's pull reader, ADR-1137
+section 3); any other is acknowledged and dropped."""
 PREFIX = "sha256="
 _HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _SHA_RE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
@@ -79,6 +82,12 @@ class Delivery:
 def digest(secret: bytes, body: bytes) -> str:
     """The `X-Hub-Signature-256` value GitHub sends for `body` signed with `secret`."""
     return PREFIX + hmac.new(secret, body, hashlib.sha256).hexdigest()
+
+
+def pasted_key(secret: bytes) -> bytes:
+    """The HMAC key GitHub signs with for a hook secret: the text the operator pasted into GitHub's form, which is the
+    secret's 64 hex characters as the hub answered them once (`POST /v1/platform/github-hooks`), never its raw bytes."""
+    return secret.hex().encode("ascii")
 
 
 def signature_valid(header: str | None, body: bytes, secrets: Iterable[bytes]) -> int | None:
@@ -208,6 +217,7 @@ _EXTRACT: dict[str, Callable[[str, Mapping[str, Any]], Delivery]] = {
     "status": _status,
     "pull_request": _pull,
     "pull_request_review": _pull,
+    "pull_request_review_comment": _pull,
     "issue_comment": _comment,
     "push": _push,
 }

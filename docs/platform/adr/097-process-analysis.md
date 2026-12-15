@@ -6,6 +6,7 @@ analysis reads only its own workgroup and the organization level like every sess
 workgroups in §7 are gone, and scope `org` analyses the organization level from the task's workgroup.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the central executor answers the read tools of a session on a platform device, checks every row of the answer and seals it under the session key, not the runner (§4a).
 Until then this decision holds as written.
+Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, "Optimize processes" of the organization (§6) stands on "Tasks" behind "Process analysis" instead of the start page.
 
 - [KONZEPT](../KONZEPT.md): [Idee 33](../KONZEPT.md#k-idee-33), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [A4](../KONZEPT.md#a-4), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -146,8 +147,8 @@ view, and a figure that is not of a workgroup cannot be bound to the read scope.
   widen a read).
   An audit row's `detail` reaches the model only as at most 16 flat tokens: keys `[a-z_]{1,32}`,
   values integers, booleans, null or strings of `[A-Za-z0-9_.:/+=-]` (at most 64 characters); anything else is
-  dropped, a `target_id` outside the token alphabet becomes null, an action of more than 64 characters or 4 segments
-  drops the row – a hub cannot hand sentences to the model through the audit (single words remain possible, as in
+  dropped, a `target_id` outside `[A-Za-z0-9_.:/@+=-]{1,128}` becomes null, an action of more than 64 characters or 4
+  segments drops the row – a hub cannot hand sentences to the model through the audit (single words remain possible, as in
   every metadata field).
   The hub chooses the at most 16 entries of a longer detail (§4): `event`, `reason`, `code`, `attempt` and `state`
   first, then the key the value of `reason` names when the detail has it (ADR-695 §10 point 6), then the others by key

@@ -48,8 +48,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.handover import runs
-from agent_hub.operations import dedupe
+from agent_hub.operations import dedupe, reviews
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.scheduler import load
@@ -191,9 +190,10 @@ def end_all(connection: Connection, task: TaskRow, sessions: list[Live], now: da
 
 def end_operations(connection: Connection, session_ids: list[UUID], now: datetime, effects: Effects) -> int:
     """The operations of the ended sessions (ADR-087 section 4): every one `accepted` or `executing` ends `failed` with
-    `device_failed` and frees its dedupe slot (its outcome on the lost device is unknown; a test run is cancelled), and
-    the slots of their `subagent.request` and `human.*` operations are freed (their results belong to the lost
-    session). Rows another transaction holds are left alone. The number of test runs ended."""
+    `device_failed` and frees its dedupe slot and its review claim (`reviews.release_ended`, ADR-1145; its outcome on
+    the lost device is unknown; a test run is cancelled), and the slots of their `subagent.request` and `human.*`
+    operations are freed (their results belong to the lost session). Rows another transaction holds are left alone. The
+    number of test runs ended."""
     ids = [str(item) for item in session_ids]
     found = connection.execute(
         "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, github_identity, triggered_by"
@@ -208,8 +208,7 @@ def end_operations(connection: Connection, session_ids: list[UUID], now: datetim
             (DEVICE_FAILED, now, ref.id),
         )
         add_transition(connection, ref.id, "failed", DEVICE_FAILED, at=now, by_id=None)
-        dedupe.release(connection, ref.id)
-        runs.ended(connection, ref.id, now)  # ADR-631 section 8: the workspace copy of a handed run is released
+        reviews.release_ended(connection, ref.id, now)  # its dedupe slot and its review claim (ADR-1145)
         audit_step(connection, ref, "failed", now, actor_kind="hub", actor_id=None, error_code=DEVICE_FAILED)
         effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
         effects.signal(

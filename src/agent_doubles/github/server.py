@@ -11,7 +11,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   requests (``GET …/pulls`` filters by ``state``, ``head``, ``base`` and sorts by ``sort``/``direction``;
   ``PATCH …/pulls/{number}`` changes ``title``, ``body`` and ``state``, HOT-30), issues
   (``GET …/issues``: issues and pull requests in issue form, filtered by ``state`` and ``labels``, sorted by
-  ``sort``/``direction``; ``GET``/``PATCH …/issues/{number}``, ``POST …/issues``) and issue comments. A repository
+  ``sort``/``direction``; ``GET``/``PATCH …/issues/{number}``, ``POST …/issues``, ``POST …/issues/{number}/labels``
+  adds labels, ADR-1145) and issue comments. A repository
   with ``has_issues: false`` answers the issue routes ``410 Issues are disabled for this repo`` (comments too, unless
   the number is a pull request).
 - Forks (HOT-33): ``GET``/``POST …/forks`` and ``POST …/merge-upstream`` as `agent_doubles.github.repos` describes
@@ -344,6 +345,7 @@ ROUTES = (
     Route("POST", "/repos/{owner}/{repo}/issues", "api", "create_issue"),
     Route("GET", "/repos/{owner}/{repo}/issues/{number}", "api", "get_issue"),
     Route("PATCH", "/repos/{owner}/{repo}/issues/{number}", "api", "update_issue"),
+    Route("POST", "/repos/{owner}/{repo}/issues/{number}/labels", "api", "add_labels"),
     Route("GET", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "list_comments"),
     Route("POST", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "create_comment"),
     Route("POST", "/credentials/revoke", "revoke", "revoke_credentials"),
@@ -457,6 +459,7 @@ BACKGROUND_PULLS = "BackgroundPulls"
 BACKGROUND_FIELDS = (
     "number state merged mergeable headRefName headRefOid headRepository { nameWithOwner }"
     " headRef { target { oid } } baseRefName baseRefOid baseRef { target { oid } }"
+    " title body changedFiles author { __typename }"
 )
 """The fields each pull request of that query reads (`agent_runner.github.pullbatch.FIELDS`)."""
 BACKGROUND_ALIAS_RE = re.compile(r"(p[0-9]+): pullRequest\(number: \$(n[0-9]+)\)")
@@ -2069,7 +2072,7 @@ class _Handler(DoubleHandler):
             error = {"type": "NOT_FOUND", "path": ["repository", "pullRequest"], "message": message}
             return 200, {"data": {"repository": {"pullRequest": None}}, "errors": [error]}, []
         mergeable, state = render.mergeability(repo, pull, repo.read_mergeability(pull))
-        head, base, _changes, _commits = render.pull_changes(repo, pull)
+        head, _base, _changes, _commits = render.pull_changes(repo, pull)
         token, errors = call.the_token, []
         commit: dict[str, Any] = {"oid": head}
         path = ["repository", "pullRequest", "commits", "nodes", 0, "commit"]
@@ -2101,7 +2104,7 @@ class _Handler(DoubleHandler):
             "headRefName": pull.head,
             "headRefOid": head,
             "baseRefName": pull.base,
-            "baseRefOid": base,
+            "baseRefOid": repo.recorded_base(pull),
             "commits": {"nodes": [{"commit": commit}] if head else []},
         }
         answer: dict[str, Any] = {"data": {"repository": {"pullRequest": node}}}
@@ -2171,10 +2174,11 @@ class _Handler(DoubleHandler):
         earlier = pull.mergeable_for if stale else None
         known = True if earlier is not None else repo.read_mergeability(pull)
         mergeable, _state = render.mergeability(repo, pull, known, None if earlier is None else earlier[1])
-        head, base, _changes, _commits = render.pull_changes(repo, pull)
+        head, _base, changes, _commits = render.pull_changes(repo, pull)
         source = pull.source or repo
         head_tip, base_tip = source.branch(pull.head), repo.branch(pull.base)
         merged = pull.merged_at is not None
+        author = self.double.world.users.get(pull.user.lower())
         return {
             "number": pull.number,
             "state": "MERGED" if merged else "OPEN" if pull.state == "open" else "CLOSED",
@@ -2185,8 +2189,13 @@ class _Handler(DoubleHandler):
             "headRepository": {"nameWithOwner": source.full_name},
             "headRef": None if head_tip is None else {"target": {"oid": head_tip}},
             "baseRefName": pull.base,
-            "baseRefOid": base,
+            "baseRefOid": repo.recorded_base(pull),
             "baseRef": None if base_tip is None else {"target": {"oid": base_tip}},
+            # GitHub's GraphQL answers an empty text as "" (REST as null) and the author's kind as its type name
+            "title": pull.title,
+            "body": pull.body or "",
+            "changedFiles": len(changes),
+            "author": {"__typename": "Bot" if author is not None and author.type == "Bot" else "User"},
         }
 
     def _review_threads(self, call: Call, variables: dict[str, Any]) -> Result:
@@ -2519,6 +2528,17 @@ class _Handler(DoubleHandler):
         if labels is not None:
             item.labels = labels
         return 200, render.issue(self.double.urls, world, call.the_repo, item), []
+
+    def _r_add_labels(self, call: Call) -> Result:
+        """`POST …/issues/{n}/labels {labels}`: the labels are added to those of the issue or pull request (ADR-1145:
+        the label `ci` before the platform's Review 1); the answer is every label it carries then."""
+        item = self._issue(call)
+        labels = self._label_names(call, call.json_body())
+        if labels is None:
+            raise not_a("labels", None, "an array of strings")
+        item.labels = [*item.labels, *(name for name in labels if name not in item.labels)]
+        item.updated = self.double.world.stamp()
+        return 200, [{"name": name} for name in item.labels], []
 
     def _r_list_comments(self, call: Call) -> Result:
         repo = call.the_repo

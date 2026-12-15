@@ -174,6 +174,8 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
    metrics_restart` (the worker threads of cancelled rounds may still run); both ask the daemon's check of itself for a
    restart (05-runner.md §1.1: `runner.alert self_restart`, stored, counted in `agent_runner_device_self_restarts_total`
    with the reasons `metrics_stuck` / `metrics_stalled`, at most three an hour, exit 75, launchd starts it).
+   The task `vm-class` asks the same way when the hub names another class of the device (reason `vm_class`,
+   `runner.vm_class changed`); that restart is planned and raises no alert.
    While that
    bound holds the restart back the watchdog pauses (`runner.alert metrics_paused reason=<reason>`): no new round, so at
    most three cancelled rounds can leave a thread behind, and the restart is asked for again every 15 s; textfile and
@@ -251,6 +253,10 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
 - Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `replay`; hub textfile, ADR-798 addendum 1) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
   - Type: counter / gauge
   - Labels: `event` / `reason` / –
+- Metric: `agent_hub_github_handoff_failures_total` (stored GitHub webhook deliveries whose hand-off to the pull reader failed and was rolled back alone, by event; a line per event the hand-off takes, 0 without a failure;
+  `hub.github_delivery_count` outcome `handoff_failed`, hub migration `20261214184152_handoff_failed_count`; hub textfile, ADR-1137 section 3; Grafana rule `agent-hub-github-handoff-failed`)
+  - Type: counter
+  - Labels: `event`
 - Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
   nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on;
@@ -340,7 +346,7 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
   - Type: counter
   - Labels: –
 - Metric: `agent_runner_device_self_check_failures_total` (probes of the runner's check of itself the system refused: `threads`, `threads_in_system`, `open_files`, `open_files_in_system`, `processes`, and rounds whose process memory was above 4 GiB: `memory`; one minute of refusals of `threads`, `open_files` or `memory` ends the daemon for a restart, 05-runner.md §1.1;
-  alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, and the ones the watchdog of the sampling round asked for, reasons `metrics_stalled` and `metrics_stuck` (§2), over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write)
+  alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, and the ones the watchdog of the sampling round asked for, reasons `metrics_stalled`, `metrics_stuck` (§2) and `vm_class` (planned), over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write)
   - Type: counter
   - Labels: `reason`
 - Metric: `agent_runner_device_model_spend_usd` (platform key, daily; target of ADR-538, rule E-62: measured by the central executor from step P2, not by a runner device of the platform)
@@ -413,6 +419,18 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
   These spans bound what the charts load, not what is stored (rule [E-66](../KONZEPT.md#e-66),
   [ADR-111](../adr/111-bounded-hub-storage.md) §7): older raw samples move into `metric_sample_removed`, older rollups
   into `metric_rollup_removed` (`02-data-model.md` §2.10), which no API reads.
+  Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_archives`): a raw sample its bucket's
+  rollup took in (it counts and was received by `metric_rollup.received_through`) is deleted without a copy; only the
+  others move into `metric_sample_removed`.
+- The same pass sums the 5-minute rollups of devices, sessions and work VMs into two-hour buckets, `metric_rollup_2h`
+  (`02-data-model.md` §2.8, migration `20261214200254_metric_rollup_2h`), which the long ranges of §6.3 read.
+  In the transaction of the rollups it recomputes every two-hour bucket a sample received since its cursor touches (`rollup.COARSE_FILL`).
+  It back-fills the history before the table in steps of two days of 5-minute rollups per pass, backwards from the bucket of its first run (`rollup.backfill_coarse`).
+  The bound `metric_rollup_cursor.coarse_before` moves in the transaction of the rows it covers, so a pass that fails leaves it where it was and the next pass does the same step again.
+  A reader uses the two-hour rows only from that bound on; no job deletes one.
+- The same pass keeps, per device and step of 300, 1800, 7200 and 21600 s, the device's averaged CPU and memory over the step, `device_capacity_step` (`02-data-model.md` §2.8, migration `20261214230136_device_capacity_step`), which the free capacity of §6.3 reads.
+  It computes a step by the chart's own expression over the device's 5-minute rollups of the step, recomputes every step a received sample touches (`rollup.STEP_FILL`) and back-fills the history the same way as the two-hour rollups, with its own bound `metric_rollup_cursor.steps_before` (`rollup.backfill_steps`).
+  No job deletes such a row.
 - The same pass folds the rollups of sessions and work VMs that became final into `metric_total` (CPU and memory per
   entity, kept after the rollups) and adds their network egress to `reservation_counter`; raw samples leave the live
   table only up to what was folded, none before the first fold (ADR-477 §2 and §7).
@@ -469,7 +487,7 @@ task tab "CI" opens the same timeline (06-web.md §5.6a), and by its audit row `
 `job_id`); `agent-platform test show <j-…> --task <task>` gives it with `job` null (a CI job has no `workvm.run`
 event).
 The runner's window of a test run's or CI check's job is the job's own start (when the helper started it, not
-when the run was requested) and its end, taken before the log capture.
+when the run was requested) and its end, taken before the VM is deleted.
 A timeline reaches the hub
 a few seconds after the job's end: the web reads a missing one again ("Reload", or when it is opened again).
 
@@ -563,6 +581,13 @@ Alert rules (all `severity` + `component="agent-platform"`):
 - Rule: `agent-hub-database-per-task` (HOT-37, ADR-111 §4)
   - Expression (sketch): `max by (server) (agent_hub_database_bytes_per_active_task) > 50 MiB` - the hub's own textfile `agent_hub.prom` (`AGENT_HUB_TEXTFILE_DIR`, `agent_hub.storage.textfile`)
   - For: 30m
+- Rule: `agent-hub-pulls-read-slow` (ADR-1137 §7)
+  - Expression (sketch): `histogram_quantile(0.95, sum by (server, route, le) (rate(agent_hub_pulls_read_seconds_bucket[10m]))) > 0.1` - the reads of the core pull requests, in `agent_hub.prom`
+    This alarm at the 95th percentile is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
+  - For: 10m
+- Rule: `agent-hub-database-growth` (warning, task 01a2699c)
+  - Expression (sketch): `max by (server) (agent_hub_database_bytes - agent_hub_database_bytes offset 24h) > 2 GiB` - two samples of the hub's textfile 24 h apart; the expected rate and its basis: runbook `hub-storage.md` section 5
+  - For: 60m
 - Rule: `agent-hub-data-volume-warning` (ADR-111 addendum 2026-12-07)
   - Expression (sketch): `max by (server) (agent_hub_data_volume_used_ratio) > 0.8` - `statvfs` of `AGENT_HUB_DATA_VOLUME_DIR`, in `agent_hub.prom`
   - For: 10m
@@ -580,6 +605,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
   - For: 0m
 - Rule: `agent-hub-github-hook-silent` (warning, ADR-1051)
   - Expression (sketch): `max by (server, owner) (agent_hub_github_hook_silent_seconds) > 1800` - an owner's active hooks had no delivery for 30 minutes while it has open pull requests (log line `runner.alert github_webhook_silent`)
+  - For: 0m
+- Rule: `agent-hub-github-handoff-failed` (warning, ADR-1137)
+  - Expression (sketch): `sum by (server, event) (increase(agent_hub_github_handoff_failures_total[15m])) > 0` - the hand-off of a stored webhook delivery to the pull reader failed and was rolled back alone; the reconciliation corrects the core pull requests within 60 seconds (hub log line `pulls.handoff event= seq= failed` names the delivery and the error's type)
   - For: 0m
 - Rule: `agent-hub-github-budget-person-held` (critical, ADR-1051)
   - Expression (sketch): `max by (server, identity, resource) (agent_hub_github_budget_held{lane=~"read|write"}) > 0` - a step a person waits for was held for GitHub's quota in the last 15 minutes (the executor's log line and audit row `runner.alert github_person_held` name the identity and the longest hold)
@@ -600,7 +628,7 @@ Alert rules (all `severity` + `component="agent-platform"`):
   - Expression (sketch): `sum by (server)(increase(agent_runner_workvm_step_failures_total[10m])) > 100` (one VM whose every step fails makes about 50; log lines `runner.workvm step_failed` name step, VM, error type and place)
   - For: 0m
 - Rule: `agent-runner-self-check-failed` (critical)
-  - Expression (sketch): `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total[15m])) > 0` (log lines `runner.alert pass_failing area=selfcheck` and `self_restart` name the reason)
+  - Expression (sketch): `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total{reason!="vm_class"}[15m])) > 0` (log lines `runner.alert pass_failing area=selfcheck` and `self_restart` name the reason; a restart for a new class of the device, reason `vm_class`, is planned and left out)
   - For: 0m
 - Rule: `agent-runner-agent-start-timeout` (HOT-42)
   - Expression (sketch): `sum by (server)(increase(agent_runner_device_start_timeouts_total[15m])) > 0` (log line `runner.session agent_start_timeout` names the session)
@@ -824,6 +852,71 @@ Names of orgs, workgroups and members are end-to-end
 encrypted; the web shows one only where the admin decrypts it itself (`06-web.md` §7.6).
 The screen reads the
 overview again every 15 s while it is visible (the sampling interval); ages count every second as in §6.
+
+### 6.3 Device capacity charts (feature `device_capacity_charts`)
+
+The monitoring page of an organization shows two charts in the form of the page "My subscriptions": the free device capacity over time ("Netto frei im Verlauf") and who used how much runner capacity ("Wer hat wie viel genutzt").
+Both belong to the hub switch `device_capacity_charts` of `src/agent_hub/features.json` (ADR-906 §11).
+While it is off, the hub is built without their two routes, which then answer like any unknown path (`404 not_found`), and the web client, which reads the switch in `features` of `GET /v1/config`, shows neither chart.
+The hub computes every figure; the web client only formats it (percent, core hours, times).
+API: `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-usage` (`03-api.md` §4.11).
+
+**Ranges.**
+Both routes take `range`, one of `1h`, `5h`, `24h`, `7d`, `30d`, `90d`, with the steps of the chart of "My subscriptions": 300 s for `1h`, `5h` and `24h`, 1800 s for `7d`, 7200 s for `30d` and 21600 s for `90d` (`agent_hub.monitoring.capacity.RANGES`).
+The hub answers the window of the range that ends with the step holding its clock, `[to - length, to)`, as `GET /v1/monitoring/series` does with its ranges (`range_window`).
+A window that starts within the raw retention (7 h: `1h`, `5h`) is read from the raw samples, every longer one from the rollups (`rollup` of the answer, `agent_hub.monitoring.read.rolled_up`).
+A rollup bucket exists once the rollup job's pass after it ran (§4), so both routes read the part of a rolled-up window after the bucket the pass reached from the raw samples: the free capacity groups them into the 5-minute rollup rows that pass will write (`agent_hub.monitoring.rollup.raw_buckets`, the same expressions and types), so a step gives exactly the same figure before and after the pass.
+Every step is a whole number of 5-minute buckets, and the steps of `30d` and `90d` are whole two-hour buckets.
+The free capacity of `24h`, `7d`, `30d` and `90d` is read from the device steps `device_capacity_step` (§4) from where their back-fill reached on up to the step that holds the bucket the rollup pass reached, one stored row per device and step (`agent_hub.monitoring.capacity.device_plan`); that step is summed from the 5-minute rollups up to the bucket and from the raw samples after it.
+Before that bound, and for `30d`, it is read from the two-hour rollups `metric_rollup_2h` (§4) where the steps are whole two-hour buckets and their back-fill reached, else from the 5-minute rollups.
+A step read from the device steps, from the two-hour rollups or from the 5-minute rollups is the same figure, bit for bit: a device step is computed by the expression a step summed from the 5-minute rollups uses.
+The runner usage reads the raw samples after the bucket the rollup pass reached, before it the two-hour rollups for the whole two-hour buckets from that back-fill bound on and the 5-minute rollups for the rest (`usage_plan`).
+It reads them per person and bucket, never per session (`agent_hub.monitoring.capacity.measured`, migration `20261215032233_runner_usage`).
+The whole two-hour buckets come from `runner_usage_day` for the whole UTC days among them and from `runner_usage_2h` for the rest, the per-workgroup, per-person and per-kind sums of the two-hour rollups; the 5-minute edges from `metric_rollup` with each entity's person and workgroup from `runner_usage_entity`; the raw part from the raw samples of that part only.
+How many sessions and work VMs of a person measured CPU in the window follows from the first and the last measured 5-minute bucket of each entity in `runner_usage_entity`, counted per day of the last bucket in `runner_usage_last` for the days after the window's start.
+An entity measured in the rolled-up part when its first bucket lies before that part's end and its last at or after the window's start; one that measured both before the window and at or after the part's end is looked up in its rollups inside the part (it may have paused over the whole of it); an entity of the raw part counts once.
+The rollup pass keeps the four tables for every bucket a received sample touches and back-fills them in bounded, restartable steps behind the two-hour rollups (`usage_before`); until the back-fill reached a window's start, that window is read per session as before (`measured_entities`).
+Both reads give the same people with the same figures for samples within the lifetime of their session plus one bucket (`SESSION_GRACE`) and a work VM that keeps its session; the per-session read takes a session by its lifetime and grace also in the rolled-up parts, the per-person read only in the raw part.
+A two-hour row holds sums, never averages, in `numeric`: per gauge the samples that measured it and the sum of each 5-minute average times its samples, so a step summed from either table gives exactly the same figure.
+Both routes are held to the bound of 100 ms for every single request at the hub (CONTRIBUTING.md, "Every hub call within 100 ms"); a median is no bound, so a measurement of them names the slowest single request of each series.
+Both were measured as ADR-1191 section 2 asks, up to the last byte: the hub app served by uvicorn on loopback, each request timed by an HTTP client from sending it to reading the last byte of the answer, with the client's signature check outside the timed part and no contract check.
+The series ran one warm request and then 20 requests per range, on a work VM of 4 CPUs with PostgreSQL 16 after `VACUUM ANALYZE` and `CHECKPOINT`, on synthetic data of 90 days (follow-up of #1234).
+The runner usage with 5 000, 24 000 and 150 000 sessions of 20 people (5 to 115 minutes each, a work VM for every third session, 300 running) took at most 20, 24 and 23 ms in its slowest single request of any range.
+The free capacity with 50 and 200 devices (5-minute rollups of 90 days, raw samples of 7 hours) took at most 17 and 50 ms, the slowest of them `5h` with 200 devices, which averages some 240 000 raw samples.
+There is no forecast part.
+
+**Free device capacity (chart 1).**
+The devices are those that were devices of the organization at that time (`agent_hub.monitoring.capacity.members`): every device member of the organization with a membership that meets the window and that was not retired before it, in the order of the device list, at most its cap (`devices_truncated`).
+They are its own devices and the platform devices assigned to its workgroups, which the log makes members at their first assignment.
+Each membership of a device runs from the receipt of the log entry that made it a member to the receipt of the entry that removed it: `hub.membership_entry.received_at` of `joined_seq` and `removed_seq` of its row in `hub.org_member_span`, one row per membership (02-data-model.md), so a device that left and joined again has a row for each.
+A device counts only in the steps that lie wholly within one of its memberships and that start before it was retired (`device.retired_at`, ADR-1006; a retired device is refused and sends nothing after); a membership whose removal entry is not stored is left out, never taken as still running.
+So a step already past never changes when a device leaves later, and the organization never sees what a device measured while it was not its device - also not in the step of its removal or of its joining, nor in the gap between two memberships (`Member.steps`).
+Per device and step the hub reads the device's own samples (entity `device`): the CPU in use, `cpu_ratio` (1.0 = one core), and the memory in use, `mem_used_bytes` against `mem_limit_bytes` (the RAM of the whole device), each averaged over the step as `GET /v1/monitoring/series` averages a gauge (the rollups weighted by their sample count).
+The CPU utilisation is the averaged `cpu_ratio` over the device's CPUs (`cpus` of its reported capacity, the CPU share of the platform overview, §6.2); the RAM utilisation is the averaged used memory over the averaged present memory.
+Both are shares 0..1 by the one rule `agent_hub.monitoring.read.share` (null without both values, without a positive whole or when the used value exceeds it).
+The owner's formula (2026-12-14), in one pure function each (`agent_hub.monitoring.capacity.device_free` and `total_free`), so it changes in one place:
+- free CPU share = 1 - CPU utilisation, free RAM share = 1 - RAM utilisation;
+- device free = free CPU share x free RAM share, so a device whose CPU or RAM is at 100 % is 0;
+- total free = the product of the device-free values of every device available in the step, shown in percent 0..100.
+A device is available in a step when it sent a device sample in that step: its runner was up and measuring then.
+The hub keeps no history of the presence itself (`hub.device_presence` holds only the newest heartbeat), and a runner samples its device every 15 s while it runs, so the samples are the stored record of when a device was there.
+A device without a sample in a step is not available in it and is left out of that step's product.
+Gaps: a step in which no device is available is null; a step in which an available device has no figure (its sample measured no CPU or no memory, its capacity names no `cpus`, or a share is null by the rule above) is null as a whole, never 0 and never 100, because the product without that device would claim it free.
+The answer also names, per device, its own device-free value per step (null where it was not available or had no figure), and per step how many devices were available.
+The chart draws a line per device only for at most 3 devices (`DEVICE_LINES` of the web and of `agent_hub.monitoring.capacity`); with more devices listed the hub leaves every device's points out and says so (`device_points` false, each `points` empty), so the answer holds at most 3 devices times the window's steps of device points beside the total.
+
+**Runner capacity per person (chart 2).**
+The measured CPU of the sessions and work VMs (test runs included) of the organization in the window, per person: CPU core-seconds, the CPU in cores (`cpu_ratio`) integrated over the time its samples cover.
+The integral is the rule of a task's consumption (ADR-477 §2, `agent_hub.monitoring.rollup.FIGURES`): each raw sample covers 15 s, each rollup bucket its samples' 15 s each, at most 300 s.
+A session counts for its owner (`hub.session.owner_id`), a work VM for the owner of its session (`agent_hub.monitoring.rollup.owners`: the session of its newest raw sample, else the one its totals were folded for).
+The samples of a work VM that did not run are left out (`RAN`, §4).
+A session counts by its lifetime, as the window takes it, with one 5-minute bucket of grace after its end (`SESSION_GRACE`, a runner clock ahead of the hub's).
+The per-session read (`measured_entities`) applies that lifetime in every part of the window: a part read from one table that starts more than the grace after the session ended is not read for it.
+The per-person read (`measured`) applies it only in the raw part, so once the back-fill reached the window, samples stamped later than a session's end plus the grace count in the rolled-up parts.
+A workgroup VM is no person's: the sessions in it are counted by their own measurement (the session's cgroup), the VM's host cost is not split.
+Only sessions of workgroups the caller reads (`wg:read`) count, as in the overview's session list; their work VMs follow their session.
+The per-person sums are one pure function (`agent_hub.monitoring.capacity.people_of`): the persons with any measured CPU in the window, each with its core-seconds, the seconds measured, the core-seconds of its sessions and of its work VMs, the number of its sessions and work VMs, its mean cores over the window and its share of everybody's core-seconds.
+Nothing measured is null, never 0: a person without a measured CPU value is not listed, and the total's core-seconds are null when nobody has one.
 
 ## 7. Tests
 

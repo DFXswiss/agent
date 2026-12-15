@@ -63,6 +63,7 @@ import type { TasksContext } from './pull';
 import { pullEvents } from './pull';
 import type { AgentTriple } from './combination';
 import { deriveTitle } from './title';
+import { putTaskReader } from '../work/reader';
 
 /** Prompts are 1–65 536 characters (`contracts/events/prompt.json`). */
 export const PROMPT_MAX = 65536;
@@ -109,6 +110,22 @@ export function writableWorkgroups(state: OrgState | null, userId: string | null
   return [...state.workgroups.keys()]
     .filter((wg) => state.canWriteWg(userId, wg))
     .sort((a, b) => Number(b === state.defaultWg) - Number(a === state.defaultWg) || Number(a > b) - Number(a < b));
+}
+
+/**
+ * "New task" while the start page of net free is on (ADR-1189), whose page has no composer: the workgroup the start
+ * page's composer preselected – the default workgroup when the user may write it, else the first one they may write
+ * (`writableWorkgroups`) – and the address of its page with "New task" open (`?new=1`); null for a user who may write
+ * no workgroup. The start page's address `?new=1` and the empty state of the landing page of the tasks lead there.
+ */
+export function newTaskTarget(
+  org: string,
+  state: OrgState | null,
+  userId: string | null,
+): { readonly wg: string; readonly to: string } | null {
+  const wg = writableWorkgroups(state, userId)[0];
+  if (wg === undefined) return null;
+  return { wg, to: `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}?new=1` };
 }
 
 /** A prompt the composer may send: not only whitespace and at most `PROMPT_MAX` characters. */
@@ -525,6 +542,8 @@ export async function loadTask(context: TasksContext, task: string): Promise<Tas
   // an answer after a sign-out writes nothing into the next user's store (KOR-11: reloads run after every reconnect)
   if (context.store.generation !== generation) return body.task;
   putTasks(context.store, [body.task]);
+  // the per-reader object of the task (work management, ADR-906 section 11; absent while the switch is off)
+  putTaskReader(context.store, body, body.task.task_id);
   // the task's newest model switch (an older hub names none; `core/credentials/switches.ts` checks its form)
   putModelSwitch(context.store, body.task.task_id, body.model_switch ?? null);
   // a malformed record, or one of another task, is ignored (never half-applied)

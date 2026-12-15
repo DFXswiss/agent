@@ -13,8 +13,11 @@
 // feature, which runs only while the feature is on (`core/work/features.ts`); a test keeps every other module of the
 // client from naming such a kind (`tests/core/work/kinds.test.ts`).
 import type { PlatformConfig } from '../config/check';
-import { featureOn, MILESTONES, WORK_MANAGEMENT } from './features';
+import { AUTO_FIX_CONFLICTS, featureOn, MILESTONES, WORK_MANAGEMENT } from './features';
 
+/** The chat line of the hub's order "fix merge conflicts" (ADR-1088 section 10): other modules name it by this
+ *  constant, never by its text. */
+export const PR_FIX_INSTRUCTION = 'pr.fix_instruction';
 /** The title and goal of a milestone (ADR-1049 section 2): the code of milestones names the kind through this. */
 export const MILESTONE_PROFILE = 'milestone.profile';
 /** The text of one checklist item of a milestone (ADR-1049 section 2). */
@@ -22,6 +25,7 @@ export const MILESTONE_ITEM = 'milestone.item';
 
 /** The sealed event kinds that belong to a feature: the kind and its feature. */
 export const KIND_FEATURES: Readonly<Record<string, string>> = {
+  [PR_FIX_INSTRUCTION]: AUTO_FIX_CONFLICTS,
   // a saved filter (ADR-906 section 6)
   'filter.profile': WORK_MANAGEMENT,
   // the names of a workflow with its statuses and transitions and of a resolution (ADR-906 section 1)
@@ -30,9 +34,13 @@ export const KIND_FEATURES: Readonly<Record<string, string>> = {
   // the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
   'type.profile': WORK_MANAGEMENT,
   'topic.key': WORK_MANAGEMENT,
+  // the names of a board and its columns and its quick filters (ADR-906 section 3)
+  'board.profile': WORK_MANAGEMENT,
   // the title and goal of a milestone and its checklist texts (ADR-1049 section 2)
   [MILESTONE_PROFILE]: MILESTONES,
   [MILESTONE_ITEM]: MILESTONES,
+  // the note of a work log (ADR-906 section 9)
+  'task.worklog': WORK_MANAGEMENT,
 };
 
 /** Whether the hub with this configuration takes and answers events of `kind`. */

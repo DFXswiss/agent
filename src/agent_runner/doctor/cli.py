@@ -238,7 +238,7 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
     capacity = capacity_module.compute(
         physical_mib=physical,
         reserve_mib=config.memory_reserve_mib,
-        vm_memory_mib=config.vm_memory_mib,
+        vm_memory_mib=config.vm_pool_memory_mib,
         vms=slots,
     )
     out.fact("status.pool", {"size": config.pool_size, "ready": capacity.pool_ready})
@@ -407,6 +407,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_golden_disk(facts),
         checks.check_landlock(facts, config.home / "golden"),
         checks.check_login_cli(config, daemon_path(config, ctx), options.login_timeout),
+        checks.check_program_login_cli(config, daemon_path(config, ctx), options.login_timeout),
         checks.check_hardware_only(
             # set in either source counts: an empty value of the plist does not hide the caller's
             {**ctx.host.env, **{name: value for name, value in daemon_env(config, ctx).items() if value}},

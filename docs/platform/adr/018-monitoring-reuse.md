@@ -32,6 +32,8 @@ None (DESIGN §25.12 "monitoring adapters" is compatible).
 The raw samples are kept 7 h since HOT-37 (`RAW_RETENTION`), not 48 h; since rule [E-66](../KONZEPT.md#e-66)
 (2026-12-08) that is the span of the live table the charts read, and older samples move into
 `hub.metric_sample_removed` ([ADR-111](111-bounded-hub-storage.md) §7).
+Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_archives`, ADR-111 addendum B): a sample
+its bucket's rollup took in is deleted without a copy; only the others move into `hub.metric_sample_removed`.
 Owner's decision of 2026-12-04 ("Kann nicht
 sein, dass irgendwas im Frontend berechnet wird, was ins Backend gehört."): the figures the web UI and the agent tool
 show are computed once, by the hub (`08-monitoring.md` §6, `contracts/changes/M6-FIGURES.md`) - the network rates of

@@ -3,6 +3,7 @@
 // run, the truncated output, the runtime sum of a session and a task (a stopped VM ends its running time), its h/min/s
 // text, the memoized selectors and the panel phases (also an implicit start and a stopped VM).
 import { describe, expect, it } from 'vitest';
+import { isStoredLog } from '../../../src/core/chat/shape';
 import {
   formatRuntime,
   latestRuns,
@@ -11,6 +12,7 @@ import {
   parseWorkvmState,
   selectWorkvmRequests,
   selectWorkvmStates,
+  sizeText,
   START_TARGET_MS,
   workvmPanel,
   workvmRuntime,
@@ -69,7 +71,20 @@ describe('parseWorkvmRun', () => {
     expect(parseWorkvmRun({ ...run(), log: null })).not.toBeNull();
   });
 
+  it('accepts the log reference since the ADR-080 addendum: the size and where the output stays', () => {
+    for (const kept of ['machine', 'nowhere']) {
+      expect(parseWorkvmRun({ ...run(), log: { bytes: 70_000, kept } })).not.toBeNull();
+    }
+    const stored = { object_id: OBJECT, bytes: 1, stored_bytes: 1, truncated: false };
+    expect(isStoredLog(stored)).toBe(true);
+    expect(isStoredLog({ bytes: 1, kept: 'nowhere' })).toBe(false);
+  });
+
   it.each([
+    ['kept at the hub', { bytes: 1, kept: 'hub' }],
+    ['without its place', { bytes: 1 }],
+    ['with negative bytes', { bytes: -1, kept: 'nowhere' }],
+    ['with a stored size beside its place', { bytes: 1, kept: 'machine', stored_bytes: 1 }],
     ['not an object', 'x'],
     ['a missing field', { object_id: OBJECT, bytes: 1, stored_bytes: 1 }],
     ['an extra field', { object_id: OBJECT, bytes: 1, stored_bytes: 1, truncated: false, more: 1 }],
@@ -139,6 +154,15 @@ describe('parseWorkvmState', () => {
     ['a missing runtime', (({ runtime_ms: _, ...rest }) => rest)(vmState())],
   ])('refuses %s', (_, body) => {
     expect(parseWorkvmState(body)).toBeNull();
+  });
+});
+
+describe('sizeText', () => {
+  it('names an old size by its label, a VM of the packages by its cores, and no cores as zero', () => {
+    expect(sizeText({ size: 'large', cpus: 8 })).toEqual({ key: 'workvm.state.size.large', values: {} });
+    expect(sizeText({ cpus: 2 })).toEqual({ key: 'workvm.state.size.cores', values: { cpus: 2 } });
+    // a record that names neither (the type allows it): zero cores rather than a missing value in the sentence
+    expect(sizeText({})).toEqual({ key: 'workvm.state.size.cores', values: { cpus: 0 } });
   });
 });
 

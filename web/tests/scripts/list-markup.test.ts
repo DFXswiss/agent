@@ -80,9 +80,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   // the public landing page (06-web.md section 2.4a): fixed texts of the catalog, nothing of a user
   'src/ui/screens/landing/LandingScreen.tsx': {
     count: 5,
-    reason: 'the static anchors, steps, feature cards and points of the landing page',
+    reason: 'static anchors, steps, feature cards and points of the landing page',
   },
-  'src/ui/screens/landing/LandingFooter.tsx': { count: 1, reason: 'the fixed entries of the DFX footer' },
+  // the public page of the offers and prices (06-web.md section 2.4b): fixed texts and the fixed presets, nothing of a
+  // user; the sizes of the route stand in the calm `ResponsiveTable`, the figures in the calm `Overview`
+  'src/ui/screens/offers/OffersScreen.tsx': { count: 1, reason: 'the three environments an agent gets' },
+  'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven RAM presets of the calculator' },
   'src/ui/screens/landing/art.tsx': { count: 1, reason: 'the three subagents of the hero picture' },
   'src/ui/screens/errors/Unsupported.tsx': { count: 1, reason: 'the list of supported browsers (static)' },
   'src/ui/screens/wg-settings/WgSettingsScreen.tsx': {
@@ -122,6 +125,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the first tasks of other workgroups that worked on one pull request (at most OTHERS_SHOWN, 10; the rest is one ' +
       'counted line), only on request',
+  },
+  'src/ui/pulls/Person.tsx': {
+    count: 1,
+    reason:
+      'native <option>s of the responsible person of one pull-request link: the members of the org (its membership, ' +
+      'complete by design like the person of a task in TicketForm; PR-AGE-RESPONSIBLE)',
   },
   'src/ui/pulls/PullRow.tsx': {
     count: 3,
@@ -287,6 +296,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'WindowedList (task.links)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
+  'src/ui/screens/task/glance/GlancePulls.tsx': {
+    count: 1,
+    reason:
+      'the stages of one pull request: the branches of its release flow after its base (closed list of ' +
+      'src/agent_hub/pulls/core_repos.json, at most three); its pull requests are an OverviewList and the ' +
+      'WindowedList task.glance.pulls',
+  },
   'src/ui/screens/devices/DeviceCard.tsx': {
     count: 2,
     reason:
@@ -352,7 +368,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/settings/sections/model/index.tsx': {
     count: 3,
-    reason: 'the fixed access kinds, the models of the catalog for one access kind and the fixed fields of a key',
+    reason:
+      'the fixed access kinds, the models of the catalog for one access kind (one ModelOptions for both model rows, ' +
+      'main agent and subagents, ADR-1032) and the two fallback settings (ADR-081 section 1)',
   },
   'src/ui/charts/DataTable.tsx': {
     count: 3,
@@ -397,6 +415,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'lines of a clipped diff (useClipped: at most 20 000 characters at a time)',
   },
+  // the shared parts of work management (ADR-906 section 10, WM-06)
+  'src/ui/work/DragDrop.tsx': {
+    count: 2,
+    reason:
+      'the six dots of the drag handle and the targets of "Move to …" (the targets of one place: the three ' +
+      'categories of a status, the columns of a board, at most ten)',
+  },
+  'src/ui/work/KeyText.tsx': {
+    count: 1,
+    reason: 'the pieces of one sealed text around its keys (bounded by the text, at most the size of one event)',
+  },
+  'src/ui/work/TypeIcon.tsx': { count: 1, reason: 'the four bars of the priority signal' },
+  'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
   'src/ui/screens/members/Chips.tsx': {
     count: 1,
     reason: 'workgroup chips of one row: the first 8, the rest (bounded by the org workgroups) on request',
@@ -649,9 +680,17 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the models of one provider family (the hub lists at most 256, ADR-641, ADR-1027)',
   },
-  'src/ui/screens/repos/ManageScreen.tsx': {
+  'src/ui/screens/wg-settings/MacBookingSection.tsx': {
+    count: 2,
+    reason:
+      'native <option>s of the live sessions of the workgroup that can take the Mac, to book it and to give it to ' +
+      'another one (the hub lists at most 200, workgroup-mac-booking.response, ADR-1106)',
+  },
+  'src/ui/vm/VmCpusSelect.tsx': {
     count: 1,
-    reason: 'native <option>s of the writable workgroups (administrative grants); the watches are a FullListPage',
+    reason:
+      'native <option>s of the VM sizes on offer (VM_CPUS of core/vmsize.ts, the five sizes of the class sold in ' +
+      'contracts/vm/packages.json: a closed set, ADR-1085)',
   },
   'src/ui/screens/repos/parts.tsx': {
     count: 1,

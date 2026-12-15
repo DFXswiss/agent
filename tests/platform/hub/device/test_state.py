@@ -27,17 +27,18 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "credentials_changed": [],
     "quota_poll_owners": [],
     "platform_budget": None,
-    "billing": {"api": 2, "active": False, "orgs": {}},  # 2: reservations of every device (ADR-477 section 7)
+    "billing": {"api": 3, "active": False, "orgs": {}},  # 3: runtime items without a size name (VM packages)
     "github_defaults": [],
     "github_enablement": [],
-    # KOR-50, 3: session_wait cause (HOT-52), 4: cause model_retry (FIX-02); dfx_keys only for the issuer, dfx_key_held
-    "model_fallback": {"api": 4},
+    # KOR-50, 3: session_wait cause (HOT-52), 4: cause model_retry (FIX-02), 5: record_version of a refusal (ADR-818
+    # section 6 amendment 2026-12-14); dfx_keys only for the issuer, dfx_key_held
+    "model_fallback": {"api": 5},
     # only for org devices
     "prompt_queue": {"via_agent": [], "withdrawn": []},
     "failover_seconds": 300,  # ADR-087
     "failovers": [],
     "limits": {
-        "api": 2,  # ADR-983: the hub takes `label_ci` in a registration
+        "api": 3,  # ADR-983: the hub takes `label_ci` in a registration; ADR-1145: and `review_once`
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -46,7 +47,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
     # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8)
-    "subscriptions": {"api": 6, "shared": [], "duplicates": []},
+    "subscriptions": {"api": 7, "shared": [], "duplicates": []},
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,
@@ -54,6 +55,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "task_modes": {"api": 1, "tasks": {}},  # KOR-75
     "monitor": {"api": 1, "runs": [], "wakes": [], "notices": [], "turns": []},  # ADR-940 (notices, turns: P3)
     "restore_reports": True,  # agent_hub.contexts.start_failures
+    "mac_bookings": [],  # ADR-1106: the switch `mac_booking` (`src/agent_hub/features.json`)
     # ADR-111 addendum "a refused checkpoint stores nothing": the object limits; `size` of a chunk is accepted
     # ADR-072 addendum 2026-12-12: api 2, the restore outcome from git; what a checkpoint leaves out (no pictures)
     "contexts": {
@@ -73,6 +75,23 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "renewals": [],
     },
     "queue_move": {"api": 1},  # ADR-953 decision 4: always, also without the gate of ADR-631
+    # CI-RETRY: the hub's retry schedule of the CI controller's checks, always (`agent_hub.capacity.ci_retry`)
+    "ci_retry": {
+        "api": 1,
+        "attempts": 3,
+        "backoff_s": [60, 300],
+        "reasons": [
+            "workvm_unavailable",
+            "upstream_error",
+            "device_short",
+            "volume_failed",
+            "timeout",
+            "vm_lost",
+            "transfer_failed",
+            "start_failed",
+            "runner_restarted",
+        ],
+    },
 }
 
 
@@ -88,7 +107,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 2,
+        "api": 3,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -133,6 +152,9 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "assigned": [],
         "rotation_pending": [],
         **EMPTY_SECTIONS,
+        # the class of the device, also without sessions: none for a device just enrolled, which has reported no
+        # hardware name yet (ADR-1085 D15, fail closed)
+        "vm_class": None,
         "hub_time": "2026-11-21T12:00:00.123Z",
     }
     fleet.execute("INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 41)", device.id)

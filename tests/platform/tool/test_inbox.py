@@ -22,6 +22,12 @@ OVERVIEW = FIXTURES / "monitoring-overview.response/valid/figures.json"
 RANGE = FIXTURES / "monitoring-series.response/valid/range.json"
 
 
+def _url(hub: HubFake, row: dict[str, Any]) -> str | None:
+    """The link of the task a hub row names (`agent_platform.weblinks`), null for a row of no task."""
+    org, task = row.get("org_id"), row.get("task_id")
+    return f"{hub.origin}/o/{org}/t/{task}" if isinstance(org, str) and isinstance(task, str) else None
+
+
 def test_notifications(tool: Tool, hub: HubFake, account: User) -> None:
     org = private_org(hub, account)
     first = add_notification(hub, account.id, org=org)
@@ -71,7 +77,9 @@ def test_notifications(tool: Tool, hub: HubFake, account: User) -> None:
         },
     )
     paged = tool.run("notifications", "list", "--before", "c")[1]
-    assert (paged["notifications"], paged["next_before"]) == ([{k: v for k, v in good.items() if k != "ref"}], "n")
+    # a notification of no task: its link is null
+    shown = {**{k: v for k, v in good.items() if k != "ref"}, "url": None}
+    assert (paged["notifications"], paged["next_before"]) == ([shown], "n")
     assert [r.query for r in hub.requests if r.path == "/v1/notifications"][-1] == {
         "account": "1",
         "limit": "50",
@@ -88,7 +96,11 @@ def test_notifications_print_the_hubs_detail_and_target(tool: Tool, hub: HubFake
     rows = json.loads(fixture.read_text(encoding="utf-8"))["notifications"]
     add_rows(hub, account.id, rows)
     listed = tool.run("notifications", "list")[1]
-    assert listed["notifications"] == [{k: v for k, v in row.items() if k != "ref"} for row in rows]
+    assert listed["notifications"] == [
+        {**{k: v for k, v in row.items() if k != "ref"}, "url": _url(hub, row)} for row in rows
+    ]
+    # a notification of a task names the link of its page (`agent_platform.weblinks`)
+    assert any(row["url"] is not None for row in listed["notifications"])
     unread = tool.run("notifications", "list", "--unread")[1]["notifications"]
     assert [row["notification_id"] for row in unread] == [r["notification_id"] for r in rows if r["read_at"] is None]
 
@@ -181,13 +193,21 @@ def test_monitoring(tool: Tool, hub: HubFake, account: User) -> None:
         ["x"],
         [1, 2],
         ["t", "v"],
+        # a time that is no ISO time: `parsePoints` of `monitoring/series.ts` leaves it out (`Date.parse` gives NaN)
+        ["yesterday", 1],
+        # elements after the value are ignored there: the point is kept as `[time, value]`
+        ["2026-11-24T08:00:30.000Z", 0.25, "extra"],
     ]
     assert inbox.now_ms() > 1_700_000_000_000
     session = uuid7()
     series = tool.run(
         "monitoring", "--org", org, "--entity-kind", "session", "--entity-id", session, "--metric", "cpu_ratio"
     )[1]
-    assert series["points"] == [["2026-11-24T08:00:00.000Z", 0.5], ["2026-11-24T08:00:15.000Z", None]]
+    assert series["points"] == [
+        ["2026-11-24T08:00:00.000Z", 0.5],
+        ["2026-11-24T08:00:15.000Z", None],
+        ["2026-11-24T08:00:30.000Z", 0.25],
+    ]
     # the tool asks for the range and prints the window the hub answered
     assert views(hub).series_queries[-1] == {
         "entity_kind": "session",
@@ -227,6 +247,26 @@ def test_monitoring(tool: Tool, hub: HubFake, account: User) -> None:
     for broken in ({**window, "rollup": "no"}, {**window, "rollup": False, "step": "15"}, {**window, "from": "x"}):
         hub.hooks[("GET", "/v1/monitoring/series")] = answering(broken)
         assert tool.run("monitoring", "--org", org, *ninety)[1]["reason"] == "response_invalid", broken
+
+
+def test_points_are_kept_as_the_web_client_keeps_them() -> None:
+    """`rows_of_points` keeps exactly what `parsePoints` of `web/src/core/monitoring/series.ts` keeps: an ISO time and
+    null or a finite number (`Number.isFinite`), the value of a longer list as its second element."""
+    at = "2026-11-24T08:00:00.000Z"
+    points = [
+        [at, 1],
+        [at, None],
+        [at, 2.5, "extra"],
+        [at, float("nan")],
+        [at, float("inf")],
+        [at, -float("inf")],
+        [at, True],
+        [at],
+        [5, 1],
+        ["yesterday", 1],
+        "x",
+    ]
+    assert inbox.rows_of_points({"points": points}) == [[at, 1], [at, None], [at, 2.5]]
 
 
 def answering(answer: dict[str, Any]) -> Any:
@@ -270,6 +310,83 @@ def test_monitoring_prints_the_figures_of_the_shared_fixtures(tool: Tool, hub: H
     assert [value for _, value in series["points"]] == [None, 1000, None, 500, None]
 
 
+def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, account: User) -> None:
+    """The two charts of the monitoring page (08-monitoring.md section 6.3, `web/src/core/monitoring/capacity.ts`): the
+    tool prints the shared fixtures the hub tests produce as they came, asks for the chart's default range 24h, leaves
+    out malformed points and refuses a malformed device, person, total or window as the web client does."""
+    org = private_org(hub, account)
+    capacity = json.loads((FIXTURES / "monitoring-capacity.response/valid/basic.json").read_text())
+    usage = json.loads((FIXTURES / "monitoring-runner-usage.response/valid/basic.json").read_text())
+    nothing = json.loads((FIXTURES / "monitoring-runner-usage.response/valid/nothing-measured.json").read_text())
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(capacity)
+    hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(usage)
+    code, shown = tool.run("monitoring", "--org", org, "--capacity")
+    assert code == 0, shown
+    # a device without a name hint prints it as null, like the web's `nameHint`
+    devices = [{"name_hint": None, **device} for device in capacity["devices"]]
+    assert shown == {"ok": True, "org_id": org, **capacity, "devices": devices}
+    assert [r.query for r in hub.requests if r.path == "/v1/monitoring/capacity"][-1] == {"org": org, "range": "24h"}
+    assert shown["device_points"] is True
+    # more devices than the chart draws lines for: the hub leaves every device's points out and says so
+    many = json.loads((FIXTURES / "monitoring-capacity.response/valid/without-device-points.json").read_text())
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(many)
+    shown = tool.run("monitoring", "--org", org, "--capacity")[1]
+    assert shown == {"ok": True, "org_id": org, **many, "devices": [{"name_hint": None, **d} for d in many["devices"]]}
+    assert shown["device_points"] is False
+    assert all(d["points"] == [] for d in shown["devices"])
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(capacity)
+    shown = tool.run("monitoring", "--org", org, "--runner-usage", "--range", "7d")[1]
+    assert shown == {"ok": True, "org_id": org, **usage}
+    assert [r.query for r in hub.requests if r.path == "/v1/monitoring/runner-usage"][-1] == {"org": org, "range": "7d"}
+    hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(nothing)
+    assert tool.run("monitoring", "--org", org, "--runner-usage")[1]["total"]["core_seconds"] is None
+    # without --range the chart's default range, as for the capacity
+    usage_queries = [r.query for r in hub.requests if r.path == "/v1/monitoring/runner-usage"]
+    assert usage_queries[-1] == {"org": org, "range": "24h"}
+    # malformed points are left out; a malformed device, person, total or window refuses the answer
+    gappy = {**capacity, "points": [*capacity["points"], ["x"], [1, 2]]}
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(gappy)
+    assert tool.run("monitoring", "--org", org, "--capacity")[1]["points"] == capacity["points"]
+    device = capacity["devices"][0]
+    for broken in (
+        {**capacity, "devices": [{**device, "cpus": -1}]},
+        # a device without `cpus` at all, which `parseDevice` refuses as well (`null` is the hub's "not known")
+        {**capacity, "devices": [{k: v for k, v in device.items() if k != "cpus"}]},
+        {**capacity, "devices": [{**device, "name_hint": 5}]},
+        {**capacity, "devices": ["x"]},
+        {**capacity, "devices": None},
+        {**capacity, "devices_truncated": "no"},
+        # `device_points`, a required boolean of the contract (contracts/changes/DEVICE-CAPACITY.md)
+        {**capacity, "device_points": "yes"},
+        {key: value for key, value in capacity.items() if key != "device_points"},
+        {**capacity, "available": None},
+        {**capacity, "step": True},
+    ):
+        hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(broken)
+        assert tool.run("monitoring", "--org", org, "--capacity")[1]["reason"] == "response_invalid", broken
+    person = usage["people"][0]
+    for broken in (
+        {**usage, "people": [{**person, "share": 1.5}]},
+        {**usage, "people": [{**person, "sessions": -1}]},
+        {**usage, "people": [{**person, "workvm_core_seconds": "x"}]},
+        {**usage, "people": [{**person, "core_seconds": True}]},
+        {**usage, "total": {**usage["total"], "people": None}},
+        {**usage, "total": None},
+        {**usage, "people": None},
+        {**usage, "from": "x"},
+    ):
+        hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(broken)
+        assert tool.run("monitoring", "--org", org, "--runner-usage")[1]["reason"] == "response_invalid", broken
+    # one chart at a time, never with a series
+    for argv in (
+        ("--capacity", "--runner-usage"),
+        ("--capacity", "--entity-kind", "vm", "--entity-id", "vm-0a1b2c3d", "--metric", "cpu_ratio"),
+        ("--runner-usage", "--entity-kind", "session", "--entity-id", uuid7(), "--metric", "cpu_ratio"),
+    ):
+        assert tool.run("monitoring", "--org", org, *argv)[1]["error"] == "invalid_argument", argv
+    assert tool.run("monitoring", "--org", "x", "--capacity")[1]["error"] == "invalid_argument"
+
+
 def audit_row(org: str | None, actor: str, **extra: Any) -> dict[str, Any]:
     row = {
         "seq": 1,
@@ -310,6 +427,12 @@ def test_audit(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     assert [row["action"] for row in shown["rows"]] == ["task.close", "operation.succeeded", "log.grant"]
     filtered = tool.run("audit", "--org", org, "--action", "operation", "--task", task, "--wg", wg)[1]
     assert [row["action"] for row in filtered["rows"]] == ["operation.succeeded"]
+    # a row of a task with the link of its page, a row of no task without (`agent_platform.weblinks`)
+    assert {row["action"]: row["url"] for row in shown["rows"]} == {
+        "task.close": None,
+        "operation.succeeded": f"{hub.origin}/o/{org}/t/{task}",
+        "log.grant": None,
+    }
     by = tool.run("audit", "--org", org, "--actor", bob.id, "--before", "c")[1]
     assert [row["action"] for row in by["rows"]] == ["task.close"]
     # a member sees own rows and rows of readable workgroups only

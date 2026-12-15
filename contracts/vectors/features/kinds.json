@@ -6,8 +6,11 @@
     "resolution.profile": "work_management",
     "type.profile": "work_management",
     "topic.key": "work_management",
+    "board.profile": "work_management",
     "milestone.profile": "milestones",
-    "milestone.item": "milestones"
+    "milestone.item": "milestones",
+    "task.worklog": "work_management",
+    "pr.fix_instruction": "auto_fix_conflicts"
   },
   "resync": {
     "on": [
@@ -24,6 +27,7 @@
       "operation.result",
       "org.profile",
       "platform.read",
+      "pr.fix_instruction",
       "prompt",
       "rules.org",
       "rules.workgroup",
@@ -47,7 +51,9 @@
       "resolution.profile",
       "topic.key",
       "type.profile",
+      "board.profile",
       "workflow.profile",
+      "task.worklog",
       "workvm.state"
     ],
     "off": [

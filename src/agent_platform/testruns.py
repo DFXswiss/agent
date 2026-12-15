@@ -4,8 +4,8 @@ in the session's chat and its log viewer; the work VM panel's own list of runs i
 - `parse_run`: a decrypted `test.run` body checked against `contracts/events/objects.json#/$defs/body_test_run`
   (every field required but the optional `resources` of ADR-390, the `tail` of events written before 2026-12-12 and
   the command's measures of events written since - the hub stores no output and only the program name since, owner
-  decision of 2026-12-12 -, no other field); anything else is None and counted
-  as `invalid`;
+  decision of 2026-12-12 -, no other field; the size as `cpus`, `memory_mib` and `disk_gib` of the VM packages or,
+  in an event written before them, the old size name, history); anything else is None and counted as `invalid`;
 - `test list --session|--task`: the runs, the latest `test.run` event per `run_id` (the final one replaces the
   running one), newest start first, without their `tail`, with their `resources` (ADR-390) when the event names
   them. The events are the task's `test.run` events of the workgroup scope, opened and verified like the chat; an
@@ -16,9 +16,13 @@ in the session's chat and its log viewer; the work VM panel's own list of runs i
   pressure, with the hub's cores per point and summary of peak, missed points and OOM kill; null when the hub has
   none, `run_memory`). A job ID
   (`j-…`) shows a work VM job of a `workvm.run` event (key `job`) with its memory timeline the same way;
-- `test log RUN_ID [--offset N] [--limit N] [--output FILE]`: the run's log, an encrypted object of the task
-  (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 04-crypto.md section 4.12). The manifest must
-  verify with the device that wrote the event and name exactly what the decrypted event names: `ref` the run (or
+- `test log RUN_ID [--offset N] [--limit N] [--output FILE]`: the run's log, an encrypted object of the task the hub
+  stored before 2026-12-12 (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 04-crypto.md section 4.12).
+  Since then the hub stores no full log (ADR-080, addendum): a log reference without an object (`{bytes, kept}`) is
+  `not_found` with the reason `log_not_kept`, where it is kept (`machine`: in the run's work VM or on its Mac while that
+  lives, read with `workvm_output`; `nowhere`) and its size - the run's `tail` reaches only the session with the
+  operation's answer (`test show` names it only for an event written before 2026-12-12). The manifest must verify with
+  the device that wrote the event and name exactly what the decrypted event names: `ref` the run (or
   work VM job), `object` the log, org, workgroup, task, session and the sizes; otherwise the log is refused
   (`hub_refused`, `reason`). A window of the kept bytes is printed as text (chunks of `runlog.CHUNK_BYTES` bytes, only
   those of the window are fetched); `--output` writes the whole kept log to a file chunk by chunk and checks it
@@ -41,6 +45,7 @@ from agent_platform.eventio import open_all, pull
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_platform.sessions import session_row, task_row
+from agent_platform.weblinks import task_url
 from agent_runner.crypto import runlog
 from agent_runner.crypto.encoding import b64u_decode, parse_time
 from agent_runner.crypto.errors import CryptoError
@@ -59,7 +64,6 @@ REASONS = (
     "vault_helper",
     "vault_refused",
 )
-SIZES = ("standard", "large", "xlarge")
 RUN_ID = re.compile(r"tr-[0-9a-f]{12}")
 JOB_ID = re.compile(r"j-[0-9a-f]{12}")
 WINDOW = 64 * 1024
@@ -84,7 +88,6 @@ RUN_SHAPE: Mapping[str, workvm.Check] = {
     "kind": workvm._one_of(*KINDS),
     "command": workvm._text(4096),
     "cwd": workvm._text(4096),
-    "size": workvm._one_of(*SIZES),
     "state": workvm._one_of(*STATES),
     "exit_code": workvm._nullable(workvm._integer(0, 255)),
     "started_at": workvm._time,
@@ -95,16 +98,30 @@ RUN_SHAPE: Mapping[str, workvm.Check] = {
     "log": workvm.LOG_REF,
     "reason": workvm._nullable(workvm._one_of(*REASONS)),
 }
-LIST_FIELDS = tuple(RUN_SHAPE)
+SIZE_SHAPE: Mapping[str, workvm.Check] = {
+    "size": workvm.OLD_SIZE,
+    "cpus": workvm.PACKAGE_CPUS,
+    "memory_mib": workvm._integer(1, 4194304),
+    "disk_gib": workvm._integer(1, 65536),
+}
+"""The size of a run: `cpus`, `memory_mib` and `disk_gib` in a body of the VM packages, the old size name in one
+written before (history; `agent_platform.vmsize`); exactly one of the two."""
+LIST_FIELDS = (*RUN_SHAPE, "size", "cpus", "memory_mib", "disk_gib")
+
+
+def _sized(body: object, shape: Mapping[str, workvm.Check]) -> bool:
+    if "size" in shape:
+        return not {"cpus", "memory_mib", "disk_gib"} & set(shape)
+    return {"cpus", "memory_mib", "disk_gib"} <= set(shape)
 
 
 def parse_run(body: object) -> dict[str, Any] | None:
     """A `test.run` body, or None when it does not follow the contract (`resources` is optional, ADR-390; `tail` only
     in events written before 2026-12-12, the command's measures only in events written since: the hub stores no output
-    and only the program name, owner decision of 2026-12-12)."""
-    extra = {"resources": workvm.RESOURCES, "tail": workvm._text(8192), **workvm.COMMAND_MEASURES}
+    and only the program name, owner decision of 2026-12-12; the size as `SIZE_SHAPE` says)."""
+    extra = {"resources": workvm.RESOURCES, "tail": workvm._text(8192), **workvm.COMMAND_MEASURES, **SIZE_SHAPE}
     shape = workvm.optional(body, RUN_SHAPE, extra)
-    return cast(dict[str, Any], body) if workvm._matches(body, shape) else None
+    return cast(dict[str, Any], body) if workvm._matches(body, shape) and _sized(body, shape) else None
 
 
 @dataclass
@@ -162,11 +179,16 @@ def _read(account: Account, session: str | None, task: str | None, jobs: bool = 
 def _row(event: Mapping[str, Any], body: Mapping[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
     """The fields `names` of a run, with the size it got and why (`resources`, ADR-390) when its event names them."""
     optional = {"resources": body["resources"]} if "resources" in body else {}
-    return {"session_id": event["session"], **{name: body[name] for name in names}, **optional}
+    return {"session_id": event["session"], **{name: body[name] for name in names if name in body}, **optional}
 
 
 def _counts(found: Found) -> dict[str, Any]:
     return {"locked": found.locked, "invalid": found.invalid, "unverified": found.unverified}
+
+
+def _named(account: Account, found: Found) -> dict[str, Any]:
+    """`{task_id, url}` of the runs' task: its ID and the link of its page (`agent_platform.weblinks`)."""
+    return {"task_id": found.task, "url": task_url(account, find_org(account, found.wg), found.task)}
 
 
 def run_list(account: Account, session: str | None, task: str | None) -> dict[str, Any]:
@@ -174,7 +196,7 @@ def run_list(account: Account, session: str | None, task: str | None) -> dict[st
     pairs = list(found.items.values())
     ordered = sorted(enumerate(pairs), key=lambda pair: (-parse_time(pair[1][1]["started_at"]).timestamp(), -pair[0]))
     return {
-        "task_id": found.task,
+        **_named(account, found),
         "session_id": session,
         "runs": [_row(event, body, LIST_FIELDS) for _index, (event, body) in ordered],
         **_counts(found),
@@ -199,14 +221,14 @@ def run_show(account: Account, run: str, session: str | None, task: str | None) 
     if pair is None and jobs:
         memory = run_memory(account, run)
         if memory is not None and memory.get("task_id") == found.task and session in (None, memory.get("session_id")):
-            return {"task_id": found.task, "job": None, "memory": memory, **_counts(found)}
+            return {**_named(account, found), "job": None, "memory": memory, **_counts(found)}
     if pair is None:
         raise PlatformError("not_found", run_id=run)
     event, body = pair
     # every field the verified body holds: a run's `tail` only in an event written before 2026-12-12
     row = _row(event, body, tuple(body))
     memory = run_memory(account, run) if row["state"] != "running" else None
-    return {"task_id": found.task, "job" if jobs else "run": row, "memory": memory, **_counts(found)}
+    return {**_named(account, found), "job" if jobs else "run": row, "memory": memory, **_counts(found)}
 
 
 # --- the log ---
@@ -302,6 +324,8 @@ def _target(account: Account, ident: str, session: str | None, task: str | None)
     ref = body.get("log")
     if ref is None:
         raise PlatformError("not_found", run_id=ident, reason="no_log")
+    if "object_id" not in ref:  # the hub keeps no full log (ADR-080, addendum of 2026-12-12)
+        raise PlatformError("not_found", run_id=ident, reason="log_not_kept", kept=ref["kept"], bytes=ref["bytes"])
     return found, _manifest(account, found, ident, event, ref), int(ref["bytes"])
 
 
@@ -334,7 +358,7 @@ def run_log(
     found, log, full = _target(account, ident, session, task)
     described = _describe(ident, log, full)
     if output is not None:
-        return {**described, "task_id": found.task, **_write(account, log, output)}
+        return {**described, **_named(account, found), **_write(account, log, output)}
     if start > log.stored:
         raise PlatformError("invalid_argument", reason="offset", stored_bytes=log.stored)
     end = min(log.stored, start + size)
@@ -346,7 +370,7 @@ def run_log(
     )
     return {
         **described,
-        "task_id": found.task,
+        **_named(account, found),
         "offset": start,
         "end": end,
         "next_offset": end if end < log.stored else None,
@@ -455,7 +479,8 @@ def register(tree: Tree) -> None:
         group,
         "log",
         _log,
-        "the complete output of a test run or work VM job, decrypted: a window of it or the whole log into a file",
+        "the complete output of a test run or work VM job the hub stored before 2026-12-12, decrypted: a window of it "
+        "or the whole log into a file; a newer run or job names only the size and where its output stays",
         example="agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]",
         words="testprotokoll protokoll logdatei ausgabe herunterladen test log download output file",
     )

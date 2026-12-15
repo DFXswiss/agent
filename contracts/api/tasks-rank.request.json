@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/tasks-rank.request.json",
+  "title": "POST /v1/tasks/rank request",
+  "description": "Body of POST /v1/tasks/rank (03-api.md section 4.6.12, ADR-906 section 3): up to 100 tasks of one organization in their new order, placed before or after the anchor (exactly one of before_task_id and after_task_id: task_ids is required and the body has exactly two properties); task:write on each moved task, task:read on the anchor.",
+  "type": "object",
+  "properties": {
+    "task_ids": {
+      "type": "array",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "minItems": 1,
+      "maxItems": 100,
+      "uniqueItems": true
+    },
+    "before_task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "after_task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "task_ids"
+  ],
+  "additionalProperties": false,
+  "minProperties": 2,
+  "maxProperties": 2
+}

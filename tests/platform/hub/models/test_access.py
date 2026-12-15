@@ -334,7 +334,9 @@ def _further(
     """A further subscription of `owner` released for the organization (or `orgs`, or the pool) with a reading whose
     five-hour window is `used` percent full (or with `windows`; without either: never read); its record ID. The record
     is sealed under the owner's `CK` epoch 1 and signed by the owner's registered identity, so it verifies by the
-    hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key instead."""
+    hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key instead. The record is
+    written now, at the hub's time, as the credential routes write it (`agent_hub.models.limits` judges a refusal by
+    that time)."""
     record = uuid7()
     header, ct, sig = _sealed(keys, record, owner, forged=forged)
     keys.execute(
@@ -345,8 +347,8 @@ def _further(
         header,
         ct,
         sig,
-        T0,
-        T0,
+        keys.hub.clock(),
+        keys.hub.clock(),
     )
     keys.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, %s, %s, %s)",
@@ -766,10 +768,15 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
     assert _candidates(keys, session)["operator:deferred"]["until"] == format_time(LATER)
     assert waits == Order("subscription", SHARED, fable_full, soon, False)
     assert _current(keys, session)[4] == {"until": format_time(soon), "dfx_choice": False}
-    # no known release at all: no access
+    # no known release at all: the session waits on the used-up one until the time of the next try - never no access
+    # for a subscription that is only used up (2026-12-14)
     _settings(keys, "subscription")
-    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = ANY(%s::uuid[])", [full, fable_full, refusing])
+    used = [full, fable_full, refusing, refused]
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = ANY(%s::uuid[])", used)
     _files(keys, device, _file("unknown", state="exhausted"))
+    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:unknown", T0 + limits.PROBE, False)
+    # no subscription that serves the session at all: no access
+    _files(keys, device)
     assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
     assert _current(keys, session)[1:7] == (
         None,
@@ -779,6 +786,65 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
         {"trigger": "start", "reason": access.UNAVAILABLE},
         False,
     )
+
+
+def test_a_session_whose_only_access_is_held_for_an_unknown_time_waits(keys: Keys) -> None:
+    """2026-12-14: the organization's only token file was used up with a release nobody knew, and every subagent on
+    it got no access (`model_access_unavailable`) instead of a wait. A subscription that serves the session but is
+    used up, blocked or refused by the runner for a time nobody knows gives a wait until the time of its next try
+    (`limits.PROBE`), for a main session and a child alike; only a session nothing serves gets no access."""
+    device = keys.bill.platform(keys.device)
+    _grant_operator_subscriptions(keys)
+    _settings(keys, "subscription")
+    retry = T0 + limits.PROBE
+    # used up by its windows, the reset unknown
+    used_up = window("five_hour", 100, None)
+    _files(keys, device, _subscription("herni", "usable", windows=[used_up], fetched_at=format_time(T0)))
+    session = _session(keys, device)
+    child = _child(keys, session, device)
+    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:herni", retry)
+    herni = _candidates(keys, session)["operator:herni"]
+    assert (herni["reason"], herni["until"]) == ("used_up", None)  # the time of the next try is no release
+    # decided again before that time: the same time stands
+    assert _decide(keys, session, T0 + timedelta(minutes=5)) == Order("subscription", FILE, "operator:herni", retry)
+    assert _decide(keys, child, T0, trigger=access.CHILD) == Order(wait_until=retry, reason=access.QUOTA)
+    # blocked by its provider: the child waits as well, the main session has nothing to start on
+    _files(keys, device, _file("herni", 5))
+    _limit(keys, limits.operator_key("herni"), "blocked", session)
+    assert _decide(keys, child, T0, trigger=access.CHILD) == Order(wait_until=retry, reason=access.QUOTA)
+    assert _candidates(keys, child)["operator:herni"]["reason"] == "blocked"
+    assert _decide(keys, session, T0) == Order(wait_until=retry, reason=access.UNAVAILABLE)
+    # a used-up one is preferred to a blocked one: the main session can start there and wait
+    _files(keys, device, _file("herni", 5), _file("zeta", state="exhausted"))
+    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:zeta", retry)
+    # the device reports no file at all: nothing serves the session
+    _files(keys, device)
+    assert _decide(keys, child, T0, trigger=access.CHILD) == Order(reason=access.UNAVAILABLE)
+
+
+def test_an_own_subscription_used_up_for_an_unknown_time_is_a_wait(keys: Keys) -> None:
+    """The owner's own subscription whose latest limit names no release is used up and waits until the time of its
+    next try - never a wait until a time that has passed, and never no access; the continuation names no release."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, "claude_subscription")
+    _settings(keys, "subscription")
+    session = _session(keys)
+    _obeys(keys, session)
+    assert _decide(keys, session, T0) == Order("subscription", "own")
+    keys.execute(
+        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
+        " VALUES (%s, %s, NULL, true, %s, %s)",
+        writer,
+        T0,
+        keys.device.id,
+        T0,
+    )
+    retry = T0 + limits.PROBE
+    assert _decide(keys, session, T0, again=True) == Order("subscription", "own", None, retry)
+    former = _current(keys, session)[5]["former"]
+    assert (former["why"], former.get("until")) == ("exhausted", None)
+    child = _child(keys, session)
+    assert _decide(keys, child, T0, trigger=access.CHILD) == Order(wait_until=retry, reason=access.QUOTA)
 
 
 def test_a_fable_session_is_ranked_by_the_figure_for_fable(keys: Keys) -> None:
