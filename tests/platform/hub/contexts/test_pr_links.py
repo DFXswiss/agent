@@ -124,6 +124,11 @@ def links(checkpoints: Checkpoints) -> str:
     return f"/v1/workgroups/{checkpoints.scene.wg}/pr-links"
 
 
+def owner(checkpoints: Checkpoints, task: str) -> str:
+    """Who opened `task` (`hub.task.owner_id`): the responsible person of its links while nobody else is set."""
+    return str(checkpoints.outbox.desk.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
+
+
 def link(checkpoints: Checkpoints, task: str, client: Any = None, **changes: Any) -> tuple[int, Any]:
     scene = checkpoints.scene
     body = {"epoch": 1, "tag": TAG, "sealed": sealed(task, f"user:{scene.writer.id}"), "task_id": task, **changes}
@@ -152,8 +157,9 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
     single = {key: value for key, value in row.items() if key not in ("epoch", "tag")}
     # the single read names what a merge left open too (ADR-1153 decision 8), null without an obligation
     assert error(scene.reader.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, {**single, "obligation": None})
-    # the list adds the link's own responsible person and its age flag (PR-AGE-RESPONSIBLE); the single read does not
-    listed = {**row, "assignee_id": None, "stale": False}
+    # the list adds the link's own responsible person and its age flag (PR-AGE-RESPONSIBLE) and the hub's responsible
+    # person (PR-STALE-BY-PERSON: the task's owner here); the single read does not
+    listed = {**row, "assignee_id": None, "stale": False, "person_id": owner(checkpoints, task)}
     for client in (scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
         # `titles`: the listed task has no title event yet (PR-LIST-OPEN)
         assert error(client.get(links(checkpoints))) == (
@@ -254,6 +260,8 @@ def test_a_person_links_a_pull_request_by_its_address(checkpoints: Checkpoints) 
         "linked_by": scene.writer.id,
         "created_at": at,
         **OPEN,
+        # PR-STALE-BY-PERSON: the link's responsible person, the task's opener here
+        "person_id": owner(checkpoints, task),
     }
     assert link(checkpoints, task, sealed=body) == (201, {"created": True, "link": row})
     hub.clock.advance(5)
@@ -543,6 +551,7 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
             "obligation": None,  # the list adds `obligation` (ADR-1153)
             "assignee_id": None,
             "stale": item["outcome"] is None and parse_time(item["created_at"]) <= old,
+            "person_id": owner(checkpoints, task),
         }
         for item in watched
     ]
@@ -604,6 +613,7 @@ def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints
             "next_cursor": None,
             "titles": {},
             "counts": {"open": 0, "conflict": 0, "untold": 0, "waiting": 0, "stale": 0},
+            "stale_people": [],
         },
     )
     tags = [context.pr_link_tag(context.pr_link_key(WK), "o/r", number) for number in range(1, 5)]
@@ -651,10 +661,12 @@ def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints
         "waiting": 3,  # every open link waits for the merge by default (owner decision of 2026-12-14)
         "stale": 1,
     }
+    assert first["stale_people"] == [{"person_id": owner(checkpoints, task), "count": 1}]
     assert len(first["items"]) == 1  # the page holds one row, the figures count all three
     for query in ({"state": "open", "task": task}, {}):
         found = error(scene.reader.browser.get(links(checkpoints), params=query))[1]
         assert "counts" not in found
+        assert "stale_people" not in found
         assert all(isinstance(item["stale"], bool) and "assignee_id" in item for item in found["items"])
     # the list of every link (as a task's list) holds the merged one too: old, but not flagged
     found = error(scene.reader.browser.get(links(checkpoints), params={"task": task}))[1]["items"]
@@ -671,22 +683,23 @@ def test_a_member_sets_the_responsible_person_of_a_link(checkpoints: Checkpoints
     user member of the organization, or null for the responsible person of the task; audited `pr.assignee`, the same
     value again changes nothing; the list shows it. The value before a change stays in `row_history` (E-66)."""
     hub, scene, desk = checkpoints.outbox.hub, checkpoints.scene, checkpoints.outbox.desk
-    _task, session = checkpoints.outbox.session()
+    task, session = checkpoints.outbox.session()
     assert post(checkpoints, session) == (200, {"replayed": False})  # also a device's link has a person
 
     def listed() -> Any:
         return error(scene.reader.browser.get(links(checkpoints)))[1]["items"][0]["assignee_id"]
 
+    def answer(person: str | None) -> tuple[int, dict[str, Any]]:
+        # PR-STALE-BY-PERSON: the answer names the link's responsible person now (the task's without one)
+        return 200, {"assignee_id": person, "person_id": person or owner(checkpoints, task)}
+
     assert listed() is None
-    assert assignee(checkpoints, scene.reader.id) == (200, {"assignee_id": scene.reader.id})
+    assert assignee(checkpoints, scene.reader.id) == answer(scene.reader.id)
     assert listed() == scene.reader.id
-    assert assignee(checkpoints, scene.reader.id) == (200, {"assignee_id": scene.reader.id})  # unchanged
+    assert assignee(checkpoints, scene.reader.id) == answer(scene.reader.id)  # unchanged
     # the user's agent may set it like its user (ADR-056)
-    assert assignee(checkpoints, scene.writer.id, agent_client(hub, UUID(scene.writer.id))) == (
-        200,
-        {"assignee_id": scene.writer.id},
-    )
-    assert assignee(checkpoints, None) == (200, {"assignee_id": None})
+    assert assignee(checkpoints, scene.writer.id, agent_client(hub, UUID(scene.writer.id))) == answer(scene.writer.id)
+    assert assignee(checkpoints, None) == answer(None)
     assert listed() is None
     assert [(r[0], r[2], r[3]) for r in audit_rows(desk, "pr.assignee")] == [
         ("user", TAG, {"epoch": 1, "assignee_id": scene.reader.id}),

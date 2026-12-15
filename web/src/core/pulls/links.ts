@@ -39,6 +39,11 @@
 //   page `counts`, the hub's figures over every open link of the workgroup, kept with the list. A malformed one refuses
 //   the row or the answer. After a link or an unlink on the page `refreshCounts` reads the figures anew. `setAssignee`: `PUT …/pr-links/{epoch}/{tag}/assignee {assignee_id}` (`task:write`), the
 //   answer's person enters the link.
+// - While the hub has the feature `pulls_stale_by_person` on (contracts/changes/PR-STALE-BY-PERSON.md) every row of a
+//   list carries the link's responsible person by the hub's rule (`person_id`, also in the answer of `setAssignee`),
+//   and the first page of the workgroup's open list `stale_people`, the open pull requests older than 24 hours per
+//   person, kept with `counts` and read anew with them (`parseStalePeople`). Without them (the feature off, an older
+//   hub) the list is as before.
 // - Every row of a list may carry `obligation` (ADR-1153, `pr_link_obligation`): what the merge of the link left open,
 //   as the hub decided it; a malformed one refuses the row. A merged link is no open link, so the workgroup's open list
 //   never holds one: the links whose obligation is open are their own list (`state=obligation`, `obligationsKey`),
@@ -56,12 +61,14 @@ import {
   listFailed,
   listKey,
   listLoading,
+  type ListFigures,
   listPage,
   obligationsKey,
   type PullLink,
   removeLink,
   setLinkAssignee,
   setListCounts,
+  type StalePerson,
 } from './state';
 import {
   parseObligation,
@@ -119,6 +126,8 @@ interface LinkRow {
   readonly assignee_id?: string | null;
   /** In a workgroup's list: older than 24 hours by the hub's clock (PR-AGE-RESPONSIBLE). */
   readonly stale?: boolean;
+  /** In a list: the link's responsible person by the hub's rule (PR-STALE-BY-PERSON). */
+  readonly person_id?: string;
   /** In a list: what the merge of the link left open (ADR-1153, `pr_link_obligation`), or null. */
   readonly obligation?: unknown;
 }
@@ -174,6 +183,7 @@ export function isLinkRow(value: unknown): value is LinkRow {
     (value.watching_task_id === undefined || isUuid7(value.watching_task_id)) &&
     nullableUuid(value.assignee_id) &&
     (value.stale === undefined || typeof value.stale === 'boolean') &&
+    (value.person_id === undefined || isUuid7(value.person_id)) &&
     parseObligation(value.obligation) !== undefined
   );
 }
@@ -192,6 +202,22 @@ export function parseCounts(value: unknown): PullCounts | null | undefined {
     number
   >;
   return COUNT_KEYS.every((key) => counts[key] <= counts.open) ? counts : undefined;
+}
+
+/** `stale_people` of a list answer (PR-STALE-BY-PERSON): absent (the feature off, an older hub, a later page, a task's
+ *  list), or a person and a count of at least one per entry, each person once; undefined for another form (the answer
+ *  is refused). The client sums and orders nothing: the entries stay in the hub's order. */
+export function parseStalePeople(value: unknown): StalePerson[] | null | undefined {
+  if (value === undefined) return null;
+  if (!Array.isArray(value)) return undefined;
+  const people = value.map((item: unknown) =>
+    isRecord(item) && isUuid7(item.person_id) && Number.isSafeInteger(item.count) && (item.count as number) >= 1
+      ? { person: item.person_id as string, count: item.count as number }
+      : null,
+  );
+  if (people.some((item) => item === null)) return undefined;
+  const found = people as StalePerson[];
+  return new Set(found.map((item) => item.person)).size === found.length ? found : undefined;
 }
 
 /** The workgroup key of `epoch`, or null when the browser holds none. */
@@ -233,6 +259,7 @@ export async function openLink(
     ...(untold === null ? {} : { untold }),
     ...(typeof row.assignee_id === 'string' && { assigneeId: row.assignee_id }),
     ...(row.stale !== undefined && { stale: row.stale }),
+    ...(row.person_id !== undefined && { personId: row.person_id }),
     ...(obligation === null ? {} : { obligation }),
   };
   const sealed = row.sealed ?? null;
@@ -279,7 +306,7 @@ const pullsOf = (links: readonly PullLink[]): PullRef[] =>
 interface Page {
   readonly items: readonly PullLink[];
   readonly nextCursor: string | null;
-  readonly counts: PullCounts | null;
+  readonly figures: ListFigures;
 }
 
 async function readPage(
@@ -294,12 +321,14 @@ async function readPage(
   const query = listQuery(task, cursor, limit, obligations);
   const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`);
   const counts = isRecord(body) ? parseCounts(body.counts) : undefined;
+  const stalePeople = isRecord(body) ? parseStalePeople(body.stale_people) : undefined;
   if (
     !isRecord(body) ||
     !Array.isArray(body.items) ||
     !body.items.every((item) => isLinkRow(item) && item.epoch !== undefined && item.tag !== undefined) ||
     !(body.next_cursor === null || typeof body.next_cursor === 'string') ||
-    counts === undefined
+    counts === undefined ||
+    stalePeople === undefined
   ) {
     throw new HubError('unavailable', 200);
   }
@@ -308,7 +337,7 @@ async function readPage(
     (row) => task === null || row.task_id === task || row.watching_task_id === task,
   );
   const items = await Promise.all(rows.map((row) => openLink(context.store, org, wg, row.epoch!, row.tag!, row)));
-  return { items, nextCursor: body.next_cursor as string | null, counts };
+  return { items, nextCursor: body.next_cursor as string | null, figures: { counts, stalePeople } };
 }
 
 /**
@@ -341,7 +370,7 @@ export async function loadLinks(
     return;
   }
   if (store.generation !== generation) return;
-  listPage(store, key, page.items, page.nextCursor, !more, page.counts);
+  listPage(store, key, page.items, page.nextCursor, !more, page.figures);
   if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
 }
 
@@ -435,16 +464,16 @@ export async function linkPull(
   return answer.created ? { status: 'created', link } : { status: 'exists', links: [link] };
 }
 
-/** The hub's figures of the workgroup's open list read anew after a link or an unlink on the page: its first page of
- *  one row, of which only `counts` is taken (the client computes no figure, CONTRIBUTING "The frontend shows what the
- *  database holds"). Nothing is read for a list that is not loaded or has no figures (an older hub); a failed read
- *  keeps the figures it had. */
+/** The hub's figures of the workgroup's open list read anew after a link, an unlink or a change of a link's person on
+ *  the page: its first page of one row, of which only the figures are taken - `counts` and, while the hub sends them,
+ *  `stale_people` (the client computes no figure, CONTRIBUTING "The frontend shows what the database holds"). Nothing
+ *  is read for a list that is not loaded or has no figures (an older hub); a failed read keeps the figures it had. */
 export async function refreshCounts(context: TasksContext, org: string, wg: string): Promise<void> {
   const key = listKey(wg, null);
   if (context.store.getState().pulls.lists[key]?.counts === undefined) return;
   try {
     const page = await readPage(context, org, wg, null, null, 1);
-    if (page.counts !== null) setListCounts(context.store, key, page.counts);
+    if (page.figures.counts !== null) setListCounts(context.store, key, page.figures);
   } catch {
     // the figures stay as the last read gave them
   }
@@ -464,17 +493,35 @@ export async function unlinkPull(context: TasksContext, link: PullLink): Promise
   removeLink(context.store, link);
 }
 
-/** Sets the responsible person of a link (null: the one of its task again; module comment). */
-export async function setAssignee(context: TasksContext, link: PullLink, assignee: string | null): Promise<void> {
+/** Sets the responsible person of a link (null: the one of its task again; module comment) of organization `org`: the
+ *  answer's person and, from a hub with the feature `pulls_stale_by_person` on, the link's responsible person now
+ *  (`person_id`) enter the link, and while the workgroup's list holds the hub's breakdown per person (`stalePeople`)
+ *  its figures are read anew (`refreshCounts`), since the old pull requests of a person may have changed. */
+export async function setAssignee(
+  context: TasksContext,
+  org: string,
+  link: PullLink,
+  assignee: string | null,
+): Promise<void> {
   const answer = await context.client.request(
     'PUT',
     `/v1/workgroups/${encodeURIComponent(link.wg)}/pr-links/${link.epoch}/${encodeURIComponent(link.tag)}/assignee`,
     { body: { assignee_id: assignee } },
   );
-  if (!isRecord(answer) || !(answer.assignee_id === null || isUuid7(answer.assignee_id))) {
+  if (
+    !isRecord(answer) ||
+    !(answer.assignee_id === null || isUuid7(answer.assignee_id)) ||
+    !(answer.person_id === undefined || isUuid7(answer.person_id))
+  ) {
     throw new HubError('unavailable', 200);
   }
-  setLinkAssignee(context.store, link, answer.assignee_id as string | null);
+  const person = typeof answer.person_id === 'string' ? answer.person_id : null;
+  setLinkAssignee(context.store, link, answer.assignee_id as string | null, person);
+  // the counts do not change with a link's person, only its breakdown per person: read anew only for a list that holds
+  // the hub's breakdown, so a hub with the feature off gets no request more than before
+  if (context.store.getState().pulls.lists[listKey(link.wg, null)]?.stalePeople !== undefined) {
+    await refreshCounts(context, org, link.wg);
+  }
 }
 
 /** The catalog code of a failed link step. */
