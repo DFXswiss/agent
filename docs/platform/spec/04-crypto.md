@@ -1355,6 +1355,7 @@ The same section defines the pre-check answer for the session's runner and the c
 - **Git metadata answer.**
   The new values of a session's git metadata (ADR-538 §4b point 4: `merge_prep` with its marker lines, the workspace digest, the base commit, `modes_kept`) are sealed to the device `kem` of the session's runner, `info = P‖"central-gitstate\0"‖canonical({"executor", "operation_id", "session_id", "v": 1})`, empty AAD, and pass the transfer relay with the kind `gitstate`.
   They are never part of the stored form of the result event, so no marker line, which is a file line, reaches an event or a hub table (E-67).
+  The executor posts this answer before it reports the result event, keeps it with its own copy of the result for the same time, and seals it anew to the device `kem` of the requesting device with every re-delivery, signed as below.
 - **The executor's signature.**
   Every value the executor gives the session's device - the sealed result, each key item of a data key, the pre-check answer, the git metadata answer - carries `sig = Ed25519_executor(P‖"central-answer-sig\0"‖canonical({"executor", "kind", "operation_id", "session_id", "sha256", "v": 1}))`, `sha256` the b64u SHA-256 of the sealed bytes and `kind` the relay's kind or `key`.
   Every answer of the archive channel (03-api.md §4.16a) is signed the same way under `P‖"archive-channel\0"`, with `kind` the transfer's kind and `part` added, `sha256` over the part's bytes.

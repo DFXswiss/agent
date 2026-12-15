@@ -751,7 +751,8 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - A value is taken as the laptop bridge takes it: the receiver reads it without taking it, and takes it only once it has stored or handed it on, so a failure in between leaves it for the next try.
 - The hub records that a value is due and that it came (metadata only), hints `reconcile` to the receiver when it came, and names it in the receiver's desired state; so a receiver tells "not there yet" (`pending`) from "lost" by the hub's answer, never by a time of its own (rule E-76).
 - The executor puts a result into the relay before it reports the operation's result event, so a result event the session's device sees has its result in the relay unless the hub lost it.
-- Every value the executor gives the session's device - the sealed result, each key item of a data key, the pre-check answer, the git metadata answer and every part of the archive channel - is signed with the executor's device key (label `central-answer-sig`, 04-crypto.md §4.15f).
+- Every value the executor gives the session's device through the relay - the sealed result, each key item of a data key, the pre-check answer and the git metadata answer - is signed with the executor's device key (label `central-answer-sig`, 04-crypto.md §4.15f).
+- Every part and answer of the archive channel is signed with the same key under its own label (`archive-channel`, with the part's number, 04-crypto.md §4.15f).
 - The session's runner verifies that signature against the executor's key in its own verified platform log before it hands anything to the guest or its store.
 - So the hub cannot put a result of its own in place of the executor's; what remains is the residual of a compromised runner host (section 8), which carries these values anyway.
 - A restart of the hub loses what it held, and what that means depends on whether the operation ran, as for the laptop bridge (`params_lost`, `answer_lost`):
@@ -775,10 +776,12 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 
 **4. Git metadata of a session.**
 
-- The facts the runner keeps per session and repository today are the preparation of a merge (`runner.merge_prep`), the workspace digest, the base commit (`checkout.base_sha`) and whether the directory holds git's modes (`checkout.modes_kept`).
+- The facts the runner keeps per session and repository today are the preparation of a merge (`runner.merge_prep`), the workspace digest (`runner.workspace_state`), the base commit (`checkout.base_sha`) and whether the directory holds git's modes (`checkout.modes_kept`).
 - Most of them are paths, blob SHAs, counts and commit IDs, but the preparation of a merge also holds the literal lines of its conflict markers (`merge_prep.markers`), which are file contents (E-67).
 - For a handed-over operation the session's runner seals them with the parameters to the executor the hub named (04-crypto.md §4.15g, kind `gitstate`).
 - The executor returns the new values sealed to the device key of the session's runner through the transfer relay (04-crypto.md §4.15f, the git metadata answer, kind `gitstate`), never in the stored form of the result event; so no marker line reaches an event or a hub table, and the session's device keeps the values in its store as today.
+- The git metadata answer is lost or kept like the result: the executor posts it before it reports the result event, keeps it with its own copy of the result for the same time, and re-seals it to the key of the requesting device with every re-delivery (signed as above); `peek` answers `gitstate_lost` when the hub lost it.
+- When the hub answers `gone` for it, the session's device fails the operation visibly (`answer_lost`) and marks the repository's merge state unknown, so a later `github.commit` with `merge: true` is refused until `github.merge_base` runs again; it never keeps a stale preparation silently.
 
 **5. Pre-checks and the facts of the registration.**
 
@@ -787,7 +790,7 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - The executor answers with the outcome, the facts and the dedupe fields, sealed to the device key of the session's runner (04-crypto.md §4.15f, the pre-check answer).
 - The runner then registers with those facts, holds or rejects as today; registration, rights and dedupe at the hub do not change.
 - The workspace: the runner of a handed-over session reads no workspace for an operation; the guest takes the one snapshot or export at the operation's request, before the pre-check, as the runner takes it today (05-runner.md §12 step 3).
-- The guest hands the runner its metadata for the checks that need no credential: the number of files and bytes, the workspace digest of `runner.merge_prep` (paths, blob SHAs and modes, E-67) and the outcome of the secret scan with the same patterns.
+- The guest hands the runner its metadata for the checks that need no credential: the number of files and bytes, the workspace digest of `runner.workspace_state` (paths, blob SHAs and modes, E-67) and the outcome of the secret scan with the same patterns.
 - `github.commit`: the snapshot goes up sealed to the named executor (kind `commit_snapshot`) with the pre-check request; the executor compares it with the parent tree and answers the local tree SHA, the tracked artefacts and `no_changes` in the pre-check answer, and the runner takes the tree SHA as the dedupe field as today.
 - The executor keeps that snapshot for the execution, so the commit uses exactly the snapshot the checks saw.
 - `github.merge_base`: the guest's export goes up as a listing of paths, blob SHAs and modes without content (kind `workspace_listing`); the executor compares it with the head's tree and the stored digest of the `gitstate` item and answers `workspace_dirty` or passes.

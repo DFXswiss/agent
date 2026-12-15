@@ -3536,7 +3536,7 @@ judges only the newest of each device, the one with the highest `seq`.
   - Auth, right: device (the central executor the pre-check request or the operation is routed to, else `404 not_found`)
   - Answer: body `{operation_id, kind, sealed?, key?, sig}` (at most 256 KiB) → `{}`, with `kind` one of:
     - `check`: the pre-check answer of 04-crypto.md §4.15f, sealed to the session device's key;
-    - `gitstate`: the git metadata answer of §4.15f, sealed to the session device's key;
+    - `gitstate`: the git metadata answer of §4.15f, sealed to the session device's key, posted before the result event and again with every re-delivery;
     - `result`: the result sealed to the boot key (§4.15f), also a re-delivered one, with `key` the key item of a data key when it has one;
     - `result_gone`: no `sealed`, the answer to a re-delivery whose own copy the executor no longer holds.
   - Signature: `sig` (and a signature per `key`) is the executor's `central-answer-sig` of 04-crypto.md §4.15f; the hub hands it on unchanged, and the session's runner takes no value whose signature does not verify against the executor's device key.
@@ -3549,16 +3549,18 @@ judges only the newest of each device, the one with the highest `seq`.
   - Auth, right: device (the executor for `params`, the session's device for `check`, `gitstate` and `result`, else `404 not_found`)
   - Answer: body `{operation_id, kind}` → `{sealed}` or `{items}` without taking it, or one of:
     - `{pending: true}`: the hub's recorded request is open and no value came yet (a pre-check not answered, a result or a re-delivery not posted yet) - not a loss;
-    - `{lost}` with `params_lost`, `check_lost` or `result_lost`: the hub recorded that the value came but no longer holds it (a restart), or the executor named for it went offline or lost its certificate before it answered;
-    - `{gone: true}` for `result` after a re-delivery: the executor answered `result_gone`, or 30 minutes passed since the hub recorded the request for re-delivery; the hub decides this, and only on this answer does the session's device fail the operation `answer_lost`
+    - `{lost}` with `params_lost`, `check_lost`, `gitstate_lost` or `result_lost`: the hub recorded that the value came but no longer holds it (a restart), or the executor named for it went offline or lost its certificate before it answered;
+    - `{gone: true}` for `result` or `gitstate` after a re-delivery: the executor answered `result_gone`, or 30 minutes passed since the hub recorded the request for re-delivery; the hub decides this, and only on this answer does the session's device fail the operation `answer_lost`.
+      For `gitstate` the device also marks the repository's merge state unknown and never keeps a stale preparation (ADR-538 §4b point 4).
 - Method and path: `POST /v1/device/central-transfers/take` **(Target of ADR-538 §4b, step P4, not built)**
   - Auth, right: as `peek`
-  - Answer: body `{operation_id, kind}` → `{}`: the receiver took the value it read with `peek` once it stored it or handed it on (the executor: once it kept the items sealed to itself for the execution; the session's device: once it holds the pre-check answer, or once the guest opened the result), and the relay drops it; a repetition changes nothing
+  - Answer: body `{operation_id, kind}` → `{}`: the receiver took the value it read with `peek` once it stored it or handed it on (the executor: once it kept the items sealed to itself for the execution; the session's device: once it holds the pre-check answer or the git metadata answer, or once the guest opened the result), and the relay drops it; a repetition changes nothing
 - Method and path: `POST /v1/device/central-transfers/redeliver` **(Target of ADR-538 §4b, step P4, not built)**
   - Auth, right: device (the device the session of a handed-over operation that ended runs on now - after a move of the session the new one, else `404 not_found`)
   - Answer: body `{operation_id, boot_key, boot_sig}` (the session's current boot key, signed by the requesting device, 04-crypto.md §4.15f) → `{}`: the hub records the request, its time and the requesting device (metadata only), lists it to the operation's executor in `central.redeliveries` with that `device_id`, hands `boot_sig` on and hints `reconcile` to the executor.
     The executor verifies `boot_sig` against the key of exactly the device the entry names, from its own verified platform log, seals its own copy of the result anew to that key and answers it as `result` (04-crypto.md §4.15f, re-delivery), or answers `result_gone`; the operation does not run again.
-    The executor keeps its own sealed copy of a result at least 30 minutes after the operation ended, so a re-delivery asked within that time finds it.
+    With the result it seals its kept git metadata answer anew to the device key of that device and answers it as `gitstate`, signed as every answer.
+    The executor keeps its own sealed copy of a result and its git metadata answer at least 30 minutes after the operation ended, so a re-delivery asked within that time finds them.
 - The archive channel **(Target of ADR-538 §4b point 3, step P4, not built; D-538-6 decided as option (a))**: not a route of the hub.
   - Where: the central executor's TLS front, beside the relay (`RELAY_URL` of ADR-538 §3a); the hub hands no byte of it and sees only metadata (operation, kind, size).
   - Address: the executor reports the URL of its channel with its device state, as it reports the relay; the hub names it as routing metadata in the answer of `central-checks/route` (`channel`) and in the entries of `central.transfers`.
@@ -5051,7 +5053,7 @@ names it as `executor_id` (null: the session's device executes it), so a client 
 of that author.
 Without such a pair, for a device of an organization (D-538-1) and for an
 older runner the session's device executes it as before; registration, rights and dedupe do not change.
-The hand-over per session (Target of ADR-538 §4b, step P4, not built; this and the next seven lines describe the target, and until it is built the routing above holds as it is).
+The hand-over per session (Target of ADR-538 §4b, step P4, not built; this and the next eight lines describe the target, and until it is built the routing above holds as it is).
 Sent only to a hub with `limits.api` 6, a registration names `handover: true`, the session's `boot_key` and the device's signature `boot_sig` over it (04-crypto.md §4.15f) only for a session whose guest reported a boot key and runs the guest change `ADR-538-P4-transfer`, and only after the central executor's pre-check answer (§4.16a).
 The hub stores `boot_key` and `boot_sig` with the operation and hands both to the executor, which seals nothing to a key whose signature does not verify against the session device's key in its own verified platform log.
 From `limits.api` 6 the hub routes an operation to a central executor only when its registration names `handover: true` and the registering runner announced `central.handover`; a registration without it stays with the session's device.
