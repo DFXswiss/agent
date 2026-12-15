@@ -35,9 +35,11 @@
   one per kind (`session`, `workvm`, `ci`), printed as the hub sent it; a malformed hour, line or answer is
   `response_invalid`.
 - `audit`: the account audit (`GET /v1/me/audit`) or with `--org` the org audit with the hub's filters
-  (`GET /v1/orgs/{org}/audit`); `--verify` asks the hub to verify the org's audit chain
-  (`GET /v1/orgs/{org}/audit/verify`, org admins). Malformed rows are left out. `--from`/`--to` (ISO-8601 with a time
-  zone, both inclusive) is the hub's time window of either audit (rule E-58: the hub applies it, as for the web).
+  (`GET /v1/orgs/{org}/audit`); `--verify` asks the hub for the verification of the org's audit chain
+  (`GET /v1/orgs/{org}/audit/verify`, org admins): `ok`, `head` and `checkpoint`, and the stored verification of the
+  hub's job as it came (`VERIFY_FIELDS`: `state`, `verified`, `unverified`, `broken_seq`, `swept`). Malformed rows are
+  left out. `--from`/`--to` (ISO-8601 with a time zone, both inclusive) is the hub's time window of either audit
+  (rule E-58: the hub applies it, as for the web).
   KOR-52 (ADR-095 section 4): `--on-behalf-of USER` filters the org audit by the person an agent acted for, and every
   row whose actor is a main agent or a subagent gets `actor_text` ("Main agent <name> #42 on behalf of <person>",
   "Subagent #42.1 of <name> #42 on behalf of <person>", `agentnames.actor_text`) from the page's `actors`, with the
@@ -117,6 +119,8 @@ AUDIT_NULLABLE = (
     "target_id",
     "event_id",
 )
+VERIFY_FIELDS = ("state", "verified", "unverified", "broken_seq", "swept")
+"""What `audit --verify` passes on of the stored verification as the hub sent it (ADR-1191; null when it sent none)."""
 
 
 # --- notifications ---
@@ -549,7 +553,8 @@ def audit(account: Account, args: Any) -> dict[str, Any]:
         head = answer.get("head")
         if not isinstance(answer.get("ok"), bool) or not isinstance(head, dict):
             raise unverified("response_invalid")
-        return {"org_id": org, "ok": answer["ok"], "head": head, "checkpoint": answer.get("checkpoint")}
+        found = {"org_id": org, "ok": answer["ok"], "head": head, "checkpoint": answer.get("checkpoint")}
+        return found | {name: answer.get(name) for name in VERIFY_FIELDS}
     query = {**filters, **_window(args), "limit": str(AUDIT_PAGE), **({"before": args.before} if args.before else {})}
     path = "/v1/me/audit" if org is None else f"/v1/orgs/{segment(uuid_argument(org))}/audit"
     answer = account.call("GET", f"{path}?{urlencode(query)}")
