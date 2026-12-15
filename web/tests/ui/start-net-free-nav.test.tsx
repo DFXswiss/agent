@@ -212,7 +212,7 @@ describe('the sub-pages of the situation view', () => {
     expect(router.state.location.search).toBe('?show=done');
     const back = await screen.findByTestId('home.situation.back');
     expect(back).toHaveAttribute('href', `/o/${t.org}`);
-    expect(back).toHaveTextContent(/^Home$/);
+    expect(back).toHaveTextContent(/^←Home$/);
     fireEvent.click(back);
     expect(await screen.findByTestId('home.netfree.tasks')).toBeInTheDocument();
     expect(router.state.location.search).toBe('');
@@ -229,7 +229,7 @@ describe('the sub-pages of the situation view', () => {
     expect(tasks.state.location.pathname).toBe(`/o/${t.org}/people`);
     const people = await screen.findByTestId('home.people.back');
     expect(people).toHaveAttribute('href', `/o/${t.org}/tasks`);
-    expect(people).toHaveTextContent(/^All tasks$/);
+    expect(people).toHaveTextContent(/^←All tasks$/);
   });
 });
 

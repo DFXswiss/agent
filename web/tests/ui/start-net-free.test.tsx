@@ -546,9 +546,9 @@ describe('the switch of the start page', () => {
     expect(await screen.findByTestId('overview')).toBeInTheDocument();
     expect(screen.getByTestId('overview.count.answer').tagName).toBe('BUTTON');
     // its six tiles, "Result ready" among them
-    expect([...screen.getByTestId('overview.open.figures').children].map((found) => found.getAttribute('data-testid'))).toEqual(
-      SUMMARY_TILES.map((name) => `overview.open.figure.${name}`),
-    );
+    expect(
+      [...screen.getByTestId('overview.open.figures').children].map((found) => found.getAttribute('data-testid')),
+    ).toEqual(SUMMARY_TILES.map((name) => `overview.open.figure.${name}`));
     expect(screen.getByTestId('overview.count.result').tagName).toBe('BUTTON');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^All tasks$/);
     expect(screen.getByRole('heading', { level: 1 })).not.toHaveClass('sr-only');

@@ -351,10 +351,12 @@ export function HomeSituationScreen() {
   const [search] = useSearchParams();
   const show = shownTile(search.get('show'));
   const sorts = useMemo(() => SITUATION_SORTS.map((id) => ({ id, label: t(`attention.sort.${id}`) })), [t]);
-  // back to the start page with this situation shown, or to the start page of net free, whose numbers link it
-  const back = useSituationBack(org, `?show=${show}`, true);
   const { app } = useAppEnv();
   const netFree = useStore(startNetFreeOn, app.store);
+  // back to the start page with this situation shown, or to the start page of net free itself, whose numbers link it
+  // (ADR-1189 section 9; decided here, in the lazy chunk of this page, not in `useSituationBack` of the first load)
+  const before = useSituationBack(org, `?show=${show}`);
+  const back = netFree ? { to: `/o/${encodeURIComponent(org)}`, label: t('home.nav') } : before;
   const loading = (
     <p className="p-4" data-testid="home.loading">
       {t('home.loading')}
