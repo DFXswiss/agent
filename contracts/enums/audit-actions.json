@@ -810,6 +810,10 @@
       "group": "read"
     },
     {
+      "action": "read.monitoring.runner_hours",
+      "group": "read"
+    },
+    {
       "action": "read.monitoring.runner_usage",
       "group": "read"
     },

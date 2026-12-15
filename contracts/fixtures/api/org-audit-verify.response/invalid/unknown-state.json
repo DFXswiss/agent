@@ -1,0 +1,20 @@
+{
+  "ok": true,
+  "state": "unknown",
+  "head": {
+    "seq": 120,
+    "hash": "abababababababababababababababababababababababababababababababab"
+  },
+  "checkpoint": null,
+  "verified": {
+    "seq": 118,
+    "hash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "at": "2026-11-21T12:00:00.000Z"
+  },
+  "unverified": 2,
+  "broken_seq": null,
+  "swept": {
+    "started_at": "2026-11-21T11:00:00.000Z",
+    "seq": 110
+  }
+}

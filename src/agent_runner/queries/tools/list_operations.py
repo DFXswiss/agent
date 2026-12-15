@@ -61,6 +61,7 @@ ERROR_CODES = frozenset(
         "label_forbidden",
         "review_duplicate",
         "vm_size_invalid",
+        "merge_release_base",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""
@@ -83,16 +84,25 @@ async def list_operations(call: QueryCall) -> QueryOutcome:
             hosts = await guest_features.current_guest(conn, call.session.vm_id, guest_features.HOSTS)
             labels = await guest_features.current_guest(conn, call.session.vm_id, guest_features.LABELS)
             reviews = await guest_features.current_guest(conn, call.session.vm_id, guest_features.REVIEWS)
+            releases = await guest_features.current_guest(conn, call.session.vm_id, guest_features.RELEASES)
         # a guest before HOT-33 knows no `repo_read_only`, one without ADR-631 no `device_short`, one without
         # HOST-BRIDGE no `host_offline`, one without ADR-983 no `label_forbidden`, one without ADR-1145 no
-        # `review_duplicate` (`code_for`)
+        # `review_duplicate`, one without MERGE-RELEASE-BASE no `merge_release_base` (`code_for`)
         found: list[dict[str, Any]] = [
             {
                 "operation_id": op_id,
                 "type": op_type,
                 "state": state,
                 "error_code": (
-                    guest_features.code_for(code, forks=forks, moves=moves, hosts=hosts, labels=labels, reviews=reviews)
+                    guest_features.code_for(
+                        code,
+                        forks=forks,
+                        moves=moves,
+                        hosts=hosts,
+                        labels=labels,
+                        reviews=reviews,
+                        releases=releases,
+                    )
                     if code in ERROR_CODES
                     else None
                 ),

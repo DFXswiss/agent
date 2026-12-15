@@ -1,0 +1,9 @@
+{
+  "status": "ok",
+  "reasons": [
+    "status_unreadable"
+  ],
+  "last_success_at": null,
+  "last_dump_at": null,
+  "generations_fit": null
+}

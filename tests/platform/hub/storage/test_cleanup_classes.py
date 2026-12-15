@@ -133,15 +133,36 @@ class Scene:
         self.expected[name].add((table, key))
 
     def archived_object(
-        self, object_id: UUID, session: UUID | None, *, state: str = "complete", kind: str = "context"
+        self,
+        object_id: UUID,
+        session: UUID | None,
+        *,
+        state: str = "complete",
+        kind: str = "context",
+        size: int = 10,
+        sealed: datetime | None = None,
     ) -> None:
         """An archived object of `session`, with the session's task as the hub writes it (`contexts.store`): every
-        object of a session carries the session's one task; a session without a row gets a task of its own."""
+        object of a session carries the session's one task; a session without a row gets a task of its own. `sealed`
+        is its `created_at` and, when complete, its `completed_at` (the hub clock when None)."""
         task = self.owner.execute("SELECT task_id FROM hub.session WHERE id = %s", (session,)).fetchone()
+        at = sealed or self.store.now()
         self.owner.execute(
             "INSERT INTO hub.context_object_removed (id, org_id, wg_id, task_id, session_id, author_id, state, chunks,"
-            " size, kind) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 10, %s)",
-            (object_id, ORG, WG, task[0] if task else uuid4(), session, DEVICE, state, kind),
+            " size, kind, created_at, completed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, %s, %s, %s, %s)",
+            (
+                object_id,
+                ORG,
+                WG,
+                task[0] if task else uuid4(),
+                session,
+                DEVICE,
+                state,
+                size,
+                kind,
+                at,
+                at if state == "complete" else None,
+            ),
         )
 
     def archived_chunk(self, object_id: UUID, index: int = 0, content: bytes = b"chunk", *, name: str = "") -> int:
@@ -210,7 +231,7 @@ def build(store: Store, owner: psycopg.Connection[Any], writer_role: str) -> Sce
     """The synthetic hub of the module docstring: for every class rows it removes and rows next to them it keeps."""
     with_archives(owner, writer_role)
     scene = Scene(store, owner)
-    for part in (checkpoints, receipts_and_nonces, samples, queue_history, capacity_history, events):
+    for part in (checkpoints, receipts_and_nonces, samples, queue_history, capacity_history, events, legacy):
         part(scene)
     return scene
 
@@ -243,7 +264,7 @@ def checkpoints(scene: Scene) -> None:
     scene.archived_object(e, s2, kind="log")
     scene.archived_chunk(d)
     scene.archived_chunk(d)
-    scene.archived_chunk(e)
+    scene.archived_chunk(e, name="log-archive")
     g, h = uuid7(now - timedelta(seconds=40)), uuid7(now - timedelta(seconds=35))
     scene.archived_object(g, s3)
     scene.archived_object(h, s3, state="uploading")
@@ -266,7 +287,7 @@ def checkpoints(scene: Scene) -> None:
     scene.archived_object(m, s8)
     scene.archived_object(n, s8, kind="log")
     scene.archived_chunk(m)
-    scene.archived_chunk(n)
+    scene.archived_chunk(n, name="log-archive")
     s9 = store.session()
     w = uuid7(now - timedelta(seconds=65))
     scene.archived_object(w, s9)
@@ -506,6 +527,64 @@ def events(scene: Scene) -> None:
     store.event(session, "session.output", size=9000)
 
 
+def legacy(scene: Scene) -> None:
+    """The classes of the owner's decision of 2026-12-15: live checkpoints above the bound by the state of their task,
+    stored logs, and the archived chunks of both. The hub clock (2026-11-21) is before both cutoffs; the rows sealed or
+    taken after a cutoff are kept. A checkpoint above the bound records its size without writing it (a chunk of 40
+    bytes)."""
+    store, now, big = scene.store, scene.store.now(), classes.OVERSIZED + 1
+    late = datetime.fromisoformat(classes.OVERSIZED_SEALED_BEFORE)
+    late_log = datetime.fromisoformat(classes.LOG_CREATED_BEFORE)
+    for state, name in (("closed", "checkpoint-oversized"), ("failed", "checkpoint-oversized"), ("idle", "")):
+        closed_days = 1 if state == "closed" else None
+        session = store.session(store.task(state=state, closed_days=closed_days))
+        found = store.checkpoint(session, size=big, chunk=40)
+        scene.expect(name or "checkpoint-oversized-idle", "context_object", str(found))
+        store.checkpoint(store.session(store.task(state=state, closed_days=closed_days)))
+        # kept: a checkpoint exactly at the bound
+        store.checkpoint(
+            store.session(store.task(state=state, closed_days=closed_days)), size=classes.OVERSIZED, chunk=40
+        )
+        log = store.checkpoint(session, kind="log")
+        scene.expect("log-stored", "context_object", str(log))
+        # kept: above the bound but sealed at the cutoff, and a log taken at its cutoff
+        later = store.session(store.task(state=state, closed_days=closed_days))
+        store.checkpoint(later, size=big, chunk=40, sealed=late)
+        store.checkpoint(later, kind="log", sealed=late_log)
+    # kept: a checkpoint above the bound still uploading in a closed task
+    store.checkpoint(store.session(store.task(closed_days=1)), state="uploading", size=big, chunk=40)
+    # kept: a complete workspace copy above the bound, sealed before the cutoff, of a closed task (E-66 keeps them)
+    store.checkpoint(store.session(store.task(closed_days=1)), kind="workspace", size=big, chunk=40)
+    # kept: a checkpoint above the bound and a log of a task a session works on, a log still uploading
+    working = store.session(store.task(state="working"))
+    working_checkpoint = store.checkpoint(working, size=big, chunk=40)
+    working_log = store.checkpoint(working, kind="log")
+    store.checkpoint(store.session(store.task(state="idle")), kind="log", state="uploading")
+    # the archive: chunks of an archived checkpoint above the bound go, the object's row stays; one at the bound, one
+    # sealed at the cutoff and a log taken at its cutoff stay
+    s10, s11, s12, s13 = UUID(int=10), UUID(int=11), UUID(int=12), UUID(int=13)
+    x, y = uuid7(now - timedelta(seconds=70)), uuid7(now - timedelta(seconds=75))
+    z, v = uuid7(now - timedelta(seconds=80)), uuid7(now - timedelta(seconds=85))
+    scene.archived_object(x, s10, size=big)
+    scene.archived_object(y, s11, size=classes.OVERSIZED)
+    scene.archived_object(z, s12, size=big, sealed=late)
+    scene.archived_object(v, s13, kind="log", sealed=late_log)
+    scene.archived_chunk(x, 0, name="checkpoint-oversized-archive")
+    scene.archived_chunk(x, 1, b"more", name="checkpoint-oversized-archive")
+    scene.archived_chunk(y)
+    scene.archived_chunk(z)
+    scene.archived_chunk(v)
+    # kept in the archive: the chunk of an archived workspace copy above the bound, and the chunks of a checkpoint above
+    # the bound and of a log archived once and live again (the same ID in both tables)
+    w = uuid7(now - timedelta(seconds=90))
+    scene.archived_object(w, UUID(int=14), kind="workspace", size=big)
+    scene.archived_chunk(w)
+    scene.archived_object(working_checkpoint, working, size=big)
+    scene.archived_chunk(working_checkpoint)
+    scene.archived_object(working_log, working, kind="log")
+    scene.archived_chunk(working_log)
+
+
 def snapshot(owner: psycopg.Connection[Any]) -> set[tuple[str, str]]:
     found: set[tuple[str, str]] = set()
     for table, key in SNAPSHOT.items():
@@ -551,6 +630,7 @@ def records(out: io.StringIO) -> list[dict[str, Any]]:
 
 EVENT_CLASSES = {"terminal", "browser-pictures", "event-contents-2026-12"}
 """The event classes: their apply reports the sealed bytes (`size`), not `pg_column_size`."""
+LIVE_CLASSES = tuple(item.name for item in classes.CLASSES if isinstance(item, classes.LiveObjectClass))
 
 
 def test_the_classes_follow_the_owners_decision_of_2026_12_14() -> None:
@@ -567,7 +647,16 @@ def test_the_classes_follow_the_owners_decision_of_2026_12_14() -> None:
         "browser-pictures",
         "terminal",
         "event-contents-2026-12",
+        "checkpoint-oversized",
+        "checkpoint-oversized-idle",
+        "log-stored",
+        "checkpoint-oversized-archive",
+        "log-archive",
     )
+    assert LIVE_CLASSES == ("checkpoint-oversized", "checkpoint-oversized-idle", "log-stored")
+    assert classes.OVERSIZED == 32 * 1024 * 1024
+    assert datetime.fromisoformat(classes.OVERSIZED_SEALED_BEFORE) == datetime(2026, 12, 11, tzinfo=UTC)
+    assert datetime.fromisoformat(classes.LOG_CREATED_BEFORE) == datetime(2026, 12, 13, tzinfo=UTC)
     tables = {item.table for item in classes.CLASSES}
     assert not {table for table in tables if "attachment" in table or "rollup" in table}
     assert timedelta(days=90) == classes.UNROLLED_KEEP
@@ -605,7 +694,7 @@ def test_capacity_values_of_another_shape_are_a_change(newer: Any, older: Any, s
     assert classes._same_capacity(newer, older) is same
 
 
-@pytest.mark.parametrize("name", classes.NAMES)
+@pytest.mark.parametrize("name", [name for name in classes.NAMES if name not in LIVE_CLASSES])
 def test_each_class_counts_and_removes_exactly_its_rows(
     name: str, store: Store, migrated_db: HubDatabase, owner_pool: Pool
 ) -> None:
@@ -754,6 +843,48 @@ def test_a_rollup_built_after_the_prune_does_not_take_the_sample_in(
         assert left - {str(row[0]) for row in owner.execute("SELECT removed_seq FROM hub.metric_sample_removed")} == {
             copied
         }
+
+
+def test_a_sample_that_does_not_count_builds_no_rollup_that_takes_an_archived_sample_in(
+    store: Store, owner_pool: Pool
+) -> None:
+    """Review 1 of #1279: a counted sample `t` of a work VM's bucket without a rollup is deleted and copied; a counted
+    sample `left` of the same bucket stays raw with an old receipt that no pass will touch (a transaction longer than
+    `LATE_COMMIT_SECONDS`, or the `PRUNE_BATCH` cap); then a sample of the stopped work VM arrives in that bucket. The
+    pass touches a bucket only for a sample that counts (`rollup.ROLLUP`), so it builds no rollup from `left` whose
+    `received_through` lies between `t.received_at` and `t.removed_at` less the late-commit bound, and `sample-archive`
+    keeps the copy of `t`. Before the fix the stopped sample made the pass build that rollup and the class removed it.
+    """
+    [(clock,)] = store.rows("SELECT statement_timestamp()")
+    bucket = bucket_start(clock - timedelta(days=2))
+    workvm, session = "wvm-0e0e0e0e", str(store.session())
+    # the cursor of a pass a minute ago: the next pass touches only what was received after it, less 300 s
+    store.execute(
+        "INSERT INTO hub.metric_rollup_cursor (id, received_through) VALUES (1, %s)"
+        " ON CONFLICT (id) DO UPDATE SET received_through = EXCLUDED.received_through",
+        clock - timedelta(minutes=1),
+    )
+    at = bucket + timedelta(seconds=30)
+    received = clock - timedelta(minutes=20)
+    insert_sample(store.hub, "workvm", workvm, at, str(DEVICE), received_at=received, session_id=session)
+    store.execute("DELETE FROM hub.metric_sample WHERE entity_id = %s", workvm)  # `t`: no rollup, so it is copied
+    [(pruned,)] = store.rows("SELECT removed_seq FROM hub.metric_sample_removed WHERE entity_id = %s", workvm)
+    left = clock - timedelta(minutes=15)  # between `t.received_at` and `t.removed_at` less 300 s, below the cursor
+    insert_sample(
+        store.hub, "workvm", workvm, at + timedelta(seconds=30), str(DEVICE), received_at=left, session_id=session
+    )
+    stopped = at + timedelta(seconds=60)  # received now, after the cursor: it touches the bucket unless only counted do
+    insert_sample(store.hub, "workvm", workvm, stopped, str(DEVICE), session_id=session, state="stopped")
+    with store.hub.pool.connection() as connection:
+        roll_up(connection, clock)  # the bucket is final: both raw samples are pruned
+    assert store.rows("SELECT count(*) FROM hub.metric_rollup WHERE entity_id = %s", workvm) == [(0,)]
+    assert store.rows("SELECT count(*) FROM hub.metric_sample WHERE entity_id = %s", workvm) == [(0,)]
+    archived = {row[0] for row in store.rows("SELECT removed_seq FROM hub.metric_sample_removed")}
+    assert pruned in archived
+    assert len(archived) == 3  # `t`, `left` and the stopped sample: none was taken in
+    done, _ = cleanup.apply(run_of(owner_pool, store, io.StringIO()), ("sample-archive",))
+    assert done["sample-archive"].events == 0
+    assert {row[0] for row in store.rows("SELECT removed_seq FROM hub.metric_sample_removed")} == archived
 
 
 def test_apply_removes_only_the_named_classes_in_batches(
@@ -1023,3 +1154,108 @@ def test_the_cleanup_command_dry_run_apply_and_refusals(
         assert [line.get("class") for line in lines] == [None, "nonce-archive", "terminal", None]
         assert before - snapshot(owner) == scene.expected["nonce-archive"] | scene.expected["terminal"]
         assert triggers_always(owner) == always(owner)
+
+
+@pytest.mark.parametrize(
+    ("name", "archive"),
+    [
+        ("checkpoint-oversized", "checkpoint-oversized-archive"),
+        ("checkpoint-oversized-idle", "checkpoint-oversized-archive"),
+        ("log-stored", "log-archive"),
+    ],
+)
+def test_a_live_class_removes_its_objects_and_its_archive_class_their_copies(
+    name: str, archive: str, store: Store, migrated_db: HubDatabase, owner_pool: Pool
+) -> None:
+    """The owner's decision of 2026-12-15: a live class removes exactly its objects with their chunks, which the hub's
+    copy triggers move into the archive (the object's row into `context_object_removed`, its chunks into
+    `context_chunk_removed`); its archive class then removes those chunks with the ones archived before. Nothing else
+    changes, the triggers are enabled always afterwards, and a second run finds nothing."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        scene = build(store, owner, migrated_db.writer_role)
+        before = snapshot(owner)
+        objects = {key for _table, key in scene.expected[name]}
+        assert objects
+        chunks = {(table, key) for table, key in before if table == "context_chunk" and key.split(":")[0] in objects}
+        stored = column_bytes(owner, "context_object", objects) + column_bytes(
+            owner, "context_chunk", {key for _table, key in chunks}
+        )
+
+        out = io.StringIO()
+        found = cleanup.dry_run(run_of(store.hub.pool, store, out), (name,))
+        assert found == {name: Pruned(len(objects), stored)}
+        line = records(out)[1]
+        assert (line["class"], line["table"], line["rows"], line["bytes"]) == (
+            name,
+            "context_object",
+            len(objects),
+            stored,
+        )
+        assert snapshot(owner) == before
+
+        out = io.StringIO()
+        done, skipped = cleanup.apply(run_of(owner_pool, store, out), (name,))
+        assert (done, skipped) == ({name: Pruned(len(objects), stored)}, 0)
+        after = snapshot(owner)
+        gone = before - after
+        assert gone == scene.expected[name] | chunks
+        moved = {
+            str(row[0])
+            for row in owner.execute(
+                "SELECT object_id::text FROM hub.context_chunk_removed WHERE removed_seq::text <> ALL(%s)",
+                ([key for table, key in before if table == "context_chunk_removed"],),
+            )
+        }
+        assert moved == objects
+        archived = {str(row[0]) for row in owner.execute("SELECT id::text FROM hub.context_object_removed")}
+        assert objects <= archived
+        assert {table for table, _key in after - before} == {"context_object_removed", "context_chunk_removed"}
+        assert triggers_always(owner) == always(owner)
+        assert cleanup.dry_run(run_of(store.hub.pool, store, io.StringIO()), (name,)) == {name: Pruned()}
+
+        # the archive class takes the moved chunks with those archived before; the objects' rows stay
+        copies = {("context_chunk_removed", key) for table, key in after - before if table == "context_chunk_removed"}
+        done, skipped = cleanup.apply(run_of(owner_pool, store, io.StringIO()), (archive,))
+        assert skipped == 0
+        assert after - snapshot(owner) == copies | scene.expected[archive]
+        assert done[archive].events == len(copies | scene.expected[archive])
+        assert objects <= {str(row[0]) for row in owner.execute("SELECT id::text FROM hub.context_object_removed")}
+        assert triggers_always(owner) == always(owner)
+        assert cleanup.dry_run(run_of(store.hub.pool, store, io.StringIO()), (archive,)) == {archive: Pruned()}
+
+
+def test_a_live_class_keeps_an_object_whose_task_was_reopened(
+    store: Store, migrated_db: HubDatabase, owner_pool: Pool
+) -> None:
+    """The condition is repeated in the delete: both objects are read while their tasks are closed; the second task
+    works again in the pause before the second delete, so only the first object goes and the second stays. An object
+    whose task a concurrent writer holds is skipped for its lock and reported, never waited for."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        removed = store.checkpoint(store.session(store.task(closed_days=1)), size=classes.OVERSIZED + 1, chunk=40)
+        task = store.task(closed_days=1)
+        kept = store.checkpoint(store.session(task), size=classes.OVERSIZED + 1, chunk=40)
+        item = classes.BY_NAME["checkpoint-oversized"]
+        chunks = {
+            key for table, key in snapshot(owner) if table == "context_chunk" and key.split(":")[0] == str(removed)
+        }
+        assert chunks
+        stored = column_bytes(owner, "context_object", {str(removed)}) + column_bytes(owner, "context_chunk", chunks)
+
+        def reopen() -> None:
+            owner.execute("UPDATE hub.task SET state = 'working', closed_at = NULL WHERE id = %s", (task,))
+
+        batches = classes.Batches(batch=1, pause=reopen)
+        assert item.remove(owner_pool, store.now(), batches) == Pruned(1, stored)
+        assert batches.sizes == [1, 0]
+        assert store.rows("SELECT id FROM hub.context_object WHERE id = %s", removed) == []
+        assert store.rows("SELECT id FROM hub.context_object WHERE id = %s", kept) == [(kept,)]
+
+        owner.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", (task,))
+        out = io.StringIO()
+        with owner.transaction():
+            owner.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (task,))
+            done, skipped = cleanup.apply(run_of(owner_pool, store, out, lock_timeout_ms=50), ("checkpoint-oversized",))
+        assert (done, skipped) == ({}, 1)
+        skipped_line = {"class": "checkpoint-oversized", "table": "context_object", "skipped": "lock_timeout"}
+        assert records(out)[1] == skipped_line
+        assert store.rows("SELECT id FROM hub.context_object WHERE id = %s", kept) == [(kept,)]

@@ -2279,11 +2279,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, `.github/a38.json`,
   `.agent/ci.json`, den Guard, den Treiber),
   wird nie automatisch gemerged.
-  Auto-Merge ist nie von selbst an.
+  Die Arbeitsweise `auto_merge` ist nie von selbst an; seit dem Entscheid des Owners vom 2026-12-14 merged der Hub aber jeden fertigen Pull Request in `develop` auch ohne sie (Nachtrag unten).
 - **Einstellung:** pro Task als Arbeitsweise `auto_merge` ([E-32](#e-32)), gilt für jeden Pull Request des Tasks; pro
   Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor.
   Einschalten kann nur eine
   Person (im Web, mit dem Agentenwerkzeug oder mit den Worten ihrer Anweisung); eine Session darf nur ausschalten.
+- **Nachtrag (Entscheid des Owners vom 2026-12-14, „merge by default“):** „du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!“
+  Der Hub merged jeden fertigen Pull Request in eine erlaubte Basis (`develop`) von selbst, ohne Einstellung und ohne Arbeitsweise ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md#owner-decision-of-2026-12-14-merge-by-default), „Owner decision of 2026-12-14: merge by default“).
+  „Wie der Task“ ist damit der Normalfall und heisst: der Hub merged, sobald der Pull Request fertig ist.
+  „Aus“ bei einem Pull Request ist der ausdrückliche Verzicht einer Person, und der Schalter der Arbeitsgruppe ist der Notstopp.
+  Releases, Pull Requests aus Forks und Änderungen geschützter Pfade bleiben bei einer Person.
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -2366,6 +2371,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Alles andere der Abos bleibt an seinem einen Ort, der Seite „Meine Abos“; dorthin führt ihr Navigationseintrag.
     Auch „Wann wieder frei – ohne weiteren Verbrauch“ bleibt dort (Auftraggeber, 2026-12-15).
   - **Umsetzung:** [ADR-1189](adr/1189-start-page-net-free.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module mit diesem Entscheid als Grund.
+- **Ausnahme (2026-12-15) – Gerätekapazität auf der Startseite:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): Das Diagramm „Netto frei im Verlauf“ der Gerätekapazität soll zusätzlich auf die Startseite, direkt unter das Diagramm „Netto frei“ der Abos: „das sind die 2 wichtigsten Kernmarken“.
+    Darunter zwei Stunden-Diagramme der genutzten Gerätekapazität, nach Person und nach Art, die ebenso auf der Monitoring-Seite stehen (gleiche Komponente).
+  - **Geltungsbereich:** Solange der Schalter `start_device_capacity` (`src/agent_hub/features.json`) an ist, stehen das Diagramm „Netto frei im Verlauf“ der Geräte und die zwei Stunden-Diagramme auch auf der Startseite `/o/:org`, offen und je unter einer eigenen Überschrift („Abos: netto frei“, „Geräte: netto frei“).
+    Sie kommen aus denselben Antworten des Hubs und aus denselben Komponenten wie auf der Monitoring-Seite; nichts wird ein zweites Mal berechnet.
+  - **Umsetzung:** [ADR-1291](adr/1291-device-capacity-on-the-start-page.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module von `CapacityChart` mit diesem Entscheid als Grund.
 
 <a id="e-62"></a>
 
@@ -2595,6 +2606,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Rohmesswerte ohne Rollup (eine Arbeits-VM, die nicht lief, ein verspäteter Wert, ein Fenster ohne Rollup) kommen weiter ins Archiv und bleiben 90 Tage (Klasse `sample-unrolled-expired` von `agent-hub storage-cleanup`).
   - **Bleibt unter E-66:** Anhänge, Rollups, der letzte Checkpoint jeder Session, die Metadaten entfernter Objekte, `hub.row_history`, die Ereignisse und das Audit.
     Keine Audit-Zeile wird geändert oder entfernt; `audit verify` ist nicht berührt.
+    Seit dem zweiten Entscheid vom 2026-12-15 (unten) bleibt der letzte Checkpoint einer Session über 32 MiB, versiegelt vor dem 2026-12-11, nur noch, solange an seinem Task eine Session arbeitet; sonst darf ihn der Betrieb von Hand entfernen (Klassen `checkpoint-oversized`, `checkpoint-oversized-idle`).
   - **Umsetzung:** Die Migration `20261214164822_narrow_archives` ändert nur, was künftig ins Archiv kommt, und löscht keine gespeicherte Zeile.
     Die bis dahin gespeicherten Zeilen der sechs Archive hat in der Produktion `20261215011719_empty_six_archives` am 2026-12-15 um 03:40 UTC gelöscht (DFXswiss/agent#1256, gemergt und ausgeliefert, Ergänzung vom 2026-12-15 unten); später archivierte Zeilen entfernt das Werkzeug `agent-hub storage-cleanup` von Hand (DFXswiss/agent#1127).
     Sie läuft nach `20261214151831_restore_archives` (DFXswiss/agent#1182), die die Archive überall wieder anlegt, wo sie fehlen, und verweigert den Lauf, solange diese nicht angewendet ist ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag B 2026-12-14).
@@ -2612,6 +2624,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Auf DEV und STG leert sie ein Archiv, das seit der Wiederherstellung Zeilen gesammelt hat, ebenso; ein leeres berührt sie nicht.
   - **Bleibt:** die Metadaten entfernter Objekte (`context_object_removed`, `attachment_object_removed`), die Kopier-Trigger der Live-Tabellen, jede Live-Tabelle, `hub.row_history`, die Ereignisse und das Audit; die Audit-Kette wird nicht berührt und bleibt prüfbar (`agent-hub audit verify`).
   - **Zurück** nur aus einer Kopie von vor der Migration, etwa dem Wiederherstellungspunkt des Releases ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §8).
+- **Ergänzt am 2026-12-15 (zweiter Entscheid) – die Altlasten der Checkpoints und Protokolle werden gelöscht:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15, in seiner Session): „mach es selbst“, auf die Vorlage, die vor den Grenzen gespeicherten Altlasten zu löschen, soweit Signaturen, Audit-Kette und Wiederherstellbarkeit gewahrt bleiben.
+  - **Was:** Klassen von `agent-hub storage-cleanup`, die der Betrieb von Hand und nur namentlich anwendet.
+    Live-Checkpoints über 32 MiB geschlossener oder gescheiterter Tasks (`checkpoint-oversized`), dieselben ruhender Tasks als eigene Klasse (`checkpoint-oversized-idle`), gespeicherte Protokolle von Tasks, an denen keine Session arbeitet (`log-stored`), und die archivierten Chunks beider (`checkpoint-oversized-archive`, `log-archive`).
+    Die Klassen nehmen nur Checkpoints, die vor dem 2026-12-11T00:00Z versiegelt wurden, und Protokolle, die der Hub vor dem 2026-12-13T00:00Z angenommen hat; spätere bleiben.
+  - **Bleibt bei diesen Klassen:** die Metadaten jedes entfernten Objekts (`context_object_removed`), jedes Ereignis, das Audit und seine Kette, `hub.row_history`.
+  - **Die zwei weiteren Entscheide vom 2026-12-15** setzen eigene Pull Requests um ([ADR-111](adr/111-bounded-hub-storage.md), zweiter Nachtrag 2026-12-15).
+    Die vor dem 2026-12-14T00:00Z gespeicherten Inhalte der Ereignisse `session.tool`, `operation.result`, `workvm.run` und `session.file` über der Grenze ihrer Art werden gelöscht („Alles vor dem 14.12.“, #1303).
+    Die Audit-Zeilen `read.device.pull`, `read.session.get_operation` und `read.session.get_subagent_result` der behobenen Fehler (#1128, #1019) werden mit einem neuen signierten Ankerpunkt gelöscht („Löschen mit neuem Ankerpunkt“, #1302).
 - **Ergänzt am 2026-12-15 – gespeicherte Ereignis-Inhalte von vor dem 14.12. werden gelöscht, mit Platzhalter:**
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): „Event-Inhalte: Alle Events der Arten session.tool, operation.result, workvm.run und session.file, die vor dem 14.12.2026 00:00 UTC gespeichert wurden und grösser sind als die heutige Kürzungsgrenze ihrer Art, werden gelöscht – bei allen Tasks, auch laufenden (Owner: 'Alles vor dem 14.12.').
     Umsetzung als Aufräum-Klasse des Hubs (storage-cleanup, mit Probelauf/dry run), keine Ad-hoc-SQL; die Lücke im Task-Verlauf soll im Web als 'Eintrag entfernt (Aufräumen 2026-12)' erkennbar sein statt still zu fehlen, soweit das ohne Signaturbruch der verbleibenden Events geht.“
@@ -2687,6 +2708,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   nennt die Plattform der fortgesetzten Session und auf der Aufgabe (Pfade und Anzahlen).
   Gespeicherte Checkpoints
   bleiben, [E-66](#e-66) gilt.
+  Ausgenommen sind seit dem 2026-12-15 Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, von Tasks, an denen keine Session arbeitet: sie darf der Betrieb von Hand entfernen (zweiter Entscheid vom 2026-12-15 unter [E-66](#e-66)).
   - **Wortlaut:** „agent hub soll keine code kopieren speichern, das macht git“ (Entscheid des Auftraggebers vom
     2026-12-12).
   - **Umsetzung:** [ADR-072](adr/072-session-context-resume.md), Nachtrag 2026-12-12: der Gast exportiert kein
@@ -4248,6 +4270,34 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
     Es gibt keine Messung der Dauer jeder Anfrage und jeder Anweisung, keinen Alarm für eine einzelne Anfrage über der Grenze, keine Ansicht für den Betreiber, keinen Test in CI, der fehlschlägt, wenn eine einzelne Anfrage oder Anweisung bei einem Volumen wie in Produktion länger als 100 ms braucht, und kein Verzeichnis der Verstösse (Anforderungen von ADR-1191 Abschnitt 7)
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6 oder ein Entscheid des Auftraggebers
+- Regel / Stelle: [E-87](#e-87) Die Routen des Routings der Prompts nach Pull Request #1190: der Gerätezustand eines grossen Batches und die kalten Anfragen
+  - Gebauter Stand heute: Pull Request #1190 macht die Lesungen von hub.audit ohne passenden Index im Routing (`MAIN_SESSIONS_SQL` in `agent_hub.sessions.prompts`) und in den Prüfungen um es herum zu Index-Abfragen; den Rest repariert er nicht.
+    Gemessen je Anfrage nach ADR-1191 Abschnitt 2, vom Übergeben der Anfrage an die Anwendung bis zum letzten Byte der Antwort, am echten Hub über HTTP; je Zelle 5 Anfragen kalt (vorher 3) und 50 warm, Median und schlechteste Anfrage, der Wert vor #1190 in Klammern.
+    Volumen: 4'010'959 Audit-Zeilen, 1'864'681 Übergänge, 900'411 Prompt-Ereignisse und 7'756 Sessions in 901 Tasks, dazu ein nicht vakuumierter Rest von 10'000 Übergängen und 10'000 Audit-Zeilen.
+    Ganz kalt heisst: PostgreSQL und der Hub neu gestartet und der Seiten-Cache des Betriebssystems geleert; Audit kalt: ebenso, dann jede Tabelle und jeder Index des Schemas hub ausser hub.audit im Seiten-Cache.
+    `GET /v1/device/state` für ein Gerät mit 30 Tasks (405 Main-Sessions, 108'947 Übergänge, rund 48'000 Prompts) hält 100 ms in keiner Zelle: ganz kalt 4,5 s, schlechteste 5,6 s (29,7 s); Audit kalt 505 ms, schlechteste 676 ms (31,7 s); warm 332 ms, schlechteste 547 ms, alle 50 über 100 ms (965 ms).
+    Ursache warm (Profil einer Anfrage von 335 ms): `prompts.task_prompts` liest und baut bei jeder Anfrage alle Prompts der 30 Tasks (179 ms, davon 64 ms die Anweisung auf hub.event), das Routing braucht dazu 40 ms (`main_sessions` 25 ms, `route` 15 ms), die 30 Einträge der Sessions 41 ms; die 210 Anweisungen der Anfrage zusammen 181 ms.
+    Ursache ganz kalt (Profil einer Anfrage von 5,9 s): die Anweisung von `prompts.task_prompts` braucht 5,37 s, weil sie die Zeilen aller Prompts des Batches aus kalten Seiten von hub.event liest, die in der Reihenfolge des Empfangs über die Tabelle verteilt liegen; `MAIN_SESSIONS_SQL` braucht 153 ms für die Übergänge der 405 Main-Sessions, meist beendeter.
+    Für ein Gerät mit einem Task (15 Main-Sessions, 4'152 Übergänge) hält nur warm: 38 ms, schlechteste 61 ms (64 ms, schlechteste 153 ms); ganz kalt 470 ms (3,0 s), Audit kalt 140 ms (1,5 s).
+    `GET /v1/tasks/{task}/queue` hält nur warm: 18 ms, schlechteste 21 ms (26 ms); ganz kalt 306 ms (2,2 s), Audit kalt 96 ms, schlechteste 119 ms, 2 von 5 über 100 ms (886 ms).
+    Das Zurückziehen eines Prompts (`POST /v1/tasks/{task}/prompts/{event}/withdraw`) hält nur warm: 24 ms, schlechteste 35 ms (47 ms); ganz kalt 309 ms (1,4 s), Audit kalt 100 ms, schlechteste 150 ms, 3 von 5 über 100 ms (822 ms).
+    `POST /v1/device/outbox` mit einem Übergang `idle` hält nur warm: 38 ms, schlechteste 96 ms (36 ms, schlechteste 212 ms); ganz kalt 421 ms, schlechteste 862 ms (385 ms), Audit kalt 100 ms, schlechteste 108 ms, 2 von 5 über 100 ms (87 ms).
+    Zweite Messung (2026-12-15) mit demselben Mass und denselben Zellen: der Kopf 422a84d gegen develop 7a4f964, je auf einer Kopie desselben Bestands, vorher und nachher abwechselnd, je Zelle 5 Anfragen kalt und 50 warm; Median, p95 und schlechteste Anfrage, der Wert vor #1190 in Klammern.
+    Bestand der zweiten Messung: 4'010'980 Audit-Zeilen, 1'966'128 Übergänge, 946'853 Prompt-Ereignisse und 7'824 Sessions in 902 Tasks, dazu ein nicht vakuumierter Rest von 10'000 Übergängen und 10'000 Audit-Zeilen.
+    `POST /v1/device/outbox` mit einem Übergang `idle`, abwechselnd 20 Anfragen ganz kalt, 20 Audit kalt und 200 warm je Seite: warm 29 ms, p95 43 ms, schlechteste 87 ms (30 ms, 44 ms, 71 ms); Audit kalt 66 ms, schlechteste 89 ms (69 ms, 96 ms); ganz kalt 352 ms, schlechteste 491 ms, 20 von 20 über 100 ms (361 ms, 742 ms).
+    Nachher minus vorher im Median, mit dem 95-%-Intervall eines Bootstraps: warm −0,7 ms (−2,3 bis +1,6 ms), Audit kalt −2,9 ms (−10,0 bis +8,6 ms), ganz kalt −8,7 ms (−62,7 bis +11,0 ms); eine Verlangsamung dieser Route durch #1190 zeigt die Messung in keiner Zelle.
+    `POST /v1/device/outbox` mit einem Übergang `stopped`, der eine Main-Session beendet: warm 34 ms, p95 50 ms, schlechteste 110 ms, 1 von 50 über 100 ms (165 ms, p95 365 ms, 33 von 50 über 100 ms); Audit kalt 75 ms, schlechteste 90 ms (249 ms, 565 ms); ganz kalt 258 ms, schlechteste 324 ms, 4 von 5 über 100 ms (618 ms, 1,4 s).
+    `POST /v1/device/outbox` mit der Antwort `busy` (`session_release`) auf eine offene Freigabe: warm 26 ms, p95 34 ms, schlechteste 43 ms (27 ms, 34 ms, 49 ms); Audit kalt 78 ms, schlechteste 79 ms (69 ms, 77 ms); ganz kalt 351 ms, schlechteste 516 ms, 5 von 5 über 100 ms (403 ms, 516 ms).
+    Dieselbe Route Audit kalt nachgemessen, abwechselnd 20 Anfragen je Seite: 67 ms, p95 87 ms, schlechteste 113 ms, 1 von 20 über 100 ms (69 ms, 113 ms, 118 ms, 2 von 20); nachher minus vorher im Median −1,5 ms (95-%-Intervall −8,8 bis +6,3 ms), keine Verlangsamung gezeigt.
+    `POST /v1/device/outbox` mit einem Übergang `idle` einer Session, deren Task `move_after_turn` trägt: warm 32 ms, p95 49 ms, schlechteste 54 ms (33 ms, 49 ms, 62 ms); Audit kalt 77 ms, schlechteste 86 ms (169 ms, 180 ms); ganz kalt 490 ms, schlechteste 660 ms, 5 von 5 über 100 ms (456 ms, 626 ms).
+    Dieselbe Route ganz kalt nachgemessen, abwechselnd 20 Anfragen je Seite: 386 ms, p95 552 ms, schlechteste 769 ms, 20 von 20 über 100 ms (402 ms, 614 ms, 777 ms); nachher minus vorher im Median −16,4 ms (95-%-Intervall −117,0 bis +94,2 ms), keine Verlangsamung gezeigt, bei grosser Streuung der kalten Anfragen.
+    `GET /v1/sessions/{session}` einer Main-Session des Batches: warm 12 ms, p95 18 ms, schlechteste 21 ms (13 ms, 18 ms, 21 ms); Audit kalt 46 ms, schlechteste 53 ms (98 ms, 115 ms); ganz kalt 112 ms, schlechteste 144 ms, 4 von 5 über 100 ms (181 ms, 201 ms).
+    `GET /v1/me/orchestrator` eines Nutzers, dessen gehosteter Orchestrator 16 Main-Sessions hat: warm 24 ms, p95 28 ms, schlechteste 37 ms (32 ms, 36 ms, 41 ms); Audit kalt 56 ms, schlechteste 60 ms (609 ms, 857 ms); ganz kalt 115 ms, schlechteste 259 ms, 4 von 5 über 100 ms (910 ms, 1,0 s).
+    Ursache der kalten Zellen dieser Routen ausser dem Gerätezustand mit 30 Tasks: noch nicht bestimmt, denn keine ihrer kalten Anfragen ist profiliert.
+    Reparatur des Gerätezustands: Der Hub hält das Ergebnis des Routings je Main-Session (zugestellte und wartende Prompts) beim Eingang eines Prompts oder Schritts aktuell und liest es statt aller Prompts und aller Übergänge, auch der beendeten Main-Sessions, deren Schritte sich nicht mehr ändern (ADR-1191 Abschnitt 4).
+    Reparatur der kalten Zellen: zuerst je Route ein Profil der kalten Anfrage, das die Ursache bestimmt; die Reparatur folgt aus ihm.
+    Das sind offene Verstösse gegen E-87, keine Ausnahme; sie stehen nicht in ADR-1191 Abschnitt 5 oder 9 (ADR-1191 Abschnitte 5 und 6)
+  - Schließt: je ein eigener Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
   - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions))
@@ -4378,7 +4428,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
     sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte.
-    Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads
+    Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads.
+    Ergänzt am 2026-12-15 (zweiter Entscheid, [E-66](#e-66)): Fünf Klassen von `agent-hub storage-cleanup` (`checkpoint-oversized` bis `log-archive`) entfernen von Hand Live-Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, und Protokolle, angenommen vor dem 2026-12-13, beide von Tasks, an denen keine Session arbeitet, mit ihren archivierten Chunks.
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.
