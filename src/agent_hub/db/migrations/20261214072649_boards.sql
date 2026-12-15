@@ -95,8 +95,10 @@ GRANT EXECUTE ON FUNCTION hub.rank_value(text) TO {writer};
 ALTER TABLE hub.task_counter ADD COLUMN rank_last bigint NULL;
 -- how far the organization's heads run ahead of the clock (microseconds): raised when the clock has not passed the last
 -- head (a restore onto a clock behind, an explicit head ahead of it, a clock stepped back), so the next heads follow the
--- clock again from there and their differences stay times, never counts of creates
-ALTER TABLE hub.task_counter ADD COLUMN rank_offset bigint NOT NULL DEFAULT 0;
+-- clock again from there; below the number of heads (36^10), so the trigger's sum of the clock and the offset never
+-- passes the type, whoever writes the row
+ALTER TABLE hub.task_counter ADD COLUMN rank_offset bigint NOT NULL DEFAULT 0
+  CONSTRAINT task_counter_rank_offset CHECK (rank_offset >= 0 AND rank_offset < 3656158440062976);
 
 ALTER TABLE hub.task ADD COLUMN rank text COLLATE "C" NULL;
 -- every existing task its head: the moment of its creation in microseconds, raised to one above the previous task of

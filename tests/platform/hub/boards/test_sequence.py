@@ -314,6 +314,21 @@ def test_a_head_taken_first_by_another_writer_is_a_conflict(desk: Desk, owner: p
     assert answer.status_code == 200, answer.text
 
 
+@pytest.mark.parametrize("offset", [-1, rank.HEADS, BIGINT_MAX])
+def test_an_offset_out_of_range_is_refused_by_the_database(
+    desk: Desk, owner: psycopg.Connection[Any], offset: int
+) -> None:
+    """An offset written from outside below 0 or from the number of heads on is refused (`task_counter_rank_offset`),
+    so the trigger's sum of the clock and the offset never passes the type; the stored offset stays."""
+    capture(desk)
+    with pytest.raises(psycopg.errors.CheckViolation) as refused:
+        owner.execute("UPDATE hub.task_counter SET rank_offset = %s WHERE org_id = %s", (offset, desk.org))
+    assert refused.value.diag.constraint_name == "task_counter_rank_offset"
+    assert desk.rows("SELECT rank_offset FROM hub.task_counter WHERE org_id = %s", desk.org) == [(0,)]
+    owner.execute("UPDATE hub.task_counter SET rank_offset = %s WHERE org_id = %s", (rank.HEADS - 1, desk.org))
+    assert refusal(create(desk)) == (409, "conflict", {"reason": "rank"})  # far past the last head: no head left
+
+
 @pytest.mark.parametrize("last", [rank.HEADS - 1, BIGINT_MAX])
 def test_no_head_left_is_a_conflict(desk: Desk, owner: psycopg.Connection[Any], last: int) -> None:
     """The last head taken, or a stored last value at the type's maximum: `409 conflict` (`rank`), nothing stored."""

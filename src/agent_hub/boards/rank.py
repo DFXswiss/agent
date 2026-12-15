@@ -40,7 +40,7 @@ HEADS = int(BASE**HEAD_DIGITS)
 """The number of heads: ten base-36 digits, microseconds since 1970 until the year 2085."""
 SUFFIX = "i"
 MAX = 40
-"""The longest rank: the CHECK `task_rank_form` of `hub.task.rank`, the contract `task_rank` and this module."""
+"""The longest rank: the CHECK `task_rank_form` of `hub.task.rank` and this module (no contract has a rank)."""
 FORM = re.compile(r"[0-9a-z]{0,39}[1-9a-z]")
 """The form of a rank: the CHECK `task_rank_form` (at most `MAX` characters, never ending in `0`)."""
 HEAD = re.compile(r"[0-9a-z]{10}i")
