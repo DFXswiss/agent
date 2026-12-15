@@ -383,6 +383,7 @@ def test_an_executor_failure_without_a_message_names_its_code(rig: Rig) -> None:
         kit_ = await setup(env, executors={"task.set_title": silent})
         sid = await kit_.session()
         op = await kit_.run(sid, "task.set_title", {"title": "x"})
+        assert op.answer is not None
         assert op.answer["error"] == {
             "code": "timeout",
             "retryable": False,
