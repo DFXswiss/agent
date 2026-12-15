@@ -30,9 +30,9 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Sequence
-from itertools import groupby
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import groupby
 from typing import Any
 from uuid import UUID
 
@@ -261,8 +261,8 @@ def end_ended(connection: Connection, now: datetime) -> int:
     """End the open holds of the sessions that ended (cause `ended`, no figure); how many ended here. The holds are
     read without a lock (`holds_by_task`), then each task's holds end in a short transaction of their own
     (`end_task`), so the job holds a task row and the lock of the audit chain only for the holds of one task at a time
-    (ADR-1191 section 3); a task that fails is logged and stops no other. A hold the periodic review released in between
-    (`_end`) is not counted."""
+    (ADR-1191 section 3); a task that fails is logged and stops no other. A hold the periodic review released in
+    between (`_end`) is not counted."""
     ended = 0
     for found in holds_by_task(connection, live=False):
         try:
