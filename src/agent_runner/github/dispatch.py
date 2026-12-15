@@ -18,10 +18,14 @@ Pre-check `check` (after the identity resolution):
    deleted fork's `null`) and head branch exactly `ref`. Otherwise `rights_denied` (`NOT_OWN`): another task's pull
    request, a fork's branch, a closed pull request and a branch without a pull request alike. The pull request's head
    commit is the dispatch's `head_sha`;
-3. the workflow file must exist on that commit (`GET /contents/.github/workflows/{workflow}?ref=<head_sha>`; `404` ->
-   `not_found`, `NO_WORKFLOW`) and declare the trigger `workflow_dispatch` outside a comment (`declares`; else
-   `rights_denied`, `NO_TRIGGER`). A refusal of these reads that is an access refusal keeps its next step
-   (`reach.refusal`).
+3. the workflow file must exist on that commit (`GET /contents/.github/workflows/{workflow}?ref=<head_sha>`; `404` or
+   a directory -> `not_found`, `NO_WORKFLOW`) and declare the trigger `workflow_dispatch` outside a comment
+   (`declares`; else `rights_denied`, `NO_TRIGGER`);
+4. the same path on the pull request's base branch (`?ref=<base>`) must hold the same blob (GitHub's `sha` of both
+   answers): the allowlist names a file, so a session that rewrote the workflow on its branch would run its own code
+   with the repository's secrets. A file the base does not have is `rights_denied` (`NEW`), another blob
+   `rights_denied` (`CHANGED`); a person dispatches such a workflow.
+   A refusal of these reads that is an access refusal keeps its next step (`reach.refusal`).
 
 The dedupe fields are `repo`, `workflow`, `ref`, `head_sha` (read by the pre-check) and the digest of `inputs` (10
 minutes, `contracts/ops/dedupe-fields.json`): a repeated request for the same head with the same inputs within the
@@ -48,7 +52,7 @@ from typing import Any, cast
 from agent_runner.github import access, ops, reach
 from agent_runner.github.actions import _same
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.operations import results
+from agent_runner.operations import results, rules
 from agent_runner.operations.extensions import (
     CheckFailed,
     OperationContext,
@@ -68,6 +72,8 @@ NOT_OWN = (
 )
 NO_WORKFLOW = "The workflow file does not exist below .github/workflows on the head of the branch."
 NO_TRIGGER = "The workflow does not declare the trigger workflow_dispatch on the head of the branch."
+CHANGED = "The workflow file on the branch differs from the one on {base}; a person dispatches a changed workflow."
+NEW = "The workflow file does not exist on {base}; a person dispatches a new workflow."
 REFUSED = (
     "GitHub refused to start the workflow (for example an input the workflow does not declare, or the account may not"
     " write the repository's actions)."
@@ -83,9 +89,11 @@ def declares(text: str) -> bool:
     return TRIGGER_RE.search(COMMENT_RE.sub("", text)) is not None
 
 
-async def _own_head(github: GitHubClient, repo: str, ref: str, pulls: set[tuple[str, int]]) -> tuple[int, str] | None:
-    """The number and head commit of the first open pull request of `pulls` in `repo` whose head is branch `ref` of
-    `repo` itself (module docstring, step 2), else None."""
+async def _own_head(
+    github: GitHubClient, repo: str, ref: str, pulls: set[tuple[str, int]]
+) -> tuple[int, str, str] | None:
+    """The number, head commit and base branch of the first open pull request of `pulls` in `repo` whose head is
+    branch `ref` of `repo` itself (module docstring, step 2), else None."""
     for number in sorted(number for name, number in pulls if name == repo.lower()):
         answer = await github.request("GET", f"/repos/{repo}/pulls/{number}")
         pull = ops.obj(answer.data)
@@ -93,26 +101,33 @@ async def _own_head(github: GitHubClient, repo: str, ref: str, pulls: set[tuple[
         named = head.get("repo")
         head_repo = named.get("full_name") if isinstance(named, dict) else None
         if pull.get("state") == "open" and _same(head_repo, repo, fold=True) and _same(head.get("ref"), ref):
-            return number, ops.text(head.get("sha"), ops.SHA_RE)
+            base = ops.obj(pull.get("base")).get("ref")
+            if not isinstance(base, str) or not rules.branch_valid(base):
+                raise ops.invalid()
+            return number, ops.text(head.get("sha"), ops.SHA_RE), base
     return None
 
 
-async def _workflow_text(github: GitHubClient, repo: str, workflow: str, sha: str) -> str:
-    """The text of the workflow file on commit `sha`; empty for a file GitHub sends without its content (above 1 MB)
-    or one that is no UTF-8 text."""
+async def _workflow_file(github: GitHubClient, repo: str, workflow: str, ref: str) -> dict[str, Any] | None:
+    """GitHub's answer for the workflow file at `ref` (a commit or a branch), None when there is no such file (`404`,
+    or a directory of that name, whose listing is a list); an access refusal keeps its next step."""
     path = f"/repos/{repo}/contents/{WORKFLOWS}/{workflow}"
     try:
-        answer = await github.request("GET", path, params={"ref": sha})
+        answer = await github.request("GET", path, params={"ref": ref})
     except GitHubError as error:
         if error.kind == "not_found":
-            raise CheckFailed("not_found", message=NO_WORKFLOW) from None
+            return None
         refused = reach.refusal(github, repo, error)
         if refused is not None:
             raise refused from None
         raise
     found = answer.data
-    if not isinstance(found, dict) or found.get("type") != "file":  # a directory's listing is a list
-        raise CheckFailed("not_found", message=NO_WORKFLOW)
+    return found if isinstance(found, dict) and found.get("type") == "file" else None
+
+
+def _text(found: dict[str, Any]) -> str:
+    """The text of a workflow file; empty for a file GitHub sends without its content (above 1 MB) or one that is no
+    UTF-8 text."""
     content = found.get("content")
     if not isinstance(content, str):
         return ""
@@ -141,10 +156,17 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             head = await _own_head(github, repo, ref, every - local)
         if head is None:
             raise CheckFailed("rights_denied", message=NOT_OWN)
-        number, sha = head
-        text = await _workflow_text(github, repo, workflow, sha)
-    if not declares(text):
-        raise CheckFailed("rights_denied", message=NO_TRIGGER)
+        number, sha, base = head
+        found = await _workflow_file(github, repo, workflow, sha)
+        if found is None:
+            raise CheckFailed("not_found", message=NO_WORKFLOW)
+        if not declares(_text(found)):
+            raise CheckFailed("rights_denied", message=NO_TRIGGER)
+        on_base = await _workflow_file(github, repo, workflow, base)
+    if on_base is None:
+        raise CheckFailed("rights_denied", message=NEW.format(base=base))
+    if ops.text(found.get("sha"), ops.SHA_RE) != ops.text(on_base.get("sha"), ops.SHA_RE):
+        raise CheckFailed("rights_denied", message=CHANGED.format(base=base))
     return PrecheckResult(dedupe={"head_sha": sha}, data={"head_sha": sha, "number": number})
 
 

@@ -2,6 +2,7 @@
   "summary": "The new operation type github.workflow_dispatch (the start of an allowed GitHub Actions workflow on the head branch of a pull request of the task).",
   "parts": [
     "contracts/ops/objects.json#/$defs/result",
-    "contracts/ops/objects.json#/$defs/result_github_workflow_dispatch"
+    "contracts/ops/objects.json#/$defs/result_github_workflow_dispatch",
+    "contracts/ops/objects.json#/$defs/workflow_file"
   ]
 }

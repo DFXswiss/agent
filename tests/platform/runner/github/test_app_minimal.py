@@ -296,12 +296,13 @@ def test_the_actions_types_need_each_permission_of_their_set(store_dsn: str, sta
 def test_a_workflow_dispatch_needs_each_permission_of_its_set(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`github.workflow_dispatch` reads the task's pull request (`pull_requests`) and the workflow file on its head
-    (`contents`) and starts the workflow with `actions: write` (ADR-1259, ADR-681 section 2)."""
+    """`github.workflow_dispatch` reads the task's pull request (`pull_requests`) and the workflow file on its head and
+    its base (`contents`; `feature` takes it unchanged from `main`) and starts the workflow with `actions: write`
+    (ADR-1259, ADR-681 section 2)."""
     monkeypatch.setattr(dispatch_policy, "ALLOWED", {REPO: frozenset({"visual-update.yml"})})
     data = world_with()
-    feature = next(branch for branch in data["repositories"][0]["branches"] if branch["name"] == "feature")
-    feature["commits"].append({"files": {".github/workflows/visual-update.yml": "on:\n  workflow_dispatch:\n"}})
+    main = next(branch for branch in data["repositories"][0]["branches"] if branch["name"] == "main")
+    main["commits"].append({"files": {".github/workflows/visual-update.yml": "on:\n  workflow_dispatch:\n"}})
     github = start_github(world=data)
 
     async def body(r: R10) -> None:

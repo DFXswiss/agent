@@ -794,8 +794,14 @@ def test_dedupe_refusals() -> None:
         ("github.workflow_dispatch", {"repo": "a/b", "workflow": "v.yml", "ref": "x"}),
         ("github.workflow_dispatch", {"repo": "a/b", "workflow": "", "ref": "x", "head_sha": "abc"}),
         ("github.workflow_dispatch", {"repo": "a/b", "workflow": "v.yml", "ref": "x", "head_sha": "a", "inputs": []}),
-        ("github.workflow_dispatch", {"repo": "a/b", "workflow": "v.yml", "ref": "x", "head_sha": "a", "inputs": {"k": 1}}),
-        ("github.workflow_dispatch", {"repo": "a/b", "workflow": "v.yml", "ref": "x", "head_sha": "a", "inputs": {"k": "\ud800"}}),
+        (
+            "github.workflow_dispatch",
+            {"repo": "a/b", "workflow": "v.yml", "ref": "x", "head_sha": "a", "inputs": {"k": 1}},
+        ),
+        (
+            "github.workflow_dispatch",
+            {"repo": "a/b", "workflow": "v.yml", "ref": "x", "head_sha": "a", "inputs": {"k": "\ud800"}},
+        ),
     ]
     for op_type, params in refusals:
         with refused("header_invalid"):

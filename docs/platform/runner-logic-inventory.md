@@ -5236,6 +5236,10 @@ covers that.
   - Items: GA-24
 - Module: `src/agent_runner/github/device_flow.py`
   - Items: GA-25, GA-26, GA-27, GA-28
+- Module: `src/agent_runner/github/dispatch.py`
+  - Items: none - central-executor GitHub handler of `github.workflow_dispatch` (ADR-538 section 1, like `actions.py`; ADR-1259): the pre-check of the task's pull request and the workflow file, and the dispatch
+- Module: `src/agent_runner/github/dispatch_policy.py`
+  - Items: none - central-executor GitHub handler (ADR-538 section 1; ADR-1259): the reviewed allowlist and hard deny of `github.workflow_dispatch`, checked with the formal checks
 - Module: `src/agent_runner/github/events.py`
   - Items: DW-02, DW-03
 - Module: `src/agent_runner/github/executors.py`

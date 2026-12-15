@@ -44,6 +44,10 @@ The platform has no store of operation policies that an organization edits, so t
    Another task's pull request, a closed one, a fork's branch and a branch without a pull request are refused alike.
    The pull request's head commit is the dispatch's `head_sha`.
 2. The workflow file must exist on that commit (`not_found` otherwise) and name the trigger `workflow_dispatch` outside a comment (`rights_denied` otherwise).
+3. The workflow file on that commit must be the same blob as the file of the same path on the pull request's base branch (GitHub's blob SHA of both), else `rights_denied`:
+   a file the base does not have is refused with "The workflow file does not exist on <base>; a person dispatches a new workflow.",
+   another blob with "The workflow file on the branch differs from the one on <base>; a person dispatches a changed workflow."
+   Decision of the coordinator (2026-12-15): the allowlist names a file, not its content, so without this check a session could rewrite `visual-update.yml` on its own branch and run its own code with the repository's secrets.
 
 The dedupe fields are `repo`, `workflow`, `ref`, `head_sha` and `inputs` for 10 minutes: the same workflow on the same head with the same inputs is started once in that window, a new head or other inputs start it again.
 `inputs` is the SHA-256 (hex) of the body JSON of the inputs (sorted keys, no whitespace, UTF-8), of `{}` when they are left out.
@@ -72,5 +76,6 @@ An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list
 - A session produces visual baselines and goldens on its own pull request's branch without a person; the workflow commits them as the repository's workflow does.
 - A workflow that is not on the allowlist is refused with the sentence that a person adds it; the sessions' rules say the same.
 - No deploy, release or production workflow and no run on a release branch can be started through the platform, also not by an allowlist entry added by mistake.
+- A session runs only the workflow as the base branch holds it: a pull request that changes an allowed workflow, or adds one, has it dispatched by a person until the change is merged.
 - The pull request's head may move between the pre-check and the dispatch; the run takes the branch's tip, and the result names the head the pre-check read.
 - An older guest refuses the type locally (`unknown_type`) until it bundles the contract change `ADR-1259-workflow-dispatch`, as with `github.rerun` of ADR-552.

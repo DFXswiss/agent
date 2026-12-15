@@ -42,7 +42,11 @@ VISUAL = "visual-update.yml"
 TRIGGERED = "on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      update:\n        type: string\n"
 COMMENTED = "on: [push]  # workflow_dispatch is not wanted here\n# workflow_dispatch:\njobs: {}\n"
 OWN = {"repo": REPO, "workflow": VISUAL, "ref": "feature"}
-LISTED = {REPO: frozenset({VISUAL, "lint.yml", "missing.yml", "nested.yml", "big.yml", "binary.yml"})}
+LISTED = {
+    REPO: frozenset(
+        {VISUAL, "lint.yml", "missing.yml", "nested.yml", "big.yml", "binary.yml", "changed.yml", "fresh.yml"}
+    )
+}
 
 
 @pytest.fixture
@@ -165,12 +169,20 @@ def test_the_trigger_is_read_outside_comments() -> None:
 # -- the pull request of the task ------------------------------------------------------------------------------------
 
 
-def own(head: dict[str, Any], *, state: str = "open", pulls: set[tuple[str, int]] | None = None) -> Any:
-    """`_own_head` of branch `feature` against pull request 1 of `REPO` whose head GitHub answers as `head`."""
+def own(
+    head: dict[str, Any],
+    *,
+    state: str = "open",
+    pulls: set[tuple[str, int]] | None = None,
+    base: object = None,
+) -> Any:
+    """`_own_head` of branch `feature` against pull request 1 of `REPO` whose head GitHub answers as `head` (and its
+    base as `base`, `{"ref": "main"}` by default)."""
 
     def handle(http: httpx.Request) -> httpx.Response:
         assert http.url.path == "/repos/octo-org/hello/pulls/1"
-        return httpx.Response(200, json={"number": 1, "state": state, "head": head})
+        found = {"ref": "main"} if base is None else base
+        return httpx.Response(200, json={"number": 1, "state": state, "head": head, "base": found})
 
     async def main() -> Any:
         async with client(handle) as github:
@@ -182,7 +194,11 @@ def own(head: dict[str, Any], *, state: str = "open", pulls: set[tuple[str, int]
 def test_only_the_head_branch_of_an_open_pull_request_of_the_repository_itself() -> None:
     sha = "b" * 40
     mine = {"repo": {"full_name": "Octo-Org/Hello"}, "ref": "feature", "sha": sha}
-    assert own(mine) == (1, sha)
+    assert own(mine) == (1, sha, "main")
+    assert own(mine, base={"ref": "release/2"}) == (1, sha, "release/2")
+    for broken in ({}, {"ref": 7}, {"ref": "a..b"}, "main"):
+        with pytest.raises(GitHubError):
+            own(mine, base=broken)
     assert own(mine, state="closed") is None
     assert own({**mine, "repo": {"full_name": "other-user/hello"}}) is None  # a fork's branch of the same name
     assert own({**mine, "repo": None}) is None  # a deleted fork
@@ -255,14 +271,25 @@ def test_the_executor_of_a_dispatch() -> None:
 # -- the pipeline with the GitHub double -----------------------------------------------------------------------------
 
 
-def dispatch_world(permissions: dict[str, str] | None = None) -> dict[str, Any]:
-    """The world of `test_actions`; `feature` (pull request #1) and `topic` (no pull request) carry the workflows
-    `visual-update.yml` (with the trigger) and `lint.yml` (the trigger only in comments)."""
-    data = actions_world(permissions)
-    files = {f".github/workflows/{VISUAL}": TRIGGERED, ".github/workflows/lint.yml": COMMENTED}
+def dispatch_world() -> dict[str, Any]:
+    """The world of `test_actions`; `main` carries the workflows `visual-update.yml` (with the trigger), `lint.yml`
+    (the trigger only in comments) and `changed.yml`, which `feature` (pull request #1) and `topic` (no pull request)
+    take from it; `feature` changes `changed.yml` and adds `fresh.yml`, both with the trigger."""
+    data = actions_world()
+    files = {
+        f".github/workflows/{VISUAL}": TRIGGERED,
+        ".github/workflows/lint.yml": COMMENTED,
+        ".github/workflows/changed.yml": TRIGGERED,
+    }
     for branch in data["repositories"][0]["branches"]:
-        if branch["name"] in ("feature", "topic"):
+        if branch["name"] == "main":
             branch["commits"].append({"files": copy.deepcopy(files)})
+        if branch["name"] == "feature":
+            changed = {
+                ".github/workflows/changed.yml": TRIGGERED + "jobs: {}\n",
+                ".github/workflows/fresh.yml": TRIGGERED,
+            }
+            branch["commits"].append({"files": changed})
     return data
 
 
@@ -311,6 +338,11 @@ def test_a_dispatch_on_the_head_branch_of_the_task_s_pull_request(
         assert (refused(lint), message(lint)) == ("rights_denied", dispatch.NO_TRIGGER)
         missing = await r.run(sid, "github.workflow_dispatch", {**OWN, "workflow": "missing.yml"})
         assert (refused(missing), message(missing)) == ("not_found", dispatch.NO_WORKFLOW)
+        # the branch changed the workflow, or added it: only a person dispatches it
+        changed = await r.run(sid, "github.workflow_dispatch", {**OWN, "workflow": "changed.yml"})
+        assert (refused(changed), message(changed)) == ("rights_denied", dispatch.CHANGED.format(base="main"))
+        fresh = await r.run(sid, "github.workflow_dispatch", {**OWN, "workflow": "fresh.yml"})
+        assert (refused(fresh), message(fresh)) == ("rights_denied", dispatch.NEW.format(base="main"))
         # refused before the pre-check: a workflow outside the allowlist, a release branch
         unlisted = await r.run(sid, "github.workflow_dispatch", {**OWN, "workflow": "other.yml"})
         assert (refused(unlisted), message(unlisted)) == ("rights_denied", dispatch_policy.NOT_LISTED)
@@ -339,17 +371,17 @@ def test_workflow_files_github_answers_in_other_forms(store_dsn: str, tmp_path: 
     sha = "b" * 40
     head = {"repo": {"full_name": REPO}, "ref": "feature", "sha": sha}
 
-    def contents(text: bytes | None) -> httpx.Response:
-        payload: dict[str, Any] = {"type": "file", "encoding": "base64"}
+    def contents(text: bytes | None, blob: str = "f" * 40) -> tuple[int, Any]:
+        payload: dict[str, Any] = {"type": "file", "encoding": "base64", "sha": blob}
         if text is not None:
             payload["content"] = base64.b64encode(text).decode()
-        return httpx.Response(200, json=payload)
+        return 200, payload
 
     files = {
-        "nested.yml": httpx.Response(200, json=[{"type": "file", "name": "a.yml"}]),
+        "nested.yml": (200, [{"type": "file", "name": "a.yml"}]),
         "big.yml": contents(None),
         "binary.yml": contents(b"\xff\xfe workflow_dispatch"),
-        "lint.yml": httpx.Response(403, json={"message": "Forbidden"}),
+        "lint.yml": (403, {"message": "Forbidden"}),
         VISUAL: contents(TRIGGERED.encode()),
     }
 
@@ -361,10 +393,11 @@ def test_workflow_files_github_answers_in_other_forms(store_dsn: str, tmp_path: 
         if path == "/repos/octo-org/hello":
             return httpx.Response(200, json={"full_name": REPO, "default_branch": "main"})
         if path == "/repos/octo-org/hello/pulls/1":
-            return httpx.Response(200, json={"number": 1, "state": "open", "head": head})
+            return httpx.Response(200, json={"number": 1, "state": "open", "head": head, "base": {"ref": "main"}})
         prefix = "/repos/octo-org/hello/contents/.github/workflows/"
-        if path.startswith(prefix) and http.url.params.get("ref") == sha:
-            return files[path.removeprefix(prefix)]
+        if path.startswith(prefix) and http.url.params.get("ref") in (sha, "main"):
+            status, payload = files[path.removeprefix(prefix)]
+            return httpx.Response(status, json=payload)
         return httpx.Response(404, json={"message": "Not Found"})
 
     async def body(r: R10) -> None:
@@ -401,9 +434,10 @@ def test_a_refused_dispatch_fails_with_its_sentence(store_dsn: str, tmp_path: Pa
             return httpx.Response(200, json={"full_name": REPO, "default_branch": "main"})
         if path == "/repos/octo-org/hello/pulls/1":
             head = {"repo": {"full_name": REPO}, "ref": "feature", "sha": sha}
-            return httpx.Response(200, json={"number": 1, "state": "open", "head": head})
+            return httpx.Response(200, json={"number": 1, "state": "open", "head": head, "base": {"ref": "develop"}})
         content = base64.b64encode(TRIGGERED.encode()).decode()
-        return httpx.Response(200, json={"type": "file", "encoding": "base64", "content": content})
+        payload = {"type": "file", "encoding": "base64", "content": content, "sha": "e" * 40}
+        return httpx.Response(200, json=payload)
 
     async def body(r: R10) -> None:
         r.ok.env.context.github_options = GitHubOptions(transport=known_user(handle))

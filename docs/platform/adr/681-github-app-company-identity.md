@@ -129,6 +129,8 @@ both):
   `checks` and `statuses` read; `github.get_job_logs`: `actions` read, for a pull request `number` also
   `pull_requests` read and for a `ref` also `contents` read (the head commit whose runs it lists; ADR-552);
   `github.rerun`: `actions` write and `pull_requests` read (the run, the task's pull requests, the re-run);
+  `github.workflow_dispatch`: `actions` write, `contents` read and `pull_requests` read (the task's pull requests,
+  the workflow file on the head and on the base, the dispatch; ADR-1259);
   `github.checkout`, `github.bundle`: `contents` read; the background readers: the pull
   status with its migration check `contents` and `pull_requests` read, the outcomes and the moved-target check
   `pull_requests` read, the keeper's watch of a pull request from a fork and the conflict watch `contents` and

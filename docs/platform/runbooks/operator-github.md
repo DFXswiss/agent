@@ -149,9 +149,12 @@ To add an entry:
 3. The entry takes effect on a device once the release that holds it runs there.
 
 A workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish` is refused whatever the allowlist says, and so is a dispatch on `develop`, `staging`, `main`, `master`, a tag or a SHA; rename such a workflow instead of adding it.
+A dispatch is also refused while the workflow file on the pull request's branch differs from the file on its base branch, or the base does not have it: a session never runs a workflow it changed.
 The identity needs Actions read and write and Contents read on the repository (a GitHub App: the repository permissions Actions and Contents, `docs/github-app-company-identity.md`).
 
 - Sign: `github.workflow_dispatch` is refused with "The workflow is not on the platform's list of workflows a session may start for this repository"
   - Cause and fix: no entry for the repository and file name: add one as above, or let a person start the workflow by hand
 - Sign: it is refused with "The workflow does not declare the trigger workflow_dispatch on the head of the branch"
   - Cause and fix: the workflow file on the pull request's head has no `workflow_dispatch` trigger: add it to the workflow in the repository
+- Sign: it is refused with "The workflow file on the branch differs from the one on <base>" or "The workflow file does not exist on <base>"
+  - Cause and fix: the pull request changes or adds the workflow: a person starts it by hand, or the session dispatches it once the change is merged into the base

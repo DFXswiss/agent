@@ -514,8 +514,9 @@ Operation types and parameter examples:
   for an artefact only a workflow produces (visual baselines, goldens): `workflow` is the file name below
   `.github/workflows/`, `ref` the branch, `inputs` optional (at most 10 texts).
   Only a workflow on the platform's list for the repository is started, never one whose name holds deploy, release,
-  prd, prod, production or publish, never on develop, staging, main or master, a tag or a SHA; everything else is
-  refused (`rights_denied`) with the reason.
+  prd, prod, production or publish, never on develop, staging, main or master, a tag or a SHA, and only while the
+  workflow file on your branch is the same as on the pull request's base branch (a changed or new workflow is
+  dispatched by a person); everything else is refused (`rights_denied`) with the reason.
   The result names the run (`run_id`, `html_url`) and the head commit (`head_sha`); read its status and conclusion
   with `github.get_job_logs` (`run_id`) or `github.get_checks` (`head_sha`):
   `{"type": "github.workflow_dispatch", "params": {"repo": "example-org/example-repo", "workflow": "visual-update.yml", "ref": "fix-typo"}}`

@@ -4846,7 +4846,8 @@ Pipeline for every `request_operation`:
 - Type: `github.workflow_dispatch` (ADR-1259)
   - Steps: formal checks: no release branch, tag or SHA as `ref`, the hard deny and the allowlist of workflows (`github.dispatch_policy`) ·
     pre-check: `GET /repos/{r}` → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one is open with head repository `r` and head branch `ref` →
-    `GET /contents/.github/workflows/{workflow}?ref=<head sha>` (`404` → `not_found`; the trigger `workflow_dispatch` outside a comment, else `rights_denied`);
+    `GET /contents/.github/workflows/{workflow}?ref=<head sha>` (`404` → `not_found`; the trigger `workflow_dispatch` outside a comment, else `rights_denied`) →
+    `GET /contents/.github/workflows/{workflow}?ref=<base branch>` (the same blob SHA, else `rights_denied`: a changed or new workflow);
     the head commit is a dedupe field · executor: `POST /actions/workflows/{workflow}/dispatches` with `ref`, `inputs` and `return_run_details: true` (`200` names the run; `204` → `run_id` null with `note`); `403` without an access step, `409`, `422` → `rights_denied`
 - Type: `subagent.request`
   - Steps: hub returns `child_session_id`; runner starts the child (§13)

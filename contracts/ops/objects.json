@@ -4132,6 +4132,11 @@
       ],
       "additionalProperties": false
     },
+    "workflow_file": {
+      "type": "string",
+      "description": "ADR-1259: a workflow's file name below .github/workflows (no path), .yml or .yaml",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,94}\\.ya?ml$"
+    },
     "params_github_workflow_dispatch": {
       "type": "object",
       "description": "github.workflow_dispatch (ADR-1259): start a workflow of the platform's allowlist on the head branch of an open pull request of the session's own task",
@@ -4140,9 +4145,7 @@
           "$ref": "#/$defs/repo"
         },
         "workflow": {
-          "type": "string",
-          "description": "the workflow's file name below .github/workflows (no path)",
-          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,94}\\.ya?ml$"
+          "$ref": "#/$defs/workflow_file"
         },
         "ref": {
           "$ref": "#/$defs/branch",
@@ -4190,8 +4193,7 @@
           "$ref": "#/$defs/url"
         },
         "workflow": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,94}\\.ya?ml$"
+          "$ref": "#/$defs/workflow_file"
         },
         "ref": {
           "$ref": "#/$defs/branch"
