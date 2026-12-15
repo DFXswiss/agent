@@ -8,8 +8,9 @@
 //   four parts a bar - beyond four people the first three and the hub's sum of the others ("n further people");
 // - "Per hour by kind": Claude sessions, Ubuntu VMs and CI runs.
 //
-// The tooltip and the data table name each part and the hub's total of the hour, an hour the hub has not computed yet
-// stays a gap with a sentence that names from when the hours are complete. One read for both charts (`useHubRead`,
+// No figure of its own stands above them (the start page opens with its six figures, ADR-1189 section 9): the tooltip
+// and the data table name each part and the hub's total of the hour; an hour the hub has not computed yet stays a gap
+// with a sentence that names from when the hours are complete. One read for both charts (`useHubRead`,
 // again every `POLL_MS` and on "Reload"); every figure is the hub's, the page only formats core-seconds as core hours.
 import '../../../core/i18n/lazy/monitoring';
 import { useCallback, useMemo } from 'react';
@@ -23,7 +24,6 @@ import {
   runnerHoursParts,
   type RunnerHours,
 } from '../../../core/monitoring/runner-hours';
-import { formatCores } from '../../../core/monitoring/units';
 import { ReadState } from '../../calm/ReadState';
 import { Chart } from '../../charts/Chart';
 import { useI18n } from '../../i18n';
@@ -95,7 +95,7 @@ function HoursBars({
 }
 
 /** Both hourly charts of `org` with their range switch (module comment). */
-export function RunnerHoursCharts({ org }: { readonly org: string }) {
+export function RunnerHoursChart({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const [range] = useRangeParam(HOURS_RANGE_KEY);
   const read = useHubRead(loadRunnerHours, org, range.id);
@@ -110,14 +110,6 @@ export function RunnerHoursCharts({ org }: { readonly org: string }) {
       <ReadState read={read} {...HOURS_READ} testId="monitoring.hours" />
       {hours !== null && (
         <>
-          {hours.total !== null && (
-            <p className="text-sm" data-testid="monitoring.hours.figure">
-              <span className="text-gray-700">{t('monitoring.hours.figure')}</span>{' '}
-              <span className="font-semibold tabular-nums">
-                {t('monitoring.runners.core-hours', { value: formatCores(hours.total / HOUR, locale) })}
-              </span>
-            </p>
-          )}
           {(hours.completeFrom === null || pending !== null) && (
             <p className="text-sm text-gray-700" data-testid="monitoring.hours.pending">
               {hours.completeFrom === null

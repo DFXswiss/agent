@@ -109,7 +109,6 @@
   "start.link": "Open monitoring",
   "hours.title": "Used device capacity per hour",
   "hours.intro": "The measured CPU of the sessions, Ubuntu VMs and CI runs per hour, in core hours: one core hour is one fully used CPU core for one hour.",
-  "hours.figure": "In this range",
   "hours.person.title": "Per hour by person",
   "hours.kind.title": "Per hour by kind",
   "hours.kind.session": "Claude sessions",

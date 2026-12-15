@@ -1024,6 +1024,11 @@ class Estate:
                 (self.session,),
             ),
             (
+                "INSERT INTO hub.runner_usage_person_day (wg_id, day, owner_id, core_seconds)"
+                " SELECT wg_id, '2026-11-21', owner_id, 12.25 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
+            (
                 "INSERT INTO hub.ci_vm (vm_id, session_id, seen_at) VALUES ('wvm-0000c1c1', %s, %s)",
                 (self.session, now),
             ),

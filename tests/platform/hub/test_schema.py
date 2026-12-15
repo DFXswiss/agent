@@ -1813,11 +1813,19 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("kind", T),
         ("core_seconds", N),
     ],
+    # the same sums per workgroup, UTC day and person (20261215132200_runner_usage_hour)
+    "runner_usage_person_day": [
+        ("wg_id", U),
+        ("day", "date"),
+        ("owner_id", U),
+        ("core_seconds", N),
+    ],
     # the CI VMs the runtime items named (20261215132200_runner_usage_hour)
     "ci_vm": [
         ("vm_id", T),
         ("session_id", U),
         ("seen_at", TS),
+        ("recorded_at", TS),
     ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
@@ -2659,6 +2667,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "runner_usage_day": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
     "runner_usage_hour": ("wg_id", "ts", "owner_id", "kind"),  # migration 20261215132200_runner_usage_hour
     "runner_usage_hour_kind": ("wg_id", "ts", "kind"),  # migration 20261215132200_runner_usage_hour
+    "runner_usage_person_day": ("wg_id", "day", "owner_id"),  # migration 20261215132200_runner_usage_hour
     "ci_vm": ("vm_id",),  # migration 20261215132200_runner_usage_hour
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
@@ -3462,6 +3471,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "runner_usage_day",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "runner_usage_hour",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "runner_usage_hour_kind",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "runner_usage_person_day",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "task_combination",
             "wg_agent_default",

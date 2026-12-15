@@ -26,8 +26,8 @@ people used capacity in the window. People are ordered by their total, the most 
 sums in `numeric`, the client sums nothing.
 
 **Reads.** Two statements, each bounded by the caller's workgroups and the window, none by the number of rows a person
-or a kind holds over it: who used how much in the window (`TOTALS`: the whole UTC days from `runner_usage_day`, the
-hours of the days at its edges from `runner_usage_hour`), then the lines (`LINES`: the kinds and the hours from
+or a kind holds over it: who used how much in the window (`TOTALS`: the whole UTC days from `runner_usage_person_day`,
+the hours of the days at its edges from `runner_usage_hour`), then the lines (`LINES`: the kinds and the hours from
 `runner_usage_hour_kind`, one row per workgroup, hour and kind, and the hours of the at most `SERIES` people shown from
 `runner_usage_hour` by its index `runner_usage_hour_owner`), each line as one row with its hours as arrays.
 """
@@ -54,8 +54,8 @@ DAY = timedelta(days=1)
 _INDEX = "floor(extract(epoch FROM r.ts - %(since)s) / 3600)::int"
 TOTALS = (
     "SELECT x.owner_id::text, sum(x.core)::float8 FROM ("
-    "SELECT r.owner_id, r.core_seconds AS core FROM hub.runner_usage_day r WHERE r.wg_id = ANY(%(wgs)s::uuid[])"
-    " AND r.day >= %(days_from)s AND r.day < %(days_to)s"
+    "SELECT r.owner_id, r.core_seconds AS core FROM hub.runner_usage_person_day r"
+    " WHERE r.wg_id = ANY(%(wgs)s::uuid[]) AND r.day >= %(days_from)s AND r.day < %(days_to)s"
     " UNION ALL SELECT r.owner_id, r.core_seconds FROM hub.runner_usage_hour r WHERE r.wg_id = ANY(%(wgs)s::uuid[])"
     " AND r.ts >= %(from)s AND r.ts < %(edge_low)s"
     " UNION ALL SELECT r.owner_id, r.core_seconds FROM hub.runner_usage_hour r WHERE r.wg_id = ANY(%(wgs)s::uuid[])"
@@ -63,8 +63,9 @@ TOTALS = (
     ") x GROUP BY x.owner_id HAVING sum(x.core) > 0 ORDER BY 2 DESC, 1"
 )
 """Who used how much in `[from, until)`, the most first: the whole UTC days `[days_from, days_to)` from
-`runner_usage_day` (the sums of the same rollups per day, over both kinds of entity), the hours before and after them
-from `runner_usage_hour`."""
+`runner_usage_person_day` (the sums of the hours of `runner_usage_hour` per day and person), the hours before and after
+them from `runner_usage_hour`; both add up the same rows, so a person's total is exactly the sum of the person's
+line."""
 LINES = (
     f"WITH k AS (SELECT {_INDEX} AS i, r.kind, sum(r.core_seconds) AS core FROM hub.runner_usage_hour_kind r"
     " WHERE r.wg_id = ANY(%(wgs)s::uuid[]) AND r.ts >= %(from)s AND r.ts < %(until)s GROUP BY 1, 2),"
@@ -149,14 +150,15 @@ def answer(connection: Connection, org: UUID, user: UUID, window: Window) -> dic
         (part, key): (total, _dense(indexes, values, count, first)) for part, key, indexes, values, total in lines
     }
     empty = _dense([], [], count, first)
-    hours = found.get(("hours", None), (0.0, empty))[1]
+    everybody, hours = found.get(("hours", None), (0.0, empty))
     shown = [person for person, _ in (people if len(people) <= SERIES else people[: SERIES - 1])]
     rest = found.get(("rest", None))
     return {
         "since": format_time(since),
         "until": format_time(window.end),
         "complete_from": None if complete is None else format_time(max(complete, since)),
-        "total": math.fsum(value for value in hours if value is not None) if known else None,
+        # summed in numeric by the database, as every line's total
+        "total": everybody if known else None,
         "hours": [{"start": format_time(since + index * HOUR), "core_seconds": hours[index]} for index in range(count)],
         "people": [
             {"user_id": person, "total": totals[person], "core_seconds": found.get(("person", person), (0.0, empty))[1]}

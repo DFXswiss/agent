@@ -433,6 +433,7 @@ RULES: tuple[TableRule, ...] = (
     # 20261215132200_runner_usage_hour), and the CI VMs the org's sessions bore
     TableRule("runner_usage_hour", WG_ROWS),
     TableRule("runner_usage_hour_kind", WG_ROWS),
+    TableRule("runner_usage_person_day", WG_ROWS),
     TableRule("ci_vm", SESSION_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),

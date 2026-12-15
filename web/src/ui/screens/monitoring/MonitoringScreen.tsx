@@ -7,7 +7,7 @@
 // link are the hub's (`summary` of the overview, counted before the session cap). Live values and reads: `view.tsx`.
 // Below, while the hub has the feature `device_capacity_charts` on, the two device capacity charts, each closed until
 // asked for (`CapacityCharts.tsx`, 08-monitoring.md section 6.3), and while it has `start_device_capacity` on the
-// hourly charts of the used device capacity, closed the same way (`RunnerHoursCharts.tsx`, ADR-1291).
+// hourly charts of the used device capacity, closed the same way (`RunnerHoursChart.tsx`, ADR-1291).
 import '../../../core/i18n/lazy/monitoring';
 import '../../../core/i18n/lazy/device-card';
 import '../../../core/i18n/lazy/vm-memory';
@@ -20,7 +20,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { CapacityCharts } from './CapacityCharts';
-import { RunnerHoursCharts } from './RunnerHoursCharts';
+import { RunnerHoursChart } from './RunnerHoursChart';
 import { useUnits } from './units';
 import { OverviewError, useOverview } from './view';
 
@@ -100,7 +100,7 @@ export function MonitoringScreen() {
       {charts && <CapacityCharts org={org} />}
       {hours && (
         <Disclosure summary={t('monitoring.hours.title')} urlKey="hours" testId="monitoring.hours.disclosure">
-          <RunnerHoursCharts org={org} />
+          <RunnerHoursChart org={org} />
         </Disclosure>
       )}
     </section>

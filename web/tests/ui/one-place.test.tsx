@@ -204,7 +204,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/monitoring/EntityCharts.tsx',
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       // the used device capacity per hour (ADR-1291)
-      'src/ui/screens/monitoring/RunnerHoursCharts.tsx',
+      'src/ui/screens/monitoring/RunnerHoursChart.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       'src/ui/subscriptions/HoursChart.tsx',
       'src/ui/subscriptions/WorkspaceHoursChart.tsx',
@@ -219,9 +219,14 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     reason:
       'the course of the free device capacity on the monitoring page (closed until asked for) and, by the ' +
       "owner's order of 2026-12-15, open on the start page while the hub has `start_device_capacity` on (ADR-1291): " +
-      'one component with the same read of `GET /v1/monitoring/capacity` and the same range switch; below it the ' +
-      'hourly charts of the used device capacity (`RunnerHoursCharts`) the same way, on the monitoring page and on ' +
-      'the start page',
+      'one component with the same read of `GET /v1/monitoring/capacity` and the same range switch',
+  },
+  RunnerHoursChart: {
+    modules: ['src/ui/screens/monitoring/MonitoringScreen.tsx', 'src/ui/screens/monitoring/StartDeviceCapacity.tsx'],
+    reason:
+      'the used device capacity per hour by person and by kind on the monitoring page (closed until asked for) and, ' +
+      "by the owner's order of 2026-12-15, open on the start page below the devices' course of net free (ADR-1291): " +
+      'one component with the same read of `GET /v1/monitoring/runner-hours` and the same range switch',
   },
   NetFreeChart: {
     modules: ['src/ui/screens/home/NetFreeScreen.tsx', 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],

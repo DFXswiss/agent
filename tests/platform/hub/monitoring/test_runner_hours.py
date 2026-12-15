@@ -107,6 +107,11 @@ def test_the_hours_hold_exactly_the_two_hour_sums_and_the_route_adds_up(watch: W
     assert watch.desk.rows(
         "SELECT wg_id, ts, kind, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
     ) == watch.desk.rows("SELECT * FROM hub.runner_usage_hour_kind ORDER BY 1, 2, 3")
+    # every person's day holds the sum of its hours
+    assert watch.desk.rows(
+        "SELECT wg_id, (ts AT TIME ZONE 'UTC')::date, owner_id, sum(core_seconds) FROM hub.runner_usage_hour"
+        " GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+    ) == watch.desk.rows("SELECT * FROM hub.runner_usage_person_day ORDER BY 1, 2, 3")
     for range_id in RANGES:
         window = capacity.parse_window(range_id, watch.now())
         for user in (watch.admin, watch.member):
@@ -133,11 +138,12 @@ def test_the_hours_hold_exactly_the_two_hour_sums_and_the_route_adds_up(watch: W
     assert admin["total"] == pytest.approx(expected)
 
 
-def test_a_ci_vm_is_its_own_kind_also_when_it_is_known_late(watch: Watch) -> None:
-    """A work VM that `hub.ci_vm` names counts as `ci`; one known only after its first pass moves from `workvm` to `ci`
-    on the next pass of its hour, the old key kept with 0 (no row deleted)."""
-    admin = watch.admin.id
-    (session,) = sessions(watch, watch.mine.default_wg, admin, [(3, None)])
+KINDS_SQL = "SELECT kind, sum(core_seconds) > 0 FROM hub.runner_usage_hour GROUP BY 1 ORDER BY 1"
+
+
+def ci_scene(watch: Watch) -> str:
+    """A session and its work VM measured over the last 20 minutes and rolled up, the VM not known as a CI VM yet."""
+    (session,) = sessions(watch, watch.mine.default_wg, watch.admin.id, [(3, None)])
     with watch.hub.pool.connection() as connection:
         roll_up(connection, watch.now())  # the first pass: the back-fills start
     everything(watch)
@@ -146,31 +152,76 @@ def test_a_ci_vm_is_its_own_kind_also_when_it_is_known_late(watch: Watch) -> Non
         raw(watch, "workvm", "wvm-0c1c1c1c", minute + 1, 2.0, session_id=session)
     with watch.hub.pool.connection() as connection:
         assert roll_up(connection, watch.now()).hours >= 2
-    kinds = "SELECT kind, sum(core_seconds) > 0 FROM hub.runner_usage_hour GROUP BY 1 ORDER BY 1"
-    assert watch.desk.rows(kinds) == [("session", True), ("workvm", True)]
-    watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, seen_at) VALUES ('wvm-0c1c1c1c', %s)", watch.now())
-    raw(watch, "workvm", "wvm-0c1c1c1c", 0.5, 2.0, session_id=session)
-    with watch.hub.pool.connection() as connection:
-        roll_up(connection, watch.now())
-    assert watch.desk.rows(kinds) == [("ci", True), ("session", True), ("workvm", False)]
+    assert watch.desk.rows(KINDS_SQL) == [("session", True), ("workvm", True)]
+    return session
+
+
+def assert_moved_to_ci(watch: Watch) -> None:
+    """The VM's core-seconds are CI's now, its old key kept with 0 (no row deleted), and every split adds up."""
+    assert watch.desk.rows(KINDS_SQL) == [("ci", True), ("session", True), ("workvm", False)]
     body = answer(watch, watch.admin, "1h")
     found = {kind["kind"]: kind["total"] for kind in body["kinds"]}
     assert found["workvm"] == 0
     assert found["ci"] > 0
     assert found["session"] > 0
     assert_adds_up(body)
+    assert watch.desk.rows(
+        "SELECT wg_id, ts, kind, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+    ) == watch.desk.rows("SELECT * FROM hub.runner_usage_hour_kind ORDER BY 1, 2, 3")
+
+
+def test_a_ci_vm_known_late_moves_to_ci_on_the_next_pass_without_a_new_sample(watch: Watch) -> None:
+    """A work VM that `hub.ci_vm` names counts as `ci`: one whose first `runtime` item arrives after the last pass of
+    its hours, with no sample since, moves from `workvm` to `ci` on the next pass, which recomputes every hour of its
+    rollups; a pass after that has nothing more to move."""
+    ci_scene(watch)
+    watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, seen_at) VALUES ('wvm-0c1c1c1c', %s)", watch.now())
+    with watch.hub.pool.connection() as connection:
+        assert roll_up(connection, watch.now()).hours >= 2
+    assert_moved_to_ci(watch)
+
+
+def test_the_back_fill_moves_a_ci_vm_known_since_and_counts_it_once(watch: Watch) -> None:
+    """An hour written live while the VM counted as a work VM, the VM known as a CI VM since (as the migration records
+    the earlier ones: `recorded_at` the epoch, so no pass recomputes it), then the back-fill passes that hour: the
+    VM's core-seconds move to CI and the old key is kept with 0, never counted twice."""
+    ci_scene(watch)
+    watch.desk.execute(
+        "INSERT INTO hub.ci_vm (vm_id, seen_at, recorded_at) VALUES ('wvm-0c1c1c1c', NULL, '1970-01-01T00:00:00Z')"
+    )
+    watch.desk.execute("UPDATE hub.metric_rollup_cursor SET hours_before = NULL WHERE id = 1")
+    back_fill_hours(watch)
+    assert_moved_to_ci(watch)
 
 
 def hour_rows(watch: Watch, wg: str, user: str, at: Any, core: float, *, kind: str = "session") -> None:
-    """A row of `runner_usage_hour` and its kind's row, as the rollup pass writes them."""
-    for statement in (
+    """A row of `runner_usage_hour` and its rows of the kind and the person's day, as the rollup pass writes them."""
+    watch.desk.execute(
         "INSERT INTO hub.runner_usage_hour (wg_id, ts, owner_id, kind, core_seconds) VALUES (%s, %s, %s, %s, %s)",
+        wg,
+        at,
+        user,
+        kind,
+        core,
+    )
+    watch.desk.execute(
         "INSERT INTO hub.runner_usage_hour_kind (wg_id, ts, kind, core_seconds) VALUES (%s, %s, %s, %s)"
         " ON CONFLICT (wg_id, ts, kind) DO UPDATE SET core_seconds = hub.runner_usage_hour_kind.core_seconds"
         " + EXCLUDED.core_seconds",
-    ):
-        values = (wg, at, user, kind, core) if "owner_id" in statement else (wg, at, kind, core)
-        watch.desk.execute(statement, *values)
+        wg,
+        at,
+        kind,
+        core,
+    )
+    watch.desk.execute(
+        "INSERT INTO hub.runner_usage_person_day (wg_id, day, owner_id, core_seconds) VALUES (%s, %s, %s, %s)"
+        " ON CONFLICT (wg_id, day, owner_id) DO UPDATE SET core_seconds = hub.runner_usage_person_day.core_seconds"
+        " + EXCLUDED.core_seconds",
+        wg,
+        at.date(),
+        user,
+        core,
+    )
 
 
 @pytest.mark.parametrize("people", [4, 6])
@@ -200,25 +251,20 @@ def test_the_people_beyond_four_are_one_part(watch: Watch, people: int) -> None:
 
 
 def test_the_ranking_takes_whole_days_from_the_day_sums(watch: Watch) -> None:
-    """Over 7 days a person whose use lies on whole UTC days before the newest one counts by `runner_usage_day`."""
+    """Over 7 days a person whose use lies on whole UTC days before the newest one counts by `runner_usage_person_day`,
+    and the hours of the window's first and last day by `runner_usage_hour`."""
     users = [new_id() for _ in range(5)]
     wg = watch.mine.default_wg
     day = hour_start(watch.now()).replace(hour=0) - timedelta(days=3)
     for index, user in enumerate(users):
         hour_rows(watch, wg, user, day + timedelta(hours=5), 10.0 * (index + 1))
-        watch.desk.execute(
-            "INSERT INTO hub.runner_usage_day (wg_id, day, owner_id, entity_kind, core_seconds, cpu_seconds)"
-            " VALUES (%s, %s, %s, 'session', %s, 60)",
-            wg,
-            day.date(),
-            user,
-            10.0 * (index + 1),
-        )
+    # the edges: the newest hour of today counts for the last person only
+    hour_rows(watch, wg, users[0], hour_start(watch.now()), 100.0)
     watch.desk.execute("UPDATE hub.metric_rollup_cursor SET hours_before = %s", NEVER)
     body = answer(watch, watch.admin, "7d")
-    assert [person["user_id"] for person in body["people"]] == list(reversed(users))[:3]
-    assert [person["total"] for person in body["people"]] == [50.0, 40.0, 30.0]
-    assert body["people_rest"]["total"] == pytest.approx(30.0)
+    assert [person["user_id"] for person in body["people"]] == [users[0], users[4], users[3]]
+    assert [person["total"] for person in body["people"]] == [110.0, 50.0, 40.0]
+    assert body["people_rest"]["total"] == pytest.approx(50.0)
     assert_adds_up(body)
 
 

@@ -2,7 +2,7 @@
 // "Net free over time" of the subscriptions while the hub has `start_device_capacity` on: the heading "Devices: net
 // free", the link to the monitoring page, the chart "Net free over time" of the devices (`CapacityChart`, the same
 // component, route and range switch as on the monitoring page) and below it the hourly charts of the used device
-// capacity (`RunnerHoursCharts`, the same component as on the monitoring page). Open, not closed as on the monitoring
+// capacity (`RunnerHoursChart`, the same component as on the monitoring page). Open, not closed as on the monitoring
 // page: the start page shows its two charts at once (ADR-1189 section 1 for the chart of the subscriptions).
 //
 // Loaded as a chunk of its own by the start page (`NetFreeScreen`), only while the switch is on, so the start page's
@@ -14,7 +14,7 @@ import { Link } from 'react-router-dom';
 import { useI18n } from '../../i18n';
 import { useOrgView } from '../tasks/hooks';
 import { CapacityChart } from './CapacityCharts';
-import { RunnerHoursCharts } from './RunnerHoursCharts';
+import { RunnerHoursChart } from './RunnerHoursChart';
 
 export function StartDeviceCapacity({ org }: { readonly org: string }) {
   const { t } = useI18n();
@@ -35,7 +35,7 @@ export function StartDeviceCapacity({ org }: { readonly org: string }) {
         </Link>
       </div>
       <CapacityChart org={org} />
-      <RunnerHoursCharts org={org} />
+      <RunnerHoursChart org={org} />
     </section>
   );
 }

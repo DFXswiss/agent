@@ -92,12 +92,15 @@ describe('the device capacity on the start page', () => {
     expect(within(devices).queryByTestId('monitoring.capacity.disclosure')).toBeNull();
     const hours = await within(devices).findByTestId('monitoring.hours');
     await within(hours).findByTestId('monitoring.hours.person');
-    const drawn = within(hours).getAllByTestId('uplot').map((item) => item.textContent);
+    const drawn = within(hours)
+      .getAllByTestId('uplot')
+      .map((item) => item.textContent);
     expect(drawn).toEqual([
       'Pro Stunde nach Person: du, Name noch nicht bekannt',
       'Pro Stunde nach Art: Claude-Sessions, Ubuntu-VMs, CI',
     ]);
-    expect(within(hours).getByTestId('monitoring.hours.figure')).toHaveTextContent('In diesem Zeitraum 2,50 Kernstunden');
+    // no figure of its own beside the six of the start page (C14)
+    expect(within(hours).queryByTestId('monitoring.hours.figure')).toBeNull();
     expect(within(hours).queryByTestId('monitoring.hours.pending')).toBeNull();
     // the link leads to the monitoring page, where the hourly charts are closed until asked for
     const link = within(devices).getByTestId('home.devices.link');
@@ -142,7 +145,6 @@ describe('the device capacity on the start page', () => {
     expect(await screen.findByTestId('monitoring.hours.pending')).toHaveTextContent(
       'The hours of this range are still being computed and stay empty until then.',
     );
-    expect(screen.queryByTestId('monitoring.hours.figure')).toBeNull();
   });
 
   it('shows a failed read with its reason and reads again on "Reload"', async () => {

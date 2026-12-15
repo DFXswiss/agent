@@ -109,7 +109,6 @@
   "start.link": "Zum Monitoring",
   "hours.title": "Genutzte Geräte-Kapazität pro Stunde",
   "hours.intro": "Die gemessene CPU der Sessions, Ubuntu-VMs und CI-Läufe pro Stunde, in Kernstunden: eine Kernstunde ist ein voll genutzter CPU-Kern während einer Stunde.",
-  "hours.figure": "In diesem Zeitraum",
   "hours.person.title": "Pro Stunde nach Person",
   "hours.kind.title": "Pro Stunde nach Art",
   "hours.kind.session": "Claude-Sessions",
