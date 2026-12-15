@@ -81,6 +81,12 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}": ONE,
     # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
     "/v1/orgs/{org}/pulls/ignores": "capped:500",
+    # ADR-1088 section 13: one `auto_fix` per named pull request, 1 to 50 named (`agent_hub.autofix.routes.PULLS_MAX`)
+    "/v1/orgs/{org}/pulls/auto-fix": "capped:50",
+    # ADR-1088 section 13: the open orders of the device's sessions, the query's LIMIT 100 (`autofix.delivery`)
+    "/v1/device/fix-orders": "capped:100",
+    # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)
+    "/v1/device/core-repos": "structural: the listed core repositories of docs/a38.md (a closed list)",
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup
