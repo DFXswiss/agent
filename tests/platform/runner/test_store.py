@@ -674,6 +674,12 @@ TABLES = {
         "until",
         "released_at",
         "release_reason",
+        # 20261214091253_mac_booking (ADR-1106)
+        "booking_id",
+        "minimum_until",
+        "holder_session_id",
+        "holder_task_id",
+        "holder_seq",
     ],
     "mac_mirror": ["mac_id", "session_id", "root", "manifest", "updated_at"],
     "mac_erase": [

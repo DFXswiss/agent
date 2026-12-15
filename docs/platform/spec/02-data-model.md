@@ -477,6 +477,11 @@ UserPromptSubmit hook).
 Task state is derived: any session `working` ⇒ task `working`; main session `idle`
 ⇒ `idle`; main session before `working` ⇒ `starting` (`scheduling` while no device chosen); `failed` if the
 main session failed and no retry is pending; `closed` only by user action.
+A main session that failed `agent_exited` after its turn had ended (it was `idle`, or `suspended` with `device_restart` or `vm_lost`) with nothing of it open leaves the task `idle`, not `failed` (`agent_hub.sessions.recovery.rests`, ADR-076 addendum of 2026-12-14).
+Open means a cut-off turn, an undelivered prompt or a continuation of a model error that was due when the session ended; the session row keeps `failed` and its reason.
+Open also means work below the session when its rest began: a subagent of its tree whose newest turn had not ended, or an operation of the tree that was not final then (`agent_hub.sessions.recovery.open_below`).
+The hub keeps `session.retry_wait_until` of an ended session as it was at its end (a later `session_wait` with `cause: model_retry` changes nothing), so that fact does not change after the failure.
+A session a person stopped is `stopping` before it fails, so its turn never counts as ended this way and its task stays `failed`.
 
 #### 2.4.2 Context checkpoints and pull-request links (KOR-33, ADR-072)
 
@@ -897,8 +902,9 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `core_pull_change` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `at`, `kind` (`opened`, `merged`, `closed`, `reopened`, `head`, `draft`, `mergeable`, `ci`, `review`, `class`, `comment`, `task`), `from_value` NULL, `to_value` NULL,
     `cause` (`delivery`, `read`, `reconcile`), `delivery_seq` NULL (set exactly for `delivery`)
-  - Keys: index (`at`, `id`)
+  - Keys: index (`at`, `id`), index (`repo_id`, `number`, `at`) WHERE `kind` = `merged` (TASK-GLANCE, migration `20261214225800_core_pull_change_merged`)
   - Notes: every change of a core pull request the hub writes, the change feed of ADR-1137 section 7; append-only (`hub.refuse_change()`, E-66).
+    The job `glance.stages` reads the stored merges of the release pull requests through the second index.
 - Table: `core_pull_task` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `task_id`, `session_id` NULL, `operation_id` NULL, `role` NULL (a role of `pr_involvement`), `source` (`operation` with a role and an operation, `title` without), `at`
   - Keys: index (`repo_id`, `number`, `at` DESC)

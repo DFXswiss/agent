@@ -68,6 +68,8 @@ def test_workgroup_lists_devices_and_members(desk: Desk) -> None:
         "session_limit": None,
         "assigned_via": "workgroup",
         "vms": [],
+        # the test devices are Mac minis M6 that reported their hardware (`tests/platform/hub/orgs/support.py`)
+        "name_hint": "Mac mini M6",
     }
     assert body["placement"] is None
     assert devices[desk.scene.other_device.id]["online"] is False
@@ -148,6 +150,8 @@ def test_every_device_list_serves_the_figures_of_the_shared_fixture(desk: Desk) 
 def test_device_lists_carry_the_proposed_hardware_name(desk: Desk) -> None:
     """`name_hint` (`agent_hub.device.name_hint`) in every list that names a device to the web; absent without one."""
     desk.execute("UPDATE hub.device SET name_hint = %s WHERE id = %s", "Mac Studio M5 Ultra", desk.scene.device.id)
+    # the test devices reported their hardware (ADR-1085 D15): the other one has none here
+    desk.execute("UPDATE hub.device SET name_hint = NULL WHERE id = %s", desk.scene.other_device.id)
     reader = desk.scene.reader.browser
     lists = {
         "workgroup": reader.get(f"/v1/workgroups/{desk.wg}").json()["devices"],

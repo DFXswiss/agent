@@ -272,7 +272,7 @@ end tracks them.
 
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/monitoring/audit.ts:498,504` | time filter applied on loaded pages | `/v1/orgs/{org}/audit` | none (no filter) | `from`/`to` parameters |
+| `core/monitoring/audit.ts:503,504` | time filter applied on loaded pages | `/v1/orgs/{org}/audit` | none (no filter) | `from`/`to` parameters |
 | `core/monitoring/actors.ts:40` | agent handles `#42.1` | audit `actors` | `cli/inbox.py:256` | `handle` per actor |
 
 ### M12 Placement, VM switch and orchestrator
