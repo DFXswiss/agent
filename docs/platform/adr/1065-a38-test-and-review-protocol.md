@@ -151,7 +151,8 @@ The conditions of section 4 are unchanged; only what the gate shows, and when, c
 
 ## Consequences
 
-- A merge into `main` costs one full run of every heavy suite and one scoped security review per release head.
+- A merge `staging` -> `main` costs one full run of every heavy suite and one scoped security review per release head;
+  a core repository without `staging` pays neither (section 4).
 - Feature pull requests keep their flow; only the selection their light checks run is defined.
 - Where a repository has no required check of `main` for its heavy suites yet, the person who merges checks stage 3;
   the A38 table says which repository has what.
