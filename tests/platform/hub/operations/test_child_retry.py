@@ -3,7 +3,8 @@ attempt on another device, and its parent's device learns of it (`agent_hub.sess
 
 The scene has two org devices assigned to the workgroup: `device` (the parent's) and `other_device`. A child starts on
 its parent's device (`_child`: the parent's device has room for it, so the placement of ADR-1284 keeps it there) and
-that device refuses it `capacity_exhausted`. Every device state and hint is checked against the contracts by the test clients.
+that device refuses it `capacity_exhausted`. Every device state and hint is checked against the contracts by the test
+clients.
 """
 
 from __future__ import annotations
