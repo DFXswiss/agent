@@ -3442,7 +3442,8 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   The platform release (`scripts/release/runner_update.py` `program_login`) keeps it at the pin by the rule of Claude
   Code (`claude_code`): a stripped device (no login browser, rule E-62) without it gets none (`program=absent`), as
   a release never brings back what the strip of ADR-538 removed.
-  `agent-runner doctor` checks it (`program_login_cli`: missing, not executable or failing `program_login_cli_missing`, but ok `stripped` when it is missing on a device without the login browser; its `--version` against the pin, as `login_cli`), and `hardware_only` names it (`program:codex`) while it is there.
+  `agent-runner doctor` checks it (`program_login_cli`: missing, not executable or failing `program_login_cli_missing`, but ok `stripped` when it is missing on a device without the login browser; its `--version` against the pin, as `login_cli`), and `hardware_only` names it (`program:codex`) while it is there,
+  its link `host/bin/codex` or a build folder `host/codex-*` (the strip removes both, runner-installation.md §7 step 4).
   The runner announces the device feature `login.program` on its live channel (`Agent-Features`, `sync.ws.program_login_ready`) only while it offers the first program's logins too (`login_ready`), its login area handles `program.login` and that command resolves, with the same lookup as the doctor check (`login.relay.resolved`);
   it checks this at every connection and after every heartbeat, a central executor included, and the hub sends `program.login` only to a device that announced it.
 - **Renewal of the login.**

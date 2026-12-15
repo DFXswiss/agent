@@ -270,7 +270,9 @@ browser `<runner home>/ms-playwright` exists), when there is none - the plan the
 alone; a stripped device without it stays without (`claude=absent`, rule E-62).
 Then, by the same rule as Claude Code (the second agent program's login runs only where the first program's login
 runs, decision A of the ADR-1027 amendment), that program's login program: on a stripped device without it nothing
-(`program=absent`, rule E-62; its doctor reports `program_login_cli` ok `stripped` there), otherwise the build of the release's
+(`program=absent`, rule E-62; its doctor reports `program_login_cli` ok `stripped` there; a stripped device that
+still has the link `host/bin/codex` keeps it at the pin like a left-over `claude`, so the strip removes the link and
+its build folders, [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device) step 4), otherwise the build of the release's
 `scripts/macos-package/lock.json` `codex` for the device's system and architecture (`darwin-arm64`,
 `darwin-x86-64`; the package's pin), downloaded as root, refused unless its SHA-256 is the pin's
 (`program_digest`, nothing installed), installed root-owned 0755 at

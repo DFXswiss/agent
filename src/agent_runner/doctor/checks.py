@@ -47,7 +47,9 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   (never a value of it): `setting:<NAME>` for every setting of `CREDENTIAL_SETTINGS` set in the caller's environment or
   in the installed LaunchDaemon plist, `program:<name>` for every login program of `LOGIN_PROGRAMS` (`claude`,
   `codex`) in the daemon's `PATH` (the plist's, without a plist the caller's) or in the directory of the second
-  program's fixed login command, `extra:login` while the `login` extra is importable,
+  program's fixed login command, and `program:codex` also while a build folder `codex-<sha12>` of the installation is
+  left in the directory above it (`host/`, `install.hosttools`: deleting only the link `host/bin/codex` leaves the
+  binary there), `extra:login` while the `login` extra is importable,
   `browser:chromium` while `<home>/ms-playwright` (`login.profile.BROWSERS_DIR`) exists, and `store:<table>` for every
   table of `CREDENTIAL_TABLES` with a row and `store:scope_key` for a held credential or platform key, and
   `store:unknown` when a store exists but cannot be read (so `clean` always means the tables were looked at). It warns
@@ -630,6 +632,18 @@ def _present(path: Path) -> bool:
     return True
 
 
+def _build_copies(host: Path, program: str) -> bool:
+    """Whether `host` (the directory above the second program's fixed login command) holds a build folder
+    `<program>-<sha12>` of the installation (`install.hosttools`): the binary stays there when only the link
+    `host/bin/<program>` is deleted. A directory that cannot be read counts as holding one, as in `_present`."""
+    try:
+        return any(entry.name.startswith(f"{program}-") for entry in host.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+
+
 def central_named(root: str | None, identity: Identity | None, state: StateRead, facts: StoreFacts) -> bool:
     """This device is a central executor by the hub's signed word and its own check (module docstring,
     `hardware_only`): never without an enrolled platform device, a root key, a verified answer of the hub, a platform
@@ -659,8 +673,14 @@ def check_hardware_only(
     if central:
         return Check(HARDWARE_ONLY, OK, "central_executor")
     left = [f"setting:{name}" for name in CREDENTIAL_SETTINGS if env.get(PREFIX + name, "")]
-    programs = os.pathsep.join([search_path, str(Path(runner_config.PROGRAM_LOGIN_ARGV[0]).parent)])
-    left += [f"program:{name}" for name in LOGIN_PROGRAMS if shutil.which(name, path=programs) is not None]
+    login = Path(runner_config.PROGRAM_LOGIN_ARGV[0])
+    programs = os.pathsep.join([search_path, str(login.parent)])
+    copies = _build_copies(login.parent.parent, login.name)
+    left += [
+        f"program:{name}"
+        for name in LOGIN_PROGRAMS
+        if shutil.which(name, path=programs) is not None or (name == login.name and copies)
+    ]
     if login_extra():
         left.append("extra:login")
     if _present(home / BROWSERS_DIR):

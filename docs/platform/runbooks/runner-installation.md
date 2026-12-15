@@ -287,7 +287,8 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
     warn `version_mismatch`, `version_unknown` or `pin_missing` as for `login_cli`
 - Check: `hardware_only`
   - ok: `clean`: nothing of a credential function is on the device (rule E-62, ADR-538 §6)
-  - Typical fail / warn and remedy: warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude`, `program:codex` (a login program in the daemon's `PATH` or in the directory of the second program's fixed login command),
+  - Typical fail / warn and remedy: warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude`, `program:codex` (a login program in the daemon's `PATH` or in the directory of the second program's fixed login command;
+    `program:codex` also while a build folder `<payload>/host/codex-*` is left, which holds the binary after only the link was deleted – remove both as root, §7 step 4),
     `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`),
     `store:<table>` (a credential table of the store with a row; `store:scope_key` – a credential or platform key; `store:unknown` – the store exists but could not be read, so the tables were not looked at; a plist that cannot be read counts as no settings and is checked by hand).
     Expected on the legacy path; after the strip it must read `clean` (§7)
@@ -472,12 +473,26 @@ lose model access.
    directory" for every one.
 4. Remove the login tools: as the runner account `<venv>/bin/python -m pip uninstall -y playwright` and
    `rm -rf <runner home>/ms-playwright`; as the administrator `sudo npm uninstall -g @anthropic-ai/claude-code` (from
-   the directory of the service `PATH` where §1 installed it).
+   the directory of the service `PATH` where §1 installed it); and, as root, the second agent program's login program
+   that the release installed (its link `<payload>/host/bin/codex` and every build folder `<payload>/host/codex-*`
+   that holds the binary, `<payload>` = `/Library/Application Support/DFXAgentRunner`; deleting only the link leaves
+   the binary on the device):
+
+   ```sh
+   sudo rm -f "/Library/Application Support/DFXAgentRunner/host/bin/codex"
+   sudo find "/Library/Application Support/DFXAgentRunner/host" -maxdepth 1 -name 'codex-*' -exec rm -rf {} +
+   ```
+
+   (`find`, not a shell pattern: the administrator's shell `zsh` refuses a pattern that matches nothing.)
 5. Check as the runner account with the service `PATH`:
    - `<venv>/bin/agent-runner doctor` prints `runner.doctor.check name=hardware_only result=ok detail=clean`; any other
      value names what is left – remove it and run `doctor` again;
    - `command -v claude` prints nothing, and as the administrator `mdfind -name claude | grep -E '/claude$'` and
      `ls -d /opt/homebrew/bin/claude /usr/local/bin/claude` find no Claude Code anywhere on the host;
+   - as the administrator
+     `sudo find "/Library/Application Support/DFXAgentRunner/host" -maxdepth 2 \( -name codex -o -name 'codex-*' \)`
+     prints nothing (neither the link `host/bin/codex` nor a build folder `host/codex-*` is left), and
+     `mdfind -name codex | grep -E '/codex$'` finds the second agent program nowhere else on the host;
    - the plist names none of the settings of step 1 (exact names; `GUEST_OPERATOR_ROOT` stays, it concerns the VMs):
 
      ```sh

@@ -39,6 +39,7 @@ from agent_runner.doctor import cli as doctor_cli
 from agent_runner.encoding import b64u_encode
 from agent_runner.errors import RunnerError
 from agent_runner.identity import Device, ensure_private_dir, load_identity, write_device, write_keys
+from agent_runner.install.layout import Layout
 from agent_runner.login.relay import login_env
 from agent_runner.store import cluster as cluster_module
 from agent_runner.store.cluster import device_tools, start_store, stop_store
@@ -1177,13 +1178,68 @@ def test_an_empty_setting_of_the_plist_does_not_hide_the_callers(case: Case, tmp
 def test_the_second_programs_login_program_is_left_over(case: Case) -> None:
     """The second program's login program counts like the first program's (ADR-538 section 1): at its fixed login
     command's place, which is in no `PATH`, and in the daemon's `PATH` (without the first program's the `login_cli`
-    line fails; not judged here)."""
+    line fails; not judged here). Installed as the installation does (`install.hosttools`: the binary in a build
+    folder `host/codex-<sha12>/`, linked as `host/bin/codex`), deleting only the link leaves it on the device."""
     (case.bin / "claude").unlink()
+    build = program_build(case)
     assert hardware_only(case)[1] == [("warn", "credential_functions", "program:codex")]
-    case.program_path.unlink()
+    case.program_path.unlink()  # only the link: the build folder is left over
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "program:codex")]
+    build.unlink()
+    build.parent.rmdir()
     assert hardware_only(case)[1] == [("ok", "clean", None)]
     case.claude(f"echo 'codex-cli {PROGRAM_PIN}'", name="codex")
     assert hardware_only(case)[1] == [("warn", "credential_functions", "program:codex")]
+
+
+def program_build(case: Case) -> Path:
+    """The fixture's second program moved into a build folder `host/codex-<sha12>/codex` beside `host/bin/`, with
+    `host/bin/codex` pointing at it, as `install.hosttools` installs it."""
+    build = case.program_path.parent.parent / "codex-0123456789ab" / "codex"
+    build.parent.mkdir()
+    case.program_path.replace(build)
+    case.program_path.symlink_to(build)
+    return build
+
+
+def test_a_left_over_build_folder_of_the_second_program_is_named(case: Case) -> None:
+    """A stripped device whose link `host/bin/codex` is gone but whose build folder `host/codex-<sha12>/` is left
+    still holds the login program (rule E-62): `hardware_only` names it, while `program_login_cli` - which only looks
+    at the fixed login command - reads `stripped`. Another folder there is no copy of it, and a `host/` that cannot
+    be read counts as holding one."""
+    without_login_program(case)
+    host = case.program_path.parent.parent
+    (host / "claude-code-0123456789ab").mkdir()  # another program's build folder
+    (host / "codex").mkdir()  # no `<program>-` prefix
+    assert hardware_only(case)[1] == [("ok", "clean", None)]
+    folder = host / "codex-0123456789ab"
+    folder.mkdir()
+    (folder / "codex").write_text("#!/bin/sh\n")
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "program:codex")]
+    assert program_login_cli(case)[1] == [("ok", "stripped", None)]
+    host.chmod(0o300)  # not listable
+    try:
+        assert hardware_only(case)[1] == [("warn", "credential_functions", "program:codex")]
+    finally:
+        host.chmod(0o755)
+    assert checks._build_copies(folder / "codex", "codex") is False  # no directory: nothing in it
+    assert checks._build_copies(host / "gone", "codex") is False
+
+
+def test_the_strip_removes_the_link_and_every_build_folder() -> None:
+    """The strip of runner-installation.md section 7 removes, as root, both parts of the second program's login program
+    the release installed (the link `host/bin/codex` and every build folder `host/codex-*` beside it, the installation's
+    own directory) in step 4, and step 5 checks that neither is left: `hardware_only` names either (above)."""
+    runbook = Path(__file__).resolve().parents[4] / "docs/platform/runbooks/runner-installation.md"
+    strip = runbook.read_text(encoding="utf-8").split("## 7. Strip an existing runner device", 1)[1]
+    steps = strip.split("**Steps**", 1)[1]
+    remove, check = steps.split("\n4. ", 1)[1].split("\n5. ", 1)
+    check = check.split("\n6. ", 1)[0]
+    host = f'"{Layout().host_tools}"'
+    assert Path(config_module.PROGRAM_LOGIN_ARGV[0]).name == "codex"
+    assert f'sudo rm -f "{Layout().program_login()}"' in remove
+    assert f"sudo find {host} -maxdepth 1 -name 'codex-*' -exec rm -rf {{}} +" in remove
+    assert f"sudo find {host} -maxdepth 2 \\( -name codex -o -name 'codex-*' \\)" in " ".join(check.split())
 
 
 def test_a_login_program_on_the_daemons_path_is_left_over(case: Case) -> None:
