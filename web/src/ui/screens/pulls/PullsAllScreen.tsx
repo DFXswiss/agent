@@ -57,7 +57,13 @@ function All({ scope }: { readonly scope: PullsScope }) {
   const people = usePeople(org);
   const { state: log } = useOrgView(org);
   const directory = useDirectory(org, log !== null);
-  const [personFilter] = useQueryParam('person');
+  const [personFilter, setPersonFilter] = useQueryParam('person');
+  // an older address with "nobody" names no choice while the hub names every row's person: it is no filter then, so
+  // the page shows every row and no chip without a choice instead of an empty list
+  const noChoice = everyHasPerson && personFilter === 'nobody';
+  useEffect(() => {
+    if (noChoice) setPersonFilter(null, 'effect');
+  }, [noChoice, setPersonFilter]);
   const [age] = useQueryParam('age');
   const [stateFilter] = useQueryParam('state');
   const [auto] = useQueryParam('auto');

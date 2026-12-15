@@ -1,8 +1,9 @@
 // The open pull requests older than 24 hours per responsible person (contracts/changes/PR-STALE-BY-PERSON.md; only
 // while the hub sends `stale_people`, the feature `pulls_stale_by_person`), at the figure "Older than 24 h" of the page
 // "Pull requests": closed until asked for (C6), behind "By responsible person" (`?people=1` opens it, so a link leads to
-// it), a compact table "responsible person - number" of the first ten persons in the hub's order (the most first) and,
-// when there are more, "Show all {n}" to the sub-page of every person (`PullsPeopleScreen`, C3/C4). The numbers are the
+// it), the calm overview block (`Overview`): a compact table "responsible person - number" of the first ten persons in
+// the hub's order (the most first) and, when there are more, "Show all {n}" to the sub-page of every person
+// (`PullsPeopleScreen`, C3/C4). The numbers are the
 // hub's and add up to the figure - the client counts and sorts nothing (CONTRIBUTING "The frontend shows what the
 // database holds"). Every person is named as the rows name them (`personName`: the decrypted name of the member
 // directory, never an ID) and leads to the full list filtered to their pull requests older than 24 hours
@@ -12,7 +13,7 @@ import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import type { StalePerson } from '../../../core/pulls/state';
 import { Disclosure } from '../../calm/Disclosure';
-import { OVERVIEW_LIMIT } from '../../calm/Overview';
+import { Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
@@ -21,8 +22,6 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 export const PERSON_LINK =
   'inline-flex min-h-11 items-center text-blue-800 underline underline-offset-4 ' +
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
-
-const MORE = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
 
 /** The key of the address that opens the table (`?people=1`). */
 export const PEOPLE_KEY = 'people';
@@ -76,8 +75,9 @@ function PeopleTable({ org, people, all, every }: StalePeopleProps) {
       cell: (row) => formatNumber(row.count, locale),
     },
   ];
+  // the calm overview block: the first ten rows and, beyond them, "Show all {n}" to the sub-page (`Overview`)
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <Overview total={people.length} allTo={every} testId="pulls.stale.people.overview">
       <ResponsiveTable
         label={t('pulls.stale.people.title')}
         columns={columns}
@@ -86,11 +86,6 @@ function PeopleTable({ org, people, all, every }: StalePeopleProps) {
         limit={OVERVIEW_LIMIT}
         testId="pulls.stale.people.table"
       />
-      {people.length > OVERVIEW_LIMIT && (
-        <Link className={MORE} to={every} data-testid="pulls.stale.people.all" data-total={people.length}>
-          {t('calm.overview.show-all', { count: formatNumber(people.length, locale) })}
-        </Link>
-      )}
-    </div>
+    </Overview>
   );
 }
