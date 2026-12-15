@@ -191,10 +191,12 @@ The hub is operated as exactly one process
 - Endpoint: `GET /v1/health/backup`
   - Right: anon
   - Request → Response: → `{"status":"ok"|"degraded","reasons":[…],"last_success_at":<time>|null,"last_dump_at":<time>|null,"generations_fit":<number>|null}`, the state of the daily backup of the hub database for an outside monitor (contracts/changes/HEALTH-BACKUP.md).
-    The hub reads only the status file `agent_hub_backup.prom` that the backup script writes into `AGENT_HUB_BACKUP_STATUS_DIR` (§2), only a regular file, at most 64 KiB, in a worker thread, at most one read at a time per process; no database access, and the hub sends nothing itself.
-    A computed state is served for 30 seconds after its read ended; then the next request starts one read, and every request in the meantime awaits that same read on the event loop, holding no thread, at most 5 seconds after the read started.
-    A read still running then is hung: its waiters and every later request answer `unknown` with `status_unreadable` at once, without starting another read, until it ends; its state is then served as any other.
-    So no answer comes from a read that ended more than 30 seconds before it, and `Cache-Control: public, max-age=<s>` gives the rest of those 30 seconds (0 for `unknown` of a hung read), so a shared cache serves it no later either.
+    The job `health.backup_state` of each hub process reads only the status file `agent_hub_backup.prom` that the backup script writes into `AGENT_HUB_BACKUP_STATUS_DIR` (§2), only a regular file, at most 64 KiB, every 15 seconds in a worker thread of the job runner, one run at a time, and stores its state in the process; no database access, and the hub sends nothing itself.
+    The request only reads that stored state and never waits for the file, so it answers within the bound of ADR-1191 also while a read hangs.
+    A stored state is served for 30 seconds after its read ended; with no read ended in the last 30 seconds (a hung read, or the job not running) the answer is `unknown` with `status_unreadable`, never the older state, until the next read ends.
+    That is the age of the last read, not the age of the backup (`last_success_too_old` below).
+    The job's first run starts when the hub starts, before its first request is served; until that read has ended, a few milliseconds in the normal case, the answer is `unknown` with `status_unreadable`.
+    `Cache-Control: public, max-age=<s>` gives the rest of the 30 seconds of the stored state (0 for `unknown` without one), so a shared cache serves no state later either.
     `failed`, `stale` and `unknown` are `503 backup_unhealthy` (§11), whose `detail` carries the same five fields with that `status`.
     `unknown`: no readable file (`status_unreadable`, also a value that is no whole number from 0 to 2^53 in decimal digits), no gauges of a full run (`no_run_recorded`), or a time of the file more than 1 hour after the hub's time, also one after the year 9999 (`clock_skew`).
     `failed`: the last full run failed (`last_run_failed`), or free plus prunable space less the reserve is below the estimate of the next dump (`no_space_for_dump`).

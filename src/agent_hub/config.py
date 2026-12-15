@@ -371,8 +371,8 @@ class HubConfig:
     `agent_hub.prom` then names that file system's size and free bytes. None = not measured."""
     backup_status_dir: Path | None = None
     """`AGENT_HUB_BACKUP_STATUS_DIR`: the directory, mounted read-only, in which the backup script of the hub host
-    writes `agent_hub_backup.prom`; `GET /v1/health/backup` reads it (`agent_hub.health.backup`). None = the route
-    answers `404 not_found`."""
+    writes `agent_hub_backup.prom`; the job `health.backup_state` reads it for `GET /v1/health/backup`
+    (`agent_hub.health.backup`). None = the job reads nothing and the route answers `404 not_found`."""
     capacity_refusals: int = DEFAULT_CAPACITY_REFUSALS
     refusal_hold_seconds: int = DEFAULT_REFUSAL_HOLD_SECONDS
     device_failover_seconds: int = DEFAULT_DEVICE_FAILOVER_SECONDS

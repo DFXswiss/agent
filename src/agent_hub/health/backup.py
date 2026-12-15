@@ -28,14 +28,12 @@ and the time to the state; `read_status` is the one bounded, non-blocking read o
   0: the space without it is a lower bound, and below the next dump or `MIN_GENERATIONS` full runs (each judged when
   its estimate is present) the answer is `degraded` with `space_unknown`, never `failed` (`_space`).
 
-`StateCache` serves the state of each status directory for `CACHE_SECONDS` and reads the file at most once at a
-time, single-flight on the event loop (its docstring).
+The job `health.backup_state` (`agent_hub.health.jobs`) reads the file every `REFRESH_SECONDS` in a worker thread
+and puts the state into `STATES`; the route only reads `STATES` and never waits for the file (`StateStore`).
 """
 
 from __future__ import annotations
 
-import asyncio
-import functools
 import math
 import os
 import re
@@ -59,12 +57,10 @@ CLOCK_SKEW_SECONDS = 3600
 MIN_GENERATIONS = 2
 """Fewer further full backups than this that fit into the free space is `degraded`."""
 CACHE_SECONDS = 30
-"""A computed state is served for this many seconds after its read ended (per hub process), and no longer."""
-WAIT_SECONDS = 5.0
-"""A request waits at most this long, counted from the start of the read, for the read in flight; a read still running
-after it is hung: its waiters and every later request answer `unknown` (`StateCache`). A healthy read of a few hundred
-bytes takes milliseconds; 5 s leaves room for a slow volume and a busy process (a 500 ms read took over 2 s with 16
-busy Python threads in the process), and waiting holds no thread."""
+"""A stored state is served for this many seconds after its read ended (per hub process), and no longer."""
+REFRESH_SECONDS = 15.0
+"""The job `health.backup_state` reads the status file this often, so a stored state is renewed twice within
+`CACHE_SECONDS` and one late read does not yet make the answer `unknown`."""
 MAX_FIGURE = 2**53
 """The largest value of a gauge: every figure of the script (seconds, bytes, 0/1) is a whole number up to it, exact as
 a float, so no computation of the rule can overflow."""
@@ -308,12 +304,13 @@ def backup_state(gauges: Mapping[str, float] | None, now: datetime) -> BackupSta
 
 
 UNREADABLE = BackupState(UNKNOWN, (STATUS_UNREADABLE,), None, None, None)
-"""The state without a readable file, also the answer while the read in flight is hung (`WAIT_SECONDS`)."""
+"""The state without a readable file, also the answer while no read of the job ended within `CACHE_SECONDS`."""
 
 
 def compute(directory: Path, clock: Clock) -> tuple[datetime, BackupState]:
-    """One read of the status file and the rule at the end of that read (runs in a worker thread): the time of the
-    rule and the state. An exception of the read or the rule is a state as well, `UNREADABLE`."""
+    """One read of the status file and the rule at the end of that read (the job `health.backup_state`, in a worker
+    thread): the time of the rule and the state. An exception of the read or the rule is a state as well,
+    `UNREADABLE`, so the job never fails for it."""
     try:
         gauges = read_status(directory)
         now = clock()
@@ -330,74 +327,39 @@ class Served:
     keep_seconds: int
 
 
-@dataclass
-class _Flight:
-    started: float
-    """`loop.time()` when the read started."""
-    task: asyncio.Future[tuple[datetime, BackupState]]
+class StateStore:
+    """The last state per status directory of this hub process: written only by the job `health.backup_state`, read
+    by the route without any wait (ADR-1191 section 4, a result prepared in the background).
 
-
-class StateCache:
-    """The state per status directory of this hub process, touched only on the event loop (no lock).
-
-    - A computed state is served while it is younger than `CACHE_SECONDS` by the hub's clock, counted from the end of
-      its read (`compute` takes the time of the rule there); a clock that went back makes it expired.
-    - After that one request starts the read, in a worker thread (`asyncio.to_thread`): at most one read per directory
-      runs at any time, so this route holds at most one thread of the pool per directory, also when the read hangs.
-    - Every request in the meantime awaits the same read on the event loop (single-flight, `asyncio.shield`, so the
-      timeout of one waiter never cancels it), at most until `WAIT_SECONDS` after the read started; then it answers
-      `UNREADABLE`. Every later request while that read still runs answers `UNREADABLE` at once: no wait, no further
-      read. When the read ends, its state is cached and served as any other.
-    - The bound of a stale answer: no answer comes from a read that ended more than `CACHE_SECONDS` before it, and
-      `keep_seconds` (the route's `max-age`) is the rest of that time (0 for `UNREADABLE` of a hung read), so a shared
-      cache that keeps it that long serves it at most `CACHE_SECONDS` after the end of its read, too. A request at
-      expiry never gets the expired state: it waits at most `WAIT_SECONDS` for the fresh read, or answers
-      `UNREADABLE`. So an `ok` is seen at most `CACHE_SECONDS` (30 s) after the read that found it ended, by the hub
-      and every cache together.
-    - A hung read that ends late is taken: its state is cached like any other, from the end of that read.
-    - A waiter that is cancelled (its request ended) cancels only its own wait, never the shared read (`shield`).
-    - A flight belongs to the event loop that started it; a request on another loop (a test that runs a new loop
-      after one that ended with a read in flight) never awaits it and starts its own read on its own loop."""
+    - The job writes from its worker thread and the route reads on the event loop without a lock: `put` replaces one
+      dict item by an immutable tuple and `served` reads it with one `dict.get`, each a single atomic step in CPython,
+      so a reader sees the old or the new entry, never a part of one.
+    - An entry is served while it is younger than `CACHE_SECONDS` by the hub's clock, counted from the end of its read
+      (`compute` takes the time of the rule there), with the rest of that time as `keep_seconds` (the route's
+      `max-age`), so a shared cache serves it at most `CACHE_SECONDS` after the end of its read, too.
+    - Without an entry (no read has ended since the start), with an older one (the job's read hangs or the job does
+      not run) or with one from the future (the clock went back) the answer is `UNREADABLE` with `keep_seconds` 0,
+      never the old state. This is the age of the stored read, not the age of the backup (`STALE_AFTER_SECONDS`).
+    - A read that hung and ends late is stored like any other, timed from its end.
+    - One entry per directory: the store holds as many entries as there are status directories (one in a hub)."""
 
     def __init__(self) -> None:
         self._entries: dict[Path, tuple[datetime, BackupState]] = {}
-        self._flights: dict[Path, _Flight] = {}
 
-    def _fresh(self, directory: Path, now: datetime) -> Served | None:
+    def put(self, directory: Path, entry: tuple[datetime, BackupState]) -> None:
+        """Store the result of one read (`compute`) of the status file in `directory`."""
+        self._entries[directory] = entry
+
+    def served(self, directory: Path, now: datetime) -> Served:
+        """The state for a request at `now` (class docstring)."""
         entry = self._entries.get(directory)
         if entry is None:
-            return None
+            return Served(UNREADABLE, 0)
         age = (now - entry[0]).total_seconds()
         if 0 <= age < CACHE_SECONDS:
             return Served(entry[1], math.floor(CACHE_SECONDS - age))
-        return None
+        return Served(UNREADABLE, 0)
 
-    def _land(self, directory: Path, flight: _Flight, _task: object) -> None:
-        """The read of `flight` ended: cache its state (a read that was cancelled or failed outside `compute`, for
-        example with the executor shut down, caches nothing) and end the flight. A flight that another loop's flight
-        replaced changes nothing: the newer flight is the one that counts."""
-        if self._flights.get(directory) is not flight:
-            return
-        del self._flights[directory]
-        if not flight.task.cancelled() and flight.task.exception() is None:
-            self._entries[directory] = flight.task.result()
 
-    async def state(self, directory: Path, clock: Clock) -> Served:
-        """The state of the status file in `directory` (class docstring)."""
-        fresh = self._fresh(directory, clock())
-        if fresh is not None:
-            return fresh
-        loop = asyncio.get_running_loop()
-        flight = self._flights.get(directory)
-        if flight is None or flight.task.get_loop() is not loop:  # a flight of an ended loop never lands here
-            flight = _Flight(loop.time(), asyncio.ensure_future(asyncio.to_thread(compute, directory, clock)))
-            self._flights[directory] = flight
-            flight.task.add_done_callback(functools.partial(self._land, directory, flight))
-        remaining = WAIT_SECONDS - (loop.time() - flight.started)
-        if remaining <= 0:
-            return Served(UNREADABLE, 0)  # the read in flight is hung: no wait, no further read
-        try:
-            _at, state = await asyncio.wait_for(asyncio.shield(flight.task), remaining)
-        except Exception:  # TimeoutError: the read is hung; any other: the read failed outside `compute`
-            return Served(UNREADABLE, 0)
-        return self._fresh(directory, clock()) or Served(state, 0)
+STATES = StateStore()
+"""The backup states of this hub process: the job `health.backup_state` writes them, the route reads them."""
