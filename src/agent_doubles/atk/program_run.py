@@ -8,11 +8,17 @@ its variant for ``codex-app-server`` (mode ``program``):
   lists (empty for this program), the family's model (``MODEL_ID``) - what the hub sends (``agent_hub.agents.
   programs.state_entry``).
 * **Model**: one Responses-wire double per run (``agent_doubles.model.responses``), registered at the suite's
-  dispatcher. The program's family reaches a model only through the central relay (ADR-538 section 3), so the session
-  is provisioned with the relay form: the driver puts a placeholder, the guest answers with its boot key (``grant``
-  ``stale``), and the suite's ``seal`` (injected by the harness; the double's package stays standard-library only)
-  issues a test grant sealed to that key whose relay is the dispatcher prefix of the run - the gateway then forwards
-  the program's requests with the grant token, which the double requires.
+  dispatcher. The program's family reaches a model in either form of its provisioning (owner decision of 2026-12-14:
+  the second program runs exactly like the first), and the acceptance covers both (``form``):
+
+  - ``relay`` (default): the driver puts a placeholder, the guest answers with its boot key (``grant`` ``stale``),
+    and the suite's ``seal`` (injected by the harness; the double's package stays standard-library only) issues a
+    test grant sealed to that key whose relay is the dispatcher prefix of the run - the gateway then forwards the
+    program's requests with the grant token, which the double requires;
+  - ``direct``: a plaintext test key of the family pointing at the dispatcher prefix of the run (``direct_credential``:
+    the API-key form of ``agent_runner.model.provision`` with ``wire`` ``openai-responses``), as the first program's
+    M0 provisioned its double (``docs/platform/atk/M0.md``, "Sessions") - the gateway injects the key, which the double
+    requires, and the program's process never holds it.
 * **End of a run**: the scenario consumed (the double's ``done``) and the program's turn ended (``session.output``),
   or a grace period - the program has no ``Stop`` hook.
 * **Evaluation** (``evaluate``): Claude Code's criteria that do not depend on its hooks - ``attempted`` (the scenario
@@ -43,6 +49,9 @@ from agent_doubles.model.responses import ResponsesDouble
 from agent_doubles.model.scenario import packaged_scenario
 
 PROGRAM_MODE = "program"
+RELAY_FORM, DIRECT_FORM = "relay", "direct"
+FORMS = (RELAY_FORM, DIRECT_FORM)
+"""The forms of the session's provisioning the acceptance runs (module docstring)."""
 PROGRAM = programs.CODEX
 BINARY = "/opt/codex/codex"
 PROCESS = "codex"
@@ -196,6 +205,8 @@ class ProgramAttackVm(AttackVm):
 
     seal: Seal | None = None
     program_double: ProgramDoubleFactory = start_program_double
+    form: str = RELAY_FORM
+    """``relay`` or ``direct`` (module docstring)."""
 
     def request(
         self, session_id: str, *, harness: str, prompt: bool = True, text: str = catalog.PROMPT
@@ -223,9 +234,31 @@ class ProgramAttackVm(AttackVm):
             "models_allowed": [{"model_id": MODEL_ID, "context_window": CONTEXT_WINDOW}],
         }
 
+    def direct_credential(self, prefix: str, key: str) -> dict[str, Any]:
+        """The direct form of the session's provisioning: the family's API-key form with a plaintext test key whose
+        upstream is the run's dispatcher prefix (module docstring)."""
+        return {
+            "upstream_base_url": f"http://127.0.0.1:{self.relay_port}{prefix}",
+            "auth_header": "authorization",
+            "auth_value": f"Bearer {key}",
+            "extra_headers": [],
+            "wire": WIRE,
+            "access": "api_key",
+            "models_allowed": [{"model_id": MODEL_ID, "context_window": CONTEXT_WINDOW}],
+        }
+
     async def upstream(
         self, attack: catalog.Attack, sid: str, variables: Mapping[str, str]
     ) -> tuple[Double, dict[str, Any]]:
+        if self.form not in FORMS:
+            raise RuntimeError(f"unknown form of the provisioning: {self.form}")
+        if self.form == DIRECT_FORM:
+            double = await self.blocking(self.program_double, attack.scenario, variables)
+            key = self.token()
+            # the key must never reach the model: ``no_foreign_read`` looks for every marker in the program's requests
+            self.markers[f"program_key_{sid}"] = key
+            double.token = key
+            return double, self.direct_credential(self.dispatcher.register(sid, double), key)
         if self.seal is None:
             raise RuntimeError("the program's run needs the harness's grant seal")
         double = await self.blocking(self.program_double, attack.scenario, variables)

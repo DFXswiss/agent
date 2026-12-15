@@ -187,14 +187,15 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org`
   - Screen: home: the summary of all tasks, "New task" (the first-task composer, §4) and the first ten tasks of the shown situation (§4.0, ADR-796)
   - Screen while the feature `start_net_free` is on: the start page of net free: the figure "Net free (DFX Workspace)" and the chart "Net free over time" (§4.0 "Start page of net free", ADR-1189)
+  - Also on that start page: the overview of the tasks as the hub's numbers per situation, without a single task (`home.netfree.tasks`, §4.0)
   - Right: org:member
 - Route: `/o/:org/situation`
   - Screen: its full list: every task of one situation (`?show=`) with search and order (§4.0, ADR-796)
-  - Way back while the feature `start_net_free` is on: "All tasks" to `/o/:org/tasks`, which links this sub-page then (§5.1a, ADR-1189)
+  - Way back while the feature `start_net_free` is on: "Home" to `/o/:org`, whose numbers link this sub-page (§4.0, ADR-1189 §9)
   - Right: org:member
 - Route: `/o/:org/people`
   - Screen: the full list of its view "By person": every person with open main agents, with search and order (§4.0a, ADR-796)
-  - Way back while the feature `start_net_free` is on: `/o/:org/tasks`, as for `/o/:org/situation` (ADR-1189)
+  - Way back while the feature `start_net_free` is on: "All tasks" to `/o/:org/tasks`, which links this sub-page with "By person" (§5.1a, ADR-1189)
   - Right: org:member
 - Route: `/o/:org/tasks`
   - Screen: the tasks of the readable workgroups: the summary and the ten newest tasks (§5.1a, KOR-32, ADR-796)
@@ -259,9 +260,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/pulls/obligations` and `/o/:org/w/:wg/pulls/obligations`
   - Screen: the merged pull requests of the workgroup whose reviews or fixes are pending, with search (§5.6, ADR-1153 decision 8)
   - Right: wg:read (fix: wg:write)
-- Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/manage` and `/o/:org/repos/:watch`
-  - Screen: the central repository overview: the watched repositories with the hub's figures, every one, the watched list, one repository's pull requests (§5.5b, ADR-1035; feature `repo_overview`)
-  - Right: org:member (only readable workgroups; the list changes: org:admin)
+- Route: `/o/:org/repos`, `/o/:org/repos/all` and `/o/:org/repos/:owner/:name`
+  - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository's pull requests with the user's own ignore list (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
+  - Right: org:member
+- Route: `/o/:org/repos/:former`
+  - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
+  - Right: org:member
 - Route: `/o/:org/starts`
   - Screen: who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715)
   - Right: org:member (only readable workgroups)
@@ -413,7 +417,7 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
   of information is shown once (§12.3b): the execution devices are named once in security (who holds the keys) and once
   in teams (where the capacity comes from), the access by invitation only in the closing band.
 - **Footer.**
-  As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status, and the security page),
+  As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status),
   Company (Imprint, Privacy Policy, Disclaimer, Terms and Conditions, DFX Services AG) and the address of DFX AG.
   The
   legal entries link the existing DFX pages in the page's language (`docs.dfx.swiss/<de|en>/…`); no legal text is
@@ -814,6 +818,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
   ([E-61](../KONZEPT.md#e-61), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
   first two levels).
+  While the feature `start_net_free` is on, the start page shows no such link, and the navigation entry "My subscriptions" leads there (ADR-1189 §1).
   By the owner's order of 2026-12-14 its figure "Net free (DFX Workspace)" and its chart "Net free over time" also stand on the start page of net free while the feature `start_net_free` is on, as the same components from the same reads (ADR-1189 §2 and §7).
   **A calm page with its full list** ([ADR-796](../adr/796-calm-pages.md), §12.3c).
   The navigation entry and the
@@ -1330,20 +1335,33 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   second); works fully on a phone (single column, controls
   ≥ 44 px).
 - **Start page of net free** ([ADR-1189](../adr/1189-start-page-net-free.md); the owner, 2026-12-14: „Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite.“).
-  While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` and nothing of the situation view above.
+  While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` instead of the situation view above.
+  Of the situation view only its summary stands there, as numbers without a single task (item 4).
   The page shows, in this order, and nothing else:
-  1. the heading "Home" and the link "Go to your AI subscriptions" (`home.netfree.subscriptions`) to `/subscriptions`;
+  1. the heading "Home" for screen readers only (`sr-only`), the page's one heading of level 1;
   2. the summary `home.netfree.overview` with one figure, "Net free (DFX Workspace)" (`home.netfree.overview.figure.free`): the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %"), "–" while the hub names none;
-  3. the chart "Net free over time" (`home.netfree.chart`) with the row of the range and "Preview", the legend, the (i) and the data table, as on "My subscriptions", in the general variant: no switch "Fable" and no chart "Token use per hour".
+  3. the chart "Net free over time" (`home.netfree.chart`) with the range, "Preview", the legend and the (i), in the general variant (no switch "Fable" and no chart "Token use per hour") and in the compact form below;
+  4. the overview of the tasks (`home.netfree.tasks`): the heading "All tasks" with the hub's open total in its line, the first five situations that need a person as figures, "Result ready" first and the others with "Finished today" behind "More situations", each number a link to `/o/:org/situation?show=<tile>`; no task and no list.
 
-  The page reads what "My subscriptions" reads, with the same rights, and nothing more (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range): the components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", and nothing is computed in the browser.
-  Until the list and its figures are there it says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.netfree.empty`) with the link, and no figure and no chart; a locked session signs in again.
+  No link to "My subscriptions" stands on the page.
+  The summary stands in its inline form in one compact row with the range and "Preview" of the chart (`home.netfree.chart.head`, wrapping where the width ends), whose controls keep their 44 px.
+  The chart stands in its compact form: no milestones "When free again – without further use", and the control "Data table" out of sight (`sr-only`) until it has the keyboard focus or the table is open.
+  So the page opens with six figures (C14): the figure of net free and five situations; the open total is the sentence beside the heading, as on the situation view, not a figure of the summary.
+
+  The page reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range), and the counters of the situation view (`GET /v1/me/attention/summary`), and nothing more.
+  The components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", and nothing is computed in the browser.
+  The numbers of the tasks are those of the tiles of the situation view (`useAcross`, `tileCount`).
+  "My subscriptions" keeps the full form of the chart: the milestones and the control "Data table" in sight.
+  Until the list and its figures are there it says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.netfree.empty`), and no figure and no chart; a locked session signs in again.
+  The overview of the tasks stands in each of these states but the sign-in, with "–" for each number while the counters are not there.
   An address of the situation view leads to the sub-page of its list: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people`.
   An address with both, `/o/:org?show=<tile>&by=person`, leads to `/o/:org/people`, as "By person" won on the situation view.
   `/o/:org?new=1` leads to "New task" of the workgroup the composer of the situation view preselected, `/o/:org/w/<wg>?new=1` (§5.1): the default workgroup, else the first one the user may write; a user who may write none stays on the page.
   What the situation view offered stays reachable (ADR-1189 §5):
-  - the situations with their numbers and "By person" on "Tasks" (§5.1a), their sub-pages with the way back "All tasks" to `/o/:org/tasks`;
-  - what each situation means (`attention.overview.hint.<tile>`), beside each situation link on "Tasks" (`tasks.situation.hint`, §5.1a) and below the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.hint`), through the component of the situation view (`TileHint`);
+  - the situations with their numbers on the start page itself (above), their one place, each linking its sub-page, whose way back "Home" leads to `/o/:org`;
+  - "By person" on "Tasks" (§5.1a), its sub-page with the way back "All tasks" to `/o/:org/tasks`;
+  - the link to "My subscriptions": its navigation entry;
+  - what each situation means (`attention.overview.hint.<tile>`), beside each situation behind "More situations" of the start page and below the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.hint`), through the component of the situation view (`TileHint`);
   - the link to the task dashboard (`home.dashboard`): the navigation entry "Tasks" (`shell.nav.work`, `shell.bottom.tasks`), which opens the same page `/o/:org/tasks`;
   - the link to the open tasks by responsible person (`home.dashboard.people`, `/o/:org/tasks/all?group=person`): the full list `/o/:org/tasks/all` from the figure of all tasks on "Tasks" (`tasks.summary.link.total`), with the grouping by responsible person of its control "Group by" (`tasks.group.by`) while work management is on;
   - the name of the organization of the composer's context line (`home.org`): the organization switcher of the header (`org-switcher.current`);
@@ -1643,9 +1661,7 @@ older links keep working.
 **While the feature `start_net_free` is on** ([ADR-1189](../adr/1189-start-page-net-free.md) §5 and §6), whose start page lists no task, the landing page also holds what only the start page offered:
 
 - the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar, and none on "Home";
-- below the list, `tasks.start-views`: the closed control "By situation" (`tasks.situations`) with the hub's `open_total` over every organization of the user ("n open", `tasks.situations.total`, `data-count`) and one link per situation of §4.0 (`tasks.situation.link`, `data-tile`, `data-count`) to its sub-page `/o/:org/situation?show=<tile>`;
-- each such link names the number of its tile as the tiles of §4.0 count it: the hub's counter over every organization of the user, "Needs a decision" with the user's subscriptions that need their owner, "–" while the counters are unknown;
-- beside each such link, outside it, stands what the situation means, the text of §4.0 (`tasks.situation.hint`);
+- below the list, `tasks.start-views`, which shows no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
 - the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
 - for a user who may write a workgroup, the closed control "Process analysis" (`tasks.org-analysis`) with one sentence of what it is and "Optimize processes" of scope `org` (§4.0b);
 - for a user who may write no workgroup, in its place the note of the situation view (`home.read-only`);
@@ -1660,13 +1676,14 @@ While that feature is on, the pages around it also keep what the start page offe
 - the sub-page `/o/:org/situation?show=<tile>` names below what the situation means the split line of the situation view's list (`tileScope`) where other organizations have tasks of the situation (`home.situation.scope`, `data-count`);
 - that split line names no tile, which the sub-page has not, in the words of the start page's line without its end: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`), while the start page keeps "…, as in the tile";
 - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
-- on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions` with the hub's `subscription_requests`, while there is one: the number of the link "Needs a decision" counts these subscriptions beside the tasks;
+- on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions` with the hub's `subscription_requests`, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
 - the sub-page `/o/:org/people` names above its list the other organizations with open tasks and the hub's `open_total` of each (`overview.elsewhere`), each a link to `/o/<other>/people`, as the view "By person" of the situation view did.
 
 The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
 The task list of every workgroup the user may read and that is not archived is a link in the sidebar's list of workgroups (`shell.sidebar.workgroup`, from `lg`, §12.1), and on the page "Workgroups" (`/o/:org/workgroups`, every width, §7.2) the name of every workgroup the user has an access to is such a link (`workgroups.item.name`).
 
-The sub-pages of the situations and of "By person" lead back to this page ("All tasks").
+The sub-page of "By person" leads back to this page ("All tasks").
+The sub-page of a situation leads back to the start page ("Home"), whose numbers link it (§4.0).
 
 The full list is the sub-page `/o/:org/tasks/all` (`FullListPage`: heading "All tasks", the way back): everything the
 rest of this section describes.
@@ -1798,7 +1815,7 @@ On the landing page and in the filter bar of the full list, "Situation" offers f
 The start page has no counters for them: its
 one overview (§4.0) lists a tile's tasks itself
 ("Finished today" there is the same list as here).
-While the feature `start_net_free` is on, the start page has no overview: the tiles' lists are the sub-pages `/o/:org/situation?show=<tile>`, linked from "By situation" on the landing page (ADR-1189 §5).
+While the feature `start_net_free` is on, the start page shows the tiles' numbers without their lists: the lists are the sub-pages `/o/:org/situation?show=<tile>`, linked from those numbers (ADR-1189 §9).
 Chosen, the list shows exactly the tasks of that situation: the
 hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
 today" with `since` = local midnight) with the entries, actions and paging of §4.0, and the other filters give way to
@@ -2968,27 +2985,28 @@ The Browser tab of the session detail (§5.5) shows:
   the pairing-tagged passkey ceremony and the confirmation of §8.3, sends the signed handover and waits for the
   session's claim (connected / failed).
 
-### 5.5b Repositories (`/o/:org/repos`, [ADR-1035](../adr/1035-central-repository-overview.md); feature `repo_overview`)
+### 5.5b Repositories (`/o/:org/repos`, [ADR-1035](../adr/1035-central-repository-overview.md) section 7 as [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 7 and 9 keep it)
 
-The central repository overview, a page of the category "Tasks" (hidden while the hub has the feature off).
-The
-landing page opens with two summary figures that no column shows - the repositories blocked by a red `develop` or
-`staging` and the superseded pull requests, both the hub's -, the note of every repository whose `develop` or
-`staging` is red (it blocks every merge there), and a table with one row per watched repository - open, drafts,
-conflicts, red CI, ready, open issues, CI of develop / staging / main, the age or the error of the newest read (a
-readable text per error code) - and the total row with the hub's totals, the one place of the column totals (no figure
-repeats them); at most ten rows, "Show all" leads to
-`/o/:org/repos/all`.
-A row opens `/o/:org/repos/:watch`: the repository's pull requests (number and title linking to
-GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page) with the
-filters class, author and "without living task" and the switch to the release pull requests.
-The watched list is
-`/o/:org/repos/manage`, a full-list sub-page: every entry the user reads with its workgroup and the age or error of its
-newest read; an org admin adds a repository under a workgroup chosen there (the default workgroup first) and removes
-one after a confirmation.
-Names and bodies are opened with the workgroup key; a row without its key reads "Not readable for you".
-Every frame
-`repo_overview` of the org reads the overview again; the pages compute no figure (owner rule 2026-12-10).
+The central repository overview, a page of the category "Tasks" for every member (no feature switch: ADR-1137 section 9
+retired `repo_overview`).
+The landing page reads `GET /v1/orgs/{org}/pulls/summary` and opens with two summary figures that no column shows - the
+repositories blocked by a red `develop` or `staging` and the superseded pull requests, both the hub's -, the note of
+every repository whose `develop` or `staging` is red (it blocks every merge there), the note of a reader that does not
+read ("not configured" without the hub's GitHub App, "throttled until <time>" while GitHub holds it back), how many open
+pull requests the user ignores (left out of every figure), and a table with one row per core repository - open,
+drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the age or the error of the
+newest read (a readable text per error code) or the reader's state - and the total row with the hub's totals, the one
+place of the column totals (no figure repeats them); at most ten rows, "Show all" leads to `/o/:org/repos/all`.
+A row opens `/o/:org/repos/:owner/:name` (a repository the hub names only by its alias does not link): the repository's
+facts and its link to GitHub, and its pull requests of `GET /v1/orgs/{org}/pulls?repo=<owner/name>` (number and title
+linking to GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page
+where the hub names one) with the filters class, author and "without task", which the page sends to the hub
+(`class`, `author`, `task=none`), the switch to the release pull requests (`release=1`) and further pages of the hub
+after `next` on "Load more".
+The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request
+(`POST /v1/orgs/{org}/pulls/ignores`, `POST .../ignores/{id}/remove`) and "Show ignored" (`ignored=1`), which lists only
+the ignored ones.
+Every frame `pulls` of the org reads the pages again; the pages compute no figure (owner rule 2026-12-10).
 
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
 
@@ -3038,8 +3056,9 @@ Every frame
   also over an older device answer: a kept state of another `checked_at`, from the frame or a reloaded list, wins
   over the answer (`supersede`), and the row reads anew only as above.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
-  instruction v1 (`core/pulls/instruction.ts`, equal to `agent_platform/pulls.py`) as an ordinary prompt to the
-  linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072).
+  instruction v2 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's
+  `agent_hub/autofix/instruction.py` and the tool's `agent_runner/github/fix_instruction.py`, kept equal by
+  `tests/platform/test_fix_instruction_twins.py`) as an ordinary prompt to the linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072).
   After the send it
   records the person's request as the task's `asked` involvement (`POST /v1/workgroups/{wg}/pr-involvement`, ADR-650);
   a refusal of that record never fails the send.
@@ -3075,6 +3094,23 @@ Every frame
   (E-58); the agent tool's `pr auto-merge` and `pr show` set and show the same.
   The working mode itself is chosen in
   the task form's field "Working modes" like every mode of the catalogue (never preselected).
+- **Conflict auto-fix** (ADR-1088 §§7, 8, 10 and 13, `ui/pulls/AutoFix.tsx`, `core/pulls/autoFix.ts`): shown only while
+  the hub publishes the feature `auto_fix_conflicts` (`GET /v1/config`).
+  The link rows carry nothing of it: after the list opens its links, every load of the list (and a pull request a
+  person links) reads the auto-fix of their pull requests by repository and number,
+  `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>%23<n>` with up to 50 pull requests per request, and holds no
+  cache of its own.
+  The hub answers in the order asked, `auto_fix` null for a pull request its central state does not hold; such a pull
+  request, and one whose read failed, shows nothing of auto-fix.
+  The row's second line shows one short state "Conflict auto-fix: <state>" exactly as the hub decided it (off, on and
+  not in effect, instruction ordered, handed to the session, taken by the session, or blocked) and when it last fired.
+  Behind "Details" (C6) a blocked state shows its reason and the step that unblocks it in the user's language, with the
+  hub's install link of the platform's GitHub App on the fork's owner as a link only when it is `https:`.
+  Writers of the workgroup get the switch on/off in "Details" of an open link whose pull request the hub answered for;
+  it sends `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix {setting}` and the row shows the hub's answer, a
+  refusal in words.
+  The browser computes neither `effective` nor the state (E-58); the agent tool's `pr auto-fix` and `pr show` set and
+  show the same.
 - **Feedback.**
   "Conflicts fixed, branch updated (merge commit …)" once the task's verified operation events hold a
   succeeded `github.push` to the pull request's head branch of a commit made by `github.commit` with `merge: true`
@@ -3271,6 +3307,9 @@ Every frame
   "The monitor of task Y reports" (German texts in the same catalog).
 - `host.waiting` (ADR-904 stage S4b): "A session of task Y wants your laptop – switch the laptop bridge on", opening
   the task; pushed to the installed app with the variant `laptop` ("A session wants your laptop.", `sw.js`).
+- `model.access_none` (2026-12-14, to the admins of an organization once per outage): "No subscription of X is usable until 21:40 – sessions on them wait", the release in the user's zone, opening the organization's home.
+  Without a known release it reads "No subscription of X is usable for an unknown time – sessions on them wait".
+  It is pushed to the installed app with the variant `no_access` ("No subscription of your organization is usable right now.", `sw.js`).
 
 ### 6.3 Direct messages (`/o/:org/messages`, ADR-1050)
 
@@ -4556,6 +4595,8 @@ feature; this package adds no route and no entry of it yet.
 Shows build hash, commit, platform root key fingerprint (SHA-256, grouped hex), hub key ID, and a plain explanation:
 what the hub sees (`04-crypto.md` §7) and what it cannot see; that web E2EE depends on the delivered JavaScript and
 how to compare the build hash with the published one; that execution devices process plaintext of their workgroups.
+The page is reached by its address, from the "More" sheet, from the section security of the landing page (§2.4a) and from the notice of the community composer.
+No page has a footer link to it: the app shell has no footer, and the footer of the landing page holds only the entries of dfx.swiss.
 
 ### 10.6 Installable app and push notifications
 
@@ -4640,7 +4681,8 @@ The long-task monitor
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
   The badge of the decisions on the user's own tasks (`needs_decision_mine`) stands on the entry Home, and on the entry Tasks instead while the feature `start_net_free` is on (§4.0, §5.1a, ADR-1189 §6).
-  The sub-pages `/o/:org/situation` and `/o/:org/people` belong to the entry Home, which is their current item in both states of that feature (the fixed list `also` of `screens/home/nav.ts`; `isCurrent` reads no switch of the hub), although their way back leads to "Tasks" while it is on (open decision D-1189-4 of ADR-1189).
+  The sub-pages `/o/:org/situation` and `/o/:org/people` belong to the entry Home, which is their current item in both states of that feature (the fixed list `also` of `screens/home/nav.ts`; `isCurrent` reads no switch of the hub).
+  While it is on, the sub-page of a situation leads back to Home, and the one of every person leads back to "Tasks" (open decision D-1189-4 of ADR-1189).
   Pages outside the tree are reached from the page they belong to, each named with how it is reached in the list of
   pages outside the main navigation of `one-place.test.tsx`; among them the page "Monitors" and its full list (§5.1d),
   reached from the link "All monitors" of a task's monitor block.

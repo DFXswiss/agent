@@ -34,7 +34,19 @@ export const CAPACITY = {
     { device_id: DEV_B, cpus: null, points: [[T2, 12.5]] },
   ],
   devices_truncated: false,
+  device_points: true,
 };
+
+/** The answer for more devices than the chart draws lines for: the hub leaves every device's points out
+ *  (`device_points` false, each `points` empty). */
+export function capacityWithoutDevicePoints(count: number, truncated = false) {
+  return {
+    ...CAPACITY,
+    devices: Array.from({ length: count }, (_, index) => ({ device_id: `d${index}`, cpus: 8, points: [] })),
+    devices_truncated: truncated,
+    device_points: false,
+  };
+}
 
 export const RUNNER_USAGE = {
   from: T1,

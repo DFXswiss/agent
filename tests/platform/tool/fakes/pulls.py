@@ -26,6 +26,10 @@
   the caller reads, each named task with its number, state, owner, person (`Index.agent_owners` makes an owner an
   agent of a person) and its newest stored `task.meta` event, and the named workgroups the caller does not read.
 
+The auto-fix routes of ADR-1088 (`install_auto_fix`) exist only while the fake's `features` name
+`auto_fix_conflicts` on; they name a pull request by repository and number (`keep_pull`), and a link row carries
+nothing of it.
+
 With `Index.older` all three involvement routes answer `404` like a hub before ADR-650, with `Index.older_who` only the
 last one (a hub before ADR-930).
 
@@ -35,6 +39,7 @@ last one (a hub before ADR-930).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -80,6 +85,11 @@ class Index:
     """A hub before PR-LIST-OPEN: the list refuses the query parameter `state` (`400 request_invalid`)."""
     list_queries: list[Json] = field(default_factory=list)
     """The query of every answered list read, in order."""
+    pulls: dict[str, Json] = field(default_factory=dict)
+    """The pull requests of the hub's central state (ADR-1088 I-1) by `owner/name#n` in lower case: `{key, org, wg,
+    auto_fix}` (`keep_pull`)."""
+    fix_reads: list[list[str]] = field(default_factory=list)
+    """The `pull` parameters of every answered auto-fix read, in order."""
 
 
 def index(hub: HubFake) -> Index:
@@ -185,7 +195,7 @@ def listed(row: Json) -> Json:
     2026-12-12: past the bound, with the hub's reason; absent like from a hub before it), and `auto_merge` once a test
     or the route below set one (ADR-695; absent like from a hub before it), and `obligation` once a test set it
     (ADR-1153: what the merge left open, as the hub serves it in all three reads; absent like from a hub before
-    it)."""
+    it). It carries nothing of auto-fix (ADR-1088: read by repository and number)."""
     merge = {"auto_merge": row["auto_merge"]} if "auto_merge" in row else {}
     untold = {"untold": row["untold"]} if "untold" in row else {}
     owed = {"obligation": row["obligation"]} if "obligation" in row else {}
@@ -304,8 +314,140 @@ def install(hub: HubFake) -> None:
     hub.add_route("POST", links, create)
     hub.add_route("DELETE", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", delete)
     hub.add_route("GET", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", single)
-    install_involvement(hub, place, find)
-    install_auto_merge(hub, place, find)
+    for extra in (install_involvement, install_auto_merge, install_assignee, install_auto_fix):
+        extra(hub, place, find)
+
+
+def install_auto_fix(
+    hub: HubFake,
+    place: Callable[[Request, str, bool], tuple[int, Json] | None],
+    _find: Callable[[str, str, str], Json | None],
+) -> None:
+    """The routes of ADR-1088 sections 7 and 10, served only while `features.auto_fix_conflicts` of `GET /v1/config` is
+    on (else `404 not_found`, as a hub without the routes), naming a pull request by repository and number:
+
+    - `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>#<n>` (a member of the org, `pull` 1 to 50 times, else
+      `400 request_invalid` at `/pull`): `{items: [{pull, auto_fix}]}` in the order asked, `pull` in lower case,
+      `auto_fix` null for one `Index.pulls` does not hold in that org (counted in `Index.fix_reads`);
+    - `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix {setting}` (`wg:write` on the pull request's
+      workgroup, `404` for one `Index.pulls` does not hold in that org): the pull request's `auto_fix`, in effect for
+      `on`, an `off` one's order not handed yet outdated."""
+    found = index(hub)
+
+    def member(request: Request, org: str) -> bool:
+        known = hub._member(request, org)
+        return known is not None
+
+    def reading(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if (hub.features or {}).get("auto_fix_conflicts") is not True:
+            return 404, {"error": "not_found"}
+        if not member(request, org):
+            return 404, {"error": "not_found"}
+        named = request.lists.get("pull", [])
+        refs = [PULL_REF.fullmatch(value) for value in named]
+        if not 1 <= len(named) <= 50 or set(request.query) != {"pull"} or not all(refs):
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/pull"]}}
+        found.fix_reads.append(list(named))
+        items = []
+        for value in named:
+            key = value.lower()
+            known = found.pulls.get(key)
+            items.append({"pull": key, "auto_fix": None if known is None or known["org"] != org else known["auto_fix"]})
+        return 200, {"items": items}
+
+    def setting(request: Request, body: Json, org: str, **pull: str) -> tuple[int, Any]:
+        if (hub.features or {}).get("auto_fix_conflicts") is not True:
+            return 404, {"error": "not_found"}
+        known = found.pulls.get(f"{pull['owner']}/{pull['name']}#{pull['number']}".lower())
+        if known is None or known["org"] != org:
+            return 404, {"error": "not_found"}
+        refused = place(request, known["wg"], True)
+        if refused is not None:
+            return refused
+        if set(body) != {"setting"} or body["setting"] not in ("on", "off"):
+            return 400, {"error": "request_invalid"}
+        before = known["auto_fix"] or NO_FIX
+        order = before["order"]
+        if body["setting"] == "off" and order is not None and order["state"] == "ordered":
+            order = {**order, "state": "outdated"}
+        on = body["setting"] == "on"
+        known["auto_fix"] = {
+            **before,
+            "setting": body["setting"],
+            "effective": on,
+            "state": before["state"] if on else "idle",
+            "reason": before["reason"] if on else None,
+            "step": before["step"] if on else None,
+            "order": order,
+        }
+        return 200, known["auto_fix"]
+
+    orgs = r"/v1/orgs/(?P<org>[0-9a-f-]+)/pulls"
+    hub.add_route("GET", orgs + "/auto-fix", reading)
+    hub.add_route(
+        "PUT",
+        orgs + r"/(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+)/(?P<number>[0-9]+)/auto-fix",
+        setting,
+    )
+
+
+PULL_REF = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}#[1-9][0-9]{0,9}")
+
+
+def keep_pull(hub: HubFake, link: Json, repo: str, number: int, auto_fix: Json | None = None) -> Json:
+    """A pull request `repo#number` of the hub's central state (ADR-1088 I-1) in the org and workgroup of `link`, with
+    its `auto_fix` (`NO_FIX` by default); `Index.pulls` holds it under `owner/name#n` in lower case."""
+    wg = link["wg"]
+    pull = {
+        "key": f"{repo.lower()}#{number}",
+        "org": hub.org_of_wg(wg),
+        "wg": wg,
+        "auto_fix": dict(NO_FIX if auto_fix is None else auto_fix),
+    }
+    index(hub).pulls[pull["key"]] = pull
+    return pull
+
+
+NO_FIX: Json = {
+    "setting": "on",
+    "effective": True,
+    "state": "idle",
+    "reason": None,
+    "last_ordered_at": None,
+    "order": None,
+    "step": None,
+}
+"""The `auto_fix` of a pull request without a row of `hub.pr_fix_setting` (`on`) and without an order (ADR-1088
+section 7)."""
+
+
+def install_assignee(
+    hub: HubFake,
+    place: Callable[[Request, str, bool], tuple[int, Json] | None],
+    find: Callable[[str, str, str], Json | None],
+) -> None:
+    """`PUT .../pr-links/{epoch}/{tag}/assignee` of PR-AGE-RESPONSIBLE (`task:write`; `{assignee_id}`: a member of the
+    organization or null, `400 request_invalid` otherwise; answer `{assignee_id}`, the value the link holds now)."""
+
+    def assignee(request: Request, body: Json, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
+        refused = place(request, wg, True)
+        if refused is not None:
+            return refused
+        known = find(wg, epoch, tag)
+        if known is None:
+            return 404, {"error": "not_found"}
+        org = cast(str, hub.org_of_wg(wg))
+        person = body.get("assignee_id") if set(body) == {"assignee_id"} else "absent"
+        if person is not None and (not isinstance(person, str) or hub.orgs[org].log.state.member(person) is None):
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/assignee_id"]}}
+        known["assignee_id"] = person
+        return 200, {"assignee_id": person}
+
+    hub.add_route(
+        "PUT",
+        r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)/assignee",
+        assignee,
+    )
 
 
 NO_RELEASE: Json = {"enabled": False, "identity_id": None, "set_by": None, "set_at": None}

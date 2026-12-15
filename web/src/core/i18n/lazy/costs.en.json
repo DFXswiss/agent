@@ -16,7 +16,6 @@
   "range.invalid": "Enter a start and an end of the period.",
   "loading": "Loading the costs …",
   "failed": "The costs could not be read: {reason}",
-  "reload": "Reload",
   "empty": "No costs in this period.",
   "spread": "Before {time} the course is spread evenly over each session's lifetime.",
   "real.title": "Real costs (charged)",

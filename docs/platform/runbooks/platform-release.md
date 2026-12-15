@@ -258,7 +258,7 @@ daemon's settings name; an image built or activated by hand ([golden-image-relea
 the record wrong - remove its entry, and the next release builds it.
 After the images, `images` takes the host parts
 along (the release command calls it only on devices the plan changes, `all` the same; each part checks itself, so a
-call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them) (`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent>`):
+call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them) (`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
 `workvm install --runner-account <account> --quota-gib <AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB>` as root with the
 daemon's settings and the command of `current`, when the daemon's settings carry that quota and the installation's
 own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.workvm-installed` (it keeps what exists
@@ -268,6 +268,17 @@ the administrator the release command signs in as (`sudo` names them), into the 
 there is not the pin `<V>` of the release's `images/versions.json` or, on a device of the legacy path (its login
 browser `<runner home>/ms-playwright` exists), when there is none - the plan then says `host=do` for that device
 alone; a stripped device without it stays without (`claude=absent`, rule E-62).
+Then, by the same rule as Claude Code (the second agent program's login runs only where the first program's login
+runs, decision A of the ADR-1027 amendment), that program's login program: on a stripped device without it nothing
+(`program=absent`, rule E-62; its doctor reports `program_login_cli` ok `stripped` there; a stripped device that
+still has the link `host/bin/codex` keeps it at the pin like a left-over `claude`, so the strip removes the link and
+its build folders, [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device) step 4), otherwise the build of the release's
+`scripts/macos-package/lock.json` `codex` for the device's system and architecture (`darwin-arm64`,
+`darwin-x86-64`; the package's pin), downloaded as root, refused unless its SHA-256 is the pin's
+(`program_digest`, nothing installed), installed root-owned 0755 at
+`/Library/Application Support/DFXAgentRunner/host/codex-<sha12>/codex` and linked as `host/bin/codex` (the runner's
+login command, an absolute path fixed in its code and no device setting), when that link does not point at the pin's build or it does not answer `--version` with
+the pin; an architecture without a pinned build is exit 4 (`program_architecture`, `program_not_pinned`).
 A changed `EXTRAS` takes effect with the next
 release that switches the runner.
 Exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red

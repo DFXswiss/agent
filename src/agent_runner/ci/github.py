@@ -128,8 +128,15 @@ __all__ = [
 ]
 
 CI_KIND = "ci"
-"""The type of work of the controller's requests (`quota.CALLER`): background work (`quota.BACKGROUND_KINDS`), its
-status and check-run writes in the write lane by their method (ADR-1051)."""
+"""The type of work of the controller's requests (`quota.CALLER`): its polls are reads a person waits for - they wait
+below the write reserve or while the fair share of their session holds them (`CI_SESSION`), never below the
+background floor (ADR-1051 addendum of 2026-12-15, not in `quota.BACKGROUND_KINDS`) -, its status and check-run writes
+in the write lane by their method (ADR-1051)."""
+CI_SESSION = "ci"
+"""The session the controller's requests count for (`quota.CALLER`): its polls are one consumer among the sessions, so
+the fair share of `quota.Budget.hold` bounds them like a session's reads once the budget falls behind its window - they
+never take what the sessions' reads need (ADR-1051 addendum of 2026-12-15). It is no session ID, so the report to the
+hub leaves it out (`budgets.collect`): only this controller counts it."""
 APP_PENDING = "app:pending"
 """The gate of the App's JWT while its numeric ID is not known yet (`AppGitHub.gates`)."""
 SHA = gitobj.OID_RE
@@ -640,7 +647,7 @@ class AppGitHub:
         from agent_runner.ci.setup import SLUG  # noqa: PLC0415 - setup imports this module
 
         jwt = self._jwt()
-        caller = quota.CALLER.set((CI_KIND, None))
+        caller = quota.CALLER.set((CI_KIND, CI_SESSION))
         try:
             async with self._client(jwt, self._app_gate()) as client:
                 answer = await client.request("GET", "/app")
@@ -688,7 +695,7 @@ class AppGitHub:
     async def _call(self, repository: Repository, act: Callable[[GitHubClient], Awaitable[Any]]) -> Any:
         if repository.installation_id is None:
             raise GitHubUnavailable("not_installed")
-        caller = quota.CALLER.set((CI_KIND, None))  # background work, its writes in the write lane (ADR-1051)
+        caller = quota.CALLER.set((CI_KIND, CI_SESSION))  # reads of its own session, writes in the write lane
         try:
             token = await self.token(repository.installation_id)
             gate = quota.installation_gate(repository.installation_id)

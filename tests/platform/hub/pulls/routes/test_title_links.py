@@ -206,7 +206,7 @@ def waits_before_the_row(desk: Desk, seed: Seed, repo: str, write: Callable[[], 
             def run() -> None:
                 try:
                     write()
-                except BaseException as error:  # pragma: no cover - reported by the assertion below
+                except BaseException as error:  # reported by the assertion below
                     failed.append(error)
                 finally:
                     done.set()

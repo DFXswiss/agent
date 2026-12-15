@@ -86,7 +86,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   // user; the sizes of the route stand in the calm `ResponsiveTable`, the figures in the calm `Overview`
   'src/ui/screens/offers/OffersScreen.tsx': { count: 1, reason: 'the three environments an agent gets' },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven RAM presets of the calculator' },
-  'src/ui/screens/landing/LandingFooter.tsx': { count: 1, reason: 'the fixed entries of the DFX footer' },
   'src/ui/screens/landing/art.tsx': { count: 1, reason: 'the three subagents of the hero picture' },
   'src/ui/screens/errors/Unsupported.tsx': { count: 1, reason: 'the list of supported browsers (static)' },
   'src/ui/screens/wg-settings/WgSettingsScreen.tsx': {
@@ -239,12 +238,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "native <option>s of a task's fields: the members of the org (its membership, complete by design like GET " +
       '/v1/orgs/{org}), its topics (the newest TOPIC_PAGES pages of topic.profile), the GitHub suggestions (the ' +
       "user's GitHub accounts and the workgroup's repository list, at most 500 by its schema) and the four urgencies",
-  },
-  'src/ui/screens/tasks/TasksLandingScreen.tsx': {
-    count: 1,
-    reason:
-      'the links to the ten situations of the start page (closed list behind "By situation", a fixed set), while ' +
-      'the start page of net free is on (ADR-1189)',
   },
   'src/ui/screens/tasks/TicketFilters.tsx': {
     count: 1,
@@ -698,10 +691,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'native <option>s of the VM sizes on offer (VM_CPUS of core/vmsize.ts, the five sizes of the class sold in ' +
       'contracts/vm/packages.json: a closed set, ADR-1085)',
-  },
-  'src/ui/screens/repos/ManageScreen.tsx': {
-    count: 1,
-    reason: 'native <option>s of the writable workgroups (administrative grants); the watches are a FullListPage',
   },
   'src/ui/screens/repos/parts.tsx': {
     count: 1,

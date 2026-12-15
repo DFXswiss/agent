@@ -26,6 +26,7 @@ from agent_hub.backup.tables import (
     Table,
     ValueInvalid,
     ValueUnwritable,
+    array_type,
     decode,
     encode,
     export_tables,
@@ -88,7 +89,15 @@ VALUES = [
     ("numeric", Decimal("-12.50"), "-12.50"),
     ("numeric", Decimal("1E-7"), "0.0000001"),
     ("numeric", Decimal("12E+3"), "12000"),
-    ("ARRAY", ["usb", "nfc"], ["usb", "nfc"]),
+    ("text[]", ["usb", "nfc"], ["usb", "nfc"]),
+    ("text[]", [], []),
+    # the sessions of a vault item's VM use, the orgs a fill could not reach yet: the strings of their IDs
+    (
+        "uuid[]",
+        [uuid.UUID("01a20491-a8c7-7645-8beb-c2984e623d82"), uuid.UUID("01a20491-a8c7-7645-8beb-c2984e623d83")],
+        ["01a20491-a8c7-7645-8beb-c2984e623d82", "01a20491-a8c7-7645-8beb-c2984e623d83"],
+    ),
+    ("uuid[]", [], []),
 ]
 
 
@@ -119,7 +128,11 @@ def test_values_are_written_by_column_type_and_read_back(kind: str, stored: obje
         ("numeric", Decimal("NaN")),
         ("numeric", Decimal("Infinity")),
         ("numeric", 1.5),
-        ("ARRAY", [1]),
+        ("text[]", [1]),
+        ("uuid[]", ["01a20491-a8c7-7645-8beb-c2984e623d82"]),
+        ("uuid[]", "not-a-list"),
+        ("ARRAY", ["usb"]),
+        ("int4[]", [1]),
         ("money", 1),
     ],
 )
@@ -155,13 +168,22 @@ def test_a_value_outside_its_form_is_unwritable(kind: str, stored: object) -> No
         ("numeric", "1e-7"),
         ("numeric", "NaN"),
         ("numeric", "1."),
-        ("ARRAY", "usb"),
-        ("ARRAY", [1]),
+        ("text[]", "usb"),
+        ("text[]", [1]),
+        ("uuid[]", "01a20491-a8c7-7645-8beb-c2984e623d82"),
+        ("uuid[]", ["01A20491-A8C7-7645-8BEB-C2984E623D82"]),
+        ("uuid[]", [1]),
     ],
 )
 def test_a_written_value_outside_its_form_is_invalid(kind: str, written: object) -> None:
     with pytest.raises(ValueInvalid, match="c breaks its form"):
         decode(Column("c", kind), written)
+
+
+def test_an_array_column_is_named_by_its_element_type() -> None:
+    assert array_type("ARRAY", "_text") == "text[]"
+    assert array_type("ARRAY", "_uuid") == "uuid[]"
+    assert array_type("uuid", "uuid") == "uuid"
 
 
 def test_real_accepts_integers() -> None:

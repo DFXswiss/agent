@@ -2,7 +2,8 @@
 // without sign-in and without the app shell, "Sign in" top right to `/login`, "Open app" on an unlocked browser to
 // where `/app` leads, the sections of develop's page in both languages with parallelism as the main advantage in the
 // hero and the features, the way to the offers and prices (`/offers`, `offers.test.tsx`) from the hero and the header,
-// the footer with the existing DFX pages in the page's language and the security page.
+// the footer with the existing DFX pages in the page's language and without a link to the security page, which the
+// section security of the page links.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { signIn } from '../../src/core/account/login';
@@ -101,8 +102,16 @@ describe('landing page', () => {
       'href',
       'https://dfx.swiss/de/dfx-services-ag.html',
     );
-    expect(within(footer).getByTestId('landing.footer.security')).toHaveAttribute('href', '/security');
     expect(within(footer).getByTestId('landing.footer.address')).toHaveTextContent('6300 Zug, Schweiz');
+    // the footer keeps the entries of dfx.swiss and has no link to the security page of this platform
+    for (const key of ['brand-kit', 'github', 'support', 'status', 'privacy', 'disclaimer', 'terms']) {
+      expect(within(footer).getByTestId(`landing.footer.${key}`)).toBeInTheDocument();
+    }
+    expect(within(footer).queryByTestId('landing.footer.security')).toBeNull();
+    expect(footer.querySelector('a[href="/security"]')).toBeNull();
+    expect(footer).not.toHaveTextContent('Sicherheit');
+    // the section security of the page still links it
+    expect(screen.getByTestId('landing.security.link')).toHaveAttribute('href', '/security');
   });
 
   it('links every footer entry of dfx.swiss to the existing DFX page of the language', () => {
