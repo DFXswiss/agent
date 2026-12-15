@@ -17,8 +17,9 @@ A task is `stalled` when all of these hold:
 4. and an own operation of the task is not final (`OPEN_STATES`) - reason `operation` -, or the newest text of the
    main session announces further work of its own in its closing lines (`announced`: the English and German phrases of
    `ANNOUNCES`, and those of `ANNOUNCES_OWN_SUBJECT` such as "once ... passes" only in a sentence with a first-person
-   subject; a wait on the reader - "when you are ready", "sobald du ..." - is none) - reason `announced`, with the
-   line it `said`.
+   subject; a wait on the reader - "when you are ready", "sobald du ..." - is none: the reader is you/your, du,
+   dein..., euch, euer..., and Sie, Ihnen, Ihr... only capitalised (`_YOU`, `_DU`), never a lowercase "ihr" or "sie",
+   which also mean its, their or they) - reason `announced`, with the line it `said`.
 
 A subagent is no reason: an idle task never has a working subagent (`agent_hub.sessions.derive`: a working subagent
 makes the task `working`), and an idle subagent left over is no further work of the agent.

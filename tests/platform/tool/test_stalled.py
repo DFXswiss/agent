@@ -47,7 +47,8 @@ FINISHED = (
     "Erledigt: alles gemergt, die Aufgabe ist abgeschlossen.",
     "Waiting for your answer.",
     "Ich warte auf deine Entscheidung.",
-    # a wait on the reader: the trigger word is followed by "you" (German "du", "Sie", "ihr", ...)
+    # a wait on the reader: the trigger word is followed by "you" (German "du", "dein...", "euch", "euer...", and
+    # "Sie", "Ihnen", "Ihr..." only capitalised; a lowercase "ihr" or "sie" is "its"/"their"/"they")
     "Done. Let me know and I'll pick it up when you are ready.",
     "I'll start the release once you approve it.",
     "I'll merge it after your approval.",

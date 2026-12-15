@@ -598,7 +598,8 @@ agent-platform task overview --overview stalled    # idle tasks whose agent anno
 # list; a plain list reads nothing more and carries no `stalled` fields): an idle task that waits for no person and
 # whose last answer ends with its own announcement - "I'll continue once ...", "waiting for ...", "ich warte auf ...",
 # or "once ... passes" / "sobald ... fertig" in a sentence with "I", "we", "ich" or "wir" ("Auto-merge merges it once
-# Review 2 passes." is none; "I'll pick it up when you are ready" waits on you and is none) - or that left an
+# Review 2 passes." is none; "I'll pick it up when you are ready" or "sobald du/Sie ..." waits on you and is none -
+# a lowercase "ihr"/"sie" is "its"/"their"/"they", not you) - or that left an
 # operation running, carries `stalled` {reason, said, next} (a subagent left over idle is no reason);
 # its next step is `agent-platform task prompt --task <task_id> --text 'continue'`; at most 20 tasks are checked per
 # list, in the list's order (`--order`, newest activity first by default); `stalled_complete` is false when one was
