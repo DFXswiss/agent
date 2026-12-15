@@ -587,6 +587,38 @@ def _counts(parts: list[tuple[str, str, str]], rolled: bool) -> str:
     )
 
 
+def _day(moment: datetime) -> datetime:
+    """The start of the UTC day that holds `moment`."""
+    return datetime(moment.year, moment.month, moment.day, tzinfo=UTC)
+
+
+def _coarse_sums(coarse: Span | None) -> tuple[list[str], dict[str, Any]]:
+    """The reads of the whole two-hour buckets `coarse` of a plan: its whole UTC days from `runner_usage_day`, the
+    buckets before the first and after the last whole day from `runner_usage_2h` - each per person and kind, and their
+    bounds."""
+    if coarse is None:
+        return [], {}
+    first, last = _day(coarse[0] + timedelta(days=1) - timedelta(microseconds=1)), _day(coarse[1])
+    reads, params = [], {}
+    buckets: tuple[Span, ...] = (coarse,)
+    if first < last:
+        params.update({"days_from": first.date(), "days_to": last.date()})
+        reads.append(
+            "SELECT r.owner_id, r.entity_kind, r.core_seconds AS core, r.cpu_seconds AS secs"
+            " FROM hub.runner_usage_day r WHERE r.wg_id = ANY(%(wgs)s::uuid[])"
+            " AND r.day >= %(days_from)s AND r.day < %(days_to)s"
+        )
+        buckets = _spans((coarse[0], first), (last, coarse[1]))
+    for index, span in enumerate(buckets):
+        params.update({f"buckets_from_{index}": span[0], f"buckets_to_{index}": span[1]})
+        reads.append(
+            "SELECT r.owner_id, r.entity_kind, r.core_seconds AS core, r.cpu_seconds AS secs FROM hub.runner_usage_2h r"
+            f" WHERE r.wg_id = ANY(%(wgs)s::uuid[]) AND r.ts >= %(buckets_from_{index})s"
+            f" AND r.ts < %(buckets_to_{index})s"
+        )
+    return reads, params
+
+
 def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Window, plan: Plan) -> list[Measured]:
     """`measured_entities` read per person and bucket, never per session (Review 2 of #1234, defect 1): the whole
     two-hour buckets of the plan from the sums of `runner_usage_2h`, the 5-minute edges from `metric_rollup` with the
@@ -603,14 +635,9 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
     rolled = edge > window.start
     counted = _counted(parts, rolled)
     start_day = window.start.date()
-    sums = []
+    sums, days = _coarse_sums(plan.coarse)
     for source, condition, _ in parts:
-        if source == "coarse":
-            sums.append(
-                "SELECT r.owner_id, r.entity_kind, r.core_seconds AS core, r.cpu_seconds AS secs"
-                f" FROM hub.runner_usage_2h r WHERE r.wg_id = ANY(%(wgs)s::uuid[]) AND {condition}"
-            )
-        elif source == "fine":
+        if source == "fine":
             # the rows of the edge by their time (`metric_rollup_ts`, fenced as the raw part below: on the primary key
             # the edge read every session's rollups), each row's person by its key, never a hash of every entity
             sums.append(
@@ -662,8 +689,9 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
             "edge": edge,
             "end": window.end,
             "start_day": start_day,
-            "next_day": datetime(start_day.year, start_day.month, start_day.day, tzinfo=UTC) + timedelta(days=1),
+            "next_day": _day(window.start) + timedelta(days=1),
             **bounds,
+            **days,
         },
     ).fetchall()
     return [Measured(str(row[0]), str(row[1]), float(row[2]), int(row[3]), int(row[4])) for row in rows]

@@ -3,7 +3,7 @@
 --
 -- `GET /v1/monitoring/runner-usage` (08-monitoring.md section 6.3) read every session of the caller's workgroups and
 -- looked up each one's samples: its cost grew with every session of the workgroups (Review 2 of #1234, defect 1).
--- These three tables let it read rows per person and bucket instead (`agent_hub.monitoring.capacity.measured`):
+-- These four tables let it read rows per person and bucket instead (`agent_hub.monitoring.capacity.measured`):
 --
 -- `runner_usage_entity`: one row per session or work VM that measured CPU, with the session it counts for, that
 -- session's owner and workgroup (fixed with the session) and the first and the last 5-minute bucket in which its rollup
@@ -14,7 +14,7 @@
 -- `metric_rollup_2h.cpu_core_seconds` (numeric, exact) and `cpu_seconds` of its sessions and work VMs, so a window
 -- summed from here equals the same window summed per entity.
 --
--- The rollup pass (`agent_hub.monitoring.rollup.roll_up`) keeps all three in the same transaction as the rollups, for every
+-- The rollup pass (`agent_hub.monitoring.rollup.roll_up`) keeps all four in the same transaction as the rollups, for every
 -- bucket a received sample touches, and back-fills the history in bounded steps backwards
 -- (`metric_rollup_cursor.usage_before`: null before the first step, then the start of the oldest back-filled two-hour
 -- bucket, the epoch once nothing older is left); a reader uses them only from that bound on (derived, rule E-66 class
@@ -63,9 +63,26 @@ CREATE TABLE hub.runner_usage_2h (
   cpu_seconds  bigint      NOT NULL,
   PRIMARY KEY (wg_id, ts, owner_id, entity_kind)
 );
+-- the rows of a day, which the pass sums into `runner_usage_day`
+CREATE INDEX runner_usage_2h_ts ON hub.runner_usage_2h (ts);
 
 REVOKE ALL ON hub.runner_usage_2h FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.runner_usage_2h TO {writer};
+
+-- `runner_usage_day`: the same sums per UTC day, recomputed from the twelve two-hour rows of the day whenever one of
+-- them changes, so a long window reads a row per person and day and the two-hour rows only at its edges.
+CREATE TABLE hub.runner_usage_day (
+  wg_id        uuid    NOT NULL,
+  day          date    NOT NULL,
+  owner_id     uuid    NOT NULL,
+  entity_kind  text    NOT NULL CHECK (entity_kind IN ('session', 'workvm')),
+  core_seconds numeric NULL,
+  cpu_seconds  bigint  NOT NULL,
+  PRIMARY KEY (wg_id, day, owner_id, entity_kind)
+);
+
+REVOKE ALL ON hub.runner_usage_day FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.runner_usage_day TO {writer};
 
 -- the rows of a two-hour bucket, which the pass sums per person when a sample touches it
 CREATE INDEX metric_rollup_2h_ts ON hub.metric_rollup_2h (ts);

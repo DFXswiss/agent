@@ -1643,6 +1643,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("entity_kind", T),
         ("entities", INT),
     ],
+    # the same sums per UTC day (20261215032233_runner_usage)
+    "runner_usage_day": [
+        ("wg_id", U),
+        ("day", "date"),
+        ("owner_id", U),
+        ("entity_kind", T),
+        ("core_seconds", N),
+        ("cpu_seconds", BI),
+    ],
     # per workgroup, two-hour bucket, owner and kind the sums of the two-hour rollups (20261215032233_runner_usage)
     "runner_usage_2h": [
         ("wg_id", U),
@@ -2463,6 +2472,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "runner_usage_entity": ("entity_kind", "entity_id"),  # migration 20261215032233_runner_usage
     "runner_usage_2h": ("wg_id", "ts", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
     "runner_usage_last": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
+    "runner_usage_day": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
@@ -3185,6 +3195,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "runner_usage_entity",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "runner_usage_2h",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "runner_usage_last",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
+            "runner_usage_day",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "task_combination",
             "wg_agent_default",
             "host_bridge",

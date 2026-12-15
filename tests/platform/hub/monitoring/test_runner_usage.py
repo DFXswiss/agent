@@ -239,6 +239,10 @@ def test_the_rollup_pass_keeps_the_runner_usage(watch: Watch) -> None:
         session,
     )
     assert sums == rolled
+    day_sums = watch.desk.rows(
+        "SELECT entity_kind, sum(core_seconds), sum(cpu_seconds) FROM hub.runner_usage_day GROUP BY 1 ORDER BY 1"
+    )
+    assert day_sums == sums
     for range_id in ("1h", "5h", "24h"):
         old, new = both(watch, admin, range_id)
         assert new == old
@@ -276,7 +280,12 @@ def test_the_back_fill_is_bounded_restartable_and_read_per_session_until_it_reac
         assert backfill_usage(connection, watch.now()) == 0
     assert {range_id: answer(watch, watch.admin, range_id) for range_id in RANGES} == expected
     # a second run of the whole back-fill changes nothing
-    tables = ("runner_usage_entity", "runner_usage_last", "runner_usage_2h")
+    tables = ("runner_usage_entity", "runner_usage_last", "runner_usage_2h", "runner_usage_day")
+    # every day row holds the sums of the two-hour rows of its day
+    assert watch.desk.rows(
+        "SELECT wg_id, (ts AT TIME ZONE 'UTC')::date, owner_id, entity_kind, sum(core_seconds), sum(cpu_seconds)"
+        " FROM hub.runner_usage_2h GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4"
+    ) == watch.desk.rows("SELECT * FROM hub.runner_usage_day ORDER BY 1, 2, 3, 4")
     before = {table: watch.desk.rows(f"SELECT * FROM hub.{table} ORDER BY 1, 2, 3, 4") for table in tables}
     watch.desk.execute("UPDATE hub.metric_rollup_cursor SET usage_before = NULL WHERE id = 1")
     back_fill_usage(watch)

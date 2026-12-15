@@ -406,6 +406,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("runner_usage_entity", SESSION_ROWS),
     TableRule("runner_usage_last", WG_ROWS),
     TableRule("runner_usage_2h", WG_ROWS),
+    TableRule("runner_usage_day", WG_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),
     # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)

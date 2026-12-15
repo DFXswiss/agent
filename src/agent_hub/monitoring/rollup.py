@@ -485,6 +485,29 @@ cursor, from every session and work VM of `metric_rollup_2h` in them (a row olde
 sums, as `COARSE_FILL` keeps its rows)."""
 USAGE_RANGE = _USAGE_SUMS.format(where="r.ts >= %(since)s AND r.ts < %(before)s")
 """Recompute the sums of the two-hour buckets of `[since, before)`: the back-fill."""
+_DAY_START = "date_trunc('day', {ts} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
+_USAGE_DAYS = (
+    "INSERT INTO hub.runner_usage_day (wg_id, day, owner_id, entity_kind, core_seconds, cpu_seconds)"
+    " SELECT r.wg_id, (r.ts AT TIME ZONE 'UTC')::date, r.owner_id, r.entity_kind, sum(r.core_seconds),"
+    " sum(r.cpu_seconds) FROM {days} JOIN hub.runner_usage_2h r ON r.ts >= t.day AND r.ts < t.day + interval '1 day'"
+    " GROUP BY r.wg_id, 2, r.owner_id, r.entity_kind ON CONFLICT (wg_id, day, owner_id, entity_kind)"
+    " DO UPDATE SET core_seconds = EXCLUDED.core_seconds, cpu_seconds = EXCLUDED.cpu_seconds"
+)
+USAGE_DAYS_FILL = _USAGE_DAYS.format(
+    days="(SELECT DISTINCT "
+    + _DAY_START.format(ts="ts")
+    + " AS day FROM hub.metric_sample WHERE entity_kind = ANY(%(kinds)s) AND received_at >"
+    " (SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1) - make_interval(secs => %(late)s)) t"
+)
+"""Recompute `runner_usage_day` for the UTC days of the samples received since the cursor, from all two-hour sums of
+each such day (after `USAGE_FILL`)."""
+USAGE_DAYS_RANGE = _USAGE_DAYS.format(
+    days="generate_series("
+    + _DAY_START.format(ts="%(since)s::timestamptz")
+    + ", %(before)s::timestamptz - interval '1 microsecond', interval '1 day') t(day)"
+)
+"""Recompute `runner_usage_day` for the UTC days that `[since, before)` touches: the back-fill (a day partly before
+`since` is recomputed again by the next step)."""
 
 
 def backfill_usage(connection: Connection, now: datetime) -> int:
@@ -510,6 +533,7 @@ def backfill_usage(connection: Connection, now: datetime) -> int:
         params = {"kinds": kinds, "since": since, "before": before}
         written = connection.execute(USAGE_ENTITY_RANGE, params).rowcount
         written += connection.execute(USAGE_RANGE, params).rowcount
+        written += connection.execute(USAGE_DAYS_RANGE, params).rowcount
     connection.execute("UPDATE hub.metric_rollup_cursor SET usage_before = %s WHERE id = 1", (since,))
     return int(written)
 
@@ -650,6 +674,7 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         usage += connection.execute(
             USAGE_FILL, {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS), "kept": now - ROLLUP_RETENTION}
         ).rowcount
+        usage += connection.execute(USAGE_DAYS_FILL, {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS)}).rowcount
         usage_backfilled = backfill_usage(connection, now)
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", started)
         # the totals take the final buckets; the prune keeps the raw samples of every bucket not yet folded, which
