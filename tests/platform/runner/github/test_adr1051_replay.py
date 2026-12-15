@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import pytest
 
+from agent_hub.github_budgets import view
+
 from . import replay
 
 pytestmark = pytest.mark.timeout(120)
@@ -95,12 +97,17 @@ def test_the_calibrated_hour_holds_reads_never_writes() -> None:
 
 @pytest.mark.parametrize("load", replay.LOADS)
 def test_the_second_pull_request_s_measured_cut(load: int) -> None:
-    """59 % fewer counted requests: nobody waits at once and twice today's load; three times holds reads only."""
+    """59 % fewer counted requests: nobody waits at today's load; twice and three times today's load hold reads only.
+    Twice today's load held no read while the CI controller's polls were background work; since they are reads (ADR-1051
+    addendum of 2026-12-15) they take their part of the window there, and the sessions' reads wait - the controller's
+    own fair share (`ci.github.CI_SESSION`) bounds that wait to a fraction of the hour."""
     found = replay.replay(replay.CUT, load=load)
     show(f"cut x{load} 6750", found)
     assert found.waits["write"] == 0.0
     assert found.refused == 0
-    assert (found.waits["read"] == 0.0) is (load < 3)
+    assert (found.waits["read"] == 0.0) is (load < 2)
+    if load == 2:
+        assert found.waits["read"] < view.HOUR_S / 3
 
 
 def test_without_the_hub_the_daemons_still_keep_writes_from_github_s_0() -> None:

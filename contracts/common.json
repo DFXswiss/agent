@@ -1009,7 +1009,8 @@
         "browser.action",
         "browser.state",
         "mac.state",
-        "ci.check"
+        "ci.check",
+        "pr.fix_instruction"
       ]
     },
     "rules_text": {
@@ -1789,7 +1790,8 @@
             "browser.action",
             "browser.state",
             "mac.state",
-            "ci.check"
+            "ci.check",
+            "pr.fix_instruction"
           ]
         },
         "ref": {

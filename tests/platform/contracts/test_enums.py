@@ -321,6 +321,9 @@ access."""
 ADR695_AUDIT = "workgroup.auto_merge pr.auto_merge_setting pr.auto_merge"
 """ADR-695 section 10 (contracts/changes/ADR-695.md): an admin switched auto-merge of a workgroup, a person set it on a
 pull-request link, the hub ordered a merge or an attempt ended; the read comes from INDEX.json."""
+ADR1088_AUDIT = "pr.auto_fix_setting pr.auto_fix"
+"""ADR-1088 sections 7 and 10 (contracts/changes/PR-AUTO-FIX.md): a person set auto-fix of a pull request, or an order
+to fix a conflict changed its state; the device's read of its orders comes from INDEX.json."""
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
@@ -468,6 +471,7 @@ SPEC_EVENT_MATRIX = [
     # ADR-325, 17-dedicated-mac.md section 8
     ("mac.state", "wg", "device", "device_assigned_wg_session"),
     ("ci.check", "wg", "device", "device_ci_run"),  # ADR-691 (contracts/changes/CI-03.md)
+    ("pr.fix_instruction", "wg", "device", "device_assigned_wg_session"),  # ADR-1088 section 10
 ]
 # 03-api.md section 10 (event bodies): every kind.
 SPEC_EVENT_KINDS = (
@@ -487,6 +491,7 @@ SPEC_EVENT_KINDS = (
     " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
     " type.profile topic.key"  # ADR-906 section 2 (contracts/changes/WM-03.md)
     " board.profile"  # ADR-906 section 3 (contracts/changes/WM-05.md)
+    " pr.fix_instruction"  # ADR-1088 section 10 (contracts/changes/PR-AUTO-FIX.md)
     " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
 )
@@ -770,6 +775,8 @@ def test_enum_files_are_described() -> None:
     assert names == [
         "attention.json",
         "audit-actions.json",
+        "auto-fix-reasons.json",
+        "auto-fix-states.json",
         "auto-merge-reasons.json",
         "error-codes.json",
         "event-kinds.json",

@@ -5,8 +5,12 @@ no candidate; with no device that runs the model the new session waits `device_o
 
 from __future__ import annotations
 
+from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_watch import NOTICE, answer, failed, item, report, scene
+
+pytestmark = without_auto_fix
+"""The conflict watch as ADR-608 specifies it: auto-fix off (ADR-1088 section 1; `tests.platform.hub.autofix`)."""
 
 MODEL = "claude-opus-4-8"
 

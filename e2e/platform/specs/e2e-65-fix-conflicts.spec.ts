@@ -5,7 +5,7 @@
 // 2. the base branch advances with a change that conflicts with both pull requests (`POST /_double/commits`), and the
 //    double keeps the first reads of `mergeable` unknown (fault `mergeable_unknown`, 3 reads = one device request);
 // 3. the task's "Pull requests" tab shows #2 "being checked" first, then "conflict";
-// 4. "Fix conflicts" sends the fixed platform instruction v1 to the SAME task: the model double's request for that
+// 4. "Fix conflicts" sends the fixed platform instruction v2 to the SAME task: the model double's request for that
 //    turn holds the whole earlier turn and the conversation keeps its Claude session ID;
 // 5. the scripted AI calls `github.merge_base` (content conflict of NOTES.md), tries `github.commit` with `merge: true`
 //    while the markers are left (refused `conflict_markers`), reads the file with the diff3 markers, writes it
@@ -91,17 +91,24 @@ const CANARIES = [
 ];
 const CREATE_COMMIT = 'POST /repos/{owner}/{repo}/git/commits';
 const UPDATE_REF = 'PATCH /repos/{owner}/{repo}/git/refs/{ref}';
-/** The fixed platform instruction v1 (ADR-084 section 3; web `core/pulls/instruction.ts`, `agent_platform/pulls.py`). */
+/** The version of the platform instruction the prompts carry. */
+const INSTRUCTION_VERSION = 2;
+/** The fixed platform instruction v2 without the reason line, as a person's "Fix conflicts" and `pr fix-conflicts`
+ *  send it (ADR-1088 section 9; web `core/pulls/instruction.ts`); `tests/platform/test_fix_instruction_twins.py` keeps
+ *  these lines equal to the text's three homes. */
 const instruction = (repo: string, number: number): string =>
   [
-    `Platform instruction "fix merge conflicts" (v1) for pull request ${repo}#${number}:`,
+    `Platform instruction "fix merge conflicts" (v${INSTRUCTION_VERSION}, priority 1) for pull request ${repo}#${number}:`,
+    '0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits until step 9.',
     `1. Call github.merge_base with {"repo": "${repo}", "number": ${number}}.`,
-    '2. If the result says up_to_date, say so and stop.',
-    '3. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; remove every conflict marker; record a decision for every conflict without markers.',
-    '4. If the repository has tests, run them with test.run on the resolved workspace and fix what the merge broke before you commit.',
-    "5. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.",
-    '6. Never merge, close or force-push the pull request.',
-    '7. If a resolution needs a decision of a person, ask with human.question and wait for the answer.',
+    '2. If the result says up_to_date, say so and go on with step 9.',
+    "3. If it is refused with merge_unsupported, branch_protected or repo_not_allowed, say so with the refusal's message and go on with step 9.",
+    '4. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; remove every conflict marker; record a decision for every conflict without markers.',
+    "5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and fix what the merge broke before you commit.",
+    "6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.",
+    "7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1 comment for the new head before any CI of it), as for every new head.",
+    '8. Never merge, close or force-push the pull request; if a resolution needs a decision of a person, ask with human.question and wait for the answer.',
+    '9. Then go back to the work you were doing before this instruction.',
   ].join('\n');
 
 /** The installation's user, a second account (author of the foreign pull request) and the repository: `main` with
@@ -353,7 +360,7 @@ test('@E2E-65 @needs-vm "Fix conflicts" lets the same session merge the base int
   await expect(ours).toHaveAttribute('data-state', 'open');
   await expect(ours.getByTestId('pulls.fork')).toHaveCount(0);
 
-  // 4. "Fix conflicts" sends the instruction v1 to the same task.
+  // 4. "Fix conflicts" sends the instruction v2 to the same task.
   const fixFrom = (await githubJournal(orchestrator)).length;
   await ours.getByTestId('pulls.fix').click();
   await expect(ours.getByTestId('pulls.fix.sent')).toBeVisible({ timeout: 30_000 });
@@ -486,7 +493,12 @@ test('@E2E-65 @needs-vm "Fix conflicts" lets the same session merge the base int
   expect(again).toMatchObject({ created: false, link: { task_id: task, origin: 'person' } });
   const foreignFrom = (await githubJournal(orchestrator)).length;
   const sent = await agentTool(orchestrator, HOME, ['pr', 'fix-conflicts', THEIRS], 180_000);
-  expect(sent).toMatchObject({ repo: REPO, number: 1, instruction_version: 1, merge_state: 'conflict' });
+  expect(sent).toMatchObject({
+    repo: REPO,
+    number: 1,
+    instruction_version: INSTRUCTION_VERSION,
+    merge_state: 'conflict',
+  });
   expect(sent.instruction).toBe(instruction(REPO, 1));
 
   // 7c. The same session resolves the foreign pull request: merge commit on its branch, the pull request open.

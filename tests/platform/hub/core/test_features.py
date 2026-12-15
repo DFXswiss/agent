@@ -48,6 +48,7 @@ ALL = frozenset(
         "task_glance",
         "vm_classes",
         "device_capacity_charts",
+        "auto_fix_conflicts",
         "urgency_quota_pause",
     }
 )
@@ -114,6 +115,7 @@ def test_the_features_the_hub_knows() -> None:
         "task_glance",
         "vm_classes",
         "device_capacity_charts",
+        "auto_fix_conflicts",
         "urgency_quota_pause",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -125,6 +127,14 @@ def test_the_features_the_hub_knows() -> None:
     assert features.DIRECT_MESSAGES not in features.KIND_FEATURES.values()
     assert features.URGENCY_QUOTA_PAUSE == "urgency_quota_pause"
     assert features.URGENCY_QUOTA_PAUSE not in features.KIND_FEATURES.values()
+
+
+def test_auto_fix_conflicts_is_a_feature_with_its_sealed_event_kind() -> None:
+    """ADR-1088 section 1: auto-fix of conflicts is a feature of the hub, and its sealed event kind
+    `pr.fix_instruction` is off wherever the feature is off; which environments switch it on is no test's business."""
+    assert features.AUTO_FIX_CONFLICTS == "auto_fix_conflicts"
+    assert features.KIND_FEATURES["pr.fix_instruction"] == features.AUTO_FIX_CONFLICTS
+    assert features.Switches("prd").off_kinds() >= {"pr.fix_instruction"}
 
 
 def test_the_referral_feature_names_no_sealed_event_kind() -> None:
@@ -176,9 +186,9 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: cost_monitoring, device_capacity_charts, device_retirement, direct_messages,"
-            " mac_booking, milestones, multi_agent, referral, repo_overview, start_net_free, task_glance,"
-            " task_handling, urgency_quota_pause, vm_classes, work_management, workspace_usage",
+            "features misses keys: auto_fix_conflicts, cost_monitoring, device_capacity_charts, device_retirement,"
+            " direct_messages, mac_booking, milestones, multi_agent, referral, repo_overview, start_net_free,"
+            " task_glance, task_handling, urgency_quota_pause, vm_classes, work_management, workspace_usage",
         ),
         (changed(("features", "device_capacity_charts"), drop=True), "features misses keys: device_capacity_charts"),
         (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
@@ -191,6 +201,7 @@ def test_switches_of_an_environment() -> None:
         (changed(("features", "mac_booking"), drop=True), "features misses keys: mac_booking"),
         (changed(("features", "referral"), drop=True), "features misses keys: referral"),
         (changed(("features", "urgency_quota_pause"), drop=True), "features misses keys: urgency_quota_pause"),
+        (changed(("features", "auto_fix_conflicts"), drop=True), "features misses keys: auto_fix_conflicts"),
         (changed(("features", "milestones"), drop=True), "features misses keys: milestones"),
         (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
         (changed(("features", "repo_overview"), drop=True), "features misses keys: repo_overview"),
@@ -299,6 +310,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "task_glance",
                 "vm_classes",
                 "device_capacity_charts",
+                "auto_fix_conflicts",
                 "urgency_quota_pause",
             }
         ),

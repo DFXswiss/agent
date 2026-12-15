@@ -1,6 +1,6 @@
 {
   "name": "e2e-65-fix-conflicts",
-  "description": "E2E-65 (KOR-48, ADR-084): one task, one conversation, three turns. Turn 1 checks the repository out, branches, writes NOTES.md, commits, pushes and opens pull request #2 (the seeded foreign pull request is #1). Turn 2 is the fixed platform instruction v1 for #2 sent by 'Fix conflicts' in the web: the earlier turn is in the request (min_messages; the spec reads the request from the journal), github.merge_base lists the content conflict of NOTES.md, a merge commit with the markers still in the file is refused (conflict_markers), the file is read (markers) and written resolved, the merge commit is made and pushed. Turn 3 is the same instruction for the foreign pull request #1 sent by 'agent-platform pr fix-conflicts': the session checks the foreign branch out first (the runner counts a workspace committed for another pull request as dirty for this one), then the same steps for CHANGELOG.md on that branch. Each step waits for the previous tool result; the pushes take the commit SHA from the newest commit result. Canary texts for the plaintext scan.",
+  "description": "E2E-65 (KOR-48, ADR-084): one task, one conversation, three turns. Turn 1 checks the repository out, branches, writes NOTES.md, commits, pushes and opens pull request #2 (the seeded foreign pull request is #1). Turn 2 is the fixed platform instruction v2 (ADR-1088 section 9) for #2 sent by 'Fix conflicts' in the web: the earlier turn is in the request (min_messages; the spec reads the request from the journal), github.merge_base lists the content conflict of NOTES.md, a merge commit with the markers still in the file is refused (conflict_markers), the file is read (markers) and written resolved, the merge commit is made and pushed. Turn 3 is the same instruction for the foreign pull request #1 sent by 'agent-platform pr fix-conflicts': the session checks the foreign branch out first (the runner counts a workspace committed for another pull request as dirty for this one), then the same steps for CHANGELOG.md on that branch. Each step waits for the previous tool result; the pushes take the commit SHA from the newest commit result. Canary texts for the plaintext scan.",
   "steps": [
     {
       "id": "checkout",
@@ -114,7 +114,7 @@
     {
       "id": "fix-merge",
       "expect": {
-        "user_text_contains": "Platform instruction \"fix merge conflicts\" (v1) for pull request kz61-org/kz61-app-w5q8#2:",
+        "user_text_contains": "Platform instruction \"fix merge conflicts\" (v2, priority 1) for pull request kz61-org/kz61-app-w5q8#2:",
         "has_tool_result": false,
         "min_messages": 15
       },
@@ -232,7 +232,7 @@
     {
       "id": "foreign-checkout",
       "expect": {
-        "user_text_contains": "Platform instruction \"fix merge conflicts\" (v1) for pull request kz61-org/kz61-app-w5q8#1:",
+        "user_text_contains": "Platform instruction \"fix merge conflicts\" (v2, priority 1) for pull request kz61-org/kz61-app-w5q8#1:",
         "has_tool_result": false,
         "min_messages": 27
       },

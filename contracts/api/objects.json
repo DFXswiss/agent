@@ -170,6 +170,10 @@
             "mentioned": {
               "type": "boolean",
               "description": "task.mentioned"
+            },
+            "conflict_fixes": {
+              "type": "boolean",
+              "description": "pr.conflict_unfixable (ADR-1088 section 8, contracts/changes/PR-AUTO-FIX.md): only while the feature auto_fix_conflicts is on as well"
             }
           },
           "required": [
@@ -2567,7 +2571,8 @@
         "task.status",
         "task.changed",
         "task.mentioned",
-        "message.direct"
+        "message.direct",
+        "pr.conflict_unfixable"
       ]
     },
     "notification_ref": {
@@ -3135,6 +3140,27 @@
         },
         {
           "type": "null"
+        },
+        {
+          "type": "object",
+          "description": "pr.conflict_unfixable (contracts/changes/PR-AUTO-FIX.md): the order row, its pull request and why",
+          "properties": {
+            "order_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "pull_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "reason": {
+              "$ref": "#/$defs/auto_fix_reason"
+            }
+          },
+          "required": [
+            "order_id",
+            "pull_id",
+            "reason"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -8936,6 +8962,148 @@
       ],
       "additionalProperties": false
     },
+    "auto_fix_state": {
+      "type": "string",
+      "description": "contracts/changes/PR-AUTO-FIX.md: the state of an order to fix a conflict, exactly enums/auto-fix-states.json",
+      "enum": [
+        "ordered",
+        "handed",
+        "taken",
+        "outdated",
+        "superseded",
+        "lost",
+        "blocked"
+      ]
+    },
+    "auto_fix_reason": {
+      "type": "string",
+      "description": "contracts/changes/PR-AUTO-FIX.md: why the hub could not order or deliver the fix of a conflict, exactly enums/auto-fix-reasons.json",
+      "enum": [
+        "fork_unwritable",
+        "branch_protected",
+        "repo_not_allowed",
+        "identity",
+        "not_connected",
+        "merge_unsupported",
+        "no_task",
+        "wake_failed",
+        "undelivered"
+      ]
+    },
+    "pr_link_auto_fix": {
+      "type": "object",
+      "description": "contracts/changes/PR-AUTO-FIX.md: auto-fix of a pull request as the hub decides it on its central pull request state (ADR-1088 section 10), present only while the feature auto_fix_conflicts is on and read by repository and number (GET /v1/orgs/{org}/pulls/auto-fix, the answer of the PUT; no link row carries it): the setting (on without a row), whether it is in effect (the setting is on, the pull request is open, its repository is live and a task is linked to it), the state (idle, or that of the newest order: ordered, handed, taken, blocked), the reason of a blocked state, when the hub last ordered a fix, the newest order and the step that unblocks a blocked state (for fork_unwritable the install link of the platform's App on the fork's owner, else the reason with a null url)",
+      "properties": {
+        "setting": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ]
+        },
+        "effective": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "ordered",
+            "handed",
+            "taken",
+            "blocked"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/auto_fix_reason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_ordered_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "order": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "state": {
+                  "$ref": "#/$defs/auto_fix_state"
+                },
+                "at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "id",
+                "state",
+                "at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "$ref": "#/$defs/auto_fix_reason"
+                },
+                "url": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^https://github\\.com/apps/[a-z0-9-]{1,100}/installations/new/permissions\\?target_id=[0-9]{1,20}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "reason",
+                "url"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "setting",
+        "effective",
+        "state",
+        "reason",
+        "last_ordered_at",
+        "order",
+        "step"
+      ],
+      "additionalProperties": false
+    },
     "board_column": {
       "type": "object",
       "properties": {
@@ -9810,6 +9978,113 @@
         "created_at",
         "outcome",
         "outcome_at"
+      ],
+      "additionalProperties": false
+    },
+    "auto_fix_open": {
+      "type": "object",
+      "description": "contracts/changes/PR-AUTO-FIX.md: the auto_fix of an item of GET /v1/device/pr-watch while the feature auto_fix_conflicts is on: open is true while the link's watching task has an order that is open (ordered, handed) or taken while its turn runs, and fixing names the pull requests (owner/name#n) of those orders; the device holds back a link's conflict notice only for the pull request named in an open order's chat {repo, number} (or in fixing), tells every other conflicting pull request of the task as before, and reports that link told by the session that took the order (told_session_id); the hub cannot read which pull request a link names (ADR-1088 section 6)",
+      "properties": {
+        "open": {
+          "type": "boolean"
+        },
+        "fixing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}#[1-9][0-9]{0,9}$"
+          },
+          "maxItems": 50,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "open",
+        "fixing"
+      ],
+      "additionalProperties": false
+    },
+    "fix_order": {
+      "type": "object",
+      "description": "contracts/changes/PR-AUTO-FIX.md: an order of the hub to hand the instruction 'fix merge conflicts' (v2) as priority 1 (ADR-1088 section 6): its ID, the task and its newest main session, the priority, the prompt ID (derived from the order and the session, so a repeated hand-over to the same session is the same prompt and a session the hub woke for the order gets a prompt of its own), the text the hub built, the facts of the sealed chat event, the seconds after which the device hands a handed, not taken order again (rehand_after_s) and the longest it holds a person's prompt back behind it (hold_s)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "prompt_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "chat": {
+          "type": "object",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$"
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "base_ref": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+            },
+            "base_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "head_sha",
+            "base_ref",
+            "base_sha"
+          ],
+          "additionalProperties": false
+        },
+        "rehand_after_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "hold_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "id",
+        "task_id",
+        "session_id",
+        "priority",
+        "prompt_id",
+        "text",
+        "chat",
+        "rehand_after_s",
+        "hold_s"
       ],
       "additionalProperties": false
     }

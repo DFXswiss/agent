@@ -109,6 +109,13 @@ export const directMessagesOff = (state: StoreState): boolean => !directMessages
 /** The `handle` of every route of direct messages. */
 export const DIRECT_ROUTE: FeatureHandle = { feature: DIRECT_MESSAGES };
 
+/** The automatic resolution of merge conflicts of task pull requests (ADR-1088 section 1): the pull request view shows
+ *  its line and switch, and the chat its instruction line, only while the hub has it on. */
+export const AUTO_FIX_CONFLICTS = 'auto_fix_conflicts';
+
+/** Whether this hub has the automatic resolution of merge conflicts switched on. */
+export const autoFixOn = (state: StoreState): boolean => featureOn(state.config.config, AUTO_FIX_CONFLICTS);
+
 /** The pause of tasks by their urgency while the free subscription quota is low (ADR-1148 section 9): on, the task page
  *  shows the hold the hub names (`UrgencyHoldLine`) and "My subscriptions" how many tasks it holds (`UrgencyHoldsLine`);
  *  off, the hub names neither and the client shows nothing of it. */

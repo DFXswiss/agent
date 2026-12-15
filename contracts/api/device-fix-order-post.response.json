@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-fix-order-post.response.json",
+  "title": "POST /v1/device/fix-orders/{id} response",
+  "description": "Body of a successful response to POST /v1/device/fix-orders/{id}: the order's state after the outcome (an order that is not open keeps its state).",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "ordered",
+        "handed",
+        "taken",
+        "outdated",
+        "superseded",
+        "lost",
+        "blocked"
+      ]
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false
+}
