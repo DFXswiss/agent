@@ -15,6 +15,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.keys import ed25519_public_raw
 from agent_hub.orgs import logs
 from agent_hub.platform import log as platform_log
+from agent_hub.stream import publish
 from tests.platform.hub.conftest import HubHarness, uuid7
 from tests.platform.hub.platform.conftest import Platform, new_org, new_user
 
@@ -322,6 +323,33 @@ def test_the_appending_request_keeps_the_state_at_its_new_head(plat: Platform, h
         whole = logs.platform_state(connection, root)
     assert whole == kept
     assert whole is not kept
+
+
+class BrokenPublisher:
+    """A fan-out that fails for every frame."""
+
+    def publish(self, item: Any) -> None:
+        raise RuntimeError("the bus is down")
+
+
+def test_a_failing_decertified_hint_keeps_the_stored_append(
+    plat: Platform, hub: HubHarness, caplog: pytest.LogCaptureFixture
+) -> None:
+    """After the commit a fan-out that fails turns the stored append into no error (the CLI would retry it), and the
+    state at the new head is kept all the same."""
+    device = plat.enroll()
+    plat.certify(device)
+    previous = publish.set_publisher(BrokenPublisher())
+    try:
+        response = plat.post(plat.chain(plat.body("device_decertify", device=device.device_id)))
+    finally:
+        publish.set_publisher(previous)
+    assert response.status_code == 200, response.text
+    assert "the decertified hint could not be published" in caplog.text
+    head = response.json()["head"]
+    kept = logs.PLATFORM_LOGS.get(b64u_encode(ed25519_public_raw(plat.root)), head["seq"], head["hash"])
+    assert kept is not None
+    assert kept.status(device.device_id) == "decertified"
 
 
 def test_a_refused_append_keeps_no_state(plat: Platform, hub: HubHarness) -> None:
