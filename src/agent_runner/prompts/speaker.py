@@ -39,7 +39,9 @@ produce it.
   migrations (a moved base alone sends none, ADR-497), with the same acting user. `PLATFORM_RULE`: the answer to a
   turn that ended with a moved target branch as its reason (`github.moved_target`, ADR-497), with the same acting
   user. `PLATFORM_WAIT`: the wake of an idle main session when a turn of its subagent ended or its pending operation
-  finished (`pings.wake`), with the acting user of its last turn. A platform line (`PLATFORM`) gets `IMITATION` as a
+  finished (`pings.wake`), with the acting user of its last turn. `PLATFORM_OBLIGATION`: the instruction of a merged
+  pull request of the task whose reviews or fixes are still owed (`contexts.obligations`, ADR-1153), with the same
+  acting user as the branch keeper's notice. A platform line (`PLATFORM`) gets `IMITATION` as a
   person's line does when the text it is registered with contains a look-alike (`register`, `platform_line`): such a
   text may name repository data - a path, a branch name, a commit message. The branch keeper writes repository data
   into its notice only through `inline`: on one line, every control character, format character (zero width, a
@@ -117,6 +119,10 @@ PLATFORM_RULE = (
     PLATFORM + "your last turn ended for a reason the session rules exclude, and the interrupted work continues."
 )
 PLATFORM_WAIT = PLATFORM + "a subagent or an operation this session waits for has finished; this is no new instruction."
+PLATFORM_OBLIGATION = (
+    PLATFORM + "a merged pull request of this task still owes its reviews or their fixes; a merge never waives Review 2"
+    " or its fixes, and this is an instruction of the platform."
+)
 UNSUPPORTED = "speaker_unsupported"
 _SEPARATORS_RE = re.compile(r"[\W_]+")
 _LINE_RE = re.compile(r"agent\.dfx\.swiss instruction from: [^\n\r]+")

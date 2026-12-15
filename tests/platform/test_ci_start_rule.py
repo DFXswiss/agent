@@ -108,7 +108,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "1e144bcec28e33863122375e4ce4040aafbdcf09d237097c6b4f3c489c045978",
+    f"{WF}ci-after-review-1.yml": "ec3434d1cb67f039bdcad548008ac36f59aa8c449955bdd4dc6fbcc77ab19e38",
     f"{WF}ci-cancel.yml": "1fd67507bca8abb19f8cc901b183dc3cef220ec04f34a0686ccded197f24e6fc",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
@@ -4262,19 +4262,44 @@ def test_the_comment_of_the_event_must_itself_be_the_review_1_of_the_head(tmp_pa
 
 ORDER_RULE = (
     "On a draft, a person sets the label `ci` first, then the Review 1 comment is posted. If the label comes after the "
-    "comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f "
-    "pr=<n>`) or posts the Review 1 comment again."
+    "comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it "
+    "adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 "
+    "comment the A38 guard counts, whoever set the label (ADR-1145). The Review 1 comment is never posted again for "
+    "this: the platform refuses a second review comment of the same kind for the same head with the same result "
+    "(`review_duplicate`, ADR-1145)."
 )
 """D1: the binding order on a draft. No `labeled` trigger (it would take a runner when the label comes before Review 1)
-and no schedule sweep (it would run all day) start the light checks when the label comes later. Since ADR-983 only a
-person sets the label before Review 1 (`LABEL_RULE`)."""
+and no schedule sweep of GitHub Actions (it would run all day) start the light checks when the label comes later.
+Since ADR-983 only a person sets the label before Review 1 (`LABEL_RULE`). Since ADR-1145 the platform starts the gate
+when the label comes after the comment - itself when it adds the label, its CI controller (which polls anyway) when a
+person set it - and a second Review 1 comment of the same head is refused instead of being the workaround (the owner's
+finding on DFXswiss/agent#1105)."""
+BY_HAND = (
+    "a person starts the gate by hand",
+    "a person then starts the gate by hand",
+    "a person starts it by hand",
+    "a person then starts this gate by hand",
+)
+"""Review 1 of #1145: the gate after a label `ci` that came after the comment is no work of a person any more."""
 LABEL_RULE = (
     "Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform "
     "refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding "
     "whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is "
-    "always allowed. So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by "
-    "hand or the Review 1 comment is posted again."
+    "always allowed. The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment "
+    "the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label "
+    "(ADR-1145). So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate "
+    "for the head (ADR-1145)."
 )
+WORKAROUND = (
+    "posts the Review 1 comment again",
+    "post the Review 1 comment again",
+    "the Review 1 comment is posted again",
+    "post the comment again",
+    "the comment is posted again",
+    "Review-1-Kommentar erneut",
+)
+"""The former workaround for the label `ci` set after the Review 1 comment - posting the same Review 1 again (the
+owner's finding on DFXswiss/agent#1105, ADR-1145): no document, workflow or instruction of the sessions names it."""
 """ADR-983, the owner's decision of 2026-12-11 after DFXswiss/agent#980: the platform refuses the label `ci` from every
 agent and bot until a defect-free Review 1 names the current head."""
 CONTROLLER_RULE = "The CI controller polls, so for the checks of `.agent/ci.json` either order works."
@@ -4323,6 +4348,88 @@ def test_the_docs_state_the_order_of_the_label_and_the_review_1_comment(relative
 @pytest.mark.parametrize("relative", [*ORDER_DOCS, "docs/a38-guard.md"])
 def test_the_docs_state_that_only_a_person_sets_ci_before_review_1(relative: str) -> None:
     assert normal(LABEL_RULE) in _doc(relative)
+
+
+def _tracked_texts() -> dict[str, str]:
+    """Every text of the documents, workflows, skills and session instructions of this repository."""
+    found: dict[str, str] = {}
+    for pattern in ("*.md", "docs/**/*.md", "images/**/*.md", "skills/**/*.md", "examples/**/*", ".github/**/*.yml"):
+        for path in ROOT.glob(pattern):
+            if path.is_file():
+                found[str(path.relative_to(ROOT))] = normal(path.read_text(encoding="utf-8", errors="replace"))
+    return found
+
+
+def test_no_text_tells_to_post_the_review_1_comment_again() -> None:
+    """ADR-1145: the workaround of posting the same Review 1 comment again is gone everywhere."""
+    texts = _tracked_texts()
+    assert len(texts) > 100
+    assert {name for name, text in texts.items() if any(old in text for old in WORKAROUND)} == set()
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        *ORDER_DOCS,
+        "docs/a38-guard.md",
+        "docs/platform/adr/889-one-ci-start-rule.md",  # Review 2 of #1145: its consequences named the old way out
+        "docs/platform/adr/983-label-ci-only-after-a-defect-free-review-1.md",
+        "docs/platform/adr/1145-one-review-comment-per-head.md",
+        ".github/workflows/ci-after-review-1.yml",
+    ],
+)
+def test_no_document_leaves_the_gate_after_a_late_label_to_a_person(relative: str) -> None:
+    """Review 1 of #1145: the CI controller starts the gate also after a person set `ci`."""
+    text = _doc(relative).replace("\n# ", " ")
+    assert not any(normal(phrase) in normal(text) for phrase in BY_HAND)
+
+
+STALE_1145 = {
+    "docs/platform/runbooks/ci-controller.md": ("while that run is not listed or still runs, nothing is started",),
+    "src/agent_runner/ci/controller.py": ("not listed yet: not due",),
+    "contracts/api/device-operations.request.json": ("head: the pull request's current head",),
+    "docs/platform/spec/15-prerequisites.md": ("for its current head with the same number of defects",),
+    "web/scripts/error-texts.json": ("for its current head with the same", "für seinen aktuellen Head schon"),
+    "web/src/core/i18n/errors.en.json": ("for its current head with the same",),
+    "web/src/core/i18n/errors.de.json": ("für seinen aktuellen Head schon",),
+}
+"""Review 1 of #1145 at 7577fab4: the texts from before the creation window of the gate's run (a run not listed is
+due once `GATE_RUN_CREATED_S` passed) and before the review facts were keyed on the head the review names."""
+
+REVIEW_RESULT_1145 = (
+    "web/scripts/error-texts.json",
+    "web/src/core/i18n/errors.en.json",
+    "web/src/core/i18n/errors.de.json",
+    "src/agent_guest/contract_changes/ADR-1145.json",
+    "contracts/changes/ADR-1145.md",
+    "docs/platform/spec/03-api.md",
+    "docs/platform/spec/15-prerequisites.md",
+    "docs/platform/adr/1145-one-review-comment-per-head.md",
+    "src/agent_runner/operations/failures.py",
+    "src/agent_runner/github/review_once.py",
+    "src/agent_hub/operations/reviews.py",
+)
+"""Review 2 of #1145 at d8af2d57: the result of a Review 2 includes its `blocks_merge`, so no text of the refusal
+`review_duplicate` names the number of defects alone as the result."""
+STALE_RESULT = (
+    "with the same number of defects,",
+    "with the same number of defects (",
+    "mit derselben Zahl an Mängeln,",
+)
+
+
+@pytest.mark.parametrize("relative", REVIEW_RESULT_1145)
+def test_no_text_names_the_number_of_defects_alone_as_the_result_of_a_review(relative: str) -> None:
+    text = normal((ROOT / relative).read_text(encoding="utf-8")).replace("\n", " ")
+    assert not any(normal(phrase) in text for phrase in STALE_RESULT)
+
+
+@pytest.mark.parametrize("relative", sorted(STALE_1145))
+def test_no_text_keeps_the_gate_window_or_the_review_head_of_before(relative: str) -> None:
+    text = normal((ROOT / relative).read_text(encoding="utf-8")).replace("\n", " ")
+    assert not any(normal(phrase) in text for phrase in STALE_1145[relative])
+    if relative.startswith("docs/platform/runbooks"):
+        assert normal("within `GATE_RUN_CREATED_S` (600 s) of the comment") in text
 
 
 @pytest.mark.parametrize("relative", FALLBACK_DOCS)
@@ -4770,7 +4877,8 @@ def test_the_release_source_workflow_documents_its_exception() -> None:
 COMPACT_RULE = (
     'The JSON of a Review 1 comment must be compact, as the review tools write it (`"defects":0`, no space): a '
     'spaced form (`"defects": 0`) does not start the gate, whose job condition looks for the compact text, while '
-    "the CI controller, which uses the guard's parser, accepts it; post the comment again in the compact form."
+    "the CI controller, which uses the guard's parser, accepts it; the CI controller then starts the gate for that "
+    "head, whose dispatch reads the comment with the guard's parser (ADR-1145)."
 )
 CLOSE_RULE = (
     "Closing a pull request from a branch of this repository ends its light and heavy runs the same way: the "

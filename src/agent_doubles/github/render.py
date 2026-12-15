@@ -803,6 +803,7 @@ def workflow_run(urls: Urls, repo: Repo, item: WorkflowRun) -> dict[str, Any]:
     return {
         "id": item.id,
         "name": item.name,
+        "path": item.path or f".github/workflows/{item.name}.yml",
         "head_branch": item.head_branch,
         "head_sha": item.head_sha,
         "event": item.event,

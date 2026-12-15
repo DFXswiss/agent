@@ -323,6 +323,21 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the kept answer of a session's link to a milestone, one per accepted milestone.link_pr or link_task,"
             " kept by decision (E-66, ADR-1049 section 8), append-only",
         ),
+        "merge_obligation": (
+            "record",
+            "at most one per merged pull request of a task (its link or core pull request) whose reviews were not"
+            " complete and clean, kept by decision (E-66, ADR-1153), append-only",
+        ),
+        "merge_obligation_step": (
+            "record",
+            "one per change of a merge obligation: new review facts, the instruction, the fix, the close; a few per"
+            " obligation, kept by decision (E-66, ADR-1153), append-only",
+        ),
+        "merge_review": (
+            "record",
+            "one per change of the review facts a device reported for a merged pull-request link: a few per merged"
+            " link, kept by decision (E-66, ADR-1153), append-only",
+        ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
         "mac_booking": (
@@ -336,6 +351,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " E-66)",
         ),
         "operation": ("entity", "one per operation of a session"),
+        "review_claim": (
+            "entity",
+            "one per review comment operation the hub accepted (ADR-1145); a released claim stays with its operation",
+        ),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (

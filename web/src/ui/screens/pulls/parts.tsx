@@ -1,5 +1,7 @@
-// What the two pull-request pages of a workgroup share (KOR-48, ADR-084; calm pages WP-6): the landing page
-// `/o/:org/pulls` (`/o/:org/w/:wg/pulls`) and its full list `/o/:org/pulls/all` (`/o/:org/w/:wg/pulls/all`).
+// What the pull-request pages of a workgroup share (KOR-48, ADR-084; calm pages WP-6): the landing page
+// `/o/:org/pulls` (`/o/:org/w/:wg/pulls`), its full list `/o/:org/pulls/all` (`/o/:org/w/:wg/pulls/all`) and its list
+// of the merged pull requests whose reviews or fixes are pending `/o/:org/pulls/obligations`
+// (`/o/:org/w/:wg/pulls/obligations`, ADR-1153).
 //
 // - `usePullsScope`: the route's organization and workgroup (the default workgroup without `:wg`), whether the user may
 //   read it (a workgroup the user cannot read is "not found": existence is not revealed, 03-api.md section 1), whether
@@ -26,9 +28,13 @@ export interface PullsScope {
   readonly writer: boolean;
   readonly workgroups: readonly string[];
   readonly wgName: (id: string) => string;
-  /** The landing page of a workgroup, or its full list with `all`. */
-  readonly path: (wg: string, all?: boolean) => string;
+  /** The landing page of a workgroup, its full list with `all` (true or `'all'`), or with `'obligations'` its list of
+   *  the merged pull requests whose reviews or fixes are pending (ADR-1153). */
+  readonly path: (wg: string, page?: boolean | PullsPage) => string;
 }
+
+/** A sub-page of the landing page: the full list, or the merged pull requests with an open obligation. */
+export type PullsPage = 'all' | 'obligations';
 
 export type ScopeState =
   | { readonly kind: 'loading' }
@@ -58,7 +64,10 @@ export function usePullsScope(): ScopeState {
       writer: state.canWriteWg(userId, wg),
       workgroups: [state.defaultWg, ...others.sort()],
       wgName: (id) => directory.workgroups.get(id) ?? t('pulls.wg.unnamed'),
-      path: (id, all = false) => `${base}/w/${encodeURIComponent(id)}/pulls${all ? '/all' : ''}`,
+      path: (id, page = false) => {
+        const sub = page === true ? 'all' : page === false ? null : page;
+        return `${base}/w/${encodeURIComponent(id)}/pulls${sub === null ? '' : `/${sub}`}`;
+      },
     },
   };
 }
@@ -92,8 +101,8 @@ export function ScopeGate({ children }: { readonly children: (scope: PullsScope)
   return children(found.scope);
 }
 
-/** The workgroups the user reads as the level bar of a page (`all`: the full lists). */
-export function Levels({ scope, all = false }: { readonly scope: PullsScope; readonly all?: boolean }) {
+/** The workgroups the user reads as the level bar of a page (`all`: the full lists, or the sub-page it names). */
+export function Levels({ scope, all = false }: { readonly scope: PullsScope; readonly all?: boolean | PullsPage }) {
   const { t } = useI18n();
   if (scope.workgroups.length < 2) return null;
   return (

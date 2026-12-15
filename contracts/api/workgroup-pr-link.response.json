@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-pr-link.response.json",
   "title": "GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag} response",
-  "description": "Body of a successful response to GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag} (03-api.md section 4.6, ADR-072 section 8, ADR-084 section 1): the task, exactly one of the session that created the pull request and the user who linked it by its address, the sealed body (null for a link an older runner registered) and the time.",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag} (03-api.md section 4.6, ADR-072 section 8, ADR-084 section 1): the task, exactly one of the session that created the pull request and the user who linked it by its address, the sealed body (null for a link an older runner registered) and the time; obligation (ADR-1153 decision 8) what the merge of the link left open, null without one.",
   "oneOf": [
     {
       "type": "object",
@@ -45,6 +45,9 @@
         },
         "auto_merge": {
           "$ref": "objects.json#/$defs/pr_link_auto_merge"
+        },
+        "obligation": {
+          "$ref": "objects.json#/$defs/pr_link_obligation"
         }
       },
       "required": [
@@ -99,6 +102,9 @@
         },
         "auto_merge": {
           "$ref": "objects.json#/$defs/pr_link_auto_merge"
+        },
+        "obligation": {
+          "$ref": "objects.json#/$defs/pr_link_obligation"
         }
       },
       "required": [
@@ -146,6 +152,9 @@
         },
         "auto_merge": {
           "$ref": "objects.json#/$defs/pr_link_auto_merge"
+        },
+        "obligation": {
+          "$ref": "objects.json#/$defs/pr_link_obligation"
         }
       },
       "required": [

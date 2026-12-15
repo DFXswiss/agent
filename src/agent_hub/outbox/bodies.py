@@ -144,6 +144,7 @@ OPERATION_ERROR_CODES = (
     "device_short",
     "host_offline",
     "label_forbidden",
+    "review_duplicate",
     "vm_size_invalid",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
@@ -231,6 +232,7 @@ OperationErrorCode = Literal[
     "device_short",
     "host_offline",
     "label_forbidden",
+    "review_duplicate",
     "vm_size_invalid",
 ]
 

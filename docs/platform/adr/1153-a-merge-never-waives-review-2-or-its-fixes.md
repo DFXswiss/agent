@@ -1,0 +1,122 @@
+# ADR-1153: A merge never waives Review 2 or its fixes
+
+Status: Accepted (2026-12-14, decision of the owner).
+Extends [ADR-094](094-rights-profiles-and-agent-roles.md) (the checks of `github.merge`), [ADR-695](695-auto-merge-per-task-and-pull-request.md) (the conditions of auto-merge) and the system's completion of a task (HOT-53, `agent_hub.tasks.completion`); it weakens no rule of them.
+Builds on [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (the hub's state of the core pull requests).
+
+- [KONZEPT](../KONZEPT.md): none
+- Deviates from DESIGN.md: no
+- Summary: Every merge needs Review 1 and Review 2 of exactly the merged head, and Review 2 without any defect, for every opener (`one_review_authors` waives nothing for a merge).
+  Where the approval policy names a model for Review 2 of a base, a Review 2 of another model does not count.
+  `github.merge` and auto-merge refuse every other head with a code that names what is missing.
+  They also refuse a head whose light checks, as the repository's trusted `.github/pr-guard.json` names them, did not pass in their newest run on exactly that head.
+  A merge outside the platform leaves an obligation on the task that opened the pull request, which the platform instructs and which keeps the task open until the reviews are posted and every fix is merged.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner, 2026-12-14, verbatim:
+
+> dir ist schon klar dass ein merge nicht bedeutet auf review 2 und allfällige fixes zu verzichten?
+
+> stelle sicher dass dieser fehler nicht nochmals passiert! sowohl auf agent ebene wie auch auf deinem persönlichen harness ebene
+
+Pull requests of this repository were merged with no Review 2 at all (#1016, #1046, #1105, #1108, #1133, #1142), with reviews of an older head (#947, #1137), with a Review 2 of another model than the one asked for (#1087), and with an open Review 2 defect that a later pull request fixed (#1103, fixed by #1124).
+
+Why they passed:
+
+- `github.merge` checked the workgroup's merge criteria (platform verdicts, separate duties, GitHub approvals, checks), the text of the pull request and the migrations, but it never read the A38 review comments on the pull request.
+- The approval gate (`agent/approval`, ADR-871) judges the A38 review rule, but it lets a Review 2 with defects that do not block the merge pass, does not know a model of Review 2, and the merges of the platform did not read its verdict.
+- Auto-merge required a clean Review 2 (`review2`), but no model.
+- A person's merge on GitHub passes no check of the platform at all.
+- `one_review_authors` of the trusted `.github/pr-guard.json` lets one review suffice for its openers, and the account that opens the platform's own pull requests is listed there: a waiver of Review 2 for those openers would let exactly the merges of this incident through with Review 1 only.
+
+## Decision
+
+1. **The review rule of every merge** (`agent_runner.github.review_rule`).
+   On a base of a repository the shipped approval policy serves whose rule asks for `a38` reviews, a merge needs, at exactly the head that is merged:
+   Review 1 (the A38 guard's choice of the first run), Review 2 (the guard's choice of the newest second run) with `defects` 0, and, where the base names `review2_model`, that model number on every pass lane of Review 2.
+   An `n_a` Review 2 of a Markdown-only pull request has no pass lane, and its lanes carry no model number (the guard counts an `n_a` lane only with `id`, `result` and `evidence`): where the base names `review2_model` it does not count, and the merge is refused with `review2_model`, whose sentence asks for a Review 2 with pass lanes of that model.
+   A repository's override that leaves out a base the central policy lists does not drop its reviews: the rule keeps the central base with its reviews and its model.
+   A review of an older head counts only where the A38 rule keeps it (every later change is a `.md` file).
+   A Review 2 the A38 guard carries over a head that only merged the base ([ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) counts for Ready only, never for the merge: such a head needs a Review 1 and a Review 2 that both name it, and without that Review 2 the merge is refused with `review_head_mismatch`.
+   This holds for every opener: `one_review_authors` of the trusted `.github/pr-guard.json` does not waive Review 2 for a merge, and the rule does not read that file.
+   The list keeps its meaning for Ready (the A38 guard's status); whether it stays as it is, is a person's decision, and this decision does not change the file.
+   The comments are read with the guard's own selection and parser (`agent_cli.a38_review`), never a second parser.
+2. **Refusals.**
+   `github.merge` (its pre-check and its executor right before the merge call) and the attempt of auto-merge refuse with `rights_denied` and `review_rule=<code>`, the first that holds:
+   `review_unreadable`, `review1_missing`, `review_head_mismatch` (a review of an older head with code changes after it, or of a head that is not this pull request), `review2_missing`, `review2_defects`, `review2_model`.
+   Auto-merge's fact `review2` is `missing` for a Review 2 of another model and for an opener of `one_review_authors` without Review 2, and the hub orders an auto-merge only for `clean`; `waived`, the word of an older runner, no longer passes.
+   The release pull requests (bases whose reviews are `none`) keep their own rules, and a repository the policy does not serve has none of these.
+3. **The model.**
+   The approval policy names the model per base (`bases.<base>.review2_model`, only beside `reviews: a38`); a repository's override may not change it.
+   The shipped policy names `claude-fable-5-2` for `develop`.
+4. **The obligation of a merge outside the platform** (`agent_hub.tasks.obligations`, migration `20261214132141_merge_obligation`).
+   The device that reports what became of a task's pull request (`POST /v1/device/pr-outcomes`) reports every merged one with its review facts at the merged head, two words (`review1`, `review2`), never a comment.
+   The hub decides which facts the device reads: its answer asks for them (`read_reviews`) while none were read for the link, and again while the link's obligation waits for its reviews or its instruction, at most `FACTS_PER_ANSWER` links per answer.
+   The links whose facts were never read come first, then the re-reads, so re-reads never keep a link waiting for its first facts.
+   The device reads them on that order with the same rule and reports them with its next report; until then it reports `unread`, and for a base whose rule asks no A38 reviews both words are `none`.
+   The hub keeps the facts per link (`merge_review`, append-only).
+   A merged link of a device that reports facts and whose facts were never read keeps its task open (waiting `reviews`): the absence of facts is never taken as clean reviews, also not in the first round of a device after its restart.
+   An older device sends no facts; its merged link opens nothing and keeps nothing open, as before this decision.
+   The hub decides: a merged link whose read facts are not complete and clean opens an obligation, whoever merged; a merge the platform allowed has complete and clean facts and opens none; `unread` and `none` open none.
+   The hub also uses its own state of the pull requests of the core repositories ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): `core_pull`, `core_pull_change`, `core_pull_task`) instead of a second record of them.
+   Every minute the job `pulls.merge_obligations` reads each merge into a base with A38 reviews that the hub recorded, never a release pull request, and opens an obligation for the responsible task where the hub's facts decide alone: no Review 1 comment at all, no Review 2 comment at all (no opener is waived), or a Review 2 of the merged head with a defect.
+   It takes the review counts only from a `core_pull` row whose counts are known at the merge: the reader or the reconciliation of ADR-1137 wrote it (`written_by` not `delivery`) at or after the merge (`read_at` not before `merged_at`).
+   Requirement for the writer of ADR-1137: a `core_pull` row created only from the merge's delivery carries review counts nobody read (0 by default); it is written with `written_by` `delivery`, and the reader reads the review comments of the merged head after the merge and writes the row again, so that counts of 0 never stand for "no review" and open no false "merged, review pending".
+   The model of Review 2 and a later Markdown-only change are known only to the device's facts, which decide the state once a device reports them.
+   Where the base names `review2_model`, the hub's facts alone open an obligation or keep it open but never close it on a Review 2 without a defect; only a device's facts close it then, or after a Review 2 defect the merged fix pull request.
+   The device's facts have no word for a waived Review 2: an opener of `one_review_authors` without Review 2 is `missing`.
+   A device's report names a merged pull request of a core repository in the clear (`pull`, only for the repositories the hub's answer names in `core_repos`), so the link joins the obligation of that pull request and one merge has one obligation.
+   Every answer names the core repositories of every organization of the device and of its items, also for a page of a report without an item of an organization, so the device keeps the newest list and no page drops one.
+   Its state is `review` ("merged, review pending") while a review of the merged head is missing, stale, unread or of another model, `fix` ("merged, fix pending") once both reviews are there and Review 2 found a defect, and `met` when the reviews are there and, after a defect, the fix pull request merged.
+   The fix pull request is another pull request of the same task whose merge came after the Review 2 defect was first seen (the first facts with `review2` `defects`), whenever it was opened; a pull request that merged before the defect was known fixes nothing.
+   For a link that is its merge time at GitHub (`outcome_at`); the base of a link is repository data that stays on the device, and the task's pull requests target the base branch.
+   For an obligation of a core pull request it is a core pull request of the same task into the same base, by its `merged_at`.
+   The obligation and every change of it are append-only rows (E-66); nothing is removed.
+5. **The instruction.**
+   The hub's answer orders the instruction and names the session it goes to (`session_id`: the task's newest main session on the reporting device).
+   The device hands that session the platform's instruction (sender line `PLATFORM_OBLIGATION`) through the branch keeper's way of handing a notice: run the missing reviews at the merged head, post them on the merged pull request, fix every defect in a follow-up pull request into the base branch.
+   The device names the obligation `instructed` in its next report, which ends the order.
+6. **Not done while open.**
+   A task with an open obligation, or with a merged link whose facts were never read, is not booked as completed by the system (waiting `obligation` or `reviews`), and its own `task.complete` does not close it.
+7. **What stays on the device** (rule E-76, [ADR-820](820-a-device-decides-nothing.md) section 3).
+   The device decides none of this: the hub names the facts to read, the session to instruct and what an obligation is.
+   The review check inside the executor of `github.merge` is the operation's own check, as the text rule and the migration rule are (`text_refusal`, `migration_refusal`), and auto-merge carries out the hub's order with the same check right before the merge call.
+   `docs/platform/runner-logic-inventory.md` records both modules with what they do.
+8. **Visible.**
+   `GET /v1/workgroups/{wg}/pr-links` shows each link's obligation (state, opening time, fix pull request), and `?state=obligation` lists the open ones.
+   The single read `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` and the link of the involvement read (`GET …/pr-involvement/{epoch}/{tag}`, `GET /v1/me/pr-involvement`) carry it too, so `pr show` names it.
+   A merged pull request is no open pull request, so the open list (`state=open`), its counts and its index stay as they are; the open obligations are their own list instead.
+   The web page "Pull requests" of a workgroup leads to the sub-page "Merged, reviews or fixes pending" (`/o/:org/pulls/obligations`, `/o/:org/w/:wg/pulls/obligations`), and `agent-platform pr list --obligations` lists them, both from `?state=obligation`.
+9. **No feature switch.**
+   This is a fix of the enforcement of an existing rule.
+10. **The light checks of every merge** (`agent_runner.github.checks_rule`, follow-up of 2026-12-14).
+    `github.merge` read the checks of the head only when the workgroup's criterion `checks_green` was on or agent CI's gate named the repository.
+    So #1203 merged at head `0da6a4fa` while `github.get_checks` answered `failure`.
+    `merge.checks_state` also counts a cancelled run that a newer run of the same name on the same head replaced as a failure, so that answer does not tell a failed light check from a replaced one.
+    Now `github.merge` (its pre-check and its executor right before the merge call) and auto-merge (its `checks` fact and its attempt right before the merge call) judge the light checks of exactly the merged head, whatever the workgroup's criteria say.
+    The light checks are the ones the repository's trusted `.github/pr-guard.json` on the default branch's tip names, the file auto-merge already reads; the device keeps no list of its own and no new key is added.
+    The workflows and checks its `lifecycle` requires (`required_workflows`, the selected `conditional_workflows` and their `required_checks`) need a run on the head.
+    The other workflows of `workflow_approval.workflows` count once they ran on the head: the gate of ADR-902 starts `platform-static` only for its paths (ADR-863 point 3), so a head without its run is no missing check, while a run that did not pass blocks.
+    For this repository that is `check` of `platform-pr-check`, required, and `static` of `platform-static`, judged when it ran.
+    The workflow runs and check runs of the head commit count whatever their event, so a release pull request's light checks, the push runs of its head commit (ADR-957), count as such; no release pull request is exempt.
+    Per workflow (`created_at`, then ID) and per check name (ID) only the newest run decides: a run cancelled because a newer run of the same name replaced it is no result, a newest run that is cancelled, neutral or failed is.
+    A skipped check run is no success.
+    A skipped workflow run checked nothing: an older run of that workflow on the head that did work decides (`automerge.workflows_state`, auto-merge's judgement of its required workflows), and a workflow whose only runs are skipped did not pass.
+    Counting every newest skipped workflow run as a failure would refuse a head whose run that did work is followed, on the same commit, by a run whose jobs a condition skipped (a later event of a workflow with `if:` conditions), although nothing changed, and would judge a required workflow other than auto-merge does.
+    A head that does not pass is refused with `rights_denied` and `checks_rule=<code>`, the first that holds: `light_unreadable` (the trusted file is out of form), `light_failed`, `light_pending`, `light_missing`; the sentence names the checks.
+    A repository whose trusted file names no light check, or that has none, has no light checks here.
+    The check is the operation's own check like `text_refusal` (E-76), and `docs/platform/runner-logic-inventory.md` records the module.
+
+## Consequences
+
+- A merge refused by the rule names the missing review and the fix; the session posts the review for the head and asks again.
+- A person who merges on GitHub without the reviews does not lose them: the task stays open and is instructed.
+- The approval gate's own judgment stays as it is; a person who merges on GitHub reads this rule in CONTRIBUTING.md ("A merge never waives Review 2 or any fix").
+- An obligation is noticed for pull requests a task opened through the platform and, through the hub's own state of ADR-1137, for every core pull request with a responsible task; a pull request without a task has nobody to instruct.
+  The hub's state of the core pull requests is written by the reader of ADR-1137, so until that reader runs, the device's reports alone open obligations.
+- An obligation the hub opened from its own state reaches the task's session once a device reports the task's link of that pull request; until then it is recorded, shown on the link once joined and blocks the completion.
+- A task whose main session is not on the reporting device, or not running and not resumable, gets the instruction once a session of it runs there; the obligation is shown and blocks the completion meanwhile.
+- A merged link whose facts never read (a repository the task's identity can no longer read, a policy that does not load) keeps its task open with waiting `reviews` until a person closes the task: the platform fails closed.

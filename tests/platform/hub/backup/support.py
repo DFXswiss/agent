@@ -245,6 +245,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
+        merge_obligation = new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
         board, board_column = new_id(), new_id()
@@ -473,6 +474,23 @@ class Estate:
                 (new_id(), org, core_repo, now),
             ),
             (
+                # the core pull request merged without Review 1: the task's merge obligation and its first step
+                # (ADR-1153)
+                "INSERT INTO hub.merge_obligation (id, org_id, wg_id, task_id, repo_id, number, opened_at)"
+                " VALUES (%s, %s, %s, %s, %s, 7, %s)",
+                (merge_obligation, org, wg, self.task, core_repo, now),
+            ),
+            (
+                "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind, source, review1, review2)"
+                " VALUES (%s, 1, %s, 'facts', 'hub', 'missing', 'missing')",
+                (merge_obligation, now),
+            ),
+            (
+                # a merged link whose review facts the device has not read yet (ADR-1153)
+                "INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at) VALUES (%s, 1, 'merged-link', 1, %s)",
+                (wg, now),
+            ),
+            (
                 # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
                 "INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source)"
                 " VALUES (%s, %s, %s, %s, %s, 'creator')",
@@ -609,6 +627,12 @@ class Estate:
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),
+            ),
+            # the review comment the operation posts, claimed for its pull request and head (ADR-1145)
+            (
+                "INSERT INTO hub.review_claim (operation_id, wg_id, epoch, tag, head, run, defects, created_at)"
+                " VALUES (%s, %s, 1, 'tag-1', %s, 'first', 0, %s)",
+                (operation, wg, "a" * 40, now),
             ),
             # an instruction routed to a child on another device (ADR-631 section 7; any session stands in for it)
             (

@@ -166,10 +166,12 @@ def test_malformed_reports_are_refused(checkpoints: Checkpoints, items: list[Any
 
 
 class _Serves:
-    """A device view that reads exactly the given workgroups (`DeviceView.reads_wg`)."""
+    """A device view that reads exactly the given workgroups (`DeviceView.reads_wg`) and is a member of no organization
+    (`DeviceView.orgs`: a central executor reports for platform devices)."""
 
     def __init__(self, *wgs: str) -> None:
         self.wgs = set(wgs)
+        self.orgs: tuple[object, ...] = ()
 
     def reads_wg(self, wg: object) -> bool:
         return str(wg) in self.wgs

@@ -36,6 +36,9 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
 - A guest without `LABELS` (ADR-983) knows no operation error code `label_forbidden` (the label `ci` before a
   defect-free Review 1 of the current head): `without_label_codes(answer)` and `code_for` name it `params_invalid`
   with the same message (`LABEL_CODES`).
+- A guest without `REVIEWS` (ADR-1145) knows no operation error code `review_duplicate` (a review comment that repeats
+  one of the same kind and head): `without_review_codes(answer)` and `code_for` name it `params_invalid` with the same
+  message (`REVIEW_CODES`).
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
@@ -160,8 +163,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
     """An operation answer in the form the guest of `vm_id` accepts (`older_answer` before `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
     `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
-    `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_app_logins` before
-    `APP_LOGINS`, `task_scope` before `MAC_BOOKING`)."""
+    `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
+    without `REVIEWS`, `without_app_logins` before `APP_LOGINS`, `task_scope` before `MAC_BOOKING`)."""
     out = dict(answer)
     if not await current_guest(db_or_conn, vm_id, FORKS):
         out = older_answer(out)
@@ -171,6 +174,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
         out = without_host_codes(out)
     if not await current_guest(db_or_conn, vm_id, LABELS):
         out = without_label_codes(out)
+    if not await current_guest(db_or_conn, vm_id, REVIEWS):
+        out = without_review_codes(out)
     if not await current_guest(db_or_conn, vm_id, RESOURCES):
         out = without_resources(out)
     if not await current_guest(db_or_conn, vm_id, RELEASE_IN_USE):
@@ -261,14 +266,17 @@ def without_host_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def code_for(code: Any, *, forks: bool, moves: bool, hosts: bool = True, labels: bool = True) -> Any:
+def code_for(
+    code: Any, *, forks: bool, moves: bool, hosts: bool = True, labels: bool = True, reviews: bool = True
+) -> Any:
     """An operation error code in the form a guest accepts: `older_code` before `FORKS`, `move_code` without
-    `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS` (`list_operations`,
-    `list_workgroup_operations`)."""
+    `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS`, `review_code` without `REVIEWS`
+    (`list_operations`, `list_workgroup_operations`)."""
     found = code if forks else older_code(code)
     found = found if moves else move_code(found)
     found = found if hosts else host_code(found)
-    return found if labels else label_code(found)
+    found = found if labels else label_code(found)
+    return found if reviews else review_code(found)
 
 
 LABELS = Change("ADR-983")
@@ -290,6 +298,28 @@ def without_label_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
     error = out.get("error")
     if isinstance(error, dict):
         out["error"] = {**error, "code": label_code(error.get("code"))}
+    return out
+
+
+REVIEWS = Change("ADR-1145")
+"""The guest change that knows the operation error code `review_duplicate` (a review comment that repeats one of the
+same kind and head, ADR-1145)."""
+REVIEW_CODES = {"review_duplicate": "params_invalid"}
+"""Operation error codes of ADR-1145 -> the code a guest without `REVIEWS` knows (the message stays)."""
+
+
+def review_code(code: Any) -> Any:
+    """The code a guest without `REVIEWS` knows; any other value as it is."""
+    return REVIEW_CODES.get(code, code) if isinstance(code, str) else code
+
+
+def without_review_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `REVIEWS` accepts: `review_duplicate` named `params_invalid`,
+    with its message."""
+    out = dict(answer)
+    error = out.get("error")
+    if isinstance(error, dict):
+        out["error"] = {**error, "code": review_code(error.get("code"))}
     return out
 
 
