@@ -300,11 +300,11 @@ Size limits from `04-crypto.md` E8.
 - Table: `access_decision`
   - Columns: `id` PK, (`session_id`,`seq`) UNIQUE, `org_id`, `device_id` (no FK), `trigger`, `kind` NULL, `source` NULL, `chosen` NULL, `wait` jsonb NULL, `reason` NULL, `candidates` jsonb (array), `applied` bool, `decided_at`; index (`org_id`,`decided_at`) (hub migration 20261210100509_access_decisions)
   - Notes: the log of every decision of a session's model access (ADR-818 §8): the trigger (`start`, `child`, and for a session that has an order:
-    `observation`, `reading`, `refusal`, `runner`, `setting`, `consent`, `model`, `credential`, `release`, `timer`, `urgency` - `agent_hub.models.access`, ADR-818 §6, ADR-1148 §4),
-    the chosen access and every candidate among the organization's subscriptions `{key, source, eligible, reason, free, measured_at, placements, rank, until}`; append-only by its grants (SELECT and INSERT only) and never deleted (E-66);
+    `observation`, `reading`, `refusal`, `runner`, `setting`, `consent`, `model`, `credential`, `release`, `timer`, `urgency` - `agent_hub.models.access`, ADR-818 §6), the chosen access and every candidate among the organization's subscriptions `{key, source, eligible, reason, free, measured_at, placements, rank, until}`; append-only by its grants (SELECT and INSERT only) and never deleted (E-66);
     partial index `access_decision_served` (`org_id`,`decided_at`) WHERE `wait` IS NULL AND `source` IN (`shared`,`file`) (hub migration `20261214221240_model_access_none`: the newest order of an organization on one of its subscriptions without a wait, `agent_hub.notifications.rules._SERVED`);
     exported with the org
     The `reason` `urgency_hold` names an order the urgency rule holds: it keeps the access the walk gave and waits until the hub's next look (ADR-1148 §4)
+    The trigger `urgency` is the decision made again after a change of a task's urgency (ADR-1148 §4).
 - Table: `urgency_hold`
   - Columns: `id` PK, `session_id`, `task_id`, `org_id` (no FK), `urgency` CHECK in (`low`,`normal`,`high`), `threshold` real (0 < x ≤ 100), `variant` CHECK in (`general`,`fable`), `free_percent` real (0–100), `measured_at`, `held_at`,
     `released_at` NULL (≥ `held_at`), `release_cause` NULL CHECK in (`figure`,`urgency`,`no_figure`,`switch_off`,`access`,`quota_wait`,`ended`), `release_percent` real NULL (0–100);

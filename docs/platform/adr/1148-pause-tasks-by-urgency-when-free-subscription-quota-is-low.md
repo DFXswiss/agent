@@ -182,15 +182,13 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    With the switch on and nothing near a hold (the steady case): no statement per session; per pass one statement for the open holds of all the sessions the pass decides for (`urgency.store.Holds` in `access.Pass`) and one read of the kept figure per organization (`urgency.rule.Kept`).
    The effective rights profile (`access._orchestrator`, `profiles.store.effective`, a recursive lookup) is read only for a session the rule would otherwise hold or keeps holding: its organization's kept figure exists, is fresh and is below the threshold of its task's urgency, or an open hold of it stands.
    Where a hold begins or ends, the decision writes its row and its audit (§6 point 4, §8) and changes the order, as an order change of the base does.
-   The figures below were measured before these changes; they name a look at the open hold per session and a profile read per order on the organization's subscriptions, which the rule no longer makes.
+   The figures below were measured before these changes.
    The reads of points 2 and 3 compute nothing and answer within 100 ms: `GET /v1/tasks/{task}` about 12 to 15 ms median (base 14 ms), the summary about 26 to 34 ms median against 17 to 24 ms on the base, the difference being the statement of the holds (`urgency.store.summary_holds`, about 10 ms).
    The attention derivation reads the open holds of all its tasks in one statement on the partial index of the open hold (`urgency.store.held_sessions`, under 1 ms).
    `PUT /v1/tasks/{task}/fields` answers without deciding (about 13 to 19 ms median, base 17 to 23 ms); the decision of §4 point 3 runs right after the answer, about 77 to 104 ms median for five sessions on that machine.
-   At the measured head the rule added to the hub calls that decide accesses, per decided session, one indexed look at its open hold (`urgency.store.open_hold`), also with the switch off.
-   For an order on the organization's subscriptions it also read the effective rights profile (`access._orchestrator`), whatever the switch said; both are gone as described above.
-   Per pass: one indexed read of the kept figure per organization (`urgency.rule.Kept`, under 1 ms); no figure is computed in a call any more, and the platform state is read only where a decision needed it before this decision (a platform device, the notice of an outage).
-   Where a hold begins or ends, the decision writes its row and its audit (§6 point 4, §8): a placement that holds took about 16 to 24 ms median against 15 to 17 ms on the base.
-   The calls that decide for several live sessions of one owner are slower with the rule, by its look per session and, where a hold begins or ends, its row and audit; in the test the readings flip the holds of all sessions, the worst case.
+   The read of the kept figure per organization took under 1 ms; no figure is computed in a call, and the platform state is read only where a decision needed it before this rule (a platform device, the notice of an outage).
+   A placement that holds took about 16 to 24 ms median against 15 to 17 ms on the base.
+   In the test of the calls that decide for several live sessions of one owner, the readings flip the holds of all sessions, the worst case.
    Median of two rounds, head against base: `PUT /v1/me/settings` (15 sessions) 273 and 226 ms against 168 and 182 ms, `PUT /v1/tasks/{task}/model` (5 sessions) 78 and 106 ms against 58 and 63 ms.
    The credential store (`PUT /v1/subscriptions/{id}`, 15 sessions) 299 and 435 ms against 170 and 191 ms, the outbox push (`POST /v1/device/outbox`, 15 sessions) 207 and 421 ms against 166 and 137 ms.
    These four calls do not hold the bound on the base's own code either (the existing walk of each session's accesses); the rule makes them slower, by up to about 280 ms median in the worst case measured.
