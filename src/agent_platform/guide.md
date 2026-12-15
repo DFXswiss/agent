@@ -1207,7 +1207,7 @@ organization's core repositories - every open pull request of every author, open
 `staging` and `main` - kept current by the hub itself from GitHub's webhooks and its own reconciliation.
 One call answers it within a second; you need no GitHub token and never ask GitHub per repository.
 Open pull requests are those from a feature branch into `develop` (the default branch where
-there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release`.
+there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release` or `--class release`.
 A red CI on `develop` or `staging` (`blocked`) blocks every merge there.
 Each repository names its newest read and the hub's reader state: `ok`, `throttled` with `reset_at`, or
 `not_configured` (the hub's GitHub App is not set up, so nothing is read).
