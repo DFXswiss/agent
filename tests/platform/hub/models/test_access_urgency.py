@@ -273,6 +273,35 @@ def test_a_real_quota_wait_wins(keys: Keys) -> None:
     assert _holds(keys, session)[0][2] == "quota_wait"
 
 
+def test_a_held_order_never_asks_for_an_outage(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1148 section 4 point 1: an order held by the rule waits with the walk's access, so its organization is in no
+    outage - neither the placement nor a decision made again for it asks for the organization's state
+    (`access.org_outage`); a real quota wait of the same session still does."""
+    record = _low(keys)
+    session = _obeying(keys)
+    asked: list[UUID] = []
+    real = access.org_outage
+
+    def counted(connection: Any, org: UUID, now: datetime, platform: Any) -> Any:
+        asked.append(org)
+        return real(connection, org, now, platform)
+
+    monkeypatch.setattr(access, "org_outage", counted)
+    placed = _placed(keys, session)
+    assert placed is not None
+    assert placed.reason == rule.REASON
+    _later(keys, 16)  # the next look is due: the held order is decided and recorded again
+    _again(keys, session)
+    assert _current(keys, session)[0] == 2
+    assert _holds(keys, session) == [("normal", None, None)]
+    assert asked == []
+    _used(keys, record, 100.0)
+    _later(keys, 1)
+    _again(keys, session)
+    assert _holds(keys, session)[0][2] == "quota_wait"
+    assert [str(org) for org in asked] == [keys.org]
+
+
 def _record(keys: Keys, session: str) -> tuple[Any, ...]:
     """`(category, reason, wait_until)` of the attention record of the session's task."""
     return tuple(
