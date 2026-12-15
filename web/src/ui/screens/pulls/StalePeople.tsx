@@ -13,7 +13,7 @@ import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import type { StalePerson } from '../../../core/pulls/state';
 import { Disclosure } from '../../calm/Disclosure';
-import { Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
+import { Overview } from '../../calm/Overview';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
@@ -83,7 +83,6 @@ function PeopleTable({ org, people, all, every }: StalePeopleProps) {
         columns={columns}
         rows={people}
         getKey={(row) => row.person}
-        limit={OVERVIEW_LIMIT}
         testId="pulls.stale.people.table"
       />
     </Overview>
