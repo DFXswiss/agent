@@ -983,8 +983,12 @@ The cleanup class `event-contents-2026-12` of `agent-hub storage-cleanup` (`agen
 The hub never opens an event, so „today's cap of its kind“ has to be a stored size.
 The class reads it as one bound for all four kinds: 8192 bytes of sealed content (the plaintext body JSON plus the 16-byte seal tag), the number of `agent_runner.sessions.clip.FIELD_CAP`.
 That is a reading, not a cap the code applies in bytes: today's writer caps no event of these kinds in sealed bytes, only the characters of some fields.
-For `session.tool` the runner caps each of `input`, `result_summary` and `input_summary` at 8192 characters; the body JSON keeps non-ASCII characters (up to 4 bytes in UTF-8) and escapes control characters (6 bytes each), so an event within today's character cap reaches up to about 148 KB sealed (3 × 8192 × 6 bytes plus the other fields and the tag), or about 25 KB with ASCII text only.
-For `workvm.run` the runner kept until 2026-12-12 the head and tail of a job's output, 8192 characters in all (up to about 49 KB sealed), and keeps none of it since.
+For `session.tool` the runner caps each of `input`, `result_summary` and `input_summary` at 8192 characters, 24,576 characters together.
+The body JSON is `json.dumps` with `ensure_ascii=False` (`agent_runner.crypto.encoding.body_json`): an ASCII character that JSON does not escape takes 1 byte, a quote, a backslash or a line break 2 bytes (`\"`, `\\`, `\n`), a non-ASCII character up to 4 bytes in UTF-8, an ASCII control character 6 bytes (`\u001b`).
+So the three fields of an event within today's character cap take about 25 KB of ASCII text without characters JSON escapes (24,576 bytes),
+up to about 49 KB when every character is a quote, a backslash or a line break (2 × 24,576 = 49,152 bytes), up to about 98 KB of non-ASCII text (4 × 24,576 = 98,304 bytes) and at most about 148 KB of control characters (6 × 24,576 = 147,456 bytes), each plus the other fields and the 16-byte tag.
+For `workvm.run` the runner kept until 2026-12-12 the head and tail of a job's output, 8192 characters in all, and keeps none of it since: about 8 KB of ASCII output without escaped characters,
+up to about 16 KB when every character is a line break or quote (2 × 8192 = 16,384 bytes), and at most about 49 KB of control characters (6 × 8192 = 49,152 bytes), each plus the run's other fields and the tag.
 Events of these two kinds that stayed within those character caps but are larger than 8192 sealed bytes are removed as well.
 For `operation.result` and `session.file` today's writer has no cap at all; the reduction of 2026-12-12 drops content instead of cutting it.
 Today's writer stores facts only in these kinds; a `workvm.run` event was about 550 bytes of ciphertext in the measurement of 2026-12-12 ([measurement](../measurements/hub-db-size-2026-12-12.md) section 1).

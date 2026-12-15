@@ -1,7 +1,8 @@
 """U-HUB-events (removed events, timing; KONZEPT E-87, ADR-1191 section 6): `GET /v1/scopes/{scope_id}/removed-events`
-answers within 100 ms at a volume above production's. `hub.event_removed` holds 2,000,000 placeholders - production
-expects about 300,000 from the class `event-contents-2026-12` (8.5 GB of events of mostly 10 to 250 KB) -, spread over
-20,000 tasks of two scopes, and the read task holds 50,000 of them. Every single one of 200 calls of each read (the
+answers within 100 ms at a volume above production's. `hub.event_removed` holds 2,000,000 placeholders. The number of
+events the class `event-contents-2026-12` removes on production is not measured; with the owner's extrapolation of
+about 8.5 GB and more than 8192 sealed bytes each, it is at most about 1,040,000 (8.5 GB / 8,193 bytes). They are spread
+over 20,000 tasks of two scopes, and the read task holds 50,000 of them. Every single one of 200 calls of each read (the
 newest page of 1,000, a page from the middle, the last page and a task without placeholders) stays below 100 ms in the
 hub's process, on a real PostgreSQL, and so does the statement alone: the bound is the slowest call (ADR-1191 section
 2: a percentile is a reporting aid, never the bound); the p95 is printed beside it. Each call is a member's signed
