@@ -876,9 +876,10 @@ The rollup pass keeps the four tables for every bucket a received sample touches
 Both reads give the same people with the same figures for samples within the lifetime of their session plus one bucket (`SESSION_GRACE`) and a work VM that keeps its session; the per-session read takes a session by its lifetime and grace also in the rolled-up parts, the per-person read only in the raw part.
 A two-hour row holds sums, never averages, in `numeric`: per gauge the samples that measured it and the sum of each 5-minute average times its samples, so a step summed from either table gives exactly the same figure.
 Both routes are held to the bound of 100 ms for every single request at the hub (CONTRIBUTING.md, "Every hub call within 100 ms"); a median is no bound, so a measurement of them names the slowest single request of each series.
-Measured through the hub app (one warm request, then 20 requests per range for the runner usage and 30 for the free capacity, each request's own `Server-Timing` of the hub; a work VM of 4 CPUs with PostgreSQL 16 after `VACUUM ANALYZE`) on synthetic data of 90 days (follow-up of #1234).
-The runner usage with 5 000, 24 000 and 150 000 sessions of 20 people (5 to 115 minutes each, a work VM for every third session, 300 running) took at most 19, 24 and 29 ms in its slowest single request of any range.
-The free capacity with 50 and 200 devices (5-minute rollups of 90 days, raw samples of 7 hours) took at most 22 and 51 ms, the slowest of them `5h` with 200 devices, which averages some 240 000 raw samples.
+Both were measured as ADR-1191 section 2 asks, up to the last byte: the hub app served by uvicorn on loopback, each request timed by an HTTP client from sending it to reading the last byte of the answer, with the client's signature check outside the timed part and no contract check.
+The series ran one warm request and then 20 requests per range, on a work VM of 4 CPUs with PostgreSQL 16 after `VACUUM ANALYZE` and `CHECKPOINT`, on synthetic data of 90 days (follow-up of #1234).
+The runner usage with 5 000, 24 000 and 150 000 sessions of 20 people (5 to 115 minutes each, a work VM for every third session, 300 running) took at most 20, 24 and 23 ms in its slowest single request of any range.
+The free capacity with 50 and 200 devices (5-minute rollups of 90 days, raw samples of 7 hours) took at most 20 and 53 ms, the slowest of them `5h` with 200 devices, which averages some 240 000 raw samples.
 There is no forecast part.
 
 **Free device capacity (chart 1).**
