@@ -38,9 +38,7 @@ def _capacity(context: HubContext, user: UUID, org: str | None, range_id: str | 
     org_id = capacity.parse_org(org)
     window = capacity.parse_window(range_id, now)
     with context.pool.connection() as connection:
-        return capacity.capacity(
-            connection, org_id, user, window, now=now, online_seconds=context.config.device_online_seconds
-        )
+        return capacity.capacity(connection, org_id, user, window)
 
 
 def _runner_usage(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> dict[str, Any]:

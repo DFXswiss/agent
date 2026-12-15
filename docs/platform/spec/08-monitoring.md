@@ -873,7 +873,11 @@ Both routes are held to the bound of 100 ms for every single request at the hub 
 There is no forecast part.
 
 **Free device capacity (chart 1).**
-The devices are those of the monitoring overview (§6): the active device members of the organization, its own devices and the platform devices assigned to its workgroups, without the retired ones, at most the cap of the device list (`devices_truncated`).
+The devices are those that were devices of the organization at that time (`agent_hub.monitoring.capacity.members`): every device member of the organization - its own devices and the platform devices assigned to its workgroups - whose membership meets the window and that was not retired before it, in the order of the device list, at most its cap (`devices_truncated`).
+The membership of a device runs from the receipt of the log entry that made it a member to the receipt of the entry that removed it: `hub.membership_entry.received_at` of `org_member.joined_seq` and of `org_member.removed_seq`, stored for every member.
+A device counts only in the steps that lie wholly within its membership and that start before it was retired (`device.retired_at`, ADR-1006; a retired device is refused and sends nothing after).
+So a step already past never changes when a device leaves later, and the organization never sees what a device measured while it was not its device - also not in the step of its removal or of its joining (`Member.steps`).
+A device that left and joined again keeps only its newest membership in its `org_member` row, so it counts from that newer join on.
 Per device and step the hub reads the device's own samples (entity `device`): the CPU in use, `cpu_ratio` (1.0 = one core), and the memory in use, `mem_used_bytes` against `mem_limit_bytes` (the RAM of the whole device), each averaged over the step as `GET /v1/monitoring/series` averages a gauge (the rollups weighted by their sample count).
 The CPU utilisation is the averaged `cpu_ratio` over the device's CPUs (`cpus` of its reported capacity, the CPU share of the platform overview, §6.2); the RAM utilisation is the averaged used memory over the averaged present memory.
 Both are shares 0..1 by the one rule `agent_hub.monitoring.read.share` (null without both values, without a positive whole or when the used value exceeds it).

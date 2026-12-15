@@ -13,7 +13,7 @@ import pytest
 from agent_hub.monitoring import capacity
 from agent_hub.monitoring.rollup import NEVER, backfill_coarse, backfill_steps, bucket_start, roll_up
 from agent_hub.workgroups import read as workgroups_read
-from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.monitoring.support import Watch, insert_sample
 from tests.platform.hub.tasks.support import CAPACITY
 
@@ -47,6 +47,29 @@ def cpus(watch: Watch, device: Any, count: int | None) -> None:
 
 def values(points: list[list[Any]]) -> list[Any]:
     return [value for _, value in points]
+
+
+_ENTRY_TRIGGER = "membership_entry_no_change"
+
+
+def _restamp(database: HubDatabase, query: str, *params: object) -> None:
+    """Change the receipt times of membership entries, which the log never changes (its trigger is lifted for it)."""
+    with database.admin() as admin:
+        admin.execute(f"ALTER TABLE hub.membership_entry DISABLE TRIGGER {_ENTRY_TRIGGER}")
+        admin.execute(query, params)
+        admin.execute(f"ALTER TABLE hub.membership_entry ENABLE ALWAYS TRIGGER {_ENTRY_TRIGGER}")
+
+
+def stamp(database: HubDatabase, org: str, seq: int, at: datetime) -> None:
+    """The entry `seq` of the org's log was received at `at`."""
+    _restamp(database, "UPDATE hub.membership_entry SET received_at = %s WHERE org_id = %s AND seq = %s", at, org, seq)
+
+
+@pytest.fixture(autouse=True)
+def members_for_long(watch: Watch, migrated_db: HubDatabase) -> None:
+    """The devices of the scene have been the orgs' devices for 100 days: the log stamps an entry with the hub clock,
+    which stands at the scene's own moment while the scene is built."""
+    _restamp(migrated_db, "UPDATE hub.membership_entry SET received_at = received_at - interval '100 days'")
 
 
 # --- GET /v1/monitoring/capacity ---
@@ -157,20 +180,89 @@ def test_every_range_answers_its_window(watch: Watch, range_id: str, step: int, 
     assert all(len(device["points"]) == points for device in body["devices"])
 
 
-def test_retired_devices_are_left_out_and_the_cap_is_said(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+def retire(watch: Watch, device: Any, at: datetime) -> None:
     watch.desk.execute(
         "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'gone'"
         " WHERE id = %s",
-        watch.now(),
+        at,
         watch.admin.id,
+        device.id,
+    )
+
+
+def joined_seq(watch: Watch, device: Any) -> int:
+    rows = watch.desk.rows(
+        "SELECT joined_seq FROM hub.org_member WHERE org_id = %s AND principal_id = %s", watch.mine.id, device.id
+    )
+    return int(rows[0][0])
+
+
+def test_a_device_counts_in_the_steps_it_was_the_orgs_device(watch: Watch, migrated_db: HubDatabase) -> None:
+    """A device counts only in the steps that lie wholly within its membership and start before it was retired: the
+    past steps stay as they were when it leaves, and nothing it measured while it was no device of the org shows."""
+    found = window(watch, "1h")
+    at = [found.start + timedelta(seconds=300 * index) for index in range(found.points)]
+    late = watch.world.device()
+    watch.world.join(watch.mine, late, wgs={watch.mine.default_wg: "device"})
+    for device, count in ((watch.own, 8), (watch.shared, 4), (late, 2)):
+        cpus(watch, device, count)
+        for moment in at:
+            device_sample(watch, device, moment, 1.0, 1000)
+    # own retired within step 6: it counts in steps 0-6 (it sends nothing after)
+    retire(watch, watch.own, at[6] + timedelta(seconds=100))
+    # shared removed from the org within step 3: steps 0-2, though it goes on sending for another org
+    removal = joined_seq(watch, late) - 1
+    watch.desk.execute(
+        "UPDATE hub.org_member SET removed_seq = %s WHERE org_id = %s AND principal_id = %s",
+        removal,
+        watch.mine.id,
         watch.shared.id,
     )
+    stamp(migrated_db, watch.mine.id, removal, at[3] + timedelta(seconds=100))
+    # late joined within step 8: from step 9 on
+    stamp(migrated_db, watch.mine.id, joined_seq(watch, late), at[8] + timedelta(seconds=10))
+
     body = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
-    assert [device["device_id"] for device in body["devices"]] == [watch.own.id]
+
+    assert values(body["available"]) == [2, 2, 2, 1, 1, 1, 1, 0, 0, 1, 1, 1]
+    devices = {device["device_id"]: values(device["points"]) for device in body["devices"]}
+    assert devices[watch.own.id] == [*[87.5 * 0.75] * 7, *[None] * 5]
+    assert devices[watch.shared.id] == [*[75.0 * 0.75] * 3, *[None] * 9]
+    assert devices[late.id] == [*[None] * 9, *[50.0 * 0.75] * 3]
+    # a device removed or retired before the window is not listed at all
+    stamp(migrated_db, watch.mine.id, removal, found.start)
+    retire(watch, late, found.start - timedelta(seconds=1))
+    assert [device["device_id"] for device in answer(watch.admin, PATHS[0], watch.mine.id, "1h")["devices"]] == [
+        watch.own.id
+    ]
+    # nor one that joined after it
+    stamp(migrated_db, watch.mine.id, joined_seq(watch, watch.own), found.end)
+    assert answer(watch.admin, PATHS[0], watch.mine.id, "1h")["devices"] == []
+
+
+def test_the_steps_of_a_member(watch: Watch) -> None:
+    found = window(watch, "1h")
+    step = timedelta(seconds=300)
+    member = capacity.Member("d", None, 8, found.start - step)
+    assert member.steps(found) == range(12)
+    assert capacity.Member("d", None, 8, found.start + step / 2).steps(found) == range(1, 12)
+    assert capacity.Member("d", None, 8, found.start + step).steps(found) == range(1, 12)
+    # removed at a step's end: that step counts; retired at a step's start: it does not
+    assert capacity.Member("d", None, 8, found.start, found.start + 3 * step).steps(found) == range(3)
+    assert capacity.Member("d", None, 8, found.start, None, found.start + 3 * step).steps(found) == range(3)
+    assert capacity.Member("d", None, 8, found.start, None, found.end + step).steps(found) == range(12)
+    # a membership shorter than a step: none
+    assert capacity.Member("d", None, 8, found.start + step / 4, found.start + step / 2).steps(found) == range(1, 1)
+
+
+def test_the_cap_of_the_device_list_is_said(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    body = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
+    assert len(body["devices"]) == 2
     assert body["devices_truncated"] is False
     monkeypatch.setattr(workgroups_read, "DEVICES_MAX", 1)
     capped = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
     assert capped["devices_truncated"] is True
+    assert len(capped["devices"]) == 1
 
 
 def test_an_org_without_devices_has_only_gaps(watch: Watch) -> None:

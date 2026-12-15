@@ -10,8 +10,13 @@ the 5-minute bucket, so a bucket lies in one step, and the steps of `30d` and `9
 `metric_rollup_2h` (`agent_hub.monitoring.rollup`). Where a part of a window is read from is a `Plan`: the two-hour
 rollups only from the bound their back-fill reached (`progress`), the 5-minute rollups elsewhere.
 
-**Free device capacity.** The devices are those of the monitoring overview: the org's device list without the retired
-ones (`agent_hub.workgroups.read.org_devices`, at most its cap, `devices_truncated`). Per device and step the hub
+**Free device capacity.** The devices are those that were the org's devices at that time (`members`): every device
+member of the org whose membership meets the window, in the order of the device list and at most its cap
+(`devices_truncated`); a device counts only in the steps that lie wholly within its membership - from the receipt of
+the log entry that made it a member to the receipt of the entry that removed it (`hub.membership_entry.received_at` of
+`org_member.joined_seq` and `removed_seq`) - and that start before it was retired (`device.retired_at`), so a past
+step never changes when a device leaves later and the org never sees what a device measured while it was not its
+device (`Member.steps`). Per device and step the hub
 averages the device's own samples - `cpu_ratio`, `mem_used_bytes` and `mem_limit_bytes` (`device_plan`): `1h` and
 `5h` the raw samples as the series does (`agent_hub.monitoring.read.aggregate`); `24h` and `7d` the 5-minute rollups,
 `30d` and `90d` the two-hour rollups, both weighted by their sample count by summing the terms of
@@ -64,7 +69,8 @@ from agent_hub.monitoring.rollup import (
     ran,
     raw_buckets,
 )
-from agent_hub.workgroups.read import device_window, org_devices
+from agent_hub.scheduler.core import Capacity
+from agent_hub.workgroups import read as workgroups_read
 
 Connection = read.Connection
 RANGES: Mapping[str, tuple[int, int]] = {
@@ -347,36 +353,88 @@ def device_steps(
     return found
 
 
-def capacity(
-    connection: Connection, org: UUID, user: UUID, window: Window, *, now: datetime, online_seconds: int
-) -> dict[str, Any]:
+@dataclass(frozen=True)
+class Member:
+    """A device of the organization in a window: since when it was the org's device (`since`, the receipt of the log
+    entry that made it a member), until when (`until`, the receipt of the entry that removed it, None while it is a
+    member) and when it was retired (`retired`, ADR-1006, None while it is not)."""
+
+    device_id: str
+    name_hint: str | None
+    cpus: int | None
+    since: datetime
+    until: datetime | None = None
+    retired: datetime | None = None
+
+    def steps(self, window: Window) -> range:
+        """The steps of `window` the device counts in: those that lie wholly within its membership - from the first
+        step that starts at or after `since` up to the last that ends at or before `until`, so no step holds a sample
+        it sent while it was no device of the org - and that start before it was retired (a retired device is refused
+        and sends nothing after)."""
+        step = timedelta(seconds=window.step)
+        low = max(0, -((window.start - self.since) // step))
+        high = window.points
+        if self.until is not None:
+            high = min(high, (self.until - window.start) // step)
+        if self.retired is not None:
+            high = min(high, -((window.start - self.retired) // step))
+        return range(low, max(low, high))
+
+
+MEMBERS = (
+    "SELECT d.id::text, d.name_hint, d.capacity, j.received_at, r.received_at, d.retired_at FROM hub.org_member m"
+    " JOIN hub.device d ON d.id = m.principal_id"
+    " JOIN hub.membership_entry j ON j.org_id = m.org_id AND j.seq = m.joined_seq"
+    " LEFT JOIN hub.membership_entry r ON r.org_id = m.org_id AND r.seq = m.removed_seq"
+    " WHERE m.org_id = %(org)s AND m.kind = 'device' AND j.received_at < %(end)s"
+    " AND (m.removed_seq IS NULL OR r.received_at > %(start)s) AND (d.retired_at IS NULL OR d.retired_at > %(start)s)"
+    " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %(limit)s"
+)
+"""The device members of an org whose membership meets the window `[start, end)` and that were not retired before
+it, in the order of the device list, at most `limit` (a removal without its stored entry is never taken for none)."""
+
+
+def members(connection: Connection, org: UUID, window: Window) -> tuple[list[Member], bool]:
+    """The devices of `org` in `window` (module docstring), at most the cap of the device list
+    (`agent_hub.workgroups.read.DEVICES_MAX`), and whether there were more."""
+    cap = workgroups_read.DEVICES_MAX
+    rows = connection.execute(
+        MEMBERS, {"org": org, "start": window.start, "end": window.end, "limit": cap + 1}
+    ).fetchall()
+    found = [
+        Member(row[0], row[1], Capacity.of(row[2]).json().get("cpus"), row[3], row[4], row[5]) for row in rows[:cap]
+    ]
+    return found, len(rows) > cap
+
+
+def capacity(connection: Connection, org: UUID, user: UUID, window: Window) -> dict[str, Any]:
     """`GET /v1/monitoring/capacity` (module docstring); `404 not_found` for a caller who is no member of `org`."""
     with connection.transaction():
         _no_jit(connection)
         read.readable_wgs(connection, org, user)
-        listed = org_devices(connection, org, now, online_seconds, user=user, window=device_window(None, None))
-        devices = [device for device in listed["devices"] if device["retired"] is None]
+        devices, truncated = members(connection, org, window)
         plan = device_plan(window, *progress(connection), steps_progress(connection))
-        found = device_steps(connection, [device["device_id"] for device in devices], window, plan)
+        found = device_steps(connection, [device.device_id for device in devices], window, plan)
     moments = window.moments()
     shown = []
     free: list[list[float | None]] = [[] for _ in moments]
     for device in devices:
-        cpus = device["capacity"].get("cpus")
         points: list[list[Any]] = [[moment, None] for moment in moments]
-        # only the steps the device sent samples in; each step's list keeps the order of the devices
-        for index, values in found.get(device["device_id"], {}).items():
-            value = device_free(values[0], cpus, values[1], values[2])
-            free[index].append(value)
-            points[index][1] = _percent(value)
-        name = {"name_hint": device["name_hint"]} if "name_hint" in device else {}
-        shown.append({"device_id": device["device_id"], **name, "cpus": cpus, "points": points})
+        counted = device.steps(window)
+        # only the steps of its membership the device sent samples in; each step's list keeps the order of the devices
+        for index, values in found.get(device.device_id, {}).items():
+            if index in counted:
+                value = device_free(values[0], device.cpus, values[1], values[2])
+                free[index].append(value)
+                points[index][1] = _percent(value)
+        name = {} if device.name_hint is None else {"name_hint": device.name_hint}
+        shown.append({"device_id": device.device_id, **name, "cpus": device.cpus, "points": points})
     return {
         **window.json(),
         "points": [[moment, total_free(free[index])] for index, moment in enumerate(moments)],
         "available": [[moment, len(free[index])] for index, moment in enumerate(moments)],
         "devices": shown,
-        "devices_truncated": listed.get("truncated", False),
+        "devices_truncated": truncated,
     }
 
 
