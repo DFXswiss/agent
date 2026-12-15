@@ -18,9 +18,9 @@ and the time to the state; `read_status` is the one bounded, non-blocking read o
   prune, less the reserve, does not hold the next dump (`no_space_for_dump`);
 - `stale`: the last complete backup is older than `STALE_AFTER_SECONDS` (`last_success_too_old`) or there is none
   (`no_success_recorded`: absent or 0; a time beyond the calendar is `clock_skew` only);
-- `degraded`: fewer than `MIN_GENERATIONS` further full backups fit, or the headroom is below 0 whatever estimates
-  there are (`space_low`), or the prunable space is absent and the space without it is below an estimate that is
-  present (`space_unknown`);
+- `degraded`: fewer than `MIN_GENERATIONS` further full backups fit, or the headroom is below 0, also when the
+  estimates are absent or 0 (`space_low`), or the prunable space is absent and the space without it is below an
+  estimate that is present (`space_unknown`);
 - `ok` otherwise. Several reasons may hold; the worst state wins (`SEVERITY`). Without free space or reserve there is
   no space verdict at all, without the estimate of the next full run (absent or 0) no generations and without that of
   the next dump (absent) no dump verdict; each such case lists `space_unknown` once, without changing the state. The
@@ -242,7 +242,7 @@ def _space(gauges: Mapping[str, float]) -> tuple[list[str], float | None, str]:
     The headroom is the free space plus what the next run may prune less the reserve. Without the free space or the
     reserve there is no verdict at all; without the estimate of the next full run (absent or 0) no generations,
     without that of the next dump (absent; 0 is a figure) no dump verdict; each case lists `space_unknown` once and
-    stays `ok`. A headroom below 0 is always `space_low`, whatever estimates are present or absent. Without the
+    stays `ok`. A headroom below 0 always lists `space_low`, also when the estimates are absent or 0. Without the
     prunable space (the script could not size a folder) the headroom without it is a lower bound: below 0 it is
     `space_low` with `space_unknown`; otherwise it is judged for each estimate that is present: below the next dump or
     below `MIN_GENERATIONS` full runs the answer cannot say how much is missing, so it is `degraded` with
@@ -353,7 +353,11 @@ class StateCache:
       cache that keeps it that long serves it at most `CACHE_SECONDS` after the end of its read, too. A request at
       expiry never gets the expired state: it waits at most `WAIT_SECONDS` for the fresh read, or answers
       `UNREADABLE`. So an `ok` is seen at most `CACHE_SECONDS` (30 s) after the read that found it ended, by the hub
-      and every cache together."""
+      and every cache together.
+    - A hung read that ends late is taken: its state is cached like any other, from the end of that read.
+    - A waiter that is cancelled (its request ended) cancels only its own wait, never the shared read (`shield`).
+    - A flight belongs to the event loop that started it; a request on another loop (a test that runs a new loop
+      after one that ended with a read in flight) never awaits it and starts its own read on its own loop."""
 
     def __init__(self) -> None:
         self._entries: dict[Path, tuple[datetime, BackupState]] = {}
@@ -370,9 +374,11 @@ class StateCache:
 
     def _land(self, directory: Path, flight: _Flight, _task: object) -> None:
         """The read of `flight` ended: cache its state (a read that was cancelled or failed outside `compute`, for
-        example with the executor shut down, caches nothing) and end the flight."""
-        if self._flights.get(directory) is flight:
-            del self._flights[directory]
+        example with the executor shut down, caches nothing) and end the flight. A flight that another loop's flight
+        replaced changes nothing: the newer flight is the one that counts."""
+        if self._flights.get(directory) is not flight:
+            return
+        del self._flights[directory]
         if not flight.task.cancelled() and flight.task.exception() is None:
             self._entries[directory] = flight.task.result()
 
@@ -383,7 +389,7 @@ class StateCache:
             return fresh
         loop = asyncio.get_running_loop()
         flight = self._flights.get(directory)
-        if flight is None:
+        if flight is None or flight.task.get_loop() is not loop:  # a flight of an ended loop never lands here
             flight = _Flight(loop.time(), asyncio.ensure_future(asyncio.to_thread(compute, directory, clock)))
             self._flights[directory] = flight
             flight.task.add_done_callback(functools.partial(self._land, directory, flight))

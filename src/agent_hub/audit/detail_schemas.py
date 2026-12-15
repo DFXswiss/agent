@@ -222,6 +222,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_fixed",
                         "combination_unavailable",
                         "vm_size_invalid",
+                        "backup_unhealthy",
                     ],
                 }
             ],
@@ -2356,6 +2357,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_fixed",
                         "combination_unavailable",
                         "vm_size_invalid",
+                        "backup_unhealthy",
                     ],
                 }
             ],

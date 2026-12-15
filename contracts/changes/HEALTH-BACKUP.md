@@ -15,14 +15,14 @@
 - The times are those of the file (`null`: absent, 0 or after the year 9999); `generations_fit` is the number of further full backups that fit, one decimal rounded down, or `null` without a space verdict.
 - The rule, from best to worst state (the worst reason wins; `agent_hub.health.backup`):
   - `ok`: no reason, or only `space_unknown` for an absent free space, reserve or estimate;
-  - `degraded`: `space_low`, fewer than 2 further full backups fit into free space plus prunable space less the reserve, or that headroom is below 0 whatever estimates are present or absent; or `space_unknown` for an absent prunable space when the space without it is below the next dump or 2 further full backups;
+  - `degraded`: `space_low`, fewer than 2 further full backups fit into free space plus prunable space less the reserve, or that headroom is below 0, also when the estimates are absent or 0; or `space_unknown` for an absent prunable space when the space without it is below the next dump or 2 further full backups;
   - `stale`: `no_success_recorded` (no complete backup: its time 0 or absent; a time after the year 9999 is `clock_skew` only) or `last_success_too_old` (older than 26 hours);
   - `unknown`: `status_unreadable` (no readable file), `no_run_recorded` (no gauges of a full run) or `clock_skew` (a time of a run, of the last complete backup or of the last dump more than 1 hour after the hub's time);
   - `failed`: `last_run_failed` (the last full run was not successful) or `no_space_for_dump` (free plus prunable less the reserve is below the estimate of the next dump).
 - `space_unknown` is listed when free space, reserve, the estimate of the next full run (absent or 0) or of the next dump (absent) is missing, and when the prunable space is absent, unless free space less the reserve holds both estimates (below); a verdict that needs the missing figure is not given.
 - An estimate of the next dump of 0 is a figure: it is judged like any other.
 - Without free space or reserve there is no space verdict at all, and the state does not change for it (`ok`); the same for a missing estimate of the next full run or of the next dump: a script without these gauges must not warn for ever.
-- One exception: free space plus prunable space less the reserve below 0 is always `space_low` (`degraded`), whatever estimates are present or absent.
+- One exception: free space plus prunable space less the reserve below 0 always lists `space_low`, so the state is at least `degraded`, also when the estimates of the next full run and of the next dump are absent or 0.
 - An absent prunable space is different: the script leaves it out when it cannot size a folder, so it is not known and never counts as 0.
   Free space less the reserve is then a lower bound.
   Below 0, the answer is `degraded` with `space_unknown` and `space_low`.

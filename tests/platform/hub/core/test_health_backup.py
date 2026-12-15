@@ -708,6 +708,29 @@ def test_cache_hung_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     run_loop(main)
 
 
+def test_cache_a_hung_read_never_answers_the_expired_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """(b) The state was `ok`, it expired and the next read hangs: its waiters after the wait and every later request
+    at once answer `unknown`, never the expired `ok`, and no second read starts."""
+    monkeypatch.setattr(backup, "WAIT_SECONDS", 0.2)
+    cache = StateCache()
+    clock = MovingClock()
+    write_status(tmp_path, gauges())
+
+    async def main() -> None:
+        assert (await cache.state(tmp_path, clock)).state.status == "ok"
+        clock.advance(30)
+        gated = GatedRead()
+        monkeypatch.setattr(backup, "read_status", gated)
+        try:
+            assert await burst(cache, tmp_path, clock, 3) == [backup.Served(UNKNOWN_STATE, 0)] * 3
+            assert await cache.state(tmp_path, clock) == backup.Served(UNKNOWN_STATE, 0)
+            assert gated.reads == 1
+        finally:
+            gated.release.set()
+
+    run_loop(main)
+
+
 def test_cache_waiters_hold_no_thread(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """(b, g) The first read after a start hangs and 30 requests come at once: they await it on the event loop, so this
     route holds one thread of a pool of 2, and an unrelated `asyncio.to_thread` job runs at once."""
@@ -763,11 +786,63 @@ def test_cache_a_failed_task_is_unknown_and_not_cached(tmp_path: Path, monkeypat
 
     async def main() -> None:
         with monkeypatch.context() as patch:
-            patch.setattr(backup.asyncio, "to_thread", broken)
+            patch.setattr(asyncio, "to_thread", broken)
             assert await cache.state(tmp_path, clock) == backup.Served(UNKNOWN_STATE, 0)
         assert cache._entries == {}
         assert cache._flights == {}
         assert (await cache.state(tmp_path, clock)).state.status == "ok"
+
+    run_loop(main)
+
+
+def test_cache_a_cancelled_waiter_leaves_the_shared_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """(d) A request cancelled while it waits (its client went away) cancels only its own wait: the shared read goes
+    on, the other waiter gets its state, the state is cached, and no second read starts."""
+    cache = StateCache()
+    clock = MovingClock()
+    write_status(tmp_path, gauges())
+    gated = GatedRead()
+    monkeypatch.setattr(backup, "read_status", gated)
+
+    async def main() -> None:
+        try:
+            cancelled = asyncio.ensure_future(cache.state(tmp_path, clock))
+            other = asyncio.ensure_future(cache.state(tmp_path, clock))
+            await asyncio.to_thread(gated.entered.wait, 5)
+            cancelled.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await cancelled
+            assert not cache._flights[tmp_path].task.done()
+        finally:
+            gated.release.set()
+        assert (await other) == backup.Served(backup_state(gauges(), NOW), 30)
+        assert cache._flights == {}
+        assert (await cache.state(tmp_path, clock)).keep_seconds == 30
+        assert gated.reads == 1
+
+    run_loop(main)
+
+
+def test_cache_a_flight_of_an_ended_loop_is_not_awaited(tmp_path: Path) -> None:
+    """(i) A flight left by an event loop that ended without its callbacks is never awaited on another loop: the
+    request there starts its own read and answers the true state, not `unknown`; when the old flight lands after
+    all, it changes nothing."""
+    cache = StateCache()
+    clock = MovingClock()
+    write_status(tmp_path, gauges())
+    ended = asyncio.new_event_loop()
+    left: asyncio.Future[tuple[datetime, backup.BackupState]] = ended.create_future()
+    ended.close()
+    old = backup._Flight(0.0, left)
+    cache._flights[tmp_path] = old
+
+    async def main() -> None:
+        fresh = backup.Served(backup_state(gauges(), NOW), 30)
+        assert await cache.state(tmp_path, clock) == fresh
+        assert cache._flights == {}
+        left.set_result((NOW, UNKNOWN_STATE))
+        cache._land(tmp_path, old, left)  # the replaced flight lands late
+        assert await cache.state(tmp_path, clock) == fresh
 
     run_loop(main)
 

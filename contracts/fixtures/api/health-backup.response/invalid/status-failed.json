@@ -1,0 +1,9 @@
+{
+  "status": "failed",
+  "reasons": [
+    "last_run_failed"
+  ],
+  "last_success_at": "2026-12-15T02:10:04.000Z",
+  "last_dump_at": "2026-12-15T02:04:31.000Z",
+  "generations_fit": 7.4
+}
