@@ -52,6 +52,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   Tests add the runs to `Repo.workflow_runs`, as they add check runs. ``POST …/actions/workflows/{workflow}/dispatches``
   (ADR-1259, ``actions: write``) adds a queued run of the branch's tip, ``200`` with its ID with
   ``return_run_details``, else ``204``; ``422`` for a missing branch or a workflow without ``workflow_dispatch``.
+  ``POST …/actions/runs/{id}/cancel`` (``actions: write``) ends an unfinished run ``cancelled`` (``202``; ``409`` for a
+  finished run).
 - GitHub Apps of organizations (ADR-681, seeded under ``apps``, `agent_doubles.github.repos`): with the App's JWT
   (`agent_doubles.github.appjwt`; a JWT that does not verify is ``401`` with GitHub's text, a JWT on any other route
   ``403 Resource not accessible by integration``) ``GET /app``, ``GET /app/installations``, ``GET
@@ -342,6 +344,7 @@ ROUTES = (
     Route("POST", "/repos/{owner}/{repo}/actions/runs/{run_id}/rerun", "api", "rerun_run"),
     Route("POST", "/repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs", "api", "rerun_failed_jobs"),
     Route("POST", "/repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches", "api", "dispatch_workflow"),
+    Route("POST", "/repos/{owner}/{repo}/actions/runs/{run_id}/cancel", "api", "cancel_run"),
     Route("GET", "/repos/{owner}/{repo}/actions/jobs/{job_id}/logs", "api", "job_logs"),
     Route("GET", "/actions-logs/{owner}/{repo}/{job_id}", "logs", "job_log_text"),
     Route("GET", "/repos/{owner}/{repo}/issues", "api", "list_issues"),
@@ -376,6 +379,7 @@ WRITE_PERMISSIONS = {
     "rerun_run": "actions",
     "rerun_failed_jobs": "actions",
     "dispatch_workflow": "actions",
+    "cancel_run": "actions",
 }
 ACTIONS_READS = frozenset({"list_runs", "get_run", "list_jobs", "job_logs"})
 """The reads of GitHub Actions (ADR-552): an App token needs the installation permission ``actions`` (read or write)."""
@@ -2434,6 +2438,17 @@ class _Handler(DoubleHandler):
 
     def _r_rerun_failed_jobs(self, call: Call) -> Result:
         return self._rerun(call, failed_only=True)
+
+    def _r_cancel_run(self, call: Call) -> Result:
+        """``POST …/actions/runs/{id}/cancel`` (ADR-1259): ``202 {}``, the run ends ``cancelled``; ``403`` for a user
+        who may only read the repository, ``409`` for a run that has finished."""
+        repo, run = call.the_repo, self._run(call)
+        if repo.key in call.the_user.readonly:
+            raise Reply(403, render.error_body(403, "Must have admin rights to Repository."))
+        if run.status == "completed":
+            raise Reply(409, render.error_body(409, "Cannot cancel a workflow run that is completed."))
+        run.status, run.conclusion = "completed", "cancelled"
+        return 202, {}, []
 
     def _r_dispatch_workflow(self, call: Call) -> Result:
         """``POST …/actions/workflows/{workflow}/dispatches`` (ADR-1259): refused for a user who may only read the

@@ -211,18 +211,42 @@ def test_only_the_head_branch_of_an_open_pull_request_of_the_repository_itself()
 # -- the executor ----------------------------------------------------------------------------------------------------
 
 
-def dispatch_with(answer: httpx.Response, *, company_app: str | None = None, **params: Any) -> Any:
-    """The executor against the answer `answer` to its post; the posted bodies are kept (`ops.executor` is left out:
-    the error the body raises is returned)."""
+CHECKED = "b" * 40
+CANCELS: list[str] = []
+"""The runs the last `dispatch_with` cancelled."""
+
+
+def dispatch_with(
+    answer: httpx.Response,
+    *,
+    company_app: str | None = None,
+    tip: tuple[int, Any] = (200, {"ref": "refs/heads/feature", "object": {"sha": CHECKED, "type": "commit"}}),
+    run: tuple[int, Any] = (200, {"id": 77, "head_sha": CHECKED}),
+    cancel: tuple[int, Any] = (202, {}),
+    **params: Any,
+) -> Any:
+    """The executor against the branch's tip `tip`, the answer `answer` to its post, the run `run` GitHub reads back
+    and the answer `cancel` to a cancel; the posted dispatch bodies are kept, the cancels in `CANCELS` (`ops.executor`
+    is left out: the error the body raises is returned)."""
     posted: list[bytes] = []
+    CANCELS.clear()
     path = "/repos/octo-org/hello/actions/workflows/visual-update.yml/dispatches"
+    routes = {
+        ("GET", "/repos/octo-org/hello/git/ref/heads/feature"): tip,
+        ("GET", "/repos/octo-org/hello/actions/runs/77"): run,
+        ("POST", "/repos/octo-org/hello/actions/runs/77/cancel"): cancel,
+    }
 
     def handle(http: httpx.Request) -> httpx.Response:
-        assert (http.method, http.url.path) == ("POST", path)
-        posted.append(http.content)
-        return answer
+        if (http.method, http.url.path) == ("POST", path):
+            posted.append(http.content)
+            return answer
+        if http.url.path.endswith("/cancel"):
+            CANCELS.append(http.url.path)
+        status, payload = routes[(http.method, http.url.path)]
+        return httpx.Response(status, json=payload)
 
-    data = {"head_sha": "b" * 40}
+    data = {"head_sha": CHECKED}
     context = OperationContext(None, None, None, {**OWN, **params}, data, 1, None)  # type: ignore[arg-type]
 
     async def main() -> Any:
@@ -266,6 +290,39 @@ def test_the_executor_of_a_dispatch() -> None:
     assert (type(error), error.kind) == (GitHubError, "server_error")
     error, _posted = dispatch_with(httpx.Response(200, json={"workflow_run_id": 77, "html_url": "http://x"}))
     assert (type(error), error.kind) == (GitHubError, "invalid_response")
+    assert CANCELS == []
+
+
+def test_the_executor_holds_the_checked_head() -> None:
+    """ADR-1259 section 4: the dispatch names the branch and GitHub runs its tip, so a push after the check must never
+    run a workflow file nobody checked."""
+    url = "https://github.example/octo-org/hello/actions/runs/77"
+    started = httpx.Response(200, json={"workflow_run_id": 77, "html_url": url})
+    # the tip moved before the post, or the branch is gone: nothing is started
+    for tip in ((200, {"object": {"sha": "c" * 40}}), (404, {"message": "Not Found"})):
+        error, posted = dispatch_with(started, tip=tip)
+        assert isinstance(error, OperationFailed)
+        assert (error.code, error.message, posted) == ("rights_denied", dispatch.MOVED, [])
+    error, posted = dispatch_with(started, tip=(500, {}))
+    assert (type(error), error.kind, posted) == (GitHubError, "server_error", [])
+    # a push between the read of the tip and the post: GitHub ran the other head, the run is cancelled
+    error, posted = dispatch_with(started, run=(200, {"id": 77, "head_sha": "c" * 40}))
+    assert isinstance(error, OperationFailed)
+    assert (error.code, error.message) == ("rights_denied", dispatch.OTHER_HEAD.format(run_id=77, head="c" * 40))
+    assert (len(posted), CANCELS) == (1, ["/repos/octo-org/hello/actions/runs/77/cancel"])
+    # the cancel fails: the operation still fails and names the run to cancel by hand
+    error, _posted = dispatch_with(started, run=(200, {"id": 77, "head_sha": "c" * 40}), cancel=(409, {"message": "x"}))
+    assert isinstance(error, OperationFailed)
+    assert error.message == dispatch.NOT_CANCELLED.format(run_id=77, head="c" * 40, url=url)
+    # the run's head cannot be read (no run, no head): cancelled as well
+    for run in ((404, {"message": "Not Found"}), (200, {"id": 77, "head_sha": None})):
+        error, _posted = dispatch_with(started, run=run)
+        assert isinstance(error, OperationFailed)
+        assert error.message == dispatch.OTHER_HEAD.format(run_id=77, head="an unreadable head")
+        assert CANCELS == ["/repos/octo-org/hello/actions/runs/77/cancel"]
+    # a GitHub without the run details (204): only the read of the tip holds the head, no run is read or cancelled
+    found, posted = dispatch_with(httpx.Response(204), run=(500, {}))
+    assert (found["run_id"], found["note"], len(posted), CANCELS) == (None, dispatch.NO_RUN_ID, 1, [])
 
 
 # -- the pipeline with the GitHub double -----------------------------------------------------------------------------
@@ -394,6 +451,8 @@ def test_workflow_files_github_answers_in_other_forms(store_dsn: str, tmp_path: 
             return httpx.Response(200, json={"full_name": REPO, "default_branch": "main"})
         if path == "/repos/octo-org/hello/pulls/1":
             return httpx.Response(200, json={"number": 1, "state": "open", "head": head, "base": {"ref": "main"}})
+        if path == "/repos/octo-org/hello/git/ref/heads/feature":
+            return httpx.Response(200, json={"object": {"sha": sha, "type": "commit"}})
         prefix = "/repos/octo-org/hello/contents/.github/workflows/"
         if path.startswith(prefix) and http.url.params.get("ref") in (sha, "main"):
             status, payload = files[path.removeprefix(prefix)]
@@ -435,6 +494,8 @@ def test_a_refused_dispatch_fails_with_its_sentence(store_dsn: str, tmp_path: Pa
         if path == "/repos/octo-org/hello/pulls/1":
             head = {"repo": {"full_name": REPO}, "ref": "feature", "sha": sha}
             return httpx.Response(200, json={"number": 1, "state": "open", "head": head, "base": {"ref": "develop"}})
+        if path == "/repos/octo-org/hello/git/ref/heads/feature":
+            return httpx.Response(200, json={"object": {"sha": sha, "type": "commit"}})
         content = base64.b64encode(TRIGGERED.encode()).decode()
         payload = {"type": "file", "encoding": "base64", "content": content, "sha": "e" * 40}
         return httpx.Response(200, json=payload)

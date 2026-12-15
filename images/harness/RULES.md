@@ -517,6 +517,8 @@ Operation types and parameter examples:
   prd, prod, production or publish, never on develop, staging, main or master, a tag or a SHA, and only while the
   workflow file on your branch is the same as on the pull request's base branch (a changed or new workflow is
   dispatched by a person); everything else is refused (`rights_denied`) with the reason.
+  The run is held to the checked head: a push to the branch after the check refuses the dispatch, and a run GitHub
+  started on another head is cancelled and the operation fails; push first, then ask again.
   The result names the run (`run_id`, `html_url`) and the head commit (`head_sha`); read its status and conclusion
   with `github.get_job_logs` (`run_id`) or `github.get_checks` (`head_sha`):
   `{"type": "github.workflow_dispatch", "params": {"repo": "example-org/example-repo", "workflow": "visual-update.yml", "ref": "fix-typo"}}`

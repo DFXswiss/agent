@@ -187,7 +187,8 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     "github.get_job_logs": {**META, "actions": "read"},
     # the run, the task's pull requests (`GET /pulls/{n}`) and the re-run
     "github.rerun": {**META, "actions": "write", "pull_requests": "read"},
-    # the task's pull requests (`GET /pulls/{n}`), the workflow file on the head (`GET /contents/...`) and the dispatch
+    # the task's pull requests (`GET /pulls/{n}`), the workflow file on the head and the base (`GET /contents/...`),
+    # the branch's tip (`GET /git/ref/...`), the dispatch, its run and a cancel
     "github.workflow_dispatch": {**META, "actions": "write", "contents": "read", "pull_requests": "read"},
     "github.checkout": CONTENTS,
     "github.bundle": CONTENTS,

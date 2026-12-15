@@ -31,12 +31,22 @@ The dedupe fields are `repo`, `workflow`, `ref`, `head_sha` (read by the pre-che
 minutes, `contracts/ops/dedupe-fields.json`): a repeated request for the same head with the same inputs within the
 window is a duplicate, a new head or other inputs a new operation.
 
-Executor `dispatch`: `POST /repos/{r}/actions/workflows/{workflow}/dispatches` with `ref`, `inputs` (when given) and
-`return_run_details: true`. GitHub answers `200` with `workflow_run_id` and the run's `html_url`; an answer without them
-(`204`, a GitHub that does not know the flag) leaves `run_id` `null` with `note` (`NO_RUN_ID`) and the workflow's page
-as `html_url`. GitHub's refusal - `403` without an access step of `reach`, `409`, `422` (for example an input the
-workflow does not declare) - is `rights_denied` (`REFUSED`); an access refusal keeps its next step
-(`repo_not_accessible`, `ops.executor`). Result `{run_id, html_url, workflow, ref, head_sha, note?}`.
+Executor `dispatch` (the dispatch names a branch, and GitHub runs its tip, so the head the pre-check read is held to):
+
+1. `GET /git/ref/heads/{ref}`: a tip other than the checked `head_sha` (a push after the pre-check, also during a quota
+   wait), or a branch that is gone, is `rights_denied` (`MOVED`) before anything is started;
+2. `POST /repos/{r}/actions/workflows/{workflow}/dispatches` with `ref`, `inputs` (when given) and
+   `return_run_details: true`. GitHub's refusal - `403` without an access step of `reach`, `409`, `422` (for example an
+   input the workflow does not declare) - is `rights_denied` (`REFUSED`); an access refusal keeps its next step
+   (`repo_not_accessible`, `ops.executor`);
+3. GitHub answers `200` with `workflow_run_id` and the run's `html_url`: the run is read (`GET /actions/runs/{id}`); a
+   run of another head (a push between steps 1 and 2), or one whose head cannot be read, is cancelled (`POST
+   /actions/runs/{id}/cancel`) and the operation fails `rights_denied` naming the run (`OTHER_HEAD`, or
+   `NOT_CANCELLED` with its URL when the cancel failed). An answer without a run (`204`, an older GitHub Enterprise
+   Server) leaves `run_id` `null` with `note` (`NO_RUN_ID`) and the workflow's page as `html_url`; there only step 1
+   holds the head, so a push in the moment between steps 1 and 2 is not caught.
+
+Result `{run_id, html_url, workflow, ref, head_sha, note?}`.
 
 The run's status and conclusion are read with `github.get_job_logs` (`run_id`: its `runs[0]`) or `github.get_checks`
 (`ref` = `head_sha`); no type of its own reads them.
@@ -48,8 +58,9 @@ import base64
 import binascii
 import re
 from typing import Any, cast
+from urllib.parse import quote
 
-from agent_runner.github import access, ops, reach
+from agent_runner.github import access, actions, ops, reach
 from agent_runner.github.actions import _same
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import results, rules
@@ -77,6 +88,12 @@ NEW = "The workflow file does not exist on {base}; a person dispatches a new wor
 REFUSED = (
     "GitHub refused to start the workflow (for example an input the workflow does not declare, or the account may not"
     " write the repository's actions)."
+)
+MOVED = "The branch moved after the check (its tip is no longer the head that was checked); ask again."
+OTHER_HEAD = "GitHub started run {run_id} on {head} instead of the checked head; the platform cancelled it. Ask again."
+NOT_CANCELLED = (
+    "GitHub started run {run_id} on {head} instead of the checked head, and cancelling it failed: cancel it by hand"
+    " ({url}) and ask again."
 )
 NO_RUN_ID = (
     "GitHub started the workflow but named no run; find it with github.get_checks on head_sha or on the workflow's"
@@ -170,8 +187,47 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
     return PrecheckResult(dedupe={"head_sha": sha}, data={"head_sha": sha, "number": number})
 
 
+async def _tip(github: GitHubClient, repo: str, ref: str) -> str | None:
+    """The commit branch `ref` points to now (`GET /git/ref/heads/{ref}`), None for a branch that is gone."""
+    try:
+        answer = await github.request("GET", f"/repos/{repo}/git/ref/heads/{quote(ref, safe='/')}")
+    except GitHubError as error:
+        if error.kind == "not_found":
+            return None
+        raise
+    return ops.text(ops.obj(ops.obj(answer.data).get("object")).get("sha"), ops.SHA_RE)
+
+
+async def _cancelled(github: GitHubClient, repo: str, run_id: int) -> bool:
+    """Whether GitHub took the cancel of the run (`POST /actions/runs/{id}/cancel`)."""
+    try:
+        await github.request("POST", f"/repos/{repo}/actions/runs/{run_id}/cancel", body={})
+    except GitHubError:
+        return False
+    return True
+
+
+async def _guard_run(github: GitHubClient, repo: str, run_id: int, url: str, checked: str) -> None:
+    """The run GitHub started must be of the checked head; otherwise (or when its head cannot be read) it is cancelled
+    and the operation fails `rights_denied` with a sentence that names the run (module docstring, executor step 3)."""
+    try:
+        run = await actions.read_run(github, repo, run_id, OperationFailed)
+        head: str | None = ops.text(run.get("head_sha"), ops.SHA_RE)
+    except (GitHubError, OperationFailed):
+        head = None
+    if head == checked:
+        return
+    done = await _cancelled(github, repo, run_id)
+    what = "an unreadable head" if head is None else head
+    template = OTHER_HEAD if done else NOT_CANCELLED
+    raise OperationFailed("rights_denied", message=template.format(run_id=run_id, head=what, url=url))
+
+
 async def dispatch(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     repo, ref, workflow = str(ctx.params["repo"]), str(ctx.params["ref"]), str(ctx.params["workflow"])
+    checked = str(ctx.data["head_sha"])
+    if await _tip(github, repo, ref) != checked:  # a push after the pre-check: its workflow file was never checked
+        raise OperationFailed("rights_denied", message=MOVED)
     body: dict[str, object] = {"ref": ref, "return_run_details": True}
     if "inputs" in ctx.params:
         body["inputs"] = dict(ctx.params["inputs"])
@@ -189,12 +245,13 @@ async def dispatch(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
         "html_url": f"{github.web_url}/{repo}/actions/workflows/{workflow}",
         "workflow": workflow,
         "ref": ref,
-        "head_sha": str(ctx.data["head_sha"]),
+        "head_sha": checked,
     }
     found = answer.data
     if isinstance(found, dict) and found.get("workflow_run_id") is not None:
-        result["run_id"] = ops.integer(found["workflow_run_id"])
-        result["html_url"] = ops.text(found.get("html_url"), ops.URL_RE)
+        result["run_id"] = run_id = ops.integer(found["workflow_run_id"])
+        result["html_url"] = url = ops.text(found.get("html_url"), ops.URL_RE)
+        await _guard_run(github, repo, run_id, url, checked)
     else:
         result["note"] = NO_RUN_ID
     return result

@@ -48,6 +48,8 @@ The platform has no store of operation policies that an organization edits, so t
    a file the base does not have is refused with "The workflow file does not exist on <base>; a person dispatches a new workflow.",
    another blob with "The workflow file on the branch differs from the one on <base>; a person dispatches a changed workflow."
    Decision of the coordinator (2026-12-15): the allowlist names a file, not its content, so without this check a session could rewrite `visual-update.yml` on its own branch and run its own code with the repository's secrets.
+   What the check protects is the workflow YAML: its steps, its permissions and the secrets it exposes are those the base branch reviewed.
+   The dispatched workflows run the branch's own code by design (they build and test it to produce baselines and goldens), and that code can use what the base's YAML exposes to it.
 
 The dedupe fields are `repo`, `workflow`, `ref`, `head_sha` and `inputs` for 10 minutes: the same workflow on the same head with the same inputs is started once in that window, a new head or other inputs start it again.
 `inputs` is the SHA-256 (hex) of the body JSON of the inputs (sorted keys, no whitespace, UTF-8), of `{}` when they are left out.
@@ -55,8 +57,16 @@ Decision of the coordinator (2026-12-15): the inputs belong to the dedupe fields
 
 ### 4. The dispatch and its run
 
-The executor posts `POST /repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches` with `ref`, `inputs` and `return_run_details: true`.
+A dispatch names a branch, and GitHub runs the branch's tip, while the pre-check read the workflow file at the head commit; a push in between (also during a wait for the GitHub quota before the executor runs) would run a file nobody checked.
+The executor therefore holds the checked head (decision of the coordinator, 2026-12-15, after Review 1):
+
+1. Right before the dispatch it reads the branch's tip (`GET /git/ref/heads/{ref}`); a tip other than the checked `head_sha`, or a branch that is gone, is `rights_denied` with "The branch moved after the check (its tip is no longer the head that was checked); ask again." and nothing is started.
+2. It posts `POST /repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches` with `ref`, `inputs` and `return_run_details: true`.
+3. When GitHub names the run, the executor reads it (`GET /actions/runs/{id}`); a run of another head (a push in the moment between steps 1 and 2), or one whose head cannot be read, is cancelled (`POST /actions/runs/{id}/cancel`, covered by `actions` write).
+   The operation then fails `rights_denied` with a sentence that names the run; when the cancel fails too, the sentence names the run's URL to cancel it by hand.
+
 GitHub answers the run's ID and URL since 2026-02-19; an answer without them (`204`) leaves `run_id` `null` with a `note` and the workflow's page as `html_url`.
+Then only step 1 holds the head: a push in the short window between the read of the tip and the dispatch is not caught, which only an older GitHub Enterprise Server that answers `204` leaves open.
 Decision of the coordinator (2026-12-15): no bounded search for the run after a `204`, because github.com names the run and only an older GitHub Enterprise Server answers `204`; there the session finds the run with `github.get_checks` on `head_sha`, as the note says.
 GitHub's refusal of the dispatch (`403` that is no access refusal, `409`, `422`, for example an input the workflow does not declare) is `rights_denied`; an access refusal keeps its next step.
 The result is `{run_id, html_url, workflow, ref, head_sha, note?}`.
@@ -76,6 +86,8 @@ An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list
 - A session produces visual baselines and goldens on its own pull request's branch without a person; the workflow commits them as the repository's workflow does.
 - A workflow that is not on the allowlist is refused with the sentence that a person adds it; the sessions' rules say the same.
 - No deploy, release or production workflow and no run on a release branch can be started through the platform, also not by an allowlist entry added by mistake.
-- A session runs only the workflow as the base branch holds it: a pull request that changes an allowed workflow, or adds one, has it dispatched by a person until the change is merged.
-- The pull request's head may move between the pre-check and the dispatch; the run takes the branch's tip, and the result names the head the pre-check read.
+- A session runs an allowed workflow only as the base branch holds its YAML: a pull request that changes an allowed workflow, or adds one, has it dispatched by a person until the change is merged.
+- A run the platform reports as started ran on exactly the checked head (`head_sha` of the result): a branch that moved after the check is refused before the dispatch, and a run of another head is cancelled and the operation fails.
+  On a GitHub that answers `204` the run is not read back, so only the refusal before the dispatch holds.
+- The branch's own code runs in the dispatched workflow by design; the check keeps the workflow's steps, permissions and exposed secrets those of the base.
 - An older guest refuses the type locally (`unknown_type`) until it bundles the contract change `ADR-1259-workflow-dispatch`, as with `github.rerun` of ADR-552.

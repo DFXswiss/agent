@@ -4936,7 +4936,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     the file is the same blob as the file of the same path on the pull request's base branch (`rights_denied` when it differs or the base lacks it: a person dispatches a changed or new workflow)
   - Dedupe fields: repo, workflow, ref, head_sha (the pull request's head commit, read by the pre-check), inputs (sha256 of the body JSON of `inputs`, of `{}` when left out)
   - Window: 10 min
-  - Result: `{run_id,html_url,workflow,ref,head_sha,note?}`: `POST /actions/workflows/{workflow}/dispatches` with `ref`, `inputs` and `return_run_details: true`; `run_id` and `html_url` are the run GitHub names, without them (`204`) `run_id` is `null` with `note` and `html_url` the workflow's page; GitHub's `403` without an access step, `409` and `422` ⇒ `rights_denied`.
+  - Result: `{run_id,html_url,workflow,ref,head_sha,note?}`: the branch's tip must still be the checked head (`rights_denied` otherwise; a run GitHub names is read back, and one of another head is cancelled and `rights_denied`);
+    `POST /actions/workflows/{workflow}/dispatches` with `ref`, `inputs` and `return_run_details: true`; `run_id` and `html_url` are the run GitHub names, without them (`204`) `run_id` is `null` with `note` and `html_url` the workflow's page; GitHub's `403` without an access step, `409` and `422` ⇒ `rights_denied`.
     The run's status and conclusion: `github.get_job_logs` with `run_id`, or `github.get_checks` with `head_sha`
 - Type: `github.merge_base`
   - Params: `{repo,number,discard?,github_identity?}`

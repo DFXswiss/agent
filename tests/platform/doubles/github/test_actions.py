@@ -135,6 +135,13 @@ def test_workflow_dispatches(start_github: Callable[..., Any]) -> None:
     assert no_trigger.json()["message"] == "Workflow does not have 'workflow_dispatch' trigger"
     assert gh.api("POST", route, {"ref": "feature"}, token=READER).status == 403
     assert len(repo.workflow_runs) == 2
+    # the cancel of a run: once, not for a reader, not for a finished or unknown run
+    cancel = f"{REPO}/actions/runs/{run.id}/cancel"
+    assert gh.api("POST", cancel, {}, token=READER).status == 403
+    done = gh.api("POST", cancel, {})
+    assert (done.status, done.json(), run.status, run.conclusion) == (202, {}, "completed", "cancelled")
+    assert gh.api("POST", cancel, {}).status == 409
+    assert gh.api("POST", f"{REPO}/actions/runs/1/cancel", {}).status == 404
     gh = start_github(actions_seed(permissions={"actions": "read"}))
     assert gh.api("POST", route, {"ref": "feature"}).status == 403
 
