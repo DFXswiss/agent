@@ -2144,13 +2144,18 @@ def test_a_merge_whose_answer_was_lost_is_reported_merged(
         assert await carried(env, read_as()) == (automerge.MERGED if settled else automerge.UNSETTLED)
         assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
         first = ("merged", None) if settled else (None, None)
-        assert await rows(env) == [(ATTEMPT_ID, TASK, *first, True, False)]
+        # an unsettled row is not done, like a row the daemon stopped in
+        assert await rows(env) == [(ATTEMPT_ID, TASK, *first, settled, False)]
         # the round of the call reports nothing of an unsettled attempt; the next one settles it from the pull request
         assert await automerge.outcome_of(env, TARGET, order, unsettled=None if settled else ATTEMPT_ID) == (
             {"id": ATTEMPT_ID, "outcome": "merged", "code": None} if settled else None
         )
         if not settled:
-            assert await automerge.outcome_of(env, TARGET, order) == {"id": ATTEMPT_ID, "outcome": expected, "code": None}
+            assert await automerge.outcome_of(env, TARGET, order) == {
+                "id": ATTEMPT_ID,
+                "outcome": expected,
+                "code": None,
+            }
         assert [row[2:4] for row in await rows(env)] == [(expected, None)]
         assert len(merger.puts()) == 1
 
@@ -2214,7 +2219,8 @@ def test_the_round_of_a_lost_answer_reports_no_outcome_of_it(
         "attempt": attempt,
     }
     order = automerge.order_of(raw)
-    assert order is not None and order.attempt is not None
+    assert order is not None
+    assert order.attempt is not None
     assert asyncio.run(automerge.item(object(), TARGET, raw)) == {"facts": None, "attempt": None}
     assert asked == [unsettled]
 
@@ -2318,11 +2324,6 @@ def test_an_attempt_on_another_head_or_other_facts_is_outdated_without_a_merge_c
     [
         (GitHubError("unprocessable", status=405), "rights_denied"),
         (GitHubError("conflict", status=409), "merge_outdated"),
-        (GitHubError("server_error", status=502), "upstream_error"),
-        (GitHubError("unreachable", retryable=True), "upstream_error"),
-        ({"merged": False}, "upstream_error"),
-        ("not an object", "upstream_error"),
-        (RuntimeError("broken"), "upstream_error"),
         (ops.NotConnected(), "github_not_connected"),
     ],
 )
@@ -2336,6 +2337,34 @@ def test_a_refused_merge_call_is_refused_with_its_code(
         assert await carried(env, read_as()) == automerge.REFUSED
         assert await rows(env) == [(ATTEMPT_ID, TASK, "refused", code, True, False)]
         assert await automerge.outcome_of(env, TARGET, ORDER) == {"id": ATTEMPT_ID, "outcome": "refused", "code": code}
+
+    with_env(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        GitHubError("server_error", status=502),
+        GitHubError("unreachable", retryable=True),
+        {"merged": False},
+        "not an object",
+        RuntimeError("broken"),
+    ],
+)
+def test_a_merge_call_without_a_clear_answer_is_never_refused(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, answer: Any
+) -> None:
+    """Review 2 of #1228 at abe01b1: a merge call whose answer is lost or out of form (`upstream_error`) refuses
+    nothing, since GitHub may still complete the merge. The row keeps no outcome and is not done; a later round settles
+    it from the pull request, `outdated` while GitHub reports it not merged."""
+    merger = Merger(answer)
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == automerge.UNSETTLED
+        assert await rows(env) == [(ATTEMPT_ID, TASK, None, None, False, False)]
+        assert await automerge.outcome_of(env, TARGET, ORDER) == {"id": ATTEMPT_ID, "outcome": "outdated", "code": None}
+        assert await rows(env) == [(ATTEMPT_ID, TASK, "outdated", None, True, False)]
 
     with_env(store_dsn, body)
 
