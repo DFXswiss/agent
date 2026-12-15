@@ -1982,6 +1982,9 @@
   "src/agent_hub/central/renewals.py": {
    "MAX_ITEMS": "answer"
   },
+  "src/agent_hub/central/minted.py": {
+   "MAX_ITEMS": "answer"
+  },
   "src/agent_hub/central/routes.py": {
    "SEALED_MAX": "size"
   },
@@ -2587,6 +2590,7 @@
    "/oneOf/1/properties/vm_switch_at/maxProperties": "answer",
    "/oneOf/1/properties/vm_upgrade_version/maximum": "integer",
    "/oneOf/1/properties/central/properties/renewals/maxItems": "page",
+   "/oneOf/1/properties/central/properties/minted/maxItems": "page",
    "/oneOf/1/properties/monitor/properties/runs/items/properties/timeout_s/maximum": "time",
    "/oneOf/1/properties/monitor/properties/runs/maxItems": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/changed/maximum": "answer",
@@ -4065,6 +4069,12 @@
   },
   "contracts/api/device-renewal-handovers-post.request.json": {
    "/properties/items/maxItems": "answer"
+  },
+  "contracts/api/device-minted-handovers-post.request.json": {
+   "/properties/items/maxItems": "answer"
+  },
+  "contracts/audit/minted_handover.put.json": {
+   "/properties/executors/maximum": "answer"
   },
   "contracts/audit/renewal_handover.confirm.json": {
    "/properties/base_version/maximum": "integer"

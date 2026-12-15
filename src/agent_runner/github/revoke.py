@@ -17,6 +17,11 @@ that lost its eligibility also gets `404` and purges, but the user did not disco
 
 The outcome is a fact line `github_revoke outcome=<revoked|skipped|failed> reason=<...>`; the token is never logged.
 A failure changes nothing else: the record is purged anyway, and the remembered hash is forgotten.
+
+Hand-over to the central executor (ADR-538 section 6, step P4; `agent_runner.central.minted`): a runner device of the
+platform hands every remembered hash (`minted`) sealed to the central executors and forgets it once one of them kept
+it (`drop_digest`); a central executor notes every hash handed to it (`keep_digest`), so a disconnect of the owner
+revokes the token there exactly as above.
 """
 
 from __future__ import annotations
@@ -60,6 +65,37 @@ async def remember(context: Any, owner: str, token: str) -> None:
             "INSERT INTO runner.github_minted (owner_id, token_sha256) VALUES (%s, %s) ON CONFLICT DO NOTHING",
             (owner, _digest(token)),
         )
+
+
+async def minted(context: Any) -> list[tuple[str, str]]:
+    """Every remembered token as `(owner, SHA-256)`, by owner and hash: the rows a runner device hands to the central
+    executors (`agent_runner.central.minted`, ADR-538 step P4)."""
+    async with session(context.pool) as conn:
+        cur = await conn.execute(
+            "SELECT owner_id::text, token_sha256 FROM runner.github_minted ORDER BY owner_id, token_sha256"
+        )
+        rows = await cur.fetchall()
+    return [(str(row[0]), str(row[1])) for row in rows]
+
+
+async def keep_digest(context: Any, owner: str, digest: str) -> None:
+    """Note the SHA-256 of a token a runner device minted and handed to this central executor (ADR-538 step P4): a
+    disconnect of the owner then revokes it here like a token this device minted itself."""
+    async with session(context.pool) as conn:
+        await conn.execute(
+            "INSERT INTO runner.github_minted (owner_id, token_sha256) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (owner, digest),
+        )
+
+
+async def drop_digest(context: Any, owner: str, digest: str) -> bool:
+    """Forget a remembered token by its hash once a central executor kept it (ADR-538 step P4); True when it was
+    remembered."""
+    async with session(context.pool) as conn:
+        cur = await conn.execute(
+            "DELETE FROM runner.github_minted WHERE owner_id = %s AND token_sha256 = %s", (owner, digest)
+        )
+    return cur.rowcount > 0
 
 
 async def _forget(context: Any, owner: str, token: str) -> bool:

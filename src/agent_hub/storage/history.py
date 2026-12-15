@@ -861,6 +861,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " once, nothing else; both steps are audited (renewal_handover.put, renewal_handover.confirm;"
             " 20261211140635_renewal_handover, central/renewals.py)",
         ),
+        "minted_handover": (
+            "kept",
+            "never deleted: the writer may insert a row and set its confirmation (confirmed_at, confirmed_by, outcome)"
+            " once, nothing else; both steps are audited (minted_handover.put, minted_handover.confirm;"
+            " 20261215193222_minted_handover, central/minted.py)",
+        ),
         "job_memory": (
             "kept",
             "never deleted or changed: the writer may only read and insert, a repeated item of the same job changes"

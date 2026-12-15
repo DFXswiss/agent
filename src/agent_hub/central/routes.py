@@ -18,6 +18,11 @@ state (`central`) without waiting for the next reconcile.
   to the central executors, sealed to each one's device key; the executors named get the hint `reconcile`;
 - `POST /v1/device/renewal-handovers/confirm` (`device`): the central executor a hand-over is addressed to confirms it;
   the handing device gets the hint `reconcile`.
+- `POST /v1/device/minted-handovers` (`device`, step P4): a platform device hands the hash of a GitHub token it minted
+  to the central executors that take the revocation, sealed to each one's device key
+  (`agent_hub.central.minted`); the executors named get the hint `reconcile`;
+- `POST /v1/device/minted-handovers/confirm` (`device`): the central executor a hand-over is addressed to confirms its
+  copy; the handing device gets the hint `reconcile`.
 """
 
 from __future__ import annotations
@@ -29,7 +34,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
-from agent_hub.central import relay, renewals, secrets, store
+from agent_hub.central import minted, relay, renewals, secrets, store
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.http.context import Context, HubContext
@@ -237,6 +242,68 @@ async def post_confirm(context: Context, principal: ActiveDevice, body: ConfirmR
     sender = await _run(
         context,
         lambda connection: renewals.confirm(
+            connection,
+            executor=executor,
+            root_key=root,
+            handover=UUID(body.handover_id),
+            outcome=body.outcome,
+            now=now,
+        ),
+    )
+    hint(sender, "reconcile")
+    return {}
+
+
+MINTED_SEALED_PATTERN = r"^[A-Za-z0-9_-]{64,1024}$"
+REF_PATTERN = r"^[0-9a-f]{64}$"
+
+
+class MintedItem(Closed):
+    """One central executor's copy of a handed-over minted token (04-crypto.md section 4.15f)."""
+
+    device: Id
+    seq: Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]
+    sealed: Annotated[StrictStr, Field(pattern=MINTED_SEALED_PATTERN)]
+    sig: Annotated[StrictStr, Field(pattern=SIG_PATTERN)]
+
+
+class MintedRequest(Closed):
+    """Body of `POST /v1/device/minted-handovers`."""
+
+    owner_id: Id
+    ref: Annotated[StrictStr, Field(pattern=REF_PATTERN)]
+    items: Annotated[list[MintedItem], Field(min_length=1, max_length=minted.MAX_ITEMS)]
+
+
+class MintedConfirmRequest(Closed):
+    """Body of `POST /v1/device/minted-handovers/confirm`."""
+
+    handover_id: Id
+    outcome: Literal["kept", "refused"]
+
+
+@router.post("/v1/device/minted-handovers", auth="device", right="device")
+async def post_minted(context: Context, principal: ActiveDevice, body: MintedRequest) -> dict[str, Any]:
+    device, now, root = device_id(principal), context.clock(), context.config.platform_root_key
+    items = [item.model_dump() for item in body.items]
+    answer = await _run(
+        context,
+        lambda connection: minted.hand_over(
+            connection, device=device, root_key=root, owner=UUID(body.owner_id), ref=body.ref, items=items, now=now
+        ),
+    )
+    if answer["handed"] and not answer["confirmed"]:
+        for item in items:
+            hint(UUID(item["device"]), "reconcile")
+    return answer
+
+
+@router.post("/v1/device/minted-handovers/confirm", auth="device", right="device")
+async def post_minted_confirm(context: Context, principal: ActiveDevice, body: MintedConfirmRequest) -> dict[str, Any]:
+    executor, now, root = device_id(principal), context.clock(), context.config.platform_root_key
+    sender = await _run(
+        context,
+        lambda connection: minted.confirm(
             connection,
             executor=executor,
             root_key=root,

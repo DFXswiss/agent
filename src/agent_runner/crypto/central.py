@@ -27,10 +27,25 @@ central executor, one item each):
   `CK` inside.
 - **Signature.** `Ed25519_sender(P || "central-renewal\\0" || canonical(fields + {"sealed"}))`, which the hub checks
   without any key and the central executor checks again with the sender's key from its own verified platform log.
+
+**A minted GitHub token handed over** (ADR-538 section 6, step P4; 04-crypto.md section 4.15f). A runner device hands
+each row of `runner.github_minted` - the owner and the SHA-256 of a token it minted through the device flow, never the
+token - to the central executors in the same way, so that a disconnect still revokes the token at GitHub after the
+strip:
+
+- **Reference.** `ref = hex(SHA-256(P || "central-minted-ref\\0" || token_sha256))`, the row's name at the hub, which
+  keeps one copy per sender, owner, reference and executor without learning the token's hash.
+- **Fields.** `{"owner", "recipient", "ref", "sender", "v": 1}`.
+- **Sealed.** `HPKE(recipient's X25519 key, info = P || "central-minted\\0" || canonical(fields),
+  canonical({"token_sha256"}))`; the executor takes it only when the opened hash yields `ref`.
+- **Signature.** `Ed25519_sender(P || "central-minted\\0" || canonical(fields + {"sealed"}))`, checked like the
+  renewal's.
 """
 
 from __future__ import annotations
 
+import hashlib
+import re
 from typing import cast
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -48,6 +63,10 @@ LABEL_RENEWAL = b"central-renewal\x00"
 CERT_KEYS = frozenset({"cert", "sig"})
 CERT_BODY_KEYS = frozenset({"device", "seq", "v"})
 RENEWAL_KEYS = frozenset({"base_record", "record"})
+LABEL_MINTED = b"central-minted\x00"
+LABEL_MINTED_REF = b"central-minted-ref\x00"
+MINTED_KEYS = frozenset({"token_sha256"})
+DIGEST = re.compile(r"[0-9a-f]{64}")
 MAX_SEQ = 2**53 - 1
 
 
@@ -129,3 +148,63 @@ def open_renewal(recipient_kem: X25519PrivateKey, fields: dict[str, object], *, 
         if not isinstance(found[name], dict):
             fail("header_invalid")
     return found
+
+
+# -- a minted GitHub token handed over to a central executor ---------------------------------------------------------
+
+
+def _digest(value: object) -> str:
+    if not isinstance(value, str) or DIGEST.fullmatch(value) is None:
+        fail("header_invalid")
+    return value
+
+
+def minted_ref(token_sha256: str) -> str:
+    """The reference of a minted token's hash at the hub (module docstring; `header_invalid` for another form)."""
+    return hashlib.sha256(P + LABEL_MINTED_REF + _digest(token_sha256).encode("ascii")).hexdigest()
+
+
+def minted_fields(*, sender: str, recipient: str, owner: str, ref: str) -> dict[str, object]:
+    """The checked fields a handed-over minted token is bound to (module docstring; `header_invalid`)."""
+    for value in (sender, recipient, owner):
+        if not isinstance(value, str) or not is_uuid7(value):
+            fail("header_invalid")
+    return {"owner": owner, "recipient": recipient, "ref": _digest(ref), "sender": sender, "v": VERSION}
+
+
+def _minted_text(fields: dict[str, object], sealed: str) -> bytes:
+    b64u_decode(sealed)
+    return P + LABEL_MINTED + canonical({**fields, "sealed": sealed})
+
+
+def seal_minted(
+    recipient_kem_public: bytes,
+    sender: Ed25519PrivateKey,
+    fields: dict[str, object],
+    *,
+    token_sha256: str,
+    ephemeral: X25519PrivateKey | None = None,
+) -> dict[str, str]:
+    """`{"sealed", "sig"}`: the hash of a minted token for one central executor, signed by the handing device (module
+    docstring; `header_invalid` when the hash does not yield the fields' `ref`); `ephemeral` only for tests."""
+    if minted_ref(token_sha256) != fields.get("ref"):
+        fail("header_invalid")
+    info = P + LABEL_MINTED + canonical(fields)
+    sealed = b64u_encode(hpke.seal(recipient_kem_public, info, canonical({"token_sha256": token_sha256}), ephemeral))
+    return {"sealed": sealed, "sig": b64u_encode(ed25519_sign(sender, _minted_text(fields, sealed)))}
+
+
+def verify_minted(sender_sig_public: bytes, fields: dict[str, object], *, sealed: str, sig: object) -> None:
+    """The handing device's signature (`signature_invalid`); the hub checks it without any key."""
+    ed25519_verify_b64u(sender_sig_public, sig, _minted_text(fields, sealed))
+
+
+def open_minted(recipient_kem: X25519PrivateKey, fields: dict[str, object], *, sealed: str) -> str:
+    """The token hash of a handed-over minted token (`decrypt_failed`; `header_invalid` for another form or a hash
+    that does not yield the fields' `ref`)."""
+    info = P + LABEL_MINTED + canonical(fields)
+    found = require_keys(parse_json(hpke.open_(recipient_kem, info, b64u_decode(sealed))), MINTED_KEYS)
+    token_sha256 = _digest(found["token_sha256"])
+    if minted_ref(token_sha256) != fields["ref"]:
+        fail("header_invalid")
+    return token_sha256

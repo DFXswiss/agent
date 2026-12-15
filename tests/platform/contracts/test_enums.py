@@ -273,8 +273,11 @@ KOR56_AUDIT = "support.people support.write support.name"
 # ADR-470 (contracts/changes/ADR-470.md): the platform key stored by the operator and wraps stored by a platform device
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
 # ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device;
-# step P2: a platform device handed a pending renewal to the central executors, and one of them confirmed it
-ADR538_AUDIT = "platform_central.put renewal_handover.put renewal_handover.confirm"
+# step P2: a platform device handed a pending renewal to the central executors, and one of them confirmed it;
+# step P4: a platform device handed the hash of a minted GitHub token to them, and one of them confirmed its copy
+ADR538_AUDIT = (
+    "platform_central.put renewal_handover.put renewal_handover.confirm minted_handover.put minted_handover.confirm"
+)
 # ADR-1027 (contracts/changes/ADR-1027-credentials.md): a model-access record sealed only to the central executor
 # stored or hidden
 ADR1027_CREDENTIALS_AUDIT = "central_credential.put central_credential.remove"

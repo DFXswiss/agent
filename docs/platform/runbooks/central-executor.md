@@ -55,7 +55,7 @@ The login VMs are the host's work VMs of the scope
 `login`; they need no setting of their own.
 
 Every runner of this release announces the central functions it can take (`central.requests`,
-`central.measurement`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
+`central.measurement`, `central.revocation`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
 alone changes nothing.
 
 Never name a host that provides VMs for sessions in a central certificate (step 4).
@@ -100,6 +100,9 @@ From this moment, once the executor's runner is connected:
   `quota_poll_owners` for these owners;
 - every runner device of the platform hands the renewals it had stored but not yet written to the central executor
   (sealed to its device key) and deletes each row once the executor confirmed it.
+- every runner device of the platform hands the hashes of the GitHub tokens it minted (`runner.github_minted`) to the
+  central executors that announced `central.revocation` and deletes each row once one of them kept it; from then on
+  "GitHub trennen" revokes such a token at GitHub from the executor.
 
 ## 5. Verify
 
@@ -121,9 +124,12 @@ From this moment, once the executor's runner is connected:
 - What: Audit
   - Where: audit of the hub
   - Expected: `renewal_handover.put` (runner device) and `renewal_handover.confirm` (executor) per handed renewal
+- What: Minted GitHub tokens handed over
+  - Where: log of a runner device: `runner.central minted_handing owner=… ref=…`, later `minted_handed_over … outcome=kept`; log of the executor: `runner.central minted_taken …`, `minted_confirmed … outcome=kept`; audit `minted_handover.put` and `minted_handover.confirm`
+  - Expected: every row of `runner.github_minted` on a runner device is gone within a few minutes
 - What: Nothing left
   - Where: `agent-runner doctor` on each runner device (`hardware_only`)
-  - Expected: no `store:subscription_renewal`
+  - Expected: no `store:subscription_renewal` and no `store:github_minted`
 - What: Logins
   - Where: start a login of a further subscription in the web
   - Expected: the request goes to the executor (its log shows the login), the login VM starts on its host
@@ -144,6 +150,10 @@ Only once the newest copy
 of every executor is refused does the sender drop its row
 (`reason=handed_over_refused`), and that subscription needs a new login
 ([subscription-relogin.md](subscription-relogin.md)) - report such a case, it is not expected.
+
+**A minted token that waits.**
+`runner.central minted_waiting … reason=no_executor` or `minted_failed` on a runner device: as for a renewal above; the row stays, and the device still revokes the token itself on a disconnect.
+`minted_take_waiting` on the executor resolves with its next reconcile; `minted_take_refused` closes only that executor's copy, and the runner device drops its row only once one executor kept it or the newest copy of every executor is refused.
 
 **A runner device of an older release.**
 It does not hand over.

@@ -33,7 +33,10 @@ deleted (E-66; the writer may only insert); a device that is no longer valid kee
   issues and serves, and stores the grants (`agent_hub.central.relay`);
 - `secrets` (`central.secrets`, ADR-538 sections 2 and 5): the operator's secrets sealed to the central executors
   (`agent_hub.central.secrets`) - the platform key, the management key of the DFX key issuer and the operator's pool;
-  a runner device of the platform stops issuing DFX keys and measuring the platform key's spend while it is named.
+  a runner device of the platform stops issuing DFX keys and measuring the platform key's spend while it is named;
+- `revocation` (`central.revocation`, step P4, ADR-538 section 7 item 5): the runner devices of the platform hand the
+  GitHub tokens they minted (their hashes) to such executors, which revoke them at GitHub on a disconnect
+  (`agent_hub.central.minted`).
 
 The reader of the repository overview (`central.repo_overview`, ADR-1035) is chosen among the valid central executors
 by `agent_hub.repos.store.reader_of`; it is no function of the flag (every runner announces the feature, the hub
@@ -77,7 +80,7 @@ from agent_hub.platformjoin.store import certified_seq
 
 Connection = psycopg.Connection[Any]
 REQUESTS, OPERATIONS, PULL_OUTCOMES, MEASUREMENT = "requests", "operations", "pull_outcomes", "measurement"
-RELAY, SECRETS = "relay", "secrets"
+RELAY, SECRETS, REVOCATION = "relay", "secrets", "revocation"
 PLATFORM_KEYS = ("platform_management_key", "platform_model_key")
 """The kinds of central secret (`agent_hub.central.secretformat`) an executor must hold before the hub names `secrets`:
 the management key of the DFX key issuer and the platform key whose spend is measured."""
@@ -88,6 +91,7 @@ FEATURES = {
     MEASUREMENT: "central.measurement",
     RELAY: "central.relay",
     SECRETS: "central.secrets",
+    REVOCATION: "central.revocation",
 }
 """The functions a central executor takes and the feature its runner announces for each (module docstring)."""
 HANDOVER = "central.handover"

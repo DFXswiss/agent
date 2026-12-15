@@ -205,6 +205,7 @@ def test_a_decertified_executor_loses_the_role(desk: Desk, two: tuple[Actor, Act
         "operations": [],
         "routed": [],
         "renewals": [],
+        "minted": [],
     }
 
 
@@ -221,6 +222,7 @@ def test_nothing_changes_without_a_central_executor(desk: Desk, two: tuple[Actor
         "operations": [],
         "routed": [],
         "renewals": [],
+        "minted": [],
     }
     assert central_state(desk, first) == empty
     assert central_state(desk, desk.scene.device) == empty

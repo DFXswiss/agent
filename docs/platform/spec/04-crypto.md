@@ -1319,6 +1319,26 @@ until P6.
   `contracts/vectors/central-secret.json` (the section `agent_hub.central.vectors`, copied to the runner as
   `agent_runner.crypto.centralsecrets.vectors`): one item with fixed keys, its opened body, and the refused cases.
 
+### 4.15f A minted GitHub token handed to a central executor **(new, ADR-538 §6 and §7 item 5, step P4, rule E-62)**
+
+A runner device hands each row of `runner.github_minted` - the owner and the SHA-256 of a GitHub token it minted through the device flow, never the token - to the central executors, so that a disconnect still revokes the token at GitHub after the strip of step P6 (`agent_hub.crypto.central`, 03-api.md §4.16a).
+"Sealed to the central executor" means, before step P5, the device key of every certified central executor, one item each, as in §4.15c.
+
+- **Reference.**
+  `ref = hex(SHA-256(P‖"central-minted-ref\0"‖token_sha256))`, where `token_sha256` is the 64 lower-case hex digits of the row.
+  The hub names a hand-over by it and keeps one copy per sender, owner, reference, executor and certification, without learning the token's hash.
+- **Fields.**
+  `fields = {"owner","recipient","ref","sender","v":1}`: the owner, the central executor and the handing device (UUIDv7 each) and the reference.
+- **Sealed.**
+  `HPKE(recipient's X25519 device key, info = P‖"central-minted\0"‖canonical(fields), canonical({"token_sha256"}))`.
+  The executor takes it only when the opened hash yields `ref`; any other key or form is refused.
+- **Signature.**
+  `Ed25519_sender(P‖"central-minted\0"‖canonical(fields + {"sealed"}))`.
+  The hub checks it with the sender's public key; the executor checks it again with the sender's key from its own verified platform log and judges a decertified sender or a failing signature against the hub's platform-log head as in §4.15c.
+- **Recipients.**
+  As in §4.15c, for the central executors that take the function `revocation`.
+- From step P5 "sealed to the central executor" means the central platform key (the note of §4.15); this form then ends with the re-sealing that step describes.
+
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
 - **Key pair:** the existing form of agent and device keys, X25519 `kem` + Ed25519 `sig`, drawn by the client

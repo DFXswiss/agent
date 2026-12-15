@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-minted-handovers-post.response.json",
+  "title": "POST /v1/device/minted-handovers response",
+  "description": "Body of a successful response to POST /v1/device/minted-handovers (03-api.md section 4.16a): handed - the hub holds the hash for a central executor of the owner that takes the revocation (false: no such executor is eligible for the owner; nothing was stored and the device keeps its row and revokes the token itself); confirmed - one executor kept the hash (outcome kept) or the newest copy of every executor is refused (outcome refused; null until then), so the device deletes its row.",
+  "type": "object",
+  "properties": {
+    "handed": {
+      "type": "boolean"
+    },
+    "confirmed": {
+      "type": "boolean"
+    },
+    "outcome": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "kept",
+            "refused"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "how the copies ended; null until then"
+    }
+  },
+  "required": [
+    "handed",
+    "confirmed",
+    "outcome"
+  ],
+  "additionalProperties": false
+}

@@ -201,7 +201,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
                 "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
                 "model.access_order,orchestrator.lookups,model.relay,central.repo_overview,profile.tools,"
-                "mac.booking,vm.cpus,central.requests,central.measurement"
+                "mac.booking,vm.cpus,central.requests,central.measurement,central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
@@ -719,7 +719,7 @@ def test_relay_and_secrets_are_announced_only_while_the_installation_can_serve_t
 
     assert ws_module.RELAY_FEATURES == ("central.relay", "central.secrets")
     present = announced(relay_url="https://relay.example/relay/v1", relay_listen=("127.0.0.1", 8443))
-    assert present[-4:] == (*ws_module.RELAY_FEATURES, *ws_module.CENTRAL_FEATURES)
+    assert present[-5:] == (*ws_module.RELAY_FEATURES, *ws_module.CENTRAL_FEATURES)
     for absent in (
         {"relay_url": "https://relay.example/relay/v1"},
         {"relay_listen": ("127.0.0.1", 8443)},
@@ -728,7 +728,7 @@ def test_relay_and_secrets_are_announced_only_while_the_installation_can_serve_t
     ):
         found = announced(**absent)
         assert not set(ws_module.RELAY_FEATURES) & set(found)
-        assert found[-2:] == ws_module.CENTRAL_FEATURES
+        assert found[-3:] == ws_module.CENTRAL_FEATURES
     assert not set(ws_module.RELAY_FEATURES) & set(ws_module.features(None))
 
 
@@ -739,7 +739,7 @@ def test_login_ready_resolves_the_login_program_like_the_login_and_the_doctor(tm
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS)) is False  # no host environment: no `PATH`
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
     missing = ws_module.features(SimpleNamespace(config=LOGINS, host=host))
-    assert missing[-3:] == (ws_module.LOGIN_CLI_MISSING, *ws_module.CENTRAL_FEATURES)
+    assert missing[-4:] == (ws_module.LOGIN_CLI_MISSING, *ws_module.CENTRAL_FEATURES)
     (tmp_path / "claude").mkdir()  # a directory has the execute bit, but is no program
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
     (tmp_path / "claude").rmdir()
@@ -803,7 +803,7 @@ def test_login_program_is_announced_only_while_the_programs_login_command_resolv
     # a central executor runs the login itself (`login.program_login`): it announces the feature too
     relay_url = "https://relay.example/relay/v1"
     central = SimpleNamespace(login_argv=None, relay_url=relay_url, relay_listen=("127.0.0.1", 8443))
-    assert ws_module.features(SimpleNamespace(config=central, host=host))[-5:] == (
+    assert ws_module.features(SimpleNamespace(config=central, host=host))[-6:] == (
         ws_module.PROGRAM_LOGIN,
         *ws_module.RELAY_FEATURES,
         *ws_module.CENTRAL_FEATURES,

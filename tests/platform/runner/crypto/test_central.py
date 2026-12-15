@@ -114,3 +114,76 @@ def test_a_handed_over_renewal_of_another_form_is_refused() -> None:
         crypto.open_renewal(kem, fields, sealed=extra)
     with pytest.raises(CryptoError):
         crypto.verify_renewal(ed25519_public_raw(sender), fields, sealed="not base64url!", sig="x")
+
+
+DIGEST = "ab" * 32
+
+
+def minted_fields(**changes: object) -> dict[str, object]:
+    named: dict[str, object] = {
+        "sender": SENDER,
+        "recipient": RECIPIENT,
+        "owner": OWNER,
+        "ref": crypto.minted_ref(DIGEST),
+        **changes,
+    }
+    return crypto.minted_fields(**named)  # type: ignore[arg-type]
+
+
+def test_a_handed_over_minted_token_opens_only_for_its_recipient_and_fields() -> None:
+    """ADR-538 section 6, step P4 (04-crypto.md section 4.15f): the hash of a minted GitHub token, sealed to one
+    central executor, signed by the handing device, bound to the sender, the recipient, the owner and the reference
+    the hash yields."""
+    sender, kem = ed25519_private(bytes(range(1, 33))), x25519_private(bytes(range(2, 34)))
+    ref = crypto.minted_ref(DIGEST)
+    assert len(ref) == 64
+    assert ref != DIGEST
+    assert ref == crypto.minted_ref(DIGEST) != crypto.minted_ref("cd" * 32)
+    fields = minted_fields()
+    assert fields == {"owner": OWNER, "recipient": RECIPIENT, "ref": ref, "sender": SENDER, "v": 1}
+    made = crypto.seal_minted(x25519_public_raw(kem), sender, fields, token_sha256=DIGEST)
+    assert sorted(made) == ["sealed", "sig"]
+    crypto.verify_minted(ed25519_public_raw(sender), fields, sealed=made["sealed"], sig=made["sig"])
+    assert crypto.open_minted(kem, fields, sealed=made["sealed"]) == DIGEST
+    ephemeral = x25519_private(bytes(range(3, 35)))
+    again = [
+        crypto.seal_minted(x25519_public_raw(kem), sender, fields, token_sha256=DIGEST, ephemeral=ephemeral)
+        for _ in range(2)
+    ]
+    assert again[0] == again[1] != made
+    other = ed25519_public_raw(ed25519_private(secrets.token_bytes(32)))
+    with pytest.raises(CryptoError, match="signature_invalid"):
+        crypto.verify_minted(other, fields, sealed=made["sealed"], sig=made["sig"])
+    for changed in (
+        minted_fields(owner=SENDER),
+        minted_fields(sender=RECIPIENT),
+        minted_fields(recipient=SENDER),
+        minted_fields(ref=crypto.minted_ref("cd" * 32)),
+    ):
+        with pytest.raises(CryptoError, match="signature_invalid"):
+            crypto.verify_minted(ed25519_public_raw(sender), changed, sealed=made["sealed"], sig=made["sig"])
+        with pytest.raises(CryptoError, match="decrypt_failed"):
+            crypto.open_minted(kem, changed, sealed=made["sealed"])
+    with pytest.raises(CryptoError, match="decrypt_failed"):
+        crypto.open_minted(x25519_private(secrets.token_bytes(32)), fields, sealed=made["sealed"])
+
+
+def test_a_handed_over_minted_token_of_another_form_is_refused() -> None:
+    sender, kem = ed25519_private(bytes(range(1, 33))), x25519_private(bytes(range(2, 34)))
+    for digest in ("AB" * 32, "ab" * 31, 7):
+        with pytest.raises(CryptoError, match="header_invalid"):
+            crypto.minted_ref(digest)  # type: ignore[arg-type]
+    for broken in ({"sender": "no-device"}, {"owner": 7}, {"recipient": None}, {"ref": "short"}):
+        with pytest.raises(CryptoError, match="header_invalid"):
+            minted_fields(**broken)
+    fields = minted_fields()
+    # a hash that does not yield the reference is neither sealed nor taken
+    with pytest.raises(CryptoError, match="header_invalid"):
+        crypto.seal_minted(x25519_public_raw(kem), sender, fields, token_sha256="cd" * 32)
+    info = P + crypto.LABEL_MINTED + canonical(fields)
+    for plain in ({"token_sha256": "cd" * 32}, {"token_sha256": "not-a-hash"}, {"token_sha256": DIGEST, "x": 1}):
+        sealed = b64u_encode(hpke.seal(x25519_public_raw(kem), info, canonical(plain)))
+        with pytest.raises(CryptoError, match="header_invalid"):
+            crypto.open_minted(kem, fields, sealed=sealed)
+    with pytest.raises(CryptoError):
+        crypto.verify_minted(ed25519_public_raw(sender), fields, sealed="not base64url!", sig="x")

@@ -3525,6 +3525,19 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists), `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head `central.platform_head` of §6.1) → `{}`:
     `written`, `gone` and `superseded` confirm every open hand-over of the same sender, record and replaced version, `refused` only the executor's own copy; a confirmation again changes nothing; nothing is deleted (E-66).
     Audit `renewal_handover.confirm {subscription, base_version, sender, outcome}`; hint `reconcile` to the sender
+- Method and path: `POST /v1/device/minted-handovers` **(step P4)**
+  - Auth, right: device (an active platform device that may read the owner's records, else `403 forbidden`)
+  - Answer: body `{owner_id, ref, items: [{device, seq, sealed, sig}]}` (1 to 8 items; `ref` the reference the token's hash yields, `seq` the executor's certification whose keys the item is sealed to) → `{handed, confirmed, outcome}`:
+    a runner device hands the hash of a GitHub token it minted through the device flow (`runner.github_minted`) to the central executors that take the revocation, each item sealed to one executor's device key and signed by the sender (04-crypto.md §4.15f).
+    `handed: false` (nothing stored): no central executor that takes the revocation is eligible for the owner - the device keeps its row and revokes the token itself as before.
+    Otherwise every item for such an executor whose signature verifies (`401 signature_invalid` otherwise) is stored once per sender, owner, reference, executor and the executor's valid certification `seq` (`hub.minted_handover`); an item for any other device or an older certification is passed over, and no such item at all is `400 params_invalid`.
+    `confirmed` with its `outcome` once one executor kept the hash (`kept`) or the newest copy of every executor is `refused`: the device deletes its row; until then it is `confirmed: false` and the row stays.
+    Audit `minted_handover.put {owner, executors}`; hint `reconcile` to the executors named
+- Method and path: `POST /v1/device/minted-handovers/confirm` **(step P4)**
+  - Auth, right: device (the central executor that holds the copy - addressed to it and sealed to its valid certification, else `404 not_found`)
+  - Answer: body `{handover_id, outcome}` with `kept` (the executor keeps the hash and revokes the token at GitHub on a disconnect) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head) → `{}`:
+    each outcome closes only the executor's own copy, so every executor of the owner keeps the hash it can open; a confirmation again changes nothing; nothing is deleted (E-66).
+    Audit `minted_handover.confirm {owner, sender, outcome}`; hint `reconcile` to the sender
 
 A valid central executor takes a function once its runner announces the feature of it (`Agent-Features`):
 `requests` (`central.requests`: `GET /v1/me/devices?purpose=` prefers it for every purpose but `request`, §4.1),
@@ -3537,6 +3550,7 @@ one of them is eligible for, online or not: a platform device that is none of th
 every executor of the owner is offline nobody measures; an owner no such executor is eligible for keeps the election
 of before, and a device of an organization stays a candidate as before; the runner devices hand their pending
 renewals over with the two endpoints above).
+Since step P4 a valid central executor also takes `revocation` (`central.revocation`): the runner devices of the platform hand the hashes of the GitHub tokens they minted to the executors that announced it, with the two `minted-handovers` endpoints above, and such an executor revokes a token at GitHub on the owner's disconnect; without one nothing changes.
 The section `central` of `GET /v1/device/state` (§6.1) names the
 functions that run centrally now; a runner of a later step (P2-P4) stops doing what it names.
 The flag is the same for
@@ -3883,6 +3897,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `api` 2 since step P2: the function `measurement` and `renewals`), sent to every active device: `functions` the functions that run centrally now (empty for a device of an organization and while no valid central executor announced one), `executor` the device is named in a valid central certificate, `certificates` the valid central certificates (empty for a device of an organization),
     `operations` for a central executor the accepted operations routed to it, `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently, `renewals` for a central executor the pending renewals runner devices handed to it that nobody confirmed (`[{handover_id,device_id,subscription_id,owner_id,base_version,sealed,sig}]`, oldest first,
     at most 8), `platform_head` for a central executor the `seq` of the hub's stored platform-log head (it refuses a hand-over whose sender its copy shows decertified or whose signature fails only once its verified copy reached it).
+    Since step P4 also `minted` for a central executor: the hashes of minted GitHub tokens runner devices handed to it that it did not confirm (`[{handover_id,device_id,owner_id,ref,sealed,sig}]`, oldest first, at most 8; 04-crypto.md §4.15f), and the function `revocation`; an older runner ignores both.
     Each absent: nothing of it
 - Endpoint: `POST /v1/device/platform-join` **(ADR-471)**
   - Right: device

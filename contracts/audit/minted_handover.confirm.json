@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/minted_handover.confirm.json",
+  "title": "audit detail minted_handover.confirm",
+  "description": "detail of audit rows with action minted_handover.confirm: a central executor (the row's device_id) confirmed its copy of the hash of a minted GitHub token a platform device handed to it (rule E-62, ADR-538 section 6, step P4): the owner of the token, the device that handed it over and the outcome (kept - the executor keeps the hash and revokes the token at GitHub on a disconnect; refused - the hand-over did not verify or open on the executor). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "owner": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "sender": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "kept",
+        "refused"
+      ]
+    }
+  },
+  "required": [
+    "owner",
+    "sender",
+    "outcome"
+  ],
+  "additionalProperties": false
+}

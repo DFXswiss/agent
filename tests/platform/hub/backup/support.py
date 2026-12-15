@@ -949,6 +949,21 @@ class Estate:
                     now,
                 ),
             ),
+            # a minted GitHub token handed to a central executor (ADR-538 section 6, step P4): alike
+            (
+                "INSERT INTO hub.minted_handover (id, device_id, executor_id, executor_seq, owner_id, ref, sealed, sig,"
+                " created_at) VALUES (%s, %s, %s, 2, %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    device.id,
+                    device.id,
+                    writer.id,
+                    secrets.token_hex(32),
+                    secrets.token_bytes(80),
+                    secrets.token_bytes(64),
+                    now,
+                ),
+            ),
             ("UPDATE hub.metric_rollup_cursor SET received_through = %s", (now,)),
             (
                 "INSERT INTO hub.usage_counter (session_id, requests, input_tokens, cost_micro_usd, cost_basis,"

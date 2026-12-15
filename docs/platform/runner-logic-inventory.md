@@ -4897,6 +4897,10 @@ covers that.
   - Items: SE-61
 - Module: `src/agent_runner/central/__init__.py`
   - Items: none - docstring only
+- Module: `src/agent_runner/central/minted.py`
+  - Items: none - the central executor's code and the hand-over to it (ADR-538 step P4): a runner device seals and sends the hash of a GitHub token it minted and carries out the hub's answer; the executor keeps what verifies and confirms it; nothing is chosen
+- Module: `src/agent_runner/central/reconcile.py`
+  - Items: none - registers the reconcile step that calls `central/minted.py` with the desired state; nothing is chosen
 - Module: `src/agent_runner/central/renewals.py`
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P2): a runner device seals and sends a pending renewal and carries out the hub's answer; nothing is chosen
 - Module: `src/agent_runner/central/role.py`
@@ -5038,7 +5042,7 @@ covers that.
 - Module: `src/agent_runner/crypto/bundle.py`
   - Items: none - format only
 - Module: `src/agent_runner/crypto/central.py`
-  - Items: none - crypto: byte copy of the hub's central-certificate check and of the seal of a handed-over renewal (ADR-538 P1 and P2; 04-crypto.md sections 4.15a and 4.15c), called by central/role.py and central/renewals.py
+  - Items: none - crypto: byte copy of the hub's central-certificate check and of the seals of a handed-over renewal and a handed-over minted token (ADR-538 P1, P2 and P4; 04-crypto.md sections 4.15a, 4.15c and 4.15f), called by central/role.py, central/renewals.py and central/minted.py
 - Module: `src/agent_runner/crypto/central_credential.py`
   - Items: none - crypto: byte copy of the hub's form of the model-access records sealed to the central executor (ADR-1027), opened only by `central_models`
 - Module: `src/agent_runner/crypto/centralsecrets/__init__.py`

@@ -2425,6 +2425,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("confirmed_by", U),
         ("outcome", T),
     ],
+    # the minted GitHub tokens handed to a central executor (ADR-538 section 6, migration
+    # 20261215193222_minted_handover)
+    "minted_handover": [
+        ("id", U),
+        ("device_id", U),
+        ("executor_id", U),
+        ("executor_seq", BI),
+        ("owner_id", U),
+        ("ref", T),
+        ("sealed", B),
+        ("sig", B),
+        ("created_at", TS),
+        ("confirmed_at", TS),
+        ("confirmed_by", U),
+        ("outcome", T),
+    ],
     # the central model relay: the boot keys runners reported and the grants of the central executors (ADR-538
     # section 3a, migration 20261212130513_relay_grants), and the operator's secrets sealed to the executors (section
     # 5, migration 20261212130514_central_secrets)
@@ -2726,6 +2742,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "platform_key_wrap": ("epoch", "device_id"),
     "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 20261210111730_central_executor)
     "renewal_handover": ("id",),  # ADR-538 section 6, step P2 (20261211140635_renewal_handover)
+    "minted_handover": ("id",),  # ADR-538 section 6, step P4 (20261215193222_minted_handover)
     # every version of a secret per recipient, all kept (ADR-538 section 5; 20261212130514_central_secrets)
     "central_secret": ("id", "version", "device_id"),
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
@@ -3558,6 +3575,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "repo_snapshot",
             "repo_item",
             "renewal_handover",
+            "minted_handover",
             "monitor",
             "monitor_run",
             "monitor_hit",
@@ -3595,7 +3613,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # 20261214110324_core_pulls); an ignored core pull request is ended by a mark (migration
             # 20261214222314_core_pull_ignore);
             # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
-            # 20261211140635_renewal_handover);
+            # 20261211140635_renewal_handover); a handed-over minted token alike (migration
+            # 20261215193222_minted_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);
             # an own issue type is archived, a type a topic offers is hidden, a key is ended and a topic's counter only
             # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types);
