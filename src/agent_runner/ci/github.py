@@ -110,7 +110,7 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.a38_review import ReviewError, check_comment, parse_review_block
 from agent_runner.ci.definition import PATH, STAMP, version_in
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
-from agent_runner.github import budgets, gitobj, merge_base, migration_numbers, quota
+from agent_runner.github import budgets, gitobj, merge_base, migration_numbers, quota, ready_shapes
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.app import JWT_AHEAD_S, JWT_BACK_S, TOKEN_MARGIN_S, app_jwt, mint
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse, RateGate, TextRefused
@@ -1013,12 +1013,14 @@ class AppGitHub:
         return found
 
     async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int:
-        """Open the pull request `head` -> `base` from the repository's own branch, as a draft (ADR-1298: the GitHub
-        client refuses a new pull request that is not one; a person marks it ready); its number (module docstring)."""
+        """Open the pull request `head` -> `base` from the repository's own branch; its number (module docstring). The
+        GitHub client refuses every new pull request that is no draft, except this one under its release permit
+        (`ready_shapes.release_create`, ADR-1298: release pull requests keep their own rules)."""
 
         async def post(client: GitHubClient) -> int:
-            payload = {"title": title, "head": head, "base": base, "body": body, "draft": True}
-            answer = await client.request("POST", f"/repos/{repository.repo}/pulls", body=payload)
+            payload = {"title": title, "head": head, "base": base, "body": body}
+            with ready_shapes.release_create(repository.repo, head, base):
+                answer = await client.request("POST", f"/repos/{repository.repo}/pulls", body=payload)
             number = answer.data.get("number") if isinstance(answer.data, dict) else None
             if not isinstance(number, int) or isinstance(number, bool) or number < 1:
                 raise GitHubError("invalid_response", status=answer.status)

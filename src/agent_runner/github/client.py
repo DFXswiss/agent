@@ -211,6 +211,19 @@ class ReadyRefused(GitHubError):
 WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 
 
+def outgoing(method: str, path: str, url: str | None, body: Mapping[str, object] | None) -> None:
+    """The refusals of a write request before it is sent: a text that breaks the rule of ADR-657 (`TextRefused`), then
+    a request that would take a pull request out of draft without a permit of the Ready rule (`ReadyRefused`,
+    ADR-1298). An absolute `url` is GraphQL's endpoint (`graphql`): judged by the path of that URL."""
+    sent = urlsplit(path if url is None else url).path
+    refused = vendor_names.outgoing(method, sent, body)
+    if refused is not None:
+        raise TextRefused(*refused)
+    ready = ready_shapes.refusal(method, sent, body)
+    if ready is not None:
+        raise ReadyRefused(ready)
+
+
 @dataclass(frozen=True)
 class GitHubResponse:
     status: int
@@ -686,14 +699,7 @@ class GitHubClient:
         `reads`: a `POST` that changes nothing (a GraphQL query, `graphql_read`) - admitted as a read of its type of
         work, and it neither ends fresh answers nor marks the step as writing."""
         if method.upper() in WRITE_METHODS:
-            # an absolute `url` is GraphQL's endpoint (`graphql`): judged by the path of that URL
-            sent = urlsplit(path if url is None else url).path
-            refused = vendor_names.outgoing(method, sent, body)
-            if refused is not None:
-                raise TextRefused(*refused)
-            ready = ready_shapes.refusal(method, sent, body)
-            if ready is not None:
-                raise ReadyRefused(ready)
+            outgoing(method, path, url, body)
         write = method.upper() in WRITE_METHODS and not reads
         target = url if url is not None else self.api_url + path
         resource, endpoint, relative = resource_of(target), self._endpoint(method, target), self._relative(target)

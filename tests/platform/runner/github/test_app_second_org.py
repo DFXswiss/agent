@@ -156,9 +156,8 @@ def test_merge_base_ready_and_close_work_where_the_app_pushes_and_opens_pull_req
     assert f"GET /repos/{SECOND}/installation" in paths  # the record names no installation of the second organization
     bodies = minted(github)
     assert {"repositories": ["stuff"], "permissions": dict(app.ON_BRANCH)} in bodies  # merge_base reads the pull
-    ready = {**app.META, "pull_requests": "write", "contents": "write", "issues": "read"}
-    assert {"repositories": ["stuff"], "permissions": ready} in bodies  # the draft mutation writes contents, the rule
-    # reads the review comments (`app.READY`)
+    ready = {**app.META, "pull_requests": "write", "contents": "write"}
+    assert {"repositories": ["stuff"], "permissions": ready} in bodies  # the draft mutation writes contents
     assert {"repositories": ["stuff"], "permissions": dict(app.EITHER)} in bodies  # an issue number's state
 
 

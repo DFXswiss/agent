@@ -124,7 +124,8 @@ def guard_owns(config: Mapping[str, Any]) -> bool:
 
 async def need_of(client: GitHubClient, repo: str, base_ref: str) -> review_rule.Requirement:
     """What Review 2 must name (module docstring, point 2): the merge's requirement where the approval policy asks for
-    `a38` reviews, else both reviews without a model. `approval_policy.PolicyInvalid` for a policy that does not load."""
+    `a38` reviews, else both reviews without a model. `approval_policy.PolicyInvalid` for a policy that does not
+    load."""
     found = await review_rule.requirement(client, repo, base_ref)
     return found if found is not None else review_rule.Requirement()
 

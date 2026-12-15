@@ -59,10 +59,16 @@ def push(github: Any, files: dict[str, str]) -> str:
 
 
 def guarded(github: Any) -> None:
-    """The trusted `.github/pr-guard.json` on the default branch gives Ready to the A38 guard (`lifecycle.auto_ready`)."""
+    """The trusted `.github/pr-guard.json` on the default branch gives Ready to the A38 guard
+    (`lifecycle.auto_ready`)."""
     github.double.world.add_commit(
         {"repo": REPO, "branch": "main", "commit": {"files": {".github/pr-guard.json": json.dumps(LIGHT)}}}
     )
+
+
+def message(op: Any) -> str:
+    assert op.answer is not None
+    return str(op.answer["error"]["message"])
 
 
 def ready_code(op: Any) -> str:
@@ -103,7 +109,7 @@ def test_a_draft_without_reviews_or_with_review_1_only_stays_a_draft(
         post(github, FIRST_RUN, head)
         op = await r.run(sid, UPDATE, READY, key="first")
         assert ready_code(op) == "review2_missing"
-        assert "does not waive it here" in str(op.answer["error"]["message"])
+        assert "does not waive it here" in message(op)
         assert repo(github).pulls[1].draft is True
         no_mutation(github)
         # registered at the hub as a local rejection with its code (`operation.rejected` in the task and the audit)
@@ -171,7 +177,7 @@ def test_review_2_with_defects_or_of_another_model_keeps_the_draft(
         sid = await settled(r)
         op = await r.run(sid, UPDATE, READY)
         assert ready_code(op) == "review2_model"
-        assert FABLE in str(op.answer["error"]["message"])
+        assert FABLE in message(op)
         post(github, "Second review, defects that do not block the merge", head)
         assert ready_code(await r.run(sid, UPDATE, READY, key="defects")) == "review2_defects"
         assert repo(github).pulls[1].draft is True
@@ -232,7 +238,8 @@ def test_comments_that_do_not_read_refuse(store_dsn: str, github: GitHub) -> Non
     post(github, SECOND_RUN, head)
 
     async def body(env: Env) -> None:
-        github.faults({"route": "GET /repos/{owner}/{repo}/issues/{number}/comments", "kind": "error", "status": 500})
+        comments = "GET /repos/{owner}/{repo}/issues/{number}/comments"
+        github.faults({"route": comments, "kind": "error", "status": 500, "times": 100})
         with pytest.raises(CheckFailed) as failed:
             await PRECHECKS[UPDATE](precheck_request(env, UPDATE, READY))
         assert (failed.value.code, failed.value.message) == ("upstream_error", text_gate.READY_UNREADABLE)
@@ -266,7 +273,7 @@ def test_a_new_pull_request_that_is_no_draft_is_refused(store_dsn: str, start_gi
     """(f) `github.create_pull_request` with `draft` false - also from the workgroup's default `pr_draft_default`
     false - is refused before anything reaches GitHub; `draft` true passes."""
     github = start_github()
-    params = {"repo": REPO, "head": "topic", "base": "main", "title": "01a27a04 - Topic", "draft": False}
+    params = {"repo": REPO, "head": "topic", "base": "main", "title": "Topic", "body": "Adds a page.", "draft": False}
 
     async def body(r: R10) -> None:
         await r.ok.settings([REPO], protected=[], draft=False)
@@ -314,7 +321,9 @@ def test_the_executor_refuses_when_the_head_moved_after_the_pre_check(store_dsn:
         assert failed.code == "rights_denied"
         assert str(failed.message).startswith("ready_rule=review_head_mismatch: ")
         written = env.context.log.getvalue().splitlines()
-        assert any("runner.github ready_refused" in line and "pr=1 code=review_head_mismatch" in line for line in written)
+        logged = [line for line in written if line.startswith("runner.github ready_refused ")]
+        assert len(logged) == 1
+        assert logged[0].endswith(" pr=1 code=review_head_mismatch")
         assert repo(github).pulls[1].draft is True
         no_mutation(github)
 
@@ -369,7 +378,7 @@ def test_the_client_sends_no_ready_request_without_a_permit(store_dsn: str, gith
             other = ready_rule.Permit("PR_other", REPO, 2, ready_rule._SEAL)
             with ready_rule.permit(other), pytest.raises(ReadyRefused):
                 await client.graphql(pull_update.TO_READY, {"id": node})
-            with pytest.raises(ValueError, match="only from ready_rule.check"):
+            with pytest.raises(ValueError, match=r"only from ready_rule\.check"):
                 ready_rule.permit(ready_rule.Permit(node, REPO, 1)).__enter__()
             # the rule's own permit, after the rule passed (both reviews of the head)
             post(github, FIRST_RUN, head)
@@ -390,6 +399,10 @@ def test_the_client_sends_no_ready_request_without_a_permit(store_dsn: str, gith
     assert github.failures() == []
 
 
+INLINE = 'mutation{markpullrequestreadyforreview(input:{pullRequestId:"PR_1"}){clientMutationId}}'
+"""The mutation in lower case, with its node id inline instead of in `variables`."""
+
+
 def test_a_ready_refusal_of_the_client_is_rights_denied() -> None:
     failed = ops.failure(ReadyRefused(ready_shapes.MESSAGE))
     assert (failed.code, failed.message, failed.retryable) == ("rights_denied", ready_shapes.MESSAGE, False)
@@ -399,7 +412,7 @@ def test_a_ready_refusal_of_the_client_is_rights_denied() -> None:
     ("method", "path", "body", "kind"),
     [
         ("POST", "/graphql", {"query": pull_update.TO_READY, "variables": {"id": "PR_1"}}, "graphql"),
-        ("POST", "/api/graphql", {"query": 'mutation{markpullrequestreadyforreview(input:{pullRequestId:"PR_1"})}'}, "graphql"),
+        ("POST", "/api/graphql", {"query": INLINE}, "graphql"),
         ("POST", "/api/v3/repos/o/r/pulls", {"title": "t"}, "create"),
         ("POST", "/repos/o/r/pulls", None, "create"),
         ("PATCH", "/repos/o/r/pulls/7", {"draft": False}, "update"),

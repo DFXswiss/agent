@@ -18,6 +18,7 @@ from agent_runner.ci.attribution import RELEASE_BASIS
 from agent_runner.ci.controller import Controller, release_body, release_title
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable
 from agent_runner.ci.repos import parse
+from agent_runner.github import ready_shapes
 
 from .kit import FIXED, FIXED_TASK, REPO, config_data
 
@@ -246,7 +247,12 @@ def test_the_app_calls_answer_what_github_answers(tmp_path: Path) -> None:
     assert asyncio.run(app.ahead(repository, "nowhere", "develop")) is None
     number = asyncio.run(app.open_release(repository, "develop", "staging", title="t", body="b"))
     assert number == 100
-    assert setup.double.pulls[REPO][-1]["draft"] is True  # a new pull request is a draft (ADR-1298)
+    # opened as GitHub opens it under its release permit (ADR-1298), and only that pair: another create is refused
+    assert setup.double.pulls[REPO][-1]["draft"] is False
+    with ready_shapes.release_create(REPO, "develop", "staging"):
+        assert ready_shapes.refusal("POST", PULLS, {"title": "t", "head": "develop", "base": "staging"}) is None
+        assert ready_shapes.refusal("POST", PULLS, {"title": "t", "head": "feature", "base": "staging"})
+    assert ready_shapes.refusal("POST", PULLS, {"title": "t", "head": "develop", "base": "staging"})
     with pytest.raises(GitHubUnavailable, match="unprocessable"):  # GitHub keeps one open per head and base
         asyncio.run(app.open_release(repository, "develop", "staging", title="t", body="b"))
     with pytest.raises(GitHubUnavailable, match="unprocessable"):  # no commit to release

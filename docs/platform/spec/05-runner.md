@@ -4832,8 +4832,8 @@ Pipeline for every `request_operation`:
    the migration check of a base that
    declares series reads the pull request's files with its `pull_requests` read (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
    `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`), with
-   `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it), with
-   `draft` false also `contents`, `pull_requests` and `issues` read (`app.READY`: the Ready rule of ADR-1298);
+   `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it; the
+   Ready rule of ADR-1298 reads the pull request, its comments and the trusted file with these and the read token);
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
    number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
    review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
@@ -4997,7 +4997,8 @@ Pipeline for every `request_operation`:
     `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close;
     `markPullRequestReadyForReview` only after the Ready rule passed once more right before it (`ready_rule.check`, ADR-1298: the trusted `.github/pr-guard.json`, then the A38 review comments of the head with `review_rule`; else `rights_denied` with `ready_rule=<code>` and the log line `runner.github ready_refused`) and under its permit (`ready_rule.permit`)
 - Type: Ready chokepoint of the GitHub client (ADR-1298, `ready_shapes`, `client.ReadyRefused`)
-  - Steps: before every write request, after the name rule: a GraphQL `query` that names `markPullRequestReadyForReview` (any case, any whitespace inside, aliased or beside other mutations), `POST /repos/{o}/{r}/pulls` without `draft: true` and a write to `/repos/{o}/{r}/pulls/{n}` with `draft` other than `true` are refused before they are sent, unless the permit of the Ready rule names exactly that pull request (its node id, `owner/name#n`; a create never);
+  - Steps: before every write request, after the name rule: a GraphQL `query` that names `markPullRequestReadyForReview` (any case, any whitespace inside, aliased or beside other mutations), `POST /repos/{o}/{r}/pulls` without `draft: true` and a write to `/repos/{o}/{r}/pulls/{n}` with `draft` other than `true`
+    are refused before they are sent, unless the permit of the Ready rule names exactly that pull request (its node id, `owner/name#n`), and a create only under the CI controller's release permit of exactly its repository, head and base (`ready_shapes.release_create`, 16-ci-runners.md section 18.2);
     an operation's refusal is `rights_denied` with `ready_rule=ready_not_permitted`; `web.request` refuses the same shapes in its formal check on any host (`vaultuse.web.ready_refusal`)
 - Type: `github.list_pull_requests`
   - Steps: `GET /repos/{r}/pulls?state&base&sort&direction&per_page&page` (one page; `next_page` from the `Link` header)

@@ -90,11 +90,11 @@ def test_draft_and_ready_go_through_graphql_and_labels_through_the_issue(store_d
         again = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": True})
         assert (again["draft"], github.journal()[start:]) == (True, [f"GET {PULL}", f"GET {PULL}"])
         # Ready only with Review 1 and Review 2 of the head (ADR-1298, `test_ready_rule`): the executor reads them
-        head = github.double.world.repo("octo-org", "hello").refs["refs/heads/feature"]
+        hello = github.double.world.repo("octo-org", "hello")
+        assert hello is not None
+        head = str(hello.refs["refs/heads/feature"])
         for title in (FIRST_RUN, SECOND_RUN):
-            github.double.world.add_comment(
-                github.double.world.repo("octo-org", "hello"), 1, example(title, head), "octo-user"
-            )
+            github.double.world.add_comment(hello, 1, example(title, head), "octo-user")
         start = len(github.journal())
         ready = await execute(
             env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": False, "labels": ["bug", "ui"]}
@@ -168,8 +168,8 @@ def pull_answer(**changes: Any) -> dict[str, Any]:
 
 
 def test_answers_outside_the_contract_and_graphql_refusals(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """GitHub's answers to the mutations, mocked; the Ready rule itself passes here (its own tests are `test_ready_rule`:
-    this one reads no review comment from the mock)."""
+    """GitHub's answers to the mutations, mocked; the Ready rule itself passes here (its own tests are
+    `test_ready_rule`: this one reads no review comment from the mock)."""
     answers: dict[str, Any] = {"pull": pull_answer(), "graphql": {"data": {"x": {}}}, "graphql_status": 200}
     sent: list[tuple[str, str, Any]] = []
 

@@ -29,7 +29,7 @@ Why it passed:
 - The executor of `github.update_pull_request` sent the GraphQL mutation `markPullRequestReadyForReview` for `draft: false` with no check at all (`src/agent_runner/github/pull_update.py`).
 - Its pre-check, the comment gate (`text_gate.checked`), judges only the text and explicitly not an update of the draft state alone.
 - The hub has no rule on the draft state either; auto-merge only waits while a pull request is a draft and never marks one ready.
-- KONZEPT E-80 point 3 and `docs/a38.md` said that a session never takes Ready itself, but nothing of the platform enforced it.
+- [KONZEPT E-80](../KONZEPT.md#e-80) point 3 and `docs/a38.md` said that a session never takes Ready itself, but nothing of the platform enforced it.
 
 ## Decision
 
@@ -53,8 +53,10 @@ Why it passed:
    The executor runs the rule once more right before the mutation (`pull_update.ready`), because the head may move between the pre-check and the executor; its refusal is `operation.failed` with `rights_denied`, and the runner writes the log line `runner.github ready_refused operation_id=… pr=… code=…`, since `operation.failed` keeps no message.
 6. **The GitHub client is the chokepoint** (`agent_runner.github.ready_shapes`, `client.ReadyRefused`).
    The client refuses, before anything is sent, every write whose body is a GraphQL query that names `markPullRequestReadyForReview` (in any case, with any whitespace inside, under an alias or beside other mutations), every REST create of a pull request that does not ask for `draft: true` and every REST update of a pull request with `draft` other than true.
-   Only a permit of the Ready rule lets such a write through: `ready_rule.permit` takes only a `Permit` that `ready_rule.check` returned after the rule passed, and sets, for its block, exactly the node id and `owner/name#n` of that pull request; a GraphQL write passes only when every pull request id it names is permitted, a REST create never.
+   Only a permit of the Ready rule lets such a write through: `ready_rule.permit` takes only a `Permit` that `ready_rule.check` returned after the rule passed, and sets, for its block, exactly the node id and `owner/name#n` of that pull request; a GraphQL write passes only when every pull request id it names is permitted.
    So every present and future path of the runner - a session's operation, auto-merge, auto-fix, the CI controller, any job - is refused unless it went through the rule; the refusal of an operation is `rights_denied` with `ready_rule=ready_not_permitted`.
+   The one exception are the release pull requests the CI controller opens by a repository's release rule (`develop` -> `staging`, `staging` -> `main`, 16-ci-runners.md section 18.2): they get no review comments by the repositories' rules and keep their own rules (ADR-1153), so they are opened as before, not as drafts.
+   Their permit (`ready_shapes.release_create`, only in `AppGitHub.open_release`) names exactly the repository, head and base of that one request; it lets no draft leave and no other pull request open.
 7. **The other writers.**
    `web.request` with a vault item never passes the rule: its formal check refuses the same shapes on any host and in every decoded reading of its path, body and query (`vaultuse.web.ready_refusal`).
    The hub's read-only reader of the core pull requests (`agent_hub.pulls.github_app`) refuses a query that names the mutation.
@@ -62,7 +64,7 @@ Why it passed:
 8. **What stays on the device** (rule E-76, [ADR-820](820-a-device-decides-nothing.md) section 3).
    The rule is the operation's own check, as the review rule and the text rule of `github.merge` are; `docs/platform/runner-logic-inventory.md` records the modules.
 9. **No feature switch.**
-   This is a fix of the enforcement of an existing rule (KONZEPT E-80 point 3, `docs/a38.md` point 1).
+   This is a fix of the enforcement of an existing rule ([KONZEPT E-80](../KONZEPT.md#e-80) point 3, `docs/a38.md` point 1).
 
 ## Consequences
 

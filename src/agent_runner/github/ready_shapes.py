@@ -20,7 +20,8 @@ current head. Three places use this module:
   `ids` are every text of its `variables` (at any depth) and every string literal of the query: the pull requests it
   may name. A body that is a list (a batch of operations) counts when one of its operations does.
 - REST create: `POST /repos/{o}/{r}/pulls` whose body does not ask for `draft: true` (GitHub opens a pull request
-  without `draft` as ready). A new pull request is never permitted: its head carries no review comment yet.
+  without `draft` as ready). A new pull request of a task is never permitted (its head carries no review comment
+  yet); its id is `release_key` of its head and base, for the one exception below.
 - REST update: a write to `/repos/{o}/{r}/pulls/{n}` whose body names `draft` with anything but `true`; its id is
   `<owner>/<name>#<n>` in lower case (`pull_key`).
 
@@ -28,7 +29,13 @@ The path is matched at its end, so an API URL with a prefix (`/api/v3` of a GitH
 
 **The permit** (`PERMIT`, set only by `ready_rule.permit` after the Ready rule passed): the node id and the
 `pull_key` of exactly one pull request. A GraphQL write passes only when it names at least one id and every id it names
-is permitted; a REST update only when its `pull_key` is permitted; a REST create never.
+is permitted; a REST update only when its `pull_key` is permitted; a REST create only under the release permit below.
+
+**The release pull requests** (`release_create`): the CI controller opens the release pull requests of a repository's
+release rule (`develop` -> `staging`, `staging` -> `main`, 16-ci-runners.md section 18.2) as GitHub opens them, not as
+drafts: they get no review comments by the repositories' rules and keep their own rules (ADR-1153), their checks are
+the push runs of their head, and a person merges them. `AppGitHub.open_release` is the one caller: its permit names
+exactly the repository, head and base of that one request (`release_key`), for the block only.
 """
 
 from __future__ import annotations
@@ -36,6 +43,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
@@ -93,31 +101,57 @@ def shape(method: str, path: str, body: object) -> Shape | None:
     URL without the query; `body` its JSON body."""
     if method.upper() not in WRITES:
         return None
-    if isinstance(body, list):  # a batch of GraphQL operations: every one that names the mutation counts
-        found = [item for item in (shape(method, "", part) for part in body) if item is not None]
+    return _graphql(body) or _rest(method.upper(), path, body)
+
+
+def _graphql(body: object) -> Shape | None:
+    """The GraphQL shape (module docstring); a list is a batch of operations."""
+    if isinstance(body, list):
+        found = [item for item in (_graphql(part) for part in body) if item is not None]
         return Shape("graphql", frozenset[str]().union(*(item.ids for item in found))) if found else None
     query = body.get("query") if isinstance(body, Mapping) else None
-    if isinstance(query, str) and names_ready(query):
-        assert isinstance(body, Mapping)
-        ids = {*_strings(body.get("variables")), *LITERAL_RE.findall(query)}
-        return Shape("graphql", frozenset(ids))
-    found = PULLS_RE.search(path)
-    if found is None:
+    if not isinstance(body, Mapping) or not isinstance(query, str) or not names_ready(query):
         return None
+    return Shape("graphql", frozenset({*_strings(body.get("variables")), *LITERAL_RE.findall(query)}))
+
+
+def _rest(method: str, path: str, body: object) -> Shape | None:
+    """The REST shapes of a create and an update (module docstring)."""
+    route = PULLS_RE.search(path)
     fields = body if isinstance(body, Mapping) else {}
-    if found.group(3) is None:
-        if method.upper() == "POST" and fields.get("draft") is not True:
-            return Shape("create", frozenset())
+    if route is None:
         return None
-    if "draft" in fields and fields["draft"] is not True:
-        return Shape("update", frozenset({pull_key(f"{found.group(1)}/{found.group(2)}", int(found.group(3)))}))
-    return None
+    if route.group(3) is None:
+        if method != "POST" or fields.get("draft") is True:
+            return None
+        head, base = fields.get("head"), fields.get("base")
+        named = isinstance(head, str) and isinstance(base, str)
+        key = release_key(f"{route.group(1)}/{route.group(2)}", str(head), str(base)) if named else None
+        return Shape("create", frozenset({key} if key else ()))
+    if "draft" not in fields or fields["draft"] is True:
+        return None
+    return Shape("update", frozenset({pull_key(f"{route.group(1)}/{route.group(2)}", int(route.group(3)))}))
+
+
+def release_key(repo: str, head: str, base: str) -> str:
+    """The id of a REST create of the release pull request `head` -> `base` of `repo` (module docstring, "The release
+    pull requests")."""
+    return f"create:{repo.lower()}:{head}->{base}"
+
+
+@contextmanager
+def release_create(repo: str, head: str, base: str) -> Iterator[None]:
+    """Let the GitHub client open exactly the release pull request `head` -> `base` of `repo` as it is, in the block
+    (module docstring, "The release pull requests"); only the CI controller's release rule uses it."""
+    token = PERMIT.set(frozenset({release_key(repo, head, base)}))
+    try:
+        yield
+    finally:
+        PERMIT.reset(token)
 
 
 def permitted(found: Shape, permit: frozenset[str]) -> bool:
     """Whether the permit lets the request of `found` through (module docstring, "The permit")."""
-    if found.kind == "create":
-        return False
     return bool(found.ids) and found.ids <= permit
 
 
