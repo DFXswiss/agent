@@ -25,7 +25,8 @@ from agent_hub.operations import releases, remote
 API = 5
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
 without it (ADR-983, `agent_hub.operations.labels`); 3: the hub also takes `review_once` in a registration and refuses
-the types that can write a review comment without it (ADR-1145, `agent_hub.operations.reviews`); 4: the hub also takes
+the types that can write a review comment without it, only from a device that announced `review.once` (ADR-1145 as
+amended 2026-12-15, `agent_hub.operations.reviews`); 4: the hub also takes
 `dispatch_pull` in a registration of `github.workflow_dispatch` and decides whether its branch belongs to a pull
 request of the task (ADR-1259, `agent_hub.operations.dispatch`); 5: the hub names the release branches
 (`release_bases`, `release_heads`), takes `merge_release` in a registration of `github.merge` and refuses one without

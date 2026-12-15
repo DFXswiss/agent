@@ -53,7 +53,9 @@ registration runs in one transaction:
      forwarded to a device;
    - H3b one review comment of a kind per head (ADR-1145, `agent_hub.operations.reviews`): a type that can write a
      review comment (`github.comment`, `web.request`) is `rejected` with `params_invalid` when its registration names no
-     `review_once` (fail closed, a code an older runner reads), and with `review_duplicate` when its facts say it is a
+     `review_once` and its device announced the feature `review.once` (fail closed, a code an older runner reads; a
+     device older than ADR-1145 sends no facts and its comments pass as before, ADR-1145 as amended 2026-12-15), and
+     with `review_duplicate` when its facts say it is a
      review whose kind, head, result or the pull request's reviews are not known, or that repeats a review of the same
      kind and head with the same result (`defects`, for Review 2 also `blocks_merge`) - before anything is forwarded
      to a device;
@@ -157,7 +159,14 @@ from agent_hub.auth.fields import B64u32, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
-from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS, VM_CPUS, announced
+from agent_hub.device.features import (
+    MODEL_ACCESS_ORDER,
+    ORCHESTRATOR_LOOKUPS,
+    PROFILE_TOOLS,
+    REVIEW_ONCE,
+    VM_CPUS,
+    announced,
+)
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.features import OFF, Switches
@@ -599,19 +608,21 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
     )
 
 
-def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
+def _type_refusal(connection: Connection, request: RegistrationRequest, device: UUID, features: Switches) -> str | None:
     """H3, H3a, H3b and H3c (module docstring): `unknown_type` (also a type of a feature that is off here),
     `label_forbidden` or `params_invalid` (`labels.refusal`), `review_duplicate` or `params_invalid`
-    (`reviews.refusal`), `merge_release_base` or `rights_denied` (`releases.refusal`), None when all pass."""
+    (`reviews.refusal`; the latter only for a `device` that announced `review.once`), `merge_release_base` or
+    `rights_denied` (`releases.refusal`), None when all pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
         return "unknown_type"
-    return (
-        labels.refusal(request.type, request.label_ci)
-        or reviews.refusal(request.type, request.review_once)
-        or releases.refusal(request.type, request.merge_release)
-    )
+    refused = labels.refusal(request.type, request.label_ci)
+    if refused is None and request.type in reviews.REVIEW_TYPES:
+        refused = reviews.refusal(
+            request.type, request.review_once, announced=announced(connection, device, REVIEW_ONCE)
+        )
+    return refused or releases.refusal(request.type, request.merge_release)
 
 
 def _refusal(
@@ -634,7 +645,7 @@ def _refusal(
         return "denied", "rights_denied"
     if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task)):
         return "denied", "rights_denied"
-    refused_type = _type_refusal(request, features)
+    refused_type = _type_refusal(connection, request, parent.device_id, features)
     if refused_type is not None:
         return "rejected", refused_type
     exceeded = _limits(connection, request, task, parent, now=now, subagent_limits=subagent_limits)
