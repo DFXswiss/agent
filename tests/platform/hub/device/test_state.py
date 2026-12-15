@@ -38,7 +38,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "failover_seconds": 300,  # ADR-087
     "failovers": [],
     "limits": {
-        "api": 3,  # ADR-983: the hub takes `label_ci` in a registration; ADR-1145: and `review_once`
+        "api": 4,  # ADR-983: `label_ci` in a registration; ADR-1145: `review_once`; ADR-1259: `dispatch_pull`
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -107,7 +107,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 3,
+        "api": 4,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,

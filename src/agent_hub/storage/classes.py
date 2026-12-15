@@ -7,9 +7,9 @@ empty (idempotent), and it never touches a row outside its predicate.
 
 **The archive classes follow the owner's decision of 2026-12-14** (it replaces the earlier one that dropped the
 archives with migration `20261214104832_drop_unneeded_archives`; task 01a2739a retired that drop and restored the
-archives with pull request #1182; migration `20261214164822_narrow_archives` narrows the copy triggers to the same
-rule for the rows removed from then on). Delete: checkpoint chunks superseded within the same session,
-outbox receipts including `dfx_key_state`, request nonces, metric samples that have a rollup. Keep: the last
+archives with pull request #1182; migration `20261214164822_narrow_archives` narrows the triggers that fill the
+archives to the same rule for the rows removed from then on). Delete: checkpoint chunks superseded within the same
+session, outbox receipts including `dfx_key_state`, request nonces, metric samples that have a rollup. Keep: the last
 checkpoint of each session, attachments, rollups, metric samples without a rollup for 90 days. These classes clean the
 rows that already sit in the archives `hub.<table>_removed`; no class deletes attachments or rollups. An archive class
 works on whichever schema the hub has: when a table it reads is missing (a hub on which the drop ran before #1182

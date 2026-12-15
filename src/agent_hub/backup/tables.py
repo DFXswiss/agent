@@ -487,6 +487,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("charge_cover", ORG_ROWS, append_only=True),
     TableRule("referral_paid", ORG_ROWS, append_only=True),
     TableRule("referral_earning", ORG_ROWS),
+    # the AI value overview (ADR-1164): an organization's monthly prices per subscription tier and the tiers of its
+    # subscriptions, each change a row of its own
+    TableRule("subscription_tier_price", ORG_ROWS, append_only=True),
+    TableRule("subscription_tier_assignment", ORG_ROWS, append_only=True),
     # the consumption per person (KOR-46; the nil UUID is the unattributed consumption)
     TableRule("charge_person_daily", ORG_ROWS),
     # The community is hub-wide (ADR-069): every export carries it completely; its user columns have no foreign key.
@@ -528,6 +532,10 @@ RULES: tuple[TableRule, ...] = (
     # auto-merge (ADR-695 section 10): the setting of a link and the hub's decision state, after their link
     TableRule("pr_link_auto_merge", WG_ROWS),
     TableRule("auto_merge_state", WG_ROWS),
+    # auto-fix of conflicts (ADR-1088): the setting, the orders and the decided versions per pull request of the org
+    TableRule("pr_fix_setting", ORG_ROWS),
+    TableRule("pr_fix", ORG_ROWS),
+    TableRule("pr_fix_state", ORG_ROWS),
     # who took part in a pull request (ADR-650): rows of a workgroup, by their task
     TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object

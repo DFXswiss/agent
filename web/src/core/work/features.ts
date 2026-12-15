@@ -86,6 +86,19 @@ export const costMonitoringOff = (state: StoreState): boolean => !costMonitoring
 /** The `handle` of every route of the cost monitoring. */
 export const COST_ROUTE: FeatureHandle = { feature: COST_MONITORING };
 
+/** The AI value overview of an organization (ADR-1164 section 6): its routes `/o/:org/costs/value…` and the navigation
+ *  entry "AI value". A switch of its own: it does not depend on `cost_monitoring`. */
+export const AI_VALUE = 'ai_value';
+
+/** Whether this hub has the AI value overview switched on. */
+export const aiValueOn = (state: StoreState): boolean => featureOn(state.config.config, AI_VALUE);
+
+/** `hidden` of the navigation entry "AI value": hidden while the hub has the AI value overview switched off. */
+export const aiValueOff = (state: StoreState): boolean => !aiValueOn(state);
+
+/** The `handle` of every route of the AI value overview. */
+export const AI_VALUE_ROUTE: FeatureHandle = { feature: AI_VALUE };
+
 /** The device capacity charts of the monitoring page (08-monitoring.md section 6.3): the free device capacity over time
  *  and the runner capacity per person, both shown only where the hub has them on. The page asks
  *  `deviceCapacityChartsOn` of `core/monitoring/capacity.ts`, which loads with the page, not with the first load of the
@@ -108,6 +121,13 @@ export const directMessagesOff = (state: StoreState): boolean => !directMessages
 
 /** The `handle` of every route of direct messages. */
 export const DIRECT_ROUTE: FeatureHandle = { feature: DIRECT_MESSAGES };
+
+/** The automatic resolution of merge conflicts of task pull requests (ADR-1088 section 1): the pull request view shows
+ *  its line and switch, and the chat its instruction line, only while the hub has it on. */
+export const AUTO_FIX_CONFLICTS = 'auto_fix_conflicts';
+
+/** Whether this hub has the automatic resolution of merge conflicts switched on. */
+export const autoFixOn = (state: StoreState): boolean => featureOn(state.config.config, AUTO_FIX_CONFLICTS);
 
 /** The start page of net free (06-web.md section 4.0, ADR-1189): on, the start page `/o/:org` shows the figure "Net
  *  free (DFX Workspace)" and its course over time from the components of "My subscriptions", the chart in its compact

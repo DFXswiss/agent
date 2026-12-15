@@ -10,7 +10,9 @@ import { useAppEnv } from '../../shell/context';
 
 export function useChatPaging(org: string, wg: string, task: string, session?: string): ListPaging {
   const { app } = useAppEnv();
-  const list = useMemo(() => chatList(org, wg, task, session), [org, wg, task, session]);
+  // the hub's configuration names the kinds of its features the chat reads (`chatKinds`, ADR-906 section 11)
+  const config = useStore((state) => state.config.config, app.store);
+  const list = useMemo(() => chatList(org, wg, task, session, config), [org, wg, task, session, config]);
   const select = useMemo(() => selectPages(list), [list]);
   const page = useStore(select, app.store);
   useEffect(() => openChat(app.tasks, list), [app, list]);

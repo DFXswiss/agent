@@ -41,6 +41,14 @@
         "local": true
       }
     },
+    "ai_value": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "multi_agent": {
       "environments": {
         "dev": true,
@@ -114,6 +122,14 @@
       }
     },
     "device_capacity_charts": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "auto_fix_conflicts": {
       "environments": {
         "dev": true,
         "stg": false,

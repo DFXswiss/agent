@@ -5489,6 +5489,19 @@
         "note": "only for a run this device wrote first, under the same task (hub)",
         "right": "device_ci_run",
         "scope": "wg"
+      },
+      {
+        "authors": [
+          "device"
+        ],
+        "header": {
+          "session": "set",
+          "task": "set",
+          "wg": "scope_id"
+        },
+        "kind": "pr.fix_instruction",
+        "right": "device_assigned_wg_session",
+        "scope": "wg"
       }
     ],
     "notify_allowed": [

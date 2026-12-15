@@ -8,9 +8,9 @@ such a close while it waits for their row."""
 
 from __future__ import annotations
 
-import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -24,7 +24,7 @@ from agent_hub.pulls import handoff, store
 from agent_hub.pulls.graphql import Pull
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, Seed
-from tests.platform.hub.pulls.routes.test_claim_races import link_row
+from tests.platform.hub.pulls.routes.test_claim_races import link_row, settle
 
 NAME = "invented-org/titles"
 Write = Callable[[Desk, int, str, int], None]
@@ -95,13 +95,15 @@ WRITERS = [pytest.param(by_reader, id="reader"), pytest.param(by_delivery, id="h
 
 def task_with(desk: Desk, seed: Seed, prefix: str) -> str:
     """A task of the organization whose ID starts with `prefix` (8 hex digits): the tasks a test makes share the prefix
-    of their creation time (UUIDv7)."""
+    of their creation time (UUIDv7). The copy takes a number and a rank of its own (the triggers `task_number` and
+    `task_rank_assign`): a copied rank breaks `task_rank_unique` of migration `20261214072649_boards`."""
     scene = desk.scene
     task = seed.task(scene.wg, scene.writer.id)
     copy = f"{prefix}-0000-7000-8000-{seed.id()[-12:]}"
     seed.run(
         "INSERT INTO hub.task SELECT (jsonb_populate_record(NULL::hub.task, to_jsonb(t)"
-        " || jsonb_build_object('id', %(copy)s::text, 'number', NULL))).* FROM hub.task t WHERE t.id = %(task)s",
+        " || jsonb_build_object('id', %(copy)s::text, 'number', NULL, 'rank', NULL))).* FROM hub.task t"
+        " WHERE t.id = %(task)s",
         {"copy": copy, "task": task},
     )
     return copy
@@ -196,45 +198,47 @@ def waits_before_the_row(desk: Desk, seed: Seed, repo: str, write: Callable[[], 
     for a lock, and probe whether the pull request's row is still free; then commit the link and wait for `write`."""
     task = seed.task(desk.scene.wg, desk.scene.writer.id)
     pool = desk.hub.pool
-    failed: list[BaseException] = []
     free = False
-    with pool.connection() as one, pool.connection() as probe:
-        with one.transaction():
-            link_row(seed, repo, 9, task, "created")(one)
-            done = threading.Event()
-
-            def run() -> None:
+    # not a context manager: leaving one waits for a stuck write, and `settle` must be able to give up on it
+    workers = ThreadPoolExecutor(max_workers=1)
+    try:
+        with pool.connection() as one, pool.connection() as probe:
+            with one.transaction():
+                link_row(seed, repo, 9, task, "created")(one)
+                worker = workers.submit(write)
+                deadline = time.monotonic() + 10
+                waiting = False
+                while not worker.done() and time.monotonic() < deadline and not waiting:
+                    rows = probe.execute(
+                        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                        " AND datname = current_database() AND pid <> pg_backend_pid()"
+                    ).fetchone()
+                    probe.commit()
+                    waiting = rows is not None and rows[0] > 0
+                    time.sleep(0.01)
+                assert waiting
                 try:
-                    write()
-                except BaseException as error:  # pragma: no cover - reported by the assertion below
-                    failed.append(error)
-                finally:
-                    done.set()
+                    with probe.transaction():
+                        probe.execute(
+                            "SELECT 1 FROM hub.core_pull WHERE repo_id = %s AND number = 1 FOR UPDATE NOWAIT",
+                            (repo,),
+                        )
+                    free = True
+                except psycopg.errors.LockNotAvailable:
+                    free = False
 
-            worker = threading.Thread(target=run)
-            worker.start()
-            deadline = time.monotonic() + 10
-            waiting = False
-            while not done.is_set() and time.monotonic() < deadline and not waiting:
-                rows = probe.execute(
-                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
-                    " AND datname = current_database() AND pid <> pg_backend_pid()"
-                ).fetchone()
+            def cancel() -> None:
+                """End the write's statement: the write runs on a connection of its own, the only active one of this
+                test's database besides the probe."""
+                probe.execute(
+                    "SELECT pg_catalog.pg_cancel_backend(pid) FROM pg_stat_activity WHERE datname = current_database()"
+                    " AND pid <> pg_backend_pid() AND state = 'active'"
+                )
                 probe.commit()
-                waiting = rows is not None and rows[0] > 0
-                time.sleep(0.01)
-            assert waiting
-            try:
-                with probe.transaction():
-                    probe.execute(
-                        "SELECT 1 FROM hub.core_pull WHERE repo_id = %s AND number = 1 FOR UPDATE NOWAIT", (repo,)
-                    )
-                free = True
-            except psycopg.errors.LockNotAvailable:
-                free = False
-        worker.join(10)
-    assert not failed, failed
-    assert done.is_set()
+
+            settle(worker, workers, cancel)
+    finally:
+        workers.shutdown(wait=False, cancel_futures=True)
     return free
 
 
