@@ -1749,6 +1749,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # `coarse_before`: how far the back-fill of metric_rollup_2h reached (migration 20261214200254_metric_rollup_2h)
     # `steps_before`: how far the back-fill of device_capacity_step reached (20261214230136_device_capacity_step)
     # `usage_before`: how far the back-fill of the runner usage reached (20261215032233_runner_usage)
+    # `hours_before`: how far the back-fill of the hours of the runner usage reached (20261215132200_runner_usage_hour)
     "metric_rollup_cursor": [
         ("id", SI),
         ("received_through", TS),
@@ -1756,6 +1757,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("coarse_before", TS),
         ("steps_before", TS),
         ("usage_before", TS),
+        ("hours_before", TS),
     ],
     # per session and work VM that measured CPU: the session it counts for, its owner and workgroup, the first and the
     # last measured 5-minute bucket (20261215032233_runner_usage)
@@ -1794,6 +1796,28 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("entity_kind", T),
         ("core_seconds", N),
         ("cpu_seconds", BI),
+    ],
+    # per workgroup, UTC hour, owner and kind the core-seconds of the 5-minute rollups
+    # (20261215132200_runner_usage_hour)
+    "runner_usage_hour": [
+        ("wg_id", U),
+        ("ts", TS),
+        ("owner_id", U),
+        ("kind", T),
+        ("core_seconds", N),
+    ],
+    # the same sums per workgroup, UTC hour and kind (20261215132200_runner_usage_hour)
+    "runner_usage_hour_kind": [
+        ("wg_id", U),
+        ("ts", TS),
+        ("kind", T),
+        ("core_seconds", N),
+    ],
+    # the CI VMs the runtime items named (20261215132200_runner_usage_hour)
+    "ci_vm": [
+        ("vm_id", T),
+        ("session_id", U),
+        ("seen_at", TS),
     ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
@@ -2621,6 +2645,9 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "runner_usage_2h": ("wg_id", "ts", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
     "runner_usage_last": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
     "runner_usage_day": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
+    "runner_usage_hour": ("wg_id", "ts", "owner_id", "kind"),  # migration 20261215132200_runner_usage_hour
+    "runner_usage_hour_kind": ("wg_id", "ts", "kind"),  # migration 20261215132200_runner_usage_hour
+    "ci_vm": ("vm_id",),  # migration 20261215132200_runner_usage_hour
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
@@ -3415,6 +3442,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "runner_usage_2h",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "runner_usage_last",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "runner_usage_day",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
+            "runner_usage_hour",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "runner_usage_hour_kind",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "task_combination",
             "wg_agent_default",
             "host_bridge",

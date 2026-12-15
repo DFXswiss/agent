@@ -29,6 +29,11 @@
   `parsePoints`); a malformed window (`_hub_window`, as for a series), a device without `cpus` (a count or null), a
   person whose `share` is above 1, a malformed total, an answer without its lists or without the boolean
   `device_points` of the contract is `response_invalid`.
+- `monitoring --org --runner-hours --range`: the hourly charts of the used device capacity (ADR-1291, feature
+  `start_device_capacity`, twin of `web/src/core/monitoring/runner-hours.ts`):
+  `GET /v1/monitoring/runner-hours?org=&range=`, per UTC hour everybody's core-seconds, one line per person shown and
+  one per kind (`session`, `workvm`, `ci`), printed as the hub sent it; a malformed hour, line or answer is
+  `response_invalid`.
 - `audit`: the account audit (`GET /v1/me/audit`) or with `--org` the org audit with the hub's filters
   (`GET /v1/orgs/{org}/audit`); `--verify` asks the hub to verify the org's audit chain
   (`GET /v1/orgs/{org}/audit/verify`, org admins). Malformed rows are left out. `--from`/`--to` (ISO-8601 with a time
@@ -343,6 +348,82 @@ def runner_usage(account: Account, org: str, range_id: str) -> dict[str, Any]:
     }
 
 
+HOUR_KINDS = ("session", "workvm", "ci")
+"""The kinds of `GET /v1/monitoring/runner-hours` in the order of its lines (`KINDS` of the web's
+`core/monitoring/runner-hours.ts`)."""
+
+
+def _is_text(value: object) -> bool:
+    return isinstance(value, str) and value != ""
+
+
+def _hour_values(value: object, count: int) -> list[float | None]:
+    """The core-seconds of a line per hour: a list of one amount or null per hour, else `response_invalid`."""
+    if not (isinstance(value, list) and len(value) == count and all(_amount_or_null(item) for item in value)):
+        raise unverified("response_invalid")
+    return list(value)
+
+
+def _hours_line(item: object, key: str, valid: Any, count: int, *, nullable: bool) -> dict[str, Any]:
+    """One line of a split of `GET /v1/monitoring/runner-hours` as `runner-hours.ts` `lineOf` reads it."""
+    if not (
+        isinstance(item, dict)
+        and valid(item.get(key))
+        and (_amount_or_null(item.get("total")) if nullable else _is_amount(item.get("total")))
+    ):
+        raise unverified("response_invalid")
+    return {key: item[key], "total": item["total"], "core_seconds": _hour_values(item.get("core_seconds"), count)}
+
+
+def runner_hours(account: Account, org: str, range_id: str) -> dict[str, Any]:
+    """The used device capacity of `org` per UTC hour of `range_id` (`GET /v1/monitoring/runner-hours`, ADR-1291): per
+    hour everybody's core-seconds, one line per person shown (the first three and `people_rest` beyond four, with
+    `people_count`) and one per kind (`session`, `workvm`, `ci`), null for an hour before `complete_from`; every figure
+    the hub's, a malformed answer is `response_invalid`."""
+    uuid_argument(org)
+    answer = account.call("GET", f"/v1/monitoring/runner-hours?{urlencode({'org': org, 'range': range_id})}")
+    hours, people, kinds, rest = (answer.get(name) for name in ("hours", "people", "kinds", "people_rest"))
+    if not (
+        isinstance(hours, list)
+        and all(
+            isinstance(hour, dict)
+            and parsed_time(hour.get("start")) is not None
+            and _amount_or_null(hour.get("core_seconds"))
+            for hour in hours
+        )
+        and isinstance(people, list)
+        and isinstance(kinds, list)
+        and [kind.get("kind") if isinstance(kind, dict) else None for kind in kinds] == list(HOUR_KINDS)
+        and all(parsed_time(answer.get(name)) is not None for name in ("since", "until"))
+        and (answer.get("complete_from") is None or parsed_time(answer.get("complete_from")) is not None)
+        and _amount_or_null(answer.get("total"))
+        and _is_count(answer.get("people_count"))
+        and (
+            rest is None or (isinstance(rest, dict) and _is_count(rest.get("count")) and _is_amount(rest.get("total")))
+        )
+    ):
+        raise unverified("response_invalid")
+    count = len(hours)
+    return {
+        "org_id": org,
+        "since": answer["since"],
+        "until": answer["until"],
+        "complete_from": answer["complete_from"],
+        "total": answer["total"],
+        "hours": [{"start": hour["start"], "core_seconds": hour["core_seconds"]} for hour in hours],
+        "people": [_hours_line(item, "user_id", _is_text, count, nullable=False) for item in people],
+        "people_count": answer["people_count"],
+        "people_rest": None
+        if rest is None
+        else {
+            "count": rest["count"],
+            "total": rest["total"],
+            "core_seconds": _hour_values(rest.get("core_seconds"), count),
+        },
+        "kinds": [_hours_line(item, "kind", HOUR_KINDS.__contains__, count, nullable=True) for item in kinds],
+    }
+
+
 def rows_of_points(answer: dict[str, Any]) -> list[list[Any]]:
     """The `[time, value]` points of an answer as `web/src/core/monitoring/series.ts` `parsePoints` keeps them: a list
     whose first element is an ISO time (`Date.parse` gives no NaN there) and whose second is null or a finite number;
@@ -506,11 +587,13 @@ def _monitoring(account: Account, args: Any, context: Context) -> dict[str, Any]
     if any(value is not None for value in named) and not all(value is not None for value in named):
         raise PlatformError("invalid_argument")
     series = (args.entity_kind, args.entity_id, args.metric) if args.entity_kind is not None else None
-    if args.capacity or args.runner_usage:
-        if series is not None or (args.capacity and args.runner_usage):
+    charts = [chart for chart, on in ((capacity, args.capacity), (runner_usage, args.runner_usage)) if on]
+    if args.runner_hours:
+        charts.append(runner_hours)
+    if charts:
+        if series is not None or len(charts) > 1:
             raise PlatformError("invalid_argument")
-        chart = capacity if args.capacity else runner_usage
-        return chart(account, args.org, args.range or CHART_RANGE)
+        return charts[0](account, args.org, args.range or CHART_RANGE)
     return monitoring(account, args.org, series, args.range or DEFAULT_RANGE)
 
 
@@ -589,10 +672,16 @@ def register(tree: Tree) -> None:
     sub.add_argument("--metric", choices=list(METRICS))
     sub.add_argument(
         "--range",
-        help="a range of the hub's charts, for example 1h or 7d (default 1h; 24h with --capacity or --runner-usage)",
+        help="a range of the hub's charts, for example 1h or 7d (default 1h; 24h with --capacity, --runner-usage or"
+        " --runner-hours)",
     )
     sub.add_argument("--capacity", action="store_true", help="the free device capacity over the range, per device")
     sub.add_argument("--runner-usage", action="store_true", help="the runner capacity per person over the range")
+    sub.add_argument(
+        "--runner-hours",
+        action="store_true",
+        help="the used device capacity per hour of the range, per person and per kind (session, workvm, ci)",
+    )
     sub = tree.command(
         tree.commands,
         "audit",

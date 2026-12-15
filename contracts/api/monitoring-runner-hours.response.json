@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/monitoring-runner-hours.response.json",
+  "title": "GET /v1/monitoring/runner-hours response",
+  "description": "the used device capacity of an organization per UTC hour (08-monitoring.md section 6.3a, ADR-1291, agent_hub.monitoring.runner_hours): per hour the measured CPU core-seconds of the sessions and work VMs of the workgroups the caller reads, split per person and per kind (session: a Claude session, workvm: an Ubuntu VM, ci: a CI VM), from the hours of hub.runner_usage_hour. The lines of each split add up to the hours and the hours to total; every figure is the hub's. Numbers and IDs only. Only while the feature start_device_capacity is on.",
+  "type": "object",
+  "properties": {
+    "since": {
+      "description": "the start of the first hour: the UTC hour holding the start of the range's window",
+      "$ref": "../common.json#/$defs/time"
+    },
+    "until": {
+      "description": "the end of the window (the window of GET /v1/monitoring/capacity)",
+      "$ref": "../common.json#/$defs/time"
+    },
+    "complete_from": {
+      "description": "from where the hours are complete (the back-fill of hub.runner_usage_hour), never before since; null before its first step: every hour before it has null figures",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "total": {
+      "description": "the sum of the known hours; null while no hour is complete",
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "hours": {
+      "description": "every UTC hour from since up to the one holding the last instant before until, oldest first, also an hour without use (0)",
+      "type": "array",
+      "maxItems": 2200,
+      "items": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "core_seconds": {
+            "description": "everybody's core-seconds of the hour; null before complete_from",
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "start",
+          "core_seconds"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "people": {
+      "description": "the people shown as parts of a bar, by total (descending), then user_id: every person with use in the window while there are at most four, else the first three (people_rest holds the others)",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "total": {
+            "type": "number",
+            "minimum": 0
+          },
+          "core_seconds": {
+            "description": "per hour of `hours`, in its order, the core-seconds; null for an hour before complete_from",
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "user_id",
+          "total",
+          "core_seconds"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 4
+    },
+    "people_count": {
+      "description": "how many people used capacity in the window",
+      "type": "integer",
+      "minimum": 0
+    },
+    "people_rest": {
+      "description": "the hub's sum of the people after the first three while more than four people used capacity (one colour per part of a bar): their count, total and per hour everybody's core-seconds less those of the people shown; null else",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "total": {
+              "type": "number",
+              "minimum": 0
+            },
+            "core_seconds": {
+              "description": "per hour of `hours`, in its order, the core-seconds; null for an hour before complete_from",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "count",
+            "total",
+            "core_seconds"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "kinds": {
+      "description": "one line per kind, always all three in this order: session, workvm, ci",
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "session",
+              "workvm",
+              "ci"
+            ]
+          },
+          "total": {
+            "description": "the line's sum over the known hours; null while no hour is complete",
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "core_seconds": {
+            "description": "per hour of `hours`, in its order, the core-seconds; null for an hour before complete_from",
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "total",
+          "core_seconds"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "since",
+    "until",
+    "complete_from",
+    "total",
+    "hours",
+    "people",
+    "people_count",
+    "people_rest",
+    "kinds"
+  ],
+  "additionalProperties": false
+}

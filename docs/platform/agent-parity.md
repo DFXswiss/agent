@@ -910,6 +910,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/monitoring (who used how much runner capacity, core-seconds per person with the total, and its full list `/o/:org/monitoring/runner-usage`; feature `device_capacity_charts`)
   - Command: `monitoring --org --runner-usage --range`
   - State: done
+- Action: runner-hours
+  - Screen: screens/monitoring and screens/home (the used device capacity per UTC hour, by person and by kind - Claude sessions, Ubuntu VMs, CI; feature `start_device_capacity`, ADR-1291)
+  - Command: `monitoring --org --runner-hours --range`
+  - State: done
 - Action: job-timeline
   - Screen: task-tabs/ci (the job of an ended check), chat cards `test.run` and `workvm.run` (the memory and CPU timeline of an ended job; JOB-TIMELINE)
   - Command: `test show --session|--task`
@@ -1380,6 +1384,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: device-capacity
 - Route: `GET /v1/monitoring/runner-usage`
   - Actions: runner-usage
+- Route: `GET /v1/monitoring/runner-hours`
+  - Actions: runner-hours
 - Route: `GET /v1/community`
   - Actions: community-read
 - Route: `POST /v1/community/join`

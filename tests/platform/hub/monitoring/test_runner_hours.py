@@ -1,0 +1,318 @@
+"""U-HUB-monitoring (the used device capacity per hour, 08-monitoring.md section 6.3a, ADR-1291): the table
+`runner_usage_hour` that the rollup pass keeps and back-fills - per hour exactly the sums the two-hour table
+`runner_usage_2h` holds, a CI VM (`hub.ci_vm`) as its own kind - and `GET /v1/monitoring/runner-hours`, which reads it:
+per hour everybody's core-seconds, one line per person (the first three and the rest beyond four) and one per kind,
+each adding up to the hours, nothing before the back-fill's bound."""
+
+from __future__ import annotations
+
+import math
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.monitoring import capacity, runner_hours
+from agent_hub.monitoring.rollup import (
+    NEVER,
+    backfill_hours,
+    bucket_start,
+    hour_start,
+    roll_up,
+)
+from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_runner_usage import (
+    RANGES,
+    back_fill_coarse,
+    back_fill_usage,
+    raw,
+    rolled_to,
+    scene,
+    sessions,
+)
+from tests.platform.hub.orgs.support import new_id
+
+ROUTE = "/v1/monitoring/runner-hours"
+
+
+def back_fill_hours(watch: Watch, limit: int | None = None) -> int:
+    """Run the back-fill of the hours until it is done (or `limit` steps); its steps."""
+    steps = 0
+    with watch.hub.pool.connection() as connection:
+        while runner_hours.hours_progress(connection) != NEVER and (limit is None or steps < limit):
+            with connection.transaction():
+                backfill_hours(connection, watch.now())
+            steps += 1
+    return steps
+
+
+def everything(watch: Watch) -> None:
+    back_fill_coarse(watch)
+    back_fill_usage(watch)
+    back_fill_hours(watch)
+
+
+def answer(watch: Watch, actor: Any, range_id: str, *, org: str | None = None) -> dict[str, Any]:
+    response = actor.browser.get(ROUTE, params={"org": org or watch.mine.id, "range": range_id})
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def column(lines: list[list[float | None]], index: int) -> float | None:
+    values = [line[index] for line in lines]
+    return None if values[0] is None else math.fsum(value for value in values if value is not None)
+
+
+def assert_adds_up(body: dict[str, Any]) -> None:
+    """Every split adds up to the hours, and the hours to the total (to the rounding of a float sum)."""
+    hours = [hour["core_seconds"] for hour in body["hours"]]
+    people = [person["core_seconds"] for person in body["people"]]
+    if body["people_rest"] is not None:
+        people.append(body["people_rest"]["core_seconds"])
+    kinds = [kind["core_seconds"] for kind in body["kinds"]]
+    for index, value in enumerate(hours):
+        if value is None:
+            assert column(kinds, index) is None
+            assert not people or column(people, index) is None
+            continue
+        assert column(kinds, index) == pytest.approx(value, rel=1e-12, abs=1e-9)
+        if people:
+            assert column(people, index) == pytest.approx(value, rel=1e-12, abs=1e-9)
+    if body["total"] is not None:
+        assert math.fsum(value for value in hours if value is not None) == pytest.approx(body["total"])
+    for line in body["people"] + body["kinds"] + ([body["people_rest"]] if body["people_rest"] else []):
+        if line["total"] is not None:
+            assert math.fsum(v for v in line["core_seconds"] if v is not None) == pytest.approx(line["total"])
+
+
+def test_the_hours_hold_exactly_the_two_hour_sums_and_the_route_adds_up(watch: Watch) -> None:
+    """After the back-fill every two-hour bucket of `runner_usage_2h` equals the sum of its hours, bit for bit; every
+    range answers every hour of its window with the splits adding up, for the admin (both workgroups) and the member
+    (one), and nothing of another organization."""
+    scene(watch)
+    rolled_to(watch, bucket_start(watch.now()) - timedelta(minutes=10))
+    everything(watch)
+    by_bucket = watch.desk.rows(
+        "SELECT wg_id, to_timestamp(floor(extract(epoch FROM ts) / 7200) * 7200), owner_id,"
+        " CASE kind WHEN 'session' THEN 'session' ELSE 'workvm' END, sum(core_seconds) FROM hub.runner_usage_hour"
+        " GROUP BY 1, 2, 3, 4 HAVING sum(core_seconds) > 0 ORDER BY 1, 2, 3, 4"
+    )
+    assert by_bucket
+    assert by_bucket == watch.desk.rows(
+        "SELECT wg_id, ts, owner_id, entity_kind, core_seconds FROM hub.runner_usage_2h WHERE core_seconds > 0"
+        " ORDER BY 1, 2, 3, 4"
+    )
+    # every kind row holds the sum of its hour's rows of the people
+    assert watch.desk.rows(
+        "SELECT wg_id, ts, kind, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+    ) == watch.desk.rows("SELECT * FROM hub.runner_usage_hour_kind ORDER BY 1, 2, 3")
+    for range_id in RANGES:
+        window = capacity.parse_window(range_id, watch.now())
+        for user in (watch.admin, watch.member):
+            body = answer(watch, user, range_id)
+            since = hour_start(window.start)
+            assert body["since"] == since.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            assert len(body["hours"]) == math.ceil((window.end - since) / timedelta(hours=1))
+            assert body["complete_from"] == body["since"]
+            assert [kind["kind"] for kind in body["kinds"]] == ["session", "workvm", "ci"]
+            assert_adds_up(body)
+    # the admin reads both workgroups, the member only the default one: the member's 90 days are less
+    admin, member = answer(watch, watch.admin, "90d"), answer(watch, watch.member, "90d")
+    assert {person["user_id"] for person in admin["people"]} == {watch.admin.id, watch.member.id}
+    assert member["total"] < admin["total"]
+    # the totals of the 90 days are those of the hour table over the window's hours
+    window = capacity.parse_window("90d", watch.now())
+    (expected,) = watch.desk.rows(
+        "SELECT sum(core_seconds)::float8 FROM hub.runner_usage_hour WHERE wg_id = ANY(%s::uuid[])"
+        " AND ts >= %s AND ts < %s",
+        [watch.mine.default_wg, watch.hidden],
+        hour_start(window.start),
+        window.end,
+    )[0]
+    assert admin["total"] == pytest.approx(expected)
+
+
+def test_a_ci_vm_is_its_own_kind_also_when_it_is_known_late(watch: Watch) -> None:
+    """A work VM that `hub.ci_vm` names counts as `ci`; one known only after its first pass moves from `workvm` to `ci`
+    on the next pass of its hour, the old key kept with 0 (no row deleted)."""
+    admin = watch.admin.id
+    (session,) = sessions(watch, watch.mine.default_wg, admin, [(3, None)])
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())  # the first pass: the back-fills start
+    everything(watch)
+    for minute in range(0, 20, 2):
+        raw(watch, "session", session, minute + 1, 1.25)
+        raw(watch, "workvm", "wvm-0c1c1c1c", minute + 1, 2.0, session_id=session)
+    with watch.hub.pool.connection() as connection:
+        assert roll_up(connection, watch.now()).hours >= 2
+    kinds = "SELECT kind, sum(core_seconds) > 0 FROM hub.runner_usage_hour GROUP BY 1 ORDER BY 1"
+    assert watch.desk.rows(kinds) == [("session", True), ("workvm", True)]
+    watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, seen_at) VALUES ('wvm-0c1c1c1c', %s)", watch.now())
+    raw(watch, "workvm", "wvm-0c1c1c1c", 0.5, 2.0, session_id=session)
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())
+    assert watch.desk.rows(kinds) == [("ci", True), ("session", True), ("workvm", False)]
+    body = answer(watch, watch.admin, "1h")
+    found = {kind["kind"]: kind["total"] for kind in body["kinds"]}
+    assert found["workvm"] == 0
+    assert found["ci"] > 0
+    assert found["session"] > 0
+    assert_adds_up(body)
+
+
+def hour_rows(watch: Watch, wg: str, user: str, at: Any, core: float, *, kind: str = "session") -> None:
+    """A row of `runner_usage_hour` and its kind's row, as the rollup pass writes them."""
+    for statement in (
+        "INSERT INTO hub.runner_usage_hour (wg_id, ts, owner_id, kind, core_seconds) VALUES (%s, %s, %s, %s, %s)",
+        "INSERT INTO hub.runner_usage_hour_kind (wg_id, ts, kind, core_seconds) VALUES (%s, %s, %s, %s)"
+        " ON CONFLICT (wg_id, ts, kind) DO UPDATE SET core_seconds = hub.runner_usage_hour_kind.core_seconds"
+        " + EXCLUDED.core_seconds",
+    ):
+        values = (wg, at, user, kind, core) if "owner_id" in statement else (wg, at, kind, core)
+        watch.desk.execute(statement, *values)
+
+
+@pytest.mark.parametrize("people", [4, 6])
+def test_the_people_beyond_four_are_one_part(watch: Watch, people: int) -> None:
+    """At most four people: each a part; six: the first three by their total and the hub's sum of the three others,
+    per hour everybody's hour less the three shown; the ranking takes the whole UTC days from the day sums."""
+    users = [new_id() for _ in range(people)]
+    wg = watch.mine.default_wg
+    now = hour_start(watch.now())
+    for index, user in enumerate(users):
+        for hour in range(3):
+            hour_rows(watch, wg, user, now - timedelta(hours=hour), (index + 1) * 100 + hour)
+    watch.desk.execute("UPDATE hub.metric_rollup_cursor SET hours_before = %s", NEVER)
+    body = answer(watch, watch.admin, "5h")
+    assert body["people_count"] == people
+    if people == 4:
+        assert [person["user_id"] for person in body["people"]] == list(reversed(users))
+        assert body["people_rest"] is None
+    else:
+        assert [person["user_id"] for person in body["people"]] == list(reversed(users))[:3]
+        rest = body["people_rest"]
+        assert rest is not None
+        assert rest["count"] == 3
+        assert rest["total"] == pytest.approx(sum((index + 1) * 300 + 3 for index in range(3)))
+        assert rest["core_seconds"][-1] == pytest.approx(100 + 200 + 300)
+    assert_adds_up(body)
+
+
+def test_the_ranking_takes_whole_days_from_the_day_sums(watch: Watch) -> None:
+    """Over 7 days a person whose use lies on whole UTC days before the newest one counts by `runner_usage_day`."""
+    users = [new_id() for _ in range(5)]
+    wg = watch.mine.default_wg
+    day = hour_start(watch.now()).replace(hour=0) - timedelta(days=3)
+    for index, user in enumerate(users):
+        hour_rows(watch, wg, user, day + timedelta(hours=5), 10.0 * (index + 1))
+        watch.desk.execute(
+            "INSERT INTO hub.runner_usage_day (wg_id, day, owner_id, entity_kind, core_seconds, cpu_seconds)"
+            " VALUES (%s, %s, %s, 'session', %s, 60)",
+            wg,
+            day.date(),
+            user,
+            10.0 * (index + 1),
+        )
+    watch.desk.execute("UPDATE hub.metric_rollup_cursor SET hours_before = %s", NEVER)
+    body = answer(watch, watch.admin, "7d")
+    assert [person["user_id"] for person in body["people"]] == list(reversed(users))[:3]
+    assert [person["total"] for person in body["people"]] == [50.0, 40.0, 30.0]
+    assert body["people_rest"]["total"] == pytest.approx(30.0)
+    assert_adds_up(body)
+
+
+def test_nothing_before_the_back_fill_and_none_while_it_has_not_started(watch: Watch) -> None:
+    """Before the back-fill's first step every hour is null; once it reached part of the window, the hours before its
+    bound are null and those after it are counted; the back-fill waits for the bound of the entities."""
+    scene(watch)
+    rolled_to(watch, bucket_start(watch.now()) - timedelta(minutes=10))
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        # the entities are not back-filled yet: the hours wait for them
+        assert backfill_hours(connection, watch.now()) == 0
+        assert runner_hours.hours_progress(connection) is None
+    pending = answer(watch, watch.admin, "7d")
+    assert pending["complete_from"] is None
+    assert pending["total"] is None
+    assert all(hour["core_seconds"] is None for hour in pending["hours"])
+    assert all(kind["total"] is None for kind in pending["kinds"])
+    assert pending["people"] == []
+    assert pending["people_rest"] is None
+    back_fill_coarse(watch)
+    back_fill_usage(watch)
+    assert back_fill_hours(watch, limit=1) == 1
+    with watch.hub.pool.connection() as connection:
+        bound = runner_hours.hours_progress(connection)
+        assert bound is not None
+        # a step that does not commit leaves the bound as it was
+        with connection.transaction(force_rollback=True):
+            assert backfill_hours(connection, watch.now()) > 0
+        assert runner_hours.hours_progress(connection) == bound
+    part = answer(watch, watch.admin, "7d")
+    assert part["complete_from"] == bound.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    first = next(index for index, hour in enumerate(part["hours"]) if hour["core_seconds"] is not None)
+    assert part["hours"][first]["start"] == part["complete_from"]
+    assert part["total"] is not None
+    assert_adds_up(part)
+    # a window that ends before the bound: every hour null, the total too
+    assert answer(watch, watch.admin, "1h")["total"] is not None
+    back_fill_hours(watch)
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        assert backfill_hours(connection, watch.now()) == 0
+    # a second run of the whole back-fill changes nothing
+    before = watch.desk.rows("SELECT * FROM hub.runner_usage_hour ORDER BY 1, 2, 3, 4")
+    watch.desk.execute("UPDATE hub.metric_rollup_cursor SET hours_before = NULL WHERE id = 1")
+    back_fill_hours(watch)
+    assert watch.desk.rows("SELECT * FROM hub.runner_usage_hour ORDER BY 1, 2, 3, 4") == before
+
+
+def test_a_bound_after_the_window_leaves_every_hour_unknown(watch: Watch) -> None:
+    watch.desk.execute("UPDATE hub.metric_rollup_cursor SET hours_before = %s", watch.now() + timedelta(hours=2))
+    body = answer(watch, watch.admin, "1h")
+    assert body["total"] is None
+    assert all(hour["core_seconds"] is None for hour in body["hours"])
+
+
+def test_without_rollups_the_back_fill_ends_at_once(watch: Watch) -> None:
+    watch.desk.execute("UPDATE hub.metric_rollup_cursor SET usage_before = %s", NEVER)
+    assert back_fill_hours(watch) == 1
+    with watch.hub.pool.connection() as connection:
+        assert runner_hours.hours_progress(connection) == NEVER
+        with connection.transaction():
+            assert backfill_hours(connection, watch.now()) == 0
+
+
+def test_the_route_checks_its_query_and_the_membership(watch: Watch) -> None:
+    """A malformed org or range is `400 request_invalid` with its pointer; another organization `404 not_found`."""
+    for params, pointer in (
+        ({"org": "nope", "range": "1h"}, "/org"),
+        ({"org": watch.mine.id, "range": "2h"}, "/range"),
+    ):
+        response = watch.admin.browser.get(ROUTE, params=params, extensions={"contract": False})
+        assert (response.status_code, response.json()) == (
+            400,
+            {"error": "request_invalid", "detail": {"pointers": [pointer]}},
+        )
+    response = watch.admin.browser.get(ROUTE, params={"org": watch.other.id, "range": "1h"})
+    assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+    # every read is logged
+    with watch.hub.pool.connection() as connection:
+        found = connection.execute(
+            "SELECT count(*) FROM hub.audit WHERE action = 'read.monitoring.runner_hours'"
+        ).fetchone()
+    assert found is not None
+    assert found[0] >= 1
+
+
+@switched_off
+def test_the_route_does_not_exist_while_the_switch_is_off(watch: Watch) -> None:
+    response = watch.member.browser.get(ROUTE, params={"org": watch.mine.id, "range": "1h"})
+    assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+    assert watch.hub.anon.get("/v1/config").json()["features"]["start_device_capacity"] is False
+
+
+def test_without_a_cursor_row_nothing_is_complete(watch: Watch) -> None:
+    """A database whose cursor row the first pass has not inserted yet (in a test transaction only)."""
+    with watch.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        connection.execute("DELETE FROM hub.metric_rollup_cursor")
+        assert runner_hours.hours_progress(connection) is None

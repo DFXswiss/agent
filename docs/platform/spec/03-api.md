@@ -2873,6 +2873,16 @@ Follow-up requests
     Numbers and IDs only: the clients name the people by the organization's member list.
     Errors as for `GET /v1/monitoring/capacity`; read log `read.monitoring.runner_usage`.
 - While the hub switch `device_capacity_charts` (`src/agent_hub/features.json`) is off, both routes do not exist and answer like any unknown path; the clients read the switch in `features` of `GET /v1/config`.
+- Endpoint: `GET /v1/monitoring/runner-hours` **(feature `start_device_capacity`, ADR-1291)**
+  - Right: org:member; only sessions of workgroups with wg:read count
+  - Request → Response:
+    `?org=&range=` (the ranges of `GET /v1/monitoring/capacity`) →
+    `{since,until,complete_from|null,total|null,hours:[{start,core_seconds|null}],people:[{user_id,total,core_seconds:[…]}],people_count,people_rest:{count,total,core_seconds:[…]}|null,kinds:[{kind,total|null,core_seconds:[…]}]}`: the used device capacity per UTC hour (08-monitoring.md §6.3a).
+    `hours` holds every UTC hour from the one holding the window's start (`since`) to the one holding its end (`until`), oldest first; each line holds one value per hour in that order.
+    `kinds` is always `session`, `workvm`, `ci` in this order; `people` every person with use while there are at most four, else the three who used most, with `people_rest` the sum of the others (null else) and `people_count` the number of people; people by total (descending), then `user_id`.
+    Every figure is in core-seconds and null for an hour before `complete_from` (from where the hub's hours are complete; null while none is); `total` null while no hour is complete.
+    Errors as for `GET /v1/monitoring/capacity`; read log `read.monitoring.runner_hours`.
+- While the hub switch `start_device_capacity` is off, the route does not exist and answers like any unknown path.
 - Endpoint: `GET /v1/orgs/{org}/audit`
   - Right: org:admin (all), org:member (rows of wgs with wg:read and own actions)
   - Request → Response: `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58;

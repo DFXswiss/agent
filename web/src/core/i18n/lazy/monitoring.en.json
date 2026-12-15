@@ -104,5 +104,20 @@
   "runners.page.title": "Who used how much – every person",
   "runners.page.search": "Search a person",
   "runners.sort.consumed": "Used most",
-  "runners.sort.name": "Name"
+  "runners.sort.name": "Name",
+  "start.heading": "Devices: net free",
+  "start.link": "Open monitoring",
+  "hours.title": "Used device capacity per hour",
+  "hours.intro": "The measured CPU of the sessions, Ubuntu VMs and CI runs per hour, in core hours: one core hour is one fully used CPU core for one hour.",
+  "hours.figure": "In this range",
+  "hours.person.title": "Per hour by person",
+  "hours.kind.title": "Per hour by kind",
+  "hours.kind.session": "Claude sessions",
+  "hours.kind.workvm": "Ubuntu VMs",
+  "hours.kind.ci": "CI",
+  "hours.rest": "{count} further people",
+  "hours.total": "Total",
+  "hours.failed": "The used device capacity per hour could not be read: {reason}",
+  "hours.pending": "The hours before {time} are still being computed and stay empty until then.",
+  "hours.pending.all": "The hours of this range are still being computed and stay empty until then."
 }

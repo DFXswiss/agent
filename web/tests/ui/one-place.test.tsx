@@ -197,11 +197,25 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/monitoring/CapacityCharts.tsx',
       'src/ui/screens/monitoring/EntityCharts.tsx',
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
+      // the used device capacity per hour (ADR-1291)
+      'src/ui/screens/monitoring/RunnerHoursCharts.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       'src/ui/subscriptions/HoursChart.tsx',
       'src/ui/subscriptions/WorkspaceHoursChart.tsx',
     ],
     reason: 'the chart building block (it shows the series it is given)',
+  },
+  // the device capacity on the start page (ADR-1291): by the owner's order of 2026-12-15 ("das sind die 2 wichtigsten
+  // Kernmarken") the devices' course of net free and the hourly charts of the used device capacity stand on the start
+  // page as well, from the same components, routes and range switch as on the monitoring page
+  CapacityChart: {
+    modules: ['src/ui/screens/monitoring/CapacityCharts.tsx', 'src/ui/screens/monitoring/StartDeviceCapacity.tsx'],
+    reason:
+      'the course of the free device capacity on the monitoring page (closed until asked for) and, by the ' +
+      "owner's order of 2026-12-15, open on the start page while the hub has `start_device_capacity` on (ADR-1291): " +
+      'one component with the same read of `GET /v1/monitoring/capacity` and the same range switch; below it the ' +
+      'hourly charts of the used device capacity (`RunnerHoursCharts`) the same way, on the monitoring page and on ' +
+      'the start page',
   },
   NetFreeChart: {
     modules: ['src/ui/screens/home/NetFreeScreen.tsx', 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],

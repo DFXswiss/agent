@@ -2252,6 +2252,7 @@ agent-platform monitoring --org <org_id>                         # devices, VMs,
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform monitoring --org <org_id> --capacity --range 24h      # free device capacity over time, per device
 agent-platform monitoring --org <org_id> --runner-usage --range 7d   # runner capacity per person (core-seconds)
+agent-platform monitoring --org <org_id> --runner-hours --range 24h  # used device capacity per hour, by person and kind
 agent-platform audit                                             # your user's security activity
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
 agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T23:59:59.999Z   # a time window
@@ -2285,6 +2286,10 @@ the devices counted per step (`available`) and per device its own free percent (
 hub cut its device list, `device_points` false when more devices are listed than the chart draws lines for, each
 device's `points` then empty); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
 work VMs with the mean cores and the share (`people`, most first) and the `total`, null where nothing was measured.
+`monitoring --runner-hours` (while the hub has `start_device_capacity` on) gives per UTC hour of the range everybody's
+core-seconds (`hours`), one line per kind (`kinds`: `session`, `workvm`, `ci`) and the people of the start page's bars
+(`people`: all while at most four used capacity, else the three who used most and `people_rest`, with `people_count`);
+an hour before `complete_from` has null figures.
 `platform fleet` gives each VM its
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
 since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole

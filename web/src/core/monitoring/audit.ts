@@ -275,6 +275,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.monitoring.capacity',
   'read.monitoring.job',
   'read.monitoring.overview',
+  'read.monitoring.runner_hours',
   'read.monitoring.runner_usage',
   'read.monitoring.series',
   'read.monitors',

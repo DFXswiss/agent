@@ -227,6 +227,10 @@ def test_every_path_records_its_consumption_with_its_usd_equivalent(
         capacity_fields = {} if kind == "mac" else {"cpus": 4, "memory_mib": vm_size.memory_mib(4, vm_class)}
         body = {**hour, "vm_kind": kind, **fields, **capacity_fields}
         assert bill.runtime(session, 3_600_000, size=fields.get("size"), extra=body, valid=False) == ("ok", None)
+    # 20261215132200_runner_usage_hour: the CI VM is remembered at its first item, whoever bore it and whatever charged
+    with bill.hub.pool.connection() as connection:
+        found_ci = connection.execute("SELECT vm_id, session_id::text, seen_at FROM hub.ci_vm").fetchall()
+    assert found_ci == [("wvm-0a1b2c3e", session, now - timedelta(hours=1))]
     equivalent = _consumption(bill, task)["total"]["equivalent"]
     assert equivalent["unpriced"] == []
     found = {item["resource"]: item["amount_micro_usd"] for item in equivalent["resources"]}

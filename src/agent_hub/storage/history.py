@@ -648,6 +648,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the sums of the two-hour rollups per workgroup, person and kind, replaced only by their recomputation; the"
             " rollups are in metric_rollup_2h (monitoring.rollup.USAGE_FILL)",
         ),
+        "runner_usage_hour": (
+            "3c",
+            "the core-seconds of the 5-minute rollups per workgroup, UTC hour, person and kind, replaced only by their"
+            " recomputation; the rollups are in metric_rollup and metric_rollup_removed (monitoring.rollup.HOURS_FILL)",
+        ),
+        "runner_usage_hour_kind": (
+            "3c",
+            "the sums of runner_usage_hour per workgroup, UTC hour and kind, replaced only by their recomputation"
+            " (monitoring.rollup.HOUR_KINDS_FILL)",
+        ),
+        "ci_vm": (
+            "3c",
+            "a work VM the runtime items named a CI VM, written once and never changed; the items are counted in"
+            " reservation_counter (consumption.outbox.CI_VM)",
+        ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member_span": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),

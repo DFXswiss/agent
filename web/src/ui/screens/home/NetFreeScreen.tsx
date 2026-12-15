@@ -10,6 +10,9 @@
 // - below it "Net free over time", the course with the preview's sentences and the legend (`NetFreeChart` in its
 //   compact form): the general variant (no switch "Fable"), no milestones "When free again" and the control "Data
 //   table" out of sight until it has the keyboard focus - both stay on "My subscriptions" as they are;
+// - while the hub has `start_device_capacity` on (ADR-1291), the headings "Subscriptions: net free" above the figure
+//   and "Devices: net free" below the chart, with the devices' "Net free over time" and the hourly charts of the used
+//   device capacity (`StartDeviceCapacity`, a chunk of its own loaded only then);
 // - the overview of the tasks (`NetFreeTasks`): the hub's numbers of the situations, each a link to its sub-page.
 //
 // The figure and the chart come from the reads "My subscriptions" makes, with the same rights (`useSubscriptionsRead`:
@@ -20,8 +23,9 @@
 // user without a subscription the empty text of that page, and a locked session signs in again; the overview of the
 // tasks stands in each case. An address of the situation view of before (`?show=…`, `?by=person`) opens the sub-page
 // of that list, and `?new=1` "New task" of the workgroup the old composer preselected.
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { startDevicesOn } from '../../../core/monitoring/start-switch';
 import { overviewCounts } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE } from '../../../core/subscriptions/summary';
 import { Overview } from '../../calm/Overview';
@@ -31,11 +35,38 @@ import { useOrgView } from '../tasks/hooks';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { NetFreeChart, useFreeFigure, useSubscriptionsRead } from '../../subscriptions/NetFree';
 import { useTexts } from '../../subscriptions/texts';
+import { useStore } from '../../hooks/useStore';
+import { ChunkBoundary } from '../../lazy/ChunkBoundary';
+import { useAppEnv } from '../../shell/context';
 import { NetFreeTasks } from './NetFreeTasks';
+
+// the device capacity below the subscriptions (ADR-1291): a chunk of its own, loaded only while the switch is on
+const StartDeviceCapacity = lazy(() => import('../monitoring/StartDeviceCapacity'));
+
+/** The device capacity of `org` (ADR-1291), loaded on demand; a chunk that cannot be loaded says so in its place. */
+function Devices({ org }: { readonly org: string }) {
+  const { t } = useTexts();
+  return (
+    <ChunkBoundary
+      fallback={
+        <p className="text-sm text-red-800" role="alert" data-testid="home.devices.chunk-unavailable">
+          {t('app.screen-unavailable.title')}
+        </p>
+      }
+    >
+      <Suspense fallback={null}>
+        <StartDeviceCapacity org={org} />
+      </Suspense>
+    </ChunkBoundary>
+  );
+}
 
 export function HomeNetFreeScreen() {
   const { org } = useParams() as { readonly org: string };
   const { t } = useTexts();
+  const { app } = useAppEnv();
+  // the device capacity below the subscriptions, each part under its heading (ADR-1291)
+  const devices = useStore(startDevicesOn, app.store);
   const [search] = useSearchParams();
   // the range of the chart: the summary is read with its window (ADR-091 section 3c)
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
@@ -65,6 +96,11 @@ export function HomeNetFreeScreen() {
     <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4" data-testid="home.netfree">
       {/* the page's name for screen readers (one heading of level 1 per page); seen, the page needs none */}
       <h1 className="sr-only">{t('home.nav')}</h1>
+      {devices && (
+        <h2 className="text-lg font-semibold" data-testid="home.netfree.heading">
+          {t('subscriptions.start.heading')}
+        </h2>
+      )}
       <SubscriptionsLoadState {...state.load} />
       {page !== null && page.entries.size === 0 && (
         <p className="text-gray-700" data-testid="home.netfree.empty">
@@ -92,6 +128,7 @@ export function HomeNetFreeScreen() {
           }
         />
       )}
+      {devices && <Devices org={org} />}
       <NetFreeTasks org={org} />
     </main>
   );
