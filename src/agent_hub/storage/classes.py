@@ -47,7 +47,8 @@ The classes, in the order a run takes them:
   count for a rollup (`agent_hub.monitoring.rollup.RAN`) and were received no later than that rollup's
   `received_through`, the newest `received_at` the rollup pass took in (migration `20261214164822_narrow_archives`).
   A rollup whose `received_through` is later than the sample's `removed_at` less `LATE_COMMIT_SECONDS` was built after
-  the sample was pruned, or in the pruning pass itself; either way it took in no archived sample.
+  the sample was pruned, in the pruning pass itself, or by a pass that committed while the pruning pass waited for the
+  cursor's lock; in each case it took in no archived sample.
   A sample received after its bucket's rollup became final (also after a stalled pass) is not taken in. A rollup
   written before that column has none: whether it took a sample in is not known, so its samples are not in this class.
 - `sample-unrolled-expired`: archived raw samples no rollup took in as `sample-archive` knows it, taken more than
@@ -465,12 +466,10 @@ _BUILT_BEFORE = f"r.received_through <= t.removed_at - make_interval(secs => {LA
 """The rollup `r` ends at or below the sample `t`'s `removed_at` less the late-commit bound. A rollup a later pass
 writes is built from the samples live then and never took `t` in; its `received_through` is the earlier of that pass's
 start minus `LATE_COMMIT_SECONDS`, later than the bound, and the newest `received_at` of the counted samples it took in.
-That receipt is later than the bound when a counted sample (`rollup.ran`) received since the pass's cursor made the
-pass build the rollup; `touched` in `ROLLUP` is not filtered by `ran`, so a late sample of a stopped work VM can make a
-pass build a rollup of a bucket without one from older counted samples still live in it, whose receipt may lie below
-the bound, and this condition does not exclude such a rollup. A rollup a pass committed before the pruning pass's
-transaction began ends at that pass's start minus `LATE_COMMIT_SECONDS` at the latest, below
-the bound; one the pruning pass writes itself (or a pass that committed while the pruning pass waited for the cursor's
+Only a counted sample (`rollup.ran`) received since the pass's cursor less `LATE_COMMIT_SECONDS` touches a bucket
+(`rollup.ROLLUP`, #1279), and the cursor is at least the pruning pass's start, so that receipt is later than the bound
+too. A rollup a pass committed before the pruning pass's transaction began ends at that pass's start minus
+`LATE_COMMIT_SECONDS` at the latest, below the bound; one the pruning pass writes itself (or a pass that committed while the pruning pass waited for the cursor's
 lock) may end above it, but the trigger judged the sample against that rollup at its delete and copied it only when the
 rollup did not take it in."""
 _LIVE_TOOK_IN = (
@@ -494,8 +493,8 @@ def folded(rollups: tuple[str, ...]) -> str:
     archive of rollups in `rollups`) and, when none is archived, the live one (`_LIVE_TOOK_IN`).
     A bucket can have a second rollup over its life (the pass prunes rollups after 90 days, and builds a rollup for a
     later sample of a bucket that had none or whose rollup was pruned, whose `ts` the device chooses); such a rollup was
-    built after `t` was pruned and fails the upper bound whenever a counted sample received after the prune made the
-    pass build it (`_BUILT_BEFORE`).
+    built after `t` was pruned and fails the upper bound, because only a counted sample received after the prune makes
+    the pass build it (`_BUILT_BEFORE`).
     The trigger of migration `20261214164822_narrow_archives` judges the same sample at its delete against the rollup
     live then. A rollup without `received_through` (written before that column) counts as not known: its samples are
     not taken here, `unrolled_expired` takes them."""

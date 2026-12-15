@@ -136,12 +136,11 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
   (where `metric_rollup_removed` exists), else the live one -, the sample counts for a rollup (a stopped work VM's does
   not) and was received no later than that rollup's `received_through` (the newest receipt the rollup pass took in
   under its late-commit bound, migration `20261214164822_narrow_archives`).
-  A rollup built after the sample was pruned never took it in, and the class leaves it out when its `received_through`
-  is later than the sample's `removed_at` less the late-commit bound (300 s), as it is whenever a counted sample received
-  after the prune made the pass build it, also for a later rollup of the same bucket after the first was pruned at 90
-  days.
-  A late sample that does not count (a stopped work VM's) also makes the pass build a rollup of a bucket without one,
-  from older counted samples still live in it, and such a rollup may end below that bound.
+  A rollup built after the sample was pruned never took it in, and the class leaves it out: its `received_through` is
+  later than the sample's `removed_at` less the late-commit bound (300 s), also for a later rollup of the same bucket
+  after the first was pruned at 90 days.
+  Only a sample that counts touches its bucket for the rollup pass (#1279), so a rollup built after the prune always
+  took in a counted sample received after that bound.
   A rollup written before that column has none and counts as not known: its samples are not in this class.
 - `sample-unrolled-expired` (`metric_sample_removed`): archived raw samples no rollup took in, taken more than 90 days
   ago.

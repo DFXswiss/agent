@@ -15,8 +15,8 @@ Per bucket the rollup keeps
 The samples of a work VM that did not run (`RAN`) are left out: a bucket with only such samples has no rollup.
 
 `roll_up` is one pass of the job (`agent_hub.monitoring.jobs`), in one transaction: it locks the cursor row (one pass
-at a time across hub processes), recomputes from the raw rows every bucket touched by a sample received since the
-cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the table), moves the cursor to
+at a time across hub processes), recomputes from the raw rows every bucket touched by a sample that counts (`RAN`)
+received since the cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the table), moves the cursor to
 the start of its transaction and prunes raw rows older than 7 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
 short steps) and rollups older than 90 days. A pruned rollup moves to `hub.metric_rollup_removed` (rule E-66,
 migration `20261210092541_removed_archives`); of the pruned raw samples only those no rollup took in move to
@@ -191,10 +191,10 @@ transaction started before the newest one the pass read but committed after the 
 below this bound does the pass assume, as its cursor does, that every transaction has committed. A sample received
 later counts as not taken in until a later pass raises the bound; if its bucket is final by then, it is copied."""
 ROLLUP = (
-    "WITH touched AS (SELECT DISTINCT entity_kind, entity_id,"
-    " to_timestamp(floor(extract(epoch FROM ts) / 300) * 300) AS bucket"
-    " FROM hub.metric_sample WHERE received_at > (SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1)"
-    " - make_interval(secs => %(late)s))"
+    "WITH touched AS (SELECT DISTINCT n.entity_kind, n.entity_id,"
+    " to_timestamp(floor(extract(epoch FROM n.ts) / 300) * 300) AS bucket"
+    " FROM hub.metric_sample n WHERE n.received_at > (SELECT received_through FROM hub.metric_rollup_cursor"
+    f" WHERE id = 1) - make_interval(secs => %(late)s) AND {ran('n')})"
     f" INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, {', '.join(_UPDATED)})"
     " SELECT s.entity_kind, s.entity_id, t.bucket, (array_agg(s.device_id ORDER BY s.ts DESC))[1], count(*),"
     f" {', '.join(_VALUES)},"
@@ -208,6 +208,13 @@ ROLLUP = (
     f" {', '.join(f'{name} = EXCLUDED.{name}' for name in _UPDATED)}"
     " WHERE hub.metric_rollup.ts >= %(complete)s"
 )
+"""Only a sample that counts (`RAN`) touches its bucket: the rollup takes in only such samples, so a sample that
+does not count changes no rollup. A rollup the pass builds after a sample of its bucket was pruned therefore took in a
+counted sample received after the cursor less `LATE_COMMIT_SECONDS`, and its `received_through` is later than that
+pruned sample's `removed_at` less `LATE_COMMIT_SECONDS` (`agent_hub.storage.classes._BUILT_BEFORE`). Before #1279 a
+sample of a stopped work VM touched its bucket too and could make the pass build a rollup of a bucket without one from
+older counted samples still raw in it, which `sample-archive` then took as the rollup that took in an archived sample of
+that bucket."""
 
 
 SAMPLE_SECONDS = 15
