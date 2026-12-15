@@ -1877,6 +1877,95 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     );
   });
 
+  it('searches the merged pull requests, shows a failed "Load more" above them and leads to another workgroup', async () => {
+    const t = await taskWorld();
+    const one = await idOf('wg pulls obligations');
+    await t.world.batch(t.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    t.client.on(`GET /v1/scopes/${one}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    const merged = {
+      outcome: 'merged',
+      outcome_at: ENDED_AT,
+      obligation: { state: 'review', opened_at: ENDED_AT, fix: null },
+    };
+    const owed = { ...(await sealedRow(t, { task: TASK, ref: A })), ...merged };
+    // a link without details (no sealed body): no address to search
+    const bare = { ...(await sealedRow(t, { task: TASK, ref: B })), ...merged, tag: 'legacy-tag', sealed: null };
+    const later = { ...(await sealedRow(t, { task: TASK, ref: { repo: 'o/r', number: 4 } })), ...merged };
+    let fail = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      if (!target.includes('cursor=')) return { items: [owed, bare], next_cursor: 'c1' };
+      if (fail) throw new HubError('unavailable', 503);
+      return { items: [later], next_cursor: null };
+    });
+    t.client.on(`GET /v1/workgroups/${one}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls/obligations`);
+    await waitFor(() => expect([...shown()].sort()).toEqual(['', 'Org/App#7']));
+    // the search matches the address; the link without details has none
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '#7' } });
+    await waitFor(() => expect(shown()).toEqual(['Org/App#7']));
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    await waitFor(() => expect(shown()).toHaveLength(2));
+    // a failed further page stands above the rows already loaded, with "Try again"
+    const more = await screen.findByTestId('pulls.obligations.rows.load-more');
+    await waitFor(() => expect(more).toBeEnabled());
+    fireEvent.click(more);
+    const failed = await screen.findByTestId('pulls.error.list');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(within(screen.getByTestId('pulls.obligations.intro')).getByTestId('pulls.error.list')).toBe(failed);
+    expect(shown()).toHaveLength(2);
+    fail = false;
+    fireEvent.click(screen.getByTestId('pulls.reload'));
+    await waitFor(() => expect(screen.queryByTestId('pulls.error.list')).toBeNull());
+    const next = await screen.findByTestId('pulls.obligations.rows.load-more');
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+    await waitFor(() => expect(shown()).toHaveLength(3));
+    // the level bar of the workgroups the user reads leads to the same list of the other one
+    const levels = within(screen.getByTestId('pulls.obligations.intro')).getAllByTestId('pulls.level');
+    expect(levels.map((node) => node.dataset.wg)).toEqual([t.wg, one]);
+    expect(levels[1]).toHaveAttribute('href', `/o/${t.org}/w/${one}/pulls/obligations`);
+    fireEvent.click(levels[1]!);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${one}/pulls/obligations`));
+    expect(await screen.findByTestId('pulls.empty')).toBeInTheDocument();
+  });
+
+  it('shows the "being unlocked" line in place of the merged pull requests while the key is missing', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const owed = {
+      ...(await sealedRow(t, { task: TASK, ref: A })),
+      outcome: 'merged',
+      outcome_at: ENDED_AT,
+      obligation: { state: 'fix', opened_at: ENDED_AT, fix: null },
+    };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [owed], next_cursor: null }));
+    const reads = () => t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).length;
+    const keys = t.store.getState().orgs.byId[t.org]!.keys;
+    const setKeys = (value: typeof keys) =>
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: value } },
+      }));
+    act(() => {
+      setKeys(new Map());
+      setQueue(t.store, t.org, { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: 1 } });
+    });
+    mount(t, SCREEN, `/o/${t.org}/pulls/obligations`);
+    expect(await screen.findByTestId('unlocking')).toBeInTheDocument();
+    expect(screen.getByTestId('pulls.obligations.title')).toBeInTheDocument();
+    expect(screen.getByTestId('pulls.obligations.back')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.item')).toBeNull();
+    // nothing is read without the key
+    expect(reads()).toBe(0);
+    act(() => setKeys(keys));
+    expect(await screen.findByTestId('pulls.item')).toHaveAttribute('data-pull', 'Org/App#7');
+    expect(screen.queryByTestId('unlocking')).toBeNull();
+    expect(screen.getByTestId('pulls.obligation.label')).toHaveAttribute('data-state', 'fix');
+  });
+
   it("counts every open pull request with the hub's figures, not only the loaded page", async () => {
     // the owner's order of 2026-12-14: no "of the pull requests loaded so far" while the hub sends its figures
     const t = await taskWorld();
