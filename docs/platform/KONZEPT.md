@@ -3449,7 +3449,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Grösse gibt es nicht.
      Es gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM und bekommt genau das.
      **Geändert durch [E-84](#e-84)** (2026-12-14): Kerne und RAM sind nicht mehr unabhängig frei wählbar.
-     Der Kunde wählt nur die Anzahl Pakete zu 1 Kern und 2 GiB, 1, 2, 4, 8 oder 12; jede Anforderung, auch die einer Session-VM und eines CI-Laufs, nennt die Kerne, und die VM hat genau diese Kerne, zweimal so viele GiB RAM (mit 12 Kernen in der Klasse M6 allen RAM des Geräts, [E-84](#e-84) Punkt 12) und fünfzehnmal so viele GiB Festplatte.
+     Der Kunde wählt nur die Anzahl Pakete zu 1 Kern und 2 GiB, 1, 2, 4, 8 oder 12; die einzige Grössenangabe jeder Anforderung, auch der einer Session-VM und eines CI-Laufs, ist die Anzahl Kerne, ohne sie 1 Kern ([E-84](#e-84) Punkt 2).
+     Die VM hat genau diese Kerne, zweimal so viele GiB RAM (mit 12 Kernen in der Klasse M6 allen RAM des Geräts, [E-84](#e-84) Punkt 12) und fünfzehnmal so viele GiB Festplatte.
   2. **Obergrenze.**
      Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.
      Wer mehr
@@ -3710,7 +3711,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-84"></a>
 
-### E-84 – VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM: die Grössen 1, 2, 4, 8 und 12 Kerne, jede Anforderung nennt die Kerne
+### E-84 – VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM: die Grössen 1, 2, 4, 8 und 12 Kerne, die einzige Grössenangabe sind die Kerne, ohne sie 1 Kern
 
 - **Datum:** 2026-12-14
 - **Regel:**
@@ -3725,9 +3726,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Auf Geräten der Klasse M6 wird sie nicht überbucht: Die Festplatten aller VMs, die ein solches Gerät vergibt, passen zusammen auf das Gerät (zur Klasse M5 Punkt 11).
      Herleitung der 15 GiB (Messung auf dem Mac Mini M6 der Plattform, 2026-12-14): eine SSD von 256 GB gibt etwa 245 GB = 228 GiB; 12 × 15 = 180 GiB lassen 48 GiB (etwa 52 GB) für macOS, Images und den Runner.
      15 GiB ist die grösste ganze Zahl mit sicherer Reserve: 16 GiB liessen nur 36 GiB, ohne Platz für ein macOS-Update, und 20 GiB je Paket (240 GiB) passten nicht ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D3).
-  2. **Jede Anforderung nennt die Kerne.**
-     Wer eine VM anfordert, nennt immer die Anzahl CPU-Kerne N; RAM und alles Übrige ergeben sich daraus.
-     Eine Anforderung ohne Kerne, mit einer Zahl, die nicht in der Grössentabelle der Klasse steht, oder mit einem RAM oder einer Festplatte, die nicht zu dieser Grösse gehören, wird abgelehnt; es gibt keine Rundung, keinen Ausweichwert und keine Voreinstellung für eine Anforderung.
+  2. **Die einzige Grössenangabe sind die Kerne; ohne sie 1 Kern.**
+     Die einzige Grössenangabe einer Anforderung ist die Anzahl CPU-Kerne N; RAM und alles Übrige ergeben sich daraus.
+     Eine Anforderung mit einer Zahl, die nicht in der Grössentabelle der Klasse steht, mit einem Grössennamen oder mit einem RAM oder einer Festplatte, die nicht zu dieser Grösse gehören, wird sofort abgelehnt; es gibt keine Rundung und keinen Ausweichwert.
+     Voreinstellung (Entscheid des Auftraggebers vom 2026-12-15, in seinen Worten: „wenn man nichts mitgibt bekommt man 1 Kern“): Eine Anforderung einer VM, die keine Grösse nennt (keine Kerne und keine Ressourcen-Deklaration), bekommt 1 Kern, bei jedem Gast; der Hub gibt diesen Wert vor, das Gerät wendet ihn nur an ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Addendum 2026-12-15).
   3. **Alle Arten gleich.**
      Session-VM, Arbeits-VM, Test-VM, Browser-VM, die VM eines Subagenten, vorbereitete VMs eines Pools und CI-Läufe für GitHub werden in diesem Punkt identisch behandelt.
   4. **Die grösste passt auf die Mindesthardware.**
@@ -4487,7 +4489,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
     Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach gescheitertem Fortsetzen auf einem anderen Gerät: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
 - Regel / Stelle: [E-79](#e-79), [E-84](#e-84) Mindesthardware und Preis
-  - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine Grösse aus der Tabelle ihrer Klasse (M6: 1, 2, 4, 8, 12 Kerne; M5: 1, 2, 4, 8, 16), und jede Anforderung nennt die Kerne.
+  - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine Grösse aus der Tabelle ihrer Klasse (M6: 1, 2, 4, 8, 12 Kerne; M5: 1, 2, 4, 8, 16); die einzige Grössenangabe einer Anforderung sind die Kerne, ohne sie 1 Kern ([E-84](#e-84) Punkt 2).
     Die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys nennt ihre Kerne (`cpus`, Pull Request #1173: `platform` 8, `legacy` 8, `static` 4, `web` 8; Grössen, die jede Klasse anbietet, sodass jeder Check auf jeder Geräteklasse läuft, E-78).
     Kein Gerät wird auf die Mindesthardware geprüft (E-79 Punkt 3); der Preis hängt nicht von der Chip-Generation ab (E-79 Punkt 5).
     Die Preisliste vom 2026-12-14 (0,072 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-84 Punkt 5).

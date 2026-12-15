@@ -1163,7 +1163,8 @@ the room takes now (derived from the bytes; the free slots follow the RAM only, 
 **Disk (ADR-1085 D3, not overbooked on the sold class):** on a device of the sold class (`M6`) the disks of every VM of the device that is not deleted plus the disk of a new VM stay within the size of the VM volume less `HOST_DISK_RESERVE_GIB` = 40 GiB (`vm.capacity.disk_room_gib`).
 On a device of a class that is not sold (`M5`, the operator's own) there is no such bound and the disk checks of before stay: a clone needs the former 20 GiB of free disk, and the work VM quota counts the former disks (`vm_size.former_disk_gib`), so such a device holds at least as many VMs at once as before the packages (owner rule of 2026-12-14).
 Every VM counts: workgroup VMs in the pool, assigning, running, stopping or stopped, work, test, browser, login and CI VMs and work VM pool entries, each with 15 GiB per core; a workgroup VM row from before the packages counts with its former 20 GiB (`LEGACY_VM_DISK_GIB`).
-Clones and pool VMs in flight count until their row exists.
+A stopped workgroup VM cannot grow and counts only with the GiB its instance really allocated, at most its disk (`vm.capacity.booked_disk_gib`, ADR-1085 D3 addendum of 2026-12-15); its restart books the rest of its disk against the same room (`VmManager._restart_disk`), and an instance that cannot be measured counts with its whole disk.
+Clones and pool VMs in flight count until their row exists, and the growth a restart books counts until the restart ended, in the room of every area (`Admission.pending_disk`, which the work VMs' `disk_room_of` counts as well).
 The VM volume is the one of `$LIMA_HOME`, measured as its APFS container, which the volume of the work VM slot homes shares.
 The reserve covers what the host keeps on that volume: macOS (about 20 GB), the golden and work VM images (about 4 GiB each really used), the store, logs, context checkpoints and a macOS update.
 With it the smallest sold device, a Mac mini M6 with a 256 GB SSD (228 GiB), keeps 188 GiB, so its 12 packages of 15 GiB (180 GiB) always fit; an M5 Mac Studio with 1 TB (931 GiB) keeps 891 GiB, enough for 36 cores even at 24 GiB per core (864 GiB; the ratio of M5 is open, for the time being the one of M6).
@@ -1665,6 +1666,9 @@ use it up to 100 %.
   (`vm.lifecycle.SLOT_WAIT_S`, `runner.vm.slot_wait`), outside the workgroup's lock, so the workgroup's resumes and
   starts on a VM with room go on meanwhile (Release 44, 2026-12-02: a golden build refused three starts for 30 s with
   two-thirds of the RAM free).
+  A refusal `disk` by the disk booking (`disk_room_gib=`, §3.4) does not pass on its own and is not waited for (`vm.lifecycle.LastingRefusal`): the session fails at once (2026-12-15: a subagent waited 60 s for it and then ended as `failed`).
+  The hub places the next attempt of a main session; a refused child session ends `failed`, and a next attempt for it is the follow-up pull request 1310.
+  A start refused for capacity names the step and the resource in the `details` of its `session.status` event (`step` `vm`, `capacity`, `cause`; `sessions.failure.vm_details`).
   No host check of a new main session runs before it any more (§3.3, ADR-819 §8).
   Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
   `idle_cores= starting_cores= reserve_cores= need_cores= cores= source=` (cpu, a work, browser, test or CI VM only), `disk_free_mib= need_mib=` (disk), `need_mib= room_mib= room_now_mib= used_mib= promised_mib=
@@ -2298,7 +2302,7 @@ the relay's part defines.
    the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
    A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
    are let go: the Deliverer refuses it like every ending session, so no prompt is handed over after the decision; the hub
-   holds the task's new prompts back meanwhile (also after `AGENT_HUB_CAPACITY_MOVE` went off) and the next main session
+   holds the task's new prompts back meanwhile and the next main session
    takes them, after the cut turn it repeats, unless a person asked to stop the session (`session.control` `stop`): then its
    end creates no next session, so a prompt creates the next main session at once (03-api.md §4.6.3).
 
@@ -2778,8 +2782,8 @@ Deltas of different subscriptions are not merged.
 Until ADR-631 everything of a task stayed on the device of its main session except after a device failure (ADR-087).
 The hub now also moves a task off a device that works but is short of room while another device has room (03-api.md
 §4.6.2, §4.6.3, §4.6.5).
-Only while the hub sends `capacity_move` in the device state (it does so behind
-`AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 of ADR-631 is merged); before that the runner answers
+Only while the hub sends `capacity_move` in the device state (every hub of ADR-1284 does, the former hub switch
+`AGENT_HUB_CAPACITY_MOVE` is gone); to an older hub without it the runner answers
 nothing and sends nothing of this section - except that it answers the release request of a hub that sends
 `queue_move` (every hub from ADR-953 on: it asks only for the move of a task whose work VM start is stuck, decision
 4; nothing else of this section).
@@ -5607,11 +5611,10 @@ It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold f
   preference; full, not measured, of an older size or of an older golden, the child gets another VM of the workgroup
   (running with room, restarted, or new).
   That is the choice within its
-  parent's device; the device itself is the hub's (ADR-631 §7, only with `AGENT_HUB_CAPACITY_MOVE=1`): the parent's
-  device while it is not short and has room for the child, else a device with room, else the parent's device as
+  parent's device; the device itself is the hub's (ADR-631 §7, always since ADR-1284): the parent's
+  device while it has room for the child and is not strained, else the least strained device with room, else the parent's device as
   before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
-  the scheduler's candidates and so has no room, and with the switch off a child starts on its parent's device also
-  when it is closed; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
+  the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
   A child placed on another device is reached through the hub (a child on another
   device, below).
@@ -5720,8 +5723,7 @@ It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold f
   `get_subagent_result`.
 - Full session in every respect: own events, terminal, hooks, audit, metrics; visible in the web as a child (at any
   depth).
-- **A child on another device** (ADR-631 §7; the hub places one only while it runs with `AGENT_HUB_CAPACITY_MOVE`,
-  and lists it and takes its items whatever the switch): the hub may place the child on another device with room (the registration answers `child_elsewhere`).
+- **A child on another device** (ADR-631 §7; always since ADR-1284): the hub may place the child on another device with room (the registration answers `child_elsewhere`).
   The parent's device keeps
   it as `runner.remote_child`, not as a session row, so nothing of the above reaches it there
   (`subagents/remote.py`): the request succeeds with `{session_id}` once the hub lists the child started, and fails

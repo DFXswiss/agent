@@ -8,10 +8,20 @@ the keychain. macOS: the generic password `Claude Code-credentials` through `sec
 at once and never stored, sent, logged or printed. A parse failure is `claude_login_missing` without any content.
 
 Storing: a `claude_subscription` record (04-crypto.md section 4.4) with the body
-`{"token", "email": null, "kind": "login_token"|"setup_token", "expires_at"?}`, encrypted under the user's newest
+`{"token", "email", "kind": "login_token"|"setup_token", "expires_at"?}`, encrypted under the user's newest
 verified `CK` and signed by the identity as author, `PUT /v1/me/credentials/claude_subscription` with
 `expected_version`. A `login_token` never replaces a `setup_token` record (nor a record the tool cannot read) unless
 `replace`; a `409 version_conflict` is retried once on the re-read record.
+
+The address (`email`) is the account's the token belongs to: the address the profile endpoint names for the token
+(`account.email`, below); without one, for a login token, the address of the local Claude Code login
+(`oauthAccount.emailAddress` of `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`; only `emailAddress` and
+`accountUuid` are taken, read-only) when the endpoint refused the token or names the same account
+(`accountUuid`); null when neither knows it - a setup token, whose account the endpoint never names. `sync` writes an
+unchanged token again once while the stored record has no address and the local login knows one - and only when that
+write gets an address and the profile endpoint names the account (a refused profile would drop the hub's
+`account_ref`), else it is `unchanged` (no write in every round) -, so a record stored without it gets it on the next
+sync without a person acting; every new token is written with the address read anew.
 
 The account (HOT-39, ADR-081 section 8): when the record is about to be written, the tool reads the provider's profile
 endpoint with the token (`AGENT_PLATFORM_ANTHROPIC_PROFILE_URL`, default `PROFILE_URL`; the headers, time window and
@@ -52,7 +62,7 @@ from typing import Any
 import httpx
 
 from agent_platform.account import Account
-from agent_platform.credentials import Guard, put_record
+from agent_platform.credentials import Guard, is_email, put_record
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home, keychain_available, run_security, security_program
 from agent_runner.crypto.encoding import format_time
@@ -74,10 +84,47 @@ PROFILE_ENV = "AGENT_PLATFORM_ANTHROPIC_PROFILE_URL"
 DUPLICATE = "subscription_duplicate_account"
 
 
+ACCOUNT_FILE = ".claude.json"
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
 def credentials_file(environ: Mapping[str, str]) -> Path:
     configured = environ.get("CLAUDE_CONFIG_DIR", "")
     base = Path(configured) if configured else Path.home() / ".claude"
     return base / ".credentials.json"
+
+
+def account_file(environ: Mapping[str, str]) -> Path:
+    """Where Claude Code keeps the account of its login: `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`."""
+    configured = environ.get("CLAUDE_CONFIG_DIR", "")
+    return (Path(configured) if configured else Path.home()) / ACCOUNT_FILE
+
+
+@dataclass(frozen=True)
+class LocalAccount:
+    """The account of the local Claude Code login: its address and its `account_ref` (None: not known)."""
+
+    email: str | None
+    account_ref: str | None
+
+
+def local_account(environ: Mapping[str, str]) -> LocalAccount:
+    """`oauthAccount` of the local Claude Code login (module docstring): only `emailAddress` and `accountUuid` are
+    taken; a missing or malformed file or field is not known."""
+    try:
+        document: Any = json.loads(account_file(environ).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return LocalAccount(None, None)
+    found = document.get("oauthAccount") if isinstance(document, dict) else None
+    document = None
+    if not isinstance(found, dict):
+        return LocalAccount(None, None)
+    email, uuid = found.get("emailAddress"), found.get("accountUuid")
+    uuid = uuid.lower() if isinstance(uuid, str) else None
+    return LocalAccount(
+        email if is_email(email) else None,
+        accounts.account_ref(uuid) if uuid is not None and _UUID_RE.fullmatch(uuid) else None,
+    )
 
 
 def parse_login(text: str) -> tuple[str, int]:
@@ -130,10 +177,14 @@ def _guard(replace: bool, only_changed: bool) -> Guard:
 
     def decide(body: Mapping[str, Any], record: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
         readable_login = current is not None and current.get("kind") == LOGIN_TOKEN
+        email = None if current is None else current.get("email")
         if record is not None and not replace and body["kind"] == LOGIN_TOKEN and not readable_login:
-            return {"stored": False, "reason": "setup_token_kept"}
-        if only_changed and current is not None and current.get("token") == body["token"]:
-            return {"stored": False, "reason": "unchanged"}
+            return {"stored": False, "reason": "setup_token_kept", "email": email}
+        # the same token again: written once more only to give a stored record without an address the one the local
+        # login knows now (module docstring)
+        same = only_changed and current is not None and current.get("token") == body["token"]
+        if same and (email is not None or body["email"] is None):
+            return {"stored": False, "reason": "unchanged", "email": email}
         return None
 
     return decide
@@ -157,8 +208,22 @@ def profile_client() -> httpx.Client:
     return httpx.Client(timeout=OAUTH_TIMEOUT_S, follow_redirects=False, trust_env=False)
 
 
-def read_account(environ: Mapping[str, str], token: str) -> str | None:
-    """`account_ref` of the account behind `token` (module docstring); None when the endpoint refuses the token."""
+@dataclass(frozen=True)
+class Named:
+    """What the profile endpoint names for a token: the account's `account_ref` and its address (None: none)."""
+
+    account_ref: str
+    email: str | None
+
+
+def _profile_email(document: object) -> str | None:
+    account = document.get("account") if isinstance(document, dict) else None
+    found = account.get("email") if isinstance(account, dict) else None
+    return found if is_email(found) else None
+
+
+def read_profile(environ: Mapping[str, str], token: str) -> Named | None:
+    """The account behind `token` (module docstring); None when the endpoint refuses the token."""
     sent = oauth_headers(token)
     try:
         with profile_client() as client:
@@ -170,12 +235,27 @@ def read_account(environ: Mapping[str, str], token: str) -> str | None:
     if response.status_code in (401, 403):
         return None
     try:
-        found = accounts.ref_of(response.json()) if response.status_code == 200 else None
+        document = response.json() if response.status_code == 200 else None
     except ValueError:
-        found = None
+        document = None
+    found = accounts.ref_of(document)
     if found is None:
         raise PlatformError("claude_account_unreadable")
-    return found
+    return Named(found, _profile_email(document))
+
+
+def email_of(named: Named | None, local: LocalAccount | None) -> str | None:
+    """The address of the record (module docstring): the profile's; else the local login's (`local`, only for a login
+    token) when the endpoint refused the token or names the same account; else None."""
+    if named is not None and named.email is not None:
+        return named.email
+    if local is None or local.email is None:
+        return None
+    return local.email if named is None or named.account_ref == local.account_ref else None
+
+
+class _Unchanged(Exception):
+    """The same token would be written again without an address (`store`): nothing is written."""
 
 
 def _duplicate(token: str, account_ref: str | None) -> PlatformError:
@@ -192,29 +272,50 @@ def store(
     replace: bool,
     only_changed: bool = False,
     refused: Refusal | None = None,
+    local: LocalAccount | None = None,
 ) -> dict[str, Any]:
-    """Write the record with the account behind its token (module docstring); `subscription_duplicate_account` when
-    the hub refuses the account, or when it is the account of `refused` (then the hub is not asked)."""
+    """Write the record with the account behind its token and that account's address (module docstring; `local`: the
+    local login a login token was read from); `subscription_duplicate_account` when the hub refuses the account, or
+    when it is the account of `refused` (then the hub is not asked)."""
     token = str(body["token"])
     named: list[str | None] = []
+    rules = _guard(replace, only_changed)
+    refill = [False]
+
+    def guard(new: Mapping[str, Any], record: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        skipped = rules(new, record, current)
+        # the same token passed the guard only to get an address (`_guard`): written only when it gets one
+        refill[:] = [skipped is None and only_changed and current is not None and current.get("token") == token]
+        return skipped
 
     def fields() -> dict[str, Any]:
-        found = read_account(environ, token)
-        named.append(found)
-        if refused is not None and found is not None and found == refused.account_ref:
-            raise _duplicate(token, found)
-        return {} if found is None else {"account_ref": found}
+        found = read_profile(environ, token)
+        ref = None if found is None else found.account_ref
+        named.append(ref)
+        if refused is not None and ref is not None and ref == refused.account_ref:
+            raise _duplicate(token, ref)
+        email = email_of(found, local)
+        # a refill writes only with an address and only while the profile names the account: a refused profile would
+        # write the version without `account_ref` and drop the hub's naming of the account (HOT-39)
+        if refill[0] and (email is None or found is None):
+            raise _Unchanged
+        # asked for right before the body is sealed (`credentials.put_record`): the address goes into this version
+        body["email"] = email
+        return {} if ref is None else {"account_ref": ref}
 
     try:
-        return put_record(account, KIND, body, _guard(replace, only_changed), fields)
+        result = put_record(account, KIND, body, guard, fields)
+    except _Unchanged:
+        return {"stored": False, "reason": "unchanged", "email": None}
     except PlatformError as error:
         if error.fields.get("hub_error") != DUPLICATE:
             raise
         raise _duplicate(token, named[-1]) from None
+    return result if "email" in result else {**result, "email": body["email"]}
 
 
-def login_body(token: str, expires_ms: int) -> dict[str, Any]:
-    return {"token": token, "email": None, "kind": LOGIN_TOKEN, "expires_at": expiry_text(expires_ms)}
+def login_body(token: str, expires_ms: int, email: str | None = None) -> dict[str, Any]:
+    return {"token": token, "email": email, "kind": LOGIN_TOKEN, "expires_at": expiry_text(expires_ms)}
 
 
 def connect(
@@ -228,8 +329,9 @@ def connect(
     token, expires = current_login(environ, int(time.time() * 1000))
     if refused is not None and token_digest(token) == refused.token:
         raise _duplicate(token, refused.account_ref)  # the same token again: neither the provider nor the hub is asked
-    body = login_body(token, expires)
-    result = store(account, body, environ, replace=replace, only_changed=only_changed, refused=refused)
+    local = local_account(environ)
+    body = login_body(token, expires, local.email)
+    result = store(account, body, environ, replace=replace, only_changed=only_changed, refused=refused, local=local)
     return {**result, "kind": LOGIN_TOKEN, "expires_at": expiry_text(expires)}
 
 
