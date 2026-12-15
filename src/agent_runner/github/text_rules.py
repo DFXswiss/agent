@@ -245,8 +245,8 @@ _REPORTED = re.compile(rf"{_ONE_RUN}(?:{_JOIN}(?:{_ONE_RUN}|{_NUMBER_ONLY}))*{_L
 """A result that belongs to the run(s) named right before it: `Review 1: no defects`, `Review 1 (Model A) found 3
 findings`, `Review 1 and Review 2 found no defects`, `Reviews 1 and 2: no defects`, `First review approved`. Found
 with `_reported`, never with a plain `finditer`."""
-_RUN_AT = re.compile(rf"\b(?=(?:{_FIRST_RUN}|{_SECOND_RUN})\b)", re.IGNORECASE)
-"""Where `_REPORTED` can start: before a run's name."""
+_RUN_AT = re.compile(rf"\b(?=({_FIRST_RUN}|{_SECOND_RUN})\b)", re.IGNORECASE)
+"""Where `_REPORTED` can start: before a run's name, which group 1 captures (its end is where the aside may follow)."""
 _RUN_NAME = re.compile(rf"\b(?:{_FIRST_RUN}|{_SECOND_RUN})\b", re.IGNORECASE)
 """A run's name in a chain of `_REPORTED`, without its aside."""
 _NUMBER = re.compile(r"[12]\b")
@@ -1006,13 +1006,11 @@ def _reported(line: str) -> Iterator[tuple[int, int]]:
     asides = _asides(line)
     ends: dict[int, int | None] = {}
     end = 0
-    for at in (start.start() for start in _RUN_AT.finditer(line)):
+    for start in _RUN_AT.finditer(line):
+        at = start.start()
         if at < end:
             continue
-        name = _RUN_NAME.match(line, at)
-        if name is None:  # never: _RUN_AT found a name here
-            continue
-        for way in _ways(line, name.end(), asides):
+        for way in _ways(line, start.end(1), asides):
             found = _rest(line, way, asides, ends)
             if found is not None:
                 end = found
