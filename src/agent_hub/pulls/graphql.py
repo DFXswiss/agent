@@ -9,7 +9,9 @@ Two queries, each asking `rateLimit { remaining resetAt }` (the guard of `github
   the default branch;
 - `PULL_QUERY`: one pull request by number with every field the reader keeps, a page of 100 of its comments (with
   their bodies, which the reader parses for A38 reviews and does not keep) and a page of 100 check runs and commit
-  statuses of its head; the reader asks the next page of either while GitHub has one.
+  statuses of its head; the reader asks the next page of either while GitHub has one, and only of a list that has
+  one (`withComments`, `withContexts`): GitHub leaves the other list out of that answer, and `parse_pull` is told
+  which lists were asked.
 
 The parsers take GitHub's `data` and answer frozen dataclasses; a field missing or of another type than GitHub
 documents raises `AnswerInvalid` (the reader counts it like `invalid_answer` of the client), and so does a value a
@@ -541,7 +543,10 @@ def _state(node: Any) -> str:
     return "merged" if _bool(node, "merged") else "closed"
 
 
-def _comments(node: Any) -> tuple[tuple[Comment, ...], str | None]:
+def _comments(node: Any, asked: bool) -> tuple[tuple[Comment, ...], str | None]:
+    """The page of comments; none when it was not asked (GraphQL leaves a field out that `@include` did not take)."""
+    if not asked:
+        return (), None
     found = _get(node, "allComments")
     if found is None:
         return (), None
@@ -558,7 +563,10 @@ def _comments(node: Any) -> tuple[tuple[Comment, ...], str | None]:
     return comments, _optional_text(info, "endCursor") if _bool(info, "hasNextPage") else None
 
 
-def _contexts(node: Any) -> tuple[tuple[Check, ...], str | None]:
+def _contexts(node: Any, asked: bool) -> tuple[tuple[Check, ...], str | None]:
+    """The page of the head's check contexts; none when it was not asked, as `_comments`."""
+    if not asked:
+        return (), None
     found = _get(node, "head")
     if found is None:
         return (), None
@@ -577,10 +585,12 @@ def _review_decision(node: Any) -> str | None:
     return found if found in REVIEW_DECISIONS else None
 
 
-def parse_pull(node: Any) -> Pull:
-    """One pull request of `PULL_QUERY` (module docstring)."""
-    comments, comments_cursor = _comments(node)
-    checks, checks_cursor = _contexts(node)
+def parse_pull(node: Any, *, comments: bool = True, contexts: bool = True) -> Pull:
+    """One pull request of `PULL_QUERY` (module docstring), asked with `withComments` = `comments` and
+    `withContexts` = `contexts`. GraphQL leaves a field out of the answer whose `@include` was false, so a list that
+    was not asked is not parsed (no items, no cursor); a list that was asked and is missing makes the answer invalid."""
+    page_comments, comments_cursor = _comments(node, comments)
+    checks, checks_cursor = _contexts(node, contexts)
     labels = tuple(_cut(_text(label, "name"), 255) for label in _list(node, "labels", "nodes"))
     return Pull(
         number=_id(node, "number", top=NUMBER_MAX),
@@ -602,7 +612,7 @@ def parse_pull(node: Any) -> Pull:
         mergeable=_text(node, "mergeable"),
         rollup=_rollup(node),
         comment_count=_count(node, "comments", "totalCount"),
-        comments=comments,
+        comments=page_comments,
         comments_cursor=comments_cursor,
         checks=checks,
         checks_cursor=checks_cursor,

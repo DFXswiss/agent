@@ -421,7 +421,7 @@ Routes: `/settings`, `/settings/preferences`, `/settings/connections`, `/subscri
 - **Files:** `web/src/ui/screens/settings/`, `web/src/ui/settings/` except `sections/billing/` and
   `sections/org-skills/` (WP-3) and `sections/subscription-logins/` (#796),
   `web/src/ui/screens/platform-invites/`; catalogs `catalog/settings` (it also holds the title of the page
-  "Organization skills" of WP-3), `catalog/passkeys`, `catalog/push`, `catalog/github`, `catalog/mailboxes`,
+  "Organization skills" of WP-3), `catalog/passkeys`, `catalog/push`, `lazy/github`, `catalog/mailboxes`,
   `lazy/credentials`, `catalog/credentials-shell`, `lazy/platform-invites`, `catalog/platform-invitesnav`, `lazy/account`, `lazy/agents`,
   `lazy/pushview`, `lazy/mailbox`, `lazy/model`, `lazy/login-check`, `lazy/requests`, `lazy/telegram-bot`; specs `web/e2e/settings.spec.ts`, `passkeys.spec.ts`, `recovery-code.spec.ts`,
   `platform-invites.spec.ts`, `invite-platform.spec.ts`, `web/e2e/volume/settings.spec.ts`,

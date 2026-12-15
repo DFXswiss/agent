@@ -37,8 +37,8 @@
 -- - `metric_rollup` -> `metric_rollup_removed`: every rollup, as before, now with `received_through` (the archive gets
 --   the column, so it stays the twin of its live table).
 -- - `outbox_receipt`, `request_nonce`: nothing; the trigger and its function are dropped, the archive table stays and
---   this migration deletes none of its rows (a release that runs the drop or the classes `receipt-archive` and
---   `nonce-archive` of #1127 remove them).
+--   this migration deletes none of its rows (`20261215011719_empty_six_archives` empties it once, #1256; later rows
+--   the classes `receipt-archive` and `nonce-archive` of #1127 remove).
 -- - `attachment_object`, `attachment_chunk`, `context_object`: unchanged.
 --
 -- No stored row is deleted by this migration, no audit row is touched. It refuses to run unless
@@ -47,13 +47,16 @@
 -- migration would bring the six full-copy triggers back. With this check this migration is never applied before the
 -- restore, so the restore is never applied after it.
 --
--- Database states (`develop`'s chain: the drop `20261214104832`, the restore `20261214151831`, then this migration):
+-- Database states (the chain: the drop `20261214104832`, the restore `20261214151831`, this migration, then
+-- `20261215011719_empty_six_archives` of #1256):
 --
--- - production (drop and restore pending): this migration narrows the triggers of the archives the release leaves -
---   with their rows while `agent-hub migrate` records the drop without running it (`agent_hub.db.migrate.RECORDED_ONLY`,
---   #1224), empty when the same release runs the drop (#1256, the owner's decision of 2026-12-15);
+-- - production (drop recorded without running by `agent_hub.db.migrate.RECORDED_ONLY`, #1224; restore applied; the
+--   archives full): the same release empties the six archives (`20261215011719_empty_six_archives`, the owner's
+--   decision of 2026-12-15) and this migration narrows their copy triggers, so they do not refill at the old rate;
 -- - DEV and STG (the drop ran before the restore existed): the restore created the archives empty, this migration
---   narrows them.
+--   narrows them; where `20261215011719_empty_six_archives` was applied first, `agent-hub migrate` applies this older
+--   ID after it, with the same result: the emptying touches only archive rows and no trigger function, this migration
+--   deletes no row.
 --
 -- Idempotent: each step looks at the catalog first; a second run changes no trigger and takes no lock on a live table.
 --

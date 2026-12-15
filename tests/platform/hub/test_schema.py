@@ -376,9 +376,13 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # 20261214072516_work_logs)
         ("estimate_seconds", INT),
         ("remaining_seconds", INT),
+        # the rank in the one order of the organization (ADR-906 section 3, migration 20261214072649_boards)
+        ("rank", T),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
-    "task_counter": [("org_id", U), ("last", BI)],
+    # ... and the last head of its tasks with how far its heads run ahead of the clock, the source of the rank of a new
+    # task (ADR-906 section 3, migration 20261214072649_boards)
+    "task_counter": [("org_id", U), ("last", BI), ("rank_last", BI), ("rank_offset", BI)],
     # the combination a task is pinned to (ADR-1027, migration 20261212110500_agent_combinations)
     "task_combination": [
         ("task_id", U),
@@ -481,6 +485,40 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("task_id", U),
         ("org_id", U),
         ("assigned_at", TS),
+        ("ended_at", TS),
+    ],
+    # the boards of a topic with their columns and status map (ADR-906 section 3, migration 20261214072649_boards):
+    # IDs, codes, numbers and times; the names of a board and its columns and its quick filters are sealed
+    "board": [
+        ("id", U),
+        ("org_id", U),
+        ("topic_id", U),
+        ("mode", T),
+        ("swimlane", T),
+        ("position", INT),
+        ("version", INT),
+        ("created_by", U),
+        ("created_at", TS),
+        ("updated_by", U),
+        ("updated_at", TS),
+        ("archived_at", TS),
+    ],
+    "board_column": [
+        ("id", U),
+        ("board_id", U),
+        ("org_id", U),
+        ("position", INT),
+        ("wip_max", INT),
+        ("archived_at", TS),
+    ],
+    "board_column_status": [
+        ("id", U),
+        ("board_id", U),
+        ("column_id", U),
+        ("org_id", U),
+        ("status_id", U),
+        ("category", T),
+        ("added_at", TS),
         ("ended_at", TS),
     ],
     # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0096_task_pins): IDs and the
@@ -1288,6 +1326,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("role", T),
         ("source", T),
         ("at", TS),
+    ],
+    # the core pull requests a person ignores in their own reads (ADR-1035 amendment 1 as ADR-1137 re-keys it,
+    # migration 20261214222314_core_pull_ignore)
+    "core_pull_ignore": [
+        ("id", U),
+        ("org_id", U),
+        ("user_id", U),
+        ("core_pull_id", U),
+        ("created_at", TS),
+        ("removed_at", TS),
+        ("removed_by", U),
     ],
     # the stages of a merged core pull request and its revert (TASK-GLANCE, migration
     # 20261214173809_core_pull_stages)
@@ -2611,6 +2660,13 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_key_assign",),
             ("task_level",),
             ("task_number",),
+            # the rank and the boards (ADR-906 section 3, migration 20261214072649_boards: the head of a value, the
+            # value of a head, the rank of every insert from its organization's source, the status a task stands in on
+            # a board)
+            ("rank_head",),
+            ("rank_value",),
+            ("task_rank_assign",),
+            ("board_status_key",),
             ("task_status",),
             ("task_subtask_topic",),
             ("task_tree",),
@@ -2887,6 +2943,27 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
     found = [row[0] for row in rows if re.search(rf"\b{column}\b", row[0])]
     assert found, (table, column)
     return " ".join(found)
+
+
+@pytest.mark.parametrize(
+    ("table", "name", "definition"),
+    [
+        # ADR-906 section 3, migration 20261214072649_boards: the form of a rank, and the offset of an organization's
+        # heads below the number of heads (36^10), so the trigger's sum of the clock and the offset never passes bigint
+        ("task", "task_rank_form", "CHECK ((rank ~ '^[0-9a-z]{0,39}[1-9a-z]$'::text))"),
+        (
+            "task_counter",
+            "task_counter_rank_offset",
+            "CHECK (((rank_offset >= 0) AND (rank_offset < '3656158440062976'::bigint)))",
+        ),
+    ],
+)
+def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, definition: str) -> None:
+    rows = owner.execute(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = %s::regclass AND conname = %s",
+        (f"hub.{table}", name),
+    ).fetchall()
+    assert rows == [(definition,)]
 
 
 @pytest.mark.parametrize(
@@ -3234,6 +3311,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "topic_type",
             "topic_key_counter",
             "task_key",
+            "board",
+            "board_column",
+            "board_column_status",
             "milestone",
             "milestone_pr",
             "milestone_task",
@@ -3243,13 +3323,17 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "core_pull",
             "core_check",
             "core_review",
+            "core_pull_ignore",
             "core_pull_stage",
         ):
+            # a board and a column are archived, a status leaves a column by an ended row (E-66; ADR-906 section 3,
+            # migration 20261214072649_boards);
             # the stages of a merged core pull request are overwritten by the next check, every version kept by
             # hub.keep_row() (E-66; TASK-GLANCE, migration 20261214173809_core_pull_stages);
             # the current rows of the core repositories' pull requests are overwritten, every version kept by
             # hub.keep_row(), an unlisted repository or branch is marked (E-66; ADR-1137 section 4, migration
-            # 20261214110324_core_pulls);
+            # 20261214110324_core_pulls); an ignored core pull request is ended by a mark (migration
+            # 20261214222314_core_pull_ignore);
             # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
             # 20261211140635_renewal_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);

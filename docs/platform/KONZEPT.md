@@ -2557,7 +2557,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, unten): Anfrage-Nonces,
   Outbox-Quittungen, die Chunks eines Checkpoints, den ein neuerer derselben Session ablöst, und Rohmesswerte, die ihr
   Rollup aufgenommen hat, werden seither ohne Kopie gelöscht; die schon archivierten Zeilen löscht dieser Entscheid
-  nicht (in der Produktion löscht sie das Release, das `20261214104832_drop_unneeded_archives` ausführt, DFXswiss/agent#1256).
+  nicht (in der Produktion leert die sechs Archive das Release, das `20261215011719_empty_six_archives` ausführt,
+  DFXswiss/agent#1256, Entscheid vom 2026-12-15).
   `src/agent_hub/storage/history.py` nennt
   jede Tabelle des Hubs als erhalten oder ausgenommen mit Grund; ein Test erzwingt das.
   Speicher: ohne Löschen wächst
@@ -2592,11 +2593,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Rohmesswerte ohne Rollup (eine Arbeits-VM, die nicht lief, ein verspäteter Wert, ein Fenster ohne Rollup) kommen weiter ins Archiv und bleiben 90 Tage (Klasse `sample-unrolled-expired` von `agent-hub storage-cleanup`).
   - **Bleibt unter E-66:** Anhänge, Rollups, der letzte Checkpoint jeder Session, die Metadaten entfernter Objekte, `hub.row_history`, die Ereignisse und das Audit.
     Keine Audit-Zeile wird geändert oder entfernt; `audit verify` ist nicht berührt.
-  - **Umsetzung:** Die Migration `20261214164822_narrow_archives` ändert nur, was künftig ins Archiv kommt, und löscht keine gespeicherte Zeile; die schon gespeicherten Zeilen dieser Klassen entfernt das Werkzeug `agent-hub storage-cleanup` von Hand (DFXswiss/agent#1127) oder in der Produktion das Release, das den Abbau ausführt (DFXswiss/agent#1256).
+  - **Umsetzung:** Die Migration `20261214164822_narrow_archives` ändert nur, was künftig ins Archiv kommt, und löscht keine gespeicherte Zeile.
+    Die schon gespeicherten Zeilen der sechs Archive leert in der Produktion das Release, das `20261215011719_empty_six_archives` ausführt (DFXswiss/agent#1256, Ergänzung vom 2026-12-15 unten), sonst das Werkzeug `agent-hub storage-cleanup` von Hand (DFXswiss/agent#1127).
     Sie läuft nach `20261214151831_restore_archives` (DFXswiss/agent#1182), die die Archive überall wieder anlegt, wo sie fehlen, und verweigert den Lauf, solange diese nicht angewendet ist ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag B 2026-12-14).
-    Die Eingrenzung gilt für das, was ab ihrem Release ins Archiv kommt, gleich ob die Produktion ihre Archivzeilen behält (wenn `agent-hub migrate` `20261214104832_drop_unneeded_archives` nur vermerkt, DFXswiss/agent#1224) oder mit demselben Release löscht (DFXswiss/agent#1256); dann beginnen die Archive leer.
+    Beide Migrationen gehören in dasselbe Release: `20261215011719_empty_six_archives` leert die Archive einmal, diese Migration hält sie davon ab, im alten Mass (etwa 8,8 GB pro Tag, gemessen) wieder zu wachsen; in welcher Reihenfolge `agent-hub migrate` die beiden anwendet, das Ergebnis ist dasselbe.
     Rohmesswerte gelten als aufgenommen, wenn sie zählen und spätestens zum Zeitpunkt `metric_rollup.received_through` empfangen wurden, dem neuesten Empfang, den der Rollup ihres Fensters aufgenommen hat, unter der Spätcommit-Grenze des Laufs; ein Rollup ohne diesen Wert gilt als unbekannt.
     Die Grenze: `received_through` ist höchstens der Start des Laufs minus `LATE_COMMIT_SECONDS` (300 s), denn `received_at` ist der Start der schreibenden Transaktion, nicht ihr Commit (`agent_hub.monitoring.rollup.TAKEN_IN_THROUGH`).
+- **Ergänzt am 2026-12-15 – die Zeilen der sechs Archive werden gelöscht:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): „löschen“; der Entscheid nimmt zurück, was R2 erhalten hat (die Zeilen); den vollen Abbau führt die Produktion weiterhin nie aus (`RECORDED_ONLY`).
+    Der Entscheid fiel, nachdem in der Produktion gemessen gezeigt wurde, dass keine Seite und keine API des Hubs diese Zeilen liest, nur der Export einer Organisation.
+  - **Was:** eine Löschung gespeicherter Zeilen, vom Auftraggeber entschieden, einmal.
+    Die Migration `20261215011719_empty_six_archives` leert jedes der sechs Archive, das Zeilen hält, mit `TRUNCATE`: `context_chunk_removed` (50 GB), `metric_sample_removed` (2,1 GB), `request_nonce_removed` (1,5 GB), `outbox_receipt_removed` (1,1 GB); `attachment_chunk_removed` und `metric_rollup_removed` sind leer und bleiben unberührt.
+    Auf DEV und STG leert sie ein Archiv, das seit der Wiederherstellung Zeilen gesammelt hat, ebenso; ein leeres berührt sie nicht.
+  - **Bleibt:** die Metadaten entfernter Objekte (`context_object_removed`, `attachment_object_removed`), die Kopier-Trigger der Live-Tabellen, jede Live-Tabelle, `hub.row_history`, die Ereignisse und das Audit; die Audit-Kette wird nicht berührt und bleibt prüfbar (`agent-hub audit verify`).
+  - **Zurück** nur aus einer Kopie von vor der Migration, etwa dem Wiederherstellungspunkt des Releases ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §8).
 
 <a id="e-67"></a>
 

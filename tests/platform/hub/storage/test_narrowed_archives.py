@@ -1,12 +1,13 @@
 """U-HUB-storage: decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B 2026-12-14; migration
 `20261214164822_narrow_archives`, `agent_hub.storage.history.NARROWED_BY`).
 
-- the probe of a production release: `develop`'s whole chain (the drop `20261214104832`, the restore `20261214151831`,
-  this migration) on a database of production's shape (archives, full-copy triggers, rows): the triggers end narrowed,
-  this migration deletes no row, and the archive rows are what `agent-hub migrate` leaves with the drop (recorded only
-  by #1224's `RECORDED_ONLY`: every row stays; run once #1256 removed it: the six archives start empty); no live table
-  is rewritten or scanned, and a second run changes nothing and locks no live table. A drop recorded by hand keeps
-  every row; a database that ran the drop before (DEV, STG) gets empty archives, narrowed the same way;
+- the probe of a production release: the whole chain (the drop `20261214104832`, recorded only by #1224's
+  `RECORDED_ONLY`, the restore `20261214151831`, this migration and `EMPTIED_BY` of #1256) on a database of
+  production's shape (archives, full-copy triggers, rows): the triggers end narrowed, this migration deletes no row,
+  and the six archives are empty by `EMPTIED_BY`; no live table is rewritten or scanned, and a second run changes
+  nothing and locks no live table. Both orders - this migration in the same run before `EMPTIED_BY`, or late after it
+  - end in the same state. A drop recorded by hand ends the same way (without `EMPTIED_BY` it keeps every row); a
+  database that ran the drop before (DEV, STG) gets empty archives, narrowed the same way;
 - the order: the files rule refuses this migration without the restore's file, `agent-hub migrate` itself does not
   check a `requires` line (it applies an older restore after this migration), so the migration refuses to run before
   the restore;
@@ -50,12 +51,16 @@ from agent_hub.storage.history import (
     NARROWED_BY,
     NOT_ARCHIVED,
 )
+from tests.platform.hub.backup.support import fresh_database
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import insert_sample
+from tests.platform.hub.storage import test_emptied_archives as emptied
 from tests.platform.hub.storage.support import DEVICE, Store
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
 DROPPED_BY = "20261214104832_drop_unneeded_archives"
+EMPTIED_BY = "20261215011719_empty_six_archives"
+"""#1256 (the owner's decision of 2026-12-15): empties the six archives once; a newer ID than this migration's."""
 BULK = ("context_chunk", "attachment_chunk", "outbox_receipt", "metric_sample", "metric_rollup", "request_nonce")
 """The six live tables whose archives the drop removed and the restore created again."""
 ARCHIVES = (*(f"{table}_removed" for table in BULK), "context_object_removed", "attachment_object_removed")
@@ -166,7 +171,7 @@ def observed(owner: Connection, database: HubDatabase) -> tuple[set[str], set[st
 def directory(target: Path, *, leave_out: set[str]) -> Path:
     """The package migrations in `target` without `leave_out` and without every migration that requires one of them."""
     out = set(leave_out) | {item.stem for item in load_migrations() if set(leave_out) & set(item.requires)}
-    target.mkdir()
+    target.mkdir(parents=True)
     for path in sorted(MIGRATIONS.glob("*.sql")):
         if path.stem not in out:
             shutil.copy(path, target / path.name)
@@ -231,28 +236,21 @@ def recorded_drop(owner: Connection) -> list[tuple[Any, ...]]:
     return owner.execute("SELECT name FROM hub.schema_version WHERE version = 20261214104832").fetchall()
 
 
-def the_release_runs_the_drop(migrations: list[Any]) -> bool:
-    """Whether `agent-hub migrate` runs the drop when the restore is pending too: not while `migrate.recorded_only`
-    (#1224) names it, and yes once that is gone (#1256, the owner's decision of 2026-12-15). This change narrows the
-    triggers either way; what happens to the rows of before is the other change's."""
-    recorded = getattr(migrate, "recorded_only", None)
-    return recorded is None or migration(DROPPED_BY).version not in recorded(migrations)
-
-
 def after_the_release(migrations: list[Any]) -> dict[str, int]:
-    """The archive rows of `production` after a release with `migrations`: all six emptied when the drop runs, else
-    every row; the object archives keep theirs."""
-    if not the_release_runs_the_drop(migrations):
+    """The archive rows of `production` after a release with `migrations`: the six archives are empty when `EMPTIED_BY`
+    (#1256, the owner's decision of 2026-12-15) is among them, else every row stays (`agent-hub migrate` records the
+    drop without running it, #1224); the object archives keep theirs. This migration deletes no row either way."""
+    if EMPTIED_BY not in {item.stem for item in migrations}:
         return dict.fromkeys(ARCHIVES, 1)
     return {**{f"{table}_removed": 0 for table in BULK}, "context_object_removed": 1, "attachment_object_removed": 1}
 
 
 def test_a_production_release_narrows_the_archives_it_leaves(hub_db: HubDatabase, tmp_path: Path) -> None:
-    """The release as production takes it, without a step by hand: the restore and this migration run after the drop,
-    which `agent-hub migrate` records only (#1224: every archive row stays) or runs (#1256: the six archives start
-    empty); either way this migration narrows the triggers."""
+    """This migration arriving late: everything else first - the drop, which `agent-hub migrate` records only (#1224),
+    the restore and `EMPTIED_BY`, which empties the six archives - then this older ID alone, which narrows the
+    triggers and deletes no row (DEV, where `EMPTIED_BY` may be applied before this migration arrives)."""
     production(hub_db, tmp_path)
-    # up to the restore first (drop and restore in one run), to observe this migration alone on production's catalog
+    # every migration but this one first, to observe this migration alone on production's catalog
     restored = directory(tmp_path / "restored", leave_out={NARROWED_BY})
     assert run_migrate(hub_db.migrate_env(), directory=restored)[1] == 0
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
@@ -291,16 +289,62 @@ def test_one_run_of_the_whole_chain_narrows_the_archives_it_leaves(hub_db: HubDa
         assert recorded_drop(owner) == [("drop_unneeded_archives",)]
 
 
-def test_a_drop_recorded_by_hand_keeps_every_row_and_narrows(hub_db: HubDatabase, tmp_path: Path) -> None:
-    """A database whose drop row was inserted by hand (the former operator step of #1224's runbook) keeps every archive
-    row whatever `agent-hub migrate` does with a pending drop, and ends narrowed."""
+def test_a_drop_recorded_by_hand_ends_narrowed(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """A database whose drop row was inserted by hand (the former operator step of #1224's runbook) never runs the drop
+    and ends narrowed; its archive rows are what `EMPTIED_BY` leaves, and without it every row stays."""
     production(hub_db, tmp_path)
     operator_step(hub_db)
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert catalog(owner) == NARROWED
-        assert counts(owner) == dict.fromkeys(ARCHIVES, 1)
+        assert counts(owner) == after_the_release(load_migrations())
         assert recorded_drop(owner) == [("drop_unneeded_archives",)]
+    without = directory(tmp_path / "without_emptying", leave_out={EMPTIED_BY})
+    with fresh_database() as other:
+        production(other, tmp_path / "other")
+        operator_step(other)
+        assert run_migrate(other.migrate_env(), directory=without)[1] == 0
+        with other.connect(other.owner_role, autocommit=True) as owner:
+            assert catalog(owner) == NARROWED
+            assert counts(owner) == dict.fromkeys(ARCHIVES, 1)
+
+
+def state(connection: Connection) -> dict[str, Any]:
+    """What the two orders must agree on: the archive catalog and functions of this module, the full catalog of the
+    six archives and their copy triggers of `test_emptied_archives`, the archive rows and the applied versions."""
+    versions = connection.execute("SELECT version, name, checksum FROM hub.schema_version ORDER BY 1").fetchall()
+    return {
+        "catalog": catalog(connection),
+        "sources": sources(connection),
+        "counts": counts(connection),
+        "versions": versions,
+    }
+
+
+def test_both_orders_with_the_emptying_end_in_the_same_state(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """This migration's ID is older than `EMPTIED_BY`'s: one run applies this migration first; a database that applied
+    `EMPTIED_BY` before this migration arrived (DEV) applies it after. Both end in the same state."""
+    assert migration(NARROWED_BY).version < migration(EMPTIED_BY).version
+    production(hub_db, tmp_path / "one_run")
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        one_run = state(owner)
+        one_run_tables = emptied.tables(owner, hub_db)
+        one_run_live = emptied.live(owner, hub_db)
+    with fresh_database() as late:
+        production(late, tmp_path / "late")
+        first = directory(tmp_path / "late" / "first", leave_out={NARROWED_BY})
+        assert EMPTIED_BY in {path.stem for path in first.glob("*.sql")}
+        assert run_migrate(late.migrate_env(), directory=first)[1] == 0
+        with late.connect(late.owner_role, autocommit=True) as owner:
+            assert counts(owner) == after_the_release(load_migrations())  # emptied before this migration
+        assert run_migrate(late.migrate_env()) == (f"applied {len(load_migrations())}", 0)  # this migration alone
+        with late.connect(late.owner_role, autocommit=True) as owner:
+            assert state(owner) == one_run
+            assert emptied.tables(owner, late) == one_run_tables
+            assert emptied.live(owner, late) == one_run_live
+    assert one_run["catalog"] == NARROWED
+    assert one_run["counts"] == after_the_release(load_migrations())
 
 
 def test_a_database_that_ran_the_drop_ends_narrowed_with_empty_archives(hub_db: HubDatabase, tmp_path: Path) -> None:

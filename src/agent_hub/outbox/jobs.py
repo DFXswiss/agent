@@ -6,8 +6,8 @@ and deletes the receipts older than `RECEIPT_RETENTION` (1 h; 7 days before HOT-
 at the position stays - in batches of `PRUNE_BATCH`, each its own short transaction. A resend of a pruned `origin_seq`
 is answered `replayed` (`agent_hub.outbox.process`). A pruned receipt is deleted without a copy: the resend check reads
 only the live table (owner's decision B of 2026-12-14, migration `20261214164822_narrow_archives` dropped the copy
-trigger); `hub.outbox_receipt_removed` keeps the receipts archived before until a release runs
-`20261214104832_drop_unneeded_archives` (#1256, the owner's decision of 2026-12-15).
+trigger); `hub.outbox_receipt_removed` keeps the receipts archived before until
+`20261215011719_empty_six_archives` empties it (#1256, the owner's decision of 2026-12-15).
 """
 
 from __future__ import annotations

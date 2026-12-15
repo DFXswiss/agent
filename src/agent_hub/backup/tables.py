@@ -254,6 +254,11 @@ RULES: tuple[TableRule, ...] = (
     # numbers, so each topic's counter continues
     TableRule("topic_key_counter", ORG_ROWS),
     TableRule("task_key", ORG_ROWS),
+    # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
+    # to the workflow's status
+    TableRule("board", ORG_ROWS),
+    TableRule("board_column", ORG_ROWS),
+    TableRule("board_column_status", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
     # the combination each task of the org was created with (ADR-1027): it stays the task's for its whole life
@@ -297,6 +302,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
+    # the core pull requests a member ignores in their own reads (ADR-1035 amendment 1), after the pull requests
+    TableRule("core_pull_ignore", ORG_ROWS),
     # the stages of a merged core pull request and its revert (TASK-GLANCE), after the repository (foreign key)
     TableRule("core_pull_stage", ORG_ROWS),
     TableRule("core_pull_revert", ORG_ROWS, append_only=True),

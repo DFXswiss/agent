@@ -470,5 +470,9 @@ describe('the status groups of the task list', () => {
     expect(screen.queryByTestId('tasks.move.handle')).toBeNull();
     expect(screen.queryByTestId('tasks.move.menu')).toBeNull();
     expect(section('todo').className).toBe('flex min-w-0 flex-col gap-1');
+    // the list container renders exactly as before work management: no focus ring, not focusable
+    const list = screen.getByTestId('tasks.table');
+    expect(list.className).toBe('flex flex-col gap-2');
+    expect(list).not.toHaveAttribute('tabindex');
   });
 });

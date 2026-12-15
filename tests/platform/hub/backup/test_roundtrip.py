@@ -8,9 +8,9 @@ database: same log head, same scope heads, a new event continues its scope and t
 from __future__ import annotations
 
 import io
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -22,6 +22,7 @@ from agent_hub.audit.query import verify as verify_audit
 from agent_hub.backup.export import write_export
 from agent_hub.backup.restore import SESSION_STATEMENTS, restore
 from agent_hub.backup.tables import EXCLUDED, RULES
+from agent_hub.boards import rank
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.pool import open_pool
 from tests.platform.hub.backup.support import Estate, lines, rows_of, table_rows
@@ -169,6 +170,93 @@ def test_a_restored_hub_serves_the_same_heads_and_continues(
         result = verify_audit(connection, signer.key_id, signer.public_key)
     assert result["ok"] is True
     assert result["head"]["seq"] > restored_audit[0]
+
+
+FUTURE = 3_000_000_000_000_000
+"""A head ahead of the database's clock (microseconds since 1970: the year 2065)."""
+
+
+@pytest.fixture
+def ahead(estate: Estate) -> Estate:
+    """The estate with one task of its organization holding a head ahead of the clock: the organization's source
+    (`hub.task_counter.rank_last`) stands there before the export."""
+    with estate.hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.task SET rank = %s WHERE id = (SELECT id FROM hub.task WHERE org_id = %s ORDER BY id LIMIT 1)",
+            (rank.head(FUTURE), estate.scene.org),
+        )
+    return estate
+
+
+@pytest.mark.parametrize("estate_of", ["estate", "ahead"])
+def test_a_task_created_on_a_restored_hub_stands_after_every_restored_task(
+    request: pytest.FixtureRequest, estate_of: str, target: HubDatabase
+) -> None:
+    """ADR-906 section 3 (WM-05): the restore writes the exported ranks and the organization's exported source of new
+    ranks (`hub.task_counter.rank_last`), so the first task created on the restored hub is answered 200 and stands
+    after every restored task of its organization - also after a head ahead of the clock (`ahead`) - and a move to the
+    end, of one task and of many, is answered 200 and stands last."""
+    estate: Estate = request.getfixturevalue(estate_of)
+    scene = estate.scene
+    restored(target, [estate.export(), estate.export(estate.other_org)])
+    with (
+        estate.hub.pool.connection() as source,
+        target.connect(target.owner_role, autocommit=True) as copy,
+    ):
+        query = "SELECT rank_last FROM hub.task_counter WHERE org_id = %s"
+        assert copy.execute(query, (scene.org,)).fetchall() == source.execute(query, (scene.org,)).fetchall()
+    config: HubConfig = load_config(hub_environ(target))
+    pool: Pool = open_pool(parse_connection_string(target.writer_url), min_size=1, max_size=4)
+    started = cast(
+        Generator[HubHarness], start_hub(config, pool, estate.hub.clock, resolvers=estate.hub.keys.resolvers())
+    )
+    try:
+        _create_and_move_last(scene, next(started), ahead=estate_of == "ahead")
+    finally:
+        started.close()
+        pool.close()
+
+
+def _create_and_move_last(scene: Any, target_hub: HubHarness, *, ahead: bool) -> None:
+    with target_hub.pool.connection() as connection:
+        restored_ranks = [
+            str(row[0])
+            for row in connection.execute("SELECT rank FROM hub.task WHERE org_id = %s", (scene.org,)).fetchall()
+        ]
+    assert restored_ranks
+    writer = target_hub.client(scene.writer.browser.key)
+    task = new_id()
+    meta = scene.wg_event(scene.writer, "task.meta", task=task, scope_id=scene.wg, wg=scene.wg)
+    response = writer.post("/v1/tasks", json={"task_id": task, "wg_id": scene.wg, "events": [meta]})
+    assert response.status_code == 200, response.text
+    with target_hub.pool.connection() as connection:
+        found = connection.execute("SELECT rank FROM hub.task WHERE id = %s", (task,)).fetchone()
+    assert found is not None
+    assert all(str(found[0]) > other for other in restored_ranks)
+    if ahead:
+        assert str(found[0]) == rank.head(FUTURE + 1)
+    # a move to the end - after the new task, the last one - is answered as well and stands last; so is a move of many
+    with target_hub.pool.connection() as connection:
+        oldest = [
+            str(row[0])
+            for row in connection.execute(
+                "SELECT id FROM hub.task WHERE org_id = %s AND wg_id = %s ORDER BY rank LIMIT 2", (scene.org, scene.wg)
+            ).fetchall()
+        ]
+    assert len(oldest) == 2
+    moved = writer.put(f"/v1/tasks/{oldest[0]}/fields", json={"rank": {"after_task_id": task}})
+    assert moved.status_code == 200, moved.text
+    with target_hub.pool.connection() as connection:
+        after = connection.execute("SELECT rank FROM hub.task WHERE id = %s", (oldest[0],)).fetchone()
+    assert after is not None
+    assert str(after[0]) > str(found[0])
+    many = writer.post("/v1/tasks/rank", json={"task_ids": [oldest[1]], "after_task_id": oldest[0]})
+    assert many.status_code == 200, many.text
+    with target_hub.pool.connection() as connection:
+        last = connection.execute(
+            "SELECT id FROM hub.task WHERE org_id = %s ORDER BY rank DESC LIMIT 2", (scene.org,)
+        ).fetchall()
+    assert [str(row[0]) for row in last] == [oldest[1], oldest[0]]
 
 
 def test_the_export_holds_the_checkpoint_and_the_whole_audit_chain(estate: Estate) -> None:

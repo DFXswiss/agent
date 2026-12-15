@@ -1,0 +1,171 @@
+{
+  "description": "Shared vectors of the rank of a task (ADR-906 section 3; work package WM-05): the answers of agent_hub.boards.rank - head (the rank of a new task: ten base-36 digits and i, the value being the moment of its insert in microseconds since 1970 or one above its organization's last head), number (the value of a head, null for a rank of any other form), between (the midpoint of a gap; high null: the end of all ranks) and spread (count ranks spread evenly over a gap). The hub's SQL twins of the trigger task_rank_assign (hub.rank_head, hub.rank_value) answer head and number alike (tests/platform/hub/boards/test_rank.py). Hand-maintained data, generated once from the module.",
+  "head": [
+    {
+      "number": 0,
+      "rank": "0000000000i"
+    },
+    {
+      "number": 1,
+      "rank": "0000000001i"
+    },
+    {
+      "number": 35,
+      "rank": "000000000zi"
+    },
+    {
+      "number": 36,
+      "rank": "0000000010i"
+    },
+    {
+      "number": 1296,
+      "rank": "0000000100i"
+    },
+    {
+      "number": 1797251328030000,
+      "rank": "hp2lv11z5ci"
+    },
+    {
+      "number": 3656158440062975,
+      "rank": "zzzzzzzzzzi"
+    }
+  ],
+  "number": [
+    {
+      "rank": "0000000000i",
+      "number": 0
+    },
+    {
+      "rank": "0000000001i",
+      "number": 1
+    },
+    {
+      "rank": "000000000zi",
+      "number": 35
+    },
+    {
+      "rank": "0000000010i",
+      "number": 36
+    },
+    {
+      "rank": "0000000100i",
+      "number": 1296
+    },
+    {
+      "rank": "hp2lv11z5ci",
+      "number": 1797251328030000
+    },
+    {
+      "rank": "zzzzzzzzzzi",
+      "number": 3656158440062975
+    },
+    {
+      "rank": "",
+      "number": null
+    },
+    {
+      "rank": "0000100000",
+      "number": null
+    },
+    {
+      "rank": "000010000s",
+      "number": null
+    },
+    {
+      "rank": "zzzzzzzzzzz",
+      "number": null
+    },
+    {
+      "rank": "0000000000ii",
+      "number": null
+    },
+    {
+      "rank": "ABCDEFGHIJi",
+      "number": null
+    }
+  ],
+  "between": [
+    {
+      "low": "",
+      "high": null,
+      "rank": "i"
+    },
+    {
+      "low": "",
+      "high": "1",
+      "rank": "0i"
+    },
+    {
+      "low": "1",
+      "high": "2",
+      "rank": "1i"
+    },
+    {
+      "low": "1",
+      "high": "3",
+      "rank": "2"
+    },
+    {
+      "low": "0000100i",
+      "high": "0000200i",
+      "rank": "00002"
+    },
+    {
+      "low": "0000100i",
+      "high": "0000100j",
+      "rank": "0000100ii"
+    },
+    {
+      "low": "a",
+      "high": "a1",
+      "rank": "a0i"
+    },
+    {
+      "low": "az",
+      "high": "b",
+      "rank": "azi"
+    },
+    {
+      "low": "zz",
+      "high": null,
+      "rank": "zzi"
+    },
+    {
+      "low": "1",
+      "high": "10i",
+      "rank": "109"
+    }
+  ],
+  "spread": [
+    {
+      "low": "",
+      "high": null,
+      "count": 3,
+      "ranks": [
+        "9",
+        "i",
+        "r"
+      ]
+    },
+    {
+      "low": "0000100i",
+      "high": "0000200i",
+      "count": 5,
+      "ranks": [
+        "00001i",
+        "00001r",
+        "00002",
+        "00002009",
+        "0000200d"
+      ]
+    },
+    {
+      "low": "a",
+      "high": "b",
+      "count": 1,
+      "ranks": [
+        "ai"
+      ]
+    }
+  ]
+}

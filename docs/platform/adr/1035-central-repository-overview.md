@@ -261,6 +261,23 @@ that file in its own pull request.
 3. The identity of the workgroup must read every listed repository (the DFX GitHub App installed on them, or the
    admin's account a collaborator of the private ones); an entry it cannot read shows its error.
 
+## Amendment 1: a personal ignore list (2026-12-14)
+
+The owner, 2026-12-14: a person leaves pull requests they chose to ignore out of their own repository overview, in the agent tool and on the web, and later out of their own notices.
+[ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) ("Coordination with open pull requests") re-keys the list from the tags the client computed and sealed onto the hub's own row of the pull request, `hub.core_pull`, and lets the hub filter the ignored ones out of the reader's answer; this amendment is written as re-keyed.
+
+- `hub.core_pull_ignore` (migration `20261214222314_core_pull_ignore`) keeps one row per person and pull request of a core repository, on its row of `hub.core_pull`.
+- Removing a row sets `removed_at` (rule [E-66](../KONZEPT.md#e-66)); ignoring the pull request again adds a new row.
+- `GET /v1/orgs/{org}/pulls/ignores`, `POST /v1/orgs/{org}/pulls/ignores {repo, number}` (`owner/name` or the alias) and `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` are open to every member of the organization, each only for their own rows (at most 500 active rows per person and organization).
+  A row of a repository no longer listed is kept and counted, and listed again once the repository is.
+- They are audited as `pull_ignore.add` and `pull_ignore.remove`; the list is the read `read.org.pull_ignores`.
+- The reads of ADR-1137 section 7 are the caller's: `GET /v1/orgs/{org}/pulls/summary` leaves the caller's ignored open pull requests out of the counts and totals and names per repository and in total how many it left out (`ignored`); the counts are thereby per person, and the hub still counts them (rule [E-58](../KONZEPT.md#e-58)) in its one statement.
+- `GET /v1/orgs/{org}/pulls` and `GET /v1/orgs/{org}/pulls/changes` leave them out with `ignored=0`, the default, and list only them with `ignored=1` (the list: release or not, unless `release` or `class` says otherwise), in the statement itself, so a page, `more` and `next` count only what the caller gets.
+- `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers an ignored pull request as well; every pull request says whether the caller ignores it (`ignored`).
+- `agent-platform repo ignore add|remove|list --org <org> <owner/name>#<n>` names a pull request by its repository and number.
+- The page `/o/:org/repos` offers "Ignore", "Unignore" and "Show ignored" once it reads the routes of ADR-1137 section 7; until then the agent tool is the only client (`agent-parity.md`, action `pull-ignores`).
+- The overview sends no notices today, so there is no notice to filter yet; notices of the core pull requests leave a person's ignored ones out from their first version.
+
 ## Rejected alternatives
 
 - **The hub reads GitHub itself**: the hub holds no credential (rule [E-62](../KONZEPT.md#e-62)) and must not see repositories in the clear.

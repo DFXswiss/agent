@@ -10,12 +10,13 @@
   that carries both files, gets the row of the drop without the drop running (`migrate.RECORDED_ONLY`) - every archive
   row stays, no archive is rewritten, and a new delete is copied; a run that fails leaves no row of the drop, so the
   previous release still accepts the database;
-- the former operator step (the runbook's INSERT by hand) still ends in the same state;
+- the former operator step (an INSERT by hand, no longer in the runbook) still ends in the same state;
 - the restore migration runs twice without a change.
 
-The paths above end at the restore: the migration after it, `NARROWED_BY` (decision B), changes the copy triggers and
-is tested in `test_narrowed_archives.py`; a fresh database of the whole chain has the archives as the restore created
-them, with the triggers `NARROWED_BY` leaves.
+These paths end before `EMPTIED_BY`, which deletes the rows of the six archives (the owner's decision of 2026-12-15)
+and is tested in `test_emptied_archives.py`; a fresh database has the archives as the restore made them.
+They also end at the restore for the copy triggers: `NARROWED_BY` (decision B) changes them and is tested in
+`test_narrowed_archives.py`; a fresh database of the whole chain has the triggers `NARROWED_BY` leaves.
 """
 
 from __future__ import annotations
@@ -44,7 +45,9 @@ OPERATOR_INSERT = (
     "INSERT INTO hub.schema_version (version, name, checksum, applied_at)\n"
     f"  VALUES (20261214104832, 'drop_unneeded_archives', '{DROP_CHECKSUM}', pg_catalog.now());"
 )
-"""The operator step of the runbook hub-storage, section 8 (run with the advisory lock of `agent-hub migrate`)."""
+"""The former operator step of the runbook hub-storage, section 8 (with the advisory lock of `agent-hub migrate`)."""
+EMPTIED_BY = "20261215011719_empty_six_archives"
+"""The migration after the restore that empties the six archives (`test_emptied_archives.py`)."""
 SIX = ("context_chunk", "attachment_chunk", "outbox_receipt", "metric_sample", "metric_rollup", "request_nonce")
 """The live tables whose archives the drop drops."""
 ARCHIVES = tuple(f"{table}_removed" for table in SIX)
@@ -53,14 +56,16 @@ Connection = psycopg.Connection[Any]
 
 def _directory(target: Path, *, drop: bool, restore: bool) -> Path:
     """The package migrations in `target`: the drop only with `drop`, `ARCHIVES_RESTORED_BY` only with `restore`, never
-    `NARROWED_BY` (the step after the restore, module docstring)."""
+    `EMPTIED_BY` and `NARROWED_BY` (the steps after the restore, module docstring), and never a migration that requires
+    one left out."""
+    out = {EMPTIED_BY, NARROWED_BY} | ({DROP} if not drop else set())
+    out |= {ARCHIVES_RESTORED_BY} if not restore else set()
+    while more := {item.stem for item in load_migrations() if out & set(item.requires)} - out:
+        out |= more
     target.mkdir()
     for path in MIGRATIONS.glob("*.sql"):
-        if (path.stem == DROP and not drop) or (path.stem == ARCHIVES_RESTORED_BY and not restore):
-            continue
-        if path.stem == NARROWED_BY:
-            continue
-        shutil.copy(path, target / path.name)
+        if path.stem not in out:
+            shutil.copy(path, target / path.name)
     return target
 
 
@@ -186,9 +191,10 @@ def test_the_operator_step_names_the_drop_as_migrate_stores_it() -> None:
     assert (drop.version, drop.name, drop.checksum) == (20261214104832, "drop_unneeded_archives", DROP_CHECKSUM)
     assert hashlib.sha256(raw).hexdigest() == DROP_CHECKSUM
     assert MIGRATE_LOCK == 742180100
+    # the runbook gives the step no longer: since the owner's decision of 2026-12-15 the rows go with `EMPTIED_BY`
     text = RUNBOOK.read_text(encoding="utf-8")
-    assert OPERATOR_INSERT in text
-    assert "SELECT pg_catalog.pg_advisory_xact_lock(742180100);" in text
+    assert OPERATOR_INSERT not in text
+    assert "SELECT pg_catalog.pg_advisory_xact_lock(742180100);" not in text
 
 
 def test_the_operator_step_keeps_every_archive_row_of_the_schema_before_1133(
