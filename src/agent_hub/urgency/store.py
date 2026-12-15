@@ -91,9 +91,13 @@ def _end(
 ) -> bool:
     """End the open hold with `cause` and the figure `free` at its end, audited and logged; whether it ended here. A
     hold another transaction ended meanwhile (the periodic review released it between the sweep's read and its lock of
-    the task) changes no row and is neither audited nor logged a second time."""
+    the task) changes no row and is neither audited nor logged a second time. The end is never before the start
+    (`released_at >= held_at` of the table): a caller may carry a time read before it took the task's lock (a request
+    that waited for the row while the periodic review began the hold later, a report decided with the time it was
+    received, a clock stepped back), so the row takes the later of `now` and its `held_at`, as `_held_seconds` counts
+    such a hold 0 seconds."""
     ended = connection.execute(
-        "UPDATE hub.urgency_hold SET released_at = %s, release_cause = %s, release_percent = %s"
+        "UPDATE hub.urgency_hold SET released_at = GREATEST(%s, held_at), release_cause = %s, release_percent = %s"
         " WHERE id = %s AND released_at IS NULL RETURNING id",
         (now, cause, free, opened.id),
     ).fetchone()

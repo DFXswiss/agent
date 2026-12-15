@@ -98,6 +98,21 @@ def test_a_release_ends_the_row_and_a_new_hold_adds_one(keys: Keys, caplog: pyte
     assert "cause=no_figure free=- held_s=1" in caplog.text
 
 
+def test_a_release_with_a_time_before_the_hold_ends_it_at_its_start(keys: Keys) -> None:
+    """A caller may carry a time read before it took the task's lock (a raise that waited for the row while the review
+    began the hold): the end is the hold's start, never before it (`released_at >= held_at`), held 0 seconds."""
+    task, session = started(keys)
+    found = subject(keys, session, task)
+    keys.hub.clock.advance(5)
+    assert recorded(keys, replace(found, now=now(keys)), 5.0).hold
+    [(held_at,)] = keys.rows("SELECT held_at FROM hub.urgency_hold WHERE session_id = %s", session)
+    # the raise to `urgent` decided with the time it read before the hold began
+    assert recorded(keys, replace(found, urgency="urgent"), 5.0).cause == "urgency"
+    [row] = holds(keys, session)
+    assert row[4:7] == (held_at, held_at, "urgency")
+    assert audits(keys, session)[-1][4] == {"cause": "urgency", "free_percent": None, "held_seconds": 0}
+
+
 def test_one_open_row_per_session_and_no_delete(keys: Keys) -> None:
     task, session = started(keys)
     recorded(keys, subject(keys, session, task), 1.0)
@@ -162,6 +177,24 @@ def test_the_sweep_ends_the_holds_of_ended_sessions(keys: Keys) -> None:
     assert holds(keys, live)[0][5] is None
     with keys.hub.pool.connection() as connection, connection.transaction():
         assert store.end_ended(connection, at) == 0
+
+
+def test_the_sweep_ends_a_hold_that_began_after_its_time_with_the_others(keys: Keys) -> None:
+    """A clock stepped back: one hold began after the sweep's time; it ends at its start (held 0 seconds) and does not
+    keep the other ended hold from ending."""
+    early_task, early = _hold_of(keys)
+    at = now(keys)
+    keys.hub.clock.advance(30)
+    late_task, late = _hold_of(keys)
+    [(late_at,)] = keys.rows("SELECT held_at FROM hub.urgency_hold WHERE session_id = %s", late)
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = ANY(%s)", [early, late])
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert store.end_ended(connection, at) == 2
+    assert holds(keys, early)[0][5:7] == (at, "ended")
+    assert holds(keys, late)[0][5:7] == (late_at, "ended")
+    assert audits(keys, late)[-1][2:] == (late_task, late, {"cause": "ended", "free_percent": None, "held_seconds": 0})
+    assert audits(keys, early)[-1][4]["held_seconds"] == 0
+    assert early_task != late_task
 
 
 def test_a_hold_the_review_released_after_the_sweeps_read_is_not_ended_twice(
