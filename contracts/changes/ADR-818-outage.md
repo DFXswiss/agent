@@ -1,6 +1,6 @@
 # ADR-818 section 6, amendment 2026-12-15 – contract changes (a used-up subscription, a spread wait and the notice of an outage)
 
-ADR-027 section 3 (additive in form; two meanings of an existing field change, named below).
+ADR-027 section 3 (additive in form; three meanings of existing fields change, named below).
 Decision: `docs/platform/adr/818-the-hub-chooses-the-subscription-of-a-session.md`, section 6, "Amendment 2026-12-15".
 
 ## API (`api/objects.json`)
