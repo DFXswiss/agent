@@ -308,6 +308,7 @@ The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented
 - **No disk is freed.**
   `agent-hub storage-cleanup` keeps only the phases `terminal` and `browser`; `storage-reclaim`
   gives back only what those and `VACUUM` free.
+  Later decisions of the owner added classes that delete by hand: those of 2026-12-14 for rows of the archives, and those of 2026-12-15 also for live checkpoints above 32 MiB sealed before 2026-12-11 and logs taken before 2026-12-13, both of tasks no session works on (addenda 2026-12-14 and 2026-12-15 below).
 
 **Growth.**
 Without deletion the database grows.
@@ -400,6 +401,7 @@ the older versions travel inside the export as `row_history`.
 ## Consequences
 - Since E-66 (section 7) nothing of the consequences below frees disk except the phases `terminal` and `browser`;
   "gives back" and "go" mean that the rows leave the live tables for their archive.
+  The classes of the owner's decisions of 2026-12-14 and 2026-12-15 (addenda below) free disk too, after `storage-reclaim`.
 - The checkpoint tables stop growing with the size of the repositories; they grow with the work done in the sessions
   and give the checkpoints of closed tasks back after 30 days.
   Existing full checkpoints are replaced by small ones as
@@ -721,6 +723,7 @@ Owner decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren spei
 From then on `hub.context_object` and `hub.context_chunk` grow by checkpoints only: the hub takes no object of kind `log` (the full output of a test run, a work VM job, a job on a Mac or a CI check; ADR-080, addendum) and none of kind `workspace` (the copy of a workspace or head archive a handed test run or CI check carried; ADR-631, addendum).
 A `workvm.run` event keeps no output (section on events above); its event names only the size of the output and that it stays on the job's machine.
 The logs and workspace copies stored before stay (E-66) and are counted in the figures above; the log quota and the log limit of section B (`AGENT_HUB_LOG_*`) bound nothing any more.
+Since the owner's decision of 2026-12-15 the operator may delete those logs by hand with the classes `log-stored` and `log-archive` (second addendum 2026-12-15 below).
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.
@@ -982,3 +985,41 @@ A missing `<archive>_no_truncate` of an archive with rows fails the run at its `
 `hub.context_object_removed` and `hub.attachment_object_removed` (the metadata of removed objects), the copy triggers on the live tables, every live table, the audit, the events and `hub.row_history` stay as they are; the audit chain is not touched and stays verifiable.
 On DEV and STG an archive that has collected rows since its restore is emptied as well; an empty one and a fresh database are not touched.
 The rows come back only from a copy taken before, such as the restore point of the release (ADR-618 section 1).
+
+## Addendum 2026-12-15 (second): the stored legacy of live checkpoints and logs is deleted
+
+The owner decided on 2026-12-15, in the owner's session ("mach es selbst"), on the proposal to delete the legacy the hub stored before its bounds, as far as signatures, the audit hash chain and the restore stay intact.
+It is a deviation from rule E-66 for the rows named here, removed by hand with `agent-hub storage-cleanup` and only for the classes the operator names ([runbook hub-storage](../runbooks/hub-storage.md) section 3).
+
+Measured on production on 2026-12-15 (read only):
+
+- Live context checkpoints larger than the bound of 32 MiB (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`), all sealed from 2026-12-03 to 2026-12-10: 71 of closed tasks (8.5 GB), 1 of a failed task (0.16 GB), 12 of idle tasks (1.6 GB).
+  The bound was decided on 2026-12-08 and the production hub ran with it from that day (the two addenda of 2026-12-08, with the first refusals in the audit).
+  It became the hub's default with the release of 2026-12-10 (#797, on `main` since 2026-12-10).
+  The measurement nonetheless finds such checkpoints sealed up to 2026-12-10 and none sealed later; the reason for the ones of 2026-12-08 to 2026-12-10 is not recorded.
+  The old ones stay live for 30 days after their task closed, those of an idle task for ever.
+- Stored logs of test runs and work VM jobs (the hub takes none since 2026-12-12): 27,394 of closed tasks (1.4 GB), 683 of failed tasks (75 MB), 15,003 of idle tasks (0.8 GB), 1,259 of working tasks (43 MB).
+  The logs of an idle task never expire.
+
+The classes of `agent_hub.storage.classes`:
+
+- `checkpoint-oversized`: a live complete context checkpoint above 32 MiB of a closed or failed task.
+  A reopened task then starts from its messages (`context_missing`, ADR-072 section 7), as it does 30 days after its close.
+- `checkpoint-oversized-idle`: the same for an idle task, a class of its own so that it is decided apart: the task's next prompt starts from its messages instead of the conversation.
+- `log-stored`: a stored complete log of a task that is closed, failed or idle; the logs of a task a session works on stay until it is idle.
+  The run's event (`test.run`, `workvm.run`) stays; the full output is no longer readable.
+- `checkpoint-oversized-archive` and `log-archive`: the archived chunks of such checkpoints and of logs in `context_chunk_removed`.
+  The live classes move what they remove into the archives through the copy triggers like every removal of the hub, so the operator names the archive class with its live class.
+
+Each class also checks the time: a checkpoint only when it was sealed (`completed_at`) before 2026-12-11T00:00Z, a log only when the hub took it (`created_at`) before 2026-12-13T00:00Z.
+So a checkpoint sealed later stays, also on a hub with a higher configured bound or after a change of the default; the cutoff of the logs is a safety net, since the hub takes no log since 2026-12-12.
+
+What stays: the metadata of every removed object (`context_object_removed`, with its manifest and signature), every event (also `test.run` and `workvm.run`), the audit and its chain, `hub.row_history`.
+These classes change or remove no event and no audit row, so `agent-hub audit verify` and the restore check of the events are not touched by them.
+The space returns to the file system only with `agent-hub storage-reclaim --table context_chunk --table context_chunk_removed` (runbook section 4).
+
+This addendum covers only the checkpoints and the logs.
+The two other decisions of the owner of 2026-12-15 on the stored legacy are carried out by their own pull requests:
+
+- The stored contents of the events `session.tool`, `operation.result`, `workvm.run` and `session.file` sealed before 2026-12-14T00:00Z above the cap of their kind are deleted ("Alles vor dem 14.12."), by #1303.
+- The audit rows `read.device.pull`, `read.session.get_operation` and `read.session.get_subagent_result` of the bugs fixed by #1128 and #1019 are deleted with a new signed anchor of the audit chain ("Löschen mit neuem Ankerpunkt"), by #1302.

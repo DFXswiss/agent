@@ -2606,6 +2606,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Rohmesswerte ohne Rollup (eine Arbeits-VM, die nicht lief, ein verspäteter Wert, ein Fenster ohne Rollup) kommen weiter ins Archiv und bleiben 90 Tage (Klasse `sample-unrolled-expired` von `agent-hub storage-cleanup`).
   - **Bleibt unter E-66:** Anhänge, Rollups, der letzte Checkpoint jeder Session, die Metadaten entfernter Objekte, `hub.row_history`, die Ereignisse und das Audit.
     Keine Audit-Zeile wird geändert oder entfernt; `audit verify` ist nicht berührt.
+    Seit dem zweiten Entscheid vom 2026-12-15 (unten) bleibt der letzte Checkpoint einer Session über 32 MiB, versiegelt vor dem 2026-12-11, nur noch, solange an seinem Task eine Session arbeitet; sonst darf ihn der Betrieb von Hand entfernen (Klassen `checkpoint-oversized`, `checkpoint-oversized-idle`).
   - **Umsetzung:** Die Migration `20261214164822_narrow_archives` ändert nur, was künftig ins Archiv kommt, und löscht keine gespeicherte Zeile.
     Die bis dahin gespeicherten Zeilen der sechs Archive hat in der Produktion `20261215011719_empty_six_archives` am 2026-12-15 um 03:40 UTC gelöscht (DFXswiss/agent#1256, gemergt und ausgeliefert, Ergänzung vom 2026-12-15 unten); später archivierte Zeilen entfernt das Werkzeug `agent-hub storage-cleanup` von Hand (DFXswiss/agent#1127).
     Sie läuft nach `20261214151831_restore_archives` (DFXswiss/agent#1182), die die Archive überall wieder anlegt, wo sie fehlen, und verweigert den Lauf, solange diese nicht angewendet ist ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag B 2026-12-14).
@@ -2623,6 +2624,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Auf DEV und STG leert sie ein Archiv, das seit der Wiederherstellung Zeilen gesammelt hat, ebenso; ein leeres berührt sie nicht.
   - **Bleibt:** die Metadaten entfernter Objekte (`context_object_removed`, `attachment_object_removed`), die Kopier-Trigger der Live-Tabellen, jede Live-Tabelle, `hub.row_history`, die Ereignisse und das Audit; die Audit-Kette wird nicht berührt und bleibt prüfbar (`agent-hub audit verify`).
   - **Zurück** nur aus einer Kopie von vor der Migration, etwa dem Wiederherstellungspunkt des Releases ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §8).
+- **Ergänzt am 2026-12-15 (zweiter Entscheid) – die Altlasten der Checkpoints und Protokolle werden gelöscht:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15, in seiner Session): „mach es selbst“, auf die Vorlage, die vor den Grenzen gespeicherten Altlasten zu löschen, soweit Signaturen, Audit-Kette und Wiederherstellbarkeit gewahrt bleiben.
+  - **Was:** Klassen von `agent-hub storage-cleanup`, die der Betrieb von Hand und nur namentlich anwendet.
+    Live-Checkpoints über 32 MiB geschlossener oder gescheiterter Tasks (`checkpoint-oversized`), dieselben ruhender Tasks als eigene Klasse (`checkpoint-oversized-idle`), gespeicherte Protokolle von Tasks, an denen keine Session arbeitet (`log-stored`), und die archivierten Chunks beider (`checkpoint-oversized-archive`, `log-archive`).
+    Die Klassen nehmen nur Checkpoints, die vor dem 2026-12-11T00:00Z versiegelt wurden, und Protokolle, die der Hub vor dem 2026-12-13T00:00Z angenommen hat; spätere bleiben.
+  - **Bleibt bei diesen Klassen:** die Metadaten jedes entfernten Objekts (`context_object_removed`), jedes Ereignis, das Audit und seine Kette, `hub.row_history`.
+  - **Die zwei weiteren Entscheide vom 2026-12-15** setzen eigene Pull Requests um ([ADR-111](adr/111-bounded-hub-storage.md), zweiter Nachtrag 2026-12-15).
+    Die vor dem 2026-12-14T00:00Z gespeicherten Inhalte der Ereignisse `session.tool`, `operation.result`, `workvm.run` und `session.file` über der Grenze ihrer Art werden gelöscht („Alles vor dem 14.12.“, #1303).
+    Die Audit-Zeilen `read.device.pull`, `read.session.get_operation` und `read.session.get_subagent_result` der behobenen Fehler (#1128, #1019) werden mit einem neuen signierten Ankerpunkt gelöscht („Löschen mit neuem Ankerpunkt“, #1302).
 
 <a id="e-67"></a>
 
@@ -2685,6 +2695,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   nennt die Plattform der fortgesetzten Session und auf der Aufgabe (Pfade und Anzahlen).
   Gespeicherte Checkpoints
   bleiben, [E-66](#e-66) gilt.
+  Ausgenommen sind seit dem 2026-12-15 Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, von Tasks, an denen keine Session arbeitet: sie darf der Betrieb von Hand entfernen (zweiter Entscheid vom 2026-12-15 unter [E-66](#e-66)).
   - **Wortlaut:** „agent hub soll keine code kopieren speichern, das macht git“ (Entscheid des Auftraggebers vom
     2026-12-12).
   - **Umsetzung:** [ADR-072](adr/072-session-context-resume.md), Nachtrag 2026-12-12: der Gast exportiert kein
@@ -4402,7 +4413,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
     sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte.
-    Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads
+    Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads.
+    Ergänzt am 2026-12-15 (zweiter Entscheid, [E-66](#e-66)): Fünf Klassen von `agent-hub storage-cleanup` (`checkpoint-oversized` bis `log-archive`) entfernen von Hand Live-Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, und Protokolle, angenommen vor dem 2026-12-13, beide von Tasks, an denen keine Session arbeitet, mit ihren archivierten Chunks.
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.
