@@ -10,6 +10,7 @@ duration the test gives; no assertion requires another statement to be faster th
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import threading
 import time
@@ -632,6 +633,130 @@ def test_a_slow_statement_writes_one_line(
     [found] = [item for item in figures.snapshot().statements if item.shape.text.startswith("SELECT pg_sleep")]
     assert (found.count, found.over) == (1, 1)
     assert found.largest >= 0.12
+
+
+# --- pipeline mode: psycopg queues, the server's time is spent in the waits of the connection ------------------------
+
+
+def of_owner(figures: timing.Timings, owner: str) -> dict[str, timing.StatementFigures]:
+    """The statement figures of `owner` by the text of their shape."""
+    return {item.shape.text: item for item in figures.snapshot().statements if item.owner == owner}
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_slow_statement_in_a_pipeline_counts_under_the_pipeline_wait(
+    hub_pool: ConnectionPool[Any], figures: timing.Timings, lines: pytest.LogCaptureFixture, nested: bool
+) -> None:
+    """Pins that psycopg waits for a pipeline through `Connection.wait` (`TimedConnection.wait`): the statement is only
+    queued and counts its send under its own shape; the server's 0.12 s is in the wait of the pipeline's exit, one
+    figure of `PIPELINE WAIT` over the budget with its one line, in the owner's database time. The sum of what is
+    counted is not more than the time that passed, so nothing is counted twice."""
+    with timing.attributed("pipe", "task") as owner, hub_pool.connection() as connection:
+        before, begun = owner.statement_seconds, time.perf_counter()
+        with connection.pipeline(), connection.pipeline() if nested else contextlib.nullcontext():
+            connection.execute("SELECT pg_sleep(0.12), %s::text", (SECRET,))
+        counted_in, passed = owner.statement_seconds - before, time.perf_counter() - begun
+    found = of_owner(figures, "task pipe")
+    assert found["SELECT pg_sleep(?), %s::text"].count == 1
+    wait = found[timing.PIPELINE_WAIT]
+    assert wait.shape is timing.PIPELINE_SHAPE
+    assert wait.over == 1
+    assert wait.count == 1 or nested  # a nested pipeline also waits at its own enter and exit
+    assert wait.largest >= 0.12
+    assert "BEGIN" not in found  # queued inside the statement
+    slow = [record.getMessage() for record in lines.records if record.getMessage().startswith("hub.statement ")]
+    mine = [text for text in slow if text.endswith(f'sql="{timing.PIPELINE_WAIT}"')]
+    assert len(mine) == 1
+    assert mine[0].startswith('hub.statement owner="task pipe" ms=')
+    assert SECRET not in "\n".join(slow)
+    piped = sum(found[text].seconds for text in ("SELECT pg_sleep(?), %s::text", timing.PIPELINE_WAIT))
+    assert 0.12 <= piped <= counted_in + 1e-9
+    assert counted_in <= passed
+
+
+def test_begin_and_commit_in_a_pipeline_are_part_of_its_wait(
+    commits: HubDatabase, hub_pool: ConnectionPool[Any], figures: timing.Timings
+) -> None:
+    """A transaction in a pipeline: psycopg queues its `BEGIN` and `COMMIT` and sends them in a wait of the pipeline,
+    so they count as part of that wait, not as commands of their own; the deferred trigger's 0.12 s in the `COMMIT` is
+    in a `PIPELINE WAIT` over the budget, and nothing is counted twice."""
+    with timing.attributed("pipe tx", "task") as owner, hub_pool.connection() as connection:
+        before, begun = owner.statement_seconds, time.perf_counter()
+        with connection.pipeline(), connection.transaction():
+            connection.execute(f"INSERT INTO {COMMIT_TABLE} (fail) VALUES (false)")
+        counted_in, passed = owner.statement_seconds - before, time.perf_counter() - begun
+    found = of_owner(figures, "task pipe tx")
+    assert found[f"INSERT INTO {COMMIT_TABLE} (fail) VALUES (false)"].count == 1
+    assert not {"BEGIN", "COMMIT", "SAVEPOINT", "RELEASE"} & set(found)
+    wait = found[timing.PIPELINE_WAIT]
+    assert wait.over == 1
+    assert wait.largest >= 0.12
+    assert 0.12 <= counted_in <= passed
+    with hub_pool.connection() as connection:
+        assert connection.execute(f"SELECT count(*) FROM {COMMIT_TABLE}").fetchone() == (1,)
+
+
+def test_an_error_in_a_pipeline_raises_unchanged_and_its_wait_is_counted(
+    hub_pool: ConnectionPool[Any], figures: timing.Timings
+) -> None:
+    with timing.attributed("pipe error", "task"), hub_pool.connection() as connection:
+        with pytest.raises(psycopg.errors.DivisionByZero), connection.pipeline():
+            connection.execute("SELECT 1 / %s::int", (0,))
+        connection.rollback()
+    found = of_owner(figures, "task pipe error")
+    assert found["SELECT ? / %s::int"].count == 1
+    assert found[timing.PIPELINE_WAIT].count >= 1
+    assert figures.failures == 0
+
+
+def test_the_results_fetched_in_a_pipeline_wait_for_the_server(
+    hub_pool: ConnectionPool[Any], figures: timing.Timings
+) -> None:
+    """A result read inside the pipeline (`fetchone` flushes and fetches) is a wait of the pipeline as well."""
+    with timing.attributed("pipe fetch", "task"), hub_pool.connection() as connection, connection.pipeline():
+        cursor = connection.execute("SELECT 7 FROM pg_sleep(0.12)")
+        assert cursor.fetchone() == (7,)
+    wait = of_owner(figures, "task pipe fetch")[timing.PIPELINE_WAIT]
+    assert wait.over == 1
+    assert wait.largest >= 0.12
+
+
+@pytest.mark.parametrize("pipelined", [True, False])
+def test_executemany_is_one_statement_with_or_without_pipeline_support(
+    hub_pool: ConnectionPool[Any], figures: timing.Timings, monkeypatch: pytest.MonkeyPatch, pipelined: bool
+) -> None:
+    """`executemany` in the pipeline psycopg opens itself where libpq supports one, and without it: one statement with
+    the server's time, no `PIPELINE WAIT` (a wait inside a statement is part of it)."""
+    if not pipelined:
+        monkeypatch.setattr(psycopg.Pipeline, "is_supported", classmethod(lambda _cls: False))
+    assert psycopg.Pipeline.is_supported() is pipelined
+    with timing.attributed("many", "task"), hub_pool.connection() as connection:
+        connection.cursor().executemany("SELECT pg_sleep(%s)", [(0.06,), (0.06,)])
+    found = of_owner(figures, "task many")
+    many = found["SELECT pg_sleep(%s)"]
+    assert (many.count, many.over) == (1, 1)
+    assert many.largest >= 0.12
+    assert timing.PIPELINE_WAIT not in found
+
+
+def test_executemany_in_an_explicit_pipeline_rides_it(hub_pool: ConnectionPool[Any], figures: timing.Timings) -> None:
+    """Inside a pipeline of the caller `executemany` rides it: one statement, and the server's time is either in it or
+    in the pipeline's wait, counted once."""
+    with timing.attributed("many piped", "task") as owner, hub_pool.connection() as connection:
+        before, begun = owner.statement_seconds, time.perf_counter()
+        with connection.pipeline():
+            connection.cursor().executemany("SELECT pg_sleep(%s)", [(0.06,), (0.06,)])
+        counted_in, passed = owner.statement_seconds - before, time.perf_counter() - begun
+    found = of_owner(figures, "task many piped")
+    assert found["SELECT pg_sleep(%s)"].count == 1
+    assert "BEGIN" not in found
+    assert 0.12 <= counted_in <= passed
+
+
+def test_a_pipeline_status_that_cannot_be_read_is_counted_and_waits_untimed(figures: timing.Timings) -> None:
+    broken = cast(timing.TimedConnection, SimpleNamespace(pgconn=None))
+    assert timing.TimedConnection.pipeline_on(broken) is False
+    assert figures.failures == 1
 
 
 # --- commands of the connection itself: BEGIN, SAVEPOINT, RELEASE, COMMIT, ROLLBACK -----------------------------------

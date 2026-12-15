@@ -14,7 +14,14 @@ also by a cancellation, without any of these has `CLIENT_GONE` (499).
 `executemany` of a client-side cursor (`TimedCursor`) and every command psycopg sends on the connection itself
 (`TimedConnection`), named by `COMMANDS`. A command sent while a statement of a `TimedCursor` runs - the `BEGIN`
 before a statement outside a transaction - is part of that statement; the `DECLARE` of a server-side cursor is not
-timed. Each statement adds to the figures of its shape and its owner (`CURRENT`): the request whose clock runs in the
+timed. In pipeline mode psycopg only queues a statement or command, and the server's time is spent later, in a wait
+of the connection (`TimedConnection.wait`: the pipeline's sync, the fetch of its results, its exit); psycopg gives no
+duration per statement there. So a statement queued in a pipeline counts its send under its own shape, a command
+psycopg queues there counts as part of the wait that sends it, and every wait of the connection while a pipeline is
+on, outside a statement of a `TimedCursor`, counts under the fixed shape `PIPELINE_WAIT` - over the budget and with
+its line like any statement. `executemany` is one statement also where psycopg runs it in a pipeline of its own.
+
+Each statement adds to the figures of its shape and its owner (`CURRENT`): the request whose clock runs in the
 context, named `(open)` or `(late)` once its line is written, or the work named where it leaves the context
 (`attributed`, `owned`, `owned_context`) - `job <name>`, `signal <area>`, `thread live_bus.listen`, `thread
 live_bus.send`, `thread pool`, `task lifespan`, `task read_log`, `task live.leases`. A statement of no owner counts
@@ -51,7 +58,7 @@ from typing import Any, Self
 
 import psycopg
 from psycopg import sql
-from psycopg.abc import Params
+from psycopg.abc import Params, PQGen
 from starlette.types import Scope
 
 LOGGER = "agent_hub.timing"
@@ -604,6 +611,11 @@ _COMMAND_SHAPES = {
 }
 
 
+PIPELINE_WAIT = "PIPELINE WAIT"
+"""The fixed name of a wait of a connection for the server while a pipeline is on (`TimedConnection.wait`)."""
+PIPELINE_SHAPE = Shape(hashlib.blake2b(PIPELINE_WAIT.encode("ascii"), digest_size=6).hexdigest(), PIPELINE_WAIT)
+
+
 _COMMAND_SEEN: dict[str | bytes, Shape] = {}
 
 
@@ -628,13 +640,13 @@ def command_shape(command: object) -> Shape:
     return shape
 
 
-def statement_done(query: Any, seconds: float, *, command: bool = False) -> None:
-    """Add one statement (a command of the connection itself with `command`) that took `seconds` to the figures of its
-    shape and owner; never raises."""
+def statement_done(query: Any, seconds: float, *, command: bool = False, fixed: Shape | None = None) -> None:
+    """Add one statement (a command of the connection itself with `command`, a wait of a pipeline with `fixed`) that
+    took `seconds` to the figures of its shape and owner; never raises."""
     try:
         owner = CURRENT.get()
         name = owner.name if owner is not None else UNATTRIBUTED
-        shape = command_shape(query) if command else shape_of(query)
+        shape = fixed if fixed is not None else command_shape(query) if command else shape_of(query)
         TIMINGS.statement(name, shape, seconds)
         if owner is not None:
             owner.add(seconds)
@@ -688,12 +700,16 @@ class TimedCursor(psycopg.Cursor[Any]):
 
 class TimedConnection(psycopg.Connection[Any]):
     """The connection class of the pools of `agent_hub.db.pool.open_pool`: times every command psycopg sends through
-    its private hook `_exec_command` outside a statement of a `TimedCursor` (`COMMANDS`).
-    `test_timing.test_every_transaction_command_passes_the_hook` fails when the hook is no longer called."""
+    its private hook `_exec_command` outside a statement of a `TimedCursor` (`COMMANDS`), and every wait for the server
+    while a pipeline is on (`wait`, `PIPELINE_WAIT`).
+    `test_timing.test_every_transaction_command_passes_the_hook` fails when the hook is no longer called, and
+    `test_timing.test_a_slow_statement_in_a_pipeline_counts_under_the_pipeline_wait` when a pipeline no longer waits
+    through `wait`."""
 
     inside_statement = 0
-    """How many statements of a `TimedCursor` run on the connection now: a command sent inside one is timed as part of
-    it (the `BEGIN` psycopg sends before a statement outside a transaction), not as a command of its own."""
+    """How many statements of a `TimedCursor` or timed waits of a pipeline run on the connection now: a command sent
+    inside one is timed as part of it (the `BEGIN` psycopg sends before a statement outside a transaction, the commands
+    psycopg queues in a pipeline), not as a command of its own, and a wait inside one is part of it."""
 
     def _exec_command(self, command: Any, *args: Any, **kwargs: Any) -> Generator[Any, Any, Any]:
         """psycopg's own generator for a command inside a statement (no wrapper), else `_timed_command`."""
@@ -707,6 +723,31 @@ class TimedConnection(psycopg.Connection[Any]):
             return (yield from super()._exec_command(command, *args, **kwargs))
         finally:
             statement_done(command, time.perf_counter() - begun, command=True)
+
+    def wait[RV](self, gen: PQGen[RV], *args: Any, **kwargs: Any) -> RV:
+        """psycopg's own wait inside a statement or a timed wait, or while no pipeline is on; else `_timed_wait`. Every
+        wait of a pipeline for the server passes here: its sync, the fetch of its results and its exit."""
+        if self.inside_statement or not self.pipeline_on():
+            return super().wait(gen, *args, **kwargs)
+        return self._timed_wait(gen, *args, **kwargs)
+
+    def pipeline_on(self) -> bool:
+        """Whether the connection is in pipeline mode (`pgconn.pipeline_status`, psycopg's public field: on or
+        aborted); False, with the failure counted, when it cannot be read."""
+        try:
+            return bool(self.pgconn.pipeline_status)
+        except Exception:
+            TIMINGS.failed()
+            return False
+
+    def _timed_wait[RV](self, gen: PQGen[RV], *args: Any, **kwargs: Any) -> RV:
+        begun = time.perf_counter()
+        self.inside_statement += 1
+        try:
+            return super().wait(gen, *args, **kwargs)
+        finally:
+            self.inside_statement -= 1
+            statement_done(None, time.perf_counter() - begun, fixed=PIPELINE_SHAPE)
 
 
 # --- textfile --------------------------------------------------------------------------------------------------------

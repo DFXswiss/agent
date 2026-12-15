@@ -424,6 +424,8 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
 - **Log** on the logger `agent_hub.timing`: one INFO line per request and one WARNING line per statement over 100 ms.
   - `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=`
   - `hub.statement owner="<owner>" ms= statement=<hash> sql="<start of the statement's shape>"`
+- **Statements in pipeline mode.**
+  psycopg gives no duration per statement in a pipeline: a statement queued there counts its send under its own shape, and the server's time counts under the fixed shape `PIPELINE WAIT` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
 
 The fields, statuses, owners and what is and is not timed are defined in `agent_hub.http.timing` (module docstring) and pinned by `tests/platform/hub/core/test_timing.py`.
 

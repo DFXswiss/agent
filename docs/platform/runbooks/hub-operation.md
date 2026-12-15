@@ -237,6 +237,7 @@ The hub writes its lines on the logger `agent_hub.timing`, on its standard error
   `hub.statement owner="GET /v1/tasks/{task}" ms=131.0 statement=5f0c2a9e1b7d sql="SELECT ... WHERE id = %s"`.
 - `budget` is `over` when `ms` is above 100 and `ok` otherwise.
 - A statement's `sql` carries no values: its quoted and numeric constants are `?`, its parameters are not part of it.
+- In pipeline mode psycopg gives no duration per statement: a statement queued in a pipeline counts its send under its own shape, and the server's time counts under `sql="PIPELINE WAIT"` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
 
 **List the routes over 100 ms.**
 
