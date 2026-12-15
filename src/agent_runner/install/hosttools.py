@@ -42,8 +42,8 @@ PREFIX = "claude-code-"
 PROGRAM = "codex"
 """The second program's binary, its directory prefix (`codex-<sha12>`) and the prefix of its `fetch` entries."""
 PROGRAM_SUFFIX = ".tar.gz"
-ARCHITECTURES = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86_64", "amd64": "x86_64"}
-"""`platform.machine()` -> the architecture of a `fetch` entry."""
+ARCHITECTURES = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86-64", "amd64": "x86-64"}
+"""`platform.machine()` -> the architecture of a `fetch` entry (a `fetch` name has no `_`: `release._FETCH_NAME_RE`)."""
 NOT_PINNED, READY, INSTALLED = "not_pinned", "ready", "installed"
 
 

@@ -39,6 +39,7 @@ from .conftest import (
     FakeFetch,
     FakeRun,
     Keys,
+    manifest_doc,
     new_keys,
     refused,
     write_golden_source,
@@ -56,7 +57,7 @@ PROGRAM_URL = "https://releases.example/codex-aarch64-apple-darwin.tar.gz"
 PROGRAM_X86_URL = "https://releases.example/codex-x86_64-apple-darwin.tar.gz"
 PROGRAM_LOCK = {
     "version": "0.166.0",
-    "darwin-x86_64": {"url": PROGRAM_X86_URL, "sha256": "ef" * 32},
+    "darwin-x86-64": {"url": PROGRAM_X86_URL, "sha256": "ef" * 32},
     "darwin-arm64": {"url": PROGRAM_URL, "sha256": "ee" * 32},
 }
 IDENTITY = "Developer ID Application: Example (TEAM)"
@@ -332,7 +333,7 @@ def test_a_build_from_a_checkout(tmp_path: Path, keys: Keys) -> None:
     assert manifest.fetch == (
         release.Fetch("claude-code", CLAUDE_URL, CLAUDE_SHA),
         release.Fetch("codex-darwin-arm64", PROGRAM_URL, "ee" * 32),  # every pinned build, in a fixed order
-        release.Fetch("codex-darwin-x86_64", PROGRAM_X86_URL, "ef" * 32),
+        release.Fetch("codex-darwin-x86-64", PROGRAM_X86_URL, "ef" * 32),
     )
     files = manifest.files
     assert files["python/bin/python3"] == hashlib.sha256(MACHO).hexdigest()
@@ -675,10 +676,16 @@ def test_the_repository_lock_pins_the_goldens_program_for_both_mac_architectures
     lock = json.loads((root / build.LOCK).read_text(encoding="utf-8"))
     versions = json.loads((root / build.VERSIONS).read_text(encoding="utf-8"))
     builds = build.program_builds(lock, versions)
-    assert sorted(builds) == ["darwin-arm64", "darwin-x86_64"]
+    assert sorted(builds) == ["darwin-arm64", "darwin-x86-64"]
     tag = f"rust-v{versions['codex']}"
-    for name, member in (("darwin-arm64", "aarch64-apple-darwin"), ("darwin-x86_64", "x86_64-apple-darwin")):
+    for name, member in (("darwin-arm64", "aarch64-apple-darwin"), ("darwin-x86-64", "x86_64-apple-darwin")):
         assert builds[name]["url"] == f"https://github.com/openai/codex/releases/download/{tag}/codex-{member}.tar.gz"
+    # every pinned build becomes a `fetch` entry the signed manifest accepts (`release.manifest_from`)
+    entries = [{"name": f"codex-{name}", **item} for name, item in builds.items()]
+    assert [item.name for item in release.manifest_from({**manifest_doc({}), "fetch": entries}).fetch] == [
+        "codex-darwin-arm64",
+        "codex-darwin-x86-64",
+    ]
 
 
 def test_inputs_are_downloaded_once_and_checked(tmp_path: Path) -> None:

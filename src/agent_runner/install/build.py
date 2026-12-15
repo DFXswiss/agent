@@ -71,7 +71,8 @@ VERSIONS = "images/versions.json"
 PROGRAM_LOCK = "codex"
 """The second agent program in the lock and in `images/versions.json` (the golden's pin); its `fetch` entries are
 `codex-<system>-<arch>` (`install.hosttools.ensure_program`)."""
-PROGRAM_BUILD_RE = re.compile(r"^[a-z]+-(?:arm64|x86_64)$")
+PROGRAM_BUILD_RE = re.compile(r"^[a-z]+-(?:arm64|x86-64)$")
+"""A build of the lock (`install.hosttools.device_build`); it becomes part of a `fetch` name, which has no `_`."""
 GOLDEN_PARTS = ("images", "src/agent_guest", "contracts", "src/agent_platform", "src/agent_runner", "src/agent_cli")
 """The golden's sources an own device builds its image from (`vm/golden.py`): the guest, its contracts and the main
 orchestrator's agent tool with what it imports (05-runner.md section 17.4)."""

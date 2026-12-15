@@ -278,7 +278,9 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
     The release of step P6 removes this check on platform devices; on a device of an organization it stays until D-538-1 (ADR-538 §6)
 - Check: `program_login_cli` (the second agent program's subscription login, which runs on every device: owner decision of 2026-12-14)
   - ok: the login command (`OPENAI_LOGIN_ARGV`, default the pinned build the installation put at `<payload>/host/bin/codex`, an absolute path) runs; for the default command its `--version` equals the golden's `codex` pin (value: the version)
-  - Typical fail / warn and remedy: `program_login_cli_missing` – missing, not executable or `--version` fails: the installation (root helper or maintenance run) downloads the pinned build for the Mac's architecture from the signed manifest and verifies its SHA-256 (`host_tools` in `state.json` names a failure such as `host_tools_invalid`); run the installation again or wait for the next maintenance run, never install the program by hand;
+  - Typical fail / warn and remedy: `program_login_cli_missing` – missing, not executable or `--version` fails:
+    on an own Mac the installation (root helper or maintenance run) downloads the pinned build for the Mac's architecture from the signed manifest and verifies its SHA-256 (`host_tools` in `state.json` names a failure such as `host_tools_invalid`);
+    run the installation again or wait for the next maintenance run, never install the program by hand; a platform device updated by `scripts/release/runner_update.py` does not get the build yet;
     warn `version_mismatch`, `version_unknown` or `pin_missing` as for `login_cli`.
     A different `OPENAI_LOGIN_ARGV` (test double) is only checked for being executable: ok `executable`
 - Check: `hardware_only`

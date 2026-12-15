@@ -168,11 +168,11 @@ def test_a_pinned_tarball_without_the_binary_installs_nothing(kit: Kit) -> None:
 RELEASE = "https://github.com/openai/codex/releases/download/rust-v0.166.0"
 PROGRAM_URLS = {
     "darwin-arm64": f"{RELEASE}/codex-aarch64-apple-darwin.tar.gz",
-    "darwin-x86_64": f"{RELEASE}/codex-x86_64-apple-darwin.tar.gz",
+    "darwin-x86-64": f"{RELEASE}/codex-x86_64-apple-darwin.tar.gz",
 }
 PROGRAMS = {
     "darwin-arm64": tarball([("codex-aarch64-apple-darwin", b"\xcf\xfa\xed\xfe arm64 program")]),
-    "darwin-x86_64": tarball([("codex-x86_64-apple-darwin", b"\xcf\xfa\xed\xfe x86_64 program")]),
+    "darwin-x86-64": tarball([("codex-x86_64-apple-darwin", b"\xcf\xfa\xed\xfe x86_64 program")]),
 }
 
 
@@ -193,9 +193,9 @@ def program_dir(kit: Kit, build: str) -> Path:
     ("system", "machine", "build"),
     [
         ("Darwin", "arm64", "darwin-arm64"),
-        ("Darwin", "x86_64", "darwin-x86_64"),
+        ("Darwin", "x86_64", "darwin-x86-64"),
         ("Linux", "aarch64", "linux-arm64"),
-        ("Linux", "AMD64", "linux-x86_64"),
+        ("Linux", "AMD64", "linux-x86-64"),
         ("Darwin", "ppc", None),
     ],
 )
@@ -223,10 +223,10 @@ def test_the_member_is_named_by_the_tarball(url: str, member: str | None) -> Non
     assert hosttools.program_member(url) == member
 
 
-@pytest.mark.parametrize("build", ["darwin-arm64", "darwin-x86_64"])
+@pytest.mark.parametrize("build", ["darwin-arm64", "darwin-x86-64"])
 def test_the_pinned_program_of_the_devices_architecture_is_installed_and_linked(kit: Kit, build: str) -> None:
     kit.fetch.files.update({PROGRAM_URLS[name]: data for name, data in PROGRAMS.items()})
-    pinned = program_manifest("darwin-arm64", "darwin-x86_64")
+    pinned = program_manifest("darwin-arm64", "darwin-x86-64")
     assert hosttools.ensure_program(kit.system, pinned, build) == "installed"
     binary = program_dir(kit, build) / "codex"
     link = kit.layout.program_login()
@@ -247,7 +247,7 @@ def test_a_device_without_a_pinned_build_installs_no_program(kit: Kit, monkeypat
     import platform  # noqa: PLC0415
 
     pinned = program_manifest("darwin-arm64")
-    assert hosttools.ensure_program(kit.system, pinned, "darwin-x86_64") == "not_pinned"
+    assert hosttools.ensure_program(kit.system, pinned, "darwin-x86-64") == "not_pinned"
     monkeypatch.setattr(platform, "machine", lambda: "ppc")
     assert hosttools.ensure_program(kit.system, pinned) == "not_pinned"  # no build of this architecture at all
     assert kit.fetch.urls == []
@@ -255,7 +255,7 @@ def test_a_device_without_a_pinned_build_installs_no_program(kit: Kit, monkeypat
 
 
 def test_a_program_download_with_another_digest_is_refused(kit: Kit) -> None:
-    kit.fetch.files[PROGRAM_URLS["darwin-arm64"]] = PROGRAMS["darwin-x86_64"]  # the other build, not the pinned one
+    kit.fetch.files[PROGRAM_URLS["darwin-arm64"]] = PROGRAMS["darwin-x86-64"]  # the other build, not the pinned one
     with refused("host_tools_invalid", "digest"):
         hosttools.ensure_program(kit.system, program_manifest("darwin-arm64"), "darwin-arm64")
     assert not kit.layout.host_tools.exists()

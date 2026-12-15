@@ -165,7 +165,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 - Command: `agent-runner doctor`
   - Purpose: checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`;
     HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`;
-    details in `runbooks/runner-installation.md` §4), the second program's login command (`program_login_cli`: `OPENAI_LOGIN_ARGV[0]`, by default the installed pinned build, an absolute path; checked as `login_cli` against the golden's `codex` pin; missing or failing: fail `program_login_cli_missing`; §10.2b), what of a credential function is left on the device (`hardware_only`, rule E-62, ADR-538 §6:
+    details in `runbooks/runner-installation.md` §4), the second program's login command (`program_login_cli`: `OPENAI_LOGIN_ARGV[0]`, by default the installed pinned build, an absolute path;
+    checked as `login_cli` against the golden's `codex` pin; missing or failing: fail `program_login_cli_missing`; §10.2b), what of a credential function is left on the device (`hardware_only`, rule E-62, ADR-538 §6:
     ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program in the daemon's `PATH`, the `login` extra, the Chromium of the login, each credential table of the store with a row and `store:unknown` for a store that exists but cannot be read; never a value;
     it stays a warning until the strip, ADR-538 P6, removes `login_cli`), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization;
     ADR-052), clock skew < 5 s against hub time (`clock`: how far the `hub_time` of the signed state answer lies outside the round trip of its request, so the time the hub takes to build and send the answer is no skew; a clock that is off counts with its skew less at most the round trip;
@@ -3436,7 +3437,11 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   The program's command runs like the first program's login command, as a process of the device in a
   directory of its own; a login VM (`LOGIN_SANDBOX=vm`) serves only the first program's mailbox automation, which a
   device-code login does not have.
-  The program is never one of the device's own `PATH`: the installation downloads the build of the golden's pin (`images/versions.json` `codex`, tag `rust-v0.166.0`) for the device's system and architecture from the signed manifest (`fetch` entries `codex-darwin-arm64`, `codex-darwin-x86_64`, pinned in `scripts/macos-package/lock.json`), checks its SHA-256, installs the one binary into `<payload>/host/codex-<sha12>/codex` and links `<payload>/host/bin/codex` (`install.hosttools.ensure_program`), exactly like Claude Code for the host.
+  The program is never one of the device's own `PATH`: the installation downloads the build of the golden's pin
+  (`images/versions.json` `codex`, tag `rust-v0.166.0`) for the device's system and architecture from the signed
+  manifest (`fetch` entries `codex-darwin-arm64`, `codex-darwin-x86-64`, pinned in `scripts/macos-package/lock.json`),
+  checks its SHA-256, installs the one binary into `<payload>/host/codex-<sha12>/codex` and links
+  `<payload>/host/bin/codex` (`install.hosttools.ensure_program`), exactly like Claude Code for the host.
   `agent-runner doctor` checks it (`program_login_cli`: missing, not executable or failing `program_login_cli_missing`; for the default command its `--version` against the pin, as `login_cli`).
 - **Renewal of the login.**
   One renewing party: the device the hub names in `quota_poll_owners` renews the login
@@ -5737,7 +5742,9 @@ An own Mac becomes an org device through one signed, versioned package (`agent_r
   - Module: `install/build.py`, `scripts/macos-package/`
   - What it does: From one commit and the lock (`lock.json`, `requirements.lock`, every input pinned by SHA-256): relocatable CPython 3.12 with the runner's dependencies (`pip --require-hashes`) and `agent_runner`/`agent_cli`, Lima (without its agents for macOS guests), PostgreSQL, the golden's sources, the launchers;
     modes and times normalised, byte code with unchecked hashes, each file compiled by a fresh interpreter that reads no byte code (so it does not depend on what a compiling process compiled before);
-    optional code signing (hardened runtime, entitlements) **before** the manifest, refused with `build_failed` `sign_missing` (each `sign_missing path=…` on standard error) when a Mach-O file lies inside an archive; `release.json` + signature (with the `fetch` entries the installation downloads itself: `claude-code` and the second agent program's builds `codex-<system>-<arch>` of the lock's `codex`, whose version must be the golden's pin, else `build_failed` `codex_pin`); `pkgbuild`; `latest.json` + signature with an expiry (≤ 120 days).
+    optional code signing (hardened runtime, entitlements) **before** the manifest, refused with `build_failed` `sign_missing` (each `sign_missing path=…` on standard error) when a Mach-O file lies inside an archive;
+    `release.json` + signature (with the `fetch` entries the installation downloads itself: `claude-code` and the second agent program's builds `codex-<system>-<arch>` of the lock's `codex`,
+    whose version must be the golden's pin, else `build_failed` `codex_pin`); `pkgbuild`; `latest.json` + signature with an expiry (≤ 120 days).
     Two unsigned builds of one commit give the same `release.json` (a signed build is compared on its unsigned stage).
 - Part: Release
   - Module: `install/release.py`
@@ -5751,7 +5758,8 @@ An own Mac becomes an org device through one signed, versioned package (`agent_r
     No account is created (macOS 27 refuses to delete one again, ADR-074 §3).
 - Part: Root helper
   - Module: `install/root.py`
-  - What it does: `postinstall` (check the payload against its manifest, `current`, keep one previous version, Claude Code and the second agent program's pinned build of the Mac's architecture for the host (`install/hosttools.py`, §10.2b), maintenance daemon, runner home created by the owner, enrollment from the spool with the code on `enroll --code-file -`'s standard input, runner daemon, `state.json`), `uninstall` (runner's `uninstall` as the owner,
+  - What it does: `postinstall` (check the payload against its manifest, `current`, keep one previous version,
+    Claude Code and the second agent program's pinned build of the Mac's architecture for the host (`install/hosttools.py`, §10.2b), maintenance daemon, runner home created by the owner, enrollment from the spool with the code on `enroll --code-file -`'s standard input, runner daemon, `state.json`), `uninstall` (runner's `uninstall` as the owner,
     its home and the parents the installation created, plists, receipt, payload; prints `leftovers`), `leftovers`, `maintain`.
 - Part: Daemons
   - Module: `install/daemons.py`
