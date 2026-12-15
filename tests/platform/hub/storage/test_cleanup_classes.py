@@ -1115,23 +1115,27 @@ def test_a_live_class_removes_its_objects_and_its_archive_class_their_copies(
 def test_a_live_class_keeps_an_object_whose_task_was_reopened(
     store: Store, migrated_db: HubDatabase, owner_pool: Pool
 ) -> None:
-    """The condition is repeated in the delete: an object read while its task was closed stays when the task works
-    again at the delete; an object whose task a concurrent writer holds is skipped for its lock and reported, never
-    waited for."""
+    """The condition is repeated in the delete: both objects are read while their tasks are closed; the second task
+    works again in the pause before the second delete, so only the first object goes and the second stays. An object
+    whose task a concurrent writer holds is skipped for its lock and reported, never waited for."""
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
-        task = store.task(state="working")
+        removed = store.checkpoint(store.session(store.task(closed_days=1)), size=classes.OVERSIZED + 1)
+        task = store.task(closed_days=1)
         kept = store.checkpoint(store.session(task), size=classes.OVERSIZED + 1)
         item = classes.BY_NAME["checkpoint-oversized"]
-        original = classes.LiveObjectClass.condition
+        chunks = {
+            key for table, key in snapshot(owner) if table == "context_chunk" and key.split(":")[0] == str(removed)
+        }
+        assert chunks
+        stored = column_bytes(owner, "context_object", {str(removed)}) + column_bytes(owner, "context_chunk", chunks)
 
-        def read_before_the_reopening(self: classes.LiveObjectClass, *, lock: bool) -> sql.Composable:
-            return original(self, lock=lock) if lock else sql.SQL("o.id = {}").format(sql.Literal(kept))
+        def reopen() -> None:
+            owner.execute("UPDATE hub.task SET state = 'working', closed_at = NULL WHERE id = %s", (task,))
 
-        batches = classes.Batches(batch=10)
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(classes.LiveObjectClass, "condition", read_before_the_reopening)
-            assert item.remove(owner_pool, store.now(), batches) == Pruned()
-        assert batches.sizes == [0]
+        batches = classes.Batches(batch=1, pause=reopen)
+        assert item.remove(owner_pool, store.now(), batches) == Pruned(1, stored)
+        assert batches.sizes == [1, 0]
+        assert store.rows("SELECT id FROM hub.context_object WHERE id = %s", removed) == []
         assert store.rows("SELECT id FROM hub.context_object WHERE id = %s", kept) == [(kept,)]
 
         owner.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", (task,))

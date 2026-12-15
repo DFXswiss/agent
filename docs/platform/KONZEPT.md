@@ -2616,8 +2616,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15, in seiner Session): „mach es selbst“, auf die Vorlage, die vor den Grenzen gespeicherten Altlasten zu löschen, soweit Signaturen, Audit-Kette und Wiederherstellbarkeit gewahrt bleiben.
   - **Was:** Klassen von `agent-hub storage-cleanup`, die der Betrieb von Hand und nur namentlich anwendet.
     Live-Checkpoints über 32 MiB geschlossener oder gescheiterter Tasks (`checkpoint-oversized`), dieselben ruhender Tasks als eigene Klasse (`checkpoint-oversized-idle`), gespeicherte Protokolle von Tasks, an denen keine Session arbeitet (`log-stored`), und die archivierten Chunks beider (`checkpoint-oversized-archive`, `log-archive`).
-  - **Bleibt:** die Metadaten jedes entfernten Objekts (`context_object_removed`), jedes Ereignis, das Audit und seine Kette, `hub.row_history`.
-  - **Nicht entschieden:** die alten, ungekürzten Inhalte von Ereignissen und die Audit-Zeilen der behobenen Fehler (#1128, #1019); Gründe in [ADR-111](adr/111-bounded-hub-storage.md), zweiter Nachtrag 2026-12-15.
+  - **Bleibt bei diesen Klassen:** die Metadaten jedes entfernten Objekts (`context_object_removed`), jedes Ereignis, das Audit und seine Kette, `hub.row_history`.
+  - **Die zwei weiteren Entscheide vom 2026-12-15** setzen eigene Pull Requests um ([ADR-111](adr/111-bounded-hub-storage.md), zweiter Nachtrag 2026-12-15).
+    Die vor dem 2026-12-14T00:00Z gespeicherten Inhalte der Ereignisse `session.tool`, `operation.result`, `workvm.run` und `session.file` über der Grenze ihrer Art werden gelöscht („Alles vor dem 14.12.“, #1303).
+    Die Audit-Zeilen `read.device.pull`, `read.session.get_operation` und `read.session.get_subagent_result` der behobenen Fehler (#1128, #1019) werden mit einem neuen signierten Ankerpunkt gelöscht („Löschen mit neuem Ankerpunkt“, #1302).
 
 <a id="e-67"></a>
 

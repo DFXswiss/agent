@@ -65,7 +65,8 @@ On 2026-12-12, before the release, `hub.context_chunk` held 28 GB live
 (39,161 complete checkpoints of 1,076 tasks, the largest 454 MB) and `hub.context_chunk_removed` 33 GB.
 The checkpoints
 sealed before stay (rule E-66) until a newer one of their task moves them into the archive under section 1.
-No class of `storage-cleanup` (section 3) touches a live checkpoint, except `checkpoint-oversized` and `checkpoint-oversized-idle` for those above 32 MiB (owner decision of 2026-12-15); `checkpoint-superseded` takes archived chunks of a
+The classes `checkpoint-oversized` and `checkpoint-oversized-idle` remove live checkpoints above 32 MiB (owner decision of 2026-12-15, section 3).
+No other class of `storage-cleanup` (section 3) touches a live checkpoint; `checkpoint-superseded` takes archived chunks of a
 checkpoint superseded within its session only, and the newest checkpoint of each session always stays.
 
 ## 2. Rollout
@@ -119,7 +120,8 @@ The classes here clean the rows that already sit in the archives, by hand, after
 An archive class works on whichever schema the hub has: where a table it reads does not exist (a hub on which the
 drop ran before `20261214151831_restore_archives`), it reports 0 rows and its line names the missing table
 (`"blocked"`).
-No class deletes attachments, rollups or `context_object_removed`; only the classes of the stored legacy (below) delete live checkpoints, those above 32 MiB.
+No class deletes attachments, rollups or `context_object_removed`.
+Only the classes of the stored legacy (below) delete live checkpoints, those above 32 MiB, and live logs.
 
 The classes (`agent_hub.storage.classes`, in the order an apply takes them):
 

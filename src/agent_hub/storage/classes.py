@@ -68,9 +68,10 @@ what the hub stored before its bounds; ADR-111 addendum 2026-12-15). They remove
 table `hub.context_object` and what its archive keeps of it, never an event or an audit row:
 
 - `checkpoint-oversized`: a live complete context checkpoint larger than `OVERSIZED` (the default bound
-  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB, that the hub enforces on every new one since 2026-12-08) of a task that
-  is closed or failed. Such a checkpoint was sealed before the bound, with Claude Code's `file-history` or a workspace
-  (ADR-111 addenda 2026-12-08 and 2026-12-12). A reopened task then starts from its messages (`context_missing`,
+  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB, decided on 2026-12-08, the production hub's limit from that day and the
+  hub's default since the release of 2026-12-10, #797) of a task that is closed or failed. Such a checkpoint was sealed
+  up to 2026-12-10, with Claude Code's `file-history` or a workspace (ADR-111 addenda 2026-12-08 and 2026-12-12; the
+  measurement of the second addendum 2026-12-15). A reopened task then starts from its messages (`context_missing`,
   ADR-072 section 7), as after the 30 days of `AGENT_HUB_CONTEXT_CLOSED_DAYS`.
 - `checkpoint-oversized-idle`: the same for a task that is idle (no session works on it): its next prompt starts from
   the task's messages instead of the conversation. A class of its own, so that the owner decides it apart.
@@ -529,7 +530,8 @@ class LiveObjectClass(Class):
 
 
 OVERSIZED = DEFAULT_CONTEXT_MAX_OBJECT_BYTES
-"""The size above which a stored checkpoint is legacy: the hub's default bound of a checkpoint since 2026-12-08."""
+"""The size above which a stored checkpoint is legacy: the bound of a checkpoint decided on 2026-12-08, the production
+hub's limit from that day and the hub's default since the release of 2026-12-10 (#797)."""
 _TASK_IN = "EXISTS (SELECT 1 FROM hub.task k WHERE k.id = o.task_id AND k.state IN ({states}){{lock}})"
 _LIVE_OVERSIZED = f"o.kind = 'context' AND o.state = 'complete' AND o.size > {OVERSIZED} AND "
 _ARCHIVED = (
@@ -672,14 +674,14 @@ CLASSES: tuple[Class, ...] = (
     LiveObjectClass(
         "checkpoint-oversized",
         "context_object",
-        "a live context checkpoint above 32 MiB, sealed before the bound, of a closed or failed task; a reopened task"
+        "a live context checkpoint above 32 MiB, sealed up to 2026-12-10, of a closed or failed task; a reopened task"
         " starts from its messages (context_missing); its chunks move to the archive (checkpoint-oversized-archive)",
         _LIVE_OVERSIZED + _TASK_IN.format(states="'closed', 'failed'"),
     ),
     LiveObjectClass(
         "checkpoint-oversized-idle",
         "context_object",
-        "a live context checkpoint above 32 MiB, sealed before the bound, of an idle task; its next prompt starts from"
+        "a live context checkpoint above 32 MiB, sealed up to 2026-12-10, of an idle task; its next prompt starts from"
         " the task's messages (context_missing); its chunks move to the archive (checkpoint-oversized-archive)",
         _LIVE_OVERSIZED + _TASK_IN.format(states="'idle'"),
     ),
@@ -693,7 +695,7 @@ CLASSES: tuple[Class, ...] = (
     ArchiveClass(
         "checkpoint-oversized-archive",
         "context_chunk_removed",
-        "the archived chunks of a context checkpoint above 32 MiB, sealed before the bound; the object's row stays",
+        "the archived chunks of a context checkpoint above 32 MiB, sealed up to 2026-12-10; the object's row stays",
         OVERSIZED_ARCHIVED,
         reads=("context_object_removed",),
         max_batch=CHUNK_BATCH,
