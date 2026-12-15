@@ -1804,7 +1804,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-88](../KONZEPT.md#e-88)
   - Rule (short): A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs, plus only what these strictly need; every other activity is coordination and runs on the hub only, which decides and carries it out with its own GitHub credentials and rate-limit budget, shows every read failure with GitHub's error and the quota, and has no device fallback.
   - Status: offen
-  - Where: [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (rule, boundary, open decisions D-1 to D-6); [runner-coordination-inventory.md](../runner-coordination-inventory.md) (jobs, modules, work packages P1 to P12); the guard `tests/platform/test_runner_coordination.py`
+  - Where: [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (rule, boundary, decisions D-1 to D-7 of 2026-12-15); [runner-coordination-inventory.md](../runner-coordination-inventory.md) (jobs, modules, work packages P1 to P12); the guard `tests/platform/test_runner_coordination.py`
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

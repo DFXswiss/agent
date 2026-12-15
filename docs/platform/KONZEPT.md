@@ -4245,7 +4245,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-78](#e-78), [E-88](#e-88) Koordination auf den Runner-Geräten
   - Gebauter Stand heute (`develop` 6bb135b): Die Runner-Geräte koordinieren noch selbst.
     Sie überwachen die Pull Requests und lesen die Fakten des Auto-Merge (`github/watch.py`, `github/automerge.py`), mergen, markieren bereit und starten das CI-Gate, prüfen den Text der Pull Requests, halten die Branches aktuell und prüfen verschobene Ziele (`github/keeper.py`, `github/moved_target.py`).
-    Sie führen das Approval-Gate aus, lesen die Repository-Übersicht und den Zustand eines Pull Requests auf Anfrage (`github.pull_status`), melden Ergebnisse und Pflichten gemergter Pull Requests, koordinieren im CI-Controller, liefern Notizen an Sessions aus und betreiben die Treiber der Arbeitsweisen und die Telegram-Brücke.
+    Sie führen das Approval-Gate aus, lesen den Zustand eines Pull Requests auf Anfrage (`github.pull_status`), melden Ergebnisse und Pflichten gemergter Pull Requests, koordinieren im CI-Controller, liefern Notizen an Sessions aus und betreiben die Treiber der Arbeitsweisen und die Telegram-Brücke.
     Die vollständige Liste mit Klassen steht in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält sie fest
   - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P1 ist mit Pull Request #1317 erledigt.
     Die Entscheide D-1 bis D-7 hat der Auftraggeber am 2026-12-15 getroffen (Anweisung von 22:15 MEZ: jeweils die empfohlene Option), ADR-1316 Abschnitt 9.
