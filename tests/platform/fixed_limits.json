@@ -2067,9 +2067,7 @@
    "MAX_CONNECTIONS": "rate"
   },
   "src/agent_hub/repos/routes.py": {
-   "MAX_EPOCH": "integer",
-   "MAX_PULLS": "answer",
-   "PULL_SEALED_MAX": "size"
+   "MAX_EPOCH": "integer"
   },
   "src/agent_hub/repos/store.py": {
    "CHANGES_MAX": "page",
@@ -2081,9 +2079,6 @@
    "TITLE_MAX": "size",
    "_BRANCH_MAX": "size",
    "_LOGIN_MAX": "external"
-  },
-  "src/agent_runner/github/overview.py": {
-   "REPORT_MAX": "answer"
   },
   "src/agent_hub/boards/rank.py": {
    "MAX": "integer"
