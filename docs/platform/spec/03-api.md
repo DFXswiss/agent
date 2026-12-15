@@ -3850,7 +3850,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `source` names the access of that kind - `own` the owner's own record, `shared` the further subscription `subscription_id`, `file` the token file `file` of this device; none for `platform` and without a kind; `kind` null: the session gets no access, `cause.reason` says why;
     `wait`: nothing the session may use is free, a main session with a kind starts on that access and waits until `wait.until`;
     or, with `cause.reason` `urgency_hold` (ADR-1148 §4), the urgency rule holds the main session on the organization's subscription the order names: `wait.until` is then the time of the hub's next look, not a release, `dfx_choice` is false, and the runner carries it out like every wait.
-    `wait.until` is the release plus an offset of the session's own of up to 120 s (ADR-818 §6, "Amendment 2026-12-15"), or for an access whose release nobody knows the time of its next try plus that offset; the next look of a hold carries the same offset.
+    `wait.until` is the release plus an offset of the session's own of up to 120 s (ADR-818 §6, "Amendment 2026-12-15"), or for an access whose release nobody knows the time of its next try plus that offset.
+    The next look of a hold by urgency (ADR-1148) carries the same offset.
     `cause.trigger` `urgency` names a decision the hub made again because the task's urgency changed (`PUT /v1/tasks/{task}/fields`, while the switch `urgency_quota_pause` is on).
     The request only records the change (signal `urgency.changed`), and the hub decides right after the answer on its notification worker (`agent_hub.urgency.signals`, ADR-1191 §4).
     When that decision moves a session to another access, the notification `model.switched` of the task's owner is published after its commit.

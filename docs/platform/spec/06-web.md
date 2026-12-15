@@ -319,7 +319,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796)
   - Right: user
 - Route: `/subscriptions`
-  - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the line of the urgency rule while its switch is on (ADR-1148), the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796)
+  - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796)
+  - Screen: below the hub's figures, the line of the urgency rule while its switch is on (ADR-1148).
   - Right: user
 - Route: `/subscriptions/all`
   - Screen: its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754)
@@ -782,7 +783,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - Tile: `paused`
     - English: Paused
     - Deutsch: Pausiert
-    - Counter: records: `open_paused`: `blocked/quota_wait` – waits for model quota and continues by itself – and `blocked/urgency_hold` – held by the urgency rule and continues by itself (ADR-1148); cards "Paused"
+    - Counter: records: `open_paused`: `blocked/quota_wait` – waits for model quota and continues by itself; cards "Paused"
+    - Counter: `open_paused` also counts `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
   - Tile: `result`
     - English: Result ready
     - Deutsch: Ergebnis liegt vor
@@ -1285,7 +1287,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `paused`
     - English: Paused
     - Deutsch: Pausiert
-    - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well) and `blocked/urgency_hold` (held by the urgency rule, continues by itself, ADR-1148)
+    - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well)
+    - When (the hub's record): also `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
   - State: `closed`
     - English: Closed
     - Deutsch: Abgeschlossen

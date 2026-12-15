@@ -2686,8 +2686,8 @@ the situations without their tasks, each a link to the list of its situation; th
 reached from "Tasks" instead.
 
 `blocked/quota_wait` waits for model quota and continues by itself at `wait_until` (no agent works on it meanwhile; a
-session waits for quota only while no subscription it may use is usable; the pause by urgency, `blocked/urgency_hold`
-below, is the one wait while one is).
+session waits for quota only while no subscription it may use is usable).
+The pause by urgency, `blocked/urgency_hold` below, is the one wait while a subscription it may use is usable.
 `needs_decision/quota_choice`: the
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
