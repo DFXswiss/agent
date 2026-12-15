@@ -349,6 +349,8 @@ def device_frees(
     )
     free = f"(1 - {_share('s.cpu', 'd.cpus')}) * (1 - {_share('s.used', 's.present')})"
     connection.execute(f"SET LOCAL work_mem = '{WORK_MEM}'")
+    # the arrays in binary form, the same float8 values: parsing their text took a quarter of a 90-day read of 200
+    # devices (72 000 values, 12 of 44 ms, measured)
     rows = connection.execute(
         f"WITH s (id, step, cpu, used, present) AS ({query}),"
         " d AS (SELECT * FROM unnest(%(member_ids)s::text[], %(member_cpus)s::int[], %(member_low)s::int[],"
@@ -356,6 +358,7 @@ def device_frees(
         f" SELECT s.step, array_agg({free} ORDER BY d.ord) FROM s JOIN d ON d.id = s.id"
         " WHERE s.step >= d.low AND s.step < d.high GROUP BY s.step",
         params,
+        binary=True,
     ).fetchall()
     return {int(row[0]): list(row[1]) for row in rows}
 
