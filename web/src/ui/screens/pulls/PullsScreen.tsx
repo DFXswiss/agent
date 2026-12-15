@@ -153,7 +153,7 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
           {...(partial ? { remainder: { label: t('pulls.show-all.more'), to: all } } : { allTo: all })}
         >
           {list.stalePeople !== undefined && list.stalePeople.length > 0 && (
-            <StalePeople org={org} people={list.stalePeople} all={all} every={`${scope.path(wg)}/people`} />
+            <StalePeople org={org} people={list.stalePeople} all={all} every={scope.path(wg, 'people')} />
           )}
           <LinkState links={links} empty={t('pulls.empty')} />
           {entries.length > 0 && (
