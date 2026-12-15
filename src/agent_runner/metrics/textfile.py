@@ -88,8 +88,7 @@ and `agent_runner_github_rate_reset_timestamp_seconds`; since ADR-798 A1
 `agent_runner_github_fallback_reads_total{endpoint}` (reads that asked again only because a fresh window ran out
 while the webhooks were live: the slow fallback poll) and
 `agent_runner_github_webhook_total{what}` (`events` applied from the hub's feed, `woken_event` and `woken_poll`: waits
-for checks that read again after an event or after their fallback time, `auto_merge_kept`: auto-merge facts reported
-again without reading, `github.automerge`).
+for checks that read again after an event or after their fallback time).
 """
 
 from __future__ import annotations

@@ -156,22 +156,9 @@ background floor like the keeper's, and the meter counts them as their own consu
 (`agent_runner_github_requests_total{type="auto_merge"}`). Before, the watch called them after the link's round had
 reset its type of work, so they ran as `other` in the lane of the reads a person waits for.
 An attempt (`carry_out`) is `ATTEMPT_KIND` without a session, in the read lane: it reads under `github.merge`'s lock of
-the base, and a read held at the background floor would keep every merge onto that base waiting until the reset.
-
-**Kept facts** (`facts_of`, `_stamp`, `_kept`; ADR-798 A1): the facts of a link are read in full only when something
-they rest on changed. While the webhooks of the repository's owner are live (`quota.ResponseCache.is_live`) the round
-reads the pull request (a conditional read: GitHub's `304` is not counted) and stamps the facts with its answer - head,
-merge commit, state, draft, labels, title, text, `mergeable_state` and `updated_at`, which a comment, a review or a
-label moves -, the event generations of the repository (a `push` to any branch: the base, the default branch's trusted
-files) and of the checks of the head and of the merge commit (`check_run`, `check_suite`, `workflow_run`, `status`),
-this daemon's writes to the repository, the order and the workgroup's settings. Facts read on the same stamp within
-`quota.FRESH_LIVE_S` (the slow fallback for a delivery that never came) are reported again without reading
-(`agent_runner_github_webhook_total{what="auto_merge_kept"}`); a read time as `head_at` is replaced by the time of the
-round, so a quiet time never passes on kept facts. Without live webhooks the stamp is none and every round reads as
-before. An attempt never merges on kept facts: `carry_out` forgets them first (`forget`), so its read under the lock
-reads the facts in full, not the kept ones, and as `ATTEMPT_KIND` (one of `quota.UNFRESH_KINDS`) each of its reads asks
-GitHub, never a fresh answer of the response cache, as `github.merge`'s gates do. A read that fails reports no facts,
-as before.
+the base, and a read held at the background floor would keep every merge onto that base waiting until the reset. As
+one of `quota.UNFRESH_KINDS` each of its reads asks GitHub, never a fresh answer of the response cache, as
+`github.merge`'s gates do.
 
 Nothing is logged with a repository, branch or path.
 """
@@ -181,7 +168,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import hashlib
 import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
@@ -235,10 +221,6 @@ ATTEMPT_KIND = "auto_merge_attempt"
 """The type of work of an attempt (`carry_out`): its reads under `github.merge`'s lock and the merge call, in the read
 lane (not in `quota.BACKGROUND_KINDS`), so a held read never keeps the base's lock until the reset, and one of
 `quota.UNFRESH_KINDS`, so each of its reads asks GitHub like `github.merge`'s gates."""
-KEPT = "github_auto_merge_kept"
-"""The daemon's attribute that holds the kept facts by link (`_kept`)."""
-KEPT_WHAT = "auto_merge_kept"
-"""What the meter counts for facts reported again without reading (`quota.Meter.webhook`)."""
 READS = ("pull_requests", "issues", "checks", "statuses", "actions")
 """What the facts' client reads beyond `contents` (`app.reading`): the pull request, its files, reviews, comments,
 commits and timeline, the head's check runs, statuses and workflow runs (the repository activity is `contents`)."""
@@ -1483,103 +1465,15 @@ async def merger_client(
             yield client, settings
 
 
-@dataclass(frozen=True)
-class Kept:
-    """The facts of a link's last full read (module docstring, "Kept facts"): the stamp they were read on (`_stamp`),
-    the facts, the daemon's wall-clock time of the read and the time the read began (a `head_at` from then on is the
-    read's own time, `_again`)."""
-
-    stamp: str
-    read: Read
-    at: float
-    began: datetime
-
-
-def _kept(context: Any) -> dict[tuple[str, int, str], Kept]:
-    """The daemon's kept facts by link (`Target.key`)."""
-    found = getattr(context, KEPT, None)
-    if isinstance(found, dict):
-        return found
-    made: dict[tuple[str, int, str], Kept] = {}
-    setattr(context, KEPT, made)
-    return made
-
-
-def forget(context: Any, target: Target) -> None:
-    """Drop the kept facts of the link: its next read reads the facts in full, not the kept ones (an attempt,
-    `carry_out`)."""
-    found = getattr(context, KEPT, None)
-    if isinstance(found, dict):
-        found.pop(target.key, None)
-
-
-def prune(context: Any, keys: set[tuple[str, int, str]]) -> None:
-    """Keep the facts of the links `keys` only (the watch's round), so the kept facts never grow with the links the
-    daemon ever read."""
-    kept = getattr(context, KEPT, None)
-    if not isinstance(kept, dict):
-        return
-    for gone in [key for key in kept if key not in keys]:
-        del kept[gone]
-
-
-async def _stamp(client: Any, target: Target, order: Order, settings: WorkgroupSettings) -> str | None:
-    """What the facts of the link's head rest on (module docstring, "Kept facts"), as a digest; None while the
-    webhooks of the repository's owner are not live (or the client keeps no answers): then every round reads."""
-    cache, wall = getattr(client, "cache", None), getattr(client, "wall", None)
-    if not isinstance(cache, quota.ResponseCache) or not callable(wall):
-        return None
-    repo = quota.repo_of(f"/repos/{target.repo}")
-    if repo is None or not cache.is_live(repo, wall()):
-        return None
-    pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
-    named = (ops.obj(pull.get("head")).get("sha"), pull.get("merge_commit_sha"))
-    shas = sorted({sha.lower() for sha in named if isinstance(sha, str)})
-    seed = [
-        pull,
-        cache.touched(repo, None)[0],
-        [[sha, cache.touched(repo, f"sha:{sha}")[1]] for sha in shas],
-        cache.generation(repo),
-        [order.identity_id, list(order.protected_paths), sorted(order.release_bases), list(order.checks)],
-        order.by_class,
-        repr(settings),
-    ]
-    return hashlib.sha256(json.dumps(seed, sort_keys=True, default=repr).encode("utf-8")).hexdigest()
-
-
-def _again(kept: Kept) -> Read:
-    """The kept facts as the round reports them: a `head_at` that was the time of their read (no push time, module
-    docstring) becomes the time of this round, so a quiet time never passes on kept facts (fail closed)."""
-    facts = dict(kept.read.facts)
-    found = _time(facts.get("head_at"))
-    if found is None or found >= kept.began:
-        facts["head_at"] = _ms(datetime.now(UTC))
-    return replace(kept.read, facts=facts)
-
-
 async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None:
     """The facts of the link's head (`read_facts`) with the merge account, None when there are none (any failure: fail
-    closed); the kept facts while nothing they rest on changed (module docstring, "Kept facts")."""
+    closed)."""
     try:
         gate = merge.gate_of(env.context, target.repo)
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
-            kept = _kept(env.context)
-            stamp = await _stamp(client, target, order, settings)
-            found = kept.get(target.key)
-            now = client.wall() if stamp is not None else 0.0
-            if stamp is not None and found is not None and found.stamp == stamp and now - found.at < quota.FRESH_LIVE_S:
-                client.meter.webhook(KEPT_WHAT)
-                return _again(found)
-            began = datetime.now(UTC)
-            began = began.replace(microsecond=began.microsecond // 1000 * 1000)  # `_ms` keeps milliseconds
-            read = await read_facts(
+            return await read_facts(
                 client, pool=env.context.pool, settings=settings, target=target, order=order, gate=gate
             )
-            if stamp is None:
-                kept.pop(target.key, None)
-            else:
-                kept[target.key] = Kept(stamp, read, now, began)
-            return read
     except Exception as exc:  # no facts: the hub's reason is `unread`, nothing merges
         env.log(f"runner.github auto_merge unread session_id={target.session_id} error={type(exc).__name__}")
         return None
@@ -1664,7 +1558,6 @@ async def _carried(
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
             base_ref = str((await merge._pull(client, target.repo, target.number))["base_ref"])
             async with merge.serialised(env.context.pool, merge.lock_key(target.repo, base_ref), base_ref):
-                forget(env.context, target)  # never merged on kept facts: under the lock every read asks GitHub
                 found = await reader()
                 if found is None or not same(found, attempt, base_ref):
                     return OUTDATED, None

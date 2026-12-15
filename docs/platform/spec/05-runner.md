@@ -4532,11 +4532,6 @@ Its report item carries `auto_merge
 {facts, attempt}`.
 The round's facts reads are the type of work `auto_merge` (`automerge.KIND`, set by `watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: background work, held below the background floor and counted as its own consumer.
 An attempt (`carry_out`) is the type of work `auto_merge_attempt` (`automerge.ATTEMPT_KIND`) without a session: its reads under `github.merge`'s lock and the merge call are in the read lane, and as one of `quota.UNFRESH_KINDS` each of its reads asks GitHub.
-While the webhooks of the repository's owner are live, the round reads the pull request (a conditional read) and stamps the facts (`automerge._stamp`).
-The stamp holds the pull request's answer, the push generation of the repository, the check generations of the head and of the merge commit, this daemon's write generation, the order and the workgroup's settings.
-Facts read on the same stamp within `quota.FRESH_LIVE_S` are reported again without reading (`agent_runner_github_webhook_total{what="auto_merge_kept"}`), with a read time as `head_at` replaced by the time of the round.
-Without live webhooks there is no stamp, and every round reads the facts in full.
-An attempt forgets the kept facts under the lock (`automerge.forget`), so it never merges on them.
 The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
 an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
 the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it

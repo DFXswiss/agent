@@ -247,7 +247,7 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
   - Type: gauge
   - Labels: `account` (`account:<GitHub account ID>`), `resource` (`core`, `graphql`, ...)
 - Metric: `agent_runner_github_fallback_reads_total` (reads that asked GitHub again only because a fresh window ran out while the webhooks of the repository's owner were live: the slow fallback polls, ADR-798 addendum 1) / `agent_runner_github_webhook_total` (`events` applied from the hub's feed, `woken_event` and `woken_poll`:
-  waits for checks that read again after an event or after their fallback time; `auto_merge_kept`: auto-merge facts reported again without reading, because no webhook event changed what they rest on)
+  waits for checks that read again after an event or after their fallback time)
   - Type: counter
   - Labels: `endpoint` / `what`
 - Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `replay`; hub textfile, ADR-798 addendum 1) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)

@@ -124,9 +124,8 @@ differently on the same tip was never told.
    carries `auto_merge` carries nothing out and reads nothing: its `checking` report carries the oldest outcome the hub
    has not taken, after the attempt the item names (`attempt` or `pending_attempt`) was recorded `outdated` when this
    device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too. Its requests are the
-   background work `automerge.KIND`, never the round's `keeper` or `other` (`_auto_merge`), and an unchanged head
-   reports its kept facts while the owner's webhooks are live (`automerge` module docstring, "Kept facts"; pruned to
-   the round's links, `automerge.prune`).
+   background work `automerge.KIND`, never the round's `keeper` or `other` (`_auto_merge`); an attempt is
+   `automerge.ATTEMPT_KIND` in the read lane (`automerge` module docstring, "Consumer").
 8. **Settled** (`settled`): the device's attempt rows the hub has not taken yet (the oldest, at most
    `automerge.SETTLE_PAGE`) are named to the hub (`POST /v1/device/auto-merge-attempts`); those it answers it no
    longer awaits - it took their outcomes although the report's answer was lost, or no link waits for them any more,
@@ -1632,7 +1631,6 @@ async def run_once(deliverer: Any) -> int:
     for kept_map in (kept.forks, kept.clean_at, kept.sealed, kept.texts, kept.text_told, _unconfirmed(env.context)):
         for gone in [key for key in kept_map if key not in current]:
             del kept_map[gone]
-    automerge.prune(env.context, {(link.wg_id, link.epoch, link.tag) for link in links if link.merging})
     kept.links = links
     relayable = {key: notice for notice in notices if (key := _notice_key(notice)) is not None}
     gate = asyncio.Semaphore(PARALLEL)
