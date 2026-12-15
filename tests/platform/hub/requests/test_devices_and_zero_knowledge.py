@@ -10,8 +10,8 @@ import pytest
 
 from agent_hub.credentials.routes import RENEWABLE
 from tests.platform.hub.central.test_renewals import WINDOW, online, polls
-from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.credentials.support import CANARY, Desk, database_dump
+from tests.platform.hub.credentials.test_device import program_device
 
 
 def test_my_devices_lists_eligible_devices_with_presence(desk: Desk) -> None:

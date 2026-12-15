@@ -461,6 +461,17 @@ def _program_login_device(connection: Connection, device_id: UUID) -> None:
         raise HubError("peer_outdated", detail={"devices": outdated})
 
 
+def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UUID, slot: UUID | None) -> UUID | None:
+    """The rule of a kind bound to what its device runs, and the slot the request keeps: a `telegram.link` takes the
+    user (`_telegram_slot`), a `program.login` needs `login.program` (`_program_login_device`); every other kind keeps
+    `slot`."""
+    if kind == TELEGRAM_LINK:
+        return _telegram_slot(connection, user_id, device_id)
+    if kind == PROGRAM_LOGIN:
+        _program_login_device(connection, device_id)
+    return slot
+
+
 def require_central(connection: Connection, device_id: UUID, root_key: bytes) -> None:
     """A request of a kind of `CENTRAL_ONLY` goes to a valid central executor only (ADR-1027, ADR-538 section 2):
     `409 conflict` with reason `central_unavailable` while no valid central executor exists, `403
@@ -512,10 +523,7 @@ def create_request(
     device_id = UUID(cast(str, header["device"]))
     if device_id not in eligible_device_ids(connection, user_id):
         raise HubError("device_not_assigned")
-    if header["kind"] == TELEGRAM_LINK:
-        slot = _telegram_slot(connection, user_id, device_id)
-    if header["kind"] == PROGRAM_LOGIN:
-        _program_login_device(connection, device_id)
+    slot = _device_rule(connection, str(header["kind"]), user_id, device_id, slot)
     expire_due(connection, now, user_id=user_id)
     expires_at = now + TTL_BY_KIND.get(str(header["kind"]), TTL)
     if header["follows"]:
