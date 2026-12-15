@@ -28,7 +28,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/recover': 'the recovery',
   '/invite': 'the link of an invitation',
   '/connect': 'the link of a pairing',
-  '/security': 'the security page, linked in the footer and in "More"',
+  '/security': 'the security page, linked in "More", from the landing page and from the notice of the community',
   '/offers': 'the public page of the offers and prices, linked from the hero and the header of the landing page',
   '*': 'the not-found page',
   '/notifications': 'the bell of the header and the bottom bar',

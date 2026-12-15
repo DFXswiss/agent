@@ -233,7 +233,7 @@ At 14:59:36 the platform woke it because a subagent's turn ended (a `working` tr
 From then on the question no longer counted as open, although nobody had answered, and an orchestrator watching with `task show` and `task wait` could not see that the task waited for a person.
 
 The rule (`agent_hub.attention.derive` rule 3a, `agent_hub.attention.store`):
-- A question is open from the moment it `succeeded` until the next input of a person reaches the task: a prompt (an answer, `Approved.` or `Declined.`), or a turn a person typed into the session's pane (`typed_prompt`, KONZEPT E-52).
+- A question is open from the moment it `succeeded` until the next input of a person reaches the task: a prompt (an answer, `Approved.` or `Declined.`), or a turn a person typed into the session's pane (`typed_prompt`, [E-52](../KONZEPT.md#e-52)).
 - A turn the platform starts itself (`platform_prompt`: a subagent's finish, a branch keeper notice, a continuation) ends no question.
 - The record shows the newest open question of any main session of the task, also of an earlier main session that failed or stopped, until a person answered.
 - While the main session works in the turn in which it asked, the record shows `working` as before; once that turn ended the question shows and stays through every later turn of the platform, so the record does not change on such a turn and nobody is notified again (section 5: one notice per question).
