@@ -92,3 +92,15 @@ A Review 1 comment of the current head - which the platform posts with the label
 - The hub migration `20261214181503_review_claims` adds the table `hub.review_claim`; the previous hub code names none of it.
 - The pre-check of a review comment reads the pull request and up to ten pages of its comments.
 - A review comment whose machine block names no number of defects is refused as well; the guard would not count it either.
+
+## Addendum 2026-12-15: a runner older than this change comments as before
+
+The production release of 2026-12-15 (about 13:10 UTC) brought the hub before the runners, as every release does.
+Every `github.comment` and `web.request` of a device that still ran the runner before this change was then refused with `params_invalid`: its registration names no `review_once`, and that runner has no sentence for the code, so the task saw a bare `params_invalid` for every comment, also a plain one (the same pattern as the label incident of 2026-12-14, `agent_hub.operations.labels`).
+The second consequence above held for every device until its runner was updated.
+
+So the runner announces the feature `review.once` (`agent_hub.device.features.REVIEW_ONCE`), and the hub refuses a registration without `review_once` only from a device that announced it (fail closed for a runner that names the facts and left them out).
+A device that did not announce it runs a runner older than this change, which neither sends the facts nor can be judged: its registration without them passes as it did before this change.
+Facts that a device names are judged as before, whatever the device announced, and `review_duplicate` stays.
+The order of the release is then free: a hub with this addendum before the runners refuses no comment of an older runner.
+The runner also gives every error object of an operation a message: a message outside the contract is made conforming (every character outside printable ASCII becomes `?`, a text longer than 1024 characters is cut with `...`), and a missing one names the code, so no refusal is answered with a bare code.

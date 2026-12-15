@@ -2829,9 +2829,6 @@ def test_tables_and_columns_equal_the_specification(owner: psycopg.Connection[An
 
 COLUMN = "column"
 """The kind `_hub_names` gives a column (a relation carries its `pg_class.relkind`)."""
-PULL_REQUEST_INDEXES = {("audit_pr_outcome", "audit")}
-"""Indexes whose name says `pr`, with the table they index: the partial index of `hub.audit` for the action
-`pr.outcome` (migration 20261214164819_routing_indexes). An index holds no rows of its own, so no pull-request data."""
 
 
 def _hub_names(connection: psycopg.Connection[Any]) -> list[tuple[str, str, str | None]]:
@@ -2848,9 +2845,11 @@ def _hub_names(connection: psycopg.Connection[Any]) -> list[tuple[str, str, str 
     return [(str(row[0]), str(row[1]), None if row[2] is None else str(row[2])) for row in rows]
 
 
-def _names_pull_request(name: str, kind: str, table: str | None) -> bool:
-    """The name of a relation or column says it holds pull-request data (ADR-072 section 8), but for the exceptions
-    named below."""
+def _names_pull_request(name: str) -> bool:
+    """The name of a relation, index or column says it holds pull-request data (ADR-072 section 8), but for the
+    exceptions named below. No index has an exception of its own: the one index that had one, `audit_pr_outcome` on
+    `hub.audit` (#1327), is built as `audit_link_outcome` and dropped by migration
+    `20261215201500_audit_link_outcome`."""
     if name.startswith(("pr_link", "pr_involvement", "milestone_pr")):
         # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650; the link
         # rows a milestone holds, ADR-1049)
@@ -2858,9 +2857,6 @@ def _names_pull_request(name: str, kind: str, table: str | None) -> bool:
     if name.startswith("core_pull"):
         # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
         # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
-        return False
-    if kind == "i" and (name, table) in PULL_REQUEST_INDEXES:
-        # exactly the named index on exactly its table; a table, view, sequence or column of that name is refused
         return False
     if name.startswith("pr_fix") or name == "pull_id":
         # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
@@ -2872,30 +2868,27 @@ def _names_pull_request(name: str, kind: str, table: str | None) -> bool:
 def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[Any]) -> None:
     for name, kind, table in _hub_names(owner):
         assert "project" not in name
-        assert not _names_pull_request(name, kind, table), (name, kind, table)
+        assert not _names_pull_request(name), (name, kind, table)
 
 
-def test_the_pull_request_index_exception_is_exactly_one_index_of_hub_audit(owner: psycopg.Connection[Any]) -> None:
-    """Only the index `audit_pr_outcome` on `hub.audit` passes; the same name as a table, view, sequence or column, on
-    another table, and any other `audit_pr_` name are refused."""
-    assert ("audit_pr_outcome", "i", "audit") in _hub_names(owner)
-    assert not _names_pull_request("audit_pr_outcome", "i", "audit")
-    for refused in (
-        ("audit_pr_outcome", "r", None),
-        ("audit_pr_outcome", "v", None),
-        ("audit_pr_outcome", "S", None),
-        ("audit_pr_outcome", COLUMN, None),
-        ("audit_pr_outcome", "i", "task"),
-        ("audit_pr_other", "i", "audit"),
-        ("audit_pr_number", COLUMN, None),
-    ):
-        assert _names_pull_request(*refused), refused
-    # a real table and column of such a name are found by the schema check
+def test_the_index_of_pull_request_outcomes_is_named_by_the_rule(owner: psycopg.Connection[Any]) -> None:
+    """The index of the audit rows `pr.outcome` is `audit_link_outcome` on `hub.audit`, and `audit_pr_outcome` is gone
+    (migration `20261215201500_audit_link_outcome`), so the rule keeps no exception for it: that name is refused as an
+    index, also on `hub.audit`, as a table or as a column, like any other `audit_pr_` name; and a real index, table and
+    column of such a name are found by the schema check."""
+    names = _hub_names(owner)
+    assert ("audit_link_outcome", "i", "audit") in names
+    assert [entry for entry in names if entry[0] == "audit_pr_outcome"] == []
+    assert not _names_pull_request("audit_link_outcome")
+    for refused in ("audit_pr_outcome", "audit_pr_other", "audit_pr_number"):
+        assert _names_pull_request(refused), refused
     with owner.transaction(force_rollback=True):
         owner.execute("CREATE TABLE hub.audit_pr_probe (audit_pr_note integer)")
-        found = [entry for entry in _hub_names(owner) if _names_pull_request(*entry)]
+        owner.execute("CREATE INDEX audit_pr_outcome ON hub.audit (task_id, target_id) WHERE action = 'pr.outcome'")
+        found = [entry for entry in _hub_names(owner) if _names_pull_request(entry[0])]
     assert ("audit_pr_probe", "r", None) in found
     assert ("audit_pr_note", COLUMN, None) in found
+    assert ("audit_pr_outcome", "i", "audit") in found
 
 
 def test_no_column_names_confidential_plaintext(owner: psycopg.Connection[Any]) -> None:
