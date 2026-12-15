@@ -420,6 +420,8 @@ no `pre` hook.
 A dispatch of the gate skips them only when `web/`, `src/agent_platform/guide.md`, the `Makefile` and the workflow
 itself are byte-identical to the tip of develop, where the gate's pull requests merge; a fetch or a comparison that
 does not succeed runs them (fail closed).
+A dispatch on develop, staging or main always runs them: on develop the comparison would compare the tip with itself
+(the ref is compared with case, as in the job's first step, so a branch `Develop` is compared like any feature branch).
 Every push run of develop, staging and main runs them, because two pull requests that each fit the budget can exceed it
 together.
 The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.json` stay as they are; the job's

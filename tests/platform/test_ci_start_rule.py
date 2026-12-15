@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -5762,16 +5763,19 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     condition and no `continue-on-error` that could skip or soften it."""
     guard = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
+    assert committed()["platform-pr-check.yml"]["jobs"]["check"]["timeout-minutes"] == 5
     steps = _pr_check_steps()
     step = _web_check_step()
     index = steps.index(step)
-    assert SETUP_NODE_ACTION in [other.get("uses") for other in steps[:index]]
+    [setup_node] = [other for other in steps[:index] if other.get("uses") == SETUP_NODE_ACTION]
+    assert setup_node == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
     assert set(step) == {"name", "env", "run"}
-    assert step["env"] == {"EVENT": "${{ github.event_name }}"}
+    assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
     assert step["run"].rstrip().endswith("\nmake platform-web-check")
     for path in WEB_CHECK_PATHS:
         assert path in step["run"].split("\n")[0]
-    assert "web" in (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
+    recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
+    assert recipe == "\tcd web && npm ci --no-audit --no-fund && npm run build:check"
 
 
 def test_the_web_check_is_light_and_the_other_web_suites_stay_heavy() -> None:
@@ -5809,10 +5813,21 @@ def _commit(cwd: Path, path: str, text: str) -> None:
     _git(cwd, "commit", "-q", "-m", f"change {path}")
 
 
-def run_web_check(tmp_path: Path, run: str, *, event: str, changed: str, origin: bool = True) -> bool:
+def run_web_check(
+    tmp_path: Path,
+    run: str,
+    *,
+    event: str,
+    changed: str,
+    ref: str = "refs/heads/feature",
+    origin: bool = True,
+    diff_error: bool = False,
+) -> bool:
     """Runs the step's `run` text as GitHub does (`bash --noprofile --norc -eo pipefail`) in a shallow clone of a
-    repository whose develop holds the web client, after a commit that changes `changed`; True when it called
-    `make platform-web-check` (a stand-in `make` records the call)."""
+    repository whose develop holds the web client, after a commit that changes `changed`, for the event `event` on
+    the ref `ref`; True when it called `make platform-web-check` (a stand-in `make` records the call). `origin` False
+    makes the fetch fail, `diff_error` makes `git diff` fail with exit 128 (a stand-in `git` in front of the real
+    one)."""
     source = tmp_path / "source"
     source.mkdir()
     _git(source, "init", "-q", "-b", "develop")
@@ -5830,9 +5845,15 @@ def run_web_check(tmp_path: Path, run: str, *, event: str, changed: str, origin:
     called = tmp_path / "make-called"
     (bin_dir / "make").write_text(f'#!/bin/sh\necho "$@" > "{called}"\n', encoding="utf-8")
     (bin_dir / "make").chmod(0o755)
+    if diff_error:
+        real_git = shutil.which("git")
+        (bin_dir / "git").write_text(
+            f'#!/bin/sh\n[ "$1" = diff ] && exit 128\nexec "{real_git}" "$@"\n', encoding="utf-8"
+        )
+        (bin_dir / "git").chmod(0o755)
     script = tmp_path / "step.sh"
     script.write_text(run, encoding="utf-8")
-    env = {**os.environ, "EVENT": event, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    env = {**os.environ, "EVENT": event, "REF": ref, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
     result = subprocess.run(
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
         check=False,
@@ -5848,57 +5869,79 @@ def run_web_check(tmp_path: Path, run: str, *, event: str, changed: str, origin:
     return True
 
 
+DISPATCH = "workflow_dispatch"
+
+
 @pytest.mark.parametrize(
-    ("event", "changed", "origin", "expected"),
+    ("case", "expected"),
     [
-        ("workflow_dispatch", "docs/a.md", True, False),
-        ("workflow_dispatch", "web/src/a.ts", True, True),
-        ("workflow_dispatch", "web/package.json", True, True),
-        ("workflow_dispatch", "src/agent_platform/guide.md", True, True),
-        ("workflow_dispatch", "Makefile", True, True),
-        ("workflow_dispatch", ".github/workflows/platform-pr-check.yml", True, True),
+        ({"event": DISPATCH, "changed": "docs/a.md"}, False),
+        ({"event": DISPATCH, "changed": "web/src/a.ts"}, True),
+        ({"event": DISPATCH, "changed": "web/package.json"}, True),
+        ({"event": DISPATCH, "changed": "src/agent_platform/guide.md"}, True),
+        ({"event": DISPATCH, "changed": "Makefile"}, True),
+        ({"event": DISPATCH, "changed": ".github/workflows/platform-pr-check.yml"}, True),
         # fail closed: develop cannot be fetched, so nothing is compared and the checks run
-        ("workflow_dispatch", "docs/a.md", False, True),
+        ({"event": DISPATCH, "changed": "docs/a.md", "origin": False}, True),
+        # fail closed: `git diff` fails (exit above 1), which is no "equal", so the checks run
+        ({"event": DISPATCH, "changed": "docs/a.md", "diff_error": True}, True),
+        # a dispatch on a long-lived branch never compares: on develop it would compare the tip with itself
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/staging"}, True),
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/main"}, True),
+        # bash compares with case, as the first step does: `Develop` is compared like any feature branch
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/Develop"}, False),
         # every push run of develop, staging or main runs them: two changes that fit alone can exceed the budget
-        ("push", "docs/a.md", True, True),
+        ({"event": "push", "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
     ],
 )
 def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(
-    tmp_path: Path, event: str, changed: str, origin: bool, expected: bool
+    tmp_path: Path, case: dict[str, Any], expected: bool
 ) -> None:
-    assert run_web_check(tmp_path, _web_check_step()["run"], event=event, changed=changed, origin=origin) is expected
+    assert run_web_check(tmp_path, _web_check_step()["run"], **case) is expected
 
 
 @pytest.mark.parametrize(
-    ("label", "case"),
+    ("label", "old", "new", "case"),
     [
         # the fail-closed branch removed: a failed fetch skips the checks
         (
             "fetch-failure-skips",
-            (
-                "paths=(",
-                "git fetch --no-tags --depth=1 origin refs/heads/develop || exit 0\npaths=(",
-                "workflow_dispatch",
-                "docs/a.md",
-                False,
-            ),
+            "paths=(",
+            "git fetch --no-tags --depth=1 origin refs/heads/develop || exit 0\npaths=(",
+            {"event": DISPATCH, "changed": "docs/a.md", "origin": False},
+        ),
+        # a diff error taken as "equal": only exit 0 may skip
+        (
+            "diff-error-skips",
+            'git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}"; then',
+            '{ git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}" || [ $? -gt 1 ]; }; then',
+            {"event": DISPATCH, "changed": "docs/a.md", "diff_error": True},
         ),
         # the push-run condition removed: a push would compare and skip
-        ("push-compares", ('[ "$EVENT" = "workflow_dispatch" ]', "true", "push", "docs/a.md", True)),
+        ("push-compares", '[ "$EVENT" = "workflow_dispatch" ]', "true", {"event": "push", "changed": "docs/a.md"}),
+        # the ref condition removed: a dispatch on develop compares the tip with itself and skips
+        (
+            "long-lived-dispatch-compares",
+            '&& [ "$REF" != "refs/heads/develop" ]',
+            "",
+            {"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/develop"},
+        ),
         # a path dropped from the comparison
         (
             "guide-dropped",
-            (" src/agent_platform/guide.md", "", "workflow_dispatch", "src/agent_platform/guide.md", True),
+            " src/agent_platform/guide.md",
+            "",
+            {"event": DISPATCH, "changed": "src/agent_platform/guide.md"},
         ),
     ],
 )
 def test_the_web_check_tests_catch_each_mutation(
-    tmp_path: Path, label: str, case: tuple[str, str, str, str, bool]
+    tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
 ) -> None:
     """Each mutation of the step makes one case of the test above take the wrong way (the checks are skipped)."""
-    old, new, event, changed, origin = case
     run = _web_check_step()["run"]
     assert old in run, label
     mutated = run.replace(old, new, 1)
     assert mutated != run, label
-    assert run_web_check(tmp_path, mutated, event=event, changed=changed, origin=origin) is False, label
+    assert run_web_check(tmp_path, mutated, **case) is False, label

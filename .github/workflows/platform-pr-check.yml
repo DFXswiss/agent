@@ -109,14 +109,19 @@ jobs:
       # The release build checks of the web client (Makefile `platform-web-check`, web/scripts/build-check.mjs). A
       # dispatch skips them only when the web client and every file its build reads are byte-identical to the tip of
       # develop, where the gate's pull requests merge (then the merge result has develop's bytes there, which the push
-      # run of develop checks). It fails closed: a fetch or a comparison that does not succeed runs them, and a push
-      # run of develop, staging or main always runs them.
+      # run of develop checks). It fails closed: a fetch or a comparison that does not succeed runs them (`git diff
+      # --quiet` skips only on exit 0; 1, differs, and above 1, an error, run them), a push run of develop, staging or
+      # main always runs them, and a dispatch on develop, staging or main always runs them (on develop the comparison
+      # would compare the tip with itself). bash compares the ref with case, as the first step does: a dispatch on a
+      # branch `Develop` passes the first step (it checks only the head) and is compared like any feature branch.
       - name: The release build checks of the web client
         env:
           EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
           paths=(web src/agent_platform/guide.md Makefile .github/workflows/platform-pr-check.yml)
-          if [ "$EVENT" = "workflow_dispatch" ] \
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \
+            && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \
             && git fetch --no-tags --depth=1 origin refs/heads/develop \
             && git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}"; then
             echo "the web client and what its release build reads equal develop: no release build check needed"
