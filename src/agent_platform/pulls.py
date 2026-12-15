@@ -997,7 +997,7 @@ def register(tree: Tree) -> None:
         "--by-person",
         action="store_true",
         help="instead of the links: the open pull requests older than 24 hours per responsible person, as the hub"
-        " counts them (--wg or --org; not with --task, --all, --fresh, --no-status or --wait)",
+        " counts them (--wg or --org; not with --task, --all, --obligations, --fresh, --no-status or --wait)",
     )
     sub = tree.command(
         group,

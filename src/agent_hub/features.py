@@ -103,10 +103,11 @@ DEVICE_CAPACITY_CHARTS = "device_capacity_charts"
 so nothing is recorded behind the switch."""
 PULLS_STALE_BY_PERSON = "pulls_stale_by_person"
 """The open pull requests older than 24 hours per responsible person (contracts/changes/PR-STALE-BY-PERSON.md): the
-hub's responsible person on every row of a workgroup's link list (`person_id`) and of the answer of a link's person
-(`PUT .../assignee`), and `stale_people` on the first page of a workgroup's open list (`agent_hub.contexts.store`),
-which the page "Pull requests" shows at its figure "Older than 24 h" and `agent-platform pr list --by-person` prints.
-Off, the hub answers as before; nothing is recorded behind the switch."""
+hub's responsible person on every row of a workgroup's link list (`person_id`), in the link of the answer of a new link
+(`POST .../pr-links`) and in the answer of a link's person (`PUT .../assignee`), and `stale_people` on the first page
+of a workgroup's open list (`agent_hub.contexts.store`), which the page "Pull requests" shows at its figure "Older than
+24 h" and `agent-platform pr list --by-person` prints. Off, the hub answers as before; nothing is recorded behind the
+switch."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
