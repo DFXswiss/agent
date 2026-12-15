@@ -943,6 +943,11 @@ class Estate:
                 (now, now, self.session),
             ),
             (
+                "INSERT INTO hub.runner_usage_last (wg_id, day, owner_id, entity_kind, entities)"
+                " SELECT wg_id, '2026-11-21', owner_id, 'session', 1 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
+            (
                 "INSERT INTO hub.runner_usage_2h (wg_id, ts, owner_id, entity_kind, core_seconds, cpu_seconds)"
                 " SELECT wg_id, '2026-11-21T12:00:00Z', owner_id, 'session', 30.50, 60 FROM hub.session WHERE id = %s",
                 (self.session,),

@@ -49,7 +49,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -540,6 +540,16 @@ _MEASURED_ROW = {"coarse": "r.cpu_core_seconds IS NOT NULL", "fine": "r.cpu_rati
 rows has one)."""
 
 
+def _inside(parts: list[tuple[str, str, str]]) -> str:
+    """The row `u` of `runner_usage_entity` has a row in a rolled-up part of the plan that holds a CPU value."""
+    return " OR ".join(
+        f"EXISTS (SELECT 1 FROM {_TABLES[source]} r WHERE r.entity_kind = u.entity_kind AND r.entity_id = u.entity_id"
+        f" AND {condition} AND {_MEASURED_ROW[source]})"
+        for source, condition, _ in parts
+        if source != "raw"
+    )
+
+
 def _counted(parts: list[tuple[str, str, str]], rolled: bool) -> str:
     """The rows `u` of `runner_usage_entity` that measured CPU in the rolled-up part of the window, `[start, edge)`: an
     entity whose first measured bucket lies before the edge and whose last one at or after the start - and, only when
@@ -547,15 +557,30 @@ def _counted(parts: list[tuple[str, str, str]], rolled: bool) -> str:
     CPU value (it may have paused over the whole part)."""
     if not rolled:
         return "false"
-    inside = " OR ".join(
-        f"EXISTS (SELECT 1 FROM {_TABLES[source]} r WHERE r.entity_kind = u.entity_kind AND r.entity_id = u.entity_id"
-        f" AND {condition} AND {_MEASURED_ROW[source]})"
-        for source, condition, _ in parts
-        if source != "raw"
-    )
     return (
         "u.wg_id = ANY(%(wgs)s::uuid[]) AND u.last_at >= %(start)s AND u.first_at < %(edge)s"
-        f" AND CASE WHEN u.first_at >= %(start)s OR u.last_at < %(edge)s THEN true ELSE {inside} END"
+        f" AND CASE WHEN u.first_at >= %(start)s OR u.last_at < %(edge)s THEN true ELSE {_inside(parts)} END"
+    )
+
+
+def _counts(parts: list[tuple[str, str, str]], rolled: bool) -> str:
+    """Per person and kind the entities `_counted` takes, without reading them one by one: those whose last measured
+    bucket lies on a day after the start's (`runner_usage_last`) and those of the start's own day from it on, less
+    those first measured at or after the edge (they measured in the raw part at most) and less those that measured
+    before the start and at or after the edge but in no rolled-up part between (each by an index range of entities
+    measured since the edge, a few)."""
+    if not rolled:
+        return "SELECT NULL::uuid AS owner_id, NULL::text AS entity_kind, 0 AS entities WHERE false"
+    wgs = "u.wg_id = ANY(%(wgs)s::uuid[])"
+    return (
+        "SELECT u.owner_id, u.entity_kind, u.entities FROM hub.runner_usage_last u"
+        f" WHERE {wgs} AND u.day > %(start_day)s"
+        f" UNION ALL SELECT u.owner_id, u.entity_kind, 1 FROM hub.runner_usage_entity u WHERE {wgs}"
+        " AND u.last_at >= %(start)s AND u.last_at < %(next_day)s"
+        f" UNION ALL SELECT u.owner_id, u.entity_kind, -1 FROM hub.runner_usage_entity u WHERE {wgs}"
+        " AND u.first_at >= %(edge)s"
+        f" UNION ALL SELECT u.owner_id, u.entity_kind, -1 FROM hub.runner_usage_entity u WHERE {wgs}"
+        f" AND u.last_at >= %(edge)s AND u.first_at < %(start)s AND NOT ({_inside(parts)})"
     )
 
 
@@ -572,7 +597,9 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
     (`usage_progress`)."""
     parts, bounds = _parts(plan)
     edge = plan.raw[0] if plan.raw is not None else window.end
-    counted = _counted(parts, edge > window.start)
+    rolled = edge > window.start
+    counted = _counted(parts, rolled)
+    start_day = window.start.date()
     sums = []
     for source, condition, _ in parts:
         if source == "coarse":
@@ -581,12 +608,14 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
                 f" FROM hub.runner_usage_2h r WHERE r.wg_id = ANY(%(wgs)s::uuid[]) AND {condition}"
             )
         elif source == "fine":
-            # each row's person by its key: a hash of every entity would cost what this read must not
+            # the rows of the edge by their time (`metric_rollup_ts`, fenced as the raw part below: on the primary key
+            # the edge read every session's rollups), each row's person by its key, never a hash of every entity
             sums.append(
                 f"SELECT u.owner_id, r.entity_kind, {_USAGE['fine'][0]} AS core, {_USAGE['fine'][1]} AS secs"
-                " FROM hub.metric_rollup r CROSS JOIN LATERAL (SELECT u.owner_id FROM hub.runner_usage_entity u"
+                f" FROM (SELECT * FROM hub.metric_rollup r WHERE {condition} OFFSET 0) r"
+                " CROSS JOIN LATERAL (SELECT u.owner_id FROM hub.runner_usage_entity u"
                 " WHERE u.entity_kind = r.entity_kind AND u.entity_id = r.entity_id"
-                f" AND u.wg_id = ANY(%(wgs)s::uuid[])) u WHERE r.entity_kind = ANY(%(kinds)s) AND {condition}"
+                " AND u.wg_id = ANY(%(wgs)s::uuid[])) u WHERE r.entity_kind = ANY(%(kinds)s)"
             )
     sums.append("SELECT t.owner_id, t.entity_kind, t.core, t.secs FROM tail t")
     # the samples of the raw part by their time (`metric_sample_ts`), fenced: the newest minutes lie past the
@@ -616,12 +645,11 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
         f" AND (g.ended_at IS NULL OR g.ended_at >= %(edge)s - make_interval(secs => {SESSION_GRACE}))))),"
         f" s AS (SELECT owner_id, entity_kind, sum(core) AS core, sum(secs) AS secs FROM ({' UNION ALL '.join(sums)}) p"
         " GROUP BY owner_id, entity_kind),"
-        " n AS (SELECT owner_id, entity_kind, sum(entities) AS entities FROM (SELECT u.owner_id, u.entity_kind,"
-        f" count(*) AS entities FROM hub.runner_usage_entity u WHERE {counted} GROUP BY u.owner_id, u.entity_kind"
-        " UNION ALL SELECT t.owner_id, t.entity_kind, count(*) FROM tail t WHERE NOT t.before"
-        " GROUP BY t.owner_id, t.entity_kind) c GROUP BY owner_id, entity_kind)"
+        f" n AS (SELECT owner_id, entity_kind, sum(entities) AS entities FROM ({_counts(parts, rolled)}"
+        " UNION ALL SELECT t.owner_id, t.entity_kind, 1 FROM tail t WHERE NOT t.before) c"
+        " GROUP BY owner_id, entity_kind)"
         " SELECT n.owner_id, n.entity_kind, s.core::float8, s.secs, n.entities FROM n JOIN s"
-        " ON s.owner_id = n.owner_id AND s.entity_kind = n.entity_kind",
+        " ON s.owner_id = n.owner_id AND s.entity_kind = n.entity_kind WHERE n.entities > 0",
         {
             "org": org,
             "wgs": list(wgs),
@@ -629,6 +657,8 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
             "start": window.start,
             "edge": edge,
             "end": window.end,
+            "start_day": start_day,
+            "next_day": datetime(start_day.year, start_day.month, start_day.day, tzinfo=UTC) + timedelta(days=1),
             **bounds,
         },
     ).fetchall()

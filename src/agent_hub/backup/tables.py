@@ -401,8 +401,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("token_usage", ORG_ROWS),
     TableRule("metric_total", SESSION_ROWS),
     # the runner usage of the capacity charts (migration 20261215032233_runner_usage): per session and work VM of the
-    # org its measured span, and per workgroup, two-hour bucket and person the sums of its two-hour rollups
+    # org its measured span, per workgroup, day and person how many have their last measured bucket on that day, and
+    # per workgroup, two-hour bucket and person the sums of its two-hour rollups
     TableRule("runner_usage_entity", SESSION_ROWS),
+    TableRule("runner_usage_last", WG_ROWS),
     TableRule("runner_usage_2h", WG_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),

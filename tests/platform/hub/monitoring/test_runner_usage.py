@@ -197,11 +197,16 @@ def test_the_rollup_pass_keeps_the_runner_usage(watch: Watch) -> None:
     CPU value count for nobody."""
     admin = watch.admin.id
     (session,) = sessions(watch, watch.mine.default_wg, admin, [(30, None)])
+    # measured the day before (26 hours back), back-filled: one entity whose last bucket lies on that day
+    rollups(watch, "session", session, 26, 26, seed=3)
     with watch.hub.pool.connection() as connection:
         roll_up(connection, watch.now())  # the first pass: the back-fills start
     back_fill_coarse(watch)
     back_fill_usage(watch)
     now = watch.now()
+    today, yesterday = now.date(), (now - timedelta(hours=26)).date()
+    days = "SELECT day, entity_kind, entities FROM hub.runner_usage_last ORDER BY day, entity_kind"
+    assert watch.desk.rows(days) == [(yesterday, "session", 1)]
     for minute in range(0, 20, 2):
         raw(watch, "session", session, 30 + minute, 1.25)
         raw(watch, "workvm", "wvm-0e0e0e0e", 30 + minute, 0.5, session_id=session)
@@ -210,8 +215,10 @@ def test_the_rollup_pass_keeps_the_runner_usage(watch: Watch) -> None:
     raw(watch, "workvm", "wvm-0f0f0f0f", 31, 0.5, session_id="01930014-0000-7000-8000-0000000000ee")
     with watch.hub.pool.connection() as connection:
         result = roll_up(connection, now)
-    assert result.usage >= 3
+    assert result.usage >= 2
     assert result.usage_backfilled == 0
+    # the session moved to today, the work VM came new
+    assert watch.desk.rows(days) == [(yesterday, "session", 0), (today, "session", 1), (today, "workvm", 1)]
     entities = watch.desk.rows(
         "SELECT entity_kind, entity_id, session_id::text, owner_id::text, wg_id::text, first_at, last_at"
         " FROM hub.runner_usage_entity ORDER BY entity_kind"
@@ -220,8 +227,9 @@ def test_the_rollup_pass_keeps_the_runner_usage(watch: Watch) -> None:
         ("session", session, session, admin, watch.mine.default_wg),
         ("workvm", "wvm-0e0e0e0e", session, admin, watch.mine.default_wg),
     ]
-    assert entities[0][5] == bucket_start(now - timedelta(minutes=48))
+    assert entities[0][5] == bucket_start(now - timedelta(hours=26))
     assert entities[0][6] == bucket_start(now - timedelta(minutes=30))
+    assert entities[1][5] == bucket_start(now - timedelta(minutes=48))
     sums = watch.desk.rows(
         "SELECT entity_kind, sum(core_seconds), sum(cpu_seconds) FROM hub.runner_usage_2h GROUP BY 1 ORDER BY 1"
     )
@@ -268,10 +276,19 @@ def test_the_back_fill_is_bounded_restartable_and_read_per_session_until_it_reac
         assert backfill_usage(connection, watch.now()) == 0
     assert {range_id: answer(watch, watch.admin, range_id) for range_id in RANGES} == expected
     # a second run of the whole back-fill changes nothing
+    tables = ("runner_usage_entity", "runner_usage_last", "runner_usage_2h")
+    before = {table: watch.desk.rows(f"SELECT * FROM hub.{table} ORDER BY 1, 2, 3, 4") for table in tables}
     watch.desk.execute("UPDATE hub.metric_rollup_cursor SET usage_before = NULL WHERE id = 1")
-    before = watch.desk.rows("SELECT * FROM hub.runner_usage_2h ORDER BY 1, 2, 3, 4")
     back_fill_usage(watch)
-    assert watch.desk.rows("SELECT * FROM hub.runner_usage_2h ORDER BY 1, 2, 3, 4") == before
+    assert {table: watch.desk.rows(f"SELECT * FROM hub.{table} ORDER BY 1, 2, 3, 4") for table in tables} == before
+    # every entity on the day of its last bucket, once
+    assert watch.desk.rows(
+        "SELECT wg_id, (last_at AT TIME ZONE 'UTC')::date, owner_id, entity_kind, count(*) FROM hub.runner_usage_entity"
+        " GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4"
+    ) == watch.desk.rows(
+        "SELECT wg_id, day, owner_id, entity_kind, entities FROM hub.runner_usage_last WHERE entities <> 0"
+        " ORDER BY 1, 2, 3, 4"
+    )
 
 
 @pytest.mark.parametrize("rolled", [None, "inside"])

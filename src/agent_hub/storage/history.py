@@ -562,6 +562,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " rollup pass; the rollups are in metric_rollup and metric_rollup_removed"
             " (monitoring.rollup.USAGE_ENTITY_FILL)",
         ),
+        "runner_usage_last": (
+            "3c",
+            "how many entities of runner_usage_entity have their last measured bucket on a day, moved with them by the"
+            " rollup pass (monitoring.rollup.USAGE_ENTITY_FILL)",
+        ),
         "runner_usage_2h": (
             "3c",
             "the sums of the two-hour rollups per workgroup, person and kind, replaced only by their recomputation; the"

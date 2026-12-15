@@ -417,20 +417,35 @@ STEP_RANGE = (
 back-fill."""
 
 
+_LAST_DAY = "(last_at AT TIME ZONE 'UTC')::date"
 _USAGE_ENTITY = (
     "WITH m AS ({rows}), e AS (SELECT m.entity_kind, m.entity_id, min(m.ts) AS first_at, max(m.ts) AS last_at FROM m"
-    " GROUP BY m.entity_kind, m.entity_id)"
-    " INSERT INTO hub.runner_usage_entity (entity_kind, entity_id, session_id, owner_id, wg_id, first_at, last_at)"
-    " SELECT e.entity_kind, e.entity_id, s.id, s.owner_id, s.wg_id, e.first_at, e.last_at FROM e JOIN ({owners}) w"
-    " ON w.entity_kind = e.entity_kind AND w.entity_id = e.entity_id JOIN hub.session s ON s.id = w.session_id"
+    " GROUP BY m.entity_kind, m.entity_id),"
+    " n AS (SELECT e.entity_kind, e.entity_id, s.id AS session_id, s.owner_id, s.wg_id, e.first_at, e.last_at FROM e"
+    " JOIN ({owners}) w ON w.entity_kind = e.entity_kind AND w.entity_id = e.entity_id"
+    " JOIN hub.session s ON s.id = w.session_id),"
+    # the rows as they were (every part of the statement sees the table before it) and as they are written
+    " prior AS (SELECT u.wg_id, u.owner_id, u.entity_kind, u.last_at FROM hub.runner_usage_entity u JOIN n"
+    " ON n.entity_kind = u.entity_kind AND n.entity_id = u.entity_id),"
+    " up AS (INSERT INTO hub.runner_usage_entity (entity_kind, entity_id, session_id, owner_id, wg_id, first_at,"
+    " last_at) SELECT entity_kind, entity_id, session_id, owner_id, wg_id, first_at, last_at FROM n"
     " ON CONFLICT (entity_kind, entity_id) DO UPDATE SET session_id = EXCLUDED.session_id,"
     " owner_id = EXCLUDED.owner_id, wg_id = EXCLUDED.wg_id,"
     " first_at = least(hub.runner_usage_entity.first_at, EXCLUDED.first_at),"
     " last_at = greatest(hub.runner_usage_entity.last_at, EXCLUDED.last_at)"
+    " RETURNING wg_id, owner_id, entity_kind, last_at),"
+    f" moved AS (SELECT wg_id, {_LAST_DAY} AS day, owner_id, entity_kind, 1 AS entities FROM up"
+    f" UNION ALL SELECT wg_id, {_LAST_DAY}, owner_id, entity_kind, -1 FROM prior)"
+    " INSERT INTO hub.runner_usage_last (wg_id, day, owner_id, entity_kind, entities)"
+    " SELECT wg_id, day, owner_id, entity_kind, sum(entities) FROM moved GROUP BY wg_id, day, owner_id, entity_kind"
+    " HAVING sum(entities) <> 0 ON CONFLICT (wg_id, day, owner_id, entity_kind)"
+    " DO UPDATE SET entities = hub.runner_usage_last.entities + EXCLUDED.entities"
 )
 """Merge the 5-minute rollups `m` of sessions and work VMs that hold a CPU value into `runner_usage_entity`: per entity
 its first and last such bucket, and the session it counts for (`owners`, the rule of the totals) with that session's
-owner and workgroup; an entity without a session row counts for nobody and gets no row."""
+owner and workgroup; an entity without a session row counts for nobody and gets no row. The same statement moves each
+merged entity in `runner_usage_last` from the day of its last bucket before to the day after (a new one is added),
+so a day row counts the entities whose last measured bucket lies on it."""
 _MEASURED = "r.entity_kind = ANY(%(kinds)s) AND r.cpu_ratio_avg IS NOT NULL"
 USAGE_ENTITY_FILL = _USAGE_ENTITY.format(
     rows="SELECT DISTINCT r.entity_kind, r.entity_id, r.ts FROM (SELECT DISTINCT entity_kind, entity_id,"

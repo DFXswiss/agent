@@ -975,10 +975,14 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
     Filled by the rollup pass for every step a received sample touches, and back-filled by it in bounded steps backwards (`steps_before`); a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted (migration `20261214230136_device_capacity_step`)
 - Table: `runner_usage_entity`
   - Columns: (`entity_kind` text CHECK in (`session`,`workvm`), `entity_id` text) PK; `session_id` uuid (the session it counts for), `owner_id` uuid and `wg_id` uuid (that session's, fixed with it), `first_at` and `last_at` timestamptz (its first and last 5-minute bucket whose rollup holds a CPU value; CHECK `first_at <= last_at`);
-    index `runner_usage_entity_window` (`wg_id`, `last_at`) INCLUDE (`first_at`, `owner_id`, `entity_kind`), index `runner_usage_entity_session` (`session_id`)
+    index `runner_usage_entity_window` (`wg_id`, `last_at`) INCLUDE (`first_at`, `owner_id`, `entity_kind`), index `runner_usage_entity_first` (`wg_id`, `first_at`) INCLUDE (`owner_id`, `entity_kind`), index `runner_usage_entity_session` (`session_id`)
   - Notes: a session or work VM that measured CPU, for the counts of the runner usage (`08-monitoring.md` §6.3): it measured in a window when its first bucket lies before the window's end and its last at or after its start, and - only when it measured before and after the window - one of its rollups inside holds a CPU value.
     A work VM counts for the session of its newest raw sample, else of its folded totals (the rule of `metric_total`); an entity without a session row has no row.
     Widened by the rollup pass for every bucket a received sample touches, and back-filled by it in bounded steps backwards (`usage_before`); none is deleted (class `3c`, §2.10; migration `20261215032233_runner_usage`)
+- Table: `runner_usage_last`
+  - Columns: (`wg_id` uuid, `day` date (UTC), `owner_id` uuid, `entity_kind` text CHECK in (`session`,`workvm`)) PK; `entities` integer
+  - Notes: how many rows of `runner_usage_entity` of the workgroup, person and kind have their last measured bucket on that day; the rollup pass moves an entity from the day of its old last bucket to the day of its new one in the statement that widens it, so a row may hold 0.
+    How many measured since a moment is the sum over the days after it and the entities of its own day; class `3c` (§2.10), none is deleted (migration `20261215032233_runner_usage`)
 - Table: `runner_usage_2h`
   - Columns: (`wg_id` uuid, `ts` timestamptz a multiple of 7200 s, `owner_id` uuid, `entity_kind` text CHECK in (`session`,`workvm`)) PK; `core_seconds` numeric NULL, `cpu_seconds` bigint
   - Notes: per workgroup, two-hour bucket, person and kind the sums of `metric_rollup_2h.cpu_core_seconds` and `cpu_seconds` of its sessions and work VMs (their person and workgroup from `runner_usage_entity`), in `numeric`, so a window summed from here equals the same window summed per entity exactly.
@@ -988,7 +992,7 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
   - Notes: how far the rollup pass looked and how far it folded the totals (`folded_through` NULL before the first fold; migration `0070_task_consumption`)
   - Notes: `coarse_before`: from where `metric_rollup_2h` is complete, NULL before the first back-fill step, the epoch once nothing older is left (migration `20261214200254_metric_rollup_2h`)
   - Notes: `steps_before`: the same for `device_capacity_step` (migration `20261214230136_device_capacity_step`)
-  - Notes: `usage_before`: the same for `runner_usage_entity` and `runner_usage_2h`, never below `coarse_before` (migration `20261215032233_runner_usage`)
+  - Notes: `usage_before`: the same for `runner_usage_entity`, `runner_usage_last` and `runner_usage_2h`, never below `coarse_before` (migration `20261215032233_runner_usage`)
 - Table: `prompt_steps_by_time`
   - Columns: `only_row` boolean PK (always true), `since` timestamptz
   - Notes: one row, seeded by migration `0083_prompt_steps_by_time` with the time it ran: steps of a main session received from then on deliver only a prompt the hub received before them, earlier steps are counted by number (`agent_hub.sessions.prompts`, 03-api.md section 4.6.4 "Delivered")
@@ -1345,7 +1349,7 @@ turns a delete of the previous hub code into nothing.
   - Tables: `browser_live`, `request_picture` (the newest picture of a check for humans, relayed only), `event_pruned` (the counts of removed terminal and browser events; only grows)
 - Class: `3c`
   - Meaning: derived at runtime, the information is elsewhere
-  - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`, `runner_usage_entity`, `runner_usage_2h` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
+  - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`, `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)

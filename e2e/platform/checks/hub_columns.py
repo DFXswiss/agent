@@ -198,6 +198,7 @@ device_capacity_step: metrics | device_id:uuid step:number ts:time cpu_ratio:num
   mem_limit_bytes:number
 runner_usage_entity: metrics | entity_kind:code entity_id:code session_id:uuid owner_id:uuid wg_id:uuid first_at:time
   last_at:time
+runner_usage_last: metrics | wg_id:uuid day:time owner_id:uuid entity_kind:code entities:number
 runner_usage_2h: metrics | wg_id:uuid ts:time owner_id:uuid entity_kind:code core_seconds:number cpu_seconds:number
 metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
   measured_seconds:number cpu_seconds:number cpu_core_seconds:number cpu_peak:number mem_seconds:number
