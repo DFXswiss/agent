@@ -37,10 +37,12 @@ from agent_hub.cli import main
 from agent_hub.clock import system_clock
 from agent_hub.db.migrate import OWNER_VARIABLE
 from agent_hub.db.pool import open_pool
+from agent_hub.monitoring.rollup import bucket_start, roll_up
 from agent_hub.storage import classes, cleanup, cli
 from agent_hub.storage.counts import Pruned
 from agent_hub.storage.history import KEEP_TABLES
 from tests.platform.hub.conftest import HubDatabase, hub_environ, uuid7
+from tests.platform.hub.monitoring.support import insert_sample
 from tests.platform.hub.storage.support import DEVICE, ORG, WG, Store
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
@@ -352,6 +354,13 @@ def samples(scene: Scene) -> None:
         "sample-archive",
         "metric_sample_removed",
         scene.sample("device", entity, bucket + timedelta(seconds=20), bucket + TOOK_IN),
+    )
+    scene.expect(  # received exactly at its archived rollup's `received_through`: taken in
+        "sample-archive",
+        "metric_sample_removed",
+        scene.sample(
+            "device", entity, bucket + timedelta(minutes=5, seconds=20), bucket + timedelta(minutes=5) + TOOK_IN
+        ),
     )
     scene.sample("device", entity, bucket + timedelta(minutes=11), bucket + timedelta(minutes=11))
     scene.sample("device", entity, bucket + timedelta(seconds=30), bucket + timedelta(hours=7))
@@ -695,6 +704,41 @@ def test_samples_count_live_rollups_when_the_rollup_archive_is_missing(
         assert "blocked" not in records(out)[1]
         left = {str(row[0]) for row in owner.execute("SELECT removed_seq FROM hub.metric_sample_removed")}
         assert left == {unrolled}
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_a_rollup_built_after_the_prune_does_not_take_the_sample_in(
+    archived: bool, store: Store, migrated_db: HubDatabase, owner_pool: Pool
+) -> None:
+    """Review 2 of c8c4d73d: a counted sample of a bucket without a rollup is deleted and copied; a later sample of the
+    bucket arrives and the pass builds a rollup of it alone, live or (`archived`) pruned since. That rollup was built
+    after the prune (`classes._BUILT_BEFORE`), so `sample-archive` keeps the copy; a copy that a rollup of the pass took
+    in before its prune goes. The passes run on the database clock, which also sets `received_at` and `removed_at`."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        scene = Scene(store, owner)
+        [(clock,)] = store.rows("SELECT statement_timestamp()")
+        bucket = bucket_start(clock - timedelta(days=2))
+        alone, taken = str(UUID(int=60)), str(UUID(int=61))
+        received = clock - timedelta(minutes=10)  # below the pass's late-commit bound
+        insert_sample(store.hub, "device", alone, bucket + timedelta(seconds=30), str(DEVICE), received_at=received)
+        insert_sample(store.hub, "device", taken, bucket + timedelta(seconds=30), str(DEVICE), received_at=received)
+        store.execute("DELETE FROM hub.metric_sample WHERE entity_id = %s", alone)
+        [(pruned,)] = store.rows("SELECT removed_seq FROM hub.metric_sample_removed WHERE entity_id = %s", alone)
+        insert_sample(store.hub, "device", alone, bucket + timedelta(seconds=45), str(DEVICE))  # received after it
+        with store.hub.pool.connection() as connection:
+            roll_up(connection, clock)  # a rollup of each bucket; both are final, so their samples are pruned
+        assert store.rows("SELECT samples FROM hub.metric_rollup WHERE entity_id = %s", alone) == [(1,)]
+        if archived:
+            store.execute("DELETE FROM hub.metric_rollup WHERE entity_id = %s", alone)
+        # the copy of a sample its rollup took in before the prune, as the full-copy trigger made it
+        copied = scene.sample("device", taken, bucket + timedelta(seconds=30), received)
+        left = {str(row[0]) for row in owner.execute("SELECT removed_seq FROM hub.metric_sample_removed")}
+        assert {str(pruned), copied} <= left
+        done, _ = cleanup.apply(run_of(owner_pool, store, io.StringIO()), ("sample-archive",))
+        assert done["sample-archive"].events == 1
+        assert left - {str(row[0]) for row in owner.execute("SELECT removed_seq FROM hub.metric_sample_removed")} == {
+            copied
+        }
 
 
 def test_apply_removes_only_the_named_classes_in_batches(

@@ -1035,7 +1035,8 @@ the column, so the migration writes no history row) keep every overwritten value
   - Notes: raw, 7 h in the live table (HOT-37, ADR-111 §3), then moved to `metric_sample_removed` (§2.10).
     Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) only a sample its bucket's rollup did not take in is moved there, the others are deleted without a copy: a work VM sample that did not run, one received after the rollup's `received_through`, one of a bucket without a rollup or whose rollup has no `received_through`
 - Table: `metric_rollup`
-  - Columns: same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters; `received_through` timestamptz NULL: the newest `received_at` of the raw samples the rollup took in, at most the pass's start minus `LATE_COMMIT_SECONDS` (NULL for a rollup written before `20261214164822_narrow_archives`)
+  - Columns: same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters
+    Since `20261214164822_narrow_archives` also `received_through` timestamptz NULL: the newest `received_at` of the raw samples the rollup took in, at most the pass's start minus `LATE_COMMIT_SECONDS` (NULL for a rollup written before `20261214164822_narrow_archives`)
   - Notes: 90 days in the live table, then moved to `metric_rollup_removed` (§2.10); built every 5 min
 - Table: `metric_rollup_2h`
   - Columns: same key with `ts` = two-hour bucket (a multiple of 7200 s); `entity_kind` CHECK in (`device`,`session`,`workvm`); `device_id` uuid (of the newest 5-minute rollup); `samples` bigint (≥ 1);

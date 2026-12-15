@@ -899,7 +899,9 @@ No audit row is changed or removed, and `audit verify` is not affected.
 This migration deletes no stored row.
 The rows archived until then were deleted on production at 03:40 UTC on 2026-12-15 by `20261215011719_empty_six_archives` (DFXswiss/agent#1256, merged and released, the owner's decision of 2026-12-15, addendum 2026-12-15 below); rows archived later go by hand with `agent-hub storage-cleanup` of #1127 after the owner's approval.
 The class `sample-archive` judges an archived sample against the rollup that was live when the sample was pruned, as the trigger judges it at its delete: the sample counts as taken in only when it counts for a rollup and its `received_at` is at most `received_through` of that rollup.
-That rollup is the first rollup of the sample's bucket archived at or after the sample (`removed_at`), else the live rollup of the bucket; a later rollup of the same bucket - the pass builds a new one after it pruned the old one at 90 days, for a sample whose time the device chose - is not asked (Review 1 of 19c61ecb).
+That rollup is the first rollup of the sample's bucket archived at or after the sample (`removed_at`), else the live rollup of the bucket (Review 1 of 19c61ecb).
+A rollup built after the sample was pruned never takes it in, archived or live (Review 2 of c8c4d73d): the class asks `received_through <= removed_at - LATE_COMMIT_SECONDS` of that rollup.
+A later rollup of the bucket (the pass builds one for a later sample of a bucket that had none, or after it pruned the old one at 90 days, for a sample whose time the device chose) took in a sample committed after the prune, so its `received_through` is later than that bound.
 Before decision B the class counted every sample received within 6 h of its bucket's start, also one that arrived after a stalled pass had made the rollup final.
 A rollup written before the column has no `received_through`, so its archived samples are not in `sample-archive` and go only through `sample-unrolled-expired`: archived samples whose rollup predates the column stay up to 90 days.
 
@@ -925,11 +927,11 @@ Two indexes on `context_object_removed` (`id`, and `session_id, id` of complete 
 They are built last, after the lock on `context_chunk`, in the order a pruning delete of `context_object` takes the two (its cascade before its archive trigger), so the migration cannot deadlock with such a delete.
 
 **Expected.**
-Before, the archives grew by about 8.8 GB a day (measured 2026-12-12 to 2026-12-14; `context_chunk_removed` took 50 GB from 2026-12-10 to 2026-12-14).
+Before, the archives grew by about 8.8 GB a day (measured 2026-12-12 to 2026-12-14; `context_chunk_removed` took 50 GB from 2026-12-10 to 2026-12-15).
 Production's archives were emptied at 03:40 UTC on 2026-12-15 (`20261215011719_empty_six_archives`, addendum 2026-12-15) and refill with the full-copy triggers until this migration is released: measured on production in the night of 2026-12-15, 20 minutes after the emptying, `hub.context_chunk_removed` held 54 MB again (about 3.9 GB a day at night).
 Once this migration is applied, only these still move into them: (a) the chunks of the last checkpoint of a session, when that checkpoint is deleted (logs and uploads alike), and (b) the samples no rollup took in; every rollup and attachment chunk as before (the rollup archive was empty on 2026-12-15, so is the attachment chunk archive).
 Receipts and nonces add nothing.
-(a): the live `context_chunk` file was 28 GB on 2026-12-14, of which 8.5 to 25 GB slack (measurement report section 2.1), so 3 to 19.5 GB of live chunks (2026-12-12; the 19.5 GB measured, the 3 GB assumed, both in the measurement report).
+(a): the live `context_chunk` file was 28 GB on 2026-12-14, of which 8.5 to 25 GB slack (measurement report section 2.1), so 3 to 19.5 GB of live chunks (the 19.5 GB measured on 2026-12-08, the 3 GB assumed, both in the measurement report).
 If all of them turn over within the 30-day retention of closed tasks, that is about 0.1 to 0.65 GB a day (estimate); a task that goes on in a new session deletes its previous session's last checkpoint earlier, which this bound does not hold.
 (b): the sample archive grew by about 0.47 GB a day for all samples (measured); the share without a rollup is not measured, so 0 to 0.47 GB a day (estimate); before the release the dry runs of `sample-archive` against `sample-unrolled-expired` measure it.
 GB a day remain: about 0.1 to 1.1, estimate.

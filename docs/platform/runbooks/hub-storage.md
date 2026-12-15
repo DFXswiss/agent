@@ -18,7 +18,8 @@ The database therefore grows; section 6 says how to size the disk.
   - Bound of the live table: the transcript (without Claude Code's `file-history`) and a git reference, no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; checkpoints sealed before still hold what git did not hold and stay until a newer one of their task replaces them, E-66); at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) each;
     `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days; the space of what went is reused once vacuum cleans the index, at about 2 % dead pages of the TOAST (vacuum after fixed dead-row thresholds, migration `0107_context_chunk_autovacuum`)
   - Where: the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum
-  - What is kept: `context_object_removed` (every removed object); `context_chunk_removed` the chunks of the last checkpoint of each session, not those of a checkpoint a newer complete checkpoint of its session supersedes (decision B)
+  - What is kept: `context_object_removed`, `context_chunk_removed`
+    Since decision B `context_object_removed` keeps every removed object and `context_chunk_removed` only the chunks of the last checkpoint of each session, not those of a checkpoint a newer complete checkpoint of its session supersedes.
 - Data: Logs of test runs and work VM jobs
   - Bound of the live table: no new log is stored since 2026-12-12 (ADR-080 addendum of 2026-12-12: the hub takes no object of kind `log`), so `AGENT_HUB_LOG_KEEP`, `AGENT_HUB_LOG_ORG_BYTES` and `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bound nothing;
     the logs stored before go a closed task's `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days after it closed
@@ -44,7 +45,8 @@ The database therefore grows; section 6 says how to size the disk.
 - Data: Raw metric samples
   - Bound of the live table: 7 hours (rollups 90 days)
   - Where: the rollup pass (5 min)
-  - What is kept: `metric_sample_removed` the samples no rollup took in (a work VM that did not run, a sample received after its rollup's `received_through`, a bucket without a rollup or with one written before that column), for 90 days (class `sample-unrolled-expired`); `metric_rollup_removed` every rollup
+  - What is kept: `metric_sample_removed`, `metric_rollup_removed`
+    Since decision B `metric_sample_removed` keeps only the samples no rollup took in (a work VM that did not run, a sample received after its rollup's `received_through`, a bucket without a rollup or with one written before that column), for 90 days (class `sample-unrolled-expired`), and `metric_rollup_removed` every rollup.
 - Data: Every other table
   - Bound of the live table: its named bound
   - Where: `agent_hub.storage.bounds`, checked by `test_bounds.py`
@@ -134,7 +136,9 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
   (where `metric_rollup_removed` exists), else the live one -, the sample counts for a rollup (a stopped work VM's does
   not) and was received no later than that rollup's `received_through` (the newest receipt the rollup pass took in
   under its late-commit bound, migration `20261214164822_narrow_archives`).
-  A later rollup of the same bucket (built after the first was pruned at 90 days) is not asked.
+  A rollup built after the sample was pruned never takes it in: its `received_through` is later than the sample's
+  `removed_at` less the late-commit bound (300 s), also for a later rollup of the same bucket after the first was pruned
+  at 90 days.
   A rollup written before that column has none and counts as not known: its samples are not in this class.
 - `sample-unrolled-expired` (`metric_sample_removed`): archived raw samples no rollup took in as `sample-archive` knows
   it, taken more than 90 days ago - so the archived samples whose rollup predates `received_through` stay up to 90
@@ -281,10 +285,10 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   `context_chunk_removed` since 2026-12-10 - does not apply while that archive is dropped.
   No daily figure of `event`, `audit` and `row_history` is measured yet; 2 GiB a day is about 3 % of the database a
   day, far above what these tables took at their sizes of 2026-12-14, and a day above it means a table lost its bound.
-  With the archives that #1182 restored, `20261214164822_narrow_archives` decides what they take from then on (section
-  1): receipts and nonces nothing, the chunks of the last checkpoint of each session and the samples no rollup took in
-  an estimated 0.1 to 1.1 GB a day (ADR-111 addendum B, **Expected**) - measure it after that release (the `growth`
-  line names each archive that exists).
+  With the archives that #1182 restored, `20261214164822_narrow_archives` decides what they take from then on: measure
+  again after that release (the `growth` line names each archive that exists).
+  Expected (section 1): receipts and nonces nothing, the chunks of the last checkpoint of each session and the samples
+  no rollup took in an estimated 0.1 to 1.1 GB a day (ADR-111 addendum B, **Expected**).
   Replace it by the measurement within the first two weeks after the release: the line `growth` of
   `storage-cleanup --measure` gives the rows and bytes each keep table took per day of the last 14 days, and
   `agent_hub_table_bytes` the day's growth of `event` and `audit`; set the threshold (`agent-platform.yaml`, refId C)
