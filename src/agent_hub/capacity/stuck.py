@@ -17,6 +17,13 @@ reason) and nothing more is asked of it (E-71: the hub decides, the device repor
   - the stuck start included - plus everything booked there) and, with a candidate, asks for the release exactly as the
   job of ADR-631 does (`rebalance.consider`: a cut of the turn that waits for the start, or a release between turns;
   the same locks, bookings and bound per device and round);
+- on a **full** device (no free VM slot and no ready pool VM, `full`) already from `EARLY_QUEUE_SECONDS` (60 s, the
+  runner's alarm bound) instead of 600 s - an early move (`Stuck.early`, ADR-1284 addendum of 2026-12-15, the owner's
+  rule "always where the device is least loaded"): its candidates are only the devices with a free slot or a ready
+  pool VM that are strictly less strained than the full device by the scheduler's order (`early_candidates`,
+  `agent_hub.scheduler.core.strain_key`), so the move never goes to a device about as full and two devices never trade
+  a task (with the cooldown); without such a device, while the task moved lately or its last request went unanswered,
+  an early start records nothing and is judged again next round, and from 600 s on by the rule below as before;
 - records the outcome as the audit row `task.queue_wait {device, waited_s, outcome, need_mib, to_device}` of the task
   (`record`): `moving` with every request (its target in `to_device`; the device state lists the request with the
   session also while the gate is off, `marks.QUEUE_MARK_SQL`), and once per task and outcome within
@@ -50,7 +57,7 @@ the target, `task.moved`, the cooldown); a work VM stays on its session's device
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -62,6 +69,7 @@ from agent_hub.capacity import marks, rebalance, room
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
+from agent_hub.scheduler.core import STRAIN_SLOTS, Capacity, strain_key
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
 
@@ -85,6 +93,12 @@ WAITING = ("idle", "suspended", "working")
 """States of a main session the rule may ask to release (between turns, or a turn that waits for the start)."""
 
 
+EARLY_QUEUE_SECONDS = room.SLOW_QUEUE_SECONDS
+"""A work start on a full device (no free VM slot and no ready pool VM, `full`) that had waited longer than this (60
+s, the runner's own alarm bound) moves before `STUCK_QUEUE_SECONDS` when another device is clearly less strained
+(ADR-1284 addendum; `early_candidates`): a start that waits only a moment behind a clone never moves."""
+
+
 @dataclass(frozen=True)
 class Stuck:
     """The longest stuck work start of one task on one device (`stuck_starts`)."""
@@ -92,6 +106,33 @@ class Stuck:
     device: room.Device
     task_id: str
     waited_s: int
+    early: bool = False
+    """The start waits on a full device and not yet `STUCK_QUEUE_SECONDS` (`EARLY_QUEUE_SECONDS`): it moves only to a
+    device that is clearly less strained (`early_candidates`)."""
+
+
+def full(capacity: Capacity | None) -> bool:
+    """The device has neither a free VM slot nor a ready pool VM (strained `slots`, `Capacity.strain`): every start in
+    its queue waits for a VM to end. False without a capacity."""
+    return capacity is not None and STRAIN_SLOTS in capacity.strain()
+
+
+def early_candidates(chosen: room.Plan, source: Capacity) -> room.Plan:
+    """The candidates of a plan for an early move (`Stuck.early`, module docstring): only a device with a free VM slot
+    or a ready pool VM that is strictly less strained than the full device the start waits on, by the scheduler's order
+    of strained devices (`strain_key`; a device that is not strained at all comes first) - so a move never goes to a
+    device that is about as full, and two devices never trade a task back and forth (with `marks.MOVE_COOLDOWN`)."""
+    before = strain_key(source)
+    kept = [
+        (placement, item)
+        for placement, item in zip(chosen.candidates, chosen.judged, strict=True)
+        if (after := strain_key(item.capacity, item.fit().slots_free))[0] == 0 and after < before
+    ]
+    return replace(
+        chosen,
+        candidates=tuple(placement for placement, _item in kept),
+        judged=tuple(item for _placement, item in kept),
+    )
 
 
 def _since(entry: Mapping[str, Any]) -> datetime | None:
@@ -110,6 +151,7 @@ def stuck_starts(device: room.Device) -> list[Stuck]:
     sampled, entries = device.queue
     if not isinstance(entries, list):
         return []
+    bound = EARLY_QUEUE_SECONDS if full(device.capacity) else STUCK_QUEUE_SECONDS
     found: dict[str, Stuck] = {}
     for entry in entries:
         if not isinstance(entry, Mapping) or entry.get("kind") != room.WORK or entry.get("hold") is True:
@@ -118,8 +160,8 @@ def stuck_starts(device: room.Device) -> list[Stuck]:
         if not isinstance(task, str) or since is None:
             continue
         waited = int((sampled - since).total_seconds())
-        if waited > STUCK_QUEUE_SECONDS and (task not in found or waited > found[task].waited_s):
-            found[task] = Stuck(device, task, waited)
+        if waited > bound and (task not in found or waited > found[task].waited_s):
+            found[task] = Stuck(device, task, waited, early=waited <= STUCK_QUEUE_SECONDS)
     return sorted(found.values(), key=lambda item: (-item.waited_s, item.task_id))
 
 
@@ -156,6 +198,10 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
     task, session_id = TaskRow(*row[:6]), UUID(str(row[6]))
     need: int | None = None
     flagged = False
+    if item.early and (rebalance.cooling(row[10], now) or row[12]):
+        # an early move (`EARLY_QUEUE_SECONDS`) records no `moved_lately` or `held` of its own: the rule of
+        # `STUCK_QUEUE_SECONDS` records them as before once the start waited that long
+        return None
     if rebalance.cooling(row[10], now):
         outcome = MOVED_LATELY
     elif row[12]:  # its last request went unanswered (a runner without `queue_move`): no new one within the cooldown
@@ -165,7 +211,11 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
         if stale:  # a flag of an earlier turn never keeps this turn's flag from being the rule's (`_cut`'s COALESCE)
             connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task.id,))
         chosen = room.plan(connection, task, item.device, now, online)
+        if item.early:  # only a clearly less strained device (`early_candidates`)
+            chosen = early_candidates(chosen, item.device.capacity)
         need = chosen.need_mib
+        if not chosen.candidates and item.early:
+            return None  # no `no_room` before `STUCK_QUEUE_SECONDS`: the start may still get a slot here
         if not chosen.candidates:
             outcome = NO_ROOM
         elif rebalance.consider(

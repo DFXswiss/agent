@@ -1758,7 +1758,7 @@ def test_a_request_of_an_older_guest_without_cores_gets_the_former_default_size(
     guest_version(world, "0.40.0")
     result = world.run(lambda vms: vms.request(session(), scope))
     assert (result["cpus"], result["memory_mib"]) == (4, 8192)
-    assert vm_size.former_default(vm_size.M6) == vm_size.former_default(vm_size.M5) == 4
+    assert vm_size.fallback_cpus(vm_size.M6) == vm_size.fallback_cpus(vm_size.M5) == 4
 
 
 def test_the_former_default_size_never_replaces_a_smaller_vm_of_the_scope(world: World) -> None:

@@ -76,10 +76,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
 | medium | 197 | 24 | 13 | 234 |
-| low | 91 | 23 | 80 | 194 |
-| total | 430 | 57 | 97 | 584 |
+| low | 91 | 24 | 80 | 195 |
+| total | 430 | 58 | 97 | 585 |
 
-584 items in 908 modules; 427 modules decide nothing (their line in the module table names why).
+585 items in 908 modules (WV-48, the former default size of an older guest, added 2026-12-15 by #1284); 426 modules decide nothing (their line in the module table names why).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -3767,6 +3767,14 @@ covers that.
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.unheard` (2904), `WorkVms.health_pass` (2922), `WorkVms._measured` (1376), `WorkVms._slow_start` (1379)
   - Decides: when a silent VM (120 s) or a waiting start (60 s) becomes an alarm, and skips asking an alarmed VM at teardown.
   - Package: WP-03
+- ID: WV-48
+  - Risk: low
+  - Verdict: removed
+  - Kind: fallback
+  - Where: `src/agent_runner/vm_size.py` `fallback_cpus`, `older_guest_params`; `src/agent_runner/workvm/manager.py` `WorkVms.request`, `WorkVms._implicit`, `WorkVms._new_start`; `src/agent_runner/workvm/testrun.py` `TestRuns._choice`; `src/agent_runner/operations/pipeline.py` `Pipeline._sized_params`
+  - Decides: that a session whose guest cannot name cores (without the contract change `ADR-1085-vm-cpus`) gets a new work VM or test run of the former default size `standard` (4 cores, the class's `legacy_names`) where nothing names cores, and its size names as cores.
+    The owner's decision of 2026-12-15 for the transition (ADR-1085 addendum); it is removed with the last golden whose guest lacks the change, and until then the hub sends no size for such a session.
+  - Package: WP-03
 - ID: CR-09
   - Risk: low
   - Verdict: removed
@@ -5674,7 +5682,7 @@ covers that.
 - Module: `src/agent_runner/operations/journal.py`
   - Items: SE-33
 - Module: `src/agent_runner/operations/pipeline.py`
-  - Items: EA-02, SE-40, SE-42, SE-43, SE-44, SE-45, SE-46, SE-47, SE-48, SE-49, SE-51
+  - Items: EA-02, SE-40, SE-42, SE-43, SE-44, SE-45, SE-46, SE-47, SE-48, SE-49, SE-51, WV-48
 - Module: `src/agent_runner/operations/records.py`
   - Items: SE-50
 - Module: `src/agent_runner/operations/register.py`
@@ -6273,7 +6281,7 @@ covers that.
 - Module: `src/agent_runner/vm/uninstall.py`
   - Items: none - operator removes instances
 - Module: `src/agent_runner/vm_size.py`
-  - Items: none - the copy of the package catalogue and its device classes (rule E-84)
+  - Items: WV-48
 - Module: `src/agent_runner/vnc/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/vnc/requests.py`
@@ -6319,7 +6327,7 @@ covers that.
 - Module: `src/agent_runner/workvm/journal.py`
   - Items: WV-40, WV-41
 - Module: `src/agent_runner/workvm/manager.py`
-  - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44, WV-47
+  - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44, WV-47, WV-48
 - Module: `src/agent_runner/workvm/op_prechecks.py`
   - Items: WV-38, WV-39
 - Module: `src/agent_runner/workvm/public_ci.py`
@@ -6345,6 +6353,6 @@ covers that.
 - Module: `src/agent_runner/workvm/tasks.py`
   - Items: WV-45
 - Module: `src/agent_runner/workvm/testrun.py`
-  - Items: WV-01, WV-03, WV-17, WV-23, WV-27, WV-47
+  - Items: WV-01, WV-03, WV-17, WV-23, WV-27, WV-47, WV-48
 - Module: `src/agent_runner/workvm/volume.py`
   - Items: WV-22

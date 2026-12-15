@@ -74,8 +74,8 @@ def test_a_value_that_is_no_former_size_name_is_refused(name: object) -> None:
 
 
 def test_the_former_default_size_is_the_standard_of_the_class() -> None:
-    assert vm_size.former_default() == vm_size.CLASSES[vm_size.M6].legacy_names["standard"] == 4
-    assert vm_size.former_default(vm_size.M5) == 4
+    assert vm_size.fallback_cpus() == vm_size.CLASSES[vm_size.M6].legacy_names["standard"] == 4
+    assert vm_size.fallback_cpus(vm_size.M5) == 4
 
 
 def _pipeline(vm_class: str) -> Any:

@@ -19,7 +19,7 @@
   either are `vm_size_invalid` - there is no default size (a tool call answers
   `params_invalid` with the same sentence, `TOOL_SIZE_ERROR`) - except for a session whose guest cannot name cores
   (without `guest_features.VM_CPUS`, ADR-1085 addendum of 2026-12-15): a new VM it names no size for gets the former
-  default size of the device's class (`vm_size.former_default`, 4 cores), which never replaces a VM the scope has, and
+  default size of the device's class (`vm_size.fallback_cpus`, 4 cores), which never replaces a VM the scope has, and
   its former size names reach the manager as cores (`operations.pipeline`). Pool entries have
   `POOL_CPUS`, a login VM `LOGIN_CPUS`; a new row names no size name (stored rows keep theirs).
 - **size from the script** (ADR-390, `resources`): `workvm_exec` reads the resource declaration of the script its
@@ -1265,7 +1265,7 @@ class WorkVms:
         if former:
             # a guest that cannot name cores: the former default size, never a refusal it cannot fix (ADR-1085
             # addendum of 2026-12-15); it never replaces a VM the scope already has
-            found = self.size_for(None, vm_size.former_default(self.deps.settings.vm_class))
+            found = self.size_for(None, vm_size.fallback_cpus(self.deps.settings.vm_class))
         if found is None:
             raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.CORES_MISSING))
         choice = found
@@ -4117,14 +4117,14 @@ class WorkVms:
         failed while no call waited for it (that failure is answered first, once), or no choice names the cores (the
         tool error `vm_size_invalid`: there is no default size) - except for a guest that cannot name cores (`former`,
         a guest without `VM_CPUS`), whose start gets the former default size of the device's class
-        (`vm_size.former_default`, ADR-1085 addendum of 2026-12-15). No `await`: concurrent calls never start twice."""
+        (`vm_size.fallback_cpus`, ADR-1085 addendum of 2026-12-15). No `await`: concurrent calls never start twice."""
         failed = self.start_failed.pop(key, None)
         if failed is not None:
             self._renew_place(key)  # the session learns of the time-out only now
             raise CallFailed("unavailable", str(failed.failure))
         if choice is None and former:
             try:
-                choice = self.size_for(None, vm_size.former_default(self.deps.settings.vm_class))
+                choice = self.size_for(None, vm_size.fallback_cpus(self.deps.settings.vm_class))
             except OperationFailed as refused:  # the device gives no VM of that size (`WORKVM_MAX_CPUS`)
                 raise CallFailed("params_invalid", str(refused.message)) from None
         if choice is None:

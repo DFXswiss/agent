@@ -76,6 +76,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A new work VM or test run it names no size for, and that no declaration sizes, gets the former default size `standard` (4 cores); that default never replaces a VM the scope already has.
   Such a session gets `vm_size_invalid` as `params_invalid` with the same message, the code its contracts know, so a refusal reaches it at once.
   A guest with the contract change keeps the strict rule above: no size name, no default.
+  A session whose VM or golden the runner does not know counts as an older guest (the owner's decision of 2026-12-15 for the transition, item WV-48 of the runner logic inventory).
   An existing VM of the scope that is smaller is replaced (`workvm.state` `deleted`, reason `resized`), unless a call
   or a job is in progress in it (`limit_exceeded`, retryable, with the sentence of §2.1); a larger one is returned
   as it is.

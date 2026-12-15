@@ -442,13 +442,16 @@ Two failures followed in production.
    The operation error codes of its contracts have no `vm_size_invalid`, and `guest_features.answer_for` had no older form for it.
    The hub recorded the operation `rejected` while the session waited (operation 01a27998-181c-7a29-a5e4-90dfeda03181, and 01a27999-c017-749a-9353-fde3ffdad4b5 on a device with 45 of 59 slots free).
 
+The owner decided on 2026-12-15, given through the orchestrator to task 01a27997: „your part is the backward compatibility for older guests (a default size again, refuse size at once instead of hanging)“.
+This is the owner's own exception to rule [E-84](../KONZEPT.md#e-84) ("no fallback or default for a request") for the transition; E-84 stays in force for every guest that can name cores.
+
 Decision, a transition rule for guests without `ADR-1085-vm-cpus` only (`agent_runner.subagents.guest_features.VM_CPUS`):
 
 - The runner gives such a guest `vm_size_invalid` as `params_invalid` with the same message, in the operation answer, `get_operation`, `list_operations` and `list_workgroup_operations` (`without_size_codes`, `code_for`), like every other code a guest's contracts lack; every refusal of a size reaches the session at once.
 - Its former size name is judged as the cores of that name in the device class's `legacy_names` (D4, D15: `standard` 4, `large` 8, `xlarge` 12 on M6 and 16 on M5) before the formal checks (`operations.pipeline._sized_params`, `vm_size.older_guest_params`); a name the class does not hold stays `vm_size_invalid` (`size names are gone`).
-- A new work VM, implicit start or test run of such a session that neither its request nor a resource declaration sizes gets the former default size `standard` of the device's class, 4 cores (`vm_size.former_default`); this default never replaces a VM the scope already has, so it never enlarges anything.
+- A new work VM, implicit start or test run of such a session that neither its request nor a resource declaration sizes gets the former default size `standard` of the device's class, 4 cores (`vm_size.fallback_cpus`); this default never replaces a VM the scope already has, so it never enlarges anything.
+- A session whose VM or golden the runner does not know, or whose guest version does not read, counts as such an older guest, as for every gate of `guest_features`: it gets the default size and `params_invalid`, which every guest reads, rather than a refusal it may not read or fix.
 - A guest with `ADR-1085-vm-cpus` keeps D1, D2 and D8 unchanged: no size name, no default, `cores missing` stays its refusal.
 
-This is no fallback of a device's own (ADR-820): it is the translation of an older guest contract, as `guest_features` translates every other one, and the sizes come from the catalogue's `legacy_names`.
-The rule ends with the last golden whose guest lacks the change: once every device runs a golden of #1283 or later, no session reaches it.
-The owner's rule E-84 forbids a default for a request; this transition keeps the promise of the older guests' own harness rules until their goldens are gone, and the owner confirms or withdraws it with this pull request.
+The default size is a fallback on the device, so it is registered with ADR-820's guard as item WV-48 of the runner logic inventory, verdict "removed", package WP-03 (whose hub sends the sizes); its sizes come from the catalogue's `legacy_names`, and the error code mapping is the translation of an older guest contract like every other one of `guest_features` (SE-12).
+The rule ends with the last golden whose guest lacks the change: once every device runs a golden of #1283 or later, no session reaches it, and WV-48 is removed with its code.

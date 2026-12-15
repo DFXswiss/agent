@@ -19,6 +19,7 @@ import pytest
 
 from agent_hub.capacity import marks, room, stuck
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.scheduler.core import Candidate, Capacity, Placement
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
 from tests.platform.hub.capacity.test_moves import ROOM, SHORT, Moves
@@ -524,6 +525,101 @@ def test_stuck_starts_reads_only_waiting_work_starts() -> None:
     assert [(item.task_id, item.waited_s) for item in stuck.stuck_starts(device)] == [(task, 1792), (other, STUCK)]
     assert stuck.stuck_starts(replace(device, queue=None)) == []
     assert stuck.stuck_starts(replace(device, queue=(sampled, {"entries": entries}))) == []
+
+
+FULL_MINI = {
+    "vm_memory_budget_mib": 28672,
+    "vm_memory_used_mib": 27000,
+    "vm_slots_total": 3,
+    "vm_slots_free": 0,
+    "pool_ready": 0,
+    "memory_free_mib": 1024,
+    "memory_measured_free_mib": 1024,
+    "memory_queued_mib": 40960,
+    "vms_queued": 10,
+}
+"""The Mac mini M6 of 2026-12-15: capacity warning on, 0 of 3 VM slots free, 10 VMs in its queue."""
+EARLY = stuck.EARLY_QUEUE_SECONDS + 1
+"""A wait just over the bound of an early move (60 s)."""
+
+
+def test_a_start_on_a_full_device_moves_as_soon_as_another_device_has_a_free_slot(moves: Moves) -> None:
+    """ADR-1284 addendum, the finding of 2026-12-15: the start waits on the full Mac mini (0 of 3 slots, 10 queued)
+    while the other device has free slots - the task moves after 60 s, not after 600 s."""
+    task, session = moves.task()
+    moves.desk.online(moves.short, FULL_MINI)
+    moves.queue(moves.short, task, waited=EARLY)
+    assert moves.run() == 1
+    assert moves.mark(session).target == moves.room.id
+    [detail] = waits(moves, task)
+    assert (detail["outcome"], detail["waited_s"], detail["to_device"]) == ("moving", EARLY, moves.room.id)
+
+
+def test_an_early_move_needs_the_wait_of_the_runner_alarm(moves: Moves) -> None:
+    """A start that waited only a moment behind a clone never moves."""
+    task, session = moves.task()
+    moves.desk.online(moves.short, FULL_MINI)
+    moves.queue(moves.short, task, waited=stuck.EARLY_QUEUE_SECONDS)
+    assert moves.run() == 0
+    assert (moves.mark(session).requested_at, waits(moves, task)) == (None, [])
+
+
+def test_an_early_move_goes_only_to_a_device_with_a_free_slot(moves: Moves) -> None:
+    """The other device is full as well (no free slot, no ready pool VM): before 600 s nothing moves and nothing is
+    recorded - no flapping between two full devices; from 600 s on the rule of ADR-953 judges as before."""
+    task, session = moves.task()
+    moves.desk.online(moves.short, FULL_MINI)
+    moves.desk.online(moves.room, {**ROOM, "vm_slots_free": 0, "pool_ready": 0})
+    moves.queue(moves.short, task, waited=EARLY)
+    assert moves.run() == 0
+    assert (moves.mark(session).requested_at, waits(moves, task)) == (None, [])
+
+
+def test_a_start_on_a_device_with_a_free_slot_keeps_the_bound_of_600_s(moves: Moves) -> None:
+    """Only a full device moves early: on the device of `SHORT` (one free slot) a start of 120 s stays."""
+    task, session = moves.task()
+    moves.queue(moves.short, task, waited=120)
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+
+
+def test_the_candidates_of_an_early_move() -> None:
+    """`early_candidates`: a device with a free slot that is strictly less strained than the full device stays, a full
+    one goes, whatever their order in the plan."""
+    full_mini = Capacity.of(FULL_MINI)
+    assert stuck.full(full_mini) and not stuck.full(Capacity.of(ROOM)) and not stuck.full(None)
+    roomy = Candidate(device_id="b", online=True, capacity=Capacity.of(ROOM))
+    no_slot = Capacity.of({**ROOM, "vm_slots_free": 0, "pool_ready": 0})
+    other_full = Candidate(device_id="c", online=True, capacity=no_slot)
+    queued = Candidate(device_id="d", online=True, capacity=Capacity.of({**ROOM, "vms_queued": 12}))
+    plan = room.Plan(
+        "t",
+        "a",
+        8192,
+        tuple(Placement(item.device_id, 0) for item in (other_full, queued, roomy)),
+        (other_full, queued, roomy),
+    )
+    kept = stuck.early_candidates(plan, full_mini)
+    assert [item.device_id for item in kept.judged] == ["d", "b"]
+    assert [placement.device_id for placement in kept.candidates] == ["d", "b"]
+    assert stuck.early_candidates(plan, Capacity.of(ROOM)).candidates == ()
+
+
+def test_stuck_starts_of_a_full_device_are_early() -> None:
+    sampled = parse_time("2026-12-15T12:00:00.000Z")
+    task, late = new_id(), new_id()
+    entries = [
+        {"kind": "work", "task_id": task, "since": format_time(sampled - timedelta(seconds=EARLY))},
+        {"kind": "work", "task_id": late, "since": format_time(sampled - timedelta(seconds=STUCK))},
+        {"kind": "work", "task_id": new_id(), "since": format_time(sampled - timedelta(seconds=30))},
+    ]
+    device = room.Device(new_id(), "org", None, Capacity.of(FULL_MINI), (sampled, entries))
+    assert [(item.task_id, item.waited_s, item.early) for item in stuck.stuck_starts(device)] == [
+        (late, STUCK, False),
+        (task, EARLY, True),
+    ]
+    roomy = replace(device, capacity=Capacity.of(ROOM))
+    assert [(item.task_id, item.early) for item in stuck.stuck_starts(roomy)] == [(late, False)]
 
 
 def test_the_job_runs_the_rule_with_the_gate_on_as_well(moves: Moves) -> None:

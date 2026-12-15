@@ -45,7 +45,10 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   message (`SIZE_CODES`), so a refused size reaches such a session at once instead of an answer it refuses (the call
   stayed `pending` for good); the operation pipeline maps its `size` to cores (`agent_runner.vm_size.older_guest_params`)
   and the work VM manager gives a new VM of such a session the cores of the former default size where nothing names
-  any (`agent_runner.vm_size.former_default`; ADR-1085 addendum of 2026-12-15).
+  any (`agent_runner.vm_size.fallback_cpus`; ADR-1085 addendum of 2026-12-15, the owner's decision of that day). As
+  for every gate, a session whose VM or golden the store does not know, or whose guest version does not read, counts as
+  such an older guest on purpose: it gets the former default size and `params_invalid`, which every guest accepts,
+  instead of a refusal it may not be able to read or fix; a session without a VM yet (`vm_id` None) counts as current.
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with

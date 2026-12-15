@@ -1,6 +1,9 @@
 {
-  "ceiling": 15,
+  "ceiling": 16,
   "names": {
+    "agent_runner.vm_size": {
+      "fallback_cpus": "WV-48"
+    },
     "agent_runner.workvm.image": {
       "KEEP_READY": "WV-28"
     },

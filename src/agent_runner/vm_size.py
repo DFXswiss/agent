@@ -9,7 +9,7 @@ history, from an older device configuration and, during the transition, from the
 (`from_old_name`, by the class's `legacy_names`). The one exception is a session whose guest is older than the cores
 (no contract change `ADR-1085-vm-cpus`, ADR-1085 addendum of 2026-12-15): its contract can name no cores, so its
 former size name is mapped by the class's `legacy_names` (`older_guest_params`) and a new work VM it names no size for
-gets the former default size (`former_default`) instead of a refusal the session cannot fix.
+gets the former default size (`fallback_cpus`) instead of a refusal the session cannot fix.
 
 Every invalid or missing size is the one error `vm_size_invalid` (`VmSizeInvalid`), whose message starts with
 `SENTENCE` and ends with one short reason (`CORES_MISSING`, `not_offered`, `memory_not_following`, `name_gone`,
@@ -298,13 +298,15 @@ def from_old_name(name: str, vm_class: str = DEFAULT_CLASS) -> int:
 
 FORMER_DEFAULT_NAME = "standard"
 """The size a VM got before the packages when a request named none (13-work-vm.md section 2 then): what the harness
-rules of a guest without the contract change `ADR-1085-vm-cpus` still promise (`former_default`)."""
+rules of a guest without the contract change `ADR-1085-vm-cpus` still promise (`fallback_cpus`)."""
 
 
-def former_default(vm_class: str = DEFAULT_CLASS) -> int:
+def fallback_cpus(vm_class: str = DEFAULT_CLASS) -> int:
     """The cores of the former default size in the class (`legacy_names`, 4 in M6 and M5): the size of a new work VM
     of a session whose guest cannot name cores (no `cpus` in its tools and operations) where neither its request nor a
-    resource declaration names any (ADR-1085 addendum of 2026-12-15). Never used for a guest that can name them."""
+    resource declaration names any (ADR-1085 addendum of 2026-12-15, the owner's decision of that day). Never used for a
+    guest that can name them. A fallback on the device, registered as item WV-48 of the runner logic inventory with the
+    verdict "removed" (ADR-820): it goes with the last golden whose guest lacks the change."""
     return CLASSES[vm_class].legacy_names[FORMER_DEFAULT_NAME]
 
 

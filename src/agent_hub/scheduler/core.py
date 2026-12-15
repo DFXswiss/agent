@@ -614,8 +614,13 @@ def room_key(item: Candidate, fit: Fit) -> tuple[int, int, int]:
     work and CI VMs wait in its queue (`vms_queued`). `NOT_STRAINED` for a device that is not strained (`Capacity.strain`
     empty). So among devices that are all strained, a device with a free slot and RAM and a short queue comes before a
     full one with a long queue, whatever their scores; the score orders only what this key leaves equal."""
-    capacity = item.capacity
-    strains = capacity.strain(fit.slots_free)
+    return strain_key(item.capacity, fit.slots_free)
+
+
+def strain_key(capacity: Capacity, slots_free: int | None = None) -> tuple[int, int, int]:
+    """`room_key` of a device's capacity alone: `slots_free` the free slots after its pending sessions' new VMs, the
+    reported `vm_slots_free` without them (a device a task waits on, `agent_hub.capacity.stuck`)."""
+    strains = capacity.strain(slots_free)
     if not strains:
         return NOT_STRAINED
     return (int(STRAIN_SLOTS in strains), int(STRAIN_MEMORY in strains), capacity.optional.get("vms_queued", 0))
