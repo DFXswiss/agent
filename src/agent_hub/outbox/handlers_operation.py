@@ -34,6 +34,7 @@ from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.operations import reviews
 from agent_hub.operations.steps import identity_detail, on_behalf_of
 from agent_hub.outbox.base import Connection, ItemContext, moment
 from agent_hub.outbox.bodies import OperationTransitionBody
@@ -170,7 +171,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         (operation, operation, body.state, body.error_code, at, item.device),
     )
     if body.state in RELEASES_SLOT:
-        connection.execute("DELETE FROM hub.dedupe_slot WHERE operation_id = %s", (operation,))
+        reviews.release_ended(connection, operation, item.now)  # the slot, and the claim (ADR-1145)
     append_audit(
         connection,
         AuditRow(

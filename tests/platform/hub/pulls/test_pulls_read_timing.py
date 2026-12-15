@@ -1,6 +1,7 @@
-"""U-HUB-pulls-read (timing, ADR-1137 section 7): 50 core repositories with 1,000 open pull requests each and 500,000
-changes, a reader who ignores 500 of them; the p95 of 200 calls of each read of the routes (`agent_hub.pulls.read`,
-the one statement each route runs) stays below 100 ms in the hub's process, on a real PostgreSQL."""
+"""U-HUB-pulls-read (timing, ADR-1137 section 7): 50 core repositories with 1,000 open pull requests each, their task
+links (`timing_links`) and 500,000 changes, a reader who ignores 500 of them; the p95 of 200 calls of each read of the
+routes (`agent_hub.pulls.read`, the one statement each route runs), `task=none` included, stays below 100 ms in the
+hub's process, on a real PostgreSQL."""
 
 from __future__ import annotations
 
@@ -14,8 +15,9 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.pulls import read
+from agent_hub.pulls import read, tasks
 from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY
 
 REPOS, PULLS, CALLS = 50, 1000, 200
 CHANGES, IGNORED = 10, 10
@@ -56,6 +58,7 @@ FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n CROSS JOIN generat
 WHERE r.org_id = %(org)s;
 INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at)
 SELECT {V7}, %(org)s, %(user)s, p.id, %(now)s FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number <= {IGNORED};
+{LINKS}
 ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task,
   hub.core_pull_ignore;
 """
@@ -88,6 +91,7 @@ def test_every_read_stays_below_100_ms_at_the_95th_percentile(owner: psycopg.Con
         ),
         "ignored pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(ignored=True)),
         "pull": lambda c: read.pull(c, ORG, USER, "dfxswiss/repo-25", 500),
+        "pulls without a task": lambda c: read.pulls(c, ORG, USER, read.Filter(no_task=True)),
         "changes": lambda c: read.changes(c, ORG, USER),
         "changes ignored=1": lambda c: read.changes(c, ORG, USER, ignored=True),
         "changes ignored=0 where only ignored ones follow": lambda c: read.changes(c, ORG, USER, since=late),
@@ -99,6 +103,16 @@ def test_every_read_stays_below_100_ms_at_the_95th_percentile(owner: psycopg.Con
     assert summary["ignored"] == REPOS * IGNORED
     assert len(read.pulls(owner, ORG, USER, read.Filter())["pulls"]) == read.PULLS_MAX
     assert len(read.pulls(owner, ORG, USER, read.Filter(ignored=True))["pulls"]) == REPOS * IGNORED
+    # `task=none` answers exactly the open non-release pull requests the rule names no task for (all on one page)
+    every = owner.execute("SELECT repo_id, number FROM hub.core_pull WHERE org_id = %s", (ORG,)).fetchall()
+    responsible = tasks.responsible(owner, ORG, [(row[0], row[1]) for row in every])
+    numbers = {pull[1] for pull, found in responsible.items() if found is None}
+    assert numbers == set(range(NO_TASK_EVERY, PULLS + 1, NO_TASK_EVERY))
+    none = read.pulls(owner, ORG, USER, read.Filter(no_task=True))
+    assert not none["more"]
+    assert {(item["repo"], item["number"]) for item in none["pulls"]} == {
+        (f"dfxswiss/repo-{r}", n) for r in range(1, REPOS + 1) for n in numbers if n % 7 != 6
+    }
     first = read.changes(owner, ORG, USER, ignored=True)
     assert (len(first["changes"]), first["more"]) == (read.CHANGES_MAX, True)
     assert {item["number"] for item in first["changes"]} <= set(range(1, IGNORED + 1))

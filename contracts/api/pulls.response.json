@@ -412,8 +412,20 @@
                       }
                     ]
                   },
+                  "last_activity_at": {
+                    "$ref": "../common.json#/$defs/time"
+                  },
                   "living": {
                     "type": "boolean"
+                  },
+                  "via": {
+                    "type": "string",
+                    "enum": [
+                      "created",
+                      "working",
+                      "created_closed",
+                      "title"
+                    ]
                   },
                   "source": {
                     "type": "string",
@@ -438,7 +450,9 @@
                   "id",
                   "number",
                   "state",
+                  "last_activity_at",
                   "living",
+                  "via",
                   "source",
                   "role"
                 ],

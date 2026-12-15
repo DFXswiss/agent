@@ -23,6 +23,7 @@ from agent_runner.operations.extensions import (
     PrecheckRequest,
     PrecheckResult,
 )
+from agent_runner.operations.failures import HUB_REASONS
 from agent_runner.operations.pipeline import Pipeline
 
 from ..reconcile.rig import Rig
@@ -215,7 +216,9 @@ def test_denied_by_the_hub_is_answered_with_the_hub_code(rig: Rig) -> None:
         kit_.hub.decisions.append({"state": "denied", "error_code": "rights_denied"})
         op = await kit_.run(sid, "task.set_title", {"title": "x"})
         assert (op.state, op.error_code) == ("denied", "rights_denied")
-        assert op.answer == {"operation_id": op.id, "status": "denied", "error": {"code": "rights_denied"}}
+        # the hub answers its code only; the runner names the reason (`failures.hub_reason`, #1145)
+        error = {"code": "rights_denied", "message": HUB_REASONS["rights_denied"]}
+        assert op.answer == {"operation_id": op.id, "status": "denied", "error": error}
         assert calls == []
 
     run(rig, body)
@@ -227,7 +230,8 @@ def test_a_hub_rejection_of_a_passed_request_uses_the_hub_code(rig: Rig) -> None
         sid = await kit_.session()
         kit_.hub.decisions.append({"state": "rejected", "error_code": "limit_exceeded"})
         op = await kit_.run(sid, "task.set_title", {"title": "x"})
-        assert op.answer == {"operation_id": op.id, "status": "rejected", "error": {"code": "limit_exceeded"}}
+        error = {"code": "limit_exceeded", "message": HUB_REASONS["limit_exceeded"]}
+        assert op.answer == {"operation_id": op.id, "status": "rejected", "error": error}
 
     run(rig, body)
 

@@ -73,6 +73,11 @@ OVERVIEWS = ("working", "waiting", "no-agent", *SITUATIONS)
 """The overview of the open tasks: the start page's three groups (in progress, waiting for a question, no agent; the
 hub's `working`, `waiting`, `no_agent`, read from the tasks' attention records) or one of the finer `SITUATIONS` - the
 closed list of `view_filters.overview` (ADR-455 section 6), so a view keeps what either client filters by."""
+STALLED = "stalled"
+"""The category of the idle tasks whose agent announced further work of its own (`agent_platform.stalled`): found here
+in the opened chat, never sent to the hub and no filter of a saved view."""
+LIST_OVERVIEWS = (*OVERVIEWS, STALLED)
+"""The choices of `--overview` of `task list` and `task overview`."""
 
 
 def sort_key(order: str) -> Callable[[Mapping[str, Any]], tuple[Any, ...]]:
@@ -818,7 +823,7 @@ class Filters:
     def query(self, account: Account, org: str) -> dict[str, str]:
         """The hub's filters (`status`, `urgency`, `assignee`, `topic`, `overview`)."""
         found: dict[str, str] = {}
-        if self.overview is not None:
+        if self.overview is not None and self.overview != STALLED:  # `stalled` is found here (`agent_platform.stalled`)
             found["overview"] = checked_code(self.overview, OVERVIEWS, "overview_invalid").replace("-", "_")
         if self.status is not None:
             found["status"] = checked_code(self.status, STATUSES, "status_invalid")

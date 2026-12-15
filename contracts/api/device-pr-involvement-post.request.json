@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-pr-involvement-post.request.json",
   "title": "POST /v1/device/pr-involvement request",
-  "description": "Body of POST /v1/device/pr-involvement (03-api.md section 6.1, ADR-650): a succeeded operation of the session touched the pull request of the opaque tag under the workgroup epoch, in the role; the sealed body names the pull request (04-crypto.md section 4.11a, origin device:<session>).",
+  "description": "Body of POST /v1/device/pr-involvement (03-api.md section 6.1, ADR-650): a succeeded operation of the session touched the pull request of the opaque tag under the workgroup epoch, in the role; the sealed body names the pull request (04-crypto.md section 4.11a, origin device:<session>). For a core repository the device also names it in the clear (pull, ADR-1137 section 6).",
   "type": "object",
   "properties": {
     "session_id": {
@@ -34,6 +34,9 @@
     },
     "sealed": {
       "$ref": "objects.json#/$defs/pr_link_sealed"
+    },
+    "pull": {
+      "$ref": "#/$defs/pull"
     }
   },
   "required": [
@@ -44,5 +47,27 @@
     "role",
     "sealed"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "pull": {
+      "description": "The pull request in the clear (ADR-1137 section 6): sent only for a row of the organization and a repository of GET /v1/device/core-repos; the hub refuses it (400 at /pull) for a session of another organization and writes its task link only for a repository it lists.",
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "repo",
+        "number"
+      ],
+      "additionalProperties": false
+    }
+  }
 }

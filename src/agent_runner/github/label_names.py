@@ -45,7 +45,8 @@ DECODE_ROUNDS = 8
 _TARGETS = re.compile(r"issues|labels", re.IGNORECASE)
 """Every route that puts a label on an issue or pull request names one of them (under `/repos/{o}/{r}` and
 `/repositories/{id}` alike)."""
-_GRAPHQL = re.compile(r"graphql", re.IGNORECASE)
+GRAPHQL = re.compile(r"graphql", re.IGNORECASE)
+"""A path that names GraphQL in any reading (`readings`): the GraphQL endpoint (also of `review_once.web_facts`)."""
 _MUTATION = re.compile(r"mutation", re.IGNORECASE)
 _LABEL = re.compile(r"label|template", re.IGNORECASE)
 """A label, or an issue template, which assigns its labels (`CreateIssueInput.issueTemplate`)."""
@@ -189,7 +190,7 @@ def adds_ci(method: str, path: str, body: object, query: str = "") -> bool:
     if method.upper() not in WRITES:
         return False
     found, escaped = readings(path)
-    graphql = any(_GRAPHQL.search(reading) for reading in found)
+    graphql = any(GRAPHQL.search(reading) for reading in found)
     labelled = escaped or any(_TARGETS.search(reading) for reading in found)
     if not (graphql or labelled):
         return False

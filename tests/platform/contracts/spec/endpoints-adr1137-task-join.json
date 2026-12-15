@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by ADR-1137 section 6 (the task join of core pull requests): the hub names the core repositories whose involvement rows a device sends with the pull request in the clear; 03-api.md section 6.1.",
+  "rights": [
+    "device:wg"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/device/core-repos",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

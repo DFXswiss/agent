@@ -368,6 +368,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/security`
   - Screen: security page (§10.5)
   - Right: anon
+- Route: `/offers`
+  - Screen: offers and prices: what an agent gets, the sizes, the Mac mini and the calculator (§2.4b)
+  - Right: anon
 - Route: `*`
   - Screen: not found
   - Right: –
@@ -388,24 +391,27 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
   #072440`), panels `dfx-panel #0f3a63`, Inter; the DFX accent red `#f5516c` only for large text (4.0:1 on navy) and
   marks, a darker red `#d42f4c` under white button text (4.8:1).
   The page has no app shell: its own sticky header with
-  the DFX logo in white letters and the word "Agent" on the left, anchors to the sections from `md`, and the button top
-  right; its own footer.
+  the DFX logo in white letters and the word "Agent" on the left, anchors to the sections from `md` followed by the
+  link "Prices" to `/offers` (§2.4b), and the button top right; its own footer.
 - **Button.**
   "Sign in" → `/login` (after the sign-in `/app`); on an unlocked browser "Open app" → the landing org, else
   `/settings` – the target of `/app`.
   The page never redirects: an unlocked browser stays on it until the button is used.
   The same button stands in the hero and in the closing band.
+- **What the page sells** ([E-84](../KONZEPT.md#e-84) point 8).
+  Autonomous AI agents that run in high numbers, each with everything it needs to work.
+  Parallelism is the main advantage: the hero names it, and the features section opens with it (dozens of agents at once instead of the handful a laptop runs, around the clock, each isolated, no artificial limit); the phone and the team are its cards "Live, also on your phone" and the section teams.
+  The page is no taller than before the offers (calm pages, criterion C2): the offers, prices and calculator are the page `/offers` (§2.4b).
 - **Sections, in this order.**
-  Hero (title, lead, the button and "How it works") · how it works (passkey sign-in, a
-  task per request, decide where it matters) · features (agents in roles, every action a checked operation, GitHub, work VM / test runs /
+  Hero (title and lead of the main advantage, the button, "How it works" and "Prices" → `/offers`) · how it works (passkey sign-in, a
+  task per request, decide where it matters) · features (parallelism; agents in roles, every action a checked operation, GitHub, work VM / test runs /
   browser, live on the phone, resume) · security (what the server cannot read, where content is processed – the
   execution devices –, link to the security page §10.5) · teams and own resources (rights, shared sessions, whiteboards,
   devices, subscriptions, support release; pricing: no DFX fee with own hardware and own AI access, otherwise tokens and
-  VM seconds from prepaid credit in USD; agents as users) · closing band (access by invitation, button, DFX support).
+  the time a VM is held from prepaid credit in USD; agents as users) · closing band (access by invitation, button, DFX support).
   Every statement names a built requirement of `01-requirements.md`; what is a concept only is not shown; each piece
-  of information is shown once (§12.3b): the hero names no single feature, the execution devices are named once in
-  security (who holds the keys) and once in teams (where the capacity comes from), the access by invitation only in
-  the closing band.
+  of information is shown once (§12.3b): the execution devices are named once in security (who holds the keys) and once
+  in teams (where the capacity comes from), the access by invitation only in the closing band.
 - **Footer.**
   As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status, and the security page),
   Company (Imprint, Privacy Policy, Disclaimer, Terms and Conditions, DFX Services AG) and the address of DFX AG.
@@ -418,6 +424,30 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
 - **Weight.**
   The page and its texts (area `landing`, `core/i18n/lazy/landing.ts`) are a chunk of their own
   (`build/chunks.ts`), loaded after the first load, without the screens chunk; nothing of a user is read before sign-in.
+
+### 2.4b Offers and prices
+
+The public page at `/offers` ([E-84](../KONZEPT.md#e-84) point 8, [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) D14), linked from the hero and the header of the landing page; a calm page in the app's shell like the security page (one purpose; `screens/offers`, texts of the area `offers`).
+
+- **What an agent gets.**
+  An Ubuntu VM on request, a whole Mac mini as the dedicated Mac of ADR-325 and more than the visitor's own hardware, without a price there.
+- **Prices** (`Offers.tsx`).
+  Every figure is the answer of the public hub route `GET /v1/public/vm-offers?agent_ram_gib=<n>&agents=<n>`, requested anonymously; the page checks the answer and formats it, and computes nothing ([E-58](../KONZEPT.md#e-58)).
+  The section shows the price of one package as "from … per hour" with the smallest package, the billing granularity of the Ubuntu VMs the route names (`vm_billing_granularity`, "to the second") and that only the time a VM is held is charged.
+  It lists exactly the sizes the route answers (class M6 only; today 1, 2, 4, 8 and 12 cores) with cores, RAM, disk space and price per hour in the calm table `ResponsiveTable` (§12.3c, C3: at most ten rows).
+  The largest size shows the RAM the route names for it, 24 GiB today; the page claims no more (that it gets the whole VM memory of the device is decided in E-84 point 12 but not built).
+- **The Mac mini.**
+  Its hour (`mac_per_hour_usd`, what a VM of 12 packages costs, [E-84](../KONZEPT.md#e-84) point 10); "to the second" is never said of the Mac.
+  While the route answers `mac_booking: true` (the hub switch of [E-86](../KONZEPT.md#e-86)), the page says that the workgroup books it, that any of its agents can use it without it being erased and that it is erased completely before another customer gets it (E-86 points 2 to 4).
+  While it answers `false`, the page says that a Mac mini is held for one task or session and erased before the next one gets it (ADR-325).
+  Either way it shows the minimum because of the macOS licence (`mac_minimum_hours`, `mac_minimum_charge_usd`, E-86 point 1) whenever `mac_minimum_hours` is above 0.
+  The route names the minimum the hub charges: while the switch is on, that of one booking, at least 24 hours ([ADR-1106](../adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md) §1 and §4); while it is off, that of one assignment under the price list (`12-billing.md` §2).
+- **Calculator.**
+  Its heading stands open, its fields and figures are behind a `Disclosure`, closed by default, so the page opens within the height of calm pages (criterion C2); the values chosen stay while it is closed and opened again.
+  It takes the RAM of one agent (2, 4, 6, 8, 12, 16 or 24 GiB; 8 GiB is today's session VM of four packages) and the number of agents (1 to 1000) and shows the packages in total and the cost per month of continuous running as the figures of the calm `Overview`; the breakdown (packages per agent, the VM per agent, the cost per hour and per day) is behind a `Disclosure`, closed by default.
+  The route rounds the need up to the next size offered; when it answers `rounded_up: true`, the calculator says so.
+- **No answer.**
+  While the route does not answer, or answers another shape (also without a Mac price or without `mac_booking`), the section shows a neutral notice and no figure.
 
 ### 2.5 Internationalisation and messages
 
@@ -835,6 +865,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   It says "No subscription is waiting for your login or check." when none waits, and "No entry matches this selection." when the search finds none of them.
   A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without a button.
   With an older hub, which sends no `owner_requests`, both are the rows whose status asks their owner (`asksOwner`).
+  The number "action needed: {n}" in the line of every category and provider of `/subscriptions/all` counts by the same rule (`ownerAsks`): the rows of that line whose key the hub names in `owner_requests`, with an older hub the rows whose status asks, never a status the browser derives for itself while the hub names the set.
   "Show all {n}" – or, for ten subscriptions and fewer, the link "Show the categories, their totals and the details
   of every subscription" –, in sight whether the list is closed or open, leads to the full list `/subscriptions/all`
   (unchanged), which keeps everything described below: the
@@ -1041,8 +1072,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
      being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
      platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
-     for a login); the provider line counts them ("action needed: 2") instead of "n not readable", and such a line is
-     never marked old.
+     for a login); the provider line names how many of them ask their owner ("action needed: 2", the ones the hub names
+     in `owner_requests`, by the rule of this section above, `ownerAsks`) instead of "n not readable", and such a line is never marked old.
      The button opens the login on the page: automatic for a subscription with its own mailbox, so the
      provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
      in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).
@@ -1054,6 +1085,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      they are no task; at most three of them there, then the link "Show all {n} subscriptions that need you" to this
      page with the hub's number, `attention.subscriptions.all`) as long as the hub names the need; a `subscription.attention`
      notification arriving live (the stream is opened with `account=1`) loads them again at once.
+     The list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
+     The tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names.
      The page is the
      overview of the category "AI subscriptions" ("KI-Abos", ADR-642) with its pages "Who used how much", "Manage
      subscriptions" and "Model access" (`screens/subscriptions/nav.ts`): for every signed-in user one item of the main

@@ -7,7 +7,7 @@ import type { Sealed } from '../../../src/core/crypto/signed';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { type actor, TS } from '../log/world';
 import { sealed } from '../github/identity-hub';
-import { account, answer, part, section, SUMMARY, variant } from '../subscriptions/answer';
+import { account, asked, assertListPair, SUMMARY, variant } from '../subscriptions/answer';
 import { credWorld, type CredWorld } from './world';
 
 export const A = '0190f000-0000-7000-8000-0000000000c1';
@@ -52,44 +52,70 @@ export class SubHub {
       if (match === null) return fallback(method, target, options);
       return this.handle(method, decodeURIComponent(match[1]!), options.body as Record<string, unknown>);
     };
-    t.client.on('GET /v1/me/subscriptions', () => ({
-      subscriptions: [...this.rows.entries()].map(([id, row]) => ({
+    t.client.on('GET /v1/me/subscriptions', () => this.list());
+    // the figures of "My subscriptions" as the hub builds them from the same rows (the figures themselves are the
+    // subject of tests/ui/subscriptions.test.tsx), checked with the list beside them, so this hub serves no pair that
+    // `assertListPair` refuses
+    t.client.on(SUMMARY, () => {
+      const found = this.summary();
+      assertListPair(this.list(), found);
+      return found;
+    });
+  }
+
+  /** The rows in the hub's order (`owner_records`: newest change first, then the ID descending; every row here has
+   *  the same time of its last change, so the IDs decide). */
+  private ordered(): [string, Row][] {
+    return [...this.rows.entries()].sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0));
+  }
+
+  /** Whether the hub verifies the record, as this hub decides it: by step 2 of `verdict.py` alone (its author is a
+   *  writer of the owner's records - here the user or the world's device); steps 1 and 3 are not modelled. */
+  private verified(row: Row): boolean {
+    const header = (row.record as Sealed | undefined)?.header as Record<string, unknown> | undefined;
+    return header?.author === this.t.me.id || header?.author === this.t.device.id;
+  }
+
+  /** `GET /v1/me/subscriptions` (`rows_for`): the rows in the hub's order with their readings and the need the hub
+   *  names (`need_of`): an unreadable reading without a stored need and without a block asks for a login since that
+   *  reading; this hub keeps neither a stored need nor a block. */
+  list() {
+    return {
+      subscriptions: this.ordered().map(([id, row]) => ({
         id,
-        owner_id: t.me.id,
+        owner_id: this.t.me.id,
         primary: row.primary,
         version: row.version,
         epoch: 1,
         created_at: TS,
         updated_at: TS,
         reading: row.reading,
-        // as the hub names it (`store.need_of`): an unreadable reading without a stored need asks for a login
-        need: isUnreadable(row.reading) ? { cause: 'unreadable', blocker: 'manual', since: TS } : null,
+        need: isUnreadable(row.reading)
+          ? { cause: 'unreadable', blocker: 'manual', since: (row.reading as { fetched_at: string }).fetched_at }
+          : null,
       })),
-    }));
-    // the figures of "My subscriptions": every record in "DFX Workspace", none measured (the figures themselves are
-    // the subject of tests/ui/subscriptions.test.tsx)
-    t.client.on(SUMMARY, () => {
-      const keys = [...this.rows.keys()];
-      const at = Date.parse(TS);
-      return answer(
-        at,
-        variant(
-          at,
-          keys.map((key) => account(key)),
-          {
-            sections:
-              keys.length === 0
-                ? []
-                : [
-                    section(
-                      'workspace',
-                      keys.map((key) => part(key, null, 'unmeasured')),
-                    ),
-                  ],
-          },
-        ),
-      );
+    };
+  }
+
+  /** `GET /v1/me/subscriptions/summary` from the same rows: each in the hub's order, its `measured_at` and
+   *  `unreadable` from its reading, `unverifiable` where the hub does not verify it, and `owner_requests` the verified
+   *  ones whose need names a blocker (`owner_keys`: here the unreadable ones). Every record stands in "DFX Workspace"
+   *  and no state or figure is named (the category of a verified record follows its sealed use, its state its windows
+   *  and the limits the hub keeps;
+   *  the tests of this hub read neither, and the checks do not ask for them). */
+  summary() {
+    const at = Date.parse(TS);
+    const rows = this.ordered();
+    const subs = rows.map(([id, row]) => {
+      const reading = row.reading as { fetched_at: string; unreadable: boolean } | null;
+      return account(id, {
+        verdict: this.verified(row) ? 'verified' : 'unverifiable',
+        measured_at: reading === null ? null : reading.fetched_at,
+        unreadable: reading?.unreadable === true,
+      });
     });
+    const asking = rows.filter(([, row]) => this.verified(row) && isUnreadable(row.reading)).map(([id]) => id);
+    return asked(at, asking, variant(at, subs));
   }
 
   handle(method: string, id: string, body: Record<string, unknown>) {
