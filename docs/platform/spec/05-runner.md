@@ -4541,8 +4541,11 @@ shipped approval policy instead the gate's verdict, the newest check run `agent/
 the newest second-run review comment the guard counts on the head (`clean` only when its block names exactly the head
 and reports the integer defects 0, else `defects` or `missing`, also for an opener in `one_review_authors` without a
 second run), and with `finished` the first run the same way (`review1`); the checks of the head and of GitHub's merge
-commit, `success` only when every one ran and concluded `success` (skipped, neutral and cancelled are `failure`, a head
-on which nothing ran but the verdicts is `none`; ADR-695 addendum of 2026-12-15);
+commit, `success` only when every one ran and concluded `success` (skipped, neutral and cancelled are `failure`; left
+out are only the runs of the workflows the trusted file lists in `lifecycle.ignored_workflows`, matched by check suite
+whatever their conclusion, for a run without a check suite the cancellers' skipped `nothing to run` job, and the
+unexpanded matrix placeholder; a head with nothing but such runs and the verdicts is `none`; workflow runs that do not
+read keep `failure`; ADR-695 addendum of 2026-12-15);
 `agent/migrations` (`undeclared` without `.agent/migrations.json` on the base); `mergeable` with `mergeable_state`
 `clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
 merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a

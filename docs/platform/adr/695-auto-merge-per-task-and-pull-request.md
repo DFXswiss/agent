@@ -114,8 +114,10 @@ All of them are read fresh right before the merge call; the driver passes `head_
    condition is empty.
    Since ADR-1153 it is not empty for such an opener either (addendum of 2026-12-14 below).
 4. Every check of the head and of the merge commit ran and concluded `success` - stricter than Ready's reading
-   (`docs/pull-request-lifecycle.md` point 3): skipped, neutral and cancelled fail, and a head on which nothing ran but
-   the verdicts is `none`, which never passes (addendum of 2026-12-15 below) -, and `agent/migrations` `success`.
+   (`docs/pull-request-lifecycle.md` point 3): skipped, neutral and cancelled fail except the documented skips (the
+   runs of the trusted lifecycle's `ignored_workflows`, the cancellers' `nothing to run` job, the unexpanded matrix
+   placeholder), and a head with nothing but those and the verdicts is `none`, which never passes (addendum of
+   2026-12-15 below) -, and `agent/migrations` `success`.
 5. GitHub `mergeable` true and `mergeable_state` `clean`; no review `CHANGES_REQUESTED` that is still current.
 6. The workgroup's merge criteria and separate duties of [ADR-094](094-rights-profiles-and-agent-roles.md) §5–§6, as
    for every `github.merge`.
@@ -416,7 +418,7 @@ A pull request of a watched link into an allowed base (`develop`) is finished wh
 
 - a Review 1 comment the A38 guard counts names exactly that head and reports the integer defects 0 (`review1` clean; a comment of an older head is `missing`, also with only Markdown changes after it, addendum of 2026-12-15 below);
 - a Review 2 comment the guard counts names exactly that head and reports the integer defects 0 (`review2` clean; `one_review_authors` waives no Review 2 for a merge, addendum "no merge without Review 2" below);
-- every check of the head and of GitHub's merge commit ran and concluded `success` - skipped, neutral and cancelled fail, and a head on which nothing ran but the verdicts never passes - with the light checks of the trusted `lifecycle` included (`platform-pr-check`, addendum of 2026-12-15 below);
+- every check of the head and of GitHub's merge commit ran and concluded `success` - skipped, neutral and cancelled fail except the documented skips of the addendum of 2026-12-15 point 2, and a head with nothing but those and the verdicts never passes - with the light checks of the trusted `lifecycle` included (`platform-pr-check`, addendum of 2026-12-15 below);
 - GitHub reports it mergeable and clean, it is no draft, no person holds it as a draft, and no `CHANGES_REQUESTED` is current;
 - its title and text keep CONTRIBUTING.md "Pull request text" (`wording`, the reason `pr_text`);
 - GitHub allows a merge commit or a squash on the base (`merge_methods`, the reason `merge_method`);
@@ -525,9 +527,11 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
    `waived` never passes: `one_review_authors` waives no Review 2 for a merge (addendum "no merge without Review 2" above, ADR-1153).
    The exact head and the integer defects 0 are one rule for every merge: the review rule of `github.merge` (`review_rule._counted`, with the model the base names) applies them to Review 2, and auto-merge takes its `review2` from that rule (`automerge.review2_of`), so `github.merge` refuses a Review 2 of an older head (`review_head_mismatch`) or with `defects: false` (`review2_missing`) as well.
 2. **Checks that ran and passed.**
-   `checks` is `success` only when every check run and status of the head and of GitHub's merge commit concluded `success` and what the trusted lifecycle requires ran on them and passed (`ran_state`).
-   Skipped, neutral, cancelled and every other conclusion fail; the one skip the guard documents is the placeholder of a matrix job that never expanded.
-   A head on which nothing ran but the verdicts on the pull request (the guard's status, the gate's check run, `agent/migrations`) is `none`, which never passes.
+   `checks` is `success` only when every check run and status of the head and of GitHub's merge commit ran and concluded `success` and what the trusted lifecycle requires ran on them and passed (`ran_state`).
+   Skipped, neutral, cancelled and every other conclusion fail, except the documented skips, which are left out (`documented_skip`).
+   Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows`, matched by their check suite whatever their conclusion (`ignored_suites`), and, for a run without a check suite, the cancellers' skipped `nothing to run` job of ADR-957, plus the placeholder of a matrix job that never expanded.
+   A head with nothing but such runs and the verdicts on the pull request (the guard's status, the gate's check run, `agent/migrations`) is `none`, which never passes.
+   Workflow runs that do not read keep `checks` `failure`.
    The light-check rule of every merge (`checks_rule`, ADR-1153 decision 10) holds the head as well (`light_passes`); it judges the newest run of each light check, while `ran_state` judges every check that ran.
 3. **Every merge writes its row.**
    The hub writes the `pr.auto_merge` row `merged` for the merge of the attempt it ordered last for the link, also when its state no longer holds that attempt; a merge of an older attempt or of one it never ordered for the link changes nothing, and a repeated report writes no second row.

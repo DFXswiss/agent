@@ -7523,7 +7523,7 @@
           ]
         },
         "checks": {
-          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-15: success only when every check run and status of the head and of GitHub's merge commit ran and concluded success and what the trusted lifecycle requires ran and passed; failure for skipped, neutral, cancelled or any other conclusion and for a list that does not read whole, pending while one runs or a required one is missing, none when nothing ran but the verdicts on the pull request",
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-15: success only when every check run and status of the head and of GitHub's merge commit ran and concluded success and what the trusted lifecycle requires ran and passed; failure for skipped, neutral, cancelled or any other conclusion and for a list that does not read whole; left out are only the runs of the workflows the trusted .github/pr-guard.json lists in lifecycle.ignored_workflows (matched by check suite, whatever their conclusion), for a run without a check suite the cancellers' skipped nothing to run job, and the unexpanded matrix placeholder; failure also when the workflow runs do not read; pending while one runs or a required one is missing; none when nothing but such runs and the verdicts on the pull request ran",
           "type": "string",
           "enum": [
             "success",

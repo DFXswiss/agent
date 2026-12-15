@@ -30,8 +30,12 @@ the condition's reason.
   run) do not - `one_review_authors` waives no Review 2 for a merge (ADR-1153).
 - `checks`: only `success` passes - every check of the head and of GitHub's merge commit ran and concluded `success`
   and every workflow and check the trusted lifecycle requires ran on them and passed; `none` (nothing ran but the
-  verdicts on the pull request), skipped, neutral, cancelled, missing or pending checks do not (owner decision of
-  2026-12-15: the only check of DFXswiss/app#1983 was a skipped one).
+  documented skips and the verdicts on the pull request), skipped, neutral, cancelled, missing or pending checks do not
+  (owner decision of 2026-12-15: the only check of DFXswiss/app#1983 was a skipped one). The device leaves out only the
+  documented skips: the runs of the workflows the trusted file lists in `lifecycle.ignored_workflows` (by check suite,
+  whatever their conclusion), for a run without a check suite the cancellers' skipped `nothing to run` job, and the
+  unexpanded matrix placeholder (`agent_runner.github.automerge.documented_skip`); workflow runs that do not read are
+  `failure`.
 - `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass; a `missing` status
   passes only when the head changes no file of a migration series (`migration_files` exactly `False`; the attempt runs
   the migration check against the base's tip right before the merge call anyway).

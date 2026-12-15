@@ -67,16 +67,20 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   `one_review_authors` of the trusted file (it waives no Review 2 for a merge, ADR-1153) and when it cannot be read;
 - `checks`: the check runs and statuses of the head together with those of GitHub's merge commit (`merge_commit_sha`),
   each of which must have run and passed (`ran_state` over both lists, stricter than Ready's `merge.checks_state`): a
-  run `success` only - skipped, neutral, cancelled and every other conclusion `failure`, except the placeholder of a
-  matrix job that never expanded, the one skip the guard documents (`placeholder`) -, a status `success` only;
-  `none` when no check ran (none at all, only placeholders, or only the verdicts on the pull request - the guard's
-  status, the gate's check run, `agent/migrations` -, which test nothing), which never passes; a list read only in
-  part, or not at all, `failure`. Stricter still for what the trusted file's `lifecycle` requires (`required_lifecycle`:
-  `required_workflows`, the `conditional_workflows` the base or a label of the pull request selects, and the
-  `required_checks` of those workflows, matched as `agent_cli.pr_lifecycle.required_check_matches` does): every
-  required workflow needs its deciding run on the head or the merge commit (`GET /actions/runs`, `workflows_state`) and
-  every required check a run or status on them (`required_state`), each `success` only - a skipped, neutral, cancelled
-  or other conclusion is `failure`, one that is missing or still runs `pending`;
+  run `success` only - skipped, neutral, cancelled and every other conclusion `failure` -, a status `success` only.
+  Left out are only the documented skips (`documented_skip`): the runs of the workflows the trusted file lists in
+  `lifecycle.ignored_workflows`, matched by their check suite whatever their conclusion (`ignored_suites`), and, for a
+  run without a check suite, the cancellers' skipped `nothing to run` job of ADR-957 (`CANCELLER_JOB`), plus the
+  placeholder of a matrix job that never expanded (`placeholder`). `none` when no check ran (none at all, nothing but
+  such runs, or only the verdicts on the pull request - the guard's status, the gate's check run, `agent/migrations` -,
+  which test nothing), which never passes; a list read only in part, or not at all, and workflow runs that do not read
+  while the lifecycle names ignored workflows, `failure`. Stricter still for what the trusted file's `lifecycle`
+  requires (`required_lifecycle`: `required_workflows`, the `conditional_workflows` the base or a label of the pull
+  request selects, and the `required_checks` of those workflows, matched as
+  `agent_cli.pr_lifecycle.required_check_matches` does): every required workflow needs its deciding run on the head or
+  the merge commit (`GET /actions/runs`, `workflows_state`) and every required check a run or status on them
+  (`required_state`), each `success` only - a skipped, neutral, cancelled or other conclusion is `failure`, one that is
+  missing or still runs `pending`;
 - `migrations`: `undeclared` when the base declares no `.agent/migrations.json`, else the head's status
   `agent/migrations` (`success`, `failure` also for `error`, `pending`, `missing`); unread `failure`;
 - `changes_requested`: a review `CHANGES_REQUESTED` that is the newest approving, requesting or dismissed review of its
@@ -734,8 +738,9 @@ def required_state(names: tuple[str, ...], runs: list[dict[str, Any]], statuses:
 
 
 def placeholder(run: Mapping[str, Any]) -> bool:
-    """A skipped or neutral run of a matrix job that never expanded (`${{` in its name): the one skip the guard
-    documents as no result (`agent_cli.pr_lifecycle.is_unexpanded_github_expression`)."""
+    """A skipped or neutral run of a matrix job that never expanded (`${{` in its name): the guard documents it as no
+    result (`agent_cli.pr_lifecycle.is_unexpanded_github_expression`); one of the documented skips
+    (`documented_skip`)."""
     return run["conclusion"] in {"skipped", "neutral"} and "${{" in str(run["name"])
 
 

@@ -831,15 +831,16 @@ AGENT_VERDICTS = frozenset({"A38 / report (develop)", "agent/migrations"})
 
 def agent_head(*, suites: bool = True) -> list[dict[str, Any]]:
     """The check runs of a DFXswiss/agent head as GitHub lists them on 92738b7: `static` and `check` passed (suites 1
-    and 2), and the six cancellers `cancel older runs (<target>) / nothing to run` skipped by design (suites 11-16, the
-    runs of `ci-cancel.yml`, which the trusted lifecycle ignores); `suites` false: GitHub names no suite."""
+    and 2), and the six cancellers `cancel older runs (<target>) / nothing to run` skipped by design, the jobs of one
+    run of `ci-cancel.yml` and so of one check suite (11), which the trusted lifecycle ignores; `suites` false: GitHub
+    names no suite."""
     found = [{**run("static"), "suite": 1}, {**run("check"), "suite": 2}]
-    for index, target in enumerate(AGENT_TARGETS):
-        found.append({**run(f"cancel older runs ({target}) / nothing to run", "skipped"), "suite": 11 + index})
+    for target in AGENT_TARGETS:
+        found.append({**run(f"cancel older runs ({target}) / nothing to run", "skipped"), "suite": 11})
     return found if suites else [{**entry, "suite": None} for entry in found]
 
 
-AGENT_IGNORED = frozenset(range(11, 17))
+AGENT_IGNORED = frozenset({11})
 
 
 @pytest.mark.parametrize(("ignored", "suites"), [(AGENT_IGNORED, True), (AGENT_IGNORED, False), (frozenset(), False)])
