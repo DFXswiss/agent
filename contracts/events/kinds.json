@@ -551,6 +551,18 @@
       "device_pull": false
     },
     {
+      "kind": "pr.fix_instruction",
+      "body": "events/pr.fix_instruction.json",
+      "scopes": [
+        "wg"
+      ],
+      "authors": [
+        "device"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": true
+    },
+    {
       "kind": "milestone.profile",
       "body": "events/milestone.profile.json",
       "scopes": [

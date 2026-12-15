@@ -554,6 +554,21 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Notes: who took part in a pull request (ADR-650, migration `0081_pr_involvement`): one row per succeeded operation that touched it - `id` the operation, `session_id` the acting session (a subagent's too), `at` the hub's end of the operation - or per person who asked a task to work on it (`asked`, `id` of the client).
     The tag and the sealed body are those of a link (`04-crypto.md` §4.11, §4.11a, bound to the row's task and origin); no foreign key to `pr_link`, so a pull request without a link is involved too.
     Read with its link and the tasks' sessions by `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`
+- Table: `pr_fix_setting` **(new, ADR-1088)**
+  - Columns: `pull_id` uuid PK (a `core_pull` ID, no foreign key), `org_id`, `setting` text (`on`, `off`), `set_by` uuid, `set_at`
+  - Notes: a person's auto-fix setting of one pull request of the central state (ADR-1088 §7, hub migration `20261214082911_pr_auto_fix`, `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix`); a pull request without a row is `on`.
+    Updated in place and never deleted (E-66); every overwrite is kept by `hub.keep_row()`.
+- Table: `pr_fix` **(new, ADR-1088)**
+  - Columns: `id` uuid PK, `pull_id` uuid (a `core_pull` ID, no foreign key), `org_id`, `task_id` NULL (see `pr_fix_task`), `head_sha`, `base_sha` (40 lower-case hex each), `base_ref`, `state` (`ordered`, `handed`, `taken`, `outdated`, `superseded`, `lost`, `blocked`), `reason` NULL (`enums/auto-fix-reasons.json`), `priority` (1), `text` NULL (the instruction, at most 8000 characters),
+    `session_id` NULL, `started_session_id` NULL, `error_code` NULL, `ordered_at`, `handed_at` NULL, `taken_at` NULL, `ended_at` NULL, `cleared_at` NULL, `notified_at` NULL, `checked_at` NULL, `settled_at` NULL;
+    CHECK `pr_fix_reason`: a `blocked` row has a reason other than `undelivered`, a `lost` one none or `undelivered`, every other none; CHECK `pr_fix_task`: `task_id` is set but on a `blocked` row with reason `no_task` whose pull request names no owner or pusher task (ADR-1088 §3)
+  - Keys: UNIQUE (`pull_id`, `head_sha`, `base_sha`) WHERE `cleared_at` IS NULL and not `blocked` (`pr_fix_once`), indexes (`pull_id`, `ordered_at` DESC), (`ordered_at`) WHERE open or taken, (`task_id`), (`task_id`) WHERE open or taken and `settled_at` IS NULL (`pr_fix_task_unsettled`, the read of the orders still fixing), (`session_id`) WHERE open
+  - Notes: the hub's orders to fix a merge conflict of a core pull request as priority 1, and the conflicts it could not order (`blocked`), one row per occasion (ADR-1088 §4 to §8, `agent_hub.autofix.store`); `text`, `head_sha`, `base_sha` and `base_ref` are in the clear (04-crypto.md §7).
+    `checked_at` is the sweep's last look at the order (it takes the one looked at longest ago first; a bump of `hub.keep_row()`, no row version), `settled_at` the time a taken order's turn was found ended without a refusal.
+    An order ends by its state and is never deleted (E-66); every other overwrite is kept by `hub.keep_row()`.
+- Table: `pr_fix_state` **(new, ADR-1088)**
+  - Columns: `pull_id` uuid PK (a `core_pull` ID, no foreign key), `org_id`, `version` bigint (the `read_at` of the `core_pull` row decided on, in microseconds), `decided_at`
+  - Notes: the lock row every writer of `pr_fix` takes first, after the pull request's advisory lock (ADR-1088 §4); `decided_at` moves with every decision and orders the sweep (§11); a row a writer created before any decision has version 0 and the epoch (never decided).
 
 #### 2.4.3 Shared sessions (KOR-46, ADR-083)
 

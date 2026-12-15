@@ -81,7 +81,8 @@ SPEC_GUEST = {
         " wire",
         "grant boot_key",
     ),
-    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker", "state"),  # speaker: ADR-083
+    # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json)
+    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first", "state"),
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md

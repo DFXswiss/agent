@@ -109,6 +109,13 @@ export const directMessagesOff = (state: StoreState): boolean => !directMessages
 /** The `handle` of every route of direct messages. */
 export const DIRECT_ROUTE: FeatureHandle = { feature: DIRECT_MESSAGES };
 
+/** The automatic resolution of merge conflicts of task pull requests (ADR-1088 section 1): the pull request view shows
+ *  its line and switch, and the chat its instruction line, only while the hub has it on. */
+export const AUTO_FIX_CONFLICTS = 'auto_fix_conflicts';
+
+/** Whether this hub has the automatic resolution of merge conflicts switched on. */
+export const autoFixOn = (state: StoreState): boolean => featureOn(state.config.config, AUTO_FIX_CONFLICTS);
+
 /** The start page of net free (06-web.md section 4.0, ADR-1189): on, the start page `/o/:org` shows the figure "Net
  *  free (DFX Workspace)" and its course over time from the components of "My subscriptions", the chart in its compact
  *  form, and the overview of the tasks as the hub's numbers per situation without a single task
