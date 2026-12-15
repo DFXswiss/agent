@@ -7,12 +7,23 @@ is cached per process, one per org at its head (`OrgLogs`): the hash chain fixes
 log can never disagree with the stored one (also not for an append that was rolled back). Certifications in the
 platform log never disappear, so a cached membership log stays valid while the platform log grows.
 
+The verified platform state is cached per process at the newest heads (`PlatformStates`). A request whose stored head
+is further on verifies only the entries after the newest kept state before it, each on top of that state with every
+check of the whole verification (P1-P4 and the type rules): the first new entry must name the kept head as `prev`, so
+the hash chain fixes the verified prefix and the result is the state of the stored log, at a cost per new entry and not
+per log length (ADR-1300). Only when the entries do not extend a kept state (another database, a rolled-back append)
+is the whole stored log verified again. The hub verifies the whole log once before it serves
+(`warm_platform_state`, called by the lifespan of `agent_hub.app`), and `POST /v1/platform/log` keeps the state it
+verified once its transaction committed, so neither the first request after a start nor the first after a new entry
+verifies the whole log.
+
 A stored log that does not verify (tampered tables) raises `StoredLogInvalid`; the request then fails with
 `503 unavailable` and never acts on it.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 from collections import OrderedDict
@@ -23,14 +34,19 @@ from typing import Any, cast
 from uuid import UUID
 
 import psycopg
+from psycopg_pool import ConnectionPool
 
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.log.platform import PlatformState, verify_platform_log
+from agent_hub.log.platform import PlatformState, apply_platform
 from agent_hub.log.verify import VerifiedLog, verify_log
 
 Connection = psycopg.Connection[Any]
+Pool = ConnectionPool[Connection]
 CACHE_SIZE = 256
+PLATFORM_KEPT = 4
+"""Verified platform states kept per process: the newest heads, so that a request that read the head before an append
+committed still finds its own head."""
 
 
 class StoredLogInvalid(RuntimeError):
@@ -103,8 +119,41 @@ class LogCache:
             self._items.clear()
 
 
+class PlatformStates:
+    """The verified platform states of this process at their heads, at most `kept` of them; when one more is put, the
+    state of the oldest head goes (thread-safe). Each is keyed by its root key and its head, so a hit needs the stored
+    head to equal a kept head exactly."""
+
+    def __init__(self, kept: int = PLATFORM_KEPT) -> None:
+        self._kept = kept
+        self._lock = threading.Lock()
+        self._items: dict[tuple[str, int, str], PlatformState] = {}
+
+    def get(self, root: str, seq: int, entry_hash: str) -> PlatformState | None:
+        """The kept state of the log of `root` at exactly this head, else None."""
+        with self._lock:
+            return self._items.get((root, seq, entry_hash))
+
+    def before(self, root: str, seq: int) -> PlatformState | None:
+        """The kept state of the log of `root` with the newest head before `seq`, None without one."""
+        with self._lock:
+            found = [state for key, state in self._items.items() if key[0] == root and key[1] < seq]
+        return max(found, key=lambda state: state.seq, default=None)
+
+    def put(self, state: PlatformState) -> None:
+        """Keep a verified state at its head."""
+        with self._lock:
+            self._items[(state.root, state.seq, state.head)] = state
+            while len(self._items) > self._kept:
+                del self._items[min(self._items, key=lambda key: key[1])]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
 ORG_LOGS = OrgLogs()
-PLATFORM_LOGS = LogCache()
+PLATFORM_LOGS = PlatformStates()
 
 
 @dataclass(frozen=True)
@@ -164,21 +213,54 @@ def identity_keys(connection: Connection, user_id: UUID | str) -> tuple[str, str
 
 
 def platform_state(connection: Connection, root_key: bytes) -> PlatformState | None:
-    """The verified platform-log state, None while the platform log is empty."""
+    """The verified platform-log state at the stored head, None while the platform log is empty (module docstring:
+    a kept state, the newest kept state before the head extended by the entries after it, or the whole log verified)."""
     head = connection.execute("SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC LIMIT 1").fetchone()
     if head is None:
         return None
-    key = (head[0], head[1], root_key)
-    cached = PLATFORM_LOGS.get(key)
+    seq, entry_hash, root = int(head[0]), str(head[1]), b64u_encode(root_key)
+    cached = PLATFORM_LOGS.get(root, seq, entry_hash)
     if cached is not None:
-        return cast(PlatformState, cached)
-    texts = [row[0] for row in connection.execute("SELECT entry_text FROM hub.platform_entry ORDER BY seq")]
+        return cached
+    base = PLATFORM_LOGS.before(root, seq)
+    if base is not None:
+        try:
+            extended = _verified_after(connection, base, root, seq)
+        except CryptoError:  # the stored entries do not extend the kept state: the whole log is verified below
+            extended = None
+        if extended is not None and (extended.seq, extended.head) == (seq, entry_hash):
+            PLATFORM_LOGS.put(extended)
+            return extended
     try:
-        state = verify_platform_log([json.loads(text) for text in texts], b64u_encode(root_key)).state
+        state = _verified_after(connection, None, root, seq)
     except CryptoError:
         raise StoredLogInvalid("the stored platform log does not verify") from None
-    PLATFORM_LOGS.put(key, state)
+    if state is None or (state.seq, state.head) != (seq, entry_hash):
+        raise StoredLogInvalid("the stored head of the platform log does not match its log")
+    PLATFORM_LOGS.put(state)
     return state
+
+
+def _verified_after(connection: Connection, base: PlatformState | None, root: str, seq: int) -> PlatformState | None:
+    """The state after the stored entries that follow `base` up to `seq`, each verified on top of the state before it
+    (`agent_hub.log.platform.apply_platform`; without `base` the whole log from its root entry); a refusal raises
+    `CryptoError`."""
+    after = -1 if base is None else base.seq
+    state = base
+    rows = connection.execute(
+        "SELECT entry_text FROM hub.platform_entry WHERE seq > %s AND seq <= %s ORDER BY seq", (after, seq)
+    )
+    for row in rows:
+        state = apply_platform(state, json.loads(row[0]), root)
+    return state
+
+
+def warm_platform_state(pool: Pool, root_key: bytes) -> None:
+    """Verify the stored platform log once before the hub serves, so that no request verifies the whole log (the
+    lifespan of `agent_hub.app`); a log that does not verify is left to the requests, which answer `503 unavailable`
+    as before."""
+    with pool.connection() as connection, contextlib.suppress(StoredLogInvalid):
+        platform_state(connection, root_key)
 
 
 def entries(connection: Connection, org_id: UUID, after: int = -1, limit: int | None = None) -> list[dict[str, Any]]:

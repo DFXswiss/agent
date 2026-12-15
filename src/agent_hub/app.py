@@ -10,7 +10,8 @@ notification kinds of work management (`<area>/notification_kinds.py:KINDS`). Th
 middleware stack is `SecurityHeaders` → `HubPipeline` → routes. Only `/v1/…` (API), `/assets/…` and the SPA routes
 exist; none of the legacy routes (`/api/…`, `/sync/…`, `/auth/…`, `/pair…`, `/health`).
 
-The lifespan opens the writer pool (unless one is given), starts the read-log writer, the live service of the process
+The lifespan opens the writer pool (unless one is given), verifies the stored platform log once
+(`agent_hub.orgs.logs.warm_platform_state`), starts the read-log writer, the live service of the process
 (`agent_hub.stream.service`, `app.state.stream`: browser streams, device sockets, the LISTEN/NOTIFY bus) and the job
 runner, and on shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
 pool it opened.
@@ -45,6 +46,7 @@ from agent_hub.http.routing import HubRouter, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
+from agent_hub.orgs import logs as org_logs
 from agent_hub.registry import JOBS, KEY_RESOLVERS, ROUTERS, RegistryError, concat_sequences, discover, merge_mappings
 from agent_hub.scheduler import load as scheduler_load
 from agent_hub.sessions import rows as session_rows
@@ -147,6 +149,8 @@ def create_app(
         app.state.hub = context
         runner = JobRunner(job_list, context)
         try:
+            # the whole platform log is verified here, before the hub serves, not in the first request (ADR-1300)
+            await asyncio.to_thread(org_logs.warm_platform_state, active, config.platform_root_key)
             await runner.prepare()
         except BaseException:  # also a cancelled start closes the own pool
             if own_pool:
