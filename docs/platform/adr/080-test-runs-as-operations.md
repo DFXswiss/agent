@@ -6,7 +6,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 Until then this decision holds as written.
 §3 is withdrawn for new output by the addendum of 2026-12-12 (owner decisions of 2026-12-12 and 2026-12-14): the hub stores no full log, a result names the output's size and where it stays.
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): `test.run` takes `cpus` (a size of the class table) instead of `size`, capped by `WORKVM_MAX_CPUS`; the only size input is the number of cores, from `cpus` or the command's declaration.
-Amended 2026-12-15 (owner decision, KONZEPT E-84 point 2, ADR-1085 addendum): without one, 1 core, the default the hub names; an invalid size is still refused at once.
+Amended 2026-12-15 (owner decision, [KONZEPT E-84](../KONZEPT.md#e-84) point 2, ADR-1085 addendum): without one, 1 core, the default the hub names; an invalid size is still refused at once.
 
 - [KONZEPT](../KONZEPT.md): [Idee 27](../KONZEPT.md#k-idee-27), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 46](../KONZEPT.md#k-idee-46), [Idee 47](../KONZEPT.md#k-idee-47), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)
 - Deviates from DESIGN.md: no

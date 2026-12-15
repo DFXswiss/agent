@@ -43,9 +43,7 @@
         "default_cpus": {
           "anyOf": [
             {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 16
+              "$ref": "../common.json#/$defs/vm_cpus"
             },
             {
               "type": "null"
