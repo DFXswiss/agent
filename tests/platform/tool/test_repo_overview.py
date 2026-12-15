@@ -352,6 +352,60 @@ def first(hub: HubFake, pattern: str, answer: Any) -> None:
     hub.routes.insert(0, ("GET", pattern, lambda request, body, org: (200, answer)))
 
 
+CORE = [
+    {"id": f"01a2742e-0000-7000-8000-00000000000{n}", "repo": "dfxswiss/agent", "alias": None, "number": n}
+    for n in (1, 2)
+] + [{"id": "01a2742e-0000-7000-8000-000000000009", "repo": "dfxswiss/api", "alias": "api", "number": 9}]
+
+
+def test_the_ignore_list_names_core_pull_requests_by_repository_and_number(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-1035 amendment 1 as ADR-1137 re-keys it: `repo ignore add|remove|list` name a core pull request by its
+    repository (or alias) and number, read no switch and open nothing."""
+    org, _wg, _keys = place(hub, account)
+    hub.features = {}
+    repos(hub).core = [{**item, "title": f"Pull {item['number']}", "state": "open"} for item in CORE]
+    code, added = tool.run("repo", "ignore", "add", "--org", org, "DFXswiss/Agent#1", "api#9")
+    assert code == 0, added
+    assert [item["pull"] for item in added["added"]] == ["DFXswiss/Agent#1", "api#9"]
+    assert added["ignored_already"] == []
+    assert [item["pull_id"] for item in repos(hub).ignores] == [CORE[0]["id"], CORE[2]["id"]]
+    code, again = tool.run("repo", "ignore", "add", "--org", org, "dfxswiss/agent#1")
+    assert (code, again["added"], [item["pull"] for item in again["ignored_already"]]) == (0, [], ["dfxswiss/agent#1"])
+    code, listed = tool.run("repo", "ignore", "list", "--org", org)
+    assert code == 0, listed
+    assert [(item["repo"], item["number"], item["title"], item["url"]) for item in listed["ignores"]] == [
+        ("dfxswiss/agent", 1, "Pull 1", "https://github.com/dfxswiss/agent/pull/1"),
+        ("dfxswiss/api", 9, "Pull 9", "https://github.com/dfxswiss/api/pull/9"),
+    ]
+    # by its full name or its alias; one the user does not ignore ends nothing
+    code, refused = tool.run("repo", "ignore", "remove", "--org", org, "api#9", "dfxswiss/agent#2")
+    assert (code != 0, refused["error"]) == (True, "not_found")
+    assert len(repos(hub).ignores) == 2
+    code, removed = tool.run("repo", "ignore", "remove", "--org", org, "Dfxswiss/Agent#1", "dfxswiss/api#9")
+    assert code == 0, removed
+    assert [item["pull"] for item in removed["removed"]] == ["Dfxswiss/Agent#1", "dfxswiss/api#9"]
+    assert repos(hub).ignores == []
+    # a pull request the hub does not keep is the hub's refusal; a malformed one is refused before a request
+    code, refused = tool.run("repo", "ignore", "add", "--org", org, "dfxswiss/agent#77")
+    assert (code != 0, refused["error"]) == (True, "hub_refused")
+    sent = len(hub.requests)
+    for bad in ("dfxswiss/agent", "dfxswiss/agent#x", "dfxswiss/agent#0", "Api#1", "-x/y#1", "a/b#01"):
+        assert tool.run("repo", "ignore", "add", "--org", org, bad)[0] != 0
+        assert tool.run("repo", "ignore", "remove", "--org", org, bad)[0] != 0
+    assert not [request for request in hub.requests[sent:] if "/pulls/ignores" in request.path]
+
+
+def test_the_ignore_list_refuses_answers_outside_the_shape(tool: Tool, hub: HubFake, account: User) -> None:
+    org, _wg, _keys = place(hub, account)
+    for answer in ({"ignores": ["x"]}, {"ignores": None}, {}):
+        first(hub, r"/v1/orgs/(?P<org>[0-9a-f-]+)/pulls/ignores", answer)
+        assert tool.run("repo", "ignore", "list", "--org", org)[0] != 0
+        assert tool.run("repo", "ignore", "remove", "--org", org, "dfxswiss/agent#1")[0] != 0
+        hub.routes.pop(0)
+
+
 def test_answers_outside_the_shape_are_refused(tool: Tool, hub: HubFake, account: User) -> None:
     org, _wg, _keys = place(hub, account)
     watched(tool, org, "Example-Org/Backend")

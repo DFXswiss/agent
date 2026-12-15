@@ -131,10 +131,11 @@ KIND_RULES: tuple[KindRule, ...] = (
         for kind in ("topic.fields", "label.profile", "view.profile", "filter.profile")
     ),
     # the names of a workflow with its statuses and transitions and of a resolution, an admin's configuration
-    # (ADR-906 section 1)
+    # (ADR-906 section 1), of an own issue type, the key prefix of a topic (section 2) and the names and quick
+    # filters of a board (section 3)
     *(
         KindRule(kind, "org", (USER,), ORG_ADMIN, {"wg": "empty", "task": "empty", "ref": "set"})
-        for kind in ("workflow.profile", "resolution.profile", "type.profile", "topic.key")
+        for kind in ("workflow.profile", "resolution.profile", "type.profile", "topic.key", "board.profile")
     ),
     # the title and goal of a milestone and the text of its checklist items (ADR-1049 section 2): the org scope for a
     # milestone of the organization, its workgroup's scope otherwise; taken only through the milestone routes, which

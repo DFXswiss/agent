@@ -194,6 +194,19 @@
       }
     },
     {
+      "kind": "board.profile",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_admin",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
       "kind": "milestone.profile",
       "scope": "org",
       "authors": [

@@ -290,6 +290,9 @@ WM02_AUDIT = (
 # ADR-906 section 2 (contracts/changes/WM-03.md): an admin wrote, archived or restored an own issue type, changed the
 # types a topic offers or started the keys of a topic; the reads come from INDEX.json.
 WM03_AUDIT = "issue_type.put issue_type.archive issue_type.unarchive topic.types topic.keys_start"
+# ADR-906 section 3 (contracts/changes/WM-05.md): an admin wrote, archived or restored a board, a board's map followed a
+# status that goes, a task's rank changed by a move of many or a spread; the reads come from INDEX.json.
+WM05_AUDIT = "board.put board.archive board.unarchive board.remap task.rank"
 # ADR-715 (contracts/changes/ADR-715.md): a person pinned a task to the top of "Who started whom", or removed the pin.
 ADR715_AUDIT = "task.pin task.unpin"
 # ADR-906 section 9 (contracts/changes/WM-16a.md): a watch of a task opened or ended, a person named as mentioned in
@@ -414,6 +417,8 @@ SPEC_EVENT_MATRIX = [
     # ADR-906 section 2 (contracts/changes/WM-03.md)
     ("type.profile", "org", "user", "org_admin"),
     ("topic.key", "org", "user", "org_admin"),
+    # ADR-906 section 3 (contracts/changes/WM-05.md)
+    ("board.profile", "org", "user", "org_admin"),
     # ADR-1049 section 2 (contracts/changes/MILESTONES.md): in the scope of their milestone
     ("milestone.profile", "org", "user", "org_member"),
     ("milestone.profile", "wg", "user", "wg_write"),
@@ -483,6 +488,7 @@ SPEC_EVENT_KINDS = (
     " filter.profile"  # ADR-906 section 6 (contracts/changes/WM-10.md)
     " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
     " type.profile topic.key"  # ADR-906 section 2 (contracts/changes/WM-03.md)
+    " board.profile"  # ADR-906 section 3 (contracts/changes/WM-05.md)
     " pr.fix_instruction"  # ADR-1088 section 10 (contracts/changes/PR-AUTO-FIX.md)
     " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
@@ -571,6 +577,9 @@ ADR1012_AUDIT = "task.handling org.task_handling"
 """ADR-1012 (contracts/changes/ADR-1012.md): a task's handling and the organization's setting changed."""
 REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
 """ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
+PULL_IGNORE_AUDIT = "pull_ignore.add pull_ignore.remove"
+"""ADR-1035 amendment 1 as ADR-1137 re-keys it (contracts/changes/ADR-1035.md): a member ignores a pull request of a
+core repository in their own reads or no longer does."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"

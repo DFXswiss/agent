@@ -885,3 +885,41 @@ def test_a_listed_branch_github_does_not_have_keeps_its_head(scene: Scene) -> No
         "SELECT name, head_sha, ci FROM hub.core_branch WHERE name IN ('develop', 'staging') AND head_sha IS NOT NULL"
         " ORDER BY name"
     ).fetchall() == [("develop", D_SHA, "success"), ("staging", S_SHA, "none")]
+
+
+@pytest.mark.parametrize(("comments", "contexts"), [(3, 1), (1, 3), (0, 2), (2, 0), (3, 3)])
+def test_comments_and_checks_that_end_on_different_pages_are_read(scene: Scene, comments: int, contexts: int) -> None:
+    """Review 2 of #1166: the next query asks only the list that has another page, and GitHub leaves the other one,
+    not included, out of its answer; that answer is read, not refused."""
+    scene.github.page = 1
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.comments = [comment(200 + index, f"Note {index}.", author="dev-three") for index in range(comments)]
+    pull.contexts = [check_run(f"check-{index}", 300 + index, suite_id=910 + index) for index in range(contexts)]
+    scene.run()
+    pulls = [variables for operation, variables in scene.github.queries if operation == "pull"]
+    asked = [(variables["withComments"], variables["withContexts"]) for variables in pulls if variables["number"] == 11]
+    pages = max(comments, contexts, 1)
+    assert asked == [(True, True)] + [(index < comments, index < contexts) for index in range(1, pages)]
+    assert scene.pull(11, "comments") == (comments,)
+    stored = scene.writer.execute(
+        "SELECT count(*) FROM hub.core_check WHERE head_sha = %s AND kind = 'check_run'", (HEAD,)
+    ).fetchone()
+    assert stored == (contexts,)
+
+
+def test_a_pull_request_with_more_comments_than_one_page_is_stored(scene: Scene) -> None:
+    """101 comments at GitHub's page of 100 and two checks: the second query asks the comments alone."""
+    pull = scene.github.repos[NAME].pulls[11]
+    notes = [
+        comment(1000 + index, f"Note {index}.", author="dev-three", at="2026-11-21T11:00:00Z") for index in range(100)
+    ]
+    # the newest comment, a Review 1, is on the second page
+    pull.comments = [*notes, comment(1100, review(1), at="2026-11-21T11:10:00Z")]
+    scene.run()
+    asked = [
+        (variables["withComments"], variables["withContexts"])
+        for operation, variables in scene.github.queries
+        if operation == "pull" and variables["number"] == 11
+    ]
+    assert asked == [(True, True), (True, False)]
+    assert scene.pull(11, "comments, review1_count, comment_id, ci_counts") == (101, 1, 1100, {"success": 2})

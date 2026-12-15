@@ -4990,6 +4990,68 @@
       ],
       "additionalProperties": false
     },
+    "body_board_profile": {
+      "type": "object",
+      "description": "The names of a board and of its columns and the board's quick filters (ADR-906 section 3); header ref = the board ID, the newest verified event of a ref wins. The computed default board of a topic (board ID default-<topic ID>) has no event: its name is the client's and its columns are named by their statuses. A quick filter is a query of ADR-906 section 6 under a name; the client resolves and splits it when it applies it (WM-20) and edits it on the board's configuration page (WM-19). Sizes: 50 stored columns and 10 quick filters of at most 2000 characters each keep the largest body far below the event size limit (invariant 9).",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-60 characters, single line",
+          "pattern": "^[^\r\n]{1,60}$"
+        },
+        "columns": {
+          "type": "object",
+          "description": "the name of each column by its column ID (a column of the board; at most 50, the stored columns)",
+          "maxProperties": 50,
+          "propertyNames": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "description": "1-60 characters, single line",
+            "pattern": "^[^\r\n]{1,60}$"
+          }
+        },
+        "quick_filters": {
+          "type": "array",
+          "description": "the board's quick filters in their order, each its ID, its name, its query text and whether it is pinned (shown as a toggle on the board); at most 10",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "name": {
+                "type": "string",
+                "description": "1-60 characters, single line",
+                "pattern": "^[^\r\n]{1,60}$"
+              },
+              "query": {
+                "type": "string",
+                "description": "a query of ADR-906 section 6, 1-2000 characters",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "pinned": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
     "body_task_worklog": {
       "type": "object",
       "description": "The note of a work log (ADR-906 section 9); header task = the task, ref = the work log's ID (hub.work_log), sealed under the key of the task's workgroup. The newest verified event of a ref wins; a log without a readable event has no note. The hub holds the log itself - person, start, seconds - and never the note.",

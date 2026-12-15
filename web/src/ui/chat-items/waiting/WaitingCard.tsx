@@ -18,6 +18,7 @@
 // operation type (its catalog label, a known type or the dotted type the contract's pattern checked) and the repository
 // name the contract's pattern checked – never text of the session. It turns into a short "done" row once GitHub is
 // connected or every operation of the card is registered, into "expired" after `until`.
+import '../../../core/i18n/lazy/github';
 import { useEffect, useMemo } from 'react';
 import { loadGithub } from '../../../core/github/connection';
 import { type NextStep, waitStatus, type WaitingCard as Card } from '../../../core/github/waiting';

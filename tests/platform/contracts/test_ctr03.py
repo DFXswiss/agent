@@ -255,6 +255,8 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             # the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
             "type.profile",
             "topic.key",
+            # the names of a board and its columns and its quick filters (ADR-906 section 3)
+            "board.profile",
             # ADR-1049 section 2: no device reads a milestone
             "milestone.profile",
             "milestone.item",

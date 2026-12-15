@@ -6,6 +6,7 @@
     "resolution.profile": "work_management",
     "type.profile": "work_management",
     "topic.key": "work_management",
+    "board.profile": "work_management",
     "milestone.profile": "milestones",
     "milestone.item": "milestones",
     "task.worklog": "work_management",
@@ -50,6 +51,7 @@
       "resolution.profile",
       "topic.key",
       "type.profile",
+      "board.profile",
       "workflow.profile",
       "task.worklog",
       "workvm.state"

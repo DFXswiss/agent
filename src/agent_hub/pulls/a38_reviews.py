@@ -231,7 +231,9 @@ def _title_model(body: str) -> tuple[bool, str | None]:  # noqa: PLR0911, PLR091
     lanes = parse_review_block(body).get("lanes")
     if not isinstance(lanes, list) or not lanes:
         return True, None
-    pass_ids: list[str] = []
+    # a set, not the guard's list: each visible line asks whether its lane passed, and a block of ~1,200 lanes with
+    # ~30,000 visible lines took quadratic time (Review 2 of #1166); membership answers alike
+    pass_ids: set[str] = set()
     for lane in lanes:
         if not isinstance(lane, Mapping):
             return True, None
@@ -243,7 +245,7 @@ def _title_model(body: str) -> tuple[bool, str | None]:  # noqa: PLR0911, PLR091
             continue
         if result != "pass":
             return True, None
-        pass_ids.append(lane_id)
+        pass_ids.add(lane_id)
     if not pass_ids:
         return False, None
     found: dict[str, str] = {}
