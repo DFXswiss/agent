@@ -233,6 +233,13 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/issue-types": "capped:100",  # STORED_TYPES, the query's LIMIT
     "/v1/orgs/{org}/topics/{topic}/types": "capped:105",  # TOPIC_TYPES_MAX: one entry per built-in and stored type
     "/v1/orgs/{org}/topics/{topic}/keys/{number}": ONE,
+    # ADR-906 section 3 (WM-05), agent_hub.boards: the stored bound of boards per topic, archived ones included, one
+    # board with its stored columns, the view's ten columns of ten cards and ten lanes, and two paged lists
+    "/v1/orgs/{org}/topics/{topic}/boards": "capped:51",  # STORED_BOARDS (the query's LIMIT) and the computed board
+    "/v1/orgs/{org}/boards/{board}": "capped:50",  # STORED_COLUMNS: the columns of one board
+    "/v1/orgs/{org}/boards/{board}/view": "capped:100",  # LIVE_COLUMNS columns of CARDS cards (the window's LIMIT)
+    "/v1/orgs/{org}/boards/{board}/columns/{column}/cards": "paged",
+    "/v1/orgs/{org}/boards/{board}/lanes": "paged",
     # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
     "/v1/orgs/{org}/milestones": "paged",
     # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items

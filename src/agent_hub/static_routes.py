@@ -130,6 +130,8 @@ SPA_ROUTES = (
     "/platform/fleet/all",
     "/platform/fleet/{device}",
     "/security",
+    # the public page of the offers and prices (rule E-84 point 8), linked from the landing page
+    "/offers",
 )
 
 router = HubRouter()

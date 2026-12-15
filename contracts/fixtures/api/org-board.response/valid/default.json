@@ -1,0 +1,27 @@
+{
+  "board": {
+    "board_id": "default-0193a000-0000-7000-8000-000000000053",
+    "topic_id": "0193a000-0000-7000-8000-000000000053",
+    "computed": true,
+    "mode": "kanban",
+    "swimlane": "none",
+    "position": 0,
+    "version": 0,
+    "created_by": null,
+    "created_at": null,
+    "updated_by": null,
+    "updated_at": null,
+    "archived_at": null,
+    "columns": [
+      {
+        "column_id": "todo",
+        "statuses": [
+          "todo"
+        ],
+        "wip_max": null,
+        "archived_at": null
+      }
+    ],
+    "unmapped": []
+  }
+}

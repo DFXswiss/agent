@@ -852,3 +852,25 @@ The previous hub code refuses to export against the new schema (its rules name t
 **Expected.**
 The database goes from about 110 GB to about 61 GB right after the release: about 49 GB of archives (45 GB + 1758 MB + 1188 MB + 781 MB, and the two archives not among the ten largest) are dropped.
 The `pg_dump` shrinks correspondingly: the archives are about 45 of the about 69 GiB of the dump; the dump measured after the release tells the exact figure.
+
+## Addendum 2026-12-15: the rows of the six archives are deleted
+
+The owner's decision of 2026-12-15, verbatim: „löschen“.
+It ends what R2 kept, the rows of the six archives; R2 itself stands: production still never runs `20261214104832_drop_unneeded_archives` (`RECORDED_ONLY`).
+The owner took it after being shown, measured on production, that no page and no API of the hub reads these rows; the only reader is the org export.
+It is a deviation from the rule that the hub never deletes such data (`CONTRIBUTING.md`, `REVIEW.md`), for exactly these six archives, once.
+
+Production's release of 2026-12-15 recorded `20261214104832_drop_unneeded_archives` without running it (`RECORDED_ONLY`), and the restore changed nothing there, so the archives kept every row; the database was 119 GB, 56 GB of it archives.
+Migration `20261215011719_empty_six_archives` empties each of the six archives that holds rows by `TRUNCATE` and leaves an empty one untouched (sizes measured on production on 2026-12-15):
+
+- `hub.context_chunk_removed`: 50 GB
+- `hub.metric_sample_removed`: 2.1 GB
+- `hub.request_nonce_removed`: 1.5 GB
+- `hub.outbox_receipt_removed`: 1.1 GB
+- `hub.attachment_chunk_removed`: empty
+- `hub.metric_rollup_removed`: empty
+
+`TRUNCATE` keeps each table's catalog and gives the files of the heap, the TOAST table and the indexes back at the commit, about 54.7 GB of table data; for it the migration disables the archive's `<archive>_no_truncate` trigger and enables it always again in the same transaction, and fails unless every append-only trigger of the archives is enabled always afterwards.
+`hub.context_object_removed` and `hub.attachment_object_removed` (the metadata of removed objects), the copy triggers on the live tables, every live table, the audit, the events and `hub.row_history` stay as they are; the audit chain is not touched and stays verifiable.
+On DEV and STG an archive that has collected rows since its restore is emptied as well; an empty one and a fresh database are not touched.
+The rows come back only from a copy taken before, such as the restore point of the release (ADR-618 section 1).

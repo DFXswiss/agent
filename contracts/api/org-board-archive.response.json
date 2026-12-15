@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-board-archive.response.json",
+  "title": "POST /v1/orgs/{org}/boards/{board}/archive response",
+  "description": "The board as stored.",
+  "type": "object",
+  "properties": {
+    "board": {
+      "$ref": "objects.json#/$defs/board"
+    }
+  },
+  "required": [
+    "board"
+  ],
+  "additionalProperties": false
+}

@@ -8,6 +8,7 @@
   "mac_per_hour_usd": 0.864,
   "mac_minimum_hours": 24,
   "mac_minimum_charge_usd": 20.736,
+  "mac_booking": false,
   "offers": [
     {
       "cores": 1,

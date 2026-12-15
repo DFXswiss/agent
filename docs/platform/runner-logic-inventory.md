@@ -5324,6 +5324,8 @@ covers that.
   - Items: GB-17, GB-36
 - Module: `src/agent_runner/github/requests.py`
   - Items: none - handler registry only
+- Module: `src/agent_runner/github/review_once.py`
+  - Items: none - reads the facts of a pull request's review comments at GitHub for the hub, which decides (ADR-1145); refuses no repetition itself, only a review block the A38 guard does not read, with the guard's reason
 - Module: `src/agent_runner/github/revoke.py`
   - Items: GB-34
 - Module: `src/agent_runner/github/selection.py`

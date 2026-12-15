@@ -2,6 +2,7 @@
 // control of the mailboxes (`settings/ReleaseChoice.tsx`): the agents of the user's tasks act with the user's own
 // GitHub accounts only in the checked workgroups. Saved sealed in the primary record (`releaseGithub`); nothing checked
 // = they act for no task. Its own texts load with the settings section (the mailbox texts load lazily with theirs).
+import '../../../../core/i18n/lazy/github';
 import { releaseGithub } from '../../../../core/github/release';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';

@@ -268,6 +268,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "topic_type": ("entity", "one per type a topic lists, at most 105 per topic (ADR-906 section 2)"),
         "topic_key_counter": ("latest", "one row per topic whose keys were started: the next key number"),
         "task_key": ("entity", "one per key number a task was given in a topic; an ended key is kept (ADR-906)"),
+        "board": ("entity", "one per board of a topic, at most 50 per topic (ADR-906 section 3)"),
+        "board_column": ("entity", "one per column of a board, at most 50 per board (ADR-906 section 3)"),
+        "board_column_status": ("entity", "one per status a column showed; an ended row is kept (ADR-906 section 3)"),
         "task_pin": ("entity", "one per pin of a task by a person, an ended pin kept (E-66, ADR-715)"),
         "repo_watch": ("entity", "one per watched repository of an organization, a removed one kept (E-66, ADR-1035)"),
         "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),
@@ -333,6 +336,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " E-66)",
         ),
         "operation": ("entity", "one per operation of a session"),
+        "review_claim": (
+            "entity",
+            "one per review comment operation the hub accepted (ADR-1145); a released claim stays with its operation",
+        ),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (

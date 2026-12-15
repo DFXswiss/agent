@@ -157,7 +157,8 @@
       "/o/:org/milestones/:milestone/items",
       "/monitors",
       "/monitors/all",
-      "/o/:org/t/:task/pulls"
+      "/o/:org/t/:task/pulls",
+      "/offers"
     ]
   },
   "buckets_ms": [200, 500, 1000, 2000, 5000, 10000, 30000],

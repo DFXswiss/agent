@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-board-lanes.response.json",
+  "title": "GET /v1/orgs/{org}/boards/{board}/lanes response",
+  "description": "One page of the lanes of the board's swimlane with the number of cards of each, largest first, then by key, the lane none last; total: the number of all lanes. A board without swimlane answers none.",
+  "type": "object",
+  "properties": {
+    "lanes": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/board_lane"
+      },
+      "maxItems": 200
+    },
+    "next_cursor": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,256}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "lanes",
+    "next_cursor",
+    "total"
+  ],
+  "additionalProperties": false
+}

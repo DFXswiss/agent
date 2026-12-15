@@ -20,7 +20,7 @@ from agent_guest.schema import SchemaSet
 from agent_runner.credentials import identities
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import branches, comments, merge, pullquery, pulls, quota, repos, text_gate
+from agent_runner.github import branches, comments, merge, pullquery, pulls, quota, repos, review_once, text_gate
 from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -650,7 +650,9 @@ def test_prechecks_check_connection_and_repository_access(store_dsn: str, github
             # a new pull request carries a text, judged by the comment gate (ADR-382)
             params = {"repo": REPO, "head": "feature", "base": "main", "title": "T", "body": "One sentence."}
             found = await PRECHECKS[op_type](precheck_request(env, op_type, params))
-            assert (found.dedupe, found.data) == ({}, await own(env))
+            # a comment that is no review record names that fact for the hub and reads nothing more (ADR-1145)
+            facts = {review_once.DATA: review_once.NOT_A_REVIEW.registration()} if op_type == "github.comment" else {}
+            assert (found.dedupe, found.data) == ({}, {**facts, **await own(env)})
         rule = [f"GET /repos/{REPO}/contents/{path}" for path in text_gate.CONTRIBUTING]
         # the repository's answer is fresh for `quota.FRESH_REPO_S` (ADR-798): asked once, then given again
         assert github.paths() == ["GET /user", f"GET /repos/{REPO}", *rule]
@@ -681,7 +683,9 @@ def test_the_modules_expose_their_executors() -> None:
         "github.create_pull_request": pulls.execute_create,
         "github.comment": comments.execute,
     }.items() <= EXECUTORS.items()
-    assert PRECHECKS["github.comment"].__wrapped__ is text_gate.checked  # type: ignore[attr-defined]
+    # the comment gate, then the facts of the review comments (ADR-1145)
+    assert PRECHECKS["github.comment"].__wrapped__ is review_once.checked  # type: ignore[attr-defined]
+    assert PRECHECKS["github.update_pull_request"].__wrapped__ is text_gate.checked  # type: ignore[attr-defined]
 
 
 def test_a_brief_pull_request_holds_the_header_and_the_state_of_the_checks(store_dsn: str, github: GitHub) -> None:

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/board.remap.json",
+  "title": "audit detail board.remap",
+  "description": "detail of audit rows with action board.remap: the map of a board changed with a status that goes (ADR-906 section 3, the extension of section 1): cause status_archived for a status an admin archived, workflow_change for a topic an admin gave another workflow; ended the number of rows of the map that named a status that went, added the number of statuses that take over and were mapped to the same column; the target is the board, the actor the admin of the change. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "cause": {
+      "type": "string",
+      "enum": [
+        "status_archived",
+        "workflow_change"
+      ]
+    },
+    "ended": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 103
+    },
+    "added": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 103
+    }
+  },
+  "required": [
+    "cause",
+    "ended",
+    "added"
+  ],
+  "additionalProperties": false
+}
