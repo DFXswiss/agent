@@ -372,6 +372,49 @@ def test_the_whole_suite_gets_the_fewest_shards_its_measured_seconds_allow() -> 
         assert 144 + 1.0 * seconds[name] <= 0.95 * 540, f"{name} holds {seconds[name]:g} worker-seconds: split it"
 
 
+def test_the_timing_parts_deal_their_files_by_measured_seconds(tmp_path: Path) -> None:
+    """Only the files with a test marked `timing` (a decorator or a module mark), dealt out by the timing table in the
+    fewest parts that keep each within `TIMING_SECONDS`; a selection without such a file has no part."""
+    tests = tmp_path / "tests/platform"
+    (tests / "hub").mkdir(parents=True)
+    files = {
+        "hub/test_slow.py": "@pytest.mark.timing\ndef test_a(): ...\n",
+        "hub/test_module.py": "pytestmark = [pytest.mark.timing]\n",
+        "test_half.py": "@pytest.mark.timing\ndef test_b(): ...\n",
+        "test_plain.py": "def test_c(): ...\n",
+    }
+    for name, text in files.items():
+        (tests / name).write_text(text)
+    assert SCRIPT.timing_files(tmp_path, ["tests/platform"]) == [
+        "hub/test_module.py",
+        "hub/test_slow.py",
+        "test_half.py",
+    ]
+    limit = SCRIPT.TIMING_SECONDS
+    measured = {"hub/test_slow.py": limit, "hub/test_module.py": limit / 2, "test_half.py": limit / 2}
+    (tests / SCRIPT.TIMING_TABLE).write_text(json.dumps({"files": measured}))
+    assert SCRIPT.timing_parts(tmp_path, ["tests/platform"]) == [
+        ["tests/platform/hub/test_slow.py"],
+        ["tests/platform/hub/test_module.py", "tests/platform/test_half.py"],
+    ]
+    assert SCRIPT.timing_parts(tmp_path, ["tests/platform/test_plain.py"]) == []
+
+
+def test_the_timing_parts_of_this_repository_keep_their_budget() -> None:
+    """Every file of this repository with a test marked `timing` runs in exactly one part, each part within
+    `TIMING_SECONDS` of the committed timing table (a file above it alone), and the table names no other file."""
+    root = SCRIPT.REPO_ROOT
+    files = SCRIPT.timing_files(root, [SCRIPT.TESTS])
+    parts = SCRIPT.timing_parts(root, [SCRIPT.TESTS])
+    assert sorted(path for part in parts for path in part) == [f"{SCRIPT.TESTS}/{name}" for name in files]
+    seconds = SCRIPT.SHARD_PLUGIN.load_seconds(root / SCRIPT.TESTS / SCRIPT.TIMING_TABLE)
+    assert set(seconds) <= set(files)
+    for part in parts:
+        names = [path.removeprefix(f"{SCRIPT.TESTS}/") for path in part]
+        load = sum(seconds.get(name, SCRIPT.SHARD_PLUGIN.DEFAULT_SECONDS) for name in names)
+        assert load <= SCRIPT.TIMING_SECONDS or len(names) == 1, (part, load)
+
+
 def test_a_test_that_reads_a_changed_file_by_its_path_is_selected(tmp_path: Path) -> None:
     root = tree(tmp_path)
     _graph(root)
