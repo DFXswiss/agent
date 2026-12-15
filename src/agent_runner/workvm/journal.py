@@ -448,7 +448,7 @@ class Calls:
             answer = _error("timeout", SLOW)
             self.tasks.add(work)
             work.add_done_callback(partial(self._slow_end, env, pending_id, tool, begun))
-        await self._deliver(env, vm, pending_id, tool, answer, begun)
+        await self._deliver(env, vm, pending_id, tool=tool, answer=answer, begun=begun)
 
     def _slow_end(self, env: Any, pending_id: str, tool: str, begun: float, work: asyncio.Task[Any]) -> None:
         """A call answered `timeout` ended: its result is not sent (module docstring), only logged."""
@@ -459,7 +459,7 @@ class Calls:
         env.log(f"runner.workvm call_slow pending_id={pending_id} tool={tool} seconds={seconds} error={error}")
 
     async def _deliver(
-        self, env: Any, vm: VmRow, pending_id: str, tool: str, answer: dict[str, Any], begun: float
+        self, env: Any, vm: VmRow, pending_id: str, *, tool: str, answer: dict[str, Any], begun: float
     ) -> None:
         """Send the answer to the guest (module docstring): a late answer (`GONE`) and one already answered (`DONE`)
         end it, a refused one is replaced by `REFUSED` once, only an unreachable guest is asked again."""

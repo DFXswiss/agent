@@ -441,6 +441,7 @@ class Bases:
         template: Path,
         images: Path | None = IMAGES_DIR,
         log: Callable[[str], None] = lambda _text: None,
+        *,
         vm_class: str = vm_size.DEFAULT_CLASS,
     ) -> None:
         self.command = command
