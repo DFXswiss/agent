@@ -270,9 +270,74 @@ describe('refusals and limits of a subscription', () => {
     await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(4));
     await waitFor(() => expect(screen.queryByTestId('sublimits.load-failed')).toBeNull());
     expect(rows()).toHaveLength(2);
+    // the older read's "Load more" still waits: the new read's own "Load more" is not held by it
+    expect(screen.getByTestId('sublimits.page.rows.load-more')).not.toBeDisabled();
     // the older read's page arrives late: the new first page stays as it is
     await act(async () => answer(page([limit(3, { kind: 'deferred', status: '429' })])));
     expect(kinds()).toEqual(['blocked', 'blocked']);
+  });
+
+  it('drops a failure of a further page that answers after "Reload", also when the reload failed', async () => {
+    const t = await world();
+    let first: () => unknown = () => page([limit(1), limit(2)], 'older');
+    let further: () => unknown = unavailable;
+    t.client.on(LIMITS, (_body, target) => (target.endsWith('cursor=older') ? further() : first()));
+    open(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    // a further page fails
+    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    await waitFor(() =>
+      expect(screen.getByTestId('sublimits.load-failed')).toHaveAttribute('data-code', 'unavailable'),
+    );
+    // a second "Load more" waits
+    let fail: (reason: unknown) => void = () => {};
+    further = () => new Promise((_resolve, reject) => (fail = reject));
+    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(3));
+    // "Reload", and the reload's first page fails
+    first = () => {
+      throw new HubError('forbidden', 403);
+    };
+    fireEvent.click(screen.getByTestId('sublimits.reload'));
+    await waitFor(() => expect(screen.getByTestId('sublimits.load-failed')).toHaveAttribute('data-code', 'forbidden'));
+    // then the waiting one fails: the reload's failure stays, with its "Reload"
+    await act(async () => fail(new HubError('unavailable', 503)));
+    expect(screen.getByTestId('sublimits.load-failed')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.getByTestId('sublimits.reload')).toBeInTheDocument();
+    expect(screen.queryByTestId('sublimits.loading')).toBeNull();
+  });
+
+  it('drops a further page of a subscription that is no longer open', async () => {
+    const OTHER = '0190f000-0000-7000-8000-000000000502';
+    const t = await world();
+    let answer: (value: unknown) => void = () => {};
+    t.client.on(LIMITS, (_body, target) =>
+      target.endsWith('cursor=older')
+        ? new Promise((resolve) => (answer = resolve))
+        : page([limit(1), limit(2)], 'older'),
+    );
+    t.client.on(`GET /v1/subscriptions/${OTHER}/limits`, () => page([limit(4, { kind: 'deferred', status: '429' })]));
+    const { router } = open(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(2));
+    act(() => void router.navigate(`/subscriptions/limits/${OTHER}`));
+    await waitFor(() => expect(kinds()).toEqual(['deferred']));
+    await act(async () => answer(page([limit(3)])));
+    expect(kinds()).toEqual(['deferred']);
+    expect(screen.queryByTestId('sublimits.load-failed')).toBeNull();
+  });
+
+  it('drops a further page that answers after the page was left', async () => {
+    const further = { answer: unavailable as () => unknown };
+    const t = await failedFurtherPage(further);
+    let fail: (reason: unknown) => void = () => {};
+    further.answer = () => new Promise((_resolve, reject) => (fail = reject));
+    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(3));
+    cleanup();
+    await act(async () => fail(new HubError('unavailable', 503)));
+    expect(screen.queryByTestId('sublimits.page')).toBeNull();
   });
 
   it('says while it loads, when it failed, and that nothing was ever refused', async () => {

@@ -6,7 +6,7 @@
 // until when, what ended it and when, and the session with its task (a link where the user reads its workgroup) and
 // the device. Everything is the hub's answer (`core/subscriptions/limits.ts`), read when the page opens, 50 limits at a
 // time with "Load more"; the page computes no state. Search and the filters kind and state live in the address.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import '../../../core/i18n/lazy/sublimits';
 import { requestErrorCode } from '../../../core/requests/client';
@@ -166,20 +166,27 @@ interface LimitsState {
 }
 
 /** The limits of the subscription `id`: the first page when the page opens (and again on "Reload"), the next ones on
- *  "Load more"; an answer that arrives after the page was left or reloaded is dropped. */
+ *  "Load more". Every answer - a page or a failure - of a read that is no longer current (the page was left, another
+ *  subscription opened, or "Reload" started a newer read) is dropped and changes nothing. */
 function useLimits(id: string): LimitsState {
   const { app } = useAppEnv();
   const [round, setRound] = useState(0);
   // every state belongs to one read of the subscription (its ID and the round of "Reload"): a newer read shows none of
   // an older one
   const key = `${id}:${round}`;
+  // the read that is current now (after the page is left, React drops every state update of it anyway)
+  const currentRead = useRef(key);
+  useLayoutEffect(() => {
+    currentRead.current = key;
+  }, [key]);
   const [found, setFound] = useState<{
     readonly key: string;
     readonly limits: readonly Limit[];
     readonly next: string | null;
   } | null>(null);
   const [error, setError] = useState<{ readonly key: string; readonly code: string } | null>(null);
-  const [loading, setLoading] = useState(false);
+  // the read whose further page loads
+  const [loadingRead, setLoadingRead] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     loadLimits(app.tasks, id, null).then(
@@ -193,22 +200,22 @@ function useLimits(id: string): LimitsState {
   const current = found !== null && found.key === key ? found : null;
   const next = current?.next ?? null;
   // called by "Load more" only, which the list shows while the hub has a further page and disables while one loads; a
-  // page that answers after "Reload" belongs to the older read and is dropped, a page that arrives clears the failure
-  // of an earlier "Load more"
+  // page that arrives clears the failure of an earlier "Load more"; an answer of a read that is no longer current is
+  // dropped, a failure as much as a page
   const loadMore = useCallback(() => {
-    setLoading(true);
+    setLoadingRead(key);
     loadLimits(app.tasks, id, next).then(
       (page) => {
-        // "Load more" is shown only once a page is read, so a page is always there
-        setFound((before) =>
-          before!.key === key ? { key, limits: [...before!.limits, ...page.limits], next: page.nextCursor } : before,
-        );
-        setError((before) => (before?.key === key ? null : before));
-        setLoading(false);
+        if (currentRead.current !== key) return;
+        // "Load more" is shown only once a page of this read is there
+        setFound((before) => ({ key, limits: [...before!.limits, ...page.limits], next: page.nextCursor }));
+        setError(null);
+        setLoadingRead(null);
       },
       (failure: unknown) => {
+        if (currentRead.current !== key) return;
         setError({ key, code: requestErrorCode(failure) });
-        setLoading(false);
+        setLoadingRead(null);
       },
     );
   }, [app, id, key, next]);
@@ -216,7 +223,7 @@ function useLimits(id: string): LimitsState {
   return {
     limits: current?.limits ?? null,
     hasMore: next !== null,
-    loading,
+    loading: loadingRead === key,
     error: error !== null && error.key === key ? error.code : null,
     loadMore,
     reload,
