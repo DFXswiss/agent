@@ -13,7 +13,7 @@ that an open question (rule 3a) comes before the record of every other rule but 
    the session; before 2026-12-01 `working/quota_wait`, so a task waiting two hours for quota counted as "In
    progress"); both carry the session's `wait_until`. A cleared wait gives the other rules back. The runner waits only
    while no access the session may use is usable (`agent_runner.model.operator`);
-3. a. the task has an open question (`Inputs.asked`, read by `store.read_inputs`): a `human.question` /
+3. a. the task has an open question (`Inputs.asked`, read by `store.read_inputs_all`): a `human.question` /
       `human.approval` of one of its main sessions that `succeeded` (`QUESTION_TYPES`) after the last input of a
       person and was not asked in the turn the main session works in now → `needs_decision/question` /
       `needs_decision/approval`; turns the platform starts itself (a subagent's finish, a notice) do not end it, only
@@ -27,7 +27,7 @@ that an open question (rule 3a) comes before the record of every other rule but 
 3c. task `working` or `idle` and an operation of a live session of the task waits for the GitHub account's quota (the
    item `session_wait` with `cause: github_quota`, HOT-52) → `working/github_wait` with the earliest `wait_until`: the
    platform goes on with it by itself, so the task is "In progress" and its text names the time; a time that has
-   passed counts as no wait (`store.read_inputs`: a runner restarted during a wait never reports its end);
+   passed counts as no wait (`store.read_inputs_all`: a runner restarted during a wait never reports its end);
 3d. task `working` or `idle` and the platform continues by itself a turn of a live session of the task that a model
    rate limit, an overload or a server error ended (the item `session_wait` with `cause: model_retry`, FIX-02
    amendment 2026-12-11) → `working/model_retry` with the earliest such time: the session is idle, but nobody needs
@@ -217,7 +217,7 @@ MERGE: Outcome = (NEEDS_DECISION, "merge")
 """Rule 6 (HOT-53): an idle task whose own pull request is neither merged nor closed waits for the merge."""
 CONFLICT_UNTOLD: Outcome = (BLOCKED, "conflict_untold")
 """Rule 6 (ADR-608 amendment of 2026-12-12): an idle task with a link in a stored conflict that no session was told of
-past the bound (`agent_hub.contexts.watch.task_untold`); the link names why. A link nobody read claims no conflict
+past the bound (`agent_hub.contexts.watch.tasks_untold`); the link names why. A link nobody read claims no conflict
 and does not make it. It comes before the merge: a conflicting pull request cannot be merged."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
@@ -486,7 +486,7 @@ class Inputs:
     """A pull request the task opened is neither merged nor closed (HOT-53, rule 6)."""
     conflict_untold: bool = False
     """A link the task watches is in a stored conflict that no session was told of past the bound (ADR-608 amendment
-    of 2026-12-12, rule 6, `agent_hub.contexts.watch.task_untold`)."""
+    of 2026-12-12, rule 6, `agent_hub.contexts.watch.tasks_untold`)."""
 
 
 @dataclass(frozen=True)

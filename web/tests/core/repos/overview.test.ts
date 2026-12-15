@@ -1,231 +1,232 @@
-// The repository overview in the browser (ADR-1035 sections 7 and 8): the hub's answer read as it is - figures, branch
-// states, pull requests opened with the workgroup key of their epoch, a locked row, bodies that do not open - the
-// watched list sealed and opened, the filters of a repository's page, and the live counter of the slice; against the
-// core task world with real keys.
+// The repository overview in the browser (ADR-1035 section 7 as ADR-1137 sections 7 and 9 replace its read): the
+// hub's summary and a repository's pull requests read as they are - figures, branch states, the reader's state, the
+// task where the hub joins one - the query of the filters and pages, the caller's ignore list, answers outside the API
+// form refused, and the live counter of the slice on the frame `pulls`.
 import { describe, expect, it } from 'vitest';
-import { repoKeys, sealWatch } from '../../../src/core/crypto/repos';
-import { Secret } from '../../../src/core/crypto/secret';
-import { epochKey, WG } from '../../../src/core/log/state';
+import summaryFixture from '../../../../contracts/fixtures/api/pulls-summary.response/valid/basic.json';
+import pullsFixture from '../../../../contracts/fixtures/api/pulls.response/valid/basic.json';
 import {
-  addWatch,
-  filterPulls,
-  loadOverview,
-  loadWatches,
+  ignorePull,
+  loadPulls,
+  loadSummary,
   OverviewError,
-  removeWatch,
-  type RepoPull,
+  pullParams,
+  unignorePull,
 } from '../../../src/core/repos/overview';
 import { countChange, frames } from '../../../src/core/store/slices/repos';
-import { sealPull } from './seal';
-import { taskWorld, type TaskWorld } from '../tasks/world';
+import { taskWorld } from '../tasks/world';
+import { AT, COUNTS, pullRow, REPO, summary, summaryRepo, TASK, taskOf, ZERO } from './answers';
 
-const WATCH = '0190f000-0000-7000-8000-00000000a001';
-const LOCKED = '0190f000-0000-7000-8000-00000000a002';
-const TASK = '0190f000-0000-7000-8000-000000000001';
-const AT = '2026-12-12T12:00:00.000Z';
-const COUNTS = { open: 2, draft: 1, conflict: 0, red: 0, ready: 1, superseded: 0, open_issues: 3 };
-const ZERO = { open: 0, draft: 0, conflict: 0, red: 0, ready: 0, superseded: 0, open_issues: 0 };
-
-const keyOf = (t: TaskWorld, epoch = 1): Secret => t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, epoch))!;
-
-async function watchRow(t: TaskWorld, id = WATCH, epoch = 1, repo = 'Example-Org/Backend') {
-  const keys = await repoKeys(keyOf(t));
-  return {
-    id,
-    wg_id: t.wg,
-    epoch,
-    sealed: await sealWatch(keys.watch, { org: t.org, wg: t.wg, epoch: 1, watchId: id }, repo),
-    added_by: t.me.id,
-    added_at: AT,
-    read_at: AT,
-    read_error: null,
-  };
-}
-
-async function pullItem(t: TaskWorld, number: number, extra: Record<string, unknown> = {}) {
-  const keys = await repoKeys(keyOf(t));
-  const body = {
-    author: number === 2 ? 'other' : 'someone',
-    base: 'develop',
-    head: `feature/${number}`,
-    number,
-    repo: 'Example-Org/Backend',
-    title: `Change ${number}`,
-    updated_at: AT,
-  };
-  const { tag, sealed } = await sealPull(keys, WATCH, 1, body);
-  return {
-    tag,
-    state: 'open',
-    class: 'ready',
-    draft: false,
-    release: false,
-    counted: true,
-    ci: 'success',
-    mergeable: 'clean',
-    review: 'approved',
-    epoch: 1,
-    sealed,
-    changed_at: AT,
-    task: null,
-    ...extra,
-  };
-}
-
-const route = (t: TaskWorld) => `GET /v1/orgs/${t.org}/repo-overview`;
-
-describe('loadOverview', () => {
-  it('reads the figures and opens names and pull requests', async () => {
+describe('the summary', () => {
+  it('reads the figures, branches, reader and read of every repository as the hub sends them', async () => {
     const t = await taskWorld();
-    const living = { id: TASK, number: 4, state: 'working', living: true };
-    const repo = {
-      ...(await watchRow(t)),
+    const throttled = summaryRepo({
+      id: '0190f000-0000-7000-8000-00000000a002',
+      repo: null,
+      alias: 'app',
+      read_at: null,
+      read_error: 'alias_unmapped',
+      private: null,
+      reader: { state: 'throttled', reconcile_seconds: null, reset_at: AT },
+      branches: [{ name: 'feature', head_sha: null, ci: 'none', ci_counts: {}, read_at: null }],
+      blocked: false,
+      counts: { ...ZERO, open_issues: null },
+      ignored: 2,
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, () => summary([summaryRepo(), throttled], { ignored: 2 }));
+    const found = await loadSummary(t.context, t.org);
+    expect(found.blocked).toBe(1);
+    expect(found.ignored).toBe(2);
+    expect(found.totals).toEqual(COUNTS);
+    expect(found.repos[0]).toEqual({
+      id: REPO,
+      repo: 'dfxswiss/backend',
+      alias: 'api',
+      readAt: AT,
+      readError: null,
       private: false,
+      reader: { state: 'ok', resetAt: null },
       blocked: true,
       branches: { develop: 'failure', staging: 'success', main: null },
       counts: COUNTS,
-      pulls: [
-        await pullItem(t, 1, { task: living }),
-        await pullItem(t, 2, {
-          class: 'draft',
-          draft: true,
-          task: { id: TASK, number: null, state: 'closed', living: false },
-        }),
-        { ...(await pullItem(t, 3)), sealed: 'A'.repeat(380) },
-      ],
-    };
-    const locked = {
-      ...(await watchRow(t, LOCKED)),
-      epoch: 9,
-      private: null,
-      blocked: false,
-      branches: { develop: null, staging: null, main: null },
-      counts: ZERO,
-      pulls: [await pullItem(t, 7)],
-      read_at: null,
-      read_error: 'github_not_connected',
-    };
-    const targets: string[] = [];
-    t.client.on(route(t), (_body, target) => {
-      targets.push(target);
-      return { repos: [repo, locked], totals: COUNTS, blocked: 1 };
+      ignored: 0,
     });
-    const found = await loadOverview(t.context, t.org, { watch: WATCH, release: true });
-    expect(targets).toEqual([`/v1/orgs/${t.org}/repo-overview?watch=${WATCH}&pulls=1&release=1`]);
-    expect(found.totals).toEqual(COUNTS);
-    expect(found.blocked).toBe(1);
-    const [first, second] = found.repos;
-    expect(first).toMatchObject({ repo: 'Example-Org/Backend', blocked: true, private: false, readAt: AT });
-    expect(first!.pulls!.map((item: RepoPull) => [item.number, item.cls, item.task?.living])).toEqual([
-      [1, 'ready', true],
-      [2, 'draft', false],
-    ]);
-    expect(first!.pulls![0]).toMatchObject({
+    expect(found.repos[1]).toMatchObject({
+      repo: null,
+      alias: 'app',
+      readError: 'alias_unmapped',
+      reader: { state: 'throttled', resetAt: AT },
+      branches: { develop: null, staging: null, main: null },
+      counts: { open_issues: null },
+      ignored: 2,
+    });
+  });
+
+  it('takes the contract fixture and refuses answers outside the form', async () => {
+    const t = await taskWorld();
+    let answer: unknown = summaryFixture;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, () => answer);
+    await expect(loadSummary(t.context, t.org)).resolves.toBeDefined();
+    for (const bad of [
+      null,
+      summary('x' as never),
+      summary([summaryRepo()], { blocked: -1 }),
+      summary([summaryRepo()], { ignored: undefined }),
+      summary([summaryRepo()], { totals: { ...COUNTS, open: 'x' } }),
+      summary([summaryRepo({ id: 'nope' })]),
+      summary([summaryRepo({ reader: { state: 'asleep' } })]),
+      summary([summaryRepo({ reader: null })]),
+      summary([summaryRepo({ branches: {} })]),
+      summary([summaryRepo({ branches: [{ name: 'develop', ci: 'blue' }] })]),
+      summary([summaryRepo({ counts: { ...COUNTS, open: null } })]),
+      summary([summaryRepo({ counts: null })]),
+      summary([summaryRepo({ ignored: -1 })]),
+    ]) {
+      answer = bad;
+      await expect(loadSummary(t.context, t.org)).rejects.toBeInstanceOf(OverviewError);
+    }
+  });
+});
+
+describe('the pull requests of a repository', () => {
+  it('reads one page with its task, review and link, and the next page after `next`', async () => {
+    const t = await taskWorld();
+    const next = '0190f000-0000-7000-8000-0000000b0002';
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1] ?? '');
+      if (query.get('after') === next) return { pulls: [pullRow(3)], more: false, next: null };
+      return {
+        pulls: [
+          pullRow(1, { task: taskOf() }),
+          pullRow(2, {
+            class: 'draft',
+            draft: true,
+            review_decision: null,
+            mergeable: null,
+            task: taskOf({ number: null, state: null }),
+          }),
+        ],
+        more: true,
+        next,
+      };
+    });
+    const first = await loadPulls(t.context, t.org, { repo: 'DFXswiss/Backend' });
+    expect(first.next).toBe(next);
+    expect(first.pulls[0]).toEqual({
+      id: '0190f000-0000-7000-8000-0000000b0001',
+      repo: 'dfxswiss/backend',
+      number: 1,
       title: 'Change 1',
       author: 'someone',
       head: 'feature/1',
       base: 'develop',
-      url: 'https://github.com/Example-Org/Backend/pull/1',
-      task: living,
+      updatedAt: AT,
+      url: 'https://github.com/dfxswiss/backend/pull/1',
+      cls: 'merge_ready',
+      draft: false,
+      ci: 'success',
+      mergeable: 'clean',
+      review: 'approved',
+      ignored: false,
+      task: { id: TASK, number: 4, living: true },
     });
-    expect(first!.pulls![1]!.task!.number).toBeNull();
-    expect(second).toMatchObject({ repo: null, pulls: [], readAt: null, readError: 'github_not_connected' });
-    // without a repository: the counts only
-    await loadOverview(t.context, t.org);
-    expect(targets[1]).toBe(`/v1/orgs/${t.org}/repo-overview`);
-    await loadOverview(t.context, t.org, { watch: WATCH });
-    expect(targets[2]).toBe(`/v1/orgs/${t.org}/repo-overview?watch=${WATCH}&pulls=1`);
+    expect(first.pulls[1]).toMatchObject({
+      cls: 'draft',
+      draft: true,
+      review: 'none',
+      mergeable: null,
+      task: { id: TASK, number: null },
+    });
+    const second = await loadPulls(t.context, t.org, { repo: 'DFXswiss/Backend', after: next });
+    expect(second).toEqual({ pulls: [expect.objectContaining({ number: 3, task: null })], next: null });
+    expect(t.client.of(`GET /v1/orgs/${t.org}/pulls`).map((call) => call.target.split('?')[1])).toEqual([
+      'repo=DFXswiss%2FBackend',
+      `repo=DFXswiss%2FBackend&after=${next}`,
+    ]);
+  });
+
+  it('sends the filters the route offers and only those', () => {
+    expect(
+      pullParams({
+        repo: 'a/b',
+        cls: 'merge_ready',
+        author: 'someone',
+        withoutTask: true,
+        release: true,
+        ignored: true,
+      }).toString(),
+    ).toBe('repo=a%2Fb&class=merge_ready&author=someone&task=none&release=1&ignored=1');
+    expect(pullParams({ repo: 'a/b', cls: 'ready', author: '', withoutTask: false }).toString()).toBe('repo=a%2Fb');
+  });
+
+  it('takes the contract fixture, a pull request without a task field, and refuses answers outside the form', async () => {
+    const t = await taskWorld();
+    const { task: _task, ...older } = pullRow(1);
+    let answer: unknown = pullsFixture;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, () => answer);
+    await expect(loadPulls(t.context, t.org, { repo: 'a/b' })).resolves.toBeDefined();
+    answer = { pulls: [older], more: false, next: null };
+    expect((await loadPulls(t.context, t.org, { repo: 'a/b' })).pulls[0]!.task).toBeNull();
+    // `more` without `next` ends the paging
+    answer = { pulls: [], more: true, next: null };
+    expect((await loadPulls(t.context, t.org, { repo: 'a/b' })).next).toBeNull();
+    for (const bad of [
+      null,
+      { pulls: null, more: false, next: null },
+      { pulls: [], next: null },
+      { pulls: ['x'], more: false, next: null },
+      { pulls: [pullRow(1, { id: 'nope' })], more: false, next: null },
+      { pulls: [pullRow(1, { class: 'ready' })], more: false, next: null },
+      { pulls: [pullRow(1, { ci: 'blue' })], more: false, next: null },
+      { pulls: [pullRow(1, { title: null })], more: false, next: null },
+      { pulls: [pullRow(1, { task: { id: TASK } })], more: false, next: null },
+    ]) {
+      answer = bad;
+      await expect(loadPulls(t.context, t.org, { repo: 'a/b' })).rejects.toBeInstanceOf(OverviewError);
+    }
+  });
+});
+
+describe('the ignore list', () => {
+  it('ignores a pull request by repository and number and ends the row of a pull request again', async () => {
+    const t = await taskWorld();
+    const row = '0190f000-0000-7000-8000-00000000c001';
+    const pull = '0190f000-0000-7000-8000-0000000b0001';
+    let added = true;
+    t.client
+      .on(`POST /v1/orgs/${t.org}/pulls/ignores`, () => ({ id: row, pull_id: pull, added }))
+      .on(`GET /v1/orgs/${t.org}/pulls/ignores`, () => ({
+        ignores: [
+          { id: row, pull_id: pull, repo: 'a/b', alias: null, number: 1, title: 'x', state: 'open', created_at: AT },
+        ],
+        max: 500,
+      }))
+      .on(`POST /v1/orgs/${t.org}/pulls/ignores/${row}/remove`, () => ({ id: row, pull_id: pull, removed: true }));
+    expect(await ignorePull(t.context, t.org, 'a/b', 1)).toBe(true);
+    added = false;
+    expect(await ignorePull(t.context, t.org, 'a/b', 1)).toBe(false);
+    expect(t.client.of(`POST /v1/orgs/${t.org}/pulls/ignores`)[0]!.body).toEqual({ repo: 'a/b', number: 1 });
+    expect(await unignorePull(t.context, t.org, pull)).toBe(true);
+    expect(await unignorePull(t.context, t.org, '0190f000-0000-7000-8000-0000000b0009')).toBe(false);
+    expect(t.client.of(`POST /v1/orgs/${t.org}/pulls/ignores/${row}/remove`)).toHaveLength(1);
   });
 
   it('refuses answers outside the form', async () => {
     const t = await taskWorld();
-    const good = {
-      ...(await watchRow(t)),
-      private: false,
-      blocked: false,
-      branches: { develop: null, staging: null, main: null },
-      counts: ZERO,
-    };
-    const cases: unknown[] = [
-      null,
-      { repos: null, totals: ZERO, blocked: 0 },
-      { repos: [], totals: ZERO, blocked: -1 },
-      { repos: [], totals: { ...ZERO, open: -1 }, blocked: 0 },
-      { repos: [{ ...good, id: 'x' }], totals: ZERO, blocked: 0 },
-      { repos: [{ ...good, branches: null }], totals: ZERO, blocked: 0 },
-      { repos: [{ ...good, branches: { develop: 'purple', staging: null, main: null } }], totals: ZERO, blocked: 0 },
-      { repos: [{ ...good, pulls: ['x'] }], totals: ZERO, blocked: 0 },
-      { repos: [{ ...good, pulls: [{ ...(await pullItem(t, 1)), task: { id: 'x' } }] }], totals: ZERO, blocked: 0 },
-    ];
-    for (const answer of cases) {
-      t.client.on(route(t), () => answer);
-      await expect(loadOverview(t.context, t.org)).rejects.toBeInstanceOf(OverviewError);
-    }
-    // a name that does not open is not named
-    t.client.on(route(t), () => ({ repos: [{ ...good, sealed: 'A'.repeat(251) }], totals: ZERO, blocked: 0 }));
-    expect((await loadOverview(t.context, t.org)).repos[0]!.repo).toBeNull();
+    t.client
+      .on(`POST /v1/orgs/${t.org}/pulls/ignores`, () => ({ id: 'x' }))
+      .on(`GET /v1/orgs/${t.org}/pulls/ignores`, () => ({ ignores: null }));
+    await expect(ignorePull(t.context, t.org, 'a/b', 1)).rejects.toBeInstanceOf(OverviewError);
+    await expect(unignorePull(t.context, t.org, REPO)).rejects.toBeInstanceOf(OverviewError);
   });
 });
 
-describe('the watched list', () => {
-  it('lists, adds once and removes', async () => {
+describe('the live counter', () => {
+  it('counts the frames `pulls` of each org and ignores a frame without its org', async () => {
     const t = await taskWorld();
-    const listed = [await watchRow(t), { ...(await watchRow(t, LOCKED)), epoch: 9, read_at: null }];
-    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => ({ watches: listed, max: 50 }));
-    const rows = await loadWatches(t.context, t.org);
-    expect(rows.map((row) => [row.repo, row.readAt])).toEqual([
-      ['Example-Org/Backend', AT],
-      [null, null],
-    ]);
-    const sent: unknown[] = [];
-    t.client.on(`POST /v1/orgs/${t.org}/repo-watches`, (body) => {
-      sent.push(body);
-      return { id: (body as { id: string }).id };
-    });
-    expect(await addWatch(t.context, t.org, t.wg, 'example-org/backend', rows)).toBe('listed');
-    expect(await addWatch(t.context, t.org, t.wg, ' Example-Org/App ', rows)).toBe('added');
-    const body = sent[0] as { id: string; wg_id: string; epoch: number; sealed: string };
-    expect(body.wg_id).toBe(t.wg);
-    const keys = await repoKeys(keyOf(t));
-    const { openWatch } = await import('../../../src/core/crypto/repos');
-    expect(
-      await openWatch(keys.watch, { org: t.org, wg: t.wg, epoch: body.epoch, watchId: body.id }, body.sealed),
-    ).toBe('Example-Org/App');
-    await expect(addWatch(t.context, t.org, t.wg, 'no slash', rows)).rejects.toThrow('header_invalid');
-    await expect(addWatch(t.context, t.org, '0190f000-0000-7000-8000-00000000ffff', 'a/b', rows)).rejects.toMatchObject(
-      {
-        code: 'epoch_stale',
-      },
-    );
-    await expect(addWatch(t.context, '0190f000-0000-7000-8000-00000000eeee', t.wg, 'a/b', rows)).rejects.toMatchObject({
-      code: 'not_loaded',
-    });
-    t.client.on(`POST /v1/orgs/${t.org}/repo-watches/${WATCH}/remove`, () => ({ id: WATCH, removed: true }));
-    await removeWatch(t.context, t.org, WATCH);
-    expect(t.client.of(`POST /v1/orgs/${t.org}/repo-watches/${WATCH}/remove`)).toHaveLength(1);
-    for (const answer of [null, { watches: ['x'] }]) {
-      t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => answer);
-      await expect(loadWatches(t.context, t.org)).rejects.toBeInstanceOf(OverviewError);
-    }
-  });
-});
-
-describe('filterPulls and the live counter', () => {
-  const pull = (cls: string, author: string, living: boolean | null) =>
-    ({ cls, author, task: living === null ? null : { id: TASK, number: 1, state: 'working', living } }) as RepoPull;
-
-  it('filters what the hub sent', () => {
-    const items = [pull('ready', 'Ann', true), pull('draft', 'bob', null), pull('red', 'ann', false)];
-    expect(filterPulls(items, {})).toHaveLength(3);
-    expect(filterPulls(items, { cls: 'draft' })).toEqual([items[1]]);
-    expect(filterPulls(items, { cls: '', author: 'ANN' })).toEqual([items[0], items[2]]);
-    expect(filterPulls(items, { author: '', withoutTask: true })).toEqual([items[1], items[2]]);
-  });
-
-  it('counts the frames of each organization', async () => {
-    const t = await taskWorld();
-    frames.repo_overview(t.store, { org_id: t.org, wg_id: t.wg });
-    frames.repo_overview(t.store, { wg_id: t.wg });
+    frames.pulls(t.store, { org_id: t.org });
+    frames.pulls(t.store, {});
+    frames.pulls(t.store, null);
     countChange(t.store, t.org);
     expect(t.store.getState().repos.changes).toEqual({ [t.org]: 2 });
   });

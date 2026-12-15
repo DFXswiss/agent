@@ -441,7 +441,7 @@ and the agent tool.
   - Steps (summary): A task opens a pull request through the platform operations (checkout, branch, file, commit, push, `github.create_pull_request`) beside a foreign pull request seeded in the GitHub double; the base advances with a change conflicting with both (`POST /_double/commits`), the double keeps the first `mergeable` reads unknown; "Fix conflicts" in the task's "Pull requests" tab;
     the session calls `github.merge_base`, `github.commit` with `merge: true` while the markers are left, reads the file, writes it resolved, commits with `merge: true` and pushes; the foreign pull request is linked by pasting its address in the workgroup's "Pull requests" view;
     the paired agent runs `pr list --task --fresh`, `pr show`, `pr link` and `pr fix-conflicts` for it, which the same session resolves the same way after checking the foreign branch out
-  - Asserted outcomes: The tab shows "being checked" before "conflict", never "no conflict" first; the prompt is exactly the platform instruction v1 and its request holds the whole earlier turn with the same Claude session ID; the first merge commit is `rejected` `conflict_markers`;
+  - Asserted outcomes: The tab shows "being checked" before "conflict", never "no conflict" first; the prompt is exactly the platform instruction v2 without its reason line (ADR-1088 section 9) and its request holds the whole earlier turn with the same Claude session ID; the first merge commit is `rejected` `conflict_markers`;
     the branch points to a merge commit with the parents old head and base tip (git ID of the stored object), updated without force; the pull requests stay open and nothing merges them; "Conflicts fixed, branch updated" with the merge commit, then "no conflict";
     the tool lists both pull requests with origin and state, the existing link answers `created: false`, `pr fix-conflicts` sends the same instruction and the foreign branch gets its merge commit; the hub holds two links (device, person) with sealed bodies of fixed length; zero-knowledge scan green
 - ID: E2E-67
@@ -982,7 +982,7 @@ A fork's pull request gets no CI from the gate, and no workflow approves a held 
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the platform paths its script lists (a release pull request takes it from the push run of its head on every commit), and
-`platform-pr-check`, one job of seconds, about a minute when it runs the release build checks of the web client (`make platform-web-check`).
+`platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no

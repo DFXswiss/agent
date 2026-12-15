@@ -1014,6 +1014,14 @@
       "group": "read"
     },
     {
+      "action": "read.device.fix_orders",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pulls_auto_fix",
+      "group": "read"
+    },
+    {
       "action": "read.device.core_repos",
       "group": "read"
     },
@@ -1215,6 +1223,14 @@
     },
     {
       "action": "pr.auto_merge",
+      "group": "pr"
+    },
+    {
+      "action": "pr.auto_fix_setting",
+      "group": "pr"
+    },
+    {
+      "action": "pr.auto_fix",
       "group": "pr"
     },
     {

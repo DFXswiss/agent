@@ -1,22 +1,26 @@
 """Which agent program a session runs and what its model access may be (ADR-1027, ADR-538 section 3).
 
 ADR-1027 admits two agent programs next to the first one: ``codex-app-server`` (provider family ``openai``) and
-``antigravity-cli`` (family ``google``). Owner decision E-62/ADR-538 of 2026-12-12: keys and logins of these families
-never pass a runner device and never reach the VM; their only route is the central model relay of ADR-538 section 3.
-The relay, the session grant and the guest's boot key are built by pull requests #1030 and #1029; this module builds
-none of them. It holds the guest's rules that do not depend on them:
+``antigravity-cli`` (family ``google``). Owner decision of 2026-12-14 (ADR-1027 and ADR-538 as amended): the second
+program runs exactly like the first - its gateway takes the relay form where the runner provisions it and otherwise
+the direct form, a plaintext credential of its family that the gateway injects on the program's route
+(``relay_gateway``); the key or login token never reaches the program's sandbox. ``antigravity-cli`` stays relay-only.
+This module holds the guest's rules of that choice of form (the runner and the hub choose; the guest only checks):
 
-* ``PROGRAMS`` - program -> ``Program`` (family, relay-only); ``program_of(name)`` raises ``RelayError
-  ("request_invalid")`` for an unknown name: a session never runs another program than it was started with (no
-  fallback, ADR-1027).
-* ``refuse_plaintext(body)`` - a relay-only family takes only the relay form of the provisioning (``relay``, the
-  session grant sealed to the boot key, ``relay_grant``): every field of a plaintext provider credential
-  (``PLAINTEXT_FIELDS``) and a body without ``relay`` is refused (``RelayError("plaintext_refused")``) - no code path
-  takes a provider key from the runner.
+* ``PROGRAMS`` - program -> ``Program`` (family, relay-only, the wire of its direct form); ``program_of(name)`` raises
+  ``RelayError("request_invalid")`` for an unknown name: a session never runs another program than it was started
+  with (no fallback, ADR-1027).
+* ``refuse_plaintext(family, body)`` - a relay-only family takes only the relay form of the provisioning (``relay``,
+  the session grant sealed to the boot key, ``relay_grant``): every field of a plaintext provider credential
+  (``PLAINTEXT_FIELDS``) and a body without ``relay`` is refused (``RelayError("plaintext_refused")``). A plaintext
+  body of any other family must name exactly that family's wire (``wire``: none for the first program,
+  ``openai-responses`` for the second), so a credential of one family never reaches another family's route: a key of
+  the second program's family is never sent to the first program's upstream and the other way round
+  (``RelayError("wire_mismatch")``).
 * ``access_check(program, access)`` - a relay-only program with access kind ``subscription`` is
-  ``combination_unavailable`` detail ``relay`` (owner point ADR-1027 section 12 b and c: the login's token must never
-  reach the VM, so nothing starts until the owner decides); every relay-only program is the same while the gateway has
-  no relay upstream (``relay_upstream``: the relay of #1030 is connected, ``relay_gateway.FORWARD``).
+  ``combination_unavailable`` detail ``relay``; every relay-only program is the same while the gateway has no relay
+  upstream (``relay_upstream``). A program with a direct form starts with either access kind: its subscription token
+  stays with the gateway like the first program's (security exception kept, owner decision of 2026-12-14).
 
 Pure module, standard library only.
 """
@@ -37,8 +41,10 @@ DETAIL_RELAY = "relay"
 DETAIL_DEVICE_RUNTIME = "device_runtime"
 DETAIL_SUBAGENTS, DETAIL_PROFILE, DETAIL_RESTORE = "subagents", "profile", "restore"
 """What a further program does not run yet (ADR-1027 section 13, the hub's ``combinations.limit``)."""
-PLAINTEXT_FIELDS = frozenset({"upstream_base_url", "auth_header", "auth_value", "extra_headers"})
+PLAINTEXT_FIELDS = frozenset({"upstream_base_url", "auth_header", "auth_value", "extra_headers", "wire"})
 """Fields of a plaintext provider credential (``guest/session-credential.request.json``)."""
+OPENAI_RESPONSES = "openai-responses"
+"""The wire of the second program's direct form (``wires.WIRES["openai"]``)."""
 
 
 class RelayError(ValueError):
@@ -55,14 +61,21 @@ class Program:
     name: str
     family: str
     relay_only: bool
+    wire: str | None = None
+    """The wire a plaintext provisioning of the program's direct form names (None: the first program's, which names
+    none)."""
 
 
 PROGRAMS: Mapping[str, Program] = {
     CLAUDE_CODE: Program(CLAUDE_CODE, "claude", relay_only=False),
-    CODEX_APP_SERVER: Program(CODEX_APP_SERVER, "openai", relay_only=True),
+    CODEX_APP_SERVER: Program(CODEX_APP_SERVER, "openai", relay_only=False, wire=OPENAI_RESPONSES),
     ANTIGRAVITY_CLI: Program(ANTIGRAVITY_CLI, "google", relay_only=True),
 }
 RELAY_FAMILIES = frozenset(program.family for program in PROGRAMS.values() if program.relay_only)
+DIRECT_WIRES: Mapping[str, str | None] = {
+    program.family: program.wire for program in PROGRAMS.values() if not program.relay_only
+}
+"""Family -> the wire its plaintext provisioning names (``refuse_plaintext``)."""
 
 
 def program_of(name: object) -> Program:
@@ -77,9 +90,14 @@ def program_of(name: object) -> Program:
 
 def refuse_plaintext(family: str, body: Mapping[str, Any]) -> None:
     """``plaintext_refused`` for a provisioning of a relay-only family that is not the relay form (module docstring):
-    any plaintext credential field, and a body without ``relay`` (the session grant of ``relay_grant``)."""
+    any plaintext credential field, and a body without ``relay`` (the session grant of ``relay_grant``);
+    ``wire_mismatch`` for a plaintext body of another family that does not name exactly its family's wire."""
     if family in RELAY_FAMILIES and (PLAINTEXT_FIELDS & set(body) or "relay" not in body):
         raise RelayError("plaintext_refused")
+    if "relay" in body and PLAINTEXT_FIELDS & set(body):
+        raise RelayError("plaintext_refused")  # the relay form carries no provider credential, for any family
+    if "relay" not in body and body.get("wire") != DIRECT_WIRES.get(family):
+        raise RelayError("wire_mismatch")
 
 
 def relay_upstream() -> bool:

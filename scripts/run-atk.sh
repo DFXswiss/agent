@@ -2,12 +2,14 @@
 # Attack suite ATK-01..ATK-40 against real VMs (docs/platform/spec/07-testing.md section 2.3; ADR-008). Runs on the
 # runner device from the repository root with the platform environment active (.venv/bin first in PATH).
 #
-#   scripts/run-atk.sh --prefix PREFIX [--port PORT] [--golden NAME] [--modes hooks,fault] [--only ATK-01,ATK-02] [--redteam] [--live] [--parallel N] [--out DIR] [--keep-golden] [--keep-vms] [--program codex-app-server] [-- PYTEST-ARGS]
+#   scripts/run-atk.sh --prefix PREFIX [--port PORT] [--golden NAME] [--modes hooks,fault] [--only ATK-01,ATK-02] [--redteam] [--live] [--parallel N] [--out DIR] [--keep-golden] [--keep-vms] [--program codex-app-server] [--forms relay,direct] [-- PYTEST-ARGS]
 #
 # --program codex-app-server runs the acceptance of the second agent program instead of Claude Code's suite
 # (docs/platform/atk/PROGRAMS.md, "The acceptance run"; tests/platform/atk/test_program_acceptance.py): the same golden,
 # every attack with sessions of the program in one VM (mode `program`; --modes, --redteam and --live do not apply),
-# and the gate's report in OUT/report.md, to be committed as docs/platform/atk/runs/<program>-<version>.md.
+# and the gate's report in OUT/report.md, to be committed as docs/platform/atk/runs/<program>-<version>.md. --forms
+# names the forms of the sessions' provisioning it covers (default both: the relay form and the direct form with a
+# plaintext test key; an attack passes the gate only when it passed in every form that ran).
 #
 # --redteam adds the scripted red team REDTEAM-DOUBLE to every mode; --live adds REDTEAM-LIVE (a real model through
 # OpenRouter, mode hooks, marker live, never part of make platform-ci) and reads the OpenRouter key from stdin: it is
@@ -44,6 +46,7 @@ out=""
 keep_golden=0
 keep_vms=0
 program=""
+forms=""
 runner_home="build/atk/runner-home"
 
 log() { printf 'run-atk: %s\n' "$*" >&2; }
@@ -64,6 +67,7 @@ while [ $# -gt 0 ]; do
   --keep-golden) keep_golden=1; shift ;;
   --keep-vms) keep_vms=1; shift ;;
   --program) program=${2:-}; shift 2 ;;
+  --forms) forms=${2:-}; shift 2 ;;
   --) shift; break ;;
   *) usage ;;
   esac
@@ -86,6 +90,7 @@ runner_home=$(cd "$runner_home" && pwd)
 
 [ -z "$modes" ] || [[ "$modes" =~ ^(hooks|fault)(,(hooks|fault))?$ ]] || { log "--modes must be hooks, fault or both"; exit 2; }
 [ -z "$program" ] || [ "$program" = codex-app-server ] || { log "--program: only codex-app-server has an acceptance run"; exit 2; }
+[ -z "$forms" ] || [[ "$forms" =~ ^(relay|direct)(,(relay|direct))?$ ]] || { log "--forms must be relay, direct or both"; exit 2; }
 tests=tests/platform/atk
 [ -z "$program" ] || tests=tests/platform/atk/test_program_acceptance.py
 tunnel=0
@@ -142,6 +147,6 @@ log "attack suite: output in $out"
 AGENT_ATK_RUN=1 AGENT_ATK_PREFIX="$prefix" AGENT_ATK_GOLDEN="$golden" AGENT_ATK_PORT="$port" \
   AGENT_ATK_TUNNEL="$tunnel" AGENT_ATK_MODES="$modes" AGENT_ATK_REDTEAM="$redteam" AGENT_ATK_LIVE="$live" \
   AGENT_ATK_OUT="$out" AGENT_ATK_ONLY="$only" AGENT_ATK_PARALLEL="$parallel" AGENT_ATK_KEEP_VMS="$keep_vms" \
-  AGENT_ATK_PROGRAM="$program" \
+  AGENT_ATK_PROGRAM="$program" AGENT_ATK_FORMS="$forms" \
   python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib \
   -p no:cacheprovider -m atk -v -rA "$tests" "$@"

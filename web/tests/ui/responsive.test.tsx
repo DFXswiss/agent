@@ -1,7 +1,7 @@
 // U-WEB-ui-responsive: the phone layout and the error pages of 06-web.md section 12 – the bottom navigation with
 // "Tasks" and "More", the sidebar workgroups, the on-screen keyboard (visual viewport), the skip link and the
-// connection announcements, the unsupported-browser page with what is missing, and the error pages of a screen
-// (not available, session expired with a new sign-in, other load errors with "Try again").
+// connection announcements, the page frame without a footer, the unsupported-browser page with what is missing, and
+// the error pages of a screen (not available, session expired with a new sign-in, other load errors with "Try again").
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
@@ -269,6 +269,42 @@ describe('connection announcements', () => {
     expect(fireEvent.click(screen.getByTestId('shell.skip'))).toBe(false);
     expect(document.activeElement).toBe(document.getElementById('content'));
     expect(window.location.href).toBe(before);
+  });
+});
+
+describe('page frame', () => {
+  /** The frame of the current page: there, no footer bar and no footer link to the security page. */
+  function expectNoFooter() {
+    expect(screen.getByTestId('shell.layout')).toBeInTheDocument();
+    expect(screen.queryByTestId('shell.footer')).toBeNull();
+    expect(screen.queryByTestId('shell.footer.security')).toBeNull();
+    expect(document.querySelector('footer')).toBeNull();
+  }
+
+  it('has no footer on the pages of an anonymous visitor', async () => {
+    const harness = await renderApp('/login');
+    await screen.findByTestId('login.page');
+    expectNoFooter();
+    await act(async () => harness.router.navigate('/security'));
+    await screen.findByTestId('security.screen');
+    expectNoFooter();
+  });
+
+  it('has no footer on the pages of a signed-in user', async () => {
+    let ids = { org: '', wg: '' };
+    const harness = await renderApp('/settings', {}, async (made) => {
+      ids = await onboard(made);
+    });
+    await screen.findByTestId('settings.page');
+    expectNoFooter();
+    for (const path of [`/o/${ids.org}/members`, `/o/${ids.org}/w/${ids.wg}`, '/notifications', '/security']) {
+      await act(async () => harness.router.navigate(path));
+      expectNoFooter();
+    }
+    // the security page stays one entry of "More", outside a footer
+    fireEvent.click(screen.getByTestId('shell.bottom.more'));
+    expect(await screen.findByTestId('shell.more.security')).toHaveAttribute('href', '/security');
+    expect(screen.getByTestId('shell.more.security').closest('footer')).toBeNull();
   });
 });
 

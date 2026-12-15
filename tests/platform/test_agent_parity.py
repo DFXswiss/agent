@@ -198,10 +198,16 @@ def _options(parser: argparse.ArgumentParser) -> set[str]:
     return {option for action in parser._actions for option in action.option_strings}
 
 
+@cache
+def _parser() -> argparse.ArgumentParser:
+    """The tool's parser tree, built once: the walker only reads it."""
+    return build_parser()
+
+
 def command_exists(text: str) -> bool:
     """The words of `text` walk down the parser tree (`a|b` alternatives each); options must exist at the end (an
     option `--a|--b` names alternatives, each must exist)."""
-    node: argparse.ArgumentParser = build_parser()
+    node: argparse.ArgumentParser = _parser()
     words = text.split()
     walked = 0
     for word in words:

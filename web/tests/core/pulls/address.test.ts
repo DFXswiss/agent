@@ -1,7 +1,9 @@
-// Pull-request addresses and the fixed instruction text (KOR-48, ADR-084 sections 1 and 3).
+// Pull-request addresses and the fixed instruction text (KOR-48, ADR-084 sections 1 and 3, v2 of ADR-1088 section 9).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { NUMBER_MAX, parsePullAddress, pullKey, pullLabel, pullUrl, samePull } from '../../../src/core/pulls/address';
-import { fixConflictsInstruction, INSTRUCTION_VERSION } from '../../../src/core/pulls/instruction';
+import { fixConflictsInstruction, INSTRUCTION_VERSION, reasonLine } from '../../../src/core/pulls/instruction';
 
 describe('parsePullAddress', () => {
   it('reads the address of a pull request and the short form', () => {
@@ -52,21 +54,58 @@ describe('parsePullAddress', () => {
   });
 });
 
+const V2 = [
+  'Platform instruction "fix merge conflicts" (v2, priority 1) for pull request Example-Org/Repo#17:',
+  '0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits until step 9.',
+  '1. Call github.merge_base with {"repo": "Example-Org/Repo", "number": 17}.',
+  '2. If the result says up_to_date, say so and go on with step 9.',
+  "3. If it is refused with merge_unsupported, branch_protected or repo_not_allowed, say so with the refusal's message and go on with step 9.",
+  '4. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; remove every conflict marker; record a decision for every conflict without markers.',
+  "5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and fix what the merge broke before you commit.",
+  "6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.",
+  "7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1 comment for the new head before any CI of it), as for every new head.",
+  '8. Never merge, close or force-push the pull request; if a resolution needs a decision of a person, ask with human.question and wait for the answer.',
+  '9. Then go back to the work you were doing before this instruction.',
+].join('\n');
+
+const REASON = {
+  baseRef: 'develop',
+  baseSha: 'def4560000000000000000000000000000000001',
+  headSha: 'abc1230000000000000000000000000000000002',
+  orderId: '0190f000-0000-7000-8000-0000000000f1',
+};
+
 describe('fixConflictsInstruction', () => {
-  it('is exactly the text v1 of the brief', () => {
-    expect(INSTRUCTION_VERSION).toBe(1);
-    expect(fixConflictsInstruction({ repo: 'Example-Org/Repo', number: 17 })).toBe(
-      [
-        'Platform instruction "fix merge conflicts" (v1) for pull request Example-Org/Repo#17:',
-        '1. Call github.merge_base with {"repo": "Example-Org/Repo", "number": 17}.',
-        '2. If the result says up_to_date, say so and stop.',
-        '3. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; remove every conflict marker; record a decision for every conflict without markers.',
-        '4. If the repository has tests, run them with test.run on the resolved workspace and fix what the merge broke before you commit.',
-        "5. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.",
-        '6. Never merge, close or force-push the pull request.',
-        '7. If a resolution needs a decision of a person, ask with human.question and wait for the answer.',
-      ].join('\n'),
-    );
+  it('is exactly the text v2 of ADR-1088 section 9, without the reason line for a person', () => {
+    expect(INSTRUCTION_VERSION).toBe(2);
+    expect(fixConflictsInstruction({ repo: 'Example-Org/Repo', number: 17 })).toBe(V2);
     expect(fixConflictsInstruction({ repo: 'a/b', number: 1 }).endsWith('\n')).toBe(false);
+  });
+
+  it('adds the reason line of the hub order with the first 12 characters of base tip and head', () => {
+    const line =
+      'Sent by agent.dfx.swiss because the pull request no longer merges into develop at def456000000 on head ' +
+      'abc123000000 (order 0190f000-0000-7000-8000-0000000000f1).';
+    expect(reasonLine(REASON)).toBe(line);
+    expect(fixConflictsInstruction({ repo: 'Example-Org/Repo', number: 17 }, REASON)).toBe(`${V2}\n${line}`);
+  });
+
+  it('equals the text block of the ADR, placeholders filled', () => {
+    const adr = readFileSync(
+      join(
+        import.meta.dirname,
+        '../../../../docs/platform/adr/1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md',
+      ),
+      'utf8',
+    );
+    const block = adr.split('```text\n', 2)[1]!.split('\n```', 1)[0]!;
+    const filled = block
+      .replaceAll('{repo}', 'Example-Org/Repo')
+      .replaceAll('{number}', '17')
+      .replace('{base_ref}', REASON.baseRef)
+      .replace('{base_sha}', REASON.baseSha.slice(0, 12))
+      .replace('{head_sha}', REASON.headSha.slice(0, 12))
+      .replace('{order_id}', REASON.orderId);
+    expect(fixConflictsInstruction({ repo: 'Example-Org/Repo', number: 17 }, REASON)).toBe(filled);
   });
 });

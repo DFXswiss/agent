@@ -586,13 +586,16 @@ def test_a_running_child_is_never_ordered_onto_another_upstream(keys: Keys) -> N
     _again(keys, child, access.STORED)
     assert _current(keys, child)[:3] == (3, "api_key", "own")
     keys.execute("UPDATE hub.session SET model_access = 'api_key' WHERE id = %s", child)
-    # nothing at all on its upstream and no release: the child gets no access - DFX access is still not ordered
+    # nothing free on its upstream and the subscription blocked for a time nobody knows: the child waits until the
+    # time of the next try (2026-12-14: a child is never failed for a held subscription) - DFX access is still not
+    # ordered
     keys.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = 'anthropic_api_key'", writer)
     _end_limits(keys, pooled)
     _mark(keys, pooled, "blocked", child)
     _again(keys, child, access.STORED)
-    assert _current(keys, child)[:5] == (4, None, None, None, None)
-    assert _current(keys, child)[5]["reason"] == access.UNAVAILABLE
+    current = _current(keys, child)
+    retry = {"until": format_time(current[7] + limits.PROBE), "dfx_choice": False}
+    assert (current[:5], current[5]["reason"]) == ((4, None, None, None, retry), access.QUOTA)
     # a child that runs on DFX access stays on its upstream as well: a free subscription does not take it
     _end_limits(keys, pooled)
     on_dfx = _child(keys, parent, device, model_id=DEEPSEEK, bound_family="openrouter", bound_model_id=DEEPSEEK)

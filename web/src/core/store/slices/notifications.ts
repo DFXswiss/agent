@@ -40,10 +40,14 @@ export const NOTIFICATION_KINDS = [
   'host.waiting',
   // a direct message from another member of the organization (ADR-1050 C5)
   'message.direct',
+  // no model access of the organization is usable until a release, to its admins once per outage (2026-12-14)
+  'model.access_none',
   // a milestone turned at risk, overdue or reached, to its responsible person (ADR-1049 section 4)
   'milestone.at_risk',
   'milestone.overdue',
   'milestone.reached',
+  // the hub could not order the fix of a merge conflict, to the task's assignee or owner (ADR-1088 section 8)
+  'pr.conflict_unfixable',
 ] as const;
 
 /** The notification kinds of milestones (ADR-1049 section 4): detail `{milestone, seq}`, target `milestone`. */

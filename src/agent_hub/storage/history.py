@@ -11,8 +11,12 @@ No API and no reader reads a keep table: a removed passkey, credential, agent or
   arguments.
 - `ARCHIVED` (pattern A, migration `20261210092541_removed_archives`): the bulk tables. Every deleted row moves to its
   typed twin `hub.<table>_removed` (same columns and types, `removed_seq`, `removed_at`). The retention jobs stay as
-  they are and are moves now: a live table stays small for its readers, nothing is lost.
-- `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason.
+  they are and are moves now: a live table stays small for its readers. Since migration `NARROWED_BY` (owner's
+  decision B of 2026-12-14, KONZEPT E-66 amendment B) the archives of `ARCHIVED_WHEN` receive only the rows named
+  there; the others go without a copy.
+- `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason. Class
+  `not-archived` holds `NOT_ARCHIVED`, the receipts and nonces whose copy trigger `NARROWED_BY` dropped; their archives
+  and the rows in them stay keep tables.
 
 Every table of the schema `hub` is in exactly one of these three, or append-only (`hub.refuse_change()`); the
 catalog test (`tests/platform/hub/storage/test_history.py`) compares them with the migrated schema and the triggers,
@@ -483,6 +487,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
         "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
+        # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
+        "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
+        "pr_fix": (Kept(ORG, ("id",), bumped=("checked_at",)),),
         "pr_involvement": (Kept(WG, ("id",)),),
         # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
@@ -515,10 +523,8 @@ ARCHIVED: tuple[str, ...] = (
     "context_chunk",
     "attachment_object",
     "attachment_chunk",
-    "outbox_receipt",
     "metric_sample",
     "metric_rollup",
-    "request_nonce",
 )
 """Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring)."""
 
@@ -527,16 +533,72 @@ ARCHIVES_RESTORED_BY = "20261214151831_restore_archives"
 them (DEV and STG); on a database that kept them it changes nothing. Where both are pending (production, a fresh
 database) `agent-hub migrate` records the drop without running it (`agent_hub.db.migrate.RECORDED_ONLY`)."""
 
-KEEP_TABLES: tuple[str, ...] = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
+NARROWED_BY = "20261214164822_narrow_archives"
+"""The migration of the owner's decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B 2026-12-14),
+after `ARCHIVES_RESTORED_BY`, which it requires and checks is applied: the archives of `ARCHIVED_WHEN` receive only
+the rows named there, and the copy triggers of `NOT_ARCHIVED` are dropped. It deletes no stored row itself; the rows
+of before went once with `20261215011719_empty_six_archives` (#1256, the owner's decision of 2026-12-15, applied on
+production on 2026-12-15 before this migration), and this migration, applied late after it, keeps the emptied archives
+from refilling at the old rate; the two end in the same state in either order."""
+
+NOT_ARCHIVED: tuple[str, ...] = ("outbox_receipt", "request_nonce")
+"""Tables whose deleted rows no archive receives since `NARROWED_BY` (class `not-archived`); their archives stay as
+tables; rows archived before went with `20261215011719_empty_six_archives` (#1256), those archived after it go with the
+classes `receipt-archive` and `nonce-archive` of `agent-hub storage-cleanup`."""
+
+ARCHIVED_WHEN: Mapping[str, str] = MappingProxyType(
+    {
+        "context_chunk": (
+            "the chunk of an object that no newer complete context checkpoint of the same session supersedes (live or"
+            " archived): the last checkpoint of each session, logs and uploads; decided at"
+            " the commit (deferred constraint trigger), the inverse of the class checkpoint-superseded"
+        ),
+        "metric_sample": (
+            "a sample the rollup of its 5-minute bucket did not take in: a work VM sample that did not run"
+            " (rollup.ran), a sample received after the newest sample its bucket's live rollup took in under the"
+            " pass's late-commit bound (metric_rollup.received_through, at most the pass's start minus"
+            " rollup.LATE_COMMIT_SECONDS; NULL for a rollup written before the column counts as not known),"
+            " a sample of a bucket without a live rollup; kept 90 days (class sample-unrolled-expired)"
+        ),
+    }
+)
+"""Tables of `ARCHIVED` whose archive `NARROWED_BY` lets receive only some deleted rows (module docstring); every other
+table of `ARCHIVED` moves every deleted row."""
+
+KEEP_TABLES: tuple[str, ...] = ("row_history", *(f"{table}_removed" for table in (*ARCHIVED, *NOT_ARCHIVED)))
 """The append-only keep tables themselves."""
 
-CLASSES = ("3a", "3b", "3c", "E-46", "projection", "seeded", "cursor", "additive", "kept")
+CLASSES = ("3a", "3b", "3c", "E-46", "projection", "seeded", "cursor", "additive", "kept", "not-archived")
 """Why a table needs no copy: `3a` a secret, `3b` a privacy promise, `3c` derived at runtime (the reason says where
 the information is), `E-46` screen content, `projection` rebuilt from an append-only log, `seeded` a migration seeds
-it, `cursor` a position, `additive` an update only adds, `kept` the hub never deletes or overwrites the row."""
+it, `cursor` a position, `additive` an update only adds, `kept` the hub never deletes or overwrites the row,
+`not-archived` the owner's decision B of 2026-12-14 names the rows as no information the hub must keep (KONZEPT E-66
+amendment B)."""
+
+_DECISION_B = "not archived by the owner's decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B)"
 
 EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
     {
+        "outbox_receipt": (
+            "not-archived",
+            f"{_DECISION_B}: a receipt 1 h below its device's position (outbox.prune_receipts); the resend check reads"
+            " only the live table and answers a pruned origin_seq replayed. A receipt records only that and when an"
+            " item of a device's outbox arrived (kind, SHA-256, status); what the item changed is in the rows its"
+            " handler wrote, and an item that changed nothing - a repeated dfx_key_state announcement only moves"
+            " dfx_issuer.announced_at, a bump column without a history row - leaves no other trace. Decision B names"
+            f" these receipts, dfx_key_state included; {NARROWED_BY} dropped the copy trigger; outbox_receipt_removed"
+            " keeps the rows archived before (20261215011719_empty_six_archives emptied it on 2026-12-15, #1256)"
+            " until the class receipt-archive removes them",
+        ),
+        "request_nonce": (
+            "not-archived",
+            f"{_DECISION_B}: a request nonce outside the replay window of 600 s (request_nonce.purge and every insert);"
+            " the replay check reads only the live table. A nonce is a random value of the signer that guards against"
+            " a replay; with its key and time it records only that a key signed a request, which for a read is no"
+            f" other trace. Decision B names the nonces; {NARROWED_BY} dropped the copy trigger; request_nonce_removed"
+            " keeps the rows archived before (20261215011719_empty_six_archives emptied it on 2026-12-15, #1256)"
+            " until the class nonce-archive removes them",
+        ),
         "push_key": ("3a", "the hub's private push key (ADR-456)"),
         "community_message": (
             "3b",
@@ -551,6 +613,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "event_pruned": ("E-46", "the counts of the removed terminal and browser events; only grows"),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
+        "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
@@ -564,8 +627,30 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "a device's averaged CPU and memory per chart step, replaced only by their recomputation; the rollups are"
             " in metric_rollup and metric_rollup_removed (monitoring.rollup.STEP_FILL)",
         ),
+        "runner_usage_entity": (
+            "3c",
+            "a session's or work VM's first and last measured 5-minute bucket and its person, widened only by the"
+            " rollup pass; the rollups are in metric_rollup and metric_rollup_removed"
+            " (monitoring.rollup.USAGE_ENTITY_FILL)",
+        ),
+        "runner_usage_last": (
+            "3c",
+            "how many entities of runner_usage_entity have their last measured bucket on a day, moved with them by the"
+            " rollup pass (monitoring.rollup.USAGE_ENTITY_FILL)",
+        ),
+        "runner_usage_day": (
+            "3c",
+            "the sums of runner_usage_2h per UTC day, replaced only by their recomputation"
+            " (monitoring.rollup.USAGE_DAYS_FILL)",
+        ),
+        "runner_usage_2h": (
+            "3c",
+            "the sums of the two-hour rollups per workgroup, person and kind, replaced only by their recomputation; the"
+            " rollups are in metric_rollup_2h (monitoring.rollup.USAGE_FILL)",
+        ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
+        "org_member_span": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_device": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "wg": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "wg_access": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
@@ -577,6 +662,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "whiteboard_entry": ("projection", "rebuilt from the whiteboard events (whiteboards/projection.py)"),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),
+        "org_member_span_fill": (
+            "cursor",
+            "one row, the cursor of the one-time fill of the membership spans, written by the job's first pass and"
+            " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
+            " starts without a row and the hub's first start fills again",
+        ),
         "market_price": ("seeded", "append-only by grant; restore replaces the seeded rows"),
         "event_audit_cover": ("cursor", "how far the audit job summarised a scope"),
         "scope_head": ("cursor", "the newest seq of a scope"),

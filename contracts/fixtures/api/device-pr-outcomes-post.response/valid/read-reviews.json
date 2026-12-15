@@ -1,0 +1,32 @@
+{
+  "items": [
+    {
+      "epoch": 2,
+      "tag": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo",
+      "found": true,
+      "task": {
+        "task_id": "01930033-0000-7000-8000-000000000004",
+        "state": "open",
+        "waiting": "reviews"
+      },
+      "read_reviews": true
+    },
+    {
+      "epoch": 2,
+      "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "found": true,
+      "task": {
+        "task_id": "01930033-0000-7000-8000-000000000008",
+        "state": "open",
+        "waiting": "obligation"
+      },
+      "obligation": {
+        "id": "01930033-0000-7000-8000-000000000007",
+        "state": "review",
+        "instruct": true,
+        "session_id": "01930033-0000-7000-8000-000000000005"
+      },
+      "read_reviews": true
+    }
+  ]
+}

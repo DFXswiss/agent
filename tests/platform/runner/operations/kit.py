@@ -159,8 +159,11 @@ class OKit:
             await session_records.update(
                 conn, sid, state="working", vm_id=row.id, model_access=model_access, model_id=MODEL
             )
+            # a provisioned session of the first program (`model.access.remember` keeps the program it runs)
             await conn.execute(
-                "UPDATE runner.session SET turn_actor = %s, turn_open = true WHERE id = %s", (actor, sid)
+                "UPDATE runner.session SET turn_actor = %s, turn_open = true, agent_program = 'claude-code'"
+                " WHERE id = %s",
+                (actor, sid),
             )
         return sid
 

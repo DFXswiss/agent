@@ -183,15 +183,25 @@ def h(hours: float) -> datetime:
 
 def test_the_device_plan_with_the_device_steps() -> None:
     week = Window(h(0), h(168), 1800, True)
-    assert device_plan(week, NEVER, None) == Plan(None, ((h(0), h(168)),), None)
-    assert device_plan(week, NEVER, NEVER) == Plan(None, (), None, (h(0), h(168)))
-    assert device_plan(week, NEVER, h(24)) == Plan(None, ((h(0), h(24)),), None, (h(24), h(168)))
+    rolled = h(168)  # the rollup pass reached the window's end
+    assert device_plan(week, rolled, NEVER, None) == Plan(None, ((h(0), h(168)),), None)
+    assert device_plan(week, rolled, NEVER, NEVER) == Plan(None, (), None, (h(0), h(168)))
+    assert device_plan(week, rolled, NEVER, h(24)) == Plan(None, ((h(0), h(24)),), None, (h(24), h(168)))
     # nothing of the window complete yet
-    assert device_plan(week, NEVER, h(168)) == Plan(None, ((h(0), h(168)),), None)
+    assert device_plan(week, rolled, NEVER, h(168)) == Plan(None, ((h(0), h(168)),), None)
     # 90d: the steps where complete, before them the two-hour rollups
     quarter = Window(h(0), h(48), 21600, True)
-    assert device_plan(quarter, NEVER, h(24)) == Plan((h(0), h(24)), (), None, (h(24), h(48)))
+    assert device_plan(quarter, h(48), NEVER, h(24)) == Plan((h(0), h(24)), (), None, (h(24), h(48)))
     # 30d: the steps once complete, the two-hour rollups before
     month = Window(h(0), h(48), 7200, True)
-    assert device_plan(month, NEVER, NEVER) == Plan(None, (), None, (h(0), h(48)))
-    assert device_plan(month, NEVER, None) == Plan((h(0), h(48)), (), None)
+    assert device_plan(month, h(48), NEVER, NEVER) == Plan(None, (), None, (h(0), h(48)))
+    assert device_plan(month, h(48), NEVER, None) == Plan((h(0), h(48)), (), None)
+    # the pass reached 167:10: the steps up to the step holding it, the 5-minute rollups to it, the raw samples after
+    edge = h(167 + 10 / 60)
+    assert device_plan(week, edge, NEVER, NEVER) == Plan(None, ((h(167), edge),), None, (h(0), h(167)), (edge, h(168)))
+    # the steps not reached before the step holding the edge: none of them
+    assert device_plan(week, h(0.25), NEVER, NEVER) == Plan(None, ((h(0), h(0.25)),), None, None, (h(0.25), h(168)))
+    # 90d with the pass inside the last step: the two-hour rollups before the steps, 5-minute rollups to the edge
+    assert device_plan(quarter, h(47), NEVER, h(24)) == Plan(
+        (h(0), h(24)), ((h(42), h(47)),), None, (h(24), h(42)), (h(47), h(48))
+    )
