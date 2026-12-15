@@ -204,7 +204,7 @@ Parts:
    Measured (section 1.1): `read.scope.events` and `audit.repeat` stay at about 43k rows a day in the workgroup DFX even on the quiet 2026-12-13, when all workgroups wrote only about 0.29 M rows.
    The fix amends ADR-063 section 3: #1128 (branch `fix/hub-audit-feed-position-not-a-read-key`), merged as `835d2cd31` after the owner decided d.
 2. **`event.append` for every stored event, including a duplicate for `platform.read` (bug, fixed).**
-   `src/agent_hub/events/store.py:471` writes one audit row per event unless its kind is summarised (`BATCHED_KINDS`, `src/agent_hub/audit/eventbatch.py:27`).
+   `append_events` (`src/agent_hub/events/store.py`) writes one audit row per event unless its kind is summarised (`BATCHED_KINDS`, `src/agent_hub/audit/eventbatch.py`).
    A platform read of a session wrote the event `platform.read` and the read row `read.session.<tool>`: two rows for one read.
    Fixed by #1020 (merged): `platform.read` is summarised in `event.append_batch`.
    Measured (section 1.1): 157k `event.append` rows in the workgroup DFX on 2026-12-12, mostly for `workvm.run` events of about 550 B of ciphertext each.
