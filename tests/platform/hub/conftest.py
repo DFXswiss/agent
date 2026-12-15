@@ -57,8 +57,8 @@ from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
 from agent_hub.db.pool import open_pool
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
-from agent_hub.models import access
 from agent_hub.http.writelog import UNAUDITED
+from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from tests.platform.contracts.harness import CONTRACTS, Contracts
 

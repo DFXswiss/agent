@@ -367,7 +367,7 @@ def test_one_session_acts_against_one_subscription_within_600_seconds(keys: Keys
     assert _held(keys, third) == []
 
 
-def test_a_blocked_subscription_until_a_new_login_and_a_blocked_file_until_a_reading(keys: Keys) -> None:
+def test_a_blocked_subscription_until_a_new_login(keys: Keys) -> None:
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -400,8 +400,12 @@ def test_a_blocked_subscription_until_a_new_login_and_a_blocked_file_until_a_rea
     assert _state(keys, record) is None
     assert _mine(keys, record)["state"]["usable"] is True
     assert _picker(keys, "operator") == (True, None, None)
-    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
-    # a token file: blocked for every reader, also where its device still calls it usable
+
+
+def test_a_blocked_file_until_a_reading(keys: Keys) -> None:
+    """A token file: blocked for every reader, also where its device still calls it usable."""
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
     _grant_operator_subscriptions(keys)
 
     def snapshot(*entries: Json) -> None:
