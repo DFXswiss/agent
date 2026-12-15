@@ -772,6 +772,9 @@ class Touch:
     session_id: str
     task_id: str
     wg_id: str
+    org_id: str
+    """The organization of the operation's session: only a row of the hub's core organization names its pull request
+    in the clear (ADR-1137 section 6)."""
     type: str
     params: dict[str, Any]
     result: dict[str, Any]
@@ -786,7 +789,7 @@ async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int 
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(
         "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
-        " o.wg_id::text AS wg_id, o.type, o.params,"
+        " o.wg_id::text AS wg_id, o.org_id::text AS org_id, o.type, o.params,"
         " CASE WHEN jsonb_typeof(o.result) = 'object' THEN o.result ELSE '{}'::jsonb END AS result, o.created_at,"
         " COALESCE(i.attempts, 0) AS attempts, COALESCE(i.waits, 0) AS waits"
         " FROM runner.operation o LEFT JOIN runner.context_pr_involvement i ON i.operation_id = o.id"

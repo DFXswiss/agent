@@ -570,7 +570,7 @@ New audit actions: `auth.method_add`,
   - Request → Response: `?before=&limit=` (optional) → platform devices `{device_id,platform_seq,pub,online,capacity}` ordered by free capacity (§4.6.2); without paging at most 10 000 (the newest enrolments, `truncated`); a page keeps the order `enrolled_at DESC, id DESC`
 - Endpoint: `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`
   - Right: wg:read
-  - Request → Response: → `{task_id,session_id,linked_by,sealed,created_at,outcome,outcome_at,watch,untold,auto_merge}` of the pull request whose opaque tag (`04-crypto.md` §4.11) is linked under an epoch of the workgroup:
+  - Request → Response: → `{task_id,session_id,linked_by,sealed,created_at,outcome,outcome_at,watch,untold,auto_merge,obligation}` of the pull request whose opaque tag (`04-crypto.md` §4.11) is linked under an epoch of the workgroup:
     exactly one of `session_id` (registered by the device) and `linked_by` (linked by a person), `sealed` the body of §4.11a (null from an older runner), `outcome`/`outcome_at` as in `pr_link_row` below, `watch` the merge state the platform keeps `{state,checked_at,conflict_since,told_at,current}` (ADR-608; null before the first report;
     `current` is the hub's decision, on its own clock, whether the state may be shown as it is - `merged` always, `clean`, `conflict` and `closed` while the report that read them is at most 15 minutes old, `checking` never -, so no client computes that rule, KONZEPT E-58), `untold` `{since,basis,reason}` or null (ADR-608 amendment of 2026-12-12, `api/objects.json#/$defs/pr_untold`;
     `basis` `conflict`, `read` or `linked` says what `since` is - the time the conflict became untold - its first report, or the first key after one a session of the task was told of;
@@ -581,13 +581,16 @@ New audit actions: `auth.method_add`,
     the task's working mode `auto_merge` decides) with its extra conditions `{github_approvals,checks,quiet_minutes}`, `effective` whether the link is a candidate (the setting or the mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not ended it), `state` (null for a link nothing wants,
     for a link of a closed task and for a link whose pull request ended without the hub's merge - only the hub's own `merged` stays shown, and `merging` while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken -;
     a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows `waiting` already before the hub's first decision, with `unread` or the switch's reason; else `waiting`, `merging`, `merged`, `stopped`) with its `reason` (`enums/auto-merge-reasons.json`;
-    a link the setting or the mode wants that the switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`, `merging` instead while the outcome of an ordered merge is pending), the refusals of the current head and the time of the last change; `404 not_found` for an unknown or malformed epoch or tag (ADR-072 §8, ADR-084 §1)
+    a link the setting or the mode wants that the switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`, `merging` instead while the outcome of an ordered merge is pending), the refusals of the current head and the time of the last change; `404 not_found` for an unknown or malformed epoch or tag (ADR-072 §8, ADR-084 §1);
+    `obligation` what the merge of the link left open as in the list below (ADR-1153 decision 8, `api/objects.json#/$defs/pr_link_obligation`; null without one), so `pr show` and the involvement read (`link` of `GET …/pr-involvement/{epoch}/{tag}` and `GET /v1/me/pr-involvement`) carry it too
 - Endpoint: `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=&state=` **(KOR-48)**
   - Right: wg:read
   - Request → Response: → `{items:[pr_link_row],next_cursor}`: the links of the workgroup, or of one of its tasks, newest first (`created_at`, then epoch and tag descending), `limit` 1–200 (default 100), opaque `cursor` (malformed: `400 request_invalid` at `/cursor`);
     `state=open` (contracts/changes/PR-LIST-OPEN.md) lists only the links the hub keeps as open - no `outcome` and no kept `watch` state `merged` or `closed` - from the partial index `pr_link_open`, so a client lists the open pull requests in one page instead of reading every link the workgroup ever had (any other value: `400 request_invalid` at `/state`);
+    `state=obligation` (ADR-1153) is a second allowed value: it lists only the links whose merge obligation is open ("merged, review pending", "merged, fix pending");
     `titles` per task of the page its newest `task.meta` event exactly as stored or null (PR-LIST-OPEN: a client names the listed tasks without reading every title event of the workgroup; absent from an older hub);
     `pr_link_row` = `{epoch,tag,sealed,task_id,session_id,linked_by,created_at,outcome,outcome_at,watch,untold,auto_merge,watching_task_id?}` (`watch`, `untold` and `auto_merge` as in the row above, ADR-608, ADR-695; `untold` `{since,basis,reason}`, `basis` `conflict`, `read` or `linked` saying what `since` is;
+    every row of this list also carries `obligation` (ADR-1153; optional in `pr_link_row`) `{state, opened_at, fix}` or null: what the merge of the link left open, `state` `review`, `fix` or `met`, `fix` the link `{epoch, tag}` or the core pull request `{number}` that fixed it;
     a task's list (`?task=`) also holds the links of closed tasks that the task is the watching task of (ADR-608, adopted links), each with `watching_task_id` = that task; optional: the `link` of the `POST` answer below has none of them; the `link` of `pr-involvement` carries all three); nothing about a pull request is in clear (ADR-084 §1);
     `outcome` (`merged`, `closed`) and `outcome_at` (GitHub's time) are what the device that registered the link reported (`POST /v1/device/pr-outcomes`), both null while it is open or nothing was reported and for a person's link: a client shows such a link as it is and asks no device for its state (contracts/changes/PR-LINKS.md, [KONZEPT E-58](../KONZEPT.md#e-58));
     every other form of a link (one tag, the device's read, `POST`, the `link` of `pr-involvement`) carries the same two fields;
@@ -3637,7 +3640,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     with `{mergeable, mergeable_for, mergeable_current, mergeable_pending_since, ci, ci_counts, review1, review2, comments, comment}`;
     and `{class, counted, merge_ready, release, read_at, written_by, delivery_seq, task, ignored}`.
   - At most 1000 per page, newest repository row and number first; `more` true: the next page with `after` the ID `next`; an `after` that names no pull request of the organization is `400 request_invalid`.
-  - `repo` an `owner/name` or an alias, `state` default `open`, `task=none` only those without a task; `task` is `{id, number, state, living, source, role}` or null.
+  - `repo` an `owner/name` or an alias, `state` default `open`, `task=none` only those without a task; `task` is the responsible task of ADR-1137 §6 (`agent_hub.pulls.tasks.responsible_join`, in the route's one statement), `{id, number, state, last_activity_at, living, via, source, role}` (`via` `created`, `working`, `created_closed` or `title`), or null.
   - The release pull requests are listed only when asked for: `release=1` or `class=release` lists only them, without either none of them, and `release=0` leaves them out also with `class=release`.
   - `ignored=0` (the default) leaves out the pull requests the caller ignores, `ignored=1` lists only them - release or not, unless `release` or `class` says otherwise; each says `ignored` accordingly **(ADR-1035 amendment 1)**.
 - Method and path: `GET /v1/orgs/{org}/pulls/changes?since&after&ignored`
@@ -4083,10 +4086,17 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/pr-outcomes` **(HOT-53)**
   - Right: device:session
   - Request → Response: `{items:[{session_id,epoch,tag,outcome,at}]}` (1–50; `outcome` `merged`, `closed` or `open` again, `at` GitHub's time) → `{items:[{epoch,tag,found,task?}]}` in the order asked: what became of pull requests the device's sessions opened, named by the tags of their links (repository and number stay on the device).
+    Since ADR-1153 an item may also carry `reviews`, `instructed` and `pull`, and the answer `obligation` and `read_reviews` per item and `core_repos`.
+    Repository and number stay on the device, except a merged pull request of a core repository the hub named in `core_repos`, which the device names in the clear (`pull {repo, number}`, ADR-1153 with ADR-1137 section 6).
     An item whose session is unknown, did not run on the device or lies outside its workgroups, or whose link is unknown, a person's or another session's, is `found:false` and changes nothing; a changed outcome is stored with the link and audited `pr.outcome {epoch, outcome}`.
+    A merge never waives Review 2 or its fixes ([ADR-1153](../adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), `agent_hub.tasks.obligations`): a runner of that change sends every merged item with `reviews {review1, review2}`, the A38 review facts at the merged head, two words, never a comment.
+    They are `unread` until the device read them on the hub's order (`read_reviews`: while none were read for the link, and while its obligation waits for its reviews or its instruction, at most 10 links per answer), and both `none` for a base whose rule asks no A38 reviews.
+    Read facts that are not complete and clean open an obligation of the link (`hub.merge_obligation`); `unread`, `none` and an item without `reviews` (an older runner) open none.
+    `obligation` = `{id, state, instruct, session_id?}` for a link that has one: `state` `review`, `fix` or `met`; `instruct` while no `instructed` was reported for it, with `session_id` the session the device hands the instruction to (the task's newest main session on the reporting device); the device then names it in `instructed`.
     Then, per task, the system's completion (`agent_hub.tasks.completion`, ADR-387): an open task whose pull requests all ended, on which no agent works and nobody is asked (attention `done` or `blocked`,
     no session running or starting) and which nobody reopened since its last outcome arrived is closed like `POST /v1/tasks/{task}/close` with `completed_by` `system` and audit `task.close {by:"system", reason:"pulls_done", pulls, epoch, tag, outcome, at}` (the number of its pull requests and the link of the last that ended).
     `task` = `{task_id, state}`: `completed` (booked by this request), `closed` (already closed) or `open` with `waiting` `pulls_open`, `agent` or `reopened`.
+    Since ADR-1153 a task with an open obligation, or with a merged link whose facts were never read, is not closed this way either: it stays `open` with `waiting` `obligation` or `reviews`.
     A prompt afterwards reopens the task as before.
     Outcomes the watch settles (ADR-608, amendment of 2026-12-12, point 6): no device reports here the link a device made from its session's `github.merge_base` row (`POST /v1/device/pr-involvement`, role `resolved_conflicts`, while the session neither created nor adopted the pull request);
     the hub's job `contexts.pr_watch_outcomes` (every 60 s) books its outcome from the conflict watch's kept state instead - `merged` or `closed` at the hub's time of the read that saw it, `open` again for a later `clean` or `conflict` read of a link it booked `closed` - audited `pr.outcome {epoch, outcome}` with the hub as actor, followed by the same completion of the task;
@@ -4190,12 +4200,23 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     With its hold of up to 20 s (`agent_hub.hostbridge.routes.HOLD`) this route is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 - Endpoint: `POST /v1/device/pr-involvement` **(ADR-650)**
   - Right: device:session
-  - Request → Response: `{session_id,operation_id,epoch,tag,role,sealed}` → `{replayed}`: a succeeded operation of the session - a main session or a subagent - touched the pull request of the opaque tag (`agent_hub.contexts.involvement`): rights as for `POST /v1/device/pr-links`, the epoch one of the workgroup (`400` at `/epoch`);
+  - Request → Response: `{session_id,operation_id,epoch,tag,role,sealed,pull?}` → `{replayed}`: a succeeded operation of the session - a main session or a subagent - touched the pull request of the opaque tag (`agent_hub.contexts.involvement`): rights as for `POST /v1/device/pr-links`, the epoch one of the workgroup (`400` at `/epoch`);
     the operation must be known with its end (`404 not_found` otherwise, so the runner retries while it is on its way), the session's and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`created` or, when it found the pull request open already, `adopted` - `github.create_pull_request`, `pushed` - `github.push`, `rebased` - `github.rebase`,
     `resolved_conflicts` - `github.merge_base`, `commented`/`reviewed` - `github.comment`, `reviewed` - `review.verdict`, `updated` - `github.update_pull_request`, `merged` - `github.merge`, `read` - `github.get_pull_request`/`list_commits`/`list_reviews`; `400` at `/role` otherwise).
     The row takes the operation's ID, the session's task and the hub's time of the operation's end; the same row again (also sealed anew) is `replayed`, the ID with another tag or role `409 id_conflict`; audit `pr.involved {epoch, role}`.
     **ADR-608 amendment of 2026-12-12:** a new row of `created`, `adopted` or `resolved_conflicts` for a tag no link names yet links that tag to the session's task with the row's sealed body, as the device's `POST /v1/device/pr-links` would (audit `session.pr_linked {epoch}`, the task's attention record and its `task` frame), so the conflict watch assigns it;
-    a tag linked already, to whichever task, stays as it is
+    a tag linked already, to whichever task, stays as it is.
+    **ADR-1137 §6:** the body may carry `pull {repo, number}` (`repo` `owner/name`, `number` 1–2147483647), the pull request in the clear, which a device sends only for a repository of `GET /v1/device/core-repos`;
+    for a session of the organization of `AGENT_HUB_CORE_REPOS_ORG` and a repository the hub lists (`core_repo`, not unlisted) the hub writes, with a new row and in its transaction, the task link `core_pull_task` (the row's ID, task, session, operation, role and time, `source` `operation`; `agent_hub.pulls.tasks.link_operation`; a replay writes none);
+    a `pull` of a session outside that organization (or on a hub without it) is refused `400 request_invalid` at `/pull` before anything is stored, so a device that breaks another organization's opaque tag is visible;
+    a `pull` of a repository not or no longer listed is stored nowhere and changes nothing else.
+    The responsible task of a core pull request (`agent_hub.pulls.tasks.responsible`; the routes of ADR-1137 §7 join the same rule, `responsible_join`, into their one statement) follows the rule of ADR-1137 §6 (the owner's requirement of 2026-12-14, point 3) with the conflict watch's working roles:
+    the open task of the newest `created` row (`via` `created`), else the newest open task with a row in `watch.WORKING_ROLES` (`working`; a `read` row alone never counts), else the closed creator (`created_closed`), else the title's task (`title`), else none
+- Endpoint: `GET /v1/device/core-repos` **(ADR-1137 §6)**
+  - Right: device:wg
+  - Request → Response: → `{org_id,repositories:[owner/name]}`: the organization of `AGENT_HUB_CORE_REPOS_ORG` and the core repositories the hub lists for it (`core_repo`, not unlisted, with a name; lower case, sorted) for a device assigned to a workgroup of that organization; `org_id` null and an empty list for every other device or without that organization (`agent_hub.pulls.tasks.device_list`).
+    The device adds `pull` to `POST /v1/device/pr-involvement` only for a row of an operation of that organization and one of these repositories (the hub decides, E-76); a row of another organization stays opaque.
+    Read audit `read.device.core_repos`
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): a
 > runner device of the platform no longer holds the workgroup key, so it cannot tag, seal and register pull-request
@@ -4887,10 +4908,11 @@ event): `repositories` allow-list (exact `owner/name`, lowercased; optional: emp
 repository the task's GitHub identity reaches, ADR-054), `protected_branches` patterns (default
 `[]`: the platform protects no branch on its own, GitHub's branch protection of the repository applies, ADR-079 §3,
 interpretation A17), `pr_draft_default` (true), and optionally (KOR-51, ADR-094 §§5–6) `merge_criteria
-{passed_verdicts, verdict_profile, checks_green, github_approvals}` (defaults 0, `review`, false, 0: nothing beyond
-GitHub's own rules) and `separate_duties` (false), and `fixed_tasks` (CI-04, ADR-670: repository → its fixed task,
+{passed_verdicts, verdict_profile, checks_green, github_approvals}` (defaults 0, `review`, false, 0: no criterion of
+the workgroup beyond GitHub's own rules) and `separate_duties` (false), and `fixed_tasks` (CI-04, ADR-670: repository → its fixed task,
 default none; the CI area drives the platform browser of `agent-ci setup` only for the main session of such a task,
 `16-ci-runners.md` §17.9).
+Whatever the criteria say, `github.merge` and auto-merge always apply the review rule (`review_rule=<code>`) and the light-check rule (`checks_rule=<code>`) of ADR-1153; the criteria only add to them.
 Repository-level checks: `repo` (and the upstream of `github.rebase`) in the
 allow-list when the list is not empty (`repo_not_allowed`) and accessible with the task's GitHub identity - the task
 owner's records, the owner's own connection only where the owner released it to the workgroup, never the person whose
@@ -5207,7 +5229,11 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     ADR-094 §§5–6), on a base that declares migration series the pull request's migrations against the current tip of the base (`merge_outdated` naming the number to take, also without CI), one merge at a time per repository and base (a wait over two minutes is a retryable `timeout`; a base changed meanwhile `merge_outdated`; ADR-855);
     the pull request's current title and text against the binding rule of its repository (CONTRIBUTING.md "Pull request text" at the base branch, ADR-702 amendment of 2026-12-14;
     only where CONTRIBUTING.md states that rule; also a text edited on GitHub outside the platform), in the pre-check and again right before the merge call:
-    `rights_denied` with `comment_rules=<codes>: …` naming each broken part and the fix (`github.update_pull_request`), also each line of a section that is missing, repeated, unanswered or a `none` without its reason (ADR-702 second amendment of 2026-12-14), `upstream_error` when the rule or the changed-file list cannot be read; a release pull request of the release automation is exempt
+    `rights_denied` with `comment_rules=<codes>: …` naming each broken part and the fix (`github.update_pull_request`), also each line of a section that is missing, repeated, unanswered or a `none` without its reason (ADR-702 second amendment of 2026-12-14), `upstream_error` when the rule or the changed-file list cannot be read; a release pull request of the release automation is exempt;
+    the review rule of ADR-1153 decision 1, whatever the workgroup's criteria say, in the pre-check and again right before the merge call, on a base whose rule in the shipped approval policy asks for `a38` reviews: `rights_denied` with `review_rule=<code>`, the first that holds of `review_unreadable`, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`;
+    Review 1 and a Review 2 without any defect must both name exactly the merged head (ADR-1153 decision 1; a Review 2 the A38 guard carries over a merge of the base counts for Ready only, never for the merge);
+    the light-check rule of ADR-1153 decision 10, whatever the workgroup's criteria say, in the pre-check and again right before the merge call: `rights_denied` with `checks_rule=<code>`, the first that holds of `light_unreadable`, `light_failed`, `light_pending`, `light_missing`;
+    the light checks are judged on the newest run of each light check the repository's trusted `.github/pr-guard.json` names, on exactly the head
   - Dedupe fields: repo, number, head_sha
   - Window: 24 h
   - Result: `{merged:true,sha,number}`; `PUT …/pulls/{n}/merge` with `sha` = `head_sha` and `method` (default `merge`; the device chooses none, KONZEPT E-76; a squash takes the pull request's title with ` (#<n>)` and `* ` with each commit's message, without skip markers);

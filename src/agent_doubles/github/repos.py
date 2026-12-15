@@ -502,6 +502,8 @@ class WorkflowRun:
     run_attempt: int = 1
     created: int = 0
     jobs: list[WorkflowJob] = field(default_factory=list)
+    path: str | None = None
+    """The workflow file (GitHub's ``path``); None: ``.github/workflows/<name>.yml``."""
 
 
 @dataclass

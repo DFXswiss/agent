@@ -153,6 +153,32 @@ def test_several_pull_requests_newest_first_by_link_and_title(ops: Ops) -> None:
     assert [p["number"] for p in _ok(ops, other)["pulls"]] == [3]
 
 
+def test_an_open_worker_next_to_a_closed_creator_has_the_pull_request(ops: Ops) -> None:
+    """ADR-1137 section 6: the closed creator gives way to the newest open task with a working row."""
+    creator, core = _scene(ops)
+    worker, _session = ops.session()
+    repo = core.repo()
+    core.pull(repo, 1)
+    core.link(repo, 1, creator, "created", at=0)
+    core.link(repo, 1, worker, "pushed", at=1)
+    ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %s", creator)
+    assert [(p["number"], p["link"]) for p in _ok(ops, worker)["pulls"]] == [(1, "operation")]
+    closed = _ok(ops, creator)
+    assert (closed["pulls"], closed["pulls_total"]) == ([], 0)
+
+
+def test_a_newer_read_row_does_not_take_the_pull_request(ops: Ops) -> None:
+    """ADR-1137 section 6: a `read` row alone never makes a task responsible, also when it is the newest row."""
+    pusher, core = _scene(ops)
+    reader, _session = ops.session()
+    repo = core.repo()
+    core.pull(repo, 1)
+    core.link(repo, 1, pusher, "pushed", at=0)
+    core.link(repo, 1, reader, "read", at=1)
+    assert [p["number"] for p in _ok(ops, pusher)["pulls"]] == [1]
+    assert _ok(ops, reader)["pulls"] == []
+
+
 def test_a_pull_request_linked_by_its_title_unless_two_tasks_share_the_prefix(ops: Ops) -> None:
     task, core = _scene(ops)
     repo = core.repo()

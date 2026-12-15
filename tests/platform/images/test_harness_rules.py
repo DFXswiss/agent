@@ -159,6 +159,12 @@ MANDATORY = [
     # HOT-09: a missing or connecting platform tool never ends the turn with an announcement
     "wait a few seconds and call the tool again",
     "Never end your turn with an announcement of what you will do once the tools are there",
+    # 2026-12-15: sessions ended their turn waiting for a work VM job or a CI run, and nothing woke them
+    "Only two things wake a main session that ended its turn: an operation that answered `pending` becoming final,"
+    " and a turn of one of your subagents ending.",
+    "Nothing else wakes you: not a job of your work VM, not a work VM that is still starting,",
+    "Wait for such work inside your turn:",
+    "Never end your turn with an announcement of a next step that waits for something",
     "`per_page` and `page` count issues",
     "Use `mcp__platform__get_notifications`",
     "Every blocked attempt",

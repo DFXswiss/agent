@@ -58,6 +58,8 @@ REMOVED_CONTEXT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.context_object_re
 REMOVED_ATTACHMENT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.attachment_object_removed WHERE org_id = %(org)s)"
 MILESTONE_ROWS = "milestone_id IN (SELECT id FROM hub.milestone WHERE org_id = %(org)s)"
 """The recorded states of the org's milestones (ADR-1049 section 4), selected by their milestone."""
+OBLIGATION_ROWS = "obligation_id IN (SELECT id FROM hub.merge_obligation WHERE org_id = %(org)s)"
+"""The steps of the org's merge obligations (ADR-1153), selected by their obligation."""
 OWNED_DEVICE_ROWS = "device_id IN (SELECT id FROM hub.device WHERE owner_org = %(org)s)"
 """The devices the org owns: a VM start queue names the tasks a device waits for, of every org on a platform device,
 so only the owner's export carries it (and only the entries of its own tasks, `QUEUE_ENTRIES`)."""
@@ -75,6 +77,7 @@ OWN_ORG_ROWS = frozenset(
         REMOVED_ATTACHMENT_CHUNK_ROWS,
         OWNED_DEVICE_ROWS,
         MILESTONE_ROWS,
+        OBLIGATION_ROWS,
     }
 )
 """Conditions only the export of the org that owns the rows selects (its org, workgroups, tasks, sessions, operations,
@@ -322,6 +325,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("milestone_transition", MILESTONE_ROWS, append_only=True),
     # the kept answer of a session's link to a milestone (ADR-1049 section 8), by its operation
     TableRule("milestone_operation", OPERATION_ROWS, append_only=True),
+    # what a merge of a task's pull request left open and every change of it (ADR-1153), after the task rows
+    TableRule("merge_obligation", WG_ROWS, append_only=True),
+    TableRule("merge_obligation_step", OBLIGATION_ROWS, append_only=True),
+    TableRule("merge_review", WG_ROWS, append_only=True),
     # the dedicated Macs the org's workgroups booked and who held them (ADR-1106, migration 20261214091252_mac_booking):
     # the booking before its holders (foreign key); a holder is a session and task of the booking's workgroup, so it is
     # selected by its task. Ended and void bookings and every past holder are rows too (E-66).

@@ -283,8 +283,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # its full list (ADR-940, 06-web.md section 5.1d); the AI value overview (ADR-1164 section 7): its six routes;
     # the refusals and limits of one own subscription (SUB-LIMITS);
     # the full list of the runner usage of the monitoring page (08-monitoring.md section 6.3); and the public page of
-    # the offers and prices (06-web.md section 2.4b, KONZEPT E-84 point 8)
-    assert len(SPA_ROUTES) == 90
+    # the offers and prices (06-web.md section 2.4b, KONZEPT E-84 point 8); the merged pull requests with reviews or
+    # fixes pending of the default and of a workgroup (ADR-1153 decision 8)
+    assert len(SPA_ROUTES) == 92
+    assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
     assert "/subscriptions/limits/{subscription}" in SPA_ROUTES
     assert "/offers" in SPA_ROUTES
     assert "/o/{org}/repos/{watch}" in SPA_ROUTES

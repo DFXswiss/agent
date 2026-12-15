@@ -12,7 +12,7 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 (`device_missing`, `device_unreachable`, `queued`), which change without a write to the task - and of the tasks whose
 record is `working/github_wait` or `working/model_retry` with a `wait_until` that has passed (HOT-52, FIX-02 amendment
 2026-12-11: a runner restarted during the wait never reports its end, and nothing else is written when the time
-passes; `store.read_inputs` takes such a time as none).
+passes; `store.read_inputs_all` takes such a time as none).
 A changed record is
 announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
 has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
