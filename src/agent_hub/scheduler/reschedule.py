@@ -91,7 +91,9 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                 if child is not None:
                     decision = choose(child, now=now) if child else load.without_device(connection, wg)
                     if isinstance(decision, Placement):
-                        child_retry.place(connection, task, session_id, UUID(decision.device_id), now, effects)
+                        child_retry.place(
+                            connection, task, session_id, UUID(decision.device_id), now=now, effects=effects
+                        )
                         placed += 1
                         found = booked(found, decision.device_id)
                 else:

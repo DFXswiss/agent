@@ -259,7 +259,7 @@ def candidates(
 
 
 def place(
-    connection: Connection, task: TaskRow, session_id: UUID, device: UUID, now: datetime, effects: Effects
+    connection: Connection, task: TaskRow, session_id: UUID, device: UUID, *, now: datetime, effects: Effects
 ) -> None:
     """Place a waiting child attempt on `device` (`agent_hub.scheduler.reschedule`), as `start` places one: the hub
     decides its model access as for a child, the device gets `session.start` and the parent's device `reconcile`."""
