@@ -43,7 +43,7 @@ RULE_TEXTS = {
         "**Geändert durch [E-84](#e-84)** (2026-12-14): Kerne und RAM sind nicht mehr unabhängig frei wählbar.",
         "### E-84 \N{EN DASH} VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM",
         "**Ein Paket ist 1 CPU-Kern und 2 GiB RAM.**",
-        "**Jede Anforderung nennt die Kerne.**",
+        "**Die einzige Grössenangabe sind die Kerne; ohne sie 1 Kern.**",
         "**Alle Arten gleich.**",
     ),
     "AGENTS.md": (
@@ -100,6 +100,7 @@ DEVIATIONS = frozenset(
         "E-62 Telegram-Brücke des gehosteten Orchestrators",
         "E-76 Ein Gerät entscheidet nichts",
         "E-78 Runner-Geräte sind austauschbare VM-Hoster",
+        "E-78, E-88 Koordination auf den Runner-Geräten",
         "E-79, E-84 Mindesthardware und Preis",
     }
 )

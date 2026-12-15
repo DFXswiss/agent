@@ -235,10 +235,11 @@ def rounds_within(
     rounds: int = 3,
 ) -> list[float]:
     """The `percentile` (50: the median) in ms of `runs` calls of `read` after `warmup`, per round, until a round is
-    within `budget_ms` (at most `rounds`; the last entry is the round that decides). CI runs the platform suites on four
-    workers at once (`-n 4`, `.github/workflows/platform-runner.yml`) and has no serial lane, so a round slowed by the
-    other workers is measured again: a slow route misses the budget in every round, a busy machine not in all of them.
-    The budget of each round is unchanged."""
+    within `budget_ms` (at most `rounds`; the last entry is the round that decides). CI runs the tests marked `timing`
+    one at a time on a runner of their own (`-n 0`, job `timing` of `.github/workflows/platform-runner.yml`), and a
+    local `make platform-ci` runs them beside other workers; a round slowed by another process of the machine is
+    measured again: a slow route misses the budget in every round, a busy machine not in all of them. The budget of
+    each round is unchanged."""
     found: list[float] = []
     for _ in range(rounds):
         for _ in range(warmup):

@@ -81,6 +81,8 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    - `agent-runner workvm firewall check` shows `ok=yes internet=yes`.
 4. Enable: set `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB=<q>` (the quota of step 2) in the runner's environment, then run
    `agent-runner service install` and restart the runner.
+   The runner serves work VMs also without it, but the release command then cannot run `workvm install`: it builds
+   the work image and ends red `workvm_quota_missing` until the setting is there.
    A device installed with a fixed number of accounts (e.g.
    4): run `workvm install` again; it adds the missing accounts.
 5. Build the work image as the runner account: `agent-runner workvm image build` (about 2 minutes).
@@ -189,10 +191,8 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
   `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` names what held the start back:
   `slot`, `cpu`, `memory`, `disk` or `turn`, and whether it got its VM).
   Every start logs the same reason in `runner.workvm start_phases … held_back=`.
-- **A task moves off a device short of room** (ADR-631; asked only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`,
-  off until implementation step 5 of ADR-631 is merged - and also without it when a work VM start that has waited 600 s in its device's queue - before the runner's own time-out of 900 s - moves its task to a device with room (ADR-953 decision 4, `agent_hub.capacity.stuck`); the task's audit row
-  `task.queue_wait` names each request or why the task stays; with the gate off a session released before still ends and
-  moves, and open release marks are still cleared): while a device is short - its capacity warning is on and a work start waits longer than 60 s there
+- **A task moves off a device short of room** (ADR-631, always: the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone, ADR-1284 - and a work VM start that has waited 600 s in its device's queue, or 60 s on a full device while another device is clearly less strained, moves its task to a device with room (ADR-953 decision 4, ADR-1284, `agent_hub.capacity.stuck`); the task's audit row
+  `task.queue_wait` names each request or why the task stays): while a device is short - its capacity warning is on and a work start waits longer than 60 s there
   (`03-api.md` §4.6.2) -, the hub moves its tasks to a device with room (an idle one between turns, a turn that waits for its work
   VM and did nothing outside the platform yet by a cut and a repeat there), places new subagents there;
   test runs and CI checks stay on their device (ADR-631, addendum of 2026-12-12).
@@ -204,8 +204,7 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
   A `workvm_start_wait` alert while another device has room means the
   task could not move (a turn with an effect outside the platform, a terminal attached, a dedicated Mac,
   the main orchestrator, a child busy on another device: 03-api.md §4.6.3, §4.6.5), the device answered `busy` to the
-  cut of the waiting turn (the task then moves right after that turn, and the hub does not ask that turn again), or the
-  gate is off.
+  cut of the waiting turn (the task then moves right after that turn, and the hub does not ask that turn again).
 - The slot accounts follow what the admission admits (the RAM above the reserve times the overcommit, at most 250):
   a release that raises their number needs `workvm install` again as root; until then the daemon logs
   `runner.workvm slots_short installed=… possible=…` and uses the accounts it has.
@@ -217,7 +216,7 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
 - Symptom: Requests wait ("capacity queue")
   - Meaning: RAM, CPU or disk short, or a request of a kind with fewer active instances waits (a start stuck for 600 s moves its task to a device with room, ADR-953; `task.queue_wait` of the task says why it stays) (`agent-runner status`: `runner.status.workvm memory_free_mib load_pct disk_used_gib`, `runner.status.admission`)
   - Action: by design; fewest active first.
-    With `AGENT_HUB_CAPACITY_MOVE=1` the hub moves the waiting tasks to a device with room (§4); a wait while another device has room names its reason in 03-api.md §4.6.3/§4.6.5
+    The hub moves the waiting tasks to a device with room (§4); a wait while another device has room names its reason in 03-api.md §4.6.3/§4.6.5
 - Symptom: Sessions answer "not ready right now"
   - Meaning: no ready image, or the boundary check fails
   - Action: `workvm status`; `workvm image list`

@@ -588,6 +588,7 @@
    "MAX_POINTER_LENGTH": "size"
   },
   "src/agent_runner/operations/failures.py": {
+   "MESSAGE_MAX": "size",
    "POINTERS_MAX": "answer",
    "POINTER_MAX": "size"
   },
@@ -3174,7 +3175,8 @@
   },
   "contracts/api/workgroup-pr-links.response.json": {
    "/properties/items/maxItems": "answer",
-   "/properties/titles/maxProperties": "page"
+   "/properties/titles/maxProperties": "page",
+   "/properties/stale_people/maxItems": "answer"
   },
   "contracts/api/workgroup-tasks.response.json": {
    "/properties/tasks/maxItems": "answer",

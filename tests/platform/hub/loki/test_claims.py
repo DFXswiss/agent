@@ -193,12 +193,23 @@ def test_a_session_that_is_not_the_devices_unknown_or_ended_is_not_found(logs: L
 
 
 @pytest.mark.parametrize(
-    ("capacity_move", "login", "sent"),
-    [(True, True, True), (True, False, False), (False, True, False), (False, False, False)],
+    ("login", "moves", "sent"), [(True, True, True), (False, True, False), (True, False, False), (False, False, False)]
 )
-def test_the_desired_state_asks_for_claims_only_with_moves_and_a_login(
-    capacity_move: bool, login: bool, sent: bool
+def test_the_desired_state_asks_for_claims_only_with_a_login_and_a_runner_of_moves(
+    login: bool, moves: bool, sent: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    config = SimpleNamespace(capacity_move=capacity_move, loki=object() if login else None)
-    found = device_state.provide(SimpleNamespace(config=config))  # type: ignore[arg-type]
+    """The hub places sessions of one task on several devices (ADR-631, no gate since ADR-1284): the claims are asked
+    for whenever the hub holds a login at the log store and the device's runner announced `capacity.move` (ADR-1284
+    decision 6: an older runner does not claim, and no task of it is moved or has a child elsewhere)."""
+    seen: list[tuple[object, str]] = []
+
+    def announced(_connection: object, device: object, feature: str) -> bool:
+        seen.append((device, feature))
+        return moves
+
+    monkeypatch.setattr(device_state, "announced", announced)
+    config = SimpleNamespace(loki=object() if login else None)
+    request = SimpleNamespace(config=config, connection=None, device_id="device")
+    found = device_state.provide(request)  # type: ignore[arg-type]
     assert found["outside_claims"] == ({"api": device_state.API} if sent else OMIT)
+    assert seen == ([("device", "capacity.move")] if login else [])

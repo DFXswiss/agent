@@ -1192,6 +1192,7 @@ first.
 
 ```sh
 agent-platform pr list --wg <wg_id>                    # the open ones with the kept state, at once; or --task, --org; --all, --fresh (slow: asks a device)
+agent-platform pr list --wg <wg_id> --by-person        # the open ones older than 24 h per responsible person, as the platform counts them; or --org
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who made it: person, task, session; others; else its GitHub author
 agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
@@ -1287,6 +1288,15 @@ ADR-386): use `--fresh` to see them for a pull request whose kept state is curre
 `no_device`, `timeout`).
 `pr link` never moves a pull request that is linked already: it reports the task it belongs
 to (`created: false`).
+`pr list --by-person` answers, per workgroup, `stale` (the open pull requests older than 24 hours) and `people`: each
+responsible person (`person_id`, `name` as the member directory shows it, null without one) with `count`, the most
+first, as the platform counts them in one read; the counts add up to `stale`.
+The responsible person of a pull request is the person set for its link, else the task's person, else the task's owner
+(an agent account counts for its person).
+`people` is null while the platform has the feature `pulls_stale_by_person` off (see `features` of the hub's
+configuration) and from an older hub, which sends no breakdown.
+`--by-person` reads no link and no state, so `--task`, `--all`, `--obligations`, `--fresh`, `--no-status` and `--wait`
+are refused with it (`invalid_argument`, `reason: by_person`).
 
 `pr who` answers "who made this pull request" in one read across every workgroup your user reads, without `--wg`:
 `creator` is the task whose session created it (or `adopted` it) with its number, title, state, the creating session
