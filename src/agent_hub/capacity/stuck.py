@@ -34,7 +34,9 @@ reason) and nothing more is asked of it (E-71: the hub decides, the device repor
 - a turn that cannot be cut gets `move_after_turn` (`rebalance._cut`); its `held` row is then written whatever the
   once-per-cooldown bound (`record(force=True)`) and marks the flag as this rule's (`marks.QUEUE_FLAG_SQL`), so the end
   of the turn asks for the release whether the device is short and records it (`after_turn_moving`), or clears the flag
-  without room (`rebalance.prepare_after_turn`, `after_turn`).
+  without room (`rebalance.prepare_after_turn`, `after_turn`). A flag whose wait - the `held` row's `waited_s` plus the
+  time since (`flag_waited`) - is still at most `STUCK_QUEUE_SECONDS` at the end of the turn is an early move's: that
+  end keeps its candidates (`early_candidates`, between devices of `capacity.move`, `room.for_moves`).
 
 Limit (ADR-953 decision 4 item 7): the hub sees a request only while it waits in the reported queue - it judges it in
 every round from `STUCK_QUEUE_SECONDS` until the runner's time-out (`QUEUE_TIMEOUT_SECONDS`), when the request leaves
@@ -275,6 +277,29 @@ def busy_cut(connection: Connection, task: TaskRow, session_id: UUID, device_id:
     )
 
 
+def flag_waited(connection: Connection, task_id: UUID | str, session_id: UUID | str, now: datetime) -> int | None:
+    """The wait of the start behind a flag of this rule at `now`: the `waited_s` of the `held` row that marks the flag
+    (this session, at the flag's time, `marks.QUEUE_FLAG_SQL`) plus the time since; None without such a row. At most
+    `STUCK_QUEUE_SECONDS` at the end of the turn: the flag is an early move's (module docstring)."""
+    row = connection.execute(
+        "SELECT (a.detail->>'waited_s')::bigint, a.at FROM hub.audit a JOIN hub.task t ON t.id = a.task_id"
+        " WHERE a.task_id = %s AND a.session_id = %s AND a.action = %s AND a.detail->>'outcome' = %s"
+        " AND a.at = date_trunc('milliseconds', t.move_after_turn) ORDER BY a.seq DESC LIMIT 1",
+        (task_id, session_id, marks.QUEUE_WAIT, HELD),
+    ).fetchone()
+    if row is None:
+        return None
+    held = cast(tuple[int, datetime], row)
+    return int(held[0]) + max(int((now - held[1]).total_seconds()), 0)
+
+
+def early_flag(connection: Connection, task_id: UUID | str, session_id: UUID | str, now: datetime) -> bool:
+    """The flag of this rule on the task was set by an early move and its start has still waited no longer than
+    `STUCK_QUEUE_SECONDS` at `now` (`flag_waited`): the end of its turn moves it only as an early move would."""
+    waited = flag_waited(connection, task_id, session_id, now)
+    return waited is not None and waited <= STUCK_QUEUE_SECONDS
+
+
 def after_turn_moving(
     connection: Connection, task: TaskRow, session: Any, now: datetime, *, need_mib: int, target: str
 ) -> None:
@@ -282,19 +307,12 @@ def after_turn_moving(
     of the flagged turn only - the `held` row that marks the flag (this session, at the flag's time,
     `marks.QUEUE_FLAG_SQL`) plus the time from it to the end of that turn (the flag is honoured only in its own turn,
     `marks.QUEUE_FLAG_CURRENT_SQL`)."""
-    row = connection.execute(
-        "SELECT (a.detail->>'waited_s')::bigint, a.at FROM hub.audit a JOIN hub.task t ON t.id = a.task_id"
-        " WHERE a.task_id = %s AND a.session_id = %s AND a.action = %s AND a.detail->>'outcome' = %s"
-        " AND a.at = date_trunc('milliseconds', t.move_after_turn) ORDER BY a.seq DESC LIMIT 1",
-        (task.id, session.id, marks.QUEUE_WAIT, HELD),
-    ).fetchone()
-    held = cast(tuple[int, datetime], row)
     record(
         connection,
         task,
         now,
         device_id=str(session.device_id),
-        waited_s=int(held[0]) + max(int((now - held[1]).total_seconds()), 0),
+        waited_s=cast(int, flag_waited(connection, task.id, session.id, now)),
         session_id=UUID(str(session.id)),
         outcome=MOVING,
         need_mib=need_mib,

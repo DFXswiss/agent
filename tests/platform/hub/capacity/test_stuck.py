@@ -25,7 +25,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
 from tests.platform.hub.capacity.test_moves import ROOM, SHORT, Moves
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.orgs.support import World, new_id
+from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.tasks.support import Desk
 
 STUCK = stuck.STUCK_QUEUE_SECONDS + 1
@@ -693,3 +693,169 @@ def test_a_mark_of_the_general_rule_is_listed_like_the_rules(moves: Rule) -> Non
         )
     assert moves.mark(session).open
     assert moves.state(moves.short)["sessions"][0]["release"]["reason"] == "device_short"
+
+
+# --- `capacity.move` (ADR-1284 decision 6): the moves of ADR-631 and the early moves only between its devices ---
+
+
+def older(moves: Moves, device: Actor) -> None:
+    """The device's runner is older than `capacity.move`: it announces every other feature of the scene."""
+    moves.desk.execute(
+        "UPDATE hub.device SET features = array_remove(features, 'capacity.move') WHERE id = %s", device.id
+    )
+
+
+def test_a_move_of_adr_631_never_asks_a_source_without_capacity_move(moves: Rule) -> None:
+    """The short device's runner does not announce `capacity.move`: a whole round asks it nothing (it would not
+    answer the release request); once it announces it, the round moves the task."""
+    _task, session = moves.task()
+    moves.make_short()
+    older(moves, moves.short)
+    assert moves.full_round() == 0
+    assert moves.mark(session).requested_at is None
+    assert "capacity_move" not in moves.state(moves.short)
+    moves.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, 'capacity.move') WHERE id = %s", moves.short.id
+    )
+    assert moves.full_round() == 1
+    assert moves.mark(session).target == moves.room.id
+
+
+def test_a_move_of_adr_631_skips_a_target_without_capacity_move(moves: Rule) -> None:
+    """The only device with room does not announce `capacity.move`: no move; a further device with room that announces
+    it takes the task, the older one is skipped."""
+    _task, session = moves.task()
+    moves.make_short()
+    older(moves, moves.room)
+    assert moves.full_round() == 0
+    assert moves.mark(session).requested_at is None
+    third = moves.device(ROOM)
+    assert moves.full_round() == 1
+    assert moves.mark(session).target == third.id
+
+
+@pytest.mark.parametrize("outdated", ["source", "target"])
+def test_an_early_move_needs_capacity_move_on_both_devices(moves: Moves, outdated: str) -> None:
+    """An early move (a start waiting 60 s on a full device) neither asks a source without `capacity.move` nor goes to
+    a target without it, also when that target is the only device with room; nothing is recorded before 600 s."""
+    task, session = moves.task()
+    moves.desk.online(moves.short, FULL_MINI)
+    older(moves, moves.short if outdated == "source" else moves.room)
+    moves.queue(moves.short, task, waited=EARLY)
+    assert moves.run() == 0
+    assert (moves.mark(session).requested_at, waits(moves, task)) == (None, [])
+
+
+@pytest.mark.parametrize("outdated", ["source", "target"])
+def test_a_prompt_on_a_short_device_moves_only_between_devices_of_capacity_move(moves: Moves, outdated: str) -> None:
+    """The prompt path (`rebalance.prepare`, an early release of ADR-631) asks no source without `capacity.move` and
+    goes to no target without it: the prompt reaches the waiting session as before."""
+    task, session = moves.task()
+    moves.make_short()
+    older(moves, moves.short if outdated == "source" else moves.room)
+    follow = moves.prompt(task)
+    assert moves.mark(session).requested_at is None
+    assert follow in moves.pending(moves.short)
+
+
+def test_a_prompt_on_a_short_device_asks_for_the_release_between_devices_of_capacity_move(moves: Moves) -> None:
+    """The counterpart of the test above: both devices announce `capacity.move`, the prompt asks for the release."""
+    task, session = moves.task()
+    moves.make_short()
+    moves.prompt(task)
+    assert moves.mark(session).target == moves.room.id
+
+
+@pytest.mark.parametrize("outdated", ["source", "target", None])
+def test_the_end_of_a_turn_moves_a_flag_of_adr_631_only_between_devices_of_capacity_move(
+    moves: Moves, outdated: str | None
+) -> None:
+    """A flag `move_after_turn` of ADR-631 (no `held` row of the queue rule at it): the end of the turn on the short
+    device asks no source without `capacity.move` and goes to no target without it; with both it asks."""
+    task, session = moves.task(state="working")
+    moves.make_short()
+    moves.desk.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", moves.now(), task)
+    if outdated is not None:
+        older(moves, moves.short if outdated == "source" else moves.room)
+    moves.idle(session)
+    found = moves.mark(session)
+    assert (found.requested_at is not None, found.target) == (
+        (False, None) if outdated is not None else (True, moves.room.id)
+    )
+
+
+def test_a_queue_move_after_600_s_still_moves_between_older_devices(moves: Moves) -> None:
+    """The queue moves of ADR-953 after 600 s do not need `capacity.move` (a runner answers `queue_move`): a stuck
+    start on a source without it moves to a target without it."""
+    task, session = moves.task()
+    older(moves, moves.short)
+    older(moves, moves.room)
+    moves.queue(moves.short, task, waited=STUCK)
+    assert moves.run() == 1
+    assert moves.mark(session).target == moves.room.id
+    assert [detail["outcome"] for detail in waits(moves, task)] == ["moving"]
+
+
+# --- the end of the turn of an early move's flag (Review 1 of ef9844a2) ---
+
+
+def early_uncuttable(moves: Moves) -> tuple[str, str]:
+    """`uncuttable` for an early move: the start waits 61 s on the full device and the turn cannot be cut, so the
+    queue rule sets `move_after_turn` with its `held` row of 61 s."""
+    task, session = moves.task(state="working")
+    operation, _answer = moves.ops.decide(session, "github.comment")
+    moves.ops.finish(operation)
+    moves.desk.online(moves.short, FULL_MINI)
+    moves.queue(moves.short, task, waited=EARLY)
+    assert moves.run() == 0
+    assert (moves.mark(session).requested_at, flag(moves, task)) == (None, True)
+    assert [(detail["outcome"], detail["waited_s"]) for detail in waits(moves, task)] == [("held", EARLY)]
+    return task, session
+
+
+def test_the_end_of_an_early_moves_turn_moves_to_a_clearly_less_strained_device(moves: Moves) -> None:
+    task, session = early_uncuttable(moves)
+    moves.idle(session)
+    assert moves.mark(session).target == moves.room.id
+    assert [detail["outcome"] for detail in waits(moves, task)] == ["held", "moving"]
+    assert flag(moves, task) is False
+
+
+@pytest.mark.parametrize("change", ["source_free", "target_outdated"])
+def test_the_end_of_an_early_moves_turn_keeps_its_candidates(moves: Moves, change: str) -> None:
+    """At the end of the turn the early move's candidates hold (`early_candidates`, `room.for_moves`): no move when the
+    full device has a free slot again (no device is strictly less strained: the start gets its slot there), and none to
+    a device without `capacity.move`, also when it is the only device with room; the flag goes, as every flag of the
+    queue rule without a target."""
+    task, session = early_uncuttable(moves)
+    if change == "source_free":
+        moves.desk.online(moves.short, ROOM)
+    else:
+        older(moves, moves.room)
+    moves.idle(session)
+    assert moves.mark(session).requested_at is None
+    assert [detail["outcome"] for detail in waits(moves, task)] == ["held"]
+    assert flag(moves, task) is False
+
+
+def test_the_end_of_an_early_moves_turn_after_600_s_moves_as_the_queue_rule(moves: Moves) -> None:
+    """A turn that ends when the start has waited longer than 600 s (61 s plus the turn) is the queue rule's of ADR-953:
+    its target needs no `capacity.move` and no free slot, only room."""
+    task, session = early_uncuttable(moves)
+    older(moves, moves.room)
+    moves.desk.hub.clock.advance(stuck.STUCK_QUEUE_SECONDS)
+    moves.desk.online(moves.short, FULL_MINI)
+    moves.desk.online(moves.room, ROOM)
+    moves.idle(session)
+    assert moves.mark(session).target == moves.room.id
+    outcomes = waits(moves, task)
+    assert [detail["outcome"] for detail in outcomes] == ["held", "moving"]
+    assert outcomes[1]["waited_s"] == EARLY + stuck.STUCK_QUEUE_SECONDS
+
+
+def test_the_wait_of_a_flag_without_its_held_row(moves: Moves) -> None:
+    """A flag cleared between the reads of the end of a turn (no lock yet): no wait, no early move."""
+    task, session = moves.task()
+    with moves.desk.hub.pool.connection() as connection:
+        assert stuck.flag_waited(connection, task, session, moves.now()) is None
+        assert stuck.early_flag(connection, task, session, moves.now()) is False

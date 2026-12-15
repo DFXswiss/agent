@@ -27,7 +27,9 @@
 - **After a turn** (`prepare_after_turn` in the outbox handler before the transition takes a lock, `after_turn` in
   `agent_hub.sessions.transitions.apply` when the newest main session of a task with `move_after_turn` becomes
   `idle`): the release is asked at once, without the cooldown, while the device is still short (else the mark
-  `move_after_turn` is dropped).
+  `move_after_turn` is dropped). A flag of the queue rule of ADR-953 moves whether the device is short; when an early
+  move set it (`agent_hub.capacity.stuck.early_flag`: its start has waited at most 600 s at the end of the turn), the
+  end of the turn keeps the early move's candidates (`stuck.early_candidates`, `room.for_moves`).
 - **The room before the locks on every path** (section 1): the job, the prompt and the end of a turn above, and the
   placement of a moved task's next session - at the end of the released session (the device's end, the sweep, the
   watchdog) and at the next follow-up (`agent_hub.sessions.prompts.move_plan`, `task_move_plan`) - compute the
@@ -331,8 +333,15 @@ def prepare_after_turn(
     if not queue and not room.is_short(source):
         return AfterTurn(None, now)
     chosen = room.plan(connection, TaskRow(*row[3:]), source, now, online)
-    # a flag of ADR-631 moves only between devices that announced `capacity.move`; one of ADR-953 as before
-    return AfterTurn(chosen if queue else room.for_moves(connection, chosen), now, queue)
+    if not queue:  # a flag of ADR-631 moves only between devices that announced `capacity.move`
+        return AfterTurn(room.for_moves(connection, chosen), now)
+    from agent_hub.capacity import stuck  # noqa: PLC0415 - stuck builds on this module's `consider`
+
+    if stuck.early_flag(connection, row[3], session_id, now):
+        # the flag of an early move (its start has waited at most 600 s): only a clearly less strained device with a
+        # free slot, between devices of `capacity.move`, as the early move itself (`stuck.consider`)
+        chosen = room.for_moves(connection, stuck.early_candidates(chosen, source.capacity))
+    return AfterTurn(chosen, now, queue)  # one of ADR-953 after 600 s as before
 
 
 def after_turn(
