@@ -41,7 +41,7 @@ There is therefore no entry without a person and no reason code.
 - While the switch is on, a row shows the hub's person as of the read of its list; a change of the person of its task shows there only when the list is read again (a change of the link's own person on the page takes the answer's `person_id` at once).
 - While the hub has the switch on every row has a person, so the filter "Responsible" offers no "nobody".
 - `agent-platform pr list --by-person --wg|--org` prints `stale_people` with the names of the member directory from one read of one row per workgroup; without `stale_people` the workgroup's `people` is null.
-- It reads no link and no state, so `--task`, `--all`, `--fresh`, `--no-status` and `--wait` are refused with it (`invalid_argument`, `by_person`).
+- It reads no link and no state, so `--task`, `--all`, `--obligations`, `--fresh`, `--no-status` and `--wait` are refused with it (`invalid_argument`, `by_person`).
 
 ## Rollout
 

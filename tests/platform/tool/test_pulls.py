@@ -634,8 +634,8 @@ def test_the_old_open_pull_requests_per_person_as_the_hub_counts_them(
     """PR-STALE-BY-PERSON: `pr list --by-person` reads one row of the open list per workgroup and prints the hub's
     `stale_people` with the names of the member directory (null for a person it does not name) and the hub's `stale`;
     without `stale_people` (the switch off, an older hub that refuses `state`) the workgroup's `people` is null; a
-    malformed answer is refused (`hub_refused`, `response_invalid`), and `--task`, `--all`, `--fresh`, `--no-status`
-    and `--wait` are refused with it (`invalid_argument`, `by_person`)."""
+    malformed answer is refused (`hub_refused`, `response_invalid`), and `--task`, `--all`, `--obligations`, `--fresh`,
+    `--no-status` and `--wait` are refused with it (`invalid_argument`, `by_person`)."""
     org, wg, _device, task = setup(tool, hub, account)
     shared = json.loads(STALE_PEOPLE.read_text())
     named, unnamed = (item["person_id"] for item in shared["stale_people"])
@@ -710,6 +710,7 @@ def test_the_old_open_pull_requests_per_person_as_the_hub_counts_them(
     for refused in (
         ("--task", task),
         ("--wg", wg, "--all"),
+        ("--wg", wg, "--obligations"),
         ("--wg", wg, "--fresh"),
         ("--wg", wg, "--no-status"),
         ("--wg", wg, "--wait", "30"),

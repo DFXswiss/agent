@@ -927,7 +927,7 @@ def _seconds(args: argparse.Namespace) -> int:
 def _list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.by_person:
         # the breakdown reads no link and no state: an option of the list of links is refused, never ignored
-        if args.all or args.fresh or args.no_status or args.wait is not None:
+        if args.all or args.obligations or args.fresh or args.no_status or args.wait is not None:
             raise PlatformError("invalid_argument", reason="by_person")
         return pr_by_person(account, (args.wg, args.task, args.org))
     return pr_list(
