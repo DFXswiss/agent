@@ -46,6 +46,8 @@ export function chatList(
 /**
  * A mounted chat view (task or session chat): its task/session counts as shown for the event reader (`focus.ts`), its
  * newest page is read, and read again after the live channel's `resync`. The returned function ends the view.
+ * The placeholders of the task's removed events (`removed.ts`, the owner's decision of 2026-12-15) are read with it and
+ * read again with every refresh, so the chat shows what the hub holds.
  */
 export function openChat(context: TasksContext, list: PagedList): () => void {
   const release = show(context.store, {
@@ -53,13 +55,16 @@ export function openChat(context: TasksContext, list: PagedList): () => void {
     key: pagesKey(list),
     ...(list.query.task !== undefined && { task: list.query.task }),
     ...(list.query.session !== undefined && { session: list.query.session }),
-    refresh: () => openNewest(context, list, true),
+    refresh: () => Promise.all([openNewest(context, list, true), placeholders(context, list)]),
   });
   void openNewest(context, list);
-  // the placeholders of the task's removed events (the owner's decision of 2026-12-15), once per opened chat
-  if (list.query.task !== undefined) void loadRemoved(context, list.scope, list.query.task);
+  void placeholders(context, list);
   return release;
 }
+
+/** Reads the placeholders of the list's task (none for a list without a task). */
+const placeholders = (context: TasksContext, list: PagedList): Promise<void> =>
+  list.query.task === undefined ? Promise.resolve() : loadRemoved(context, list.scope, list.query.task);
 
 /** Reads the next older page of the chat (06-web.md section 5.2: "Earlier"). */
 export function loadEarlierChat(context: TasksContext, list: PagedList): Promise<void> {

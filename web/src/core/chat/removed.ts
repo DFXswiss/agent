@@ -4,12 +4,13 @@
 // 03-api.md section 4.4) – no content, no signature. The chat shows each as „Eintrag entfernt (Aufräumen 2026-12)“
 // where the event stood instead of a silent gap (`timeline.ts`, `removedItem`).
 //
-// `loadRemoved` reads every placeholder of the task once per opened chat - pages of at most `REMOVED_MAX` (the hub's
-// largest page), newest first, following `next_before` until the hub names none - and keeps them in the slice
-// `removed`; a hub without the route, or any failure, leaves the task without placeholders – the chat then shows what
-// it showed before.
+// `loadRemoved` reads every placeholder of the task when a chat opens and again with every refresh of the chat (after
+// the live channel's `resync`, `actions.ts` `openChat`) - pages of at most `REMOVED_MAX` (the hub's largest page),
+// newest first, following `next_before` until the hub names none - and keeps them in the slice `removed`; a hub without
+// the route, or any failure, drops what the slice held of the task (no old copy stands for the hub's state), and the
+// chat then shows its events without placeholders.
 import { isRecord } from '../registry';
-import { setRemoved } from '../store/slices/removed';
+import { clearRemoved, setRemoved } from '../store/slices/removed';
 import type { TasksContext } from '../tasks/pull';
 
 export const REMOVED_MAX = 1000;
@@ -51,8 +52,8 @@ export function nextBefore(answer: unknown, before: number | null): number | nul
 }
 
 /** Reads every placeholder of `task` in the workgroup scope `wg`, newest page first and then each older page while the
- *  hub names `next_before`, into the slice `removed` (module comment). Nothing is kept when a page fails or the store
- *  was reset (sign-out) meanwhile. */
+ *  hub names `next_before`, into the slice `removed` (module comment). A page that fails drops the task's entry; a
+ *  store that was reset (sign-out) meanwhile gets nothing. */
 export async function loadRemoved(context: TasksContext, wg: string, task: string): Promise<void> {
   const generation = context.store.generation;
   const entries: RemovedEntry[] = [];
@@ -70,6 +71,7 @@ export async function loadRemoved(context: TasksContext, wg: string, task: strin
       before = nextBefore(answer, before);
     } while (before !== null);
   } catch {
+    if (context.store.generation === generation) clearRemoved(context.store, task);
     return;
   }
   setRemoved(context.store, task, entries);

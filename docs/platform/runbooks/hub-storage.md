@@ -36,8 +36,9 @@ The database therefore grows; section 6 says how to size the disk.
   - Bound of the live table: `input`, `result_summary` and `input_summary` at most 8192 characters; a `session.file` holds no patch since the owner decision of 2026-12-12 (ADR-025 addendum);
     `workvm.run` and `test.run` no output and only the command's program name (with its size, SHA-256 and line count) since the owner decision of 2026-12-12 (before: the output's head and tail, 8192), the whole output in its log
   - Where: the runner before sealing
-  - What is kept: the events (append-only), except those of before 2026-12-14 above 8192 sealed bytes, which the class
-    `event-contents-2026-12` removes after the owner's dry-run decision (section 3); each leaves a placeholder in
+  - What is kept: the events (append-only)
+  - Removed by the owner's decision of 2026-12-15: the events of before 2026-12-14 above 8192 sealed bytes, by the class
+    `event-contents-2026-12` after the owner's dry-run decision (section 3); each leaves a placeholder in
     `hub.event_removed`
 - Data: Outbox receipts
   - Bound of the live table: an hour, below the device's position

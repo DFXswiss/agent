@@ -3,7 +3,9 @@
 // (a failure leaves the chat as before), and each placeholder stands in the timeline where its event stood – also in
 // its session's chat, never in another's – as the neutral row „Eintrag entfernt (Aufräumen 2026-12)“.
 import { describe, expect, it, vi } from 'vitest';
+import { chatList, openChat } from '../../../src/core/chat/actions';
 import { loadRemoved, nextBefore, parseRemoved, type RemovedEntry } from '../../../src/core/chat/removed';
+import { refreshShown } from '../../../src/core/store/focus';
 import { buildTimeline, REMOVED_KIND, selectTimeline } from '../../../src/core/chat/timeline';
 import { createI18n } from '../../../src/core/i18n';
 import { createStore } from '../../../src/core/store';
@@ -177,6 +179,43 @@ describe('removed events', () => {
     await loadRemoved({ store, client: { request } } as unknown as TasksContext, WG, TASK);
     expect(request).toHaveBeenCalledTimes(1);
     expect(store.getState().removed.byTask[TASK]).toBeUndefined();
+  });
+
+  it('reads the placeholders again with every refresh of the chat and drops them when a read fails', async () => {
+    const store = createStore();
+    putTasks(store, [task]);
+    const answers: unknown[] = [
+      { removed: [wire(2)], next_before: null },
+      { removed: [wire(5), wire(2)], next_before: null },
+      new Error('unavailable'),
+    ];
+    const removedCalls: string[] = [];
+    const request = vi.fn((_method: string, path: string) => {
+      if (!path.includes('/removed-events'))
+        return Promise.resolve({ events: [], next_before: null, next_after: null, head: 0 });
+      removedCalls.push(path);
+      const answer = answers.shift();
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+    });
+    const context = { store, client: { request } } as unknown as TasksContext;
+    const release = openChat(context, chatList('org', WG, TASK));
+    await vi.waitFor(() => expect(store.getState().removed.byTask[TASK]).toEqual([placeholder(2)]));
+    // the live channel's resync: the chat reads its newest events and its placeholders again
+    refreshShown(store);
+    await vi.waitFor(() =>
+      expect(store.getState().removed.byTask[TASK]!.map((entry) => entry.scopeSeq)).toEqual([5, 2]),
+    );
+    // a refresh whose read fails keeps no old copy
+    refreshShown(store);
+    await vi.waitFor(() => expect(store.getState().removed.byTask[TASK]).toBeUndefined());
+    expect(removedCalls).toHaveLength(3);
+    release();
+    // a chat of no task (a list without `task`) reads no placeholders
+    const before = request.mock.calls.length;
+    const other = openChat(context, { org: 'org', scope: WG, query: { kinds: ['prompt'] } });
+    await vi.waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(before));
+    expect(removedCalls).toHaveLength(3);
+    other();
   });
 
   it('names the placeholder in both languages', () => {

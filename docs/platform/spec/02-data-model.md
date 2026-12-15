@@ -202,11 +202,15 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 - Table: `event` [AO]
   - Columns: (`scope_id`,`scope_seq`) PK; `id` UNIQUE; `scope`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `author_kind` (`user`,`device`,`agent`: an own-identity agent, ADR-082), `kind`, `ref` text, `epoch`, `ts` (header), `lh` int, `header_text` text (canonical), `ct` bytea, `sig` bytea(64), `size` int, `origin_device_id` NULL, `origin_seq` bigint NULL, `received_at`
   - Notes: indexes: (`task_id`,`scope_seq`), (`session_id`,`kind`,`scope_seq`), (`session_id`,`scope_seq`) WHERE `session_id` IS NOT NULL (newest-first pages of a session, KOR-35), (`kind`,`ref`), (`received_at`), (`scope_id`,`epoch`,`scope_seq`) (the first event of a held epoch for the device pull, migration 0063_device_pull_epochs);
-    the exceptions to [AO] (principle 2): `session.terminal` rows go through `hub.prune_terminal`, `browser.action` rows through `hub.prune_browser`, and the event contents of before 2026-12-14 named by the owner's decision of 2026-12-15 through `hub.prune_event_contents`
+    the exceptions to [AO] (principle 2):
+    - `session.terminal` rows go through `hub.prune_terminal`
+    - `browser.action` rows go through `hub.prune_browser`
+    - the event contents of before 2026-12-14 that the owner's decision of 2026-12-15 names go through `hub.prune_event_contents`
     Two further indexes: (`task_id`,`scope_seq` DESC) WHERE `kind` = 'task.meta' (a task's newest `task.meta`, migration `20261211110549_task_meta_newest`) and (`task_id`,`scope_id`,`scope_seq`) WHERE `kind` = 'task.meta' (a task's first `task.meta` in its workgroup: the responsible person of the cost monitoring and the AI value overview, migration `20261214162345_event_task_meta_scope`).
 - Table: `event_pruned` **(new, HOT-37, ADR-111 §2)**
   - Columns: `scope_id` PK, `events` bigint, `seq_xor` bigint, `bytes` bigint, `updated_at`
-  - Notes: what the event cleanups removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`, `hub.prune_browser` and `hub.prune_event_contents`; writer `SELECT, INSERT, UPDATE` (no DELETE: the counts only grow); exported; the restore accepts exactly the gaps it accounts for (hub migration 0051)
+  - Notes: what the event cleanups removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`, `hub.prune_browser` and `hub.prune_event_contents`;
+    writer `SELECT, INSERT, UPDATE` (no DELETE: the counts only grow); exported; the restore accepts exactly the gaps it accounts for (hub migration 0051)
 - Table: `event_removed` [AO] **(new, owner decision of 2026-12-15, ADR-111 addendum 2026-12-15)**
   - Columns: (`scope_id`,`scope_seq`) PK; `id`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `kind`, `ts`, `size` int, `received_at`, `reason` (`cleanup-2026-12`), `removed_at`
   - Notes: the placeholder of every event the class `event-contents-2026-12` removed: its place and the header facts the hub stored beside the content, no content and no signature;
@@ -1552,10 +1556,11 @@ whose table none of them covers, and refuses a `DELETE` or `SET <col> = NULL` on
 `additive`.
 Outside the tables: the content of deleted community messages and the stored
 recordings of rule [E-46](../KONZEPT.md#e-46) (`hub.prune_terminal`, `hub.prune_browser`; the owner decides between
-E-46 and E-66), the event contents of before 2026-12-14 the owner decided on 2026-12-15 to remove (`hub.prune_event_contents`,
-each with a placeholder in `event_removed`), refused `session.terminal` events and the intermediate frames of the live browser in memory, the reset
+E-46 and E-66), refused `session.terminal` events and the intermediate frames of the live browser in memory, the reset
 of an expired agent handover (a secret), the restore (it writes only into an empty database; its one `DELETE` removes
 seeded rows) and the one-time data changes of the past migrations 0022, 0054, 0065, 0076, 0089, 0092 and `0102_github_delivery_sealed` (it drops plaintext columns `04-crypto.md` §7 does not allow the hub).
+Outside the tables as well, by the owner's decision of 2026-12-15: the event contents of before 2026-12-14
+(`hub.prune_event_contents`, each with a placeholder in `event_removed`).
 
 **Export** (`agent_hub.backup.tables`): every keep table is in the backup; `request_nonce` and
 `request_nonce_removed` by the owner of their key (`NONCE_ROWS`); `ceremony` for the org's users (without a user:
@@ -1815,8 +1820,9 @@ written (`agent_guest.contentfree`, owner decision of 2026-12-12, ADR-025 addend
 patch ever enters the journal, and the workspace scanner keeps no file contents in memory either (only mtime, size and
 digest per file).
 On the hub, `hub.event.ref` of such an event is `content-free:1` (§2.3, 03-api.md §10); the events
-stored before keep their `ref` and their sealed bodies (E-66: nothing is deleted), except those above 8192 sealed
-bytes, which the owner decided on 2026-12-15 to remove (class `event-contents-2026-12`, ADR-111 addendum 2026-12-15).
+stored before keep their `ref` and their sealed bodies (E-66: nothing is deleted).
+Since the owner's decision of 2026-12-15 those above 8192 sealed bytes are removed by the class `event-contents-2026-12`
+(ADR-111 addendum 2026-12-15).
 The draft pull request watch (`agent_guest.draftpr`, contracts/changes/DRAFT-PR.md)
 keeps its per-task state in `guest_meta` under the key `draft_pr:<task_id>` (`{repos: [<owner/name> a main session was
 told of], prs: [<owner/name> with a known pull request], journaled: [<owner/name> with a session.pr_missing record],

@@ -5,7 +5,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
-import { setRemoved } from '../../src/core/store/slices/removed';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { ChatTab } from '../../src/ui/task-tabs/chat/ChatTab';
@@ -26,6 +25,24 @@ const tool = (name: string, path: string) => ({
 describe('a removed event', () => {
   it('shows as a neutral row where it stood', async () => {
     const t = await taskWorld();
+    const removedSeq = 902;
+    // the placeholder comes from the hub's route, read when the chat opens (`openChat`)
+    t.client.on(`GET /v1/scopes/${t.wg}/removed-events`, () => ({
+      removed: [
+        {
+          scope_seq: removedSeq,
+          kind: 'workvm.run',
+          ts: '2026-11-21T12:00:02.000Z',
+          task: TASK,
+          session: MAIN,
+          author: t.me.id,
+          received_at: '2026-11-21T12:00:02.000Z',
+          removed_at: '2026-12-16T08:00:00.000Z',
+          reason: 'cleanup-2026-12',
+        },
+      ],
+      next_before: null,
+    }));
     act(() => putTasks(t.store, [taskRow(t, {}) as TaskRow]));
     mount(t, [{ path: '/t', element: <ChatTab taskId={TASK} orgId={t.org} /> }], '/t');
     const entries: EventEntry[] = [1, 3].map((seq) =>
@@ -37,18 +54,6 @@ describe('a removed event', () => {
       ),
     );
     act(() => putEvents(t.store, t.wg, entries));
-    const removedSeq = 902;
-    act(() =>
-      setRemoved(t.store, TASK, [
-        {
-          scopeSeq: removedSeq,
-          kind: 'workvm.run',
-          ts: '2026-11-21T12:00:02.000Z',
-          session: MAIN,
-          reason: 'cleanup-2026-12',
-        },
-      ]),
-    );
     await waitFor(() =>
       expect(screen.getAllByTestId('chat.item').map((row) => row.getAttribute('data-kind'))).toEqual([
         'session.output',

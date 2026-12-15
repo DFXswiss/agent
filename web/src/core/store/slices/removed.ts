@@ -19,3 +19,12 @@ export const slice: Slice<'removed'> = { name: 'removed', initial: () => ({ byTa
 export function setRemoved(store: Store, task: string, entries: readonly RemovedEntry[]): void {
   store.update('removed', (state) => ({ byTask: { ...state.byTask, [task]: entries } }));
 }
+
+/** Drops what the slice holds of `task` (a read that failed: no old copy is shown as the hub's state). */
+export function clearRemoved(store: Store, task: string): void {
+  store.update('removed', (state) => {
+    if (!(task in state.byTask)) return state;
+    const { [task]: _dropped, ...rest } = state.byTask;
+    return { byTask: rest };
+  });
+}
