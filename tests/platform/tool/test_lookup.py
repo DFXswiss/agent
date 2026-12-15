@@ -49,7 +49,12 @@ def test_a_search_reads_the_usage_of_every_command_once_per_tree(monkeypatch: py
     tree."""
     read: list[Parser] = []
     usage = lookup.usage
-    monkeypatch.setattr(lookup, "usage", lambda parser: read.append(parser) or usage(parser))
+
+    def counted(parser: Parser) -> str:
+        read.append(parser)
+        return usage(parser)
+
+    monkeypatch.setattr(lookup, "usage", counted)
     root = build_parser()
     first = lookup.search(root, "task create")
     assert len(read) == len(list(lookup.walk(root))) > 80
