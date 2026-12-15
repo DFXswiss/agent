@@ -8,8 +8,9 @@
   place and an estimate; the place belongs to the task or session and is kept for the next request, `Place`), and a
   new VM is
   cloned from the slot's base of the ready work image and started (`.cpus`, `.memory`, `.disk`, `.ssh.localPort` = the
-  slot's pinned port, `.dns` = Cloudflare's public resolvers, reached through the tunnel). It is ready when the job
-  helper answers. A new VM keeps the person whose turn requested it (`triggered_by`, ADR-083 section 2): the operation's
+  slot's pinned port, `.dns` = Cloudflare's public resolvers, reached through the tunnel). Its disk is the larger of
+  the disk its cores give and the disk of the base it is cloned from (`_clone_disk`): Lima grows the disk of a clone
+  but never shrinks it. It is ready when the job helper answers. A new VM keeps the person whose turn requested it (`triggered_by`, ADR-083 section 2): the operation's
   acting user, or for a VM obtained implicitly by a tool call the session's acting user at that moment
   (`credentials.acting.stamp`).
 - **size: cores** (`agent_runner.vm_size`, rule E-84, ADR-1085): a work VM has N cores, a size of the device class's
@@ -141,7 +142,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import cached_property, partial
 from pathlib import Path
@@ -211,6 +212,8 @@ CALL_MARGIN = 5.0
 GUEST_MARGIN = 5.0
 GUEST_MAX = 33.0
 LIMA_REASON_LIMIT = 200
+GIB = 1024**3
+"""Bytes of a GiB (`Instance.disk_bytes` of `limactl list --json` in GiB, `_clone_disk`)."""
 _LIMA_MESSAGE = re.compile(r'\bmsg="((?:[^"\\]|\\.)*)"')
 _LIMA_PROBLEM = re.compile(r'^(?:time="[^"]*"\s+)?level=(?:fatal|error)\b')
 ANSWER_RESERVE = 3.0
@@ -2097,12 +2100,35 @@ class WorkVms:
         lima = self.deps.lima_for(probe.slot)
         lap = time.monotonic()
         base = await self.deps.base_for(probe.slot, probe.image)
+        probe = await self._clone_disk(lima, base, probe)
         await blocking(lima.clone, base, probe.lima_name, sets=self._sets(probe))
         lap = _lap(phases, "clone", lap)
         await blocking(lima.start, probe.lima_name)
         lap = _lap(phases, "boot", lap)
         await self._wait_ready(probe)
         _lap(phases, "ready", lap)
+
+    async def _clone_disk(self, lima: Lima, base: str, probe: WorkVm) -> WorkVm:
+        """The VM with the disk its clone gets: the larger of the disk its cores give (`probe.disk_gib`) and the disk of
+        the base it is cloned from (`Instance.disk_bytes`, read from Lima before every clone, never assumed).
+
+        Lima grows the disk of a clone but cannot shrink it: `limactl clone --set .disk` of less than the base's disk
+        fails ("shrinking the disk (50GiB --> 25GiB) is not supported", every start on class M5 devices on 2026-12-15).
+        This is a physical limit of Lima, not a policy (ADR-820). A row records the disk the VM really holds
+        (`disk_gib`), so the disk booking (`_disk_fits`, `records.disk_in_use`, `vm.records.disk_promised`) counts it; a
+        pool entry has no row before it is assigned (`_probe`). A base Lima does not list by name (a foreign name)
+        leaves the disk of the cores."""
+        try:
+            found = await blocking(lima.get, base)
+        except LimaError:
+            found = None
+        base_gib = 0 if found is None else math.ceil(found.disk_bytes / GIB)
+        if base_gib <= probe.disk_gib:
+            return probe
+        self.deps.log(f"runner.workvm clone_disk workvm_id={probe.id} cores_gib={probe.disk_gib} base_gib={base_gib}")
+        if probe.id != POOL_PROBE_ID:
+            await records.update(self.deps.db, probe.id, disk_gib=base_gib)
+        return replace(probe, disk_gib=base_gib)
 
     async def _boot(self, vm: WorkVm, phases: dict[str, float]) -> WorkVm:
         """Clone, start and wait for the `starting` row's VM (the cold path, empty pool or a larger size)."""

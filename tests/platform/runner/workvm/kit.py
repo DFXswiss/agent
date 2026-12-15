@@ -139,6 +139,12 @@ class FakeLima:
 
     def clone(self, source: str, name: str, *, sets: Sequence[str] = ()) -> None:
         self._check("clone")
+        base_gib = self.world.bases.get(source)
+        disk = next((int(item[len('.disk="') : -len('GiB"')]) for item in sets if item.startswith(".disk=")), None)
+        if base_gib is not None and disk is not None and disk < base_gib:
+            # as Lima 2.x: a clone's disk may grow, never shrink (2026-12-15, class M5)
+            detail = f'level=fatal msg="shrinking the disk ({base_gib}GiB --> {disk}GiB) is not supported"'
+            raise LimaError("lima_failed", "clone", returncode=1, detail=detail)
         self.world.sets[name] = list(sets)
         self.world.slot_of[name] = self.slot
         self.world.instances[name] = "Stopped"
@@ -161,6 +167,9 @@ class FakeLima:
         return existed
 
     def get(self, name: str) -> Instance | None:
+        if name in self.world.bases:  # a clone base: stopped, with its disk (never in a listing of the work VMs)
+            disk = self.world.bases[name] * 1024**3
+            return Instance(name=name, status="Stopped", dir="/x", cpus=4, memory_bytes=0, disk_bytes=disk, raw={})
         status = self.world.instances.get(name)
         if status is None:
             return None
@@ -503,6 +512,8 @@ class World:
     tmp: Path
     instances: dict[str, str] = field(default_factory=dict)
     sets: dict[str, list[str]] = field(default_factory=dict)
+    bases: dict[str, int] = field(default_factory=dict)
+    """Clone bases Lima knows by name, with their disk in GiB (`FakeLima.get`); a clone of less disk fails as in Lima."""
     slot_of: dict[str, int] = field(default_factory=dict)
     """The slot whose Lima home holds a cloned instance."""
     calls: list[tuple[str, int]] = field(default_factory=list)

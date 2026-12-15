@@ -85,6 +85,9 @@ The owner's words: „wir sollten die regel ändern, wer 12 Kerne kauft bekommt 
 Reason: a customer who buys all the cores of a device gets the device, and RAM no other VM can use is not left idle; the sizes 1, 2, 4 and 8 keep 2 GiB per core, so the price of 0.072 USD per core and hour and the rest of the offer do not change.
 The disk follows from the cores, is never chosen on its own and has no price of its own.
 Disk is not overbooked on a device of class M6: the sum of the disks of the VMs such a device hands out must fit on the device (class M5: D15).
+A clone never has less disk than the base it is cloned from, because Lima can grow the disk of a clone but cannot shrink it (13-work-vm.md §2).
+So a work VM whose cores give less than the 50 GiB of the work image's clone base keeps 50 GiB, as the owner ordered on 2026-12-15: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
+Its row records that disk, so the disk checks of the device count what the VM really holds.
 Reason: the owner's order „der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“.
 
 Why 15 GiB per package (measurements on the platform's Mac mini M6 on 2026-12-14):

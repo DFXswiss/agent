@@ -24,13 +24,25 @@ effect of its task, and every call that ended is counted for its task (`Moves.ca
 A body that is not `{pending_id, tool, arguments}` with a UUID, a known tool and valid arguments (`RULES`, and the
 combinations of `COMBINED`) is refused
 (`JournalRecordInvalid`); the journal moves on and the guest's call times out.
+
+Every call is answered within the time its guest waits (`guest_waits`: `wait_seconds`, default 30, plus 5 s, at most
+33 s, `agent_guest.mcp_tools._forward.workvm`), counted from the moment the runner took it, less `DELIVERY_S` for the
+answer's way to the guest. A call that has not ended by then is answered with the tool error `timeout` (`SLOW`) and
+goes on without its caller; its own result is not sent (the guest no longer waits for it) and its end is logged
+(`runner.workvm call_slow`, with its seconds). A guest gave up on a call it no longer knows (`404 not_found`, its
+pending call expired): that answer is late, logged once (`runner.workvm answer_late`) and never sent again. A guest
+that refuses the answer itself (`400 request_invalid`: its contracts do not take it) gets the tool error `unavailable`
+(`REFUSED`) instead, once, so the session is not left waiting; the refusal is logged with the guest's code and
+pointers (`runner.workvm answer_refused`). Only a guest that could not be reached is asked again (`ANSWER_ATTEMPTS`).
 """
 
 from __future__ import annotations
 
 import asyncio
 import re
+import time
 from collections.abc import Callable, Mapping
+from functools import partial
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -39,7 +51,7 @@ from agent_runner import vm_size
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.guestlink.errors import GuestError
+from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.mac.manager import NO_STOCK, Macs
 from agent_runner.mac.service import macs_for
 from agent_runner.operations.journal import storable
@@ -49,7 +61,7 @@ from agent_runner.sessions.moving import MOVING, effect_of, moves_of, session_mo
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.records import VmRow
 from agent_runner.workvm.browser import Browsers
-from agent_runner.workvm.manager import NOT_ENABLED, CallFailed, WorkVms
+from agent_runner.workvm.manager import GUEST_MARGIN, GUEST_MAX, NOT_ENABLED, CallFailed, WorkVms
 from agent_runner.workvm.service import browsers_for, workvms_for
 
 KIND = "workvm.call"
@@ -67,6 +79,31 @@ MAX_VAULT_ITEMS = 16
 MAX_SSH_KEYS = 4
 """The SSH keys of one `workvm_exec` job (`common.json#/$defs/vault_ssh_keys`, an answer bound of the job spec)."""
 ANSWER_ATTEMPTS = 3
+DEFAULT_WAIT_S = 30.0
+"""The `wait_seconds` a guest assumes when the call names none (`agent_guest.mcp_tools._forward.WORKVM_WAIT_SECONDS`)."""
+DELIVERY_S = 1.0
+"""The part of the guest's wait kept for the answer's way over the control socket (module docstring)."""
+SLOW = (
+    "The work VM call did not end within the time the session waits for it; it may still be working (HOT-60)."
+    " Do not repeat the call yet: for workvm_exec call workvm_status - a job with this command started, follow it with"
+    " workvm_output; if none is listed a minute later, nothing started and you may repeat the call. Another call may"
+    " be repeated after a minute."
+)
+"""The tool error `timeout` of a call that has not ended when its guest stops waiting (module docstring)."""
+REFUSED = "The answer of the work VM call could not be delivered to this session. Try again."
+"""The tool error `unavailable` that replaces an answer the guest refused (`400 request_invalid`)."""
+GONE = frozenset({"not_found"})
+"""Guest codes of a pending call it no longer knows: it expired, the guest gave up on it (a late answer)."""
+DONE = frozenset({"state_conflict"})
+"""Guest codes of a pending call that already has another answer: nothing to deliver."""
+
+
+def guest_waits(arguments: Mapping[str, Any]) -> float:
+    """How long the guest waits for the answer of a call: its `wait_seconds` (default `DEFAULT_WAIT_S`) plus
+    `GUEST_MARGIN`, at most `GUEST_MAX` (`agent_guest.mcp_tools._forward.workvm`, every work VM and browser tool)."""
+    wait = arguments.get("wait_seconds", DEFAULT_WAIT_S)
+    requested = float(wait) if type(wait) is int else DEFAULT_WAIT_S
+    return min(GUEST_MARGIN + requested, GUEST_MAX)
 
 
 def _text(value: object, low: int, high: int) -> bool:
@@ -392,6 +429,74 @@ class Calls:
         moved: bool = False,
         crowded: bool = False,
     ) -> None:
+        """The answer of one call within the time its guest waits (module docstring): the call's work (`_work`) runs
+        as its own task; one that has not ended by then is answered `timeout` (`SLOW`) and goes on without its caller,
+        its end logged (`call_slow`)."""
+        begun = time.monotonic()
+        work = asyncio.ensure_future(
+            self._work(env, session, tool=tool, arguments=arguments, refused=refused, moved=moved, crowded=crowded)
+        )
+        try:
+            done, _ = await asyncio.wait({work}, timeout=max(0.0, guest_waits(arguments) - DELIVERY_S))
+        except asyncio.CancelledError:  # the daemon ends: the call's work ends with it, as before the deadline
+            work.cancel()
+            raise
+        if done:
+            answer = work.result()
+        else:
+            answer = _error("timeout", SLOW)
+            self.tasks.add(work)
+            work.add_done_callback(partial(self._slow_end, env, pending_id, tool, begun))
+        await self._deliver(env, vm, pending_id, tool, answer, begun)
+
+    def _slow_end(self, env: Any, pending_id: str, tool: str, begun: float, work: asyncio.Task[Any]) -> None:
+        """A call answered `timeout` ended: its result is not sent (module docstring), only logged."""
+        self.tasks.discard(work)
+        seconds = round(time.monotonic() - begun, 1)
+        failed = None if work.cancelled() else work.exception()
+        error = "cancelled" if work.cancelled() else "none" if failed is None else type(failed).__name__
+        env.log(f"runner.workvm call_slow pending_id={pending_id} tool={tool} seconds={seconds} error={error}")
+
+    async def _deliver(
+        self, env: Any, vm: VmRow, pending_id: str, tool: str, answer: dict[str, Any], begun: float
+    ) -> None:
+        """Send the answer to the guest (module docstring): a late answer (`GONE`) and one already answered (`DONE`)
+        end it, a refused one is replaced by `REFUSED` once, only an unreachable guest is asked again."""
+        replaced = False
+        for attempt in range(ANSWER_ATTEMPTS):
+            try:
+                async with await env.client(vm) as client:
+                    await client.answer_pending(pending_id, answer)
+                return
+            except GuestRefused as error:
+                seconds = round(time.monotonic() - begun, 1)
+                if error.error in GONE:
+                    env.log(f"runner.workvm answer_late pending_id={pending_id} tool={tool} seconds={seconds}")
+                    return
+                if error.error in DONE:
+                    return
+                env.log(
+                    f"runner.workvm answer_refused pending_id={pending_id} tool={tool} status={error.status}"
+                    f" refusal={error.error} pointers={','.join(error.pointers) or '-'}"
+                )
+                if replaced:
+                    return
+                answer, replaced = _error("unavailable", REFUSED), True
+            except (GuestError, RunnerError) as error:
+                env.log(f"runner.workvm answer_failed pending_id={pending_id} attempt={attempt + 1} error={error.code}")
+                await asyncio.sleep(0.2 * (attempt + 1))
+
+    async def _work(
+        self,
+        env: Any,
+        session: LocalSession,
+        *,
+        tool: str,
+        arguments: Mapping[str, Any],
+        refused: str | None,
+        moved: bool,
+        crowded: bool,
+    ) -> dict[str, Any]:
         """The answer of one call (`spawn` counted it in `running` and judged the session's limit, `crowded`); a call
         that reached a VM (`moving.watch`, `moving.effect_of`) is counted as an effect of its task (`Moves.effect`: a
         count, so no clock of this host is compared with the store's time of a turn)."""
@@ -417,14 +522,7 @@ class Calls:
         finally:
             self.running[session.id] -= 1
             moves_of(env.context).call_ended(session.task_id)  # a release reads it around its scope
-        for attempt in range(ANSWER_ATTEMPTS):
-            try:
-                async with await env.client(vm) as client:
-                    await client.answer_pending(pending_id, answer)
-                return
-            except (GuestError, RunnerError) as error:
-                env.log(f"runner.workvm answer_failed pending_id={pending_id} attempt={attempt + 1} error={error.code}")
-                await asyncio.sleep(0.2 * (attempt + 1))
+        return answer
 
     async def _outcome(
         self, env: Any, session: LocalSession, tool: str, arguments: Mapping[str, Any]
