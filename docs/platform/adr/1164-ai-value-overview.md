@@ -208,6 +208,12 @@ The settings tables are not behind the switch in the database (the migration alw
   The settings read after these writes, with 125 000 tier assignment rows, took 9.6, 14.8, 16.6, 19.6 and 21.5 ms, none above 100 ms: it finds the newest row of each tier and subscription by probes of the primary key, not by reading their history.
   With the cap still at 1 000 the same code took 38.6, 49.1, 70.6, 155.3 and 249.9 ms for the largest body, eight requests above 100 ms, five of them in nothing but a full collection, because the median and a collection of 45 to 60 ms together pass 100 ms; so the cap is 500.
   The statements that find the newest rows are never prepared statements (`agent_hub.costs.value.NO_GENERIC_PLAN`): with a generic plan cached while the tables were nearly empty, the write of 100 assignments grew from 46 to 139 ms on average of 20 requests (single requests up to 394 ms) within 200 requests, while the table grew by 20 000 rows.
+- The owner decided on 2026-12-15 about the two causes above that single requests of these routes share with every route of the hub, the full collection of the hub process and the first request after a hub start, which verifies the platform log.
+  The decision in the owner's words: "Die zwei Ursachen (Speicherbereinigung, erste Anfrage nach Hub-Start) gelten als bestehende Verstösse von develop.
+  #1164 darf gemergt werden; halte den Entscheid in ADR-1164 fest.
+  Danach ist ein eigener Bugfix-PR für die zwei Ursachen erlaubt."
+  In English: the two causes count as existing violations of `develop`, this change may be merged with them, and a bug-fix pull request of its own for the two causes is allowed after it.
+  The decision covers these two causes and no other request above 100 ms; it adds no call to section 5 of [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md).
 - The subscription value moves when a price or a tier changes: it is computed at read time from the settings, nothing is stored per task.
 - A subscription removed today disappears from every earlier period, because its rows are no longer readable; the answer names this.
 - Contract change AI-VALUE: three new routes, the feature `ai_value` in `features` of `GET /v1/config`, the read logs `read.org.costs.value` and `read.org.costs.value.settings`, the audit action `org.ai_value_settings` and the six view types `costs.value…` of the UI health report (`contracts/enums/ui-views.json`).
