@@ -202,22 +202,30 @@ _SUBSCRIPTIONS = (
     " FROM found f JOIN hub.credential c ON c.id = f.id"
     " WHERE c.kind = 'claude_subscription' AND greatest(c.created_at, %(start)s) < %(until)s"
     " GROUP BY c.id, c.created_at, c.owner_id),"
-    f" {_SEGMENTS}"
-    " SELECT x.id, x.tier, x.created_at, x.by_use, x.served, x.owner, x.pool,"
-    " extract(epoch FROM (x.a_to - x.a_from)) * 1000000 AS active_us,"
+    f" {_SEGMENTS},"
+    " v AS MATERIALIZED (SELECT x.tier, x.a_from,"
     f" coalesce(sum(s.price::numeric * {_OVERLAP}) FILTER (WHERE s.price IS NOT NULL"
     " AND s.seg_to > x.a_from AND s.seg_from < x.a_to), 0) AS numerator,"
     " coalesce(bool_or(s.price IS NOT NULL AND s.seg_to > x.a_from AND s.seg_from < x.a_to), false) AS priced,"
     " coalesce(bool_or(s.seg_from = '-infinity' AND s.price IS NOT NULL AND s.valid_from > x.a_from"
     " AND s.seg_to > x.a_from), false) AS before_first"
-    " FROM x LEFT JOIN seg s ON s.tier = x.tier"
-    " GROUP BY x.id, x.tier, x.created_at, x.by_use, x.served, x.owner, x.pool, x.a_from, x.a_to"
+    " FROM (SELECT DISTINCT tier, a_from, a_to FROM x WHERE tier IS NOT NULL) x JOIN seg s ON s.tier = x.tier"
+    " AND ((s.seg_to > x.a_from AND s.seg_from < x.a_to) OR s.seg_from = '-infinity')"
+    " GROUP BY x.tier, x.a_from)"
+    " SELECT x.id, x.tier, x.created_at, x.by_use, x.served, x.owner, x.pool,"
+    " extract(epoch FROM (x.a_to - x.a_from)) * 1000000 AS active_us, coalesce(v.numerator, 0),"
+    " coalesce(v.priced, false), coalesce(v.before_first, false)"
+    " FROM x LEFT JOIN v ON v.tier = x.tier AND v.a_from = x.a_from"
 )
 """Every subscription the organization counts in the span (module docstring; `released` and `pooled`: `_released`)
 with its tier, its active time in microseconds, the sum of price x time of the prices in force in it (`numerator`,
 micro-USD x microseconds per month), whether a price was in force in it and whether its tier's first price was
 applied before it was set. The served ones are the subscriptions of `_EVER` with a slot in the span (`_SERVED_IN_SPAN`):
-two probes of an index per subscription that ever served the organization, whatever the number of its usage rows."""
+two probes of an index per subscription that ever served the organization, whatever the number of its usage rows. The
+prices are summed once per tier and start of the active time (`v`; all active times end at `until`), over the
+segments in force in it and the tier's first one, not once per subscription: with every subscription joined to every
+price of its tier, 505 subscriptions and 2 666 price rows took 195 ms. `v` is materialized, so a nested loop over the
+subscriptions reads its result instead of summing it again for each."""
 _TIER_PRICES = (
     f"WITH {_SEGMENTS}"
     " SELECT tier,"

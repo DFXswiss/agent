@@ -284,6 +284,41 @@ def test_a_use_mirror_counts_only_while_its_owner_is_an_active_member(ai: Value)
     assert _counted(ai, earlier) == {member: ("use", ai.scene.writer.id, False)}
 
 
+def _rows(plan: Any) -> list[float]:
+    """The rows every node of an `EXPLAIN (ANALYZE, FORMAT JSON)` plan produced, over all its loops."""
+    found = [plan["Actual Rows"] * plan["Actual Loops"]]
+    for child in plan.get("Plans", []):
+        found.extend(_rows(child))
+    return found
+
+
+def test_the_prices_are_summed_per_tier_not_per_subscription(ai: Value) -> None:
+    """The price history only grows (a row per change): the read sums the prices once per tier and start of the active
+    time, so no step of it joins every subscription to every price of its tier."""
+    top = ai.hour()
+    subs = [ai.subscription(top - 100 * H) for _ in range(60)]
+    for record in subs:
+        ai.use(record, ai.org)
+        ai.assign(record, "pro", top - 100 * H)
+    ai.costs.execute(
+        "INSERT INTO hub.subscription_tier_price (org_id, tier, valid_from, monthly_price_micro_usd, set_by)"
+        " SELECT %s, 'pro', %s - n * interval '1 minute', 20000000 + n, %s FROM generate_series(1, 600) n",
+        ai.org,
+        top,
+        ai.scene.admin.id,
+    )
+    body = ai.read(period="range", **{"from": format_time(top - 24 * H), "to": format_time(top)})
+    each = {row["cost_micro_usd"] for row in body["subscriptions"]}
+    assert len(body["subscriptions"]) == 60
+    assert len(each) == 1
+    span = periods.span(period="7d", start=None, end=None, bucket=None, tz=None, now=ai.costs.now())
+    params = value._params(UUID(ai.org), span, ai.costs.now(), {"released": [UUID(r) for r in subs], "pooled": []})
+    with ai.costs.hub.pool.connection() as connection, connection.transaction():
+        plan = connection.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + value._SUBSCRIPTIONS, params).fetchone()
+        assert plan is not None
+        assert max(_rows(plan[0][0]["Plan"])) <= 60 + 600 + 1, json.dumps(plan[0], indent=1)
+
+
 def test_a_subscription_counted_only_because_it_served(ai: Value) -> None:
     """A record the rule does not release - a member's own primary record, a former member's further record without a
     use mirror - counts for a span in which it served one of the organization's sessions (`served`), not for a span it
