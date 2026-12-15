@@ -131,9 +131,12 @@ def _entry(kind: str, label: str, meta: Json, body: Json, recipients: dict[str, 
             "info": b64u_encode(info),
             **{key: b64u_encode(value) for key, value in sorted(values.items())},
         }
-    return {"body_json": body_json(body).decode("utf-8"), "entry": entry, "header_canonical": canonical(header).decode(
-        "ascii"
-    ), "boxes": setups}
+    return {
+        "body_json": body_json(body).decode("utf-8"),
+        "boxes": setups,
+        "entry": entry,
+        "header_canonical": canonical(header).decode("ascii"),
+    }
 
 
 def build_deploy_mailbox() -> Json:
@@ -171,8 +174,8 @@ def build_deploy_mailbox() -> Json:
     )
 
     path = f"/v1/deploy-targets/{TARGET}/entries?after=17&limit=20"
-    get_text = mailbox.device_request_text("GET", path, TARGET, "2026-12-15T09:00:10Z", fixed("deploy/nonce/get", 16)
-                                           .hex(), b"")
+    get_nonce = fixed("deploy/nonce/get", 16).hex()
+    get_text = mailbox.device_request_text("GET", path, TARGET, "2026-12-15T09:00:10Z", get_nonce, b"")
     get_sig = sshsig.sign_ed25519(k["device_sig"], get_text, sshsig.NS_HUB)
     post_body = canonical(proposal["entry"])
     post_path = f"/v1/deploy-targets/{TARGET}/proposals"
@@ -183,7 +186,7 @@ def build_deploy_mailbox() -> Json:
     get_request = {
         "body": "",
         "method": "GET",
-        "nonce": fixed("deploy/nonce/get", 16).hex(),
+        "nonce": get_nonce,
         "path": path,
         "signature": sshsig.header_value(get_sig),
         "signature_armored": get_sig,

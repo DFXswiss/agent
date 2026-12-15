@@ -212,6 +212,9 @@ Private keys are passed as raw bytes (`*_sk`), public keys as raw bytes
   - Content (positive part): delegated agent access (11-agent-access.md section 3); `own_identity` (ADR-082): the delegation certificate (`cert.text` = `P‖"agent-cert\0"‖canonical({agent, gen, pub{kem,sig}, user, v})`, `cert.cert` = the user's signature, `cert.v` = 2, the current form of ADR-432;
     `cert_replacing` the same certificate in the form of ADR-082 with `v` = 1, still verified) and the user's anchor `user_anchor` (`info` = `P‖"agent-user\0"‖canonical({agent, user})`, inner AES-GCM under the bundle key of `r` with AAD = `info`, `plaintext` = `canonical({cert, kem, sig})`, `sealed`);
     negative ops `verify_cert` (`signer`, `cert`, `agent_id`, `pub`, `user_id`, `gen`, optional `versions`, default both) and `open_user` (`agent_kem_sk`, `secret`, `agent_id`, `user_id`, `sealed`).
+- File: `deploy-mailbox.json`
+  - Content (positive part): the deploy mailbox of ADR-849 section 3 (section `agent_hub/deploy/vectors.py`): the device keys and the target's reader key with their fingerprints, the device's SSHSIG signatures of a proposal, a status and two hub requests (`text`, armored and one-line `signature`), and one sealed entry of each kind (`proposal`, `signature`, `status`) with `header_canonical`, `body_json` and per box `ephemeral_sk`, `info`, `shared_secret`, `key` and `base_nonce`.
+    Negative ops `deploy_check_entry` (`entry`, `kind`, `target`, optional `now`), `deploy_open_entry` (`entry`, `recipient`, `kem_sk`), `deploy_verify_device_body` (`entry`, `reader_kem_sk`, `device_sig_pk`) and `deploy_verify_device_request` (the request fields, `signature`, `device_sig_pk`).
 
 ## Log vectors (CRY-02)
 
