@@ -3,6 +3,8 @@ catching up after an outage and retention on the fake clock (02-data-model.md se
 
 from __future__ import annotations
 
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -120,29 +122,55 @@ def test_the_cursor_skips_samples_seen_long_ago(hub: HubHarness) -> None:
     assert rollups(hub)[T0][1:3] == (3, 3.0)
 
 
-def test_a_pass_that_got_the_lock_after_a_later_cursor_starts_at_that_cursor(hub: HubHarness) -> None:
-    """Review 1 of #1279: PostgreSQL may hand the cursor row to a pass whose locking statement began before another
-    pass's transaction only after that pass committed a later cursor. The stored cursor ahead of the statement's time
-    stands for that: the pass takes it as its start (`rollup.STARTED`), so `received_through` of its rollups ends at
-    that cursor less `LATE_COMMIT_SECONDS`, not below, and the cursor does not move back."""
-    with hub.pool.connection() as connection:
-        found = connection.execute("SELECT statement_timestamp()").fetchone()
-        assert found is not None
-        ahead = found[0] + timedelta(minutes=4)
-        connection.execute(
-            "INSERT INTO hub.metric_rollup_cursor (id, received_through) VALUES (1, %s)"
-            " ON CONFLICT (id) DO UPDATE SET received_through = EXCLUDED.received_through",
-            (ahead,),
-        )
-    sample(hub, 0, cpu_ratio=1.0)  # received now: after the cursor less 300 s, so the pass touches its bucket
+def test_a_pass_that_waited_for_the_lock_starts_after_the_cursor_its_holder_committed(hub: HubHarness) -> None:
+    """Review 1 of #1279: a pass whose locking statement began before another pass committed a later cursor starts
+    after that cursor (`rollup.STARTED` after `rollup.LOCK`): the cursor does not move back, and `received_through` of
+    its rollups ends no earlier than that cursor less `LATE_COMMIT_SECONDS`."""
     run(hub)
+    sample(hub, 0, cpu_ratio=1.0)
+    passes: list[RollupPass] = []
+    with hub.pool.connection() as holder:
+        holder.execute("SELECT 1 FROM hub.metric_rollup_cursor WHERE id = 1 FOR UPDATE")
+        waiter = threading.Thread(target=lambda: passes.append(run(hub)))
+        waiter.start()
+        while True:  # the waiter's locking statement has begun and waits for the holder
+            row = holder.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()
+            assert row is not None
+            if row[0]:
+                break
+            time.sleep(0.01)
+        row = holder.execute(
+            "UPDATE hub.metric_rollup_cursor SET received_through = clock_timestamp() WHERE id = 1"
+            " RETURNING received_through"
+        ).fetchone()
+        assert row is not None
+        later = row[0]
+    waiter.join()
+    assert len(passes) == 1
     with hub.pool.connection() as connection:
-        through = connection.execute(
+        [(through,)] = connection.execute(
             "SELECT received_through FROM hub.metric_rollup WHERE entity_id = %s", (DEVICE,)
         ).fetchall()
-        cursor = connection.execute("SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1").fetchall()
-    assert through == [(ahead - timedelta(seconds=LATE_COMMIT_SECONDS),)]
-    assert cursor == [(ahead,)]
+        [(cursor,)] = connection.execute(
+            "SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1"
+        ).fetchall()
+    assert cursor > later
+    assert through >= later - timedelta(seconds=LATE_COMMIT_SECONDS)
+
+
+def test_a_cursor_ahead_of_the_clock_goes_back_to_it(hub: HubHarness) -> None:
+    """A cursor ahead of the database's clock (a clock stepped back) is replaced by the pass's start, so a sample
+    received after that pass is rolled up by the next one."""
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.metric_rollup_cursor (id, received_through)"
+            " VALUES (1, statement_timestamp() + interval '1 hour')"
+            " ON CONFLICT (id) DO UPDATE SET received_through = EXCLUDED.received_through"
+        )
+    run(hub)
+    sample(hub, 0, cpu_ratio=1.0)
+    run(hub)
+    assert rollups(hub)[T0][1:3] == (1, 1.0)
 
 
 def test_a_pass_after_an_outage_catches_up(hub: HubHarness) -> None:
