@@ -24,9 +24,8 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestUnauthorized
 from agent_runner.spawner import SpawnRefused
-from agent_runner.vm import capacity
+from agent_runner.vm import capacity, records
 from agent_runner.vm import pool as pool_module
-from agent_runner.vm import records
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import SELFTEST_SCRIPT, SELFTEST_SET, VmSettings, format_time, has_size, scrub_param
 from agent_runner.vm.records import GoldenRef, VmRow
