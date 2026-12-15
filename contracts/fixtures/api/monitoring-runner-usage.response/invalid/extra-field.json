@@ -1,0 +1,16 @@
+{
+  "from": "2026-12-14T10:00:00.000Z",
+  "to": "2026-12-14T11:00:00.000Z",
+  "step": 300,
+  "rollup": false,
+  "people": [],
+  "total": {
+    "people": 0,
+    "core_seconds": null,
+    "measured_seconds": 0,
+    "sessions": 0,
+    "workvms": 0,
+    "mean_cores": null
+  },
+  "names": []
+}
