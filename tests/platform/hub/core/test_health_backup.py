@@ -499,8 +499,8 @@ def test_read_status(tmp_path: Path) -> None:
 
 
 def test_read_status_refuses_a_fifo(tmp_path: Path) -> None:
-    """A FIFO without a writer would block a plain `open` for ever (and the thread pool `/v1/health` shares): it is
-    opened without waiting and refused as no regular file."""
+    """A FIFO without a writer would block a plain `open` for ever, and with it the job's worker thread of the event
+    loop's shared default executor: it is opened without waiting and refused as no regular file."""
     os.mkfifo(tmp_path / STATUS_FILE)
     assert read_status(tmp_path) is None
 
@@ -588,7 +588,7 @@ def job_context(directory: Path | None, clock: MovingClock) -> Any:
 
 
 def test_store_serves_a_state_for_60_seconds(tmp_path: Path) -> None:
-    """(c, e) A stored state is served for `CACHE_SECONDS` after its read ended, with the rest of that time to keep,
+    """A stored state is served for `CACHE_SECONDS` after its read ended, with the rest of that time to keep,
     and never later; a clock that went back serves nothing; one entry per directory."""
     assert backup.CACHE_SECONDS == 60
     store = StateStore()
@@ -614,12 +614,12 @@ def test_store_serves_a_state_for_60_seconds(tmp_path: Path) -> None:
 
 
 def test_store_before_the_first_read_is_unknown(tmp_path: Path) -> None:
-    """(f) Right after a start, before the job's first read ended, the answer is `unknown` with nothing to keep."""
+    """Right after a start, before the job's first read ended, the answer is `unknown` with nothing to keep."""
     assert StateStore().served(tmp_path, NOW) == Served(UNKNOWN_STATE, 0)
 
 
 def test_job_is_registered() -> None:
-    """(g) One job of the health area, discovered by the runner, every 15 s, its first run at once when the runner
+    """One job of the health area, discovered by the runner, every 15 s, its first run at once when the runner
     starts, and not `at_start`, so a hung mount never stops the start of the hub."""
     assert dict(discover(JOBS))["health"] == health_jobs.JOBS
     (job,) = health_jobs.JOBS
@@ -634,7 +634,7 @@ def test_job_is_registered() -> None:
 
 
 def test_job_stores_the_state(tmp_path: Path, states: StateStore) -> None:
-    """(a) Each run reads the file once and stores its state, timed from the end of the read; the route's answer
+    """Each run reads the file once and stores its state, timed from the end of the read; the route's answer
     changes only with a run."""
     clock = MovingClock()
     write_status(tmp_path, gauges())
@@ -651,7 +651,7 @@ def test_job_stores_the_state(tmp_path: Path, states: StateStore) -> None:
 def test_job_times_the_state_from_the_end_of_its_read(
     tmp_path: Path, states: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(a) A read that takes 20 s: the stored state counts from the end of the read, so it is served for the full
+    """A read that takes 20 s: the stored state counts from the end of the read, so it is served for the full
     60 s after it, and the rule judges the file at that end."""
     clock = MovingClock()
     write_status(tmp_path, gauges())
@@ -666,7 +666,7 @@ def test_job_times_the_state_from_the_end_of_its_read(
 
 
 def test_job_without_setting_reads_nothing(states: StateStore, monkeypatch: pytest.MonkeyPatch) -> None:
-    """(h) Without `AGENT_HUB_BACKUP_STATUS_DIR` the job reads no file and stores nothing."""
+    """Without `AGENT_HUB_BACKUP_STATUS_DIR` the job reads no file and stores nothing."""
 
     def no_read(directory: Path) -> None:
         raise AssertionError("read without a setting")
@@ -679,7 +679,7 @@ def test_job_without_setting_reads_nothing(states: StateStore, monkeypatch: pyte
 def test_job_an_error_of_the_read_is_unknown(
     tmp_path: Path, states: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(i) An exception of the read is the stored state `unknown`; the job itself never fails for it, so the runner
+    """An exception of the read is the stored state `unknown`; the job itself never fails for it, so the runner
     counts a successful run and goes on."""
 
     def broken(directory: Path) -> None:
@@ -694,7 +694,7 @@ def test_job_an_error_of_the_read_is_unknown(
 
 
 def test_a_hung_read_answers_unknown_then_its_late_result(tmp_path: Path, states: StateStore) -> None:
-    """(b) The read of the job hangs (simulated: no run while the clock moves): 60 s after the last read that ended,
+    """The read of the job hangs (simulated: no run while the clock moves): 60 s after the last read that ended,
     the answer is `unknown`, never the old `ok`; when the hung read ends, its state is stored and served from its
     end."""
     clock = MovingClock()
@@ -713,7 +713,7 @@ def test_a_hung_read_answers_unknown_then_its_late_result(tmp_path: Path, states
 
 
 def test_route_reads_only_the_store(tmp_path: Path, states: StateStore, monkeypatch: pytest.MonkeyPatch) -> None:
-    """(d) The route reads no file and starts no thread: it answers from the store, also while a read would hang."""
+    """The route reads no file and starts no thread: it answers from the store, also while a read would hang."""
     clock = MovingClock()
     write_status(tmp_path, gauges())
     context: Any = job_context(tmp_path, clock)

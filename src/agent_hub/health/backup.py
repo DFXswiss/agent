@@ -19,8 +19,8 @@ and the time to the state; `read_status` is the one bounded, non-blocking read o
 - `stale`: the last complete backup is older than `STALE_AFTER_SECONDS` (`last_success_too_old`) or there is none
   (`no_success_recorded`: absent or 0; a time beyond the calendar is `clock_skew` only);
 - `degraded`: fewer than `MIN_GENERATIONS` further full backups fit, or the headroom is below 0, also when the
-  estimates are absent or 0 (`space_low`), or the prunable space is absent and the space without it is below an
-  estimate that is present (`space_unknown`);
+  estimates are absent or 0 (`space_low`), or the prunable space is absent and the space without it is below the
+  next dump or below `MIN_GENERATIONS` full runs, each judged when its estimate is present (`space_unknown`);
 - `ok` otherwise. Several reasons may hold; the worst state wins (`SEVERITY`). Without free space or reserve there is
   no space verdict at all, without the estimate of the next full run (absent or 0) no generations and without that of
   the next dump (absent) no dump verdict; each such case lists `space_unknown` once, without changing the state. The
