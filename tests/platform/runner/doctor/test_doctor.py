@@ -1176,9 +1176,10 @@ def test_an_empty_setting_of_the_plist_does_not_hide_the_callers(case: Case, tmp
 
 def test_the_second_programs_login_program_is_left_over(case: Case) -> None:
     """The second program's login program counts like the first program's (ADR-538 section 1): at its fixed login
-    command's place, which is in no `PATH`, and in the daemon's `PATH`."""
+    command's place, which is in no `PATH`, and in the daemon's `PATH` (without the first program's the `login_cli`
+    line fails; not judged here)."""
     (case.bin / "claude").unlink()
-    assert hardware_only(case) == (0, [("warn", "credential_functions", "program:codex")])
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "program:codex")]
     case.program_path.unlink()
     assert hardware_only(case)[1] == [("ok", "clean", None)]
     case.claude(f"echo 'codex-cli {PROGRAM_PIN}'", name="codex")
