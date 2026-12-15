@@ -1149,12 +1149,20 @@ The real host is the only limit; there is no count of VM slots (ADR-364, `agent_
 memory plus its host share of 208 MiB; the host's real use is read with `vm_stat` as macOS counts it (anonymous less
 purgeable + wired + compressor pages; the file cache is free memory the OS gives back, ADR-953):
 
-    real room    = physical RAM − real use − base need − VMs admitted but not yet measured   (hard floor)
+    real room    = physical RAM − real use − base need − clones in flight − VMs still settling   (hard floor)
     promise room = MEMORY_OVERCOMMIT (2) × budget_mib − memory promised to every VM not stopped
+    room         = real room, up to the count ceiling max_vms     (with a reading, ADR-364 addendum of 2026-12-15)
     room         = min(real room, promise room)          (without a reading the promise is the real use)
 
+A VM settles while it boots, for the `START_S` (30 s) a booting VM holds its core in (§3.8) - a clone or restart, a warm pool VM added or handed to a session,
+a work, browser, test or CI VM started, resumed or handed over from its warm pool (`Admission.settling_mib`) - and a
+work VM pool entry while it boots: its guest has not touched its memory yet, so it counts with its whole memory and
+host share beside the reading, as long as the VM still holds its memory (deleted or stopped, it counts no more).
+With a reading, no more VMs run than `max_vms` (MEMORY_OVERCOMMIT × RAM in VMs of 2 GiB with their host share, the
+count the daemon's open files are sized for, `files.need`).
 A new VM fits when its memory plus host share fits into the room; what idle work VMs yield (§3.7) counts for a
-workgroup VM, not for the warm pool's refill.
+workgroup VM, not for the warm pool's refill - with a reading by their configured size, at most the real use, and once
+they gave way the workgroup VM's start reads the room again and is refused with `memory` when it is still short.
 Stopped VMs hold nothing (RAM is returned on stop; Spike A
 high-water-mark finding).
 Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
@@ -1163,7 +1171,8 @@ the room takes now (derived from the bytes; the free slots follow the RAM only, 
 **Disk (ADR-1085 D3, not overbooked on the sold class):** on a device of the sold class (`M6`) the disks of every VM of the device that is not deleted plus the disk of a new VM stay within the size of the VM volume less `HOST_DISK_RESERVE_GIB` = 40 GiB (`vm.capacity.disk_room_gib`).
 On a device of a class that is not sold (`M5`, the operator's own) there is no such bound and the disk checks of before stay: a clone needs the former 20 GiB of free disk, and the work VM quota counts the former disks (`vm_size.former_disk_gib`), so such a device holds at least as many VMs at once as before the packages (owner rule of 2026-12-14).
 Every VM counts: workgroup VMs in the pool, assigning, running, stopping or stopped, work, test, browser, login and CI VMs and work VM pool entries, each with 15 GiB per core; a workgroup VM row from before the packages counts with its former 20 GiB (`LEGACY_VM_DISK_GIB`).
-Clones and pool VMs in flight count until their row exists.
+A stopped workgroup VM cannot grow and counts only with the GiB its instance really allocated, at most its disk (`vm.capacity.booked_disk_gib`, ADR-1085 D3 addendum of 2026-12-15); its restart books the rest of its disk against the same room (`VmManager._restart_disk`), and an instance that cannot be measured counts with its whole disk.
+Clones and pool VMs in flight count until their row exists, and the growth a restart books counts until the restart ended, in the room of every area (`Admission.pending_disk`, which the work VMs' `disk_room_of` counts as well).
 The VM volume is the one of `$LIMA_HOME`, measured as its APFS container, which the volume of the work VM slot homes shares.
 The reserve covers what the host keeps on that volume: macOS (about 20 GB), the golden and work VM images (about 4 GiB each really used), the store, logs, context checkpoints and a macOS update.
 With it the smallest sold device, a Mac mini M6 with a 256 GB SSD (228 GiB), keeps 188 GiB, so its 12 packages of 15 GiB (180 GiB) always fit; an M5 Mac Studio with 1 TB (931 GiB) keeps 891 GiB, enough for 36 cores even at 24 GiB per core (864 GiB; the ratio of M5 is open, for the time being the one of M6).
@@ -1648,8 +1657,9 @@ use it up to 100 %.
   any more (Release 44, 2026-12-02: macOS counts briefly waiting threads of the virtualisation in it - load 38.1 on 36
   cores with 18 % idle - and it lags a minute, so the admission stayed shut for 13 minutes, then let four starts
   through in three seconds); the VM's RAM plus its host share fits into the room
-  of §3.4 - the memory the host really has free beyond its base need, and the bounded promise of the VMs of every kind
-  (ADR-364); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
+  of §3.4 - the memory the host really has free beyond its base need less the VMs still settling, up to the count
+  ceiling; without a reading also the bounded promise of the VMs of every kind (ADR-364 and its addendum of
+  2026-12-15); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
   licence, 16 §8.4) - the only fixed number; then the turn (above).
 - **Running work is never ended** to make room.
   What gives way: warm pool entries (they stay while the volume of the
@@ -1665,6 +1675,9 @@ use it up to 100 %.
   (`vm.lifecycle.SLOT_WAIT_S`, `runner.vm.slot_wait`), outside the workgroup's lock, so the workgroup's resumes and
   starts on a VM with room go on meanwhile (Release 44, 2026-12-02: a golden build refused three starts for 30 s with
   two-thirds of the RAM free).
+  A refusal `disk` by the disk booking (`disk_room_gib=`, §3.4) does not pass on its own and is not waited for (`vm.lifecycle.LastingRefusal`): the session fails at once (2026-12-15: a subagent waited 60 s for it and then ended as `failed`).
+  The hub places the next attempt of a main session; a refused child session ends `failed`, and a next attempt for it is the follow-up pull request 1310.
+  A start refused for capacity names the step and the resource in the `details` of its `session.status` event (`step` `vm`, `capacity`, `cause`; `sessions.failure.vm_details`).
   No host check of a new main session runs before it any more (§3.3, ADR-819 §8).
   Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
   `idle_cores= starting_cores= reserve_cores= need_cores= cores= source=` (cpu, a work, browser, test or CI VM only), `disk_free_mib= need_mib=` (disk), `need_mib= room_mib= room_now_mib= used_mib= promised_mib=
@@ -4838,7 +4851,8 @@ Pipeline for every `request_operation`:
    the migration check of a base that
    declares series reads the pull request's files with its `pull_requests` read (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
    `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`), with
-   `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it);
+   `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it; the
+   Ready rule of ADR-1298 reads the pull request, its comments and the trusted file with these and the read token);
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
    number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
    review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
@@ -4998,8 +5012,26 @@ Pipeline for every `request_operation`:
 - Type: `github.update_issue`
   - Steps: `PATCH /repos/{r}/issues/{n}` with the given fields only (`state_reason` with `state`; `labels` replaces all)
 - Type: `github.update_pull_request` (HOT-30)
-  - Steps: `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all) → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL call of the runner: REST cannot change the draft state;
-    `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close
+  - Steps: `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all)
+    → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL mutation of the runner, ADR-1298's allowlist: REST cannot change the draft state;
+    `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close;
+    `markPullRequestReadyForReview` only after the Ready rule passed once more right before it (`ready_rule.check`, ADR-1298: the trusted `.github/pr-guard.json`, then the A38 review comments of the head with `review_rule`; else `rights_denied` with `ready_rule=<code>` and the log line `runner.github ready_refused`) and under its permit (`ready_rule.permit`)
+- Type: Ready chokepoint of the GitHub client (ADR-1298, `ready_shapes`, `client.ReadyRefused`)
+  - Steps: before every write request, after the name rule: a GraphQL `query` that names `markPullRequestReadyForReview` (any case, any whitespace inside, aliased or beside other mutations), any write to the list of pull requests without `draft: true` and any other write to a path of pull requests with `draft` other than `true`
+    (a path of pull requests: one whose normalised reading of its percent escapes is as a whole `/repos/{o}/{r}/pulls[/{n}]` or `/repositories/{id}/pulls[/{n}]`, any case, with `/api/v3` or no prefix, `ready_shapes.pull_routes`; a path still escaped counts as a create)
+    are refused before they are sent, unless the permit of the Ready rule names exactly that pull request (its node id, `owner/name#n` of `/repos/{o}/{r}/pulls/{n}`),
+    and a REST create only under the CI controller's sealed release permit of exactly its repository, head and base, which `ready_shapes.release_permit` gives only for a release rule of the repository from its own branch (`ready_shapes.release_create`, 16-ci-runners.md section 18.2);
+    the query string of every write (of its path or URL and its `params`, every decoded reading, keys and values; `ready_shapes.query_refusal`, shared with `web.request`) refuses when it names either mutation, or `draft` other than `true` on a path of pull requests;
+    every GraphQL write whose query text contains `createPullRequest` or `revertPullRequest` anywhere (any case, also in a comment or a string) is refused and never permitted, draft or not: the platform opens pull requests over REST only;
+    a GraphQL mutation goes out only when every top-level field of every mutation of its document is on the allowlist of the mutations the runner sends (`ready_shapes.ALLOWED_MUTATIONS`: `convertPullRequestToDraft`, `markPullRequestReadyForReview` under the permit;
+    `ready_shapes.mutation_refusal`, read by `graphql_fields.mutation_fields`), judged only for a write to a GraphQL endpoint (`ready_shapes.graphql_path`: a last path segment `graphql` in any decoded reading, `/graphql` or `/api/graphql`, or a path still escaped)
+    and there for a query of `graphql_read` whose text contains the word `mutation`; a REST body that merely contains the word goes out; a document it cannot classify is refused;
+    an operation's refusal is `rights_denied` with `ready_rule=ready_not_permitted`;
+    `web.request` refuses the same shapes in its formal check on any host (`vaultuse.web.ready_refusal`),
+    and on a GitHub GraphQL endpoint (`ready_shapes.github_graphql`: `api.github.com` with `/graphql`, any host with `/api/graphql`, or a path still escaped) any mutation off the allowlist without the Ready mutation (`ready_shapes.web_mutation`), fail closed:
+    a body whose decoded texts or strict JSON do not read to the end (escapes left, a key twice, too deep, no JSON) is refused, and every query text of the parsed body is classified, whatever its raw text names;
+    on any GraphQL path of any host (`ready_shapes.graphql_path`) such a body is refused too, on any path a body nested too deep, and the three names are judged on the decoded strings and keys of a parsed body as well (`ready_shapes.web_body`);
+    on every other host and path (another service's GraphQL API, every REST write) only `createPullRequest`, `revertPullRequest` and `markPullRequestReadyForReview` in any text are refused
 - Type: `github.list_pull_requests`
   - Steps: `GET /repos/{r}/pulls?state&base&sort&direction&per_page&page` (one page; `next_page` from the `Link` header)
 - Type: `github.request_connection`

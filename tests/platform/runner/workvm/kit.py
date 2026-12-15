@@ -589,6 +589,8 @@ class World:
     holds: bool | None = None
     """`Deps.boundary_holds` (None: not given, `boundary` decides for the running VMs too)."""
     free_mib: int = 1_000_000
+    real_free_mib: int | None = None
+    """`Deps.real_free_memory_mib` (the room without settling VMs); None: the deps carry none."""
     image: str | None = "wp-t-wimg-1"
     image_tag: str | None = None
     """`Deps.image_tag`: the runner's own source tag (None: the image is not compared, HOT-60)."""
@@ -755,6 +757,10 @@ class World:
         async def free_memory_mib() -> int:
             return world.free_mib
 
+        async def real_free_memory_mib() -> int:
+            assert world.real_free_mib is not None
+            return world.real_free_mib
+
         async def sleep(seconds: float) -> None:
             world.sleeps.append(seconds)
             world.now += timedelta(seconds=seconds)
@@ -786,6 +792,7 @@ class World:
             volume_look=volume_look,
             volume_away_at=lambda: world.away_at,
             free_memory_mib=free_memory_mib,
+            real_free_memory_mib=None if world.real_free_mib is None else real_free_memory_mib,
             log=self.logs.append,
             sleep=sleep,
             scratch=self.tmp,

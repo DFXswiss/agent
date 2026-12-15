@@ -7,6 +7,7 @@ the `operation.finished` notifier."""
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,15 @@ import pytest
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations import records, register
-from agent_runner.operations.extensions import OPERATION_ERROR_CODES, OperationContext, OperationFailed, known_code
+from agent_runner.operations.extensions import (
+    OPERATION_ERROR_CODES,
+    CheckFailed,
+    OperationContext,
+    OperationFailed,
+    PrecheckRequest,
+    PrecheckResult,
+    known_code,
+)
 from agent_runner.operations.pipeline import clean_error
 
 from ..reconcile.rig import Rig, seal
@@ -81,7 +90,15 @@ def test_a_locally_rejected_operation_is_never_executed_even_if_the_hub_accepts_
         assert items[1][1]["error_code"] == "params_invalid"
         assert items[1][1]["result_event_id"] == items[0][1]["header"]["id"]
         assert any("hub_contradiction" in line for line in kit_.lines)
-        await kit_.kit.pushed_events()
+        # the failed result event keeps the refusal's message (ADR-1145 addendum) and its pointers
+        [(header, result)] = await kit_.kit.pushed_events()
+        assert header["kind"] == "operation.result"
+        assert result["error"] == {
+            "code": "params_invalid",
+            "retryable": False,
+            "message": op.answer["error"]["message"],
+            "pointers": ["/params/title"],
+        }
 
     run(rig, body)
 
@@ -358,21 +375,100 @@ def test_executor_codes_and_messages_outside_the_contract_are_replaced(rig: Rig)
         assert op.answer == {
             "operation_id": op.id,
             "status": "failed",
-            "error": {"code": "upstream_error", "retryable": False},
+            # the message is made conforming, never dropped (ADR-1145 addendum of 2026-12-15)
+            "error": {"code": "upstream_error", "retryable": False, "message": "Zu viele Anfragen ? sp?ter"},
         }
         await kit_.kit.pushed_events()  # contract-valid result event and transition
 
     run(rig, body)
 
 
+def test_an_executor_failure_without_a_message_names_its_code(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        async def silent(ctx: OperationContext) -> dict[str, Any]:
+            raise OperationFailed("timeout")
+
+        kit_ = await setup(env, executors={"task.set_title": silent})
+        sid = await kit_.session()
+        op = await kit_.run(sid, "task.set_title", {"title": "x"})
+        assert op.answer is not None
+        assert op.answer["error"] == {
+            "code": "timeout",
+            "retryable": False,
+            "message": "The operation failed with the code timeout.",
+        }
+        await kit_.kit.pushed_events()
+
+    run(rig, body)
+
+
+def test_a_pre_check_refusal_outside_the_contract_keeps_its_words(rig: Rig) -> None:
+    """Review 1 of #1293: a pre-check's `CheckFailed` with a non-ASCII sentence reaches the session with its words, the
+    characters outside printable ASCII replaced, never as a bare code or the generic text."""
+
+    async def body(env: Any) -> None:
+        async def refuse(_request: PrecheckRequest) -> PrecheckResult:
+            raise CheckFailed("params_invalid", message="Ungültige Parameter: “title”.")
+
+        runs: list[str] = []
+
+        async def record(ctx: OperationContext) -> dict[str, Any]:
+            runs.append(ctx.operation.id)
+            return {}
+
+        kit_ = await setup(env, executors={"task.set_title": record}, prechecks={"task.set_title": refuse})
+        sid = await kit_.session()
+        op = await kit_.run(sid, "task.set_title", {"title": "x"})
+        assert runs == []
+        assert op.answer is not None
+        assert op.answer["error"] == {"code": "params_invalid", "message": "Ung?ltige Parameter: ?title?."}
+
+    run(rig, body)
+
+
 def test_clean_error_keeps_only_contract_members() -> None:
     error = {"code": "nope", "message": "x" * 2000, "pointers": "/a", "retryable": "yes", "extra": 1}
-    assert clean_error(error) == {"code": "upstream_error"}
+    assert clean_error(error) == {"code": "upstream_error", "message": "x" * 1021 + "..."}
     assert clean_error({"code": "timeout", "message": "M.", "pointers": ["/a"], "retryable": True}) == {
         "code": "timeout",
         "message": "M.",
         "pointers": ["/a"],
         "retryable": True,
+    }
+
+
+REFUSED_TEXT = "The operation was refused with the code params_invalid; nothing was done."
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (None, REFUSED_TEXT),
+        ("", REFUSED_TEXT),
+        ("  \n\t ", REFUSED_TEXT),
+        (7, REFUSED_TEXT),
+        ("Ungültige Parameter: “repo”.", "Ung?ltige Parameter: ?repo?."),
+        ("line one\nline two", "line one?line two"),
+        ("é" * 2000, "?" * 1021 + "..."),
+        ("y" * 1024, "y" * 1024),
+        ("y" * 1025, "y" * 1021 + "..."),
+    ],
+)
+def test_a_refusal_always_names_its_reason(message: object, expected: str) -> None:
+    """The production incident of 2026-12-15: a refusal whose message the contract did not allow answered a bare
+    code. Every error object now carries a message within `contracts/ops/objects.json#/$defs/error`."""
+    error = clean_error({"code": "params_invalid", "message": message})
+    assert error == {"code": "params_invalid", "message": expected}
+    objects = json.loads((CONTRACTS / "ops" / "objects.json").read_text(encoding="utf-8"))
+    rule = objects["$defs"]["error"]["properties"]["message"]
+    assert re.fullmatch(rule["pattern"], expected)
+    assert rule["minLength"] <= len(expected) <= rule["maxLength"]
+
+
+def test_an_original_that_failed_without_a_message_names_its_code() -> None:
+    assert clean_error({"code": "timeout"}, refused=False) == {
+        "code": "timeout",
+        "message": "The operation failed with the code timeout.",
     }
 
 

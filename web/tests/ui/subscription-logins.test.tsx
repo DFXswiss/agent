@@ -362,7 +362,10 @@ describe('SubscriptionCard', () => {
     expect(within(primary).queryByTestId('subcard.login')).toBeNull();
     expect(within(primary).queryByTestId('subcard.actions')).toBeNull();
     expect(within(primary).getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
+    // the address of its account; one that does not open says nothing of it
+    expect(within(primary).getByTestId('subcard.email')).toHaveTextContent('team@example.com');
     const broken = screen.getByTestId(`subcard.${other}`);
+    expect(within(broken).queryByTestId('subcard.email')).toBeNull();
     expect(broken).toHaveTextContent('Subscription');
     expect(within(broken).getByTestId('subcard.status')).toHaveAttribute('data-status', 'unverifiable');
     // the state in a word; its long explanation, its code and the catalog's text of it are a detail on request
@@ -383,6 +386,13 @@ describe('SubscriptionCard', () => {
     await waitFor(() => expect(screen.queryByTestId(`subcard.${other}`)).toBeNull());
   });
 
+  it('says that the address of a subscription is unknown when its record names none', async () => {
+    await page({ seed: async (hub) => void (await hub.add(A, body({ email: null }), { primary: true })) });
+    const card = await screen.findByTestId(`subcard.${A}`);
+    expect(within(card).getByTestId('subcard.email')).toHaveTextContent('e-mail unknown');
+    expect(within(card).getByTestId('subcard.email')).toHaveAttribute('data-known', 'no');
+  });
+
   it('offers nothing for a subscription not checked yet', async () => {
     // ADR-091 section 1: an author the logs do not name while a log is missing gets no verdict, no change, no removal
     const ghost = '0190f000-0000-7000-8000-0000000000c8';
@@ -395,6 +405,7 @@ describe('SubscriptionCard', () => {
     const card = await screen.findByTestId(`subcard.${ghost}`);
     expect(within(card).getByTestId('subcard.status')).toHaveAttribute('data-status', 'unchecked');
     expect(within(card).getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/);
+    expect(within(card).queryByTestId('subcard.email')).toBeNull();
     expect(within(card).getByTestId('subcard.state')).toHaveAttribute('data-tone', 'neutral');
     fireEvent.click(within(card).getByTestId('subcard.details.toggle'));
     expect(within(card).getByTestId('subcard.status.long')).toHaveTextContent('look again later');

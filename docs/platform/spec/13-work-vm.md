@@ -1023,6 +1023,8 @@ machine-id at first boot (cloud-init new instance-id).
   The tool waits within its `wait_seconds`; a queued request answers `unavailable` with "capacity
   queue" text and keeps the place.
 - Disk of the device (built, ADR-1085 D3, only on the sold class `M6`): the disks of every VM of the device that is not deleted - workgroup VMs, work, test, browser, login and CI VMs and the entries of both warm pools, stopped ones included - plus the request stay within the VM volume less `HOST_DISK_RESERVE_GIB` (40 GiB, 05-runner.md §3.4, `vm.capacity.disk_room_gib`, `Deps.disk_room_gib`).
+  A stopped workgroup VM counts only with what its instance really allocated (ADR-1085 D3 addendum of 2026-12-15); a work VM counts with its whole disk.
+  The workgroup VMs' disk in flight counts as well: a restart's growth and a clone before its row (`Admission.disk_in_flight`).
   A device of class `M5` (the operator's own) has no such bound, and its quota below counts every VM with the disk of its former size (50 GiB up to 4 cores, 100 up to 8, 200 above), so it holds as many work VMs as before.
   A request that does not fit waits like RAM, and a ready pool entry or the oldest stopped work VM gives its disk back first.
 - Disk quota (built): with `WORKVM_DISK_QUOTA_GIB` set (to the `--quota-gib` of the installation; 0 = not checked), the
@@ -1079,9 +1081,10 @@ machine-id at first boot (cloud-init new instance-id).
   But a device with VMs in its queue (`vms_queued`
   above 0 or the reason `queued`) is *strained* and gets no new session while another eligible device is not strained
   (ADR-819 §5 point 8, ADR-910); the work of the tasks already on it stays there unless ADR-631 moves them.
-- Scale: one device holds as many work VMs as its measured room admits (ADR-364: the RAM above the reserve with the
-  bounded overcommit, less what the workgroup VMs hold); more parallel agents need more execution devices (ADR-059
-  decision 11).
+- Scale: one device holds as many work VMs as its measured room admits (ADR-364 and its addendum of 2026-12-15: the
+  RAM really free above the reserve less the VMs still settling, within the device's count of VMs and its slot accounts;
+  without a measurement the bounded overcommit, less what the workgroup VMs hold); more parallel agents need more
+  execution devices (ADR-059 decision 11).
 - Installed slots (HOT-45): the daemon offers the slot accounts that exist, from `wvm00` on, up to what the admission
   could admit.
   A device installed with fewer accounts than its RAM holds (an older installation) works with those and logs

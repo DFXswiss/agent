@@ -39,6 +39,13 @@ parent's device has not announced it (`outdated_for_setting`), that `subagent.re
 (`model_not_allowed`, no child), and for a parent whose device announced it the candidates are
 judged for the feature (`_for_setting`), so such a child placed elsewhere goes only to a device that announced it.
 
+**The minimum runner version** (KONZEPT E-89, ADR-1299): a device whose running runner is below the minimum runner
+version is no candidate (`agent_hub.scheduler.load.candidates`), and a parent device below it (`below_minimum`) is
+never the child's device, also not as the fallback, for a child bound to its parent or for a parent without
+`capacity.move`: such a child goes only to another candidate that announced `capacity.move` (when the parent's device
+announced it too), else `device_for` answers None and the registration denies the request
+(`agent_hub.operations.register.CHILD_VERSION_REFUSAL`).
+
 The terms are those of ADR-631 section 1 as ADR-819 amended it (`agent_hub.capacity.room`), never judged a second
 time here:
 
@@ -61,6 +68,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.capacity import room as capacity_room
+from agent_hub.device import runner_version
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, TASK_MODEL, announced, outdated_devices
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import NOT_STRAINED, Candidate, room_key
@@ -121,6 +129,13 @@ def outdated_for_setting(connection: Connection, device: UUID) -> bool:
     return not announced(connection, device, MODEL_ACCESS_ORDER)
 
 
+def below_minimum(connection: Connection, device: UUID) -> bool:
+    """The device's running runner is below the minimum runner version or named none (KONZEPT E-89,
+    `agent_hub.device.runner_version`): no child starts there; `device_for` places it on another device or answers
+    None."""
+    return runner_version.device_below(connection, device)
+
+
 def _for_setting(connection: Connection, found: list[Candidate]) -> list[Candidate]:
     """The candidates for a child that takes the subagent setting: a device that has not announced
     `model.access_order` counts with `runs_model` False, like one without `task.model` for a task's model
@@ -146,8 +161,12 @@ def device_for(
         return None
     if setting and outdated_for_setting(connection, parent_device):
         return None
+    # KONZEPT E-89: a parent device below the minimum runner version takes no child, also not as a fallback
+    old = below_minimum(connection, parent_device)
     if _bound(connection, task) or not announced(connection, parent_device, CAPACITY_MOVE):
-        return parent_device  # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6)
+        # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6): the child stays with its parent,
+        # or, on a parent below the minimum runner version, is refused
+        return None if old else parent_device
     # only devices that run the task's program (ADR-1027, `load.with_runtime`): the parent's device runs it already
     found = load.for_model(
         connection,
@@ -166,4 +185,4 @@ def device_for(
     for item, _fit in judged:
         if item.device_id != own and item.device_id not in older and room(connection, item, now):
             return UUID(item.device_id)
-    return parent_device
+    return None if old else parent_device

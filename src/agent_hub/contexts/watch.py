@@ -1108,6 +1108,33 @@ def untold(
     return found
 
 
+_SINCE = (
+    f"CASE WHEN w.state = 'conflict' THEN {_CONFLICT_AT} WHEN w.state IS NOT NULL THEN w.checked_at"
+    " ELSE l.created_at END"
+)
+"""`_since` in SQL: the time an `_UNTOLD` row counts from, by its basis (`_basis`)."""
+_UNTOLD_COUNT = (
+    f"SELECT count(*) FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
+    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
+    " LEFT JOIN hub.session ts ON ts.id = w.told_session_id"
+    f" WHERE l.wg_id = %(wg)s AND {_OPEN} AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
+    " AND w.state IS DISTINCT FROM 'closed'"
+    f" AND NOT (w.state IS NOT DISTINCT FROM 'conflict' AND {_TOLD} IS NOT DISTINCT FROM w.conflict_key)"
+    f" AND {_SINCE} <= %(bound)s"
+)
+"""The number of the links of a workgroup `_untold` shows: the rows of `_UNTOLD` for the whole workgroup with its two
+decisions (a told conflict is none; `since` past the bound) in SQL, without the newest main session and the device's
+presence, which decide only the reason."""
+
+
+def untold_count(connection: Connection, wg_id: UUID, *, now: datetime) -> int:
+    """How many links of the workgroup are `untold` (`untold` over every link of the workgroup would show that many) in
+    one aggregate, for `counts` of the open list (`agent_hub.contexts.store.open_counts`, ADR-1191 section 6): the
+    figure never reads every link's facts and reason one by one."""
+    found = connection.execute(_UNTOLD_COUNT, {"wg": wg_id, "bound": now - timedelta(seconds=BOUND_S)}).fetchone()
+    return int(cast(tuple[int], found)[0])
+
+
 def tasks_untold(connection: Connection, task_ids: Sequence[UUID | str], *, now: datetime) -> set[UUID]:
     """The tasks of `task_ids` of which a link they watch (their own or one they adopted) is in a stored `conflict`
     past the bound (`_untold`), in one query for all of them (ADR-1191; `agent_hub.attention.store.refresh_all`): the
