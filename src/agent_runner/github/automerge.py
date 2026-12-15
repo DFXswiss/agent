@@ -190,9 +190,12 @@ A protected base or a rule or gate that does not hold is `refused` `rights_denie
 `merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the device
 call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and the `merge_method` the hub ordered, with the
 merge account (`MERGE_TYPE` scope); GitHub's `405` is `refused` `rights_denied`, `409` `refused` `merge_outdated`, any
-other failure `refused` `upstream_error` (`github_not_connected` when the account cannot be opened) - unless GitHub then
-reports the pull request merged at the ordered head (`merged`), or cannot be read at all (the row keeps no outcome and
-is settled like a row the daemon stopped in). Any failure before
+other failure `refused` `upstream_error` (`github_not_connected` when the account cannot be opened). A failure that may
+have lost GitHub's answer (a timeout, a `5xx`, an answer out of form) is never `refused` on the first read: when GitHub
+then reports the pull request merged at the ordered head it is `merged`, else the row keeps no outcome (`UNSETTLED`) and
+is settled like a row the daemon stopped in, on a later round and never in the round of the call - GitHub may complete
+the merge moments later; whether it did is decided by the hub's next order and the pull request, never by a timer of
+the device (ADR-820). Any failure before
 the call - the lock's bounded wait ran out, the base or a check did not read - is `outdated` and nothing is called (no
 refusal of the head). The outcome is kept until the hub took the
 report that carried it (`outcome_of`, `acknowledge`); a row the daemon stopped in during the merge call is settled by
@@ -290,6 +293,9 @@ MAX_APPROVALS = 100
 MAX_COMMITS = 250
 """GitHub lists at most this many commits of a pull request: a list that long may be cut (`criteria` false)."""
 MERGED, REFUSED, OUTDATED = "merged", "refused", "outdated"
+UNSETTLED = "unsettled"
+"""What `carry_out` answers for an attempt whose merge call's answer was lost and that GitHub does not report merged
+at the ordered head yet: its row keeps no outcome, and `outcome_of` settles it on a later round, never this one."""
 REFUSALS: Mapping[int | None, str] = {405: "rights_denied", 409: "merge_outdated"}
 """GitHub's refusals of the merge call as `github.merge` passes them on (`merge._put`); any other is
 `upstream_error`."""
@@ -1755,8 +1761,9 @@ async def carry_out(
     read: Callable[[], Awaitable[Read | None]] | None = None,
 ) -> str | None:
     """Carry out the attempt the hub ordered (module docstring, "Attempt"); its outcome, None when this device carried
-    it out before or when the merge call's answer was lost and GitHub cannot tell yet whether it merged (the row then
-    keeps no outcome until `outcome_of` settles it). `read`: the facts' reader (`facts_of`)."""
+    it out before, `UNSETTLED` when the merge call's answer was lost and GitHub does not report the pull request merged
+    at the ordered head yet (the row then keeps no outcome until `outcome_of` settles it on a later round).
+    `read`: the facts' reader (`facts_of`)."""
     if not await begin(env, target, attempt):
         return None
     reader = read or (lambda: facts_of(env, target, order))
@@ -1772,16 +1779,19 @@ async def carry_out(
         outcome, code = OUTDATED, None
     lost = outcome == REFUSED and code == "upstream_error" and seen
     merged = await merged_now(env, target, order, attempt.head_key) if lost else False
-    if merged is None:
-        # the merge call was made, its answer was lost and GitHub cannot be read now: whether it merged is unknown, so
-        # the row keeps no outcome, like a row the daemon stopped in, and `outcome_of` settles it from the pull request
-        # once GitHub reads again (never `refused`: GitHub may have merged, and that merge needs its `merged` row)
+    if lost and not merged:
+        # the merge call was made and its answer was lost or out of form, and GitHub does not report the pull request
+        # merged at the ordered head - or cannot be read - right now: GitHub may still complete the merge moments
+        # later, so this first read decides nothing. The row keeps no outcome, like a row the daemon stopped in, and
+        # `outcome_of` settles it from the pull request on a later round, when the hub's next order or the pull request
+        # itself decides: `merged` at the ordered head, else `outdated` - never `refused`, since a merge needs its
+        # `merged` row and GitHub refused nothing the device saw
         env.log(f"runner.github auto_merge session_id={target.session_id} outcome=unsettled code=-")
-        return None
+        return UNSETTLED
     if merged:
         # the merge call was made, but its answer was lost or out of form while GitHub merged the pull request at
         # exactly the ordered head: the outcome is the merge, so the hub writes its `merged` audit row (a merge without
-        # that row is a defect); a merge of another head stays `refused`
+        # that row is a defect)
         outcome, code = MERGED, None
     await finish(env, attempt.id, outcome, code)
     env.log(f"runner.github auto_merge session_id={target.session_id} outcome={outcome} code={code or '-'}")
@@ -1838,16 +1848,21 @@ async def merged_now(env: SessionEnv, target: Target, order: Order, head_key: st
     return prnotice.head_key(target.keys.head, head_sha=sha, tag=target.tag) == head_key
 
 
-async def outcome_of(env: SessionEnv, target: Target, order: Order | None) -> dict[str, Any] | None:
+async def outcome_of(
+    env: SessionEnv, target: Target, order: Order | None, *, unsettled: str | None = None
+) -> dict[str, Any] | None:
     """The oldest outcome of the link the hub has not taken yet, as the report carries it; a row without an outcome (the
-    daemon stopped during its merge call) is settled first by the pull request (`merged_now`) - None while that cannot
-    be read."""
+    daemon stopped during its merge call, or the call's answer was lost) is settled first by the pull request
+    (`merged_now`) - None while that cannot be read, and None for the attempt `unsettled`, whose answer was lost in this
+    very round: GitHub may still complete its merge, so the round after, on the hub's next order, settles it."""
     async with env.transaction() as conn:
         cur = await conn.execute(UNREPORTED, target.key)
         row = await cur.fetchone()
     if row is None:
         return None
     ident, outcome, code = str(row[0]), row[1], row[2]
+    if outcome is None and ident == unsettled:
+        return None
     if outcome is None:
         # the head of the attempt when the order still names it, so only a merge of exactly that head is its outcome
         ordered = order.attempt if order is not None and order.attempt is not None else None
@@ -1875,17 +1890,20 @@ async def item(
     hub's `tell` means and the source of a red guard)."""
     order = order_of(raw)
     found = None
+    unsettled = None
     if order is not None:
         if order.pending is not None:
             await unbegun(env, target, order.pending)
         elif order.attempt is not None:
-            await carry_out(env, target, order, order.attempt)
+            if await carry_out(env, target, order, order.attempt) == UNSETTLED:
+                unsettled = order.attempt.id  # settled on a later round only (`outcome_of`)
         if order.pending is None and order.identity_id is not None:
             found = await facts_of(env, target, order)
     if found is not None and heads is not None:
         source = found.facts.get("guard_source")
         heads[target.key] = (str(found.facts["head_key"]), found.head_sha, None if source is None else str(source))
-    return {"facts": None if found is None else found.facts, "attempt": await outcome_of(env, target, order)}
+    attempt = await outcome_of(env, target, order, unsettled=unsettled)
+    return {"facts": None if found is None else found.facts, "attempt": attempt}
 
 
 # -- the orders of the answer: the light checks and the notice to the task ---------------------------------------------
@@ -1985,12 +2003,13 @@ TELL_TEXTS: Mapping[str, str] = {
         " its merge."
     ),
     "refused": (
-        "GitHub refused the hub's merge of pull request {repo}#{number} at head {head} ({code}). The hub orders it"
+        "{refuser} refused the hub's merge of pull request {repo}#{number} at head {head} ({code}). The hub orders it"
         " again on new facts of the head and stops after three refusals."
     ),
     "stopped": (
-        "The hub stopped merging pull request {repo}#{number} at head {head} after three refused merges ({code}). A"
-        " person decides now: once the cause is fixed, a person sets the pull request's auto-merge again or merges it."
+        "The hub stopped merging pull request {repo}#{number} at head {head} after three refused merges ({code}); the"
+        " last refusal came from {refuser_lower}. A person decides now: once the cause is fixed, a person sets the pull"
+        " request's auto-merge again or merges it."
     ),
     "readied": (
         "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), so the hub had the"
@@ -2038,6 +2057,19 @@ GUARD_TEXTS: Mapping[str, str] = {
     "approval": "the approval gate's check run agent/approval is red",
 }
 """The reason `guard` by the fact `guard_source` of the head (module docstring, "Finished")."""
+REFUSERS: Mapping[str, str] = {
+    "upstream_error": "GitHub",
+    "github_not_connected": "The device (the workgroup's merge account could not be opened)",
+    "rights_denied": (
+        "GitHub's rules (405) or the device's own check right before the merge call (a protected base, the merge"
+        " criteria, the text, the reviews or the light checks)"
+    ),
+    "merge_outdated": "GitHub (409, the head moved) or the device's own migration check against the base",
+}
+"""Who refused a merge, by the refusal code of the outcome (`REFUSALS`, `CHECK_REFUSALS`, `merge_checks`): a code
+both GitHub's answer and the device's own check give names both."""
+UNKNOWN_REFUSER = "GitHub or the device's own check right before the merge call"
+"""Who refused a merge whose code `REFUSERS` does not know."""
 UNKNOWN_HEAD = "the head the hub decided on (this device did not read it)"
 """The head of a notice whose head this device did not read (`tell_text`): the notice is handed all the same."""
 
@@ -2056,7 +2088,17 @@ def tell_text(tell: object, repo: str, number: int, head: str | None, guard_sour
     shown = UNKNOWN_HEAD if head is None else head
     workflow = _field(tell, "workflow")
     named = workflow if isinstance(workflow, str) and WORKFLOW_RE.fullmatch(workflow) else "of the CI gate"
-    return template.format(repo=repo, number=number, head=shown, code=code or "no code", reason=words, workflow=named)
+    refuser = REFUSERS.get(str(code), UNKNOWN_REFUSER)
+    return template.format(
+        repo=repo,
+        number=number,
+        head=shown,
+        code=code or "no code",
+        reason=words,
+        workflow=named,
+        refuser=refuser,
+        refuser_lower="the" + refuser[3:] if refuser.startswith("The ") else refuser,
+    )
 
 
 async def unopened_item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any] | None:

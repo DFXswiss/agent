@@ -270,9 +270,9 @@ The client never merges.
 Report the pull request as completed only after the merge is verified.
 
 Auto-merge ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"): the hub - not a session and not a model - merges every finished pull request into an allowed base (`develop`) by itself, by default, with the organization's separate merge account.
-Finished means, on exactly its current head: Review 1 and Review 2 without a defect, every check that ran (the light checks included), no conflict, no draft and no draft hold, no current change request, a pull request text that keeps the rule of CONTRIBUTING.md, and every other condition of ADR-695 §3.
+Finished means, on exactly its current head: Review 1 and Review 2 without a defect, checks that ran on it and all passed (the light checks among them), no conflict, no draft and no draft hold, no current change request, a pull request text that keeps the rule of CONTRIBUTING.md, and every other condition of ADR-695 §3.
 Both review comments name exactly that head and report the integer defects 0; every check of the head and of GitHub's merge commit ran and concluded success, so a skipped, neutral or cancelled check fails and a head on which nothing ran does not pass.
-The hub merges with the method the base allows (a merge commit, else a squash; DFXswiss/agent: a squash) and tells the task's session when it merged, when GitHub refused it, and why a finished head cannot be merged.
+The hub merges with the method the base allows (a merge commit, else a squash; DFXswiss/agent: a squash) and tells the task's session when it merged, when GitHub or the device's own check right before the merge call refused it, and why a finished head cannot be merged.
 When a finished head has no run of its light checks, the hub has the CI gate started once for that head and merges once they are green.
 A person who sets a pull request's auto-merge to `off` keeps it out; the workgroup's switch stops all of it.
 A person merging a finished pull request by hand is a bug of the hub, not the process.

@@ -2118,29 +2118,105 @@ class LostAnswer(FakeClient):
 @pytest.mark.parametrize(
     ("merged", "head", "expected"),
     [
-        (True, HEAD, ("merged", None)),
-        (False, HEAD, ("refused", "upstream_error")),
-        # merged, but at another head than the ordered one: no outcome of this attempt
-        (True, OTHER, ("refused", "upstream_error")),
+        (True, HEAD, "merged"),
+        # not merged on the first read, or merged at another head than the ordered one: nothing is decided yet, the row
+        # keeps no outcome and a later round settles it (`outdated` when GitHub still reports no merge of the head)
+        (False, HEAD, "outdated"),
+        (True, OTHER, "outdated"),
     ],
 )
 def test_a_merge_whose_answer_was_lost_is_reported_merged(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, merged: bool, head: str, expected: tuple[str, str | None]
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, merged: bool, head: str, expected: str
 ) -> None:
     """Owner decision of 2026-12-15: every merge writes its `pr.auto_merge` row `merged`. A merge call whose answer is
-    lost or out of form is `refused` only while GitHub does not report the pull request merged at exactly the ordered
-    head; once it does, the outcome is the merge, so the hub audits it (develop reported it `refused`, and the merge had
-    no row `merged`)."""
+    lost or out of form is `merged` once GitHub reports the pull request merged at exactly the ordered head, so the hub
+    audits it (develop reported it `refused`, and the merge had no row `merged`). It is never `refused` on the first
+    read (Review 2 of #1228 at abe01b1): GitHub may complete the merge moments later, so a first read without the merge
+    keeps the row without an outcome, and `outcome_of` settles it on the hub's next order - `outdated` while GitHub
+    still reports no merge of the ordered head."""
     merger = Merger()
     merger.client = LostAnswer(merger.client.routes, merged, head)
     merger.install(monkeypatch)
+    order = replace(ORDER, attempt=ATTEMPT)
 
     async def body(env: Any) -> None:
-        assert await carried(env, read_as()) == expected[0]
+        settled = expected == "merged"
+        assert await carried(env, read_as()) == (automerge.MERGED if settled else automerge.UNSETTLED)
         assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
-        assert await rows(env) == [(ATTEMPT_ID, TASK, expected[0], expected[1], True, False)]
+        first = ("merged", None) if settled else (None, None)
+        assert await rows(env) == [(ATTEMPT_ID, TASK, *first, True, False)]
+        # the round of the call reports nothing of an unsettled attempt; the next one settles it from the pull request
+        assert await automerge.outcome_of(env, TARGET, order, unsettled=None if settled else ATTEMPT_ID) == (
+            {"id": ATTEMPT_ID, "outcome": "merged", "code": None} if settled else None
+        )
+        if not settled:
+            assert await automerge.outcome_of(env, TARGET, order) == {"id": ATTEMPT_ID, "outcome": expected, "code": None}
+        assert [row[2:4] for row in await rows(env)] == [(expected, None)]
+        assert len(merger.puts()) == 1
 
     with_env(store_dsn, body)
+
+
+def test_a_lost_merge_answer_not_merged_on_the_first_read_is_merged_on_the_next(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1228 at abe01b1: the merge call's answer is lost (`502`) and the read right after it still finds the
+    pull request open; GitHub completes the merge moments later. The first read decides nothing (develop finished the
+    row `refused` `upstream_error`: no `merged` row, and the task was told GitHub refused); the next round, on the hub's
+    next order, reads the merge at the ordered head and reports `merged`, so the hub writes its `merged` row."""
+    merger = Merger()
+    lost = LostAnswer(merger.client.routes, merged=False)
+    merger.client = lost
+    merger.install(monkeypatch)
+    order = replace(ORDER, attempt=ATTEMPT)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == automerge.UNSETTLED
+        assert [row[2:4] for row in await rows(env)] == [(None, None)]
+        assert await automerge.outcome_of(env, TARGET, order, unsettled=ATTEMPT_ID) is None
+        head = {"sha": HEAD, "ref": "feature-x", "repo": {"full_name": REPO}}
+        lost.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(state="closed", merged=True, head=head)
+        assert await automerge.outcome_of(env, TARGET, order) == {"id": ATTEMPT_ID, "outcome": "merged", "code": None}
+        assert [row[2:4] for row in await rows(env)] == [("merged", None)]
+        assert await carried(env, read_as()) is None  # never carried out twice
+        assert len(merger.puts()) == 1
+
+    with_env(store_dsn, body)
+
+
+@pytest.mark.parametrize(("carried_out", "unsettled"), [(automerge.UNSETTLED, ATTEMPT_ID), ("refused", None)])
+def test_the_round_of_a_lost_answer_reports_no_outcome_of_it(
+    monkeypatch: pytest.MonkeyPatch, carried_out: str, unsettled: str | None
+) -> None:
+    """`item`: the round whose merge call lost its answer asks `outcome_of` to leave that attempt unsettled, so only the
+    round after it, on the hub's next order, reads the pull request again and settles it (Review 2 of #1228 at
+    abe01b1); any other outcome is reported in the same round."""
+    asked: list[str | None] = []
+
+    async def carry_out(*_: Any, **__: Any) -> str:
+        return carried_out
+
+    async def outcome_of(env: Any, target: Any, order: Any, *, unsettled: str | None = None) -> None:
+        asked.append(unsettled)
+
+    async def facts_of(*_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(automerge, "carry_out", carry_out)
+    monkeypatch.setattr(automerge, "outcome_of", outcome_of)
+    monkeypatch.setattr(automerge, "facts_of", facts_of)
+    attempt = {"id": ATTEMPT_ID, "head_key": ATTEMPT.head_key, "facts_key": ATTEMPT.facts_key, "merge_method": "merge"}
+    raw = {
+        "identity_id": IDENTITY,
+        "protected_paths": [".github/workflows/**"],
+        "release_bases": ["main", "staging"],
+        "checks": [],
+        "attempt": attempt,
+    }
+    order = automerge.order_of(raw)
+    assert order is not None and order.attempt is not None
+    assert asyncio.run(automerge.item(object(), TARGET, raw)) == {"facts": None, "attempt": None}
+    assert asked == [unsettled]
 
 
 @pytest.mark.parametrize(("merged", "expected"), [(True, "merged"), (False, "outdated")])
@@ -2159,7 +2235,7 @@ def test_a_lost_merge_answer_github_cannot_tell_is_settled_once_it_reads(
     order = replace(ORDER, attempt=ATTEMPT)
 
     async def body(env: Any) -> None:
-        assert await carried(env, read_as()) is None
+        assert await carried(env, read_as()) == automerge.UNSETTLED
         assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
         assert [row[2:4] for row in await rows(env)] == [(None, None)]
         assert any("outcome=unsettled" in line for line in env.lines)
@@ -3829,7 +3905,11 @@ def test_a_draft_that_could_not_be_marked_ready_is_told_to_the_task(monkeypatch:
     [
         ({"event": "merged", "reason": None, "code": None}, f"The hub merged pull request {REPO}#5 at head {HEAD}"),
         ({"event": "refused", "reason": "refused", "code": "rights_denied"}, "(rights_denied)"),
+        ({"event": "refused", "reason": "refused", "code": "rights_denied"}, "or the device's own check right before"),
+        ({"event": "refused", "reason": "refused", "code": "upstream_error"}, "GitHub refused the hub's merge"),
+        ({"event": "refused", "reason": "refused", "code": "github_not_connected"}, "The device (the workgroup's"),
         ({"event": "stopped", "reason": "stopped", "code": None}, "after three refused merges (no code)"),
+        ({"event": "stopped", "reason": "stopped", "code": "github_not_connected"}, "came from the device (the"),
         ({"event": "waiting", "reason": "checks", "code": None}, "a check of the head is red"),
         ({"event": "readied", "reason": "draft", "code": None}, "had the draft marked ready for review"),
         ({"event": "waiting", "reason": "merge_method", "code": None}, "neither a merge commit nor a squash"),

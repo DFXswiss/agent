@@ -477,6 +477,9 @@ Then the hub orders the merge at once, with the head and the method in the attem
 - A workgroup without a merge account is shown `no_merge_account` on its links, but no task is told: without the merge account no device reads the facts that would show a pull request finished.
 - An answer that orders the start of the light checks and is lost is not repeated for the same head; a new head, or a person who posts the Review 1 comment again, starts the gate.
 - The hub orders the Ready step and the start of the light checks once per head and never again for the same head, also when the device's call failed; the task is told the failure (`not_ready`, `dispatch_failed`, `no_workflow`), and a new head, a person who marks the draft ready, or a start of the gate by hand goes on.
+- When a link moves to another device while its attempt's outcome is pending, the new device records the attempt `outdated`, and the hub's `settled` then answers the old device that it no longer awaits the attempt.
+  A merge the old device carried out for that attempt therefore gets no `pr.auto_merge` row `merged`.
+  Closing the gap needs the hub to take an outcome from a device the link is no longer assigned to; that is its own pull request.
 
 ## Addendum of 2026-12-14: github.merge refuses every release
 
@@ -529,9 +532,13 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
    A head on which nothing ran but the verdicts on the pull request (the guard's status, the gate's check run, `agent/migrations`) is `none`, which never passes.
    The light-check rule of every merge (`checks_rule`, ADR-1153 decision 10) holds the head as well (`light_passes`); it judges the newest run of each light check, while `ran_state` judges every check that ran.
 3. **Every merge writes its row.**
-   The hub writes the `pr.auto_merge` row `merged` for the merge of every attempt it ordered for the link, also when its state no longer holds that attempt; a merge of an attempt it never ordered for the link changes nothing, and a repeated report writes no second row.
-   The hub knows such an attempt from the link's own state row (`ordered`, the attempt it last ordered, migration `20261214182732_auto_merge_finished`), never from a read of the audit, so the report stays within 100 ms (ADR-1191 §6).
-   The device reports a merge call whose answer was lost or out of form as `merged` once GitHub reports the pull request merged at exactly the ordered head, not as `refused`; a merge of another head is no outcome of the attempt.
+   The hub writes the `pr.auto_merge` row `merged` for the merge of the attempt it ordered last for the link, also when its state no longer holds that attempt; a merge of an older attempt or of one it never ordered for the link changes nothing, and a repeated report writes no second row.
+   The hub knows that attempt from the link's own state row (`ordered`, the attempt it last ordered, migration `20261214182732_auto_merge_finished`), never from a read of the audit, so the report stays within 100 ms (ADR-1191 §6).
+   The device reports a merge call whose answer was lost or out of form (a timeout, a `5xx`, an answer without `merged`) as `merged` once GitHub reports the pull request merged at exactly the ordered head, and never as `refused`.
+   The read right after such a call decides only a merge: when it finds none, the attempt's row keeps no outcome (`UNSETTLED`), because GitHub may complete the merge moments later.
+   A later round settles it (`outcome_of`): `merged` when GitHub then reports the merge at the ordered head, else `outdated`, and the hub decides the head again.
+   The later round is the device's next report on the hub's next order, so the hub and the pull request decide, never a timer of the device (ADR-820).
+   A merge of another head is no outcome of the attempt.
 4. **Tests.**
    `tests/platform/hub/automerge/test_production_defects.py` reads the facts of such pull requests with the device's reader from GitHub's answers and reports them to the hub on a real PostgreSQL: `test_a_head_with_only_review_1_is_not_merged`, `test_a_head_with_no_check_or_only_skipped_checks_is_not_merged` and `test_every_merge_writes_its_merged_audit_row`.
    They read DFXswiss/app's real trusted file, whose lifecycle requires `pr.yml`.

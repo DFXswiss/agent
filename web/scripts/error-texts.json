@@ -2070,9 +2070,9 @@
       "action": "A person merges the release at GitHub."
     },
     "de": {
-      "title": "Releases mergt eine Person",
-      "body": "Die Plattform mergt keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
-      "action": "Eine Person mergt das Release bei GitHub."
+      "title": "Releases merget eine Person",
+      "body": "Die Plattform merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
+      "action": "Eine Person merget das Release bei GitHub."
     }
   }
 }

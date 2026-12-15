@@ -187,9 +187,12 @@ every pull request a person set `off`.
 - Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")
+- Shown: `merging` for a round or longer after the merge call
+  - Meaning: the merge call's answer was lost (a timeout, a `5xx`, an answer without `merged`) and GitHub did not report the pull request merged at the ordered head right after it; the device keeps the attempt without an outcome, because GitHub may complete the merge moments later
+  - Remedy: nothing to do; the device's next report on the hub's next order reads the pull request again and reports `merged` at the ordered head (with its `pr.auto_merge` row `merged`), else `outdated`, and the hub decides the head again; it stays `merging` only while the merge account cannot read the pull request (step 1)
 - Shown: `refused`
-  - Meaning: GitHub refused the merge (`405`: rules; `409`: the head moved)
-  - Remedy: check the rulesets (step 3)
+  - Meaning: GitHub refused the merge (`405`: rules; `409`: the head moved), or the device's own check right before the call refused it (`rights_denied`: a rule, the text, the reviews or the light checks; `merge_outdated`: a migration); a lost answer is never `refused`
+  - Remedy: check the rulesets (step 3), or fix what the code names
 - Shown: `stopped`
   - Meaning: three refusals of one head
   - Remedy: fix the cause, then a person sets the pull request's auto-merge again (`agent-platform pr auto-merge ... on`, or `off`/`inherit` and then `on`, or the pull request on the task's page); a new head does not start it again
