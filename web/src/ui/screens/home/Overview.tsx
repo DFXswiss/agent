@@ -142,17 +142,20 @@ export function TileHint({ name, testId }: { readonly name: Tile; readonly testI
   );
 }
 
-/** A situation behind "More situations": its name, its hint and its number, one line each. */
-function TileLine(props: TileProps) {
+/** The situations behind "More situations" (`MORE_TILES`): per situation its number (`value`: the switch of its list
+ *  here, the link to its sub-page on the start page of net free, ADR-1189 §9), its name and its hint, one line each. */
+export function MoreTiles({ value }: { readonly value: (name: Tile) => ReactNode }) {
   const { t } = useI18n();
   return (
-    <li className="flex min-w-0 flex-wrap items-center gap-x-3">
-      <span className="text-xl font-semibold tabular-nums">
-        <TileCount {...props} />
-      </span>
-      <span className="font-medium">{t(`attention.overview.${props.name}`)}</span>
-      <TileHint name={props.name} />
-    </li>
+    <ul className="grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2" aria-label={t('attention.overview.more')}>
+      {MORE_TILES.map((name) => (
+        <li key={name} className="flex min-w-0 flex-wrap items-center gap-x-3">
+          <span className="text-xl font-semibold tabular-nums">{value(name)}</span>
+          <span className="font-medium">{t(`attention.overview.${name}`)}</span>
+          <TileHint name={name} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -302,11 +305,7 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: O
           defaultOpen={MORE_TILES.some(pressed)}
           testId="overview.more"
         >
-          <ul className="grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2" aria-label={t('attention.overview.more')}>
-            {MORE_TILES.map((name) => (
-              <TileLine key={name} {...tile(name)} />
-            ))}
-          </ul>
+          <MoreTiles value={(name) => <TileCount {...tile(name)} />} />
         </Disclosure>
       </div>
       {/* the other organizations whose tasks the numbers count: a detail of the summary (C6); by person (the list shows

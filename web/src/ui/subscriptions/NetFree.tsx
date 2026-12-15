@@ -127,11 +127,7 @@ export function NetFreeChart({
   const course = useCourse(variant, ready, foresee);
   const controls = <ChartControls range={range} onRange={onRange} foresee={foresee} onForesee={onForesee} />;
   return (
-    <section
-      className={`flex min-w-0 flex-col ${compact ? 'gap-2' : 'gap-4'}`}
-      aria-label={label}
-      data-testid={testId}
-    >
+    <section className={`flex min-w-0 flex-col ${compact ? 'gap-2' : 'gap-4'}`} aria-label={label} data-testid={testId}>
       {lead === undefined ? (
         controls
       ) : (

@@ -4,8 +4,8 @@
 //
 // - The heading "All tasks" and the hub's number of every open task over every organization of the user;
 // - the six situations that need a person as the figures of the building block `Overview` of `ui/calm` (ADR-796 C14),
-//   the other situations and "Finished today" behind the one quiet control "More situations", each with what it means
-//   (`TileHint`), as the page of before had them;
+//   the other situations and "Finished today" behind the one quiet control "More situations", each with what it means,
+//   in the list of the page of before (`MoreTiles`);
 // - every number is a link to the sub-page of its situation (`/o/:org/situation?show=<tile>`), where its tasks are
 //   listed; the number itself says the situation's name to a screen reader.
 //
@@ -19,7 +19,7 @@ import { formatNumber } from '../../../core/i18n';
 import { Disclosure } from '../../calm/Disclosure';
 import { Overview as CalmOverview } from '../../calm/Overview';
 import { useI18n } from '../../i18n';
-import { MORE_TILES, SUMMARY_TILES, TileHint, useAcross } from './Overview';
+import { MoreTiles, SUMMARY_TILES, useAcross } from './Overview';
 
 /** The number of a situation as the link to its sub-page; '–' while the hub's counters are not there. */
 function TileLink({ org, name, count }: { readonly org: string; readonly name: Tile; readonly count: number | null }) {
@@ -52,7 +52,11 @@ export function NetFreeTasks({ org }: { readonly org: string }) {
         <h2 id={titleId} className="text-lg font-semibold">
           {t('attention.overview.label')}
         </h2>
-        <p className="text-sm text-gray-700" data-testid="home.netfree.tasks.total" data-count={counts?.open_total ?? ''}>
+        <p
+          className="text-sm text-gray-700"
+          data-testid="home.netfree.tasks.total"
+          data-count={counts?.open_total ?? ''}
+        >
           {counts === null
             ? t('attention.overview.scope')
             : t('attention.overview.total', { count: formatNumber(counts.open_total, locale) })}
@@ -64,15 +68,7 @@ export function NetFreeTasks({ org }: { readonly org: string }) {
       />
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
         <Disclosure inline summary={t('attention.overview.more')} testId="home.netfree.tasks.more">
-          <ul className="grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2" aria-label={t('attention.overview.more')}>
-            {MORE_TILES.map((name) => (
-              <li key={name} className="flex min-w-0 flex-wrap items-center gap-x-3">
-                <span className="text-xl font-semibold tabular-nums">{link(name)}</span>
-                <span className="font-medium">{t(`attention.overview.${name}`)}</span>
-                <TileHint name={name} />
-              </li>
-            ))}
-          </ul>
+          <MoreTiles value={link} />
         </Disclosure>
       </div>
     </section>
