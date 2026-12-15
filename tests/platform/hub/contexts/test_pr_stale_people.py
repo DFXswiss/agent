@@ -1,0 +1,170 @@
+"""U-HUB-contexts (contracts/changes/PR-STALE-BY-PERSON.md): the open pull requests older than 24 hours per responsible
+person - `stale_people` of the first page of a workgroup's open list and `person_id` of every row of a list and of the
+answer of a change of a link's person - by the hub's one rule (`agent_hub.contexts.store.responsible_sql`, which reuses
+`agent_hub.tasks.people.PERSON_SQL`), behind the feature `pulls_stale_by_person`."""
+
+from __future__ import annotations
+
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from agent_hub.contexts.store import STALE_AFTER, stale_people
+from agent_hub.crypto import context
+from tests.platform.hub.agents.support import agent_client
+from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.contexts.support import WK, Checkpoints, error
+
+STALE = STALE_AFTER.total_seconds()
+
+
+def tag(number: int) -> str:
+    return context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", number)
+
+
+def path(checkpoints: Checkpoints) -> str:
+    return f"/v1/workgroups/{checkpoints.scene.wg}/pr-links"
+
+
+def linked(checkpoints: Checkpoints, task: str, number: int, *, age: float = STALE + 60, **row: Any) -> str:
+    """A person's link of `task` made `age` seconds before the hub's time (`outcome` optional); its tag."""
+    desk, found, now = checkpoints.outbox.desk, tag(number), checkpoints.outbox.hub.clock()
+    ended = row.get("outcome")
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at, outcome, outcome_at,"
+        " outcome_seen_at) VALUES (%s, 1, %s, %s, %s, %s - make_interval(secs => %s), %s, %s, %s)",
+        checkpoints.scene.wg,
+        found,
+        task,
+        checkpoints.scene.writer.id,
+        now,
+        age,
+        ended,
+        None if ended is None else now,
+        None if ended is None else now,
+    )
+    return found
+
+
+def owner(checkpoints: Checkpoints, task: str) -> str:
+    return str(checkpoints.outbox.desk.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
+
+
+def every_page(checkpoints: Checkpoints, limit: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The first page of the open list and every row of it, `limit` rows a page."""
+    reader = checkpoints.scene.reader.browser
+    rows: list[dict[str, Any]] = []
+    cursor: str | None = None
+    first: dict[str, Any] = {}
+    while True:
+        query = {"state": "open", "limit": str(limit), **({"cursor": cursor} if cursor else {})}
+        status, page = error(reader.get(path(checkpoints), params=query))
+        assert status == 200
+        if cursor is None:
+            first = page
+        else:
+            assert "stale_people" not in page  # only the first page of the open list
+        rows += page["items"]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            return first, rows
+
+
+def put_person(checkpoints: Checkpoints, link: str, person: str | None) -> tuple[int, Any]:
+    writer = checkpoints.scene.writer.browser
+    return error(writer.put(f"{path(checkpoints)}/1/{link}/assignee", json={"assignee_id": person}))
+
+
+def test_the_old_open_pull_requests_per_responsible_person(checkpoints: Checkpoints) -> None:
+    """The person of a link is the one set for it, else its task's person, else who opened the task - an agent read as
+    its user -, also for a closed task; only open links older than 24 hours count, the most first and then by the
+    person's ID; the numbers add up to `counts.stale`, and the rows of the open list that are `stale` carry exactly the
+    persons and numbers of `stale_people`, on one page as on many."""
+    scene, desk, hub = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub
+    plain, assigned, by_agent, closed = (checkpoints.outbox.session()[0] for _ in range(4))
+    opener = owner(checkpoints, plain)
+    desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", scene.reader.id, assigned)
+    # a task an agent opened counts for the agent's user (`PERSON_SQL`)
+    agent_client(hub, UUID(scene.reader.id))
+    agent = desk.rows("SELECT id FROM hub.agent WHERE user_id = %s", scene.reader.id)[0][0]
+    desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", agent, by_agent)
+    # the link of a closed task stays open and old and counts for that task's person
+    desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", closed)
+    own = linked(checkpoints, plain, 1)
+    set_by_hand = linked(checkpoints, plain, 2)
+    linked(checkpoints, assigned, 3)
+    linked(checkpoints, by_agent, 4)
+    linked(checkpoints, closed, 5)
+    linked(checkpoints, plain, 6, age=STALE - 60)  # open, not yet a day old
+    linked(checkpoints, plain, 7, outcome="merged")  # ended
+    watched = linked(checkpoints, plain, 8)  # ended by its kept state
+    desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
+        " VALUES (%s, 1, %s, 'closed', now(), now())",
+        scene.wg,
+        watched,
+    )
+    # the answer of a change names the person now: the one set, or again the task's
+    assert put_person(checkpoints, set_by_hand, scene.writer.id) == (
+        200,
+        {"assignee_id": scene.writer.id, "person_id": scene.writer.id},
+    )
+    assert put_person(checkpoints, own, scene.writer.id)[1]["person_id"] == scene.writer.id
+    assert put_person(checkpoints, own, None) == (200, {"assignee_id": None, "person_id": opener})
+    # `own`, the link set by hand, the assigned task's, the agent's task's and the closed task's link
+    persons = Counter([opener, scene.writer.id, scene.reader.id, scene.reader.id, owner(checkpoints, closed)])
+    expected = [
+        {"person_id": person, "count": count}
+        for person, count in sorted(persons.items(), key=lambda item: (-item[1], item[0]))
+    ]
+    for limit in (200, 1):  # one page (the rows are every open link), and one row a page
+        first, rows = every_page(checkpoints, limit)
+        assert first["counts"]["open"] == 6
+        assert first["counts"]["stale"] == sum(item["count"] for item in first["stale_people"]) == 5
+        assert first["stale_people"] == expected
+        # the rows the figure leads to: the stale ones of each person, exactly
+        assert Counter(row["person_id"] for row in rows if row["stale"]) == persons
+        assert {row["tag"]: row["person_id"] for row in rows}[set_by_hand] == scene.writer.id
+    # the list of every link and a task's list carry the person on every row, and no breakdown
+    for query in ({}, {"task": plain}):
+        found = error(scene.reader.browser.get(path(checkpoints), params=query))[1]
+        assert "stale_people" not in found
+        assert {row["person_id"] for row in found["items"] if row["task_id"] == plain} <= {opener, scene.writer.id}
+
+
+def test_the_breakdown_orders_by_number_then_by_person() -> None:
+    """`stale_people` of the rows of `_open_links`: the most first, a tie by the person's ID; exactly 24 hours old is
+    old (the line of `open_counts`), a second younger is not."""
+    now = datetime(2026, 12, 15, 12, tzinfo=UTC)
+    a, b, c = (f"01930033-0000-7000-8000-00000000000{digit}" for digit in (1, 2, 3))
+
+    def row(person: str, age: timedelta) -> tuple[Any, ...]:
+        return (1, "t", None, None, None, None, now - age, None, None, None, UUID(person))
+
+    rows = [
+        row(c, STALE_AFTER),
+        row(b, STALE_AFTER * 2),
+        row(a, STALE_AFTER + timedelta(hours=1)),
+        row(c, STALE_AFTER * 3),
+        row(a, STALE_AFTER - timedelta(seconds=1)),
+    ]
+    assert stale_people(rows, now=now) == [
+        {"person_id": c, "count": 2},
+        {"person_id": a, "count": 1},
+        {"person_id": b, "count": 1},
+    ]
+    assert stale_people([], now=now) == []
+
+
+@switched_off
+def test_with_the_switch_off_the_hub_answers_as_before(checkpoints: Checkpoints) -> None:
+    """Off, no row carries `person_id`, the first page of the open list no `stale_people` (its `counts` stay), and the
+    answer of a change of a link's person only `assignee_id`."""
+    task = checkpoints.outbox.session()[0]
+    link = linked(checkpoints, task, 1)
+    first, rows = every_page(checkpoints, 200)
+    assert "stale_people" not in first
+    assert first["counts"]["stale"] == 1
+    assert ["person_id" in row for row in rows] == [False]
+    assert put_person(checkpoints, link, None) == (200, {"assignee_id": None})
