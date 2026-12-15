@@ -282,8 +282,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # full lists of the pull requests of the default and of a workgroup (calm pages WP-6); and the page "Monitors" and
     # its full list (ADR-940, 06-web.md section 5.1d); the refusals and limits of one own subscription (SUB-LIMITS);
     # the full list of the runner usage of the monitoring page (08-monitoring.md section 6.3); every responsible person
-    # of the old pull requests of the default and of a workgroup (PR-STALE-BY-PERSON)
-    assert len(SPA_ROUTES) == 85
+    # of the old pull requests of the default and of a workgroup (PR-STALE-BY-PERSON); the full list of the pull
+    # requests of the task at a glance (TASK-GLANCE)
+    assert len(SPA_ROUTES) == 86
+    assert "/o/{org}/t/{task}/pulls" in SPA_ROUTES
     assert "/subscriptions/limits/{subscription}" in SPA_ROUTES
     assert "/o/{org}/repos/{watch}" in SPA_ROUTES
     assert {"/monitors", "/monitors/all"} <= set(SPA_ROUTES)

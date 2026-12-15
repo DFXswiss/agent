@@ -26,11 +26,11 @@ from agent_runner.crypto.log.state import WG
 
 from .conftest import Tool
 from .fakes import pulls as pulls_fake
-from .test_admit import paired, team
 from .fakes.pulls import device_link, index
 from .fakes.relay import opened, relay
 from .hubfake import HubFake, User
 from .seeding import assign_device, new_task, reader
+from .test_admit import paired, team
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 INSTRUCTION_TS = REPO_ROOT / "web" / "src" / "core" / "pulls" / "instruction.ts"
