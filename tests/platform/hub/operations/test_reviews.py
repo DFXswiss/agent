@@ -1,5 +1,6 @@
 """U-HUB-operations (ADR-1145): check H3b of `POST /v1/device/operations` - the hub refuses a review comment that
-repeats a review of the same kind for the same head with the same number of defects, or whose repetition it cannot
+repeats a review of the same kind for the same head with the same result (defects, for Review 2 also blocks_merge),
+or whose repetition it cannot
 rule out, before anything is forwarded to a device, on the facts the device names in plaintext (`review_once`), and
 every type that can write a review comment without them (fail closed); the refusal is recorded in the operation rows
 and the audit. The incident of DFXswiss/agent#1105 (the same Review 1 of head 8379f042 posted twice, 30 seconds

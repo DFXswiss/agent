@@ -4389,6 +4389,33 @@ STALE_1145 = {
 """Review 1 of #1145 at 7577fab4: the texts from before the creation window of the gate's run (a run not listed is
 due once `GATE_RUN_CREATED_S` passed) and before the review facts were keyed on the head the review names."""
 
+REVIEW_RESULT_1145 = (
+    "web/scripts/error-texts.json",
+    "web/src/core/i18n/errors.en.json",
+    "web/src/core/i18n/errors.de.json",
+    "src/agent_guest/contract_changes/ADR-1145.json",
+    "contracts/changes/ADR-1145.md",
+    "docs/platform/spec/03-api.md",
+    "docs/platform/spec/15-prerequisites.md",
+    "docs/platform/adr/1145-one-review-comment-per-head.md",
+    "src/agent_runner/operations/failures.py",
+    "src/agent_runner/github/review_once.py",
+    "src/agent_hub/operations/reviews.py",
+)
+"""Review 2 of #1145 at d8af2d57: the result of a Review 2 includes its `blocks_merge`, so no text of the refusal
+`review_duplicate` names the number of defects alone as the result."""
+STALE_RESULT = (
+    "with the same number of defects,",
+    "with the same number of defects (",
+    "mit derselben Zahl an Mängeln,",
+)
+
+
+@pytest.mark.parametrize("relative", REVIEW_RESULT_1145)
+def test_no_text_names_the_number_of_defects_alone_as_the_result_of_a_review(relative: str) -> None:
+    text = normal((ROOT / relative).read_text(encoding="utf-8")).replace("\n", " ")
+    assert not any(normal(phrase) in text for phrase in STALE_RESULT)
+
 
 @pytest.mark.parametrize("relative", sorted(STALE_1145))
 def test_no_text_keeps_the_gate_window_or_the_review_head_of_before(relative: str) -> None:
