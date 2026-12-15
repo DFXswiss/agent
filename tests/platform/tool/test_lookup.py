@@ -4,6 +4,7 @@ and words that find it."""
 
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 
@@ -23,15 +24,39 @@ GUIDE = REPO_ROOT / "src" / "agent_platform" / "guide.md"
 START_LIMIT = 3500
 
 
+@functools.cache
+def tree() -> Parser:
+    """The command tree, built once for the module: it does not change after `build_parser`, and the loop over every
+    command below searches twice per command - building the tree for each search ran into the 180 s timeout."""
+    return build_parser()
+
+
 def commands() -> list[tuple[str, Parser]]:
-    return list(lookup.walk(build_parser()))
+    return list(lookup.walk(tree()))
 
 
 def found(query: str) -> list[str]:
-    return [hit["command"] for hit in lookup.search(build_parser(), query)["results"]]
+    return [hit["command"] for hit in lookup.search(tree(), query)["results"]]
 
 
 # --- the one source ---
+
+
+def test_a_search_reads_the_usage_of_every_command_once_per_tree(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The usage of each command (`argparse`'s `format_usage`, the costly part of a search) is read once per tree, not
+    again for every search: the test above searches twice per command of the tree."""
+    read: list[Parser] = []
+    usage = lookup.usage
+    monkeypatch.setattr(lookup, "usage", lambda parser: read.append(parser) or usage(parser))
+    root = build_parser()
+    first = lookup.search(root, "task create")
+    assert len(read) == len(list(lookup.walk(root))) > 80
+    assert lookup.search(root, "task create") == first
+    assert "org invite" in [hit["command"] for hit in lookup.search(root, "invite a colleague")["results"]]
+    assert len(read) == len(list(lookup.walk(root)))
+    # another tree is read on its own
+    lookup.search(build_parser(), "task create")
+    assert len(read) == 2 * len(list(lookup.walk(root)))
 
 
 def test_every_command_has_a_purpose_an_example_of_the_guide_and_words_that_find_it() -> None:
