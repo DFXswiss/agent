@@ -3,8 +3,10 @@
 //
 // - `AgeLine`: since when the link exists ("Opened 3 hr ago" for a pull request a session opened, "Linked …" for one a
 //   person linked), with "Older than 24 h" in the warning tone where the hub says so (`stale`, E-58).
-// - `PersonLine`: "Responsible: <name>" (`core/pulls/person.ts`: the person set for the link, else the task's), "being
-//   read" while it is not known yet, "nobody" when it can never be known. It reads the task row and opener it needs.
+// - `PersonLine`: "Responsible: <name>" (`core/pulls/person.ts`). A row that carries the hub's person (`personId`, while
+//   the hub has the feature `pulls_stale_by_person` on, PR-STALE-BY-PERSON) shows that person and reads nothing for it.
+//   Without it: the person set for the link, else the task's, "being read" while it is not known yet, "nobody" when it
+//   can never be known; it reads the task row and opener it needs.
 // - `PersonChange` (in "Details", for users who may write in the workgroup, the right a task's person is changed with):
 //   the person of the link by hand, or "As the task" to follow the task's person again.
 import { useEffect, useId, useMemo, useState } from 'react';
@@ -104,7 +106,7 @@ export function PersonChange({ org, link }: { readonly org: string; readonly lin
   const change = async (next: string) => {
     setSaving({ kind: 'busy' });
     try {
-      await setAssignee(app.tasks, link, next === '' ? null : next);
+      await setAssignee(app.tasks, org, link, next === '' ? null : next);
       setSaving({ kind: 'saved' });
     } catch (failure) {
       setSaving({ kind: 'error', code: sendErrorCode(failure) });

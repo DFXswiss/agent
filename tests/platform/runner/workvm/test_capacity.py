@@ -67,6 +67,24 @@ def test_idle_task_and_session_vms_yield(dsn: str, monkeypatch: pytest.MonkeyPat
     assert asked == [False]
 
 
+def test_a_pool_entry_counts_with_the_disk_of_a_pool_clone(dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #1304: a pool entry cloned from a 70 GiB base holds 70 GiB (`WorkVms.pool_gib`), not the 60 GiB of
+    the pool's cores."""
+
+    class Fake:
+        pool_gib = 70
+
+        async def idle(self, *, jobs: bool = True) -> list[Any]:
+            return []
+
+    async def body(db: Any) -> Usage:
+        await records.pool_add(db, records.Pooled("wp-t-wvm-0000000b", 1, "img", 8192, "ready", START))
+        return await capacity.usage(SimpleNamespace(pool=db))
+
+    monkeypatch.setattr(capacity, "existing", lambda context: Fake())
+    assert run(dsn, body).disk_gib == 70
+
+
 def test_reclaim_asks_the_work_vms_to_give_way(monkeypatch: pytest.MonkeyPatch) -> None:
     class Fake:
         async def give_way(self, need_mib: int) -> int:

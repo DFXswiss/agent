@@ -239,20 +239,40 @@ def steps_since(connection: Connection) -> datetime | None:
     return None if found is None else cast(datetime, found[0])
 
 
+MAIN_SESSIONS_SQL = (
+    "SELECT s.task_id, s.id, s.created_at, ARRAY(SELECT x.at FROM (SELECT t.received_at AS at"
+    " FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'"
+    " AND NOT COALESCE(t.reason = ANY(%s), false) UNION ALL SELECT a.at FROM hub.audit a"
+    " WHERE a.session_id = s.id AND a.action = 'session.prompt_refused') x ORDER BY x.at),"
+    " s.state,"
+    " COALESCE((SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1) = ANY(%s),"
+    " false), s.redeliver_event_id"
+    " FROM hub.session s WHERE s.task_id = ANY(%s) AND s.depth = 0 ORDER BY s.task_id, s.created_at, s.id"
+)
+"""The statement of `main_sessions`. Every read of it is an index probe (migration `20261214164819_routing_indexes`):
+a session's refusals through `audit_session_action`, never through the session's other audit rows (`hub.audit` holds
+millions of rows, and reading every audit row of every main session of a device's tasks took seconds per request,
+2026-12-14, the hub's pool exhausted), its `working` transitions through `session_transition_working` and the reason
+of its first transition through `session_transition_first`, both read from the index alone."""
+STOPPED_BY_PERSON_SQL = (
+    "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE session_id = %s AND action = 'session.control'"
+    " AND detail->>'action' = 'stop')"
+)
+"""A person asked to stop the session (`session.control` `stop`): the session's control rows through
+`audit_session_action`, not its other audit rows (`carry_over`, `agent_hub.sessions.retry`)."""
+MOVED_ROW_SQL = (
+    f"SELECT EXISTS (SELECT 1 FROM hub.audit WHERE session_id = %s AND action = '{MOVED}' AND task_id = %s"
+    " AND detail->>'to_device' = %s)"
+)
+"""The `task.moved` row of the released session to that target exists (`moved_row`): through `audit_session_action`."""
+
+
 def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str, list[Main]]:
     """The main sessions of the tasks, oldest first, with their steps: counted before `steps_since`, by time after."""
     since = steps_since(connection)
     found: dict[str, list[Main]] = {str(task): [] for task in task_ids}
     for row in connection.execute(
-        "SELECT s.task_id, s.id, s.created_at, ARRAY(SELECT x.at FROM (SELECT t.received_at AS at"
-        " FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'"
-        " AND NOT COALESCE(t.reason = ANY(%s), false) UNION ALL SELECT a.at FROM hub.audit a"
-        " WHERE a.session_id = s.id AND a.action = 'session.prompt_refused') x ORDER BY x.at),"
-        " s.state,"
-        " COALESCE((SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1) = ANY(%s),"
-        " false), s.redeliver_event_id"
-        " FROM hub.session s WHERE s.task_id = ANY(%s) AND s.depth = 0 ORDER BY s.task_id, s.created_at, s.id",
-        (list(UNCOUNTED_TURNS), list(RETRY_REASONS), [UUID(str(task)) for task in task_ids]),
+        MAIN_SESSIONS_SQL, (list(UNCOUNTED_TURNS), list(RETRY_REASONS), [UUID(str(task)) for task in task_ids])
     ):
         again = None if row[6] is None else str(row[6])
         steps: list[datetime] = list(row[3])
@@ -348,36 +368,31 @@ def first_author(connection: Connection, pending: Sequence[Prompt]) -> UUID:
     return acting_user(connection, UUID(str(pending[0].author_id)))
 
 
-def _not_held(gate: bool) -> str:
-    """The condition that leaves out a session held back for a move among sessions that are not `stopping`: an open
-    mark holds it back only while the gate of ADR-631 is on (`AGENT_HUB_CAPACITY_MOVE`); a session `stopping` for a
-    move, held whatever the gate says (`agent_hub.capacity.marks.held_sql`), is left out by the callers' state
-    condition already."""
-    return f" AND NOT {HELD_FOR_MOVE}" if gate else ""
+NOT_HELD = f" AND NOT {HELD_FOR_MOVE}"
+"""The condition that leaves out a session held back for a move among sessions that are not `stopping` (an open mark,
+ADR-631); a session `stopping` for a move is left out by the callers' state condition already."""
 
 
-def device_pending(connection: Connection, device_id: UUID | str, *, gate: bool = False) -> list[str]:
+def device_pending(connection: Connection, device_id: UUID | str) -> list[str]:
     """The event IDs of the prompts pending at a device: those of its main sessions that are neither `stopping` nor
-    ended nor, with the gate on, held back for a move (`HELD_FOR_MOVE`), in session and event order (as
-    `pending_prompts` of `GET /v1/device/state` lists them)."""
+    ended nor held back for a move (`HELD_FOR_MOVE`), in session and event order (as `pending_prompts` of
+    `GET /v1/device/state` lists them)."""
     sessions = connection.execute(
         "SELECT id, task_id FROM hub.session WHERE device_id = %s AND depth = 0"
-        f" AND state NOT IN ('stopping', 'stopped', 'failed'){_not_held(gate)} ORDER BY created_at, id",
+        f" AND state NOT IN ('stopping', 'stopped', 'failed'){NOT_HELD} ORDER BY created_at, id",
         (device_id,),
     ).fetchall()
     found = routing(connection, sorted({str(row[1]) for row in sessions}))
     return [prompt.event_id for row in sessions for prompt in found[str(row[0])].pending]
 
 
-def device_holder(
-    connection: Connection, device_id: UUID | str, task_id: UUID | str, event_id: str, *, gate: bool = False
-) -> str | None:
+def device_holder(connection: Connection, device_id: UUID | str, task_id: UUID | str, event_id: str) -> str | None:
     """The main session of the device that holds the prompt undelivered now (it is pending there and the session is
-    neither `stopping` nor ended nor, with the gate on, held back for a move: exactly when `GET /v1/device/state` lists
-    it in that device's `pending_prompts`), None otherwise."""
+    neither `stopping` nor ended nor held back for a move: exactly when `GET /v1/device/state` lists it in that
+    device's `pending_prompts`), None otherwise."""
     sessions = connection.execute(
         "SELECT id FROM hub.session WHERE device_id = %s AND task_id = %s AND depth = 0"
-        f" AND state NOT IN ('stopping', 'stopped', 'failed'){_not_held(gate)} ORDER BY created_at, id",
+        f" AND state NOT IN ('stopping', 'stopped', 'failed'){NOT_HELD} ORDER BY created_at, id",
         (device_id, task_id),
     ).fetchall()
     found = routing(connection, [task_id])
@@ -536,11 +551,7 @@ def moved_row(
     released session and target, none when the target is the device it left."""
     if to_device == move.device_id:
         return
-    found = connection.execute(
-        "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %s AND action = %s AND session_id = %s"
-        " AND detail->>'to_device' = %s)",
-        (task.id, MOVED, ended, to_device),
-    ).fetchone()
+    found = connection.execute(MOVED_ROW_SQL, (ended, task.id, to_device)).fetchone()
     if bool(cast(tuple[bool], found)[0]):
         return
     connection.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", (now, task.id))
@@ -628,14 +639,7 @@ def carry_over(
             (task.id,),
         ).fetchone(),
     )
-    held = cast(
-        tuple[bool],
-        connection.execute(
-            "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE session_id = %s AND action = 'session.control'"
-            " AND detail->>'action' = 'stop')",
-            (session_id,),
-        ).fetchone(),
-    )[0]
+    held = cast(tuple[bool], connection.execute(STOPPED_BY_PERSON_SQL, (session_id,)).fetchone())[0]
     if str(newest[0]) != str(session_id) or held or (move is None and not by_device):
         return None
     if move is not None and move.cut_prompt is not None:

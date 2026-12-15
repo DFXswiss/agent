@@ -82,7 +82,7 @@ def log_config() -> dict[str, Any]:
 
 def build_server(config: HubConfig) -> uvicorn.Server:
     """The uvicorn server of the hub app."""
-    app = create_app(config)
+    app = create_app(config, freeze_heap=True)
     settings = uvicorn.Config(
         app,
         host=config.bind_host,
@@ -113,7 +113,8 @@ def serve_command(_args: argparse.Namespace) -> int:
         print(f"agent-hub: {error}", file=sys.stderr)
         return EXIT_CONFIG
     for name in config.retired:
-        print(f"agent-hub: config.ignored name={name} reason=fixed_limit_removed", file=sys.stderr)
+        reason = "switch_removed" if name == "AGENT_HUB_CAPACITY_MOVE" else "fixed_limit_removed"  # ADR-1284
+        print(f"agent-hub: config.ignored name={name} reason={reason}", file=sys.stderr)
     return serve(config)
 
 

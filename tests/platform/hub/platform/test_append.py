@@ -13,7 +13,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.keys import ed25519_public_raw
+from agent_hub.orgs import logs
 from agent_hub.platform import log as platform_log
+from agent_hub.stream import publish
 from tests.platform.hub.conftest import HubHarness, uuid7
 from tests.platform.hub.platform.conftest import Platform, new_org, new_user
 
@@ -299,29 +301,72 @@ def test_only_the_root_may_append(plat: Platform, hub: HubHarness) -> None:
 
 def test_a_stored_log_that_does_not_verify_stops_appends(plat: Platform, hub: HubHarness) -> None:
     plat.init()
-    platform_log.CACHE.clear()
-    with hub.pool.connection() as connection, pytest.raises(RuntimeError, match="does not verify"):
-        platform_log.load(connection, ed25519_public_raw(Ed25519PrivateKey.generate()))
+    logs.PLATFORM_LOGS.clear()
+    other = ed25519_public_raw(Ed25519PrivateKey.generate())
+    with hub.pool.connection() as connection, pytest.raises(logs.StoredLogInvalid, match="does not verify"):
+        platform_log.append(connection, other, 1, [{"body": {}, "sig": ""}], hub.clock())
 
 
-def test_the_cache_follows_the_stored_head(plat: Platform, hub: HubHarness) -> None:
+def test_the_appending_request_keeps_the_state_at_its_new_head(plat: Platform, hub: HubHarness) -> None:
+    """ADR-1300: after the commit of `POST /v1/platform/log` the state at the new head is kept, so the next reader
+    verifies nothing; the state is the one a verification of the whole stored log gives."""
     plat.init()
     root = ed25519_public_raw(plat.root)
+    appended = plat.post(plat.chain(plat.body("org_platform_access", org=new_org(hub), granted=True)))
+    assert appended.status_code == 200, appended.text
+    head = appended.json()["head"]
+    kept = logs.PLATFORM_LOGS.get(b64u_encode(root), head["seq"], head["hash"])
+    assert kept is not None
     with hub.pool.connection() as connection:
-        first = platform_log.load(connection, root)
-        assert first is not None
-        assert platform_log.load(connection, root) is first
-        platform_log.CACHE.clear()
-        again = platform_log.load(connection, root)
-        assert again is not None
-        assert again is not first
-        assert again.state.head == first.state.head
-        assert platform_log.state(connection, root) == again.state
+        assert logs.platform_state(connection, root) is kept
+        logs.PLATFORM_LOGS.clear()
+        whole = logs.platform_state(connection, root)
+    assert whole == kept
+    assert whole is not kept
+
+
+class BrokenPublisher:
+    """A fan-out that fails for every frame."""
+
+    def publish(self, item: Any) -> None:
+        raise RuntimeError("the bus is down")
+
+
+def test_a_failing_decertified_hint_keeps_the_stored_append(
+    plat: Platform, hub: HubHarness, caplog: pytest.LogCaptureFixture
+) -> None:
+    """After the commit a fan-out that fails turns the stored append into no error (the CLI would retry it), and the
+    state at the new head is kept all the same."""
+    device = plat.enroll()
+    plat.certify(device)
+    previous = publish.set_publisher(BrokenPublisher())
+    try:
+        response = plat.post(plat.chain(plat.body("device_decertify", device=device.device_id)))
+    finally:
+        publish.set_publisher(previous)
+    assert response.status_code == 200, response.text
+    assert "the decertified hint could not be published" in caplog.text
+    head = response.json()["head"]
+    kept = logs.PLATFORM_LOGS.get(b64u_encode(ed25519_public_raw(plat.root)), head["seq"], head["hash"])
+    assert kept is not None
+    assert kept.status(device.device_id) == "decertified"
+
+
+def test_a_refused_append_keeps_no_state(plat: Platform, hub: HubHarness) -> None:
+    plat.init()
+    root = ed25519_public_raw(plat.root)
+    logs.PLATFORM_LOGS.clear()
+    refused = plat.post(plat.chain(plat.body("org_platform_access", org=str(uuid7(hub.clock())), granted=True)))
+    assert error(refused) == "not_found"
+    with hub.pool.connection() as connection:
+        state = logs.platform_state(connection, root)
+    assert state is not None
+    assert logs.PLATFORM_LOGS.before(b64u_encode(root), state.seq + 2) is state  # nothing kept of the refused batch
 
 
 def test_an_empty_log_has_no_state(hub: HubHarness) -> None:
     with hub.pool.connection() as connection:
-        assert platform_log.state(connection, bytes(32)) is None
+        assert logs.platform_state(connection, bytes(32)) is None
 
 
 def test_client_only_and_unknown_codes_are_mapped() -> None:

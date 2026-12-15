@@ -156,6 +156,11 @@ read before the token, with a permission of its own and a mint more per write, s
 2): a comment, and `github.update_issue`, which closes or reopens a pull request's number as well."""
 ON_PULL: Mapping[str, str] = {**META, "pull_requests": "write"}
 """An A38 review comment (`REVIEW`): the A38 guard counts it only on a pull request, so `issues` is not asked."""
+DRAFT = frozenset({"contents"})
+"""What a draft change of `github.update_pull_request` also writes (`writes_of`), and auto-merge's Ready step
+(`github.ci_ready`) with it: GitHub refuses the GraphQL mutations `markPullRequestReadyForReview` and
+`convertPullRequestToDraft` to an installation token without `contents: write` (`FORBIDDEN`, "Resource not accessible
+by integration"), also when it holds `pull_requests: write`."""
 WANTED: Mapping[str, Mapping[str, str]] = {
     # exactly the endpoints the type's path calls, pre-check included (ADR-681 section 2; GitHub's "Permissions
     # required for GitHub Apps", as GitHub enforces them on a private repository); a type not named here gets `META`.
@@ -187,6 +192,15 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     "github.get_job_logs": {**META, "actions": "read"},
     # the run, the task's pull requests (`GET /pulls/{n}`) and the re-run
     "github.rerun": {**META, "actions": "write", "pull_requests": "read"},
+    # auto-merge's start of the CI gate of a head without light checks (ADR-695, owner decision of 2026-12-14): the
+    # pull request's head (`GET /pulls/{n}`) and `POST /actions/workflows/{workflow}/dispatches`
+    "github.ci_dispatch": {**META, "actions": "write", "pull_requests": "read"},
+    # auto-merge's Ready step (ADR-695, owner decision of 2026-12-14): the pull request (`GET /pulls/{n}`) and the
+    # GraphQL mutation `markPullRequestReadyForReview`, which GitHub refuses without `contents: write` (`DRAFT`)
+    "github.ci_ready": {**META, "pull_requests": "write", **dict.fromkeys(DRAFT, "write")},
+    # the task's pull requests (`GET /pulls/{n}`), the workflow file on the head and the default branch
+    # (`GET /contents/...`), the branch's tip (`GET /git/ref/...`), the dispatch, its run and a cancel
+    "github.workflow_dispatch": {**META, "actions": "write", "contents": "read", "pull_requests": "read"},
     "github.checkout": CONTENTS,
     "github.bundle": CONTENTS,
     "github.read_pull_status": READ,  # the background readers (`ops.READ_*`)
@@ -232,10 +246,6 @@ TEXT = frozenset({"contents"})
 REVIEW = frozenset({"contents", "pull_requests"})
 """What an A38 review comment or local CI report also reads: the A38 guard's pull request, review threads, reviews,
 comments, files, commits, compare, `REVIEW.md` and `.github/a38.json` (`scope_of`, `comments.comment`, `a38_report`)."""
-DRAFT = frozenset({"contents"})
-"""What a draft change of `github.update_pull_request` also writes (`writes_of`): GitHub refuses the GraphQL mutations
-`markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without `contents: write`
-(`FORBIDDEN`, "Resource not accessible by integration"), also when it holds `pull_requests: write`."""
 GATE = frozenset({"actions"})
 """What labels of `github.update_pull_request` that name `ci` also write (`writes_of`): the dispatch of the gate of the
 light checks (`POST /actions/workflows/{id}/dispatches`, `pull_update.start_gate`, ADR-1145), which GitHub refuses to

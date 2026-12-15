@@ -397,11 +397,18 @@ def verify_rows(
     expected_seq = first_seq
     head_seq, head_hash = first_seq - 1, prev_hash
     for stored in rows:
-        if stored.seq != expected_seq or stored.prev_hash != head_hash or stored.hash != _hash_or_none(stored):
+        if not row_verifies(stored, expected_seq, head_hash):
             return ChainCheck(ok=False, head_seq=head_seq, head_hash=head_hash, broken_seq=expected_seq)
         head_seq, head_hash = stored.seq, stored.hash
         expected_seq += 1
     return ChainCheck(ok=True, head_seq=head_seq, head_hash=head_hash, broken_seq=None)
+
+
+def row_verifies(stored: StoredAudit, seq: int, prev_hash: str | None) -> bool:
+    """The check of one row, the same for every verification (`verify_rows`, the stored verification of
+    `agent_hub.audit.verification`): it has the `seq` expected next, links to `prev_hash` (the hash of the verified row
+    before it, none for seq 1) and carries the hash recomputed from its fields."""
+    return stored.seq == seq and stored.prev_hash == prev_hash and stored.hash == _hash_or_none(stored)
 
 
 def _hash_or_none(stored: StoredAudit) -> str | None:

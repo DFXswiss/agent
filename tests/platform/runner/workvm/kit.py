@@ -139,6 +139,12 @@ class FakeLima:
 
     def clone(self, source: str, name: str, *, sets: Sequence[str] = ()) -> None:
         self._check("clone")
+        base_gib = self.world.bases.get(source)
+        disk = next((int(item[len('.disk="') : -len('GiB"')]) for item in sets if item.startswith(".disk=")), None)
+        if base_gib is not None and disk is not None and disk < base_gib:
+            # as Lima 2.x: a clone's disk may grow, never shrink (2026-12-15, class M5)
+            detail = f'level=fatal msg="shrinking the disk ({base_gib}GiB --> {disk}GiB) is not supported"'
+            raise LimaError("lima_failed", "clone", returncode=1, detail=detail)
         self.world.sets[name] = list(sets)
         self.world.slot_of[name] = self.slot
         self.world.instances[name] = "Stopped"
@@ -161,6 +167,11 @@ class FakeLima:
         return existed
 
     def get(self, name: str) -> Instance | None:
+        if name in self.world.get_fails:
+            raise LimaError("lima_failed", "list", returncode=1, detail=self.world.lima_stderr)
+        if name in self.world.bases:  # a clone base: stopped, with its disk (never in a listing of the work VMs)
+            disk = self.world.bases[name] * 1024**3
+            return Instance(name=name, status="Stopped", dir="/x", cpus=4, memory_bytes=0, disk_bytes=disk, raw={})
         status = self.world.instances.get(name)
         if status is None:
             return None
@@ -503,6 +514,12 @@ class World:
     tmp: Path
     instances: dict[str, str] = field(default_factory=dict)
     sets: dict[str, list[str]] = field(default_factory=dict)
+    bases: dict[str, int] = field(default_factory=dict)
+    """Clone bases Lima knows by name, with their disk in GiB (`FakeLima.get`); a smaller clone fails as in Lima."""
+    known_bases: dict[str, int] = field(default_factory=dict)
+    """The disk of the base of each image as the runner books it before the clone (`Deps.base_disk_gib`; else 0)."""
+    get_fails: set[str] = field(default_factory=set)
+    """Instance names whose lookup by name raises `LimaError` (`FakeLima.get`)."""
     slot_of: dict[str, int] = field(default_factory=dict)
     """The slot whose Lima home holds a cloned instance."""
     calls: list[tuple[str, int]] = field(default_factory=list)
@@ -714,6 +731,9 @@ class World:
         async def boundary_ok() -> bool:
             return world.boundary
 
+        async def base_disk_gib(image: str) -> int:
+            return world.known_bases.get(image, 0)
+
         async def boundary_holds() -> bool:
             return bool(world.holds)
 
@@ -772,4 +792,5 @@ class World:
             exhausted=lambda org_id: org_id in world.exhausted,
             report_memory=world.report_memory,
             image_tag=world.image_tag,
+            base_disk_gib=base_disk_gib,
         )

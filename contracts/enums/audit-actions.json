@@ -810,6 +810,10 @@
       "group": "read"
     },
     {
+      "action": "read.monitoring.runner_hours",
+      "group": "read"
+    },
+    {
       "action": "read.monitoring.runner_usage",
       "group": "read"
     },
@@ -875,6 +879,14 @@
     },
     {
       "action": "read.org.costs.person",
+      "group": "read"
+    },
+    {
+      "action": "read.org.costs.value",
+      "group": "read"
+    },
+    {
+      "action": "read.org.costs.value.settings",
       "group": "read"
     },
     {
@@ -1379,6 +1391,10 @@
     },
     {
       "action": "org.task_handling",
+      "group": "org"
+    },
+    {
+      "action": "org.ai_value_settings",
       "group": "org"
     },
     {

@@ -3,21 +3,39 @@
 Pattern of `agent_core.record.migrate`: only the owner role migrates; the run drops any role and search path a
 setting gave at login, refuses a superuser, a role that does not own the database and the writer role, waits at most
 LOCK_TIMEOUT_MS for the advisory lock MIGRATE_LOCK and applies every pending file of `migrations/` in one
-transaction. It prints exactly one line - `applied <n>`, `unchanged <n>` (`n` is the number of migration files) or
-`failed <step>` - and never a value of the configuration or the text of a database error (the connection strings are
-secrets). A migration file that breaks a rule adds the rule and every file that breaks it, for example
+transaction (except the files outside a transaction, below). It prints exactly one line - `applied <n>`,
+`unchanged <n>` (`n` is the number of migration files) or `failed <step>` - and never a value of the configuration
+or the text of a database error (the connection strings are secrets). A migration file that breaks a rule adds the
+rule and every file that breaks it, for example
 `failed files: duplicate: 0106_central_executor.sql 0106_production_logs.sql`: file names are no secret, and the
 operator must see which files to fix. The files are numbered `0001`... or carry an ID (ADR-504,
 `agent_hub.db.migration_files`); the applied versions are a set, and `hub.schema_version.version` is widened to
 `bigint` by the run itself. `agent-hub migrate --plan` (`run_plan`) only reads: the applied and the pending
 migrations, late ones marked (ADR-504 section 9). A migration of `RECORDED_ONLY` is stored as applied without running
 its text while the migration that undoes it is loaded too (ADR-111 addendum 2026-12-14).
+
+A migration whose header holds the line `-- transaction: none` (`outside_transaction`) cannot run in a transaction
+block, for example `CREATE INDEX CONCURRENTLY`, which builds an index of a large table without blocking its writers.
+Every run takes the advisory lock OUTSIDE_LOCK for the session before its transaction and holds it to its end; the
+run applies such a file after the transaction of the other pending files has committed, statement by statement on the
+autocommit connection (`statements`) with LOCK_TIMEOUT_MS as the lock timeout of every statement, and records its
+version after its last statement. Such a build waits for every transaction of the database whose snapshot is older
+than its own, also for a statement that waits for a lock; a second run that waited for MIGRATE_LOCK in a statement
+while the first one builds would deadlock with it. So the build holds MIGRATE_LOCK not, and OUTSIDE_LOCK is taken by
+asking again every POLL_SECONDS (`pg_try_advisory_lock`, which waits for nothing) until LOCK_TIMEOUT_MS has passed
+(`failed lock`). Held for the whole run, it also keeps a second run from taking the files outside a transaction
+between the first run's commit and its build: a run applies all it found pending, and a concurrent one finds nothing
+(`unchanged`). Such a file must be safe to run again after an interruption (an index build that broke leaves an
+invalid index behind: the file drops it first); until its version is recorded it stays pending, so the next run
+applies it again.
 """
 
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from importlib import resources
 from importlib.resources.abc import Traversable
 from typing import Any, LiteralString, cast
@@ -32,6 +50,7 @@ from agent_core.record.connection import (
     libpq_supported,
     read_connection_string,
 )
+from agent_hub.db import migration_files
 from agent_hub.db.migration_files import MigrationFile, MigrationFileError, load, version_text
 
 __all__ = [
@@ -65,12 +84,17 @@ runs."""
 OWNER_VARIABLE = "AGENT_HUB_OWNER_DATABASE"
 WRITER_VARIABLE = "AGENT_HUB_DATABASE"
 MIGRATE_LOCK = 742180100
+OUTSIDE_LOCK = 742180105
+"""The advisory lock of the migrations that run outside a transaction (module docstring; next to the migration, audit,
+platform-log, checkpoint and event-batch locks 742180100-742180104)."""
+POLL_SECONDS = 0.1
 LOCK_TIMEOUT_MS = 60000
 
 STEP_CONFIG = "config"
 """The connection strings are missing or malformed, name the same role or different databases, or libpq < 16."""
 STEP_FILES = "files"
-"""A migration file breaks a rule of `agent_hub.db.migration_files` (name, encoding, duplicate, gap, requires)."""
+"""A migration file breaks a rule of `agent_hub.db.migration_files` (name, encoding, duplicate, gap, requires,
+outside)."""
 STEP_OWNER = "owner"
 """The login role is a superuser, is not the role of the connection string or does not own the database."""
 STEP_LOCK = "lock"
@@ -128,7 +152,7 @@ def default_directory() -> Traversable:
 
 def load_migrations(directory: Traversable | None = None) -> list[Migration]:
     """Every `*.sql` file of the directory in version order, after the rules of `agent_hub.db.migration_files`."""
-    return load(default_directory() if directory is None else directory)
+    return load(default_directory() if directory is None else directory, outside=True)
 
 
 _PLACEHOLDER = re.compile(r"\{\{|\}\}|\{(database|writer)\}")
@@ -159,6 +183,18 @@ def compose(migration: Migration, database: str, writer: str) -> sql.Composed:
         start = match.end()
     parts.append(sql.SQL(text[start:]))
     return sql.Composed(parts)
+
+
+def outside_transaction(migration: Migration) -> bool:
+    """The header of the migration holds `-- transaction: none` (`agent_hub.db.migration_files.outside_transaction`)."""
+    return migration_files.outside_transaction(migration.text)
+
+
+def statements(migration: Migration) -> list[Migration]:
+    """The statements of a migration that runs outside a transaction, each as a migration of its own text
+    (`agent_hub.db.migration_files.split_statements`; several statements sent at once would form one implicit
+    transaction). `load` refused a file outside the allow-list of such files (rule `outside`)."""
+    return [replace(migration, text=text) for text in migration_files.split_statements(migration.text)]
 
 
 def pending(migrations: list[Migration], applied: Iterable[tuple[int, str, str]]) -> list[Migration]:
@@ -292,6 +328,9 @@ def _run(owner: ConnectionString, writer: str, migrations: list[Migration], lock
             if not check[0] or check[1] or not check[2]:
                 return _failed(STEP_OWNER)
             step = STEP_LOCK
+            # held to the end of the run (module docstring): no other run takes the files outside a transaction
+            # between this run's commit and its build
+            _take_outside_lock(connection, lock_timeout_ms)
             with connection.transaction():
                 # First statement of the transaction: a default isolation level of the role or database must not
                 # hide a schema that a concurrent run committed while this run waited for the lock.
@@ -309,22 +348,55 @@ def _run(owner: ConnectionString, writer: str, migrations: list[Migration], lock
                 _check_writer_exists(connection, writer)
                 skipped = recorded_only(migrations)
                 for migration in todo:
+                    if outside_transaction(migration):
+                        continue
                     if migration.is_id:
                         widen_version_column(connection)
                     if migration.version not in skipped:
                         connection.execute(compose(migration, owner.database, writer))
-                    connection.execute(
-                        "INSERT INTO hub.schema_version (version, name, checksum, applied_at)"
-                        " VALUES (%s, %s, %s, pg_catalog.now())",
-                        (migration.version, migration.name, migration.checksum),
-                    )
+                    _record(connection, migration)
                 widen_version_column(connection)
-                return f"applied {len(migrations)}", 0
+            outside = [migration for migration in todo if outside_transaction(migration)]
+            if outside:
+                # also bounds how long an index build waits for older transactions
+                connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, false)", (f"{lock_timeout_ms}ms",))
+                for migration in outside:
+                    _apply_outside(connection, migration, skipped, owner.database, writer)
+            return f"applied {len(migrations)}", 0
     except Exception as error:
         # Never the exception itself: a database message can carry a value.
         if isinstance(error, psycopg.errors.LockNotAvailable):
             return _failed(STEP_LOCK)
         return _failed(step)
+
+
+def _apply_outside(
+    connection: psycopg.Connection[Any], migration: Migration, skipped: frozenset[int], database: str, writer: str
+) -> None:
+    """Run a migration outside a transaction statement by statement and record it; one of `RECORDED_ONLY`
+    (`skipped`) is recorded without running, as inside the transaction."""
+    if migration.version not in skipped:
+        for part in statements(migration):
+            connection.execute(compose(part, database, writer))
+    _record(connection, migration)
+
+
+def _take_outside_lock(connection: psycopg.Connection[Any], lock_timeout_ms: int) -> None:
+    """Take OUTSIDE_LOCK for the session, asking again every POLL_SECONDS; TimeoutError after `lock_timeout_ms`. No
+    statement waits for it, so no snapshot of this run holds back an index build of another one (module docstring)."""
+    deadline = time.monotonic() + lock_timeout_ms / 1000
+    while not _one(connection, "SELECT pg_catalog.pg_try_advisory_lock(%s)", (OUTSIDE_LOCK,))[0]:
+        if time.monotonic() >= deadline:
+            raise TimeoutError()
+        time.sleep(POLL_SECONDS)
+
+
+def _record(connection: psycopg.Connection[Any], migration: Migration) -> None:
+    """The row of `hub.schema_version` that marks the migration applied."""
+    connection.execute(
+        "INSERT INTO hub.schema_version (version, name, checksum, applied_at) VALUES (%s, %s, %s, pg_catalog.now())",
+        (migration.version, migration.name, migration.checksum),
+    )
 
 
 def _applied(connection: psycopg.Connection[Any]) -> list[tuple[int, str, str]]:
