@@ -74,6 +74,32 @@ def test_a_follow_up_on_another_device_names_the_previous_session_and_its_checkp
     assert (item["session_id"], item["resume_from"], item["context"]) == (third.json()["session_id"], second, context)
 
 
+def test_the_next_prompt_after_a_rest_continues_from_the_newest_checkpoint(checkpoints: Checkpoints) -> None:
+    """Addendum of 2026-12-14 to ADR-076: the main session failed `agent_exited` after its turn had ended (its VM
+    stopped and the guest found its pane gone), so the task waits `idle`; the next prompt starts a new main session that
+    names the failed one and the task's newest checkpoint, and the task never shows `failed` on the way."""
+    desk, device = checkpoints.outbox.desk, checkpoints.outbox.device
+    desk.online(device)
+    desk.offline(checkpoints.scene.other_device)
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    saved = checkpoints.saved(task, first)
+    desk.walk(first, "idle")
+    desk.transition(first, "suspended", "device_restart")
+    desk.transition(first, "failed", "agent_exited")
+    assert desk.task(task)["state"] == "idle"
+    desk.hub.clock.advance(1)
+    desk.online(device)
+    followed = desk.prompt(desk.scene.writer, task)
+    assert followed.status_code == 200, followed.text
+    second = followed.json()["session_id"]
+    (item,) = sessions(checkpoints, device)
+    assert (item["session_id"], item["resume_from"], item["context"]["object_id"]) == (second, first, saved.object_id)
+    assert desk.task(task)["state"] == "starting"
+    states = desk.rows("SELECT state FROM hub.task_transition WHERE task_id = %s", task)
+    assert ("failed",) not in states
+
+
 def report(checkpoints: Checkpoints, seq: int, session: str | None, action: str, detail: dict[str, Any]) -> Any:
     extra = {} if session is None else {"session_id": session}
     return checkpoints.outbox.audit(seq, action, detail, **extra)

@@ -68,6 +68,7 @@ import { OLD_MS, OwnerNames, useTexts, useWhen } from './texts';
 import { OrgName } from './UseEditor';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
 import '../../core/i18n/lazy/subscription-login';
+import '../../core/i18n/lazy/sublimits';
 
 const LEVEL_CLASS = { ok: 'bg-green-600', warn: 'bg-amber-500', low: 'bg-red-600' } as const;
 // One line: texts | bar | share left. On a phone the bar takes a second row of its own below the texts, so nothing is
@@ -494,6 +495,16 @@ function Account({
                 {t(row.primary ? 'subscriptions.manage.own' : 'subscriptions.manage')}
               </Link>
             )}
+            {row.source === 'record' && (
+              <Link
+                // when the provider or the platform refused it, and what ended that (SUB-LIMITS): its own page
+                to={`/subscriptions/limits/${encodeURIComponent(row.key)}`}
+                className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
+                data-testid="subscriptions.account.limits"
+              >
+                {t('sublimits.link')}
+              </Link>
+            )}
           </div>
         )}
       </div>
@@ -509,6 +520,21 @@ export interface Shown extends Ordering {
    *  second level only: the totals of the first level and every (i) stay the hub's figures of all their
    *  subscriptions, and the levels that hold the lines stand open while it is set. */
   readonly query: string;
+}
+
+/** The entries of `keys` in the order of "Sort by" (`sorted`), narrowed by the search of the page (`Shown.query`): by
+ *  the name the line shows and by its address. The full list's three levels and its list of the waiting ones
+ *  (`WaitingBody` of `SubscriptionsScreen.tsx`) search and order alike. */
+export function shownEntries(
+  shown: Shown,
+  keys: readonly string[],
+  rowTitle: (row: SubscriptionRow) => string,
+  locale: Parameters<typeof searchMatches>[2],
+): Entry[] {
+  const { query } = shown;
+  return sorted(shown.entries, keys, shown.order, shown.orders).filter(
+    (entry) => query === '' || searchMatches(`${rowTitle(entry.row)} ${entry.row.email ?? ''}`, query, locale),
+  );
 }
 
 /** The subscriptions of a total (level 2), in the order of "Sort by": the user's own first, then apart those of
@@ -536,9 +562,7 @@ function Accounts({
   const keys = totals.parts.map((part) => part.key);
   const { query } = shown;
   // the search of the page: by the name the line shows and by its address
-  const found = sorted(shown.entries, keys, shown.order, shown.orders).filter(
-    (entry) => query === '' || searchMatches(`${rowTitle(entry.row)} ${entry.row.email ?? ''}`, query, locale),
-  );
+  const found = shownEntries(shown, keys, rowTitle, locale);
   const items = (entries: readonly Entry[]) =>
     entries.map((entry) => <Account key={entry.row.key} entry={entry} now={now} fable={fable} onLogin={onLogin} />);
   const own = found.filter((entry) => entry.row.source !== 'shared');

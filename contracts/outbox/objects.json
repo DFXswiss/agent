@@ -1194,10 +1194,33 @@
     },
     "body_runtime": {
       "type": "object",
-      "description": "VM runtime of a platform device attributed to one session (12-billing.md section 4): 0 < runtime_ms <= to - from, at most one hour per item (to - from <= 1 h; a longer interval is refused request_invalid, ADR-1010 section 4)",
+      "description": "VM runtime of a device attributed to its bearer (12-billing.md section 4): 0 < runtime_ms <= to - from, at most one hour per item (to - from <= 1 h; a longer interval is refused request_invalid, ADR-1010 section 4). bearer_kind names who bore the VM, and the item names exactly the id field of that kind and no other: session (session_id; the default when bearer_kind is absent, an older runner), workgroup (wg_id: a workgroup VM no session held, e.g. idle before its stop), device (device_id, the pushing device: a VM no workgroup held, e.g. the warm pool; vm_kind session, work or ci) or mac (mac_id, equal to vm_id, vm_kind mac: a dedicated Mac no session held). triggered_by only with session. The hub records the consumption with its USD equivalent for every bearer kind; only a session bearer is charged (real cost). The hub refuses a mismatch request_invalid.",
       "properties": {
+        "bearer_kind": {
+          "type": "string",
+          "enum": [
+            "session",
+            "workgroup",
+            "device",
+            "mac"
+          ]
+        },
         "session_id": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "device_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "mac_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,62}$"
+        },
+        "vm_class": {
+          "$ref": "../common.json#/$defs/vm_class",
+          "description": "the class of the device as the runner knows it from its device state (a class of the catalogue vm/packages.json); the hub prices and charges by its own record (hub.device.vm_class, E-76: a device decides nothing), so a report taken before a change of the class books nothing differently"
         },
         "vm_id": {
           "type": "string",
@@ -1214,7 +1237,8 @@
         },
         "size": {
           "type": "string",
-          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          "pattern": "^[a-z][a-z0-9_]{0,31}$",
+          "description": "the size name of an item of an older runner (history); a runner of the VM packages leaves it out and names the capacity (cpus, memory_mib, disk_gib); an item names at least one of size and cpus"
         },
         "from": {
           "$ref": "../common.json#/$defs/time"
@@ -1242,7 +1266,7 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1024,
-          "description": "the vCPUs the VM reserved (ADR-477 section 7: the USD equivalent prices them); absent from an older runner and for a dedicated Mac"
+          "description": "the vCPUs the VM reserved (ADR-477 section 7: the USD equivalent prices them; under a price list of the package form the item's packages, 12-billing.md section 2); absent from an older runner and for a dedicated Mac; the maximum keeps the items of older sizes readable"
         },
         "memory_mib": {
           "type": "integer",
@@ -1258,10 +1282,8 @@
         }
       },
       "required": [
-        "session_id",
         "vm_id",
         "vm_kind",
-        "size",
         "from",
         "to",
         "runtime_ms"
@@ -3690,6 +3712,10 @@
                       "type": "null"
                     }
                   ]
+                },
+                "cpus": {
+                  "description": "the VM packages of the check (1 core and 2 GiB each, 13-work-vm.md section 2), a size of the table of the class of the device that ran it (ADR-1085 D10, D15), sent by every runner of the packages, which leaves size out (or sends it null); absent from older runners, whose size names the old size (history, optional since the VM packages)",
+                  "$ref": "../common.json#/$defs/vm_cpus"
                 }
               },
               "required": [
@@ -3698,7 +3724,6 @@
                 "basis",
                 "reason",
                 "result",
-                "size",
                 "duration_ms",
                 "workvm_id"
               ],
@@ -5424,7 +5449,7 @@
       ]
     },
     "body_access_observation": {
-      "description": "what the gateway of a session observed of its model access (ADR-818 section 6): the provider's answer to a request the session sent on the access of its order seq - 401 or 403 (the credential was refused), 429 (a limit), 402 (the per-device DFX key reached its limit) or model_not_in_plan (the access does not cover the requested model, then with model). The runner reports the fact and marks nothing; the hub keeps the limits and decides again. at is the device time. A 429 may carry retry_after (the provider's Retry-After in seconds; FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more)",
+      "description": "what the gateway of a session observed of its model access (ADR-818 section 6): the provider's answer to a request the session sent on the access of its order seq - 401 or 403 (the credential was refused), 429 (a limit), 402 (the per-device DFX key reached its limit) or model_not_in_plan (the access does not cover the requested model, then with model). The runner reports the fact and marks nothing; the hub keeps the limits and decides again. at is the device time. A 429 may carry retry_after (the provider's Retry-After in seconds; FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more). A 401, 403 or 402 of a further subscription may carry record_version (the record version the gateway held; ADR-818 section 6, amendment 2026-12-14, only towards a hub with model_fallback.api 5 or more)",
       "oneOf": [
         {
           "type": "object",
@@ -5443,6 +5468,12 @@
                 "403",
                 "402"
               ]
+            },
+            "record_version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "ADR-818 section 6, amendment 2026-12-14, only towards a hub with model_fallback.api 5 or more, and only for a further subscription (a record of the organization): the version of the record the session's gateway held when the guest journaled the answer - the version it was provisioned from at that time. A refusal that names another version than the record's current one blocks nothing (the refusal of a token a later write replaced, or of a version the hub does not hold yet); one that names the current version blocks nothing within 180 s of the hub's write of the record and blocks that version later"
             },
             "at": {
               "$ref": "../common.json#/$defs/time"

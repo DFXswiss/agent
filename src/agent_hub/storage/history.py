@@ -446,9 +446,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
-        # Mac bookings (ADR-1106, 20261214091252_mac_booking): a request extends the end, the start moves the minimum
-        # period, a member's end overwrites the end (macbooking/store.py)
-        "mac_booking": (Kept(WG, ("id",), watched=("state", "minimum_until", "ends_at", "ended_at", "ended_by")),),
+        # Mac bookings (ADR-1106, 20261214091252_mac_booking, 20261214170512_mac_booking_duration): a request extends
+        # the end and the longest requested duration, the start moves the minimum period and the end, a member's end
+        # overwrites the end (macbooking/store.py)
+        "mac_booking": (
+            Kept(
+                WG,
+                ("id",),
+                watched=("state", "minimum_until", "ends_at", "ended_at", "ended_by", "duration_minutes"),
+            ),
+        ),
         "milestone_pr": (Kept(WG, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_task": (Kept(TASK, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_item": (Kept(ORG, ("id",), watched=("position", "done_at", "done_by", "ended_at", "ended_by")),),
@@ -478,6 +485,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq")),),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
+        # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
+        # keeps nothing; `core_pull_revert` is append-only
+        "core_pull_stage": (Kept(ORG, ("id",), bumped=("checked_at", "branch_sha")),),
         # agent combinations (ADR-1027, 20261212110500_agent_combinations): a task's combination never changes (its
         # trigger refuses it) and goes only with its task; a workgroup's default is overwritten by an admin
         # (agents/defaults.py)
@@ -505,8 +516,8 @@ ARCHIVED: tuple[str, ...] = (
 
 ARCHIVES_RESTORED_BY = "20261214151831_restore_archives"
 """The migration that creates the six archives again wherever `20261214104832_drop_unneeded_archives` (#1133) dropped
-them (DEV, STG, and production unless the operator step of ADR-111 addendum 2026-12-14 kept the drop from running
-there); on a database that kept them it changes nothing."""
+them (DEV and STG); on a database that kept them it changes nothing. Where both are pending (production, a fresh
+database) `agent-hub migrate` records the drop without running it (`agent_hub.db.migrate.RECORDED_ONLY`)."""
 
 KEEP_TABLES: tuple[str, ...] = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """The append-only keep tables themselves."""
@@ -559,6 +570,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),
         "reservation_counter": ("additive", "an update only adds"),
         "cost_hour": ("additive", "an update only adds (ADR-1010 section 4)"),
+        "unheld_cost_hour": ("additive", "an update only adds (ADR-1085 D15, 20261214122510_unheld_cost_hour)"),
         "metric_total": ("additive", "an update only folds new samples in"),
         "charge_daily": ("additive", "an update only adds; every charge is in charge"),
         "charge_person_daily": ("additive", "an update only adds; every charge is in charge"),
@@ -757,8 +769,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "access_limit": (
             "kept",
-            "never deleted; ended_at is set once by a newer fact (a reading, a new login), a new limit adds a row"
-            " (20261210100510_access_limits, models/limits.py)",
+            "never deleted; ended_at is set once by a newer fact (a reading, an answered request, a new login) with the"
+            " fact in ended_by, a new limit adds a row (20261210100510_access_limits,"
+            " 20261214163844_access_limit_ended_by, models/limits.py)",
         ),
     }
 )

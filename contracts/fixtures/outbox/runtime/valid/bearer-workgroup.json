@@ -1,0 +1,13 @@
+{
+  "bearer_kind": "workgroup",
+  "wg_id": "01930002-0000-7000-8000-000000000002",
+  "vm_class": "M6",
+  "vm_id": "vm-0000002a",
+  "vm_kind": "session",
+  "from": "2026-11-24T10:00:00.000Z",
+  "to": "2026-11-24T10:05:00.000Z",
+  "runtime_ms": 300000,
+  "cpus": 4,
+  "memory_mib": 8192,
+  "disk_gib": 60
+}

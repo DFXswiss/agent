@@ -182,6 +182,9 @@ def test_refresh_owner_reads_every_kind_and_continues_after_a_failure(store_dsn:
             "github",
             "kas",
             "mailbox",
+            # the second agent program's records under `CK`, read like the first program's (owner decision 2026-12-14)
+            "openai_api_key",
+            "openai_subscription",
             "personal_rules",
             "telegram_bot",
         ]

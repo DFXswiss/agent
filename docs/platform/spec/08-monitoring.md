@@ -174,6 +174,8 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
    metrics_restart` (the worker threads of cancelled rounds may still run); both ask the daemon's check of itself for a
    restart (05-runner.md §1.1: `runner.alert self_restart`, stored, counted in `agent_runner_device_self_restarts_total`
    with the reasons `metrics_stuck` / `metrics_stalled`, at most three an hour, exit 75, launchd starts it).
+   The task `vm-class` asks the same way when the hub names another class of the device (reason `vm_class`,
+   `runner.vm_class changed`); that restart is planned and raises no alert.
    While that
    bound holds the restart back the watchdog pauses (`runner.alert metrics_paused reason=<reason>`): no new round, so at
    most three cancelled rounds can leave a thread behind, and the restart is asked for again every 15 s; textfile and
@@ -251,6 +253,10 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
 - Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `replay`; hub textfile, ADR-798 addendum 1) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
   - Type: counter / gauge
   - Labels: `event` / `reason` / –
+- Metric: `agent_hub_github_handoff_failures_total` (stored GitHub webhook deliveries whose hand-off to the pull reader failed and was rolled back alone, by event; a line per event the hand-off takes, 0 without a failure;
+  `hub.github_delivery_count` outcome `handoff_failed`, hub migration `20261214184152_handoff_failed_count`; hub textfile, ADR-1137 section 3; Grafana rule `agent-hub-github-handoff-failed`)
+  - Type: counter
+  - Labels: `event`
 - Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
   nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on;
@@ -340,7 +346,7 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
   - Type: counter
   - Labels: –
 - Metric: `agent_runner_device_self_check_failures_total` (probes of the runner's check of itself the system refused: `threads`, `threads_in_system`, `open_files`, `open_files_in_system`, `processes`, and rounds whose process memory was above 4 GiB: `memory`; one minute of refusals of `threads`, `open_files` or `memory` ends the daemon for a restart, 05-runner.md §1.1;
-  alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, and the ones the watchdog of the sampling round asked for, reasons `metrics_stalled` and `metrics_stuck` (§2), over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write)
+  alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, and the ones the watchdog of the sampling round asked for, reasons `metrics_stalled`, `metrics_stuck` (§2) and `vm_class` (planned), over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write)
   - Type: counter
   - Labels: `reason`
 - Metric: `agent_runner_device_model_spend_usd` (platform key, daily; target of ADR-538, rule E-62: measured by the central executor from step P2, not by a runner device of the platform)
@@ -563,6 +569,13 @@ Alert rules (all `severity` + `component="agent-platform"`):
 - Rule: `agent-hub-database-per-task` (HOT-37, ADR-111 §4)
   - Expression (sketch): `max by (server) (agent_hub_database_bytes_per_active_task) > 50 MiB` - the hub's own textfile `agent_hub.prom` (`AGENT_HUB_TEXTFILE_DIR`, `agent_hub.storage.textfile`)
   - For: 30m
+- Rule: `agent-hub-pulls-read-slow` (ADR-1137 §7)
+  - Expression (sketch): `histogram_quantile(0.95, sum by (server, route, le) (rate(agent_hub_pulls_read_seconds_bucket[10m]))) > 0.1` - the reads of the core pull requests, in `agent_hub.prom`
+    This alarm at the 95th percentile is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
+  - For: 10m
+- Rule: `agent-hub-database-growth` (warning, task 01a2699c)
+  - Expression (sketch): `max by (server) (agent_hub_database_bytes - agent_hub_database_bytes offset 24h) > 2 GiB` - two samples of the hub's textfile 24 h apart; the expected rate and its basis: runbook `hub-storage.md` section 5
+  - For: 60m
 - Rule: `agent-hub-data-volume-warning` (ADR-111 addendum 2026-12-07)
   - Expression (sketch): `max by (server) (agent_hub_data_volume_used_ratio) > 0.8` - `statvfs` of `AGENT_HUB_DATA_VOLUME_DIR`, in `agent_hub.prom`
   - For: 10m
@@ -580,6 +593,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
   - For: 0m
 - Rule: `agent-hub-github-hook-silent` (warning, ADR-1051)
   - Expression (sketch): `max by (server, owner) (agent_hub_github_hook_silent_seconds) > 1800` - an owner's active hooks had no delivery for 30 minutes while it has open pull requests (log line `runner.alert github_webhook_silent`)
+  - For: 0m
+- Rule: `agent-hub-github-handoff-failed` (warning, ADR-1137)
+  - Expression (sketch): `sum by (server, event) (increase(agent_hub_github_handoff_failures_total[15m])) > 0` - the hand-off of a stored webhook delivery to the pull reader failed and was rolled back alone; the reconciliation corrects the core pull requests within 60 seconds (hub log line `pulls.handoff event= seq= failed` names the delivery and the error's type)
   - For: 0m
 - Rule: `agent-hub-github-budget-person-held` (critical, ADR-1051)
   - Expression (sketch): `max by (server, identity, resource) (agent_hub_github_budget_held{lane=~"read|write"}) > 0` - a step a person waits for was held for GitHub's quota in the last 15 minutes (the executor's log line and audit row `runner.alert github_person_held` name the identity and the longest hold)
@@ -600,7 +616,7 @@ Alert rules (all `severity` + `component="agent-platform"`):
   - Expression (sketch): `sum by (server)(increase(agent_runner_workvm_step_failures_total[10m])) > 100` (one VM whose every step fails makes about 50; log lines `runner.workvm step_failed` name step, VM, error type and place)
   - For: 0m
 - Rule: `agent-runner-self-check-failed` (critical)
-  - Expression (sketch): `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total[15m])) > 0` (log lines `runner.alert pass_failing area=selfcheck` and `self_restart` name the reason)
+  - Expression (sketch): `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total{reason!="vm_class"}[15m])) > 0` (log lines `runner.alert pass_failing area=selfcheck` and `self_restart` name the reason; a restart for a new class of the device, reason `vm_class`, is planned and left out)
   - For: 0m
 - Rule: `agent-runner-agent-start-timeout` (HOT-42)
   - Expression (sketch): `sum by (server)(increase(agent_runner_device_start_timeouts_total[15m])) > 0` (log line `runner.session agent_start_timeout` names the session)

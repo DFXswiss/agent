@@ -4,7 +4,7 @@
 // the frame (`requestAnimationFrame`). It fails when the visit takes longer than the bound (100 ms on the desktop,
 // 400 ms on the phone with its CPU ×4) or when a request the page waited for took longer than 50 ms at the hub
 // (`Server-Timing: hub`), both scaled by the slowdown of the test device calibrated in the tab (`speed.ts`), like every
-// time bound of the gate.
+// time bound of the gate, or when the visit read nothing from the hub or a request names no hub time.
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { slowdown } from './speed.ts';
 
@@ -17,9 +17,13 @@ export const PHONE_FACTOR = 4;
 
 /** The pages held to the bound, by their measured id, each with the CSS selector of its content: a page enters with the
  *  pull request that brings it under the bound (CONTRIBUTING.md, "Every page within 100 ms"), with its numbers before
- *  and after; none ever leaves. */
+ *  and after, and reads what it shows from the hub at the visit; none ever leaves. /community counts until the read of
+ *  the visit is back (`data-read`). */
 export const HELD: ReadonlyMap<string, string> = new Map([
-  ['route:/community', '[data-testid="community.message"][data-status="verified"]'],
+  [
+    'route:/community',
+    '[data-testid="community.screen"][data-read="true"] [data-testid="community.message"][data-status="verified"]',
+  ],
 ]);
 
 /** The light page of the shell an in-app visit starts from (never the measured page itself). */
@@ -37,14 +41,17 @@ export interface Waited {
   readonly hubMs: number | null;
 }
 
-/** What a visit broke: its time over `bound` (null: the content did not show), a request over `hubBound` at the hub. */
+/** What a visit broke: its time over `bound` (null: the content did not show), a request over `hubBound` at the hub,
+ *  a request that names no hub time (the check would be blind to it), and a visit that read nothing from the hub (a held
+ *  page reads what it shows at every visit). */
 export function violations(ms: number | null, waited: readonly Waited[], bound: number, hubBound: number): string[] {
   const found: string[] = [];
   if (ms === null) found.push('the content did not show');
   else if (ms > bound) found.push(`in-app visit ${ms} ms > ${bound} ms`);
+  if (ms !== null && waited.length === 0) found.push('the visit read nothing from the hub');
   for (const request of waited)
-    if (request.hubMs !== null && request.hubMs > hubBound)
-      found.push(`${request.name} ${request.hubMs} ms at the hub > ${hubBound} ms`);
+    if (request.hubMs === null) found.push(`${request.name} names no hub time`);
+    else if (request.hubMs > hubBound) found.push(`${request.name} ${request.hubMs} ms at the hub > ${hubBound} ms`);
   return found;
 }
 

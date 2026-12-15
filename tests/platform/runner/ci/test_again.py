@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -14,13 +15,32 @@ import pytest
 
 from agent_hub.capacity import ci_retry
 from agent_runner.ci.area import BACKOFF_MAX_S, NOT_READY, schedule_of
-from agent_runner.ci.controller import LEDGER, PAUSED, UNJUDGED_KEEP_S, Controller, Orphan, orphan_of
+from agent_runner.ci.controller import (
+    LEDGER,
+    NEW_DEFINITION,
+    NOT_CHECKED,
+    PAUSED,
+    UNJUDGED_KEEP_S,
+    Controller,
+    Orphan,
+    orphan_of,
+)
 from agent_runner.ci.github import Commands, Order, Pull
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import Repository
 
 from .kit import REPO, SHA
-from .test_controller import HEAVY_DEFINITION, NEW, VERSION, FakeGitHub, FakeLink, _controller, _statuses, _tick
+from .test_controller import (
+    DEFINITION,
+    HEAVY_DEFINITION,
+    NEW,
+    VERSION,
+    FakeGitHub,
+    FakeLink,
+    _controller,
+    _statuses,
+    _tick,
+)
 
 HEAVY_VERSION = hashlib.sha256(HEAVY_DEFINITION).hexdigest()[:12]
 """The digest of the heavy definition in the keys of its checks (`definition.version_of`)."""
@@ -335,6 +355,46 @@ def test_a_kept_wait_that_is_no_time_is_refused(until: object) -> None:
     assert orphan_of({**entry, "again": {"unit": ["vm_lost", 3]}}) is not None
     for again in (["vm_lost", 0], ["Vm Lost", 3], ["vm_lost"], "vm_lost", ["vm_lost", True]):
         assert orphan_of({**entry, "again": {"unit": again}}) is None
+    # `waits` and `again` that are no mapping at all
+    assert orphan_of({**entry, "waits": [["unit", 60.0]]}) is None
+    assert orphan_of({**entry, "again": [["unit", "vm_lost", 3]]}) is None
+
+
+def test_the_ledger_leaves_out_an_ended_entry_that_does_not_fit_and_forgets_one_of_an_older_head(
+    tmp_path: Path,
+) -> None:
+    """The `ended` entries of the ledger (`_load_ended`): one that is no object, or does not fit (a state outside the
+    ends, a `pending` time of a run that did not end `error`), is left out; one whose pull request has another head now
+    is forgotten (`_prune_ended`)."""
+    control, _link, _github, _clock, _logs = _scene(tmp_path)
+    good = {"repo": REPO, "number": 7, "sha": SHA, "version": VERSION, "name": "unit", "attempt": 1, "state": "error"}
+    control._load_ended(
+        [
+            "unit",
+            {**good, "state": "running"},
+            {**good, "state": "passed", "pending": 1_000_000.0},
+            {**good, "pending": float("nan")},
+            {**good, "name": "lint", "pending": 1_000_000.0},
+        ]
+    )
+    assert list(control.ended_runs) == [(REPO.lower(), 7, SHA, VERSION, "lint")]
+    assert control.ended_runs[(REPO.lower(), 7, SHA, VERSION, "lint")][-1] == 1_000_000.0
+    repository = control.config.repositories[0]
+    control._prune_ended(repository, [Pull(7, SHA, "develop")])
+    assert list(control.ended_runs) == [(REPO.lower(), 7, SHA, VERSION, "lint")]  # still the head
+    control._prune_ended(repository, [Pull(7, NEW, "develop")])
+    assert control.ended_runs == {}
+    # the pending `lint` entry of the old head got its last word for the newer head
+    assert [(item.context, item.description) for item in control.leftovers] == [
+        ("agent/lint", f"[{VERSION}] superseded by a newer head"),
+        ("agent/ci", f"[{VERSION}] superseded by a newer head"),
+    ]
+    # `_end_waiting` forgets every ended run of the head, and gives a last word only to one whose decision waits
+    control.leftovers.clear()
+    control._load_ended([{**good, "pending": 1_000_000.0}, {**good, "name": "lint", "state": "passed"}])
+    control._end_waiting(repository, 7, SHA, NOT_CHECKED)
+    assert control.ended_runs == {}
+    assert [item.context for item in control.leftovers] == ["agent/unit", "agent/ci"]
 
 
 def test_a_heavy_check_runs_again_only_by_a_persons_command(tmp_path: Path) -> None:
@@ -686,36 +746,114 @@ def test_a_new_command_runs_a_light_check_whose_error_end_is_held_again(
     assert _statuses(github, "agent/unit")[-1][0] == "success"
 
 
-def test_a_held_error_end_of_a_check_paused_on_a_draft_is_audited_as_it_ended(tmp_path: Path) -> None:
-    """Review 1 round 9 of #1061: a light check ended `error` while the runner had no device state yet (its end held,
-    `Run.unjudged`), then its pull request became a draft without the label `ci` (`_pause`). Its check had already
-    ended in the runner: the held end is audited once as `error`, never as `cancelled` `stopped`, and nothing is
-    cancelled; the check waits paused for the label or ready for review."""
+@pytest.mark.parametrize("reason", ["vm_lost", "archive_missing"])
+def test_a_draft_leaves_a_waiting_retry_decision_to_the_hubs_schedule(tmp_path: Path, reason: str) -> None:
+    """Review 1 round 9 and Review 2 of #1061: a light check ended `error` while the runner had no device state yet
+    (its retry decision waits, `Run.awaiting`), then its pull request became a draft without the label `ci` (`_pause`).
+    The check had ended and was audited: the pause cancels nothing, audits nothing again and leaves the decision to the
+    hub's schedule - the label alone starts nothing. A reason the schedule lists is retried, paused while the draft
+    lacks the label, and counted against the schedule's runs; one it does not list stays `error`."""
     control, link, github, clock, logs = _scene(tmp_path)
     _started(control, link, github, clock)
     held = LateLink(SCHEDULE, late=1_000)
     held.results, held.next_check, held.audits = link.results, link.next_check, link.audits
     control.link = held
+    link.finish("ck-000000000001", "error", reason=reason, duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    waiting = ("pending", f"ended ({reason}), waiting for the retry schedule")
+    assert _statuses(github, "agent/unit")[-1] == waiting
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    clock[0] += 10.0
+    _tick(control)
+    assert held.ops("cancel") == []  # the check had ended in the runner: nothing to stop
+    assert not any(line.startswith("ci.check_paused number=7 check=unit") for line in logs)
+    assert _statuses(github, "agent/unit")[-1] == waiting  # the decision still waits for the schedule
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]  # the label back: no start without it
+    clock[0] += 10.0
+    _tick(control)
+    assert held.ops("check") == []
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    held.late = 0  # the runner has its device state: the schedule is known
+    clock[0] += 10.0
+    _tick(control)
+    clock[0] += 10.0
+    _tick(control)
+    ended = [audit["detail"] for audit in held.audits if audit["detail"]["stage"] == "ended"]
+    unit = [detail for detail in ended if detail["reason"] in {reason, "stopped"}]
+    assert [(detail["result"], detail["reason"]) for detail in unit] == [("error", reason)]  # audited once
+    if reason == "archive_missing":
+        assert _statuses(github, "agent/unit")[-1] == ("error", "error (archive_missing)")
+    else:
+        assert ("pending", "retry 2/3 after vm_lost") in _statuses(github, "agent/unit")
+        assert _statuses(github, "agent/unit")[-1] == ("pending", PAUSED)  # a draft without the label holds it
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    clock[0] += 61.0
+    _tick(control)
+    unit_keys = [body["key"] for body in held.ops("check") if body["check"]["name"] == "unit"]
+    if reason == "archive_missing":
+        assert unit_keys == []
+        return
+    assert unit_keys == [f"{REPO}#7@{SHA}/{VERSION}/unit#1"]
+    held.finish(f"ck-{held.next_check:012x}", "error", reason="vm_lost", duration_ms=0, summary=None)  # the retry
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 3/3 after vm_lost")  # counted: the second retry
+
+
+def _room_wait(control: Controller, now: float) -> float:
+    text = control.metrics.render(list(control.heads.values()), now)
+    line = next(line for line in text.splitlines() if line.startswith("agent_ci_oldest_room_wait_seconds "))
+    return float(line.split()[1])
+
+
+def test_a_check_waiting_out_the_hubs_backoff_does_not_wait_for_room(tmp_path: Path) -> None:
+    """Review 2 of #1061: a check the hub's schedule queued again waits out its backoff (`Run.not_before`), not for
+    room: `agent_ci_oldest_room_wait_seconds` (the 900 s alert of `deploy/monitoring/alerting/ci-queue.yaml`) leaves it
+    out until the backoff ended and counts from then."""
+    control, link, github, clock, _logs = _scene(tmp_path)
+    _started(control, link, github, clock)
     link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
     link.finish("ck-000000000002")
     clock[0] += 10.0
     _tick(control, poll=False)
-    assert _statuses(github, "agent/unit")[-1] == ("pending", "ended (vm_lost), waiting for the retry schedule")
-    github.open = [Pull(7, SHA, "develop", draft=True)]
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 2/3 after vm_lost")
+    assert _room_wait(control, clock[0] + 59.0) == 0.0
+    assert _room_wait(control, clock[0] + 90.0) == pytest.approx(30.0)
+
+
+def test_a_restart_restores_the_final_status_github_refused(tmp_path: Path) -> None:
+    """Review 2 of #1061: `unit` ended `vm_lost`, its retry passed, but GitHub refused the final status, so the last
+    one it took is still "running". The ledger keeps the status the end owes (`Run.want`), not the one GitHub took
+    (`Run.posted`): the restarted controller restores the success with its own description, never "running"."""
+    schedule = {**SCHEDULE, "backoff_s": [0]}
+    control, link, github, clock, _logs = _scene(tmp_path, schedule)
+    _started(control, link, github, clock)
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    clock[0] += 10.0
+    _tick(control, poll=False)  # the retry #1 starts
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+    link.finish("ck-000000000003")
+    github.fail["status"] = ["unavailable"] * 50  # GitHub takes no status any more
     clock[0] += 10.0
     _tick(control)
-    ended = [audit["detail"] for audit in held.audits if audit["detail"]["stage"] == "ended"]
-    unit = [detail for detail in ended if detail["reason"] in {"vm_lost", "stopped"}]
-    assert [(detail["result"], detail["reason"]) for detail in unit] == [("error", "vm_lost")]
-    assert held.ops("cancel") == []  # the check had ended in the runner: nothing to stop
-    assert _statuses(github, "agent/unit")[-1] == ("pending", PAUSED)
-    assert any(line.startswith("ci.check_paused number=7 check=unit") for line in logs)
-    for _ in range(2):
-        clock[0] += UNJUDGED_KEEP_S
-        _tick(control)
-    later = [audit["detail"] for audit in held.audits if audit["detail"]["stage"] == "ended"]
-    assert [detail["reason"] for detail in later if detail["reason"] in {"vm_lost", "stopped"}] == ["vm_lost"]
-    assert held.ops("check") == []  # paused: it waits for the label or ready for review
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")  # the success was refused
+    owed = next(run.want for head in control.heads.values() for run in head.runs if run.check.name == "unit")
+    assert owed is not None
+    assert owed[0] == "success"
+    restarted, _link2, github2, clock2, _logs2 = _scene(tmp_path, schedule)
+    link2 = ScheduleLink(schedule)
+    link2.results, link2.next_check = link.results, 10
+    restarted.link = link2
+    github2.open = github.open
+    clock2[0] = clock[0]
+    _tick(restarted)
+    assert _statuses(github2, "agent/unit")[-1] == owed
+    assert [body for body in link2.ops("check") if body["check"]["name"] == "unit"] == []
 
 
 def _held(tmp_path: Path) -> tuple[Controller, LateLink, FakeGitHub, list[float], list[str]]:
@@ -766,11 +904,16 @@ def test_a_held_error_end_survives_a_restart_of_the_controller(tmp_path: Path) -
     _control, held, github, clock, _logs = _held(tmp_path)
     before = [audit["detail"] for audit in held.audits if audit["detail"]["stage"] == "ended"]
     assert [(detail["result"], detail["reason"]) for detail in before if detail["reason"]] == [("error", "vm_lost")]
-    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
+    restarted, link2, github2, clock2, logs2 = _scene(tmp_path, SCHEDULE)
     link2.results, link2.next_check = held.results, 10
     github2.open = github.open
     clock2[0] = clock[0]
     _tick(restarted)
+    # Review 1 round 12: the head's only unfinished run is the waiting decision (`ended`): no head entry without checks
+    # that the restart would drop
+    assert [line for line in logs2 if line.startswith("ci.ledger_loaded")] == [
+        "ci.ledger_loaded heads=0 cancels=0 dropped=0"
+    ]
     assert _statuses(github2, "agent/unit")[-1] == ("pending", "retry 2/3 after vm_lost")
     ended = [audit["detail"] for audit in link2.audits if audit["detail"]["stage"] == "ended"]
     assert [detail for detail in ended if detail["reason"] == "vm_lost"] == []  # audited once, before the restart
@@ -778,6 +921,118 @@ def test_a_held_error_end_survives_a_restart_of_the_controller(tmp_path: Path) -
     _tick(restarted, poll=False)
     unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]
     assert unit == [f"{REPO}#7@{SHA}/{VERSION}/unit#1"]
+
+
+@pytest.mark.parametrize(
+    ("schedule", "last"),
+    [(SCHEDULE, ("pending", PAUSED)), (None, ("error", "error (vm_lost)"))],
+    ids=["listed", "none"],
+)
+def test_after_a_restart_a_draft_with_a_waiting_decision_is_followed_and_judged(
+    tmp_path: Path, schedule: dict[str, Any] | None, last: tuple[str, str]
+) -> None:
+    """Review 1 of #1181: the controller restarts while `unit`'s retry decision waits, and the pull request is a draft
+    without the label `ci` now - no pending command, no live orphan. The restarted controller follows it for the
+    waiting decision (`_orphaned`, `_waits`), restores it (`_new_run`) and judges it (`_judge`): a listed reason is
+    retried, paused on the draft; without a schedule it stays `error`. Neither `agent/unit` nor `agent/ci` keeps the
+    waiting status."""
+    _control, held, _github, clock, _logs = _held(tmp_path)
+    restarted, _link2, github2, clock2, _logs2 = _scene(tmp_path, schedule)
+    link2 = ScheduleLink(schedule)
+    link2.results, link2.next_check = held.results, 10
+    restarted.link = link2
+    github2.open = [Pull(7, SHA, "develop", draft=True)]
+    clock2[0] = clock[0]
+    for _ in range(2):
+        _tick(restarted)
+        clock2[0] += 10.0
+    assert _statuses(github2, "agent/unit")[-1] == last
+    assert _statuses(github2, "agent/ci")[-1][1] != "ended (vm_lost), waiting for the retry schedule"
+    assert link2.ops("check") == []  # a draft without the label starts nothing
+    ended = [audit for audit in link2.audits if audit["detail"]["stage"] == "ended"]
+    assert ended == []  # audited once, before the restart
+
+
+def _of(github: FakeGitHub, sha: str, context: str) -> list[tuple[str, str]]:
+    """`(state, description)` of one head's context, the description without the digest of the definition."""
+    return [
+        (state, re.sub(r"^\[[0-9a-f]{12}\] ", "", text))
+        for at, ctx, state, text, _url in github.statuses
+        if (at, ctx) == (sha, context)
+    ]
+
+
+@pytest.mark.parametrize("ending", ["newer_head", "closed"])
+def test_after_a_restart_a_waiting_decision_of_an_older_head_gets_the_last_word(tmp_path: Path, ending: str) -> None:
+    """Review 1 of #1181: the controller restarts while `unit`'s retry decision waits, and the pull request has a newer
+    head now, or it closed. The restarted controller forgets the pending entry (`_prune_ended`) with the last word
+    `_end_head` gives such a check without a restart: for a newer head `error` "superseded by a newer head" on
+    `agent/unit` and `agent/ci` of the old head; for a closed pull request none."""
+    _control, held, _github, clock, _logs = _held(tmp_path)
+    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
+    link2.results, link2.next_check = held.results, 10
+    github2.open = [Pull(7, NEW, "develop")] if ending == "newer_head" else []
+    clock2[0] = clock[0]
+    for _ in range(2):
+        _tick(restarted)
+        clock2[0] += 10.0
+    assert restarted.ended_runs == {}
+    expected = [("error", "superseded by a newer head")] if ending == "newer_head" else []
+    assert _of(github2, SHA, "agent/unit") == expected
+    assert _of(github2, SHA, "agent/ci") == expected
+
+
+@pytest.mark.parametrize("draft", [True, False], ids=["draft", "ready"])
+def test_after_a_restart_a_waiting_decision_of_an_earlier_definition_ends_superseded(
+    tmp_path: Path, draft: bool
+) -> None:
+    """Review 1 round 2 of #1181: the controller restarts while `unit`'s retry decision waits, and the base changed
+    `.agent/ci.json` meanwhile - `_new_run` restores only a decision of the base's current definition, so this one can
+    never be judged. It ends as `_settle` ends such an orphan: `error` "superseded by a changed ... on the base",
+    stamped with its own definition's digest, on `agent/unit` and `agent/ci`, and the ledger forgets it. A draft
+    without the label `ci` is not attributed for it (ADR-889 rule 1), also not while the definition cannot be read."""
+    _control, held, _github, clock, _logs = _held(tmp_path)
+    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
+    link2.results, link2.next_check = held.results, 10
+    github2.files["develop"] = DEFINITION + b"\n"  # another digest
+    github2.open = [Pull(7, SHA, "develop", draft=draft)]
+    clock2[0] = clock[0]
+    if draft:
+        github2.fail["definition"] = ["unavailable"]
+        _tick(restarted)
+        assert link2.ops("pull") == []  # not known which definition: not attributed, nothing forgotten yet
+        assert restarted.ended_runs != {}
+        clock2[0] += 10.0
+    for _ in range(2):
+        _tick(restarted)
+        clock2[0] += 10.0
+    assert restarted.ended_runs == {}
+    assert ("error", NEW_DEFINITION) in _of(github2, SHA, "agent/unit")
+    assert ("error", NEW_DEFINITION) in _of(github2, SHA, "agent/ci")
+    stamps = [text for at, ctx, _state, text, _url in github2.statuses if (at, ctx) == (SHA, "agent/unit")]
+    assert any(text == f"[{VERSION}] {NEW_DEFINITION}" for text in stamps)  # the old definition's digest
+    if draft:
+        assert link2.ops("pull") == []  # never attributed for a decision it cannot restore
+        assert _of(github2, SHA, "agent/unit")[-1] == ("error", NEW_DEFINITION)
+
+
+def test_after_a_restart_a_waiting_decision_of_a_refused_head_ends_not_checked(tmp_path: Path) -> None:
+    """Review 1 round 2 of #1181: the controller restarts while `unit`'s retry decision waits, and the head is refused
+    now (its pull request has no owner any more). The decision can never be judged: `agent/unit` and `agent/ci` get
+    `error` "stopped: the head is no longer checked" (`NOT_CHECKED`), as `_settle` gives a refused orphan, and the
+    ledger forgets it."""
+    _control, held, github, clock, _logs = _held(tmp_path)
+    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
+    link2.results, link2.next_check = held.results, 10
+    link2.pulls = {}  # no owner: refused
+    github2.open = github.open
+    clock2[0] = clock[0]
+    for _ in range(2):
+        _tick(restarted)
+        clock2[0] += 10.0
+    assert restarted.ended_runs == {}
+    assert _of(github2, SHA, "agent/unit") == [("error", NOT_CHECKED)]
+    assert _of(github2, SHA, "agent/ci") == [("error", NOT_CHECKED)]
 
 
 @pytest.mark.parametrize(

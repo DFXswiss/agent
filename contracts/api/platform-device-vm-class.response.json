@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-device-vm-class.response.json",
+  "title": "PUT /v1/platform/devices/{device}/vm-class response",
+  "description": "Body of a successful response to PUT /v1/platform/devices/{device}/vm-class (03-api.md section 4.11): the device, whether this request changed it (false: it had the class already, nothing was written) and its class.",
+  "type": "object",
+  "properties": {
+    "device_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "changed": {
+      "type": "boolean"
+    },
+    "vm_class": {
+      "$ref": "../common.json#/$defs/vm_class"
+    }
+  },
+  "required": [
+    "device_id",
+    "changed",
+    "vm_class"
+  ],
+  "additionalProperties": false
+}

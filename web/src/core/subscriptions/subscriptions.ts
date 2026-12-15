@@ -84,8 +84,10 @@ export type Status =
 
 /** Why a subscription cannot be measured (or soon will not be) and what stops the platform (`need` of the hub). */
 export interface Need {
-  /** `token_expiring`, `token_expired`, `token_refused`, `renewal_failed`; `unreadable` when only the reading says so
-   *  (an older hub or device). */
+  /** `token_expiring`, `token_expired`, `token_refused`, `renewal_failed`, `provider_refused` (the provider refused
+   *  its use, `401`/`403`: a new login is needed, unless for a further record whose block is not confirmed a reading
+   *  or an answered request shows its current version works); `unreadable` when only the reading says so (an older
+   *  hub or device). */
   readonly cause: string;
   /** `mailbox_missing`, `human_check`, `login_failed`, `manual`; null while the platform logs it in itself. */
   readonly blocker: string | null;
@@ -93,7 +95,14 @@ export interface Need {
   readonly since: number;
 }
 
-export const NEED_CAUSES = ['token_expiring', 'token_expired', 'token_refused', 'renewal_failed', 'unreadable'];
+export const NEED_CAUSES = [
+  'token_expiring',
+  'token_expired',
+  'token_refused',
+  'renewal_failed',
+  'provider_refused',
+  'unreadable',
+];
 export const NEED_BLOCKERS = ['mailbox_missing', 'human_check', 'login_failed', 'manual'];
 
 /** The status of a subscription that needs something (module comment of `Status`). */

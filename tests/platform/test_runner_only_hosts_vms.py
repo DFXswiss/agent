@@ -1,4 +1,4 @@
-"""E-78: runner devices are plain, interchangeable VM hosts (KONZEPT E-78, with E-62, E-76 and E-79).
+"""E-78: runner devices are plain, interchangeable VM hosts (KONZEPT E-78, with E-62, E-76, E-79 and E-84).
 
 The rule is the owner's and has no exceptions. This test keeps three things from changing unnoticed:
 
@@ -40,6 +40,11 @@ RULE_TEXTS = {
         "**Keine Ausnahme.** Nur der Auftraggeber kann diese Regel ändern.",
         "### E-79 \N{EN DASH} Der Kunde bestellt CPU-Kerne und RAM",
         "Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.",
+        "**Geändert durch [E-84](#e-84)** (2026-12-14): Kerne und RAM sind nicht mehr unabhängig frei wählbar.",
+        "### E-84 \N{EN DASH} VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM",
+        "**Ein Paket ist 1 CPU-Kern und 2 GiB RAM.**",
+        "**Jede Anforderung nennt die Kerne.**",
+        "**Alle Arten gleich.**",
     ),
     "AGENTS.md": (
         "**Runner devices are plain, interchangeable VM hosts**",
@@ -53,13 +58,15 @@ RULE_TEXTS = {
         "Never tie work to a device",
         "writes everything to its own local database",
         "only the owner changes the rule",
-        "**A customer orders CPU cores and RAM, nothing else**",
+        "**A customer orders a VM in packages of 1, 2, 4, 8 or 12 CPU cores, nothing else**",
+        "a size of the class table of its device",
     ),
     "REVIEW.md": (
         "## Runner devices are plain, interchangeable VM hosts (E-78)",
         "Each of these is a blocking defect",
         "Only the owner changes these rules.",
         "on one or on all of them",
+        "offers a VM size other than the sizes of the class table",
     ),
     "docs/platform/runbooks/ci-controller.md": ("**Stop: install nothing from this runbook on a device.**",),
     "docs/platform/runbooks/runner-installation.md": (
@@ -93,7 +100,7 @@ DEVIATIONS = frozenset(
         "E-62 Telegram-Brücke des gehosteten Orchestrators",
         "E-76 Ein Gerät entscheidet nichts",
         "E-78 Runner-Geräte sind austauschbare VM-Hoster",
-        "E-79 CPU-Kerne und RAM",
+        "E-79, E-84 Mindesthardware und Preis",
     }
 )
 LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")

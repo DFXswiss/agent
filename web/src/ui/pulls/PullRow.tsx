@@ -27,10 +27,14 @@
 // sentence for a fork, "Connect GitHub" right in the row for a read the device refused with `github_not_connected`
 // (E-05, then it reads again), and the feedback of an action.
 //
+// On the task page while its head is the task at a glance, a row of a pull request the head lists leaves out its state
+// word and its conflict state, whose one place is then the head (`GlanceListed`, 06-web.md sections 5.1e and 5.6);
+// "Fix conflicts" and everything else of the row stay.
+//
 // Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The lines wrap on a phone.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { pullLabel } from '../../core/pulls/address';
+import { pullLabel, type PullRef } from '../../core/pulls/address';
 import { fixConflicts } from '../../core/pulls/fix';
 import { linkErrorCode, refreshCounts, unlinkPull } from '../../core/pulls/links';
 import { checkPulls } from '../../core/pulls/status';
@@ -45,10 +49,12 @@ import { StateLabel } from '../calm/StateLabel';
 import type { Tone } from '../calm/tone';
 import { useI18n } from '../i18n';
 import { GithubConnect } from '../settings/sections/github/Connect';
+import { useGlanceLists } from '../screens/task/glance/context';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { AutoMergeBlock } from './AutoMerge';
 import { usePull, useTaskTitle } from './hooks';
+import { useKeyedText } from '../work/TaskName';
 import { Involved } from './Involved';
 import { AgeLine, PersonChange, PersonLine } from './Person';
 
@@ -65,6 +71,9 @@ const STATE_TONE: Readonly<Record<string, Tone>> = {
 
 const CONFLICT_TONE: Readonly<Record<string, Tone>> = { conflict: 'bad', checking: 'warn', clean: 'good' };
 
+/** The state words the head with the task at a glance says of a pull request it lists (`GlancePulls.tsx`). */
+const GLANCE_STATES = new Set(['open', 'draft', 'merged', 'closed']);
+
 type Action = { kind: 'idle' } | { kind: 'busy' } | { kind: 'sent' } | { kind: 'error'; code: string };
 
 const LINK = 'inline-flex min-h-11 min-w-0 items-center break-words text-blue-800 underline';
@@ -78,6 +87,8 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
       : title.status === 'missing'
         ? t('pulls.task.loading')
         : t('pulls.task.unverifiable', { code: title.code });
+  // work management on: the task's key before its title (ADR-906 section 2; WM-06)
+  const named = useKeyedText(task, text);
   return (
     <Link
       // one line: a long title is cut, the whole stands on the task's page
@@ -85,7 +96,7 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
       data-testid="pulls.task"
     >
-      <span className="min-w-0 truncate">{t('pulls.task', { title: text })}</span>
+      <span className="min-w-0 truncate">{t('pulls.task', { title: named })}</span>
     </Link>
   );
 }
@@ -227,16 +238,36 @@ function StateWord({ display, hideOpen }: { readonly display: PullDisplay; reado
   );
 }
 
-/** The pull request: `owner/name#n` as the link to GitHub where its address is known, and its title once read. */
-function PullName({ link, display }: { readonly link: PullLink; readonly display: PullDisplay }) {
+/** The URL a row links to: the pull request's page where its address is known. */
+const urlOf = (display: PullDisplay): string | null =>
+  display.kind === 'found' || display.kind === 'ended' || display.kind === 'kept' ? display.url : null;
+
+/**
+ * The identity of a pull request, its one rendering in the app: `owner/name#n` as the link to GitHub where its address
+ * is known, and its title once known (null: not shown). The rows of this module and the cards of the task at a glance
+ * (`screens/task/glance/GlancePulls.tsx`, which add the hub's facts of a core pull request) render it, each with its
+ * own test IDs (`testId`: `<testId>.name`, `.github`, `.title`).
+ */
+export function PullName({
+  pull,
+  url,
+  title,
+  testId = 'pulls',
+  titleId,
+}: {
+  readonly pull: PullRef | null;
+  readonly url: string | null;
+  readonly title: string | null;
+  readonly testId?: string;
+  /** The ID of the title, for a card that names itself by it (`aria-labelledby`). */
+  readonly titleId?: string;
+}) {
   const { t } = useI18n();
-  const { pull } = link;
-  const url = display.kind === 'found' || display.kind === 'ended' || display.kind === 'kept' ? display.url : null;
   // a long address breaks after the owner's slash, not inside a word
   const [owner, rest] =
     pull === null ? ['', ''] : [`${pull.repo.split('/')[0]}/`, pullLabel(pull).slice(pull.repo.indexOf('/') + 1)];
   const name = (
-    <span className="font-mono text-sm [overflow-wrap:anywhere]" data-testid="pulls.name">
+    <span className="font-mono text-sm [overflow-wrap:anywhere]" data-testid={`${testId}.name`}>
       {pull === null ? (
         t('pulls.unavailable')
       ) : (
@@ -259,14 +290,14 @@ function PullName({ link, display }: { readonly link: PullLink; readonly display
           target="_blank"
           rel="noopener noreferrer"
           aria-label={t('pulls.github.named', { name: pullLabel(pull!) })}
-          data-testid="pulls.github"
+          data-testid={`${testId}.github`}
         >
           {name}
         </a>
       )}
-      {display.kind === 'found' && (
-        <span className="min-w-0 break-words font-medium" data-testid="pulls.title">
-          {display.title}
+      {title !== null && (
+        <span className="min-w-0 break-words font-medium" id={titleId} data-testid={`${testId}.title`}>
+          {title}
         </span>
       )}
     </span>
@@ -305,7 +336,12 @@ export function PullRow({
     }
   };
   const state = stateOf(display);
-  const conflict = display.kind === 'found' || display.kind === 'kept' ? display.conflict : null;
+  // on the task page with the task at a glance, the head is the one place of the state word and the conflict state of
+  // the pull requests it lists (`screens/task/glance/context.ts`): the row leaves both out and keeps the rest; a state
+  // of the row's own read (being read, not readable, failed) stays
+  const glanced = useGlanceLists(pull?.repo ?? null, pull?.number ?? null);
+  const headWords = glanced && GLANCE_STATES.has(state);
+  const conflict = !glanced && (display.kind === 'found' || display.kind === 'kept') ? display.conflict : null;
   const migrations = display.kind === 'found' ? display.migrations : null;
   const primary: RowAction | undefined = canFix(display, writer)
     ? {
@@ -353,12 +389,13 @@ export function PullRow({
       data-task={task}
       data-state={state}
       data-conflict={conflict ?? ''}
+      data-glance={glanced ? 'yes' : 'no'}
       data-source={display.kind === 'kept' ? 'platform' : display.kind === 'found' ? 'device' : ''}
     >
       {/* the pull request and its title, then its state and what belongs to it; the actions at the right of both
           lines (on a phone a row with "Fix conflicts" takes them onto a line of their own) */}
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
-        <PullName link={link} display={display} />
+        <PullName pull={pull} url={urlOf(display)} title={display.kind === 'found' ? display.title : null} />
         {(primary !== undefined || more.length + destructive.length > 0) && (
           <div
             className={`row-span-2 flex self-start justify-end ${primary === undefined ? '' : 'max-sm:order-last max-sm:col-span-2 max-sm:row-span-1 max-sm:justify-start'}`}
@@ -373,7 +410,7 @@ export function PullRow({
           </div>
         )}
         <div className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700 sm:gap-y-1 sm:[&>div>button]:-my-3">
-          {pull !== null && <StateWord display={display} hideOpen={showTask} />}
+          {pull !== null && !headWords && <StateWord display={display} hideOpen={showTask} />}
           {conflict !== null && (
             <span className="inline-flex shrink-0" data-testid="pulls.conflict" data-conflict={conflict}>
               <StateLabel

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_hub.monitoring.read import job_view
-from agent_platform import testruns, workvm
+from agent_platform import testruns, vmsize, workvm
 from agent_runner.crypto import runlog
 from agent_runner.crypto.ids import uuid7
 
@@ -399,6 +399,27 @@ def test_contract_check_of_the_body() -> None:
     assert workvm.parse_run({**run_body(), "log": log}) is not None
     assert workvm.parse_run({**run_body(), "log": None}) is not None
     assert workvm.parse_run({**run_body(), "log": {**log, "bytes": 1}}) is None
+
+
+def test_a_run_of_the_vm_packages_names_its_cores() -> None:
+    """VM packages (owner rule of 2026-12-14): a run written since names `cpus` (the catalogue's bounds), `memory_mib`
+    and `disk_gib` and no size name; one written before keeps its old size name (history); never both, never neither."""
+    plain = {k: v for k, v in body().items() if k != "size"}
+    for cpus in vmsize.ALLOWED:
+        sized = {**plain, "cpus": cpus, "memory_mib": vmsize.memory_mib(cpus), "disk_gib": vmsize.disk_gib(cpus)}
+        assert testruns.parse_run(sized) == sized, cpus
+    for name in ("standard", "large", "xlarge"):
+        assert testruns.parse_run(body(size=name)) is not None, name
+    low, high = vmsize.MIN_CPUS - 1, vmsize.MAX_CPUS + 1
+    for bad in (
+        plain,
+        {**plain, "cpus": low, "memory_mib": 1, "disk_gib": 50},
+        {**plain, "cpus": high, "memory_mib": vmsize.memory_mib(high), "disk_gib": vmsize.disk_gib(high)},
+        {**plain, "cpus": 4},
+        body(cpus=4, memory_mib=8192, disk_gib=50),
+        body(size="session"),
+    ):
+        assert testruns.parse_run(bad) is None, bad
 
 
 RESOURCES: dict[str, Any] = {

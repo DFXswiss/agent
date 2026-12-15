@@ -74,7 +74,8 @@ ALLOWED: dict[str, tuple[str, ...]] = {
 
 DELETION_DIRS = ("src/agent_hub/storage/", "src/agent_hub/db/migrations/", "src/agent_hub/backup/")
 """The hub's deletion of stored recordings and its restore check (#329, HOT-37 part 2: `hub.prune_terminal`,
-`hub.event_pruned`, `storage-cleanup --phase terminal`) may name the removed kind - only the kind, nothing else."""
+`hub.event_pruned`, `storage-cleanup --apply --class terminal`) may name the removed kind - only the kind, nothing
+else."""
 
 
 def _allowed(name: str) -> set[str]:

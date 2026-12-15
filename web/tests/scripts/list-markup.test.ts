@@ -236,6 +236,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       '/v1/orgs/{org}), its topics (the newest TOPIC_PAGES pages of topic.profile), the GitHub suggestions (the ' +
       "user's GitHub accounts and the workgroup's repository list, at most 500 by its schema) and the four urgencies",
   },
+  'src/ui/screens/tasks/TasksLandingScreen.tsx': {
+    count: 1,
+    reason:
+      'the links to the ten situations of the start page (closed list behind "By situation", a fixed set), while ' +
+      'the start page of net free is on (ADR-1189)',
+  },
   'src/ui/screens/tasks/TicketFilters.tsx': {
     count: 1,
     reason: 'native <option>s of the filters: the three statuses, the four urgencies, the members and topics as above',
@@ -293,6 +299,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'WindowedList (task.links)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
+  'src/ui/screens/task/glance/GlancePulls.tsx': {
+    count: 1,
+    reason:
+      'the stages of one pull request: the branches of its release flow after its base (closed list of ' +
+      'src/agent_hub/pulls/core_repos.json, at most three); its pull requests are an OverviewList and the ' +
+      'WindowedList task.glance.pulls',
+  },
   'src/ui/screens/devices/DeviceCard.tsx': {
     count: 2,
     reason:
@@ -405,6 +418,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'lines of a clipped diff (useClipped: at most 20 000 characters at a time)',
   },
+  // the shared parts of work management (ADR-906 section 10, WM-06)
+  'src/ui/work/DragDrop.tsx': {
+    count: 2,
+    reason:
+      'the six dots of the drag handle and the targets of "Move to …" (the targets of one place: the three ' +
+      'categories of a status, the columns of a board, at most ten)',
+  },
+  'src/ui/work/KeyText.tsx': {
+    count: 1,
+    reason: 'the pieces of one sealed text around its keys (bounded by the text, at most the size of one event)',
+  },
+  'src/ui/work/TypeIcon.tsx': { count: 1, reason: 'the four bars of the priority signal' },
+  'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
   'src/ui/screens/members/Chips.tsx': {
     count: 1,
     reason: 'workgroup chips of one row: the first 8, the rest (bounded by the org workgroups) on request',
@@ -662,6 +688,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'native <option>s of the live sessions of the workgroup that can take the Mac, to book it and to give it to ' +
       'another one (the hub lists at most 200, workgroup-mac-booking.response, ADR-1106)',
+  },
+  'src/ui/vm/VmCpusSelect.tsx': {
+    count: 1,
+    reason:
+      'native <option>s of the VM sizes on offer (VM_CPUS of core/vmsize.ts, the five sizes of the class sold in ' +
+      'contracts/vm/packages.json: a closed set, ADR-1085)',
   },
   'src/ui/screens/repos/ManageScreen.tsx': {
     count: 1,

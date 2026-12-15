@@ -332,7 +332,8 @@ Idempotency: the call is idempotent by its effect (step 6 above); it carries no 
 Created with `python scripts/new_migration.py hub device_retirement --purpose "the retirement of a device: who, when
 and why; final"`; the stem is `20261212091414_device_retirement`, referred to by that full stem everywhere.
 The
-migration files of the hub are formatted with `{writer}`, so braces in its SQL are doubled.
+migration files of the hub are formatted with `{writer}`, so braces in its SQL are doubled (since #1236 a single brace
+that is no placeholder also stays as written; `{{` and `}}` still become one brace).
 
 ```sql
 ALTER TABLE hub.device
@@ -645,7 +646,7 @@ Added, each because nothing does its job:
 - The three columns (`src/agent_hub/db/migrations/20261212091414_device_retirement.sql:14`) and the trigger
   `device_retired_final` (`:22`, `:34`) - nothing records who retired a device and keeps it retired; the projection
   guards (`src/agent_hub/platform/projection.py:69`, `:97`).
-- The audit row `device.retire`: `src/agent_hub/audit/actions.py:154`, `src/agent_hub/audit/detail_schemas.py:429`,
+- The audit row `device.retire`: `src/agent_hub/audit/actions.py:244`, `src/agent_hub/audit/detail_schemas.py:429`,
   `contracts/audit/device.retire.json:7`, `contracts/enums/audit-actions.json:341`.
 - The contracts: `contracts/api/INDEX.json:3718` (`platform-device-retire.{request,response}.json`),
   `features.device_retirement` of `contracts/api/config.response.json:162`, `$defs/device_retirement`
@@ -661,7 +662,7 @@ Added, each because nothing does its job:
   (`:154`) and `register` (`:158`); the helpers `enabled` (`:38`, the feature of `GET /v1/config`), `remove_command`
   (`:46`), `decertify_command` (`:52`), `retirement` (`:57`), `org_rows` (`:74`), `retired_devices` (`:82`),
   `_retirement` (`:88`) and `_valid` (`:100`, the form of the answer); its registration
-  (`src/agent_platform/registry.py:86`); the error texts `device_retirement_off` and `device_online`
+  (`src/agent_platform/registry.py:100`); the error texts `device_retirement_off` and `device_online`
   (`src/agent_platform/errors.py:430`, `:435`).
 - The CLI's lists leave a retired device out: `agent-platform device list` through `_hub_rows` and `device_rows`
   (`src/agent_platform/devices.py:127`, `:139`); `agent-platform org show` (`org_show`, `src/agent_platform/orgs.py:148`,

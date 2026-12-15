@@ -168,7 +168,7 @@ def test_a_workgroup_has_no_default_device(operator: Desk) -> None:
     desk = operator
     other = desk.scene.other_device.id
     found = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/placement").json()
-    assert found == {**AUTOMATIC, "vm_per_task": False}
+    assert found == {**AUTOMATIC, "vm_per_task": False, "session_vm_cpus": 4}
     refused = put_default(desk, other, None)
     assert (refused.status_code, refused.json()) == (
         403,
@@ -185,7 +185,7 @@ def test_a_workgroup_has_no_default_device(operator: Desk) -> None:
     body = create(desk, None).json()
     assert "placement" not in body["task"]
     assert body["session"]["device_id"] == desk.scene.device.id
-    assert put_default(desk, None, None).json() == {**AUTOMATIC, "vm_per_task": False}
+    assert put_default(desk, None, None).json() == {**AUTOMATIC, "vm_per_task": False, "session_vm_cpus": 4}
     assert len(audit_rows(desk, "wg.placement")) == 1
     [(op, key, old, kind, sel)] = history(desk.hub.pool, "wg_placement", "delete")
     assert (op, key, old["device_id"], old["vm_id"], kind, sel) == (
@@ -251,8 +251,8 @@ def test_a_test_workgroup_runs_every_task_in_a_vm_of_its_own(desk: Desk) -> None
     a writer only."""
     target = f"/v1/workgroups/{desk.wg}/placement"
     marked = desk.scene.writer.browser.put(target, json={"device_id": None, "vm_id": None, "vm_per_task": True})
-    assert marked.json() == {**AUTOMATIC, "vm_per_task": True}
-    assert desk.scene.reader.browser.get(target).json() == {**AUTOMATIC, "vm_per_task": True}
+    assert marked.json() == {**AUTOMATIC, "vm_per_task": True, "session_vm_cpus": 4}
+    assert desk.scene.reader.browser.get(target).json() == {**AUTOMATIC, "vm_per_task": True, "session_vm_cpus": 4}
     assert desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}").json()["vm_per_task"] is True
     # without the switch the mark is kept
     assert put_default(desk, None, None).json()["vm_per_task"] is True

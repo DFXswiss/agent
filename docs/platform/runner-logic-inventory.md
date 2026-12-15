@@ -468,7 +468,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit, local-state, schedule
-  - Where: `src/agent_runner/model/gateways.py` `misbound` (518), `_ended_misbound` (531), `check_binding` (547), `refresh` (555), `refresh_all` (596, 600), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (185), `REFUSED_MODEL` (181); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
+  - Where: `src/agent_runner/model/gateways.py` `misbound` (584), `_ended_misbound` (597), `check_binding` (613), `refresh` (621), `refresh_all` (663), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (185), `REFUSED_MODEL` (181); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
   - Decides: at every renewal run, also for suspended sessions, that a session fails with `model_not_allowed` and its guest session is stopped when its gateway answered `400` for a model the device's catalog classes as another family, when its binding names another family than its access, or when its bound model is of the other family; a start or resume with such a binding is refused the same way.
   - Package: WP-21
 - ID: EB-01
@@ -745,6 +745,8 @@ covers that.
   - Kind: choose, local-state, fallback
   - Where: `src/agent_runner/config.py` `_INTEGERS` (142-144), `load_config` (444-446); used in `vm/pool.py` (199-201), `vm/cli.py` (151-153), `vm/capacity.py` (162-177), `billing/meter.py` (99-116), `enroll/org.py` (332), `enroll/platform.py` (152)
   - Decides: The CPUs, memory and disk of every new workgroup VM (`VM_CPUS` 4, `VM_MEMORY_MIB` 8192, `VM_DISK_GIB` 20, or whatever the device's `runner.env` says).
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D5, D6) the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`; `child_vm_cpus` for a child not listed yet), memory and disk are those of that row of the device's class table (`contracts/vm/packages.json`, in place of `VM_DISK_GIB`),
+    and the device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image, which replaces `VM_CPUS` and `VM_MEMORY_MIB`; an old pair, or a `VM_POOL_CPUS`, that is no size of the device's class gives the pool 4 cores with a warning at every start (`runner.config_size_replaced`), never a refused start.
   - Package: WP-00
 - ID: MI-02
   - Risk: high
@@ -766,6 +768,7 @@ covers that.
   - Kind: admit, threshold, local-state
   - Where: `src/agent_runner/config.py` `_workvm` (542-544), `WORKVM_SIZES` (193), `_INTEGERS` `WORKVM_DISK_QUOTA_GIB` (155); used in `workvm/service.py` (706, 712)
   - Decides: Which work VM sizes the device accepts (`standard`, `large`, `xlarge`; default up to `large`) and how much disk all work VMs may hold together (0 = no quota).
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D7) the cap is `WORKVM_MAX_CPUS`, a number of cores (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; it is still a device setting.
   - Package: WP-00
 - ID: MI-07
   - Risk: high
@@ -937,6 +940,7 @@ covers that.
   - Where: `src/agent_runner/model/operator.py` `Pool.state` (346)
   - Decides: the blocks and deferrals of an entry after `401`, `403` and `429` are kept by the hub (`agent_hub.models.limits`); the device reports what it observed (`access_observation`) and only knows whether a token file is usable or ignored.
     A record the gateway answered itself (`gateway_refusal`, guest change OWN-REFUSAL) is no observation of the provider and is reported as no `access_observation`.
+    A `401`, `403` or `402` of a further subscription also names the record version the gateway held (`record_version`, `src/agent_runner/model/orders.py` `provisioned` (491), `version_at` (510)): a measurement, and the hub judges what it means (ADR-818 §6, amendment 2026-12-14).
   - Package: WP-21
 - ID: MQ-28
   - Risk: high
@@ -950,7 +954,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, estimate
-  - Where: `src/agent_runner/model/limits.py` `model_week_until` (277), `family` (271), `Limits.week_until` (140), `Limits.used_up` (148); `src/agent_runner/model/access.py` `_week` (352); `src/agent_runner/model/gateways.py` `required_week` (157)
+  - Where: `src/agent_runner/model/limits.py` `model_week_until` (277), `family` (271), `Limits.week_until` (140), `Limits.used_up` (148); `src/agent_runner/model/access.py` `_week` (352)
   - Decides: a session with a required model skips or leaves a subscription whose `weekly:<family>` window is full; a window without reset counts for `fetched_at + 900 s`.
   - Package: WP-21
 - ID: MQ-30
@@ -971,7 +975,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, schedule, admit
-  - Where: `src/agent_runner/model/ordered.py` `attempt` (251), `resolve` (297), `_waits` (335), `TRIES`, `NEXT_S`, `POLL_S`; `src/agent_runner/model/session_request.py` `amend` (22)
+  - Where: `src/agent_runner/model/ordered.py` `attempt` (305), `resolve` (351), `_waits` (394), `TRIES`, `NEXT_S`, `POLL_S`; `src/agent_runner/model/session_request.py` `amend` (22)
   - Decides: the access and the wait of a start are the hub's order (ADR-818); the device's own rules left: after its check refused an order it takes the hub's next order for up to `NEXT_S`, fails the session after `TRIES` refused orders, and polls for the next order every `POLL_S`; the first prompt of a waiting main session is held back.
   - Package: WP-SUB
 - ID: MQ-34
@@ -985,7 +989,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, estimate, local-state
-  - Where: `src/agent_runner/model/provision.py` `platform_budget` (78), `budget_exhausted` (168); `src/agent_runner/model/access.py` `_platform_step` (434), `platform_body` (261); `src/agent_runner/model/uncounted.py` `budget` (124), `uncounted_micro` (95), `Marks.keep` (55); `src/agent_runner/model/gateways.py` `platform_budget_spent` (424)
+  - Where: `src/agent_runner/model/provision.py` `platform_budget` (78), `budget_exhausted` (168); `src/agent_runner/model/access.py` `_platform_step` (434), `platform_body` (261); `src/agent_runner/model/uncounted.py` `budget` (124), `uncounted_micro` (95), `Marks.keep` (55); `src/agent_runner/model/gateways.py` `platform_budget_spent` (732)
   - Decides: refuses a platform session or subagent when the day's budget is spent; adds its own not yet counted cost to the hub's amount and never lets the amount fall within a day; a malformed budget counts as spent.
   - Package: WP-21
 - ID: MQ-42
@@ -1013,7 +1017,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, retry-policy, choose, local-state
-  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (406)
+  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (714)
   - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.
   - Package: WP-24
 - ID: RV-02
@@ -1191,6 +1195,7 @@ covers that.
   - Kind: choose, local-state, threshold
   - Where: `src/agent_runner/vm/pool.py` `VmSettings` (182), `VmSettings.current_size` (208), `Provisioner._provision` (577); `src/agent_runner/vm/lifecycle.py` `idle_pass` (1647), `_from_stopped_or_new` (869)
   - Decides: CPUs, memory and disk of every new VM (`AGENT_RUNNER_VM_CPUS`, `VM_MEMORY_MIB`, `VM_DISK_GIB`), and that a VM of another size takes no new session, is replaced or is stopped once empty.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D5, D6) the cores of a new session VM come from the hub with each placement (`vm_cpus`); the device setting is only `VM_POOL_CPUS` for the pool and the golden image.
   - Package: WP-01
 - ID: VM-17
   - Risk: high
@@ -1261,6 +1266,7 @@ covers that.
   - Kind: admit, threshold, local-state
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.check_new` (1200), `WorkVms.size_for` (1126), `sizes_fit` (4389); `service.py` `workvms_for` (706)
   - Decides: refuses (`limit_exceeded` / `params_invalid`) every VM above the device's configured largest size.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) the largest size is a number of cores (`WORKVM_MAX_CPUS`, default 8), and a size that is not in the table of the device's class is refused with `vm_size_invalid`.
   - Package: WP-03
 - ID: WV-06
   - Risk: high
@@ -1401,7 +1407,7 @@ covers that.
   - Risk: high
   - Verdict: removed
   - Kind: choose, fallback, schedule, admit
-  - Where: `src/agent_runner/model/gateways.py` `refresh_all` (356), `refresh` (316), `target` (114), `owner_target` (137), `operator_target` (175), `withdraw` (255), `_moved` (278), `on_purge` (380); `src/agent_runner/model/tasks.py` `tick` (37)
+  - Where: `src/agent_runner/model/gateways.py` `refresh_all` (663), `refresh` (621), `target` (169), `owner_target` (419), `withdraw` (527), `on_purge` (688); `src/agent_runner/model/tasks.py` `tick` (37)
   - Decides: every 2 s and on every desired state: keep, re-provision, move the session to another pool entry, or take the access away and fail the session with `model_access_unavailable`.
   - Package: WP-21
 - ID: CR-49
@@ -2747,6 +2753,8 @@ covers that.
   - Kind: choose, fallback, threshold
   - Where: `src/agent_runner/workvm/manager.py` module constants (144-152), `WorkVms.request` (1075), `WorkVms._row` (1786), `WorkVms._sets` (1818); `testrun.py` `TestRuns.execute` (268); `browser.py` `Browsers._create` (580)
   - Decides: what `standard`, `large` and `xlarge` mean in CPU, RAM and disk, and that a request without `size`, every browser VM, every login VM and every implicit VM is `standard`.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) there is no catalogue of names and no default: a size is N cores from the table of the device's class (M6: 1, 2, 4, 8, 12 with 2 GiB and 15 GiB disk per core, 12 cores with all the device's VM memory; M5: 1, 2, 4, 8, 16),
+    every request names N, the browser VM and the login VM name 4 at their request site, and the old names are only read from history and old device files (4, 8, 12 cores).
   - Package: WP-03
 - ID: WV-03
   - Risk: medium
@@ -2754,6 +2762,7 @@ covers that.
   - Kind: choose, policy-check
   - Where: `src/agent_runner/workvm/resources.py` `declared` (916), `_Resolver` (616), `choose` (934), `smallest` (925); `manager.py` `WorkVms._declared` (1167), `WorkVms._call` (3385); `testrun.py` `TestRuns._choice` (320)
   - Decides: which script a command runs, what it declares and the smallest size that gives it; an invalid declaration refuses the call.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D8) a declaration names `cpus=N` (memory, if named, exactly 2·N GiB), the larger of the declared and the requested cores counts, and a call with neither is refused with `vm_size_invalid` instead of running on `standard`.
   - Package: WP-19
 - ID: WV-04
   - Risk: medium
@@ -3856,7 +3865,7 @@ covers that.
   - Risk: low
   - Verdict: removed
   - Kind: retry-policy, threshold
-  - Where: `src/agent_runner/model/gateways.py` `credential_missing` (456), `reprovision` (477)
+  - Where: `src/agent_runner/model/gateways.py` `credential_missing` (764), `reprovision` (785)
   - Decides: a gateway that lost its credential gets it again at once, at most every 10 s.
   - Package: WP-21
 - ID: RV-06
@@ -4841,6 +4850,8 @@ covers that.
   - Items: EC-01, EC-02
 - Module: `src/agent_guest/transcript.py`
   - Items: AG-04, GU-26
+- Module: `src/agent_guest/vmsize.py`
+  - Items: none - checks the cores a tool call names against the package catalogue (rule E-84)
 - Module: `src/agent_guest/waiting.py`
   - Items: GU-23
 - Module: `src/agent_guest/wires.py`
@@ -5139,6 +5150,10 @@ covers that.
   - Items: CR-34
 - Module: `src/agent_runner/dfxdebug/executors.py`
   - Items: CR-34
+- Module: `src/agent_runner/dfxdebug/hardware_key.py`
+  - Items: none - protocol client of the API's PIV proof (message format, transport; ADR-1252)
+- Module: `src/agent_runner/dfxdebug/key_check.py`
+  - Items: none - the owner's command on the key host (ADR-1252 section 4), not run by the runner
 - Module: `src/agent_runner/dfxdebug/limits.py`
   - Items: CR-33
 - Module: `src/agent_runner/dfxdebug/op_prechecks.py`
@@ -6206,6 +6221,8 @@ covers that.
   - Items: VM-15
 - Module: `src/agent_runner/vm/demand.py`
   - Items: VM-31
+- Module: `src/agent_runner/vm/device_class.py`
+  - Items: none - keeps the class the hub names for the device and restarts the daemon to size every VM with it
 - Module: `src/agent_runner/vm/extensions.py`
   - Items: VM-39
 - Module: `src/agent_runner/vm/golden.py`
@@ -6238,6 +6255,8 @@ covers that.
   - Items: VM-24, VM-25, VM-31, VM-37
 - Module: `src/agent_runner/vm/uninstall.py`
   - Items: none - operator removes instances
+- Module: `src/agent_runner/vm_size.py`
+  - Items: none - the copy of the package catalogue and its device classes (rule E-84)
 - Module: `src/agent_runner/vnc/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/vnc/requests.py`

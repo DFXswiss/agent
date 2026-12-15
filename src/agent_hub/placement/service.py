@@ -20,7 +20,11 @@ longer holds.
   of the workgroup (assigned to it directly or through the organization, an active member of the org,
   `device.state = active`, named in no central certificate): else `403 placement_forbidden`. A device a central
   certificate names (`hub.central_certificate`, any row; rule E-62, ADR-538 section 1) is no candidate, as for the
-  scheduler (`agent_hub.scheduler.load`): a central executor runs no session VM. A device a platform operator closed
+  scheduler (`agent_hub.scheduler.load`): a central executor runs no session VM. A device whose class does not offer
+  the workgroup's session VM size, or that has no class, is never a candidate (`load.SIZE_ALLOWS`, whatever the
+  switch); while the switch `vm_classes` is on, a device of class M5 is moreover no candidate of a workgroup of another
+  organization than its own (`load.class_allows`, ADR-1085 D15): `403 placement_forbidden`, whoever chooses it. A
+  device a platform operator closed
   for new sessions (`device.placement_paused_at`, ADR-075 addendum 11) cannot be chosen: `409 placement_invalid` with
   the pointer of `device_id`. A chosen VM must be a live VM (`hub.vm`, state not `deleted`) of that workgroup on that
   device: else `409 placement_invalid` with the pointer of `vm_id`.
@@ -32,6 +36,10 @@ longer holds.
 - `vm_per_task` (ADR-112): the workgroup is a test workgroup - every task runs in a fresh VM of its own, which the
   device state marks per session (`vm_dedicated`, `sessions.device_state`); set with the same `PUT` (optional
   `vm_per_task`, `hub.wg_vm_policy`), so the workgroup's answer to "where do its tasks run" stays in one place.
+- `session_vm_cpus` (13-work-vm.md section 2): the size of the workgroup's session VM in cores, a size of a class table
+  (`agent_hub.vm_size`, ADR-1085) with the RAM and disk of the row of the device's class, set with the same `PUT` by
+  an admin of the workgroup's organization (optional `session_vm_cpus`, `hub.wg`, `agent_hub.workgroups.session_vm`)
+  and named in the audit row `wg.placement`.
 """
 
 from __future__ import annotations
@@ -46,8 +54,8 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.errors import HubError
 from agent_hub.platform.fleet import is_admin
 from agent_hub.platform.pause import OPERATOR_ROLES
-from agent_hub.scheduler.load import Pin
-from agent_hub.workgroups import read
+from agent_hub.scheduler.load import Pin, class_allows
+from agent_hub.workgroups import read, session_vm
 
 Connection = psycopg.Connection[Any]
 AUTOMATIC: Literal["automatic"] = "automatic"
@@ -63,7 +71,8 @@ def is_candidate(connection: Connection, wg_id: UUID | str, device_id: UUID | st
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
         " WHERE a.wg_id = %s AND a.device_id = %s AND a.unassigned_seq IS NULL"
-        " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = a.device_id)",
+        " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = a.device_id)"
+        f" AND {class_allows()}",
         (wg_id, device_id),
     ).fetchone()
     return row is not None
@@ -176,10 +185,14 @@ def set_default(
     vm: str | None,
     now: datetime,
     per_task: bool | None = None,
+    cpus: int | None = None,
 ) -> Pin | None:
-    """Clear the workgroup default (only None is accepted as `device`, module docstring) and, unless `per_task` is
-    None, store whether the workgroup is a test workgroup (ADR-112); audit both (`vm_per_task` the value after the
-    change)."""
+    """Clear the workgroup default (only None is accepted as `device`, module docstring), unless `per_task` is None
+    store whether the workgroup is a test workgroup (ADR-112) and unless `cpus` is None the size of its session VM
+    (checked by the caller, `agent_hub.workgroups.session_vm`); audit all (`vm_per_task` and `session_vm_cpus` the
+    values after the change)."""
+    if cpus is not None:
+        session_vm.store(connection, [wg_id], cpus)
     if per_task is not None:
         connection.execute(
             "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, %s, %s, %s)"
@@ -202,7 +215,7 @@ def set_default(
         org_id=org_of(connection, wg_id),
         wg_id=wg_id,
         pin=pin,
-        extra={"vm_per_task": vm_per_task(connection, wg_id)},
+        extra={"vm_per_task": vm_per_task(connection, wg_id), "session_vm_cpus": session_vm.read(connection, wg_id)},
     )
     return pin
 

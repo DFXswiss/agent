@@ -60,6 +60,7 @@ Zero defects means no such violation remains.
 Both review runs read the title and text of the pull request as they stand on GitHub at the reviewed head.
 A title or text that breaks the rule in `CONTRIBUTING.md` ("Pull request text", read at the base revision) is a defect of the pull request, as a defect of its diff is.
 That includes a title without the session prefix, a summary over its bound or without its `EN:` label, a missing, empty or repeated `Production impact` or `Depends on` in a pull request that is not Markdown-only, a Markdown-only pull request without `Production impact: none — docs only`, and visible text after the sections outside `<details>`.
+It also includes a line of the pull request template that a section does not show once as `- <name>: <answer>`, a line without an answer or with the template's placeholder, and a `none` without a reason of at least three words.
 The finding names the part and the fix; the release pull requests of the release automation are exempt, as `CONTRIBUTING.md` says.
 
 ## Every view in one place (web client)
@@ -83,6 +84,8 @@ Each of these is a defect:
 - A change adds a view or a link to a view and does not add it to the check `web/tests/ui/one-place.test.tsx` in the
   same change.
   The check lists every view with its one place and every allowed link.
+
+Exception by the owner's order of 2026-12-14 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 7): while the feature switch `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page `/o/:org`, from the same components; that is no defect.
 
 A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 
@@ -117,6 +120,7 @@ For a change of the web client each of these is a defect:
   opens its target (C6).
   Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`)
   the two charts stand open at the top and the list is closed instead (ADR-796 section 8); that is no defect.
+  The same exception holds for the chart "Net free over time" on the start page `/o/:org` while the feature switch `start_net_free` is on, by the owner's order of 2026-12-14 ([ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 1, ADR-796 section 9; the exception is recorded at [KONZEPT E-61](docs/platform/KONZEPT.md#e-61)); that is no defect.
 - A time for people shows milliseconds outside an opened technical detail, or a list shows only an absolute time, or
   the exact time is reachable by hover only (C7).
 - A raw state, type or action code is visible text (`running`, `pending`, an operation type, an audit action) instead
@@ -286,9 +290,15 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   The key a
   device signs in with is none, as long as it opens nothing and can be re-issued without loss, nor are keys that are created inside a VM and
   end with it (A25).
-- A change offers a VM larger than fits on an M6 Mac mini with 32 GB of RAM, adds a fixed size in place of freely
-  chosen CPU cores and RAM, or lets a customer choose the hardware (E-79, [KONZEPT](docs/platform/KONZEPT.md#e-79)).
-- A change records an exception to E-62, E-76, E-78 or E-79, weakens their text, adds an entry to `SERVICES` or
+- A change offers a VM size other than the sizes of the class table (class M6, the class sold: 1, 2, 4, 8 or 12 CPU cores,
+  2 GiB RAM per core and all the device's VM memory at 12; class M5: 1, 2, 4, 8 or 16), keeps a list of sizes outside `contracts/vm/packages.json`, takes
+  a size input other than the number of cores (a size name, a free RAM or disk value, a rounding, fallback or default
+  for a request), gives a VM a disk other than 15 GiB per core or hands out more disk than a device of class M6 has, lowers how many VMs the operator's own devices of class M5 hold at once (ADR-1085 D15), treats one kind of VM or a CI run differently in this, offers a VM larger than fits on an M6 Mac mini with
+  32 GB of RAM, or lets a customer choose the hardware (E-84 and E-79, [KONZEPT](docs/platform/KONZEPT.md#e-84),
+  [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085
+  names.
+- A change records an exception to E-62, E-76, E-78, E-79 or E-84, weakens their text, adds an entry to `SERVICES` or
   `DEVIATIONS` of `tests/platform/test_runner_only_hosts_vms.py` or removes one from its `RULE_TEXTS`.
   Only the owner
   changes these rules.
@@ -337,6 +347,26 @@ Each of these is a defect:
 - An activation or deactivation pull request changes more than the line of the switch in `src/agent_hub/features.json` for each environment it switches.
 - A test pins the shipped value of a real switch: it reads the shipped file outside the form test, or copies the position of a switch in an environment.
 - A document, comment or example the pull request adds or changes states which environment has a switch on or off.
+
+## Every hub call within 100 ms (E-87)
+
+This is a rule of the owner ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md), [CONTRIBUTING.md](CONTRIBUTING.md#every-hub-call-within-100-ms)): no API call of the hub takes longer than 100 ms, for every single request.
+The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or to the end of the hub's work when the client leaves first, receiving the body and every wait inside the hub included (ADR-1191 section 2).
+Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
+Each of these is a defect of a change:
+
+- The change adds or changes a hub route or a database statement without the figures ADR-1191 section 6 asks for, measured that way at a volume like production's.
+- The change adds or changes a route or a database statement so that the call or the statement takes longer than 100 ms, measured that way at a volume like production's; in an open call this counts for what the change adds or changes, and for the property for which ADR-1191 section 5 lists the call only where the change's topic is that call.
+- The change makes an open call slower, or its topic is an open call and it does not repair that call so that it holds the bound.
+- The change adds a call of a kind ADR-1191 section 5 names (a live channel, a held request or long poll, a large transfer, a call to another system inside the request) that the owner did not decide on, or adds an entry to ADR-1191 section 5 or 9 without a decision of the owner.
+- The change adds or changes a statement that reads a large table without an index that fits its filter and order, or that computes per request a figure that grows with the data.
+- The change makes a call wait for another system (GitHub, the log store, a mail server, any outside service) inside the request.
+- The change makes a call repeat per request work whose result is the same for every caller, or lets the same expensive work run several times side by side.
+- The change raises the bound, measures something narrower (only the handler, only the time to the first byte, a percentile), drops or stops storing data to be faster (E-66), or hides the repair behind a feature switch.
+- The change adds an exemption the owner did not decide: an entry of an exemption list, a route left out of a check, or a text that grants a call more time.
+- The change repairs a call over the bound without its figures before and after, or together with other work in the same pull request.
+
+Not a defect of a change: the property for which ADR-1191 section 5 lists an open call, when the change does not touch that call or touches it without making it slower and shows its figures before and after, and the change's topic is not that call.
 
 ## Test coverage
 
