@@ -683,10 +683,10 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     """ADR-1191 section 6: `counts` come from aggregates (`store.open_counts`), not from reading every open link's
     watch, untold and auto-merge facts - and they are exactly what those reads give over every open link: each kind of
     link counted or not (a conflict told and untold, a link read or reported long ago or never, a fresh one; wanted by
-    its setting or by its task's mode, with a stored `waiting`, `merging`, `merged`, `stopped` or none; one only the
-    classes make a candidate, with a stored `waiting` the classes decided, unread or not decided by them; ended, merged
-    by the watch, of a closed task) - in a workgroup switched on with a valid merge account, so the classes' branch of
-    `automerge.WAITING_SQL` counts a link."""
+    its setting or by its task's mode, with a stored `waiting`, `merging`, `merged`, `stopped` or none; the default
+    (`inherit`, the task's mode off), with a stored `waiting` the classes decided, unread or not decided by them; `off`;
+    ended, merged by the watch, of a closed task) - in a workgroup switched on with a valid merge account; neither the
+    switch, the account nor the classes change whether `view` shows `waiting`, only its reason."""
     scene, desk = checkpoints.scene, checkpoints.outbox.desk
     task, session = checkpoints.outbox.session()
     moded, moded_session = checkpoints.outbox.session()
@@ -737,8 +737,8 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
         (moded, moded_session, "3 hours", "clean", "1 second", None, False, None, None, None),
         (moded, moded_session, "2 days", "conflict", "1 hour", "1 hour", False, None, "inherit", stopped),
         (closed, closed_session, "2 days", "conflict", "2 days", "2 days", False, None, "on", None),
-        # only the classes make these candidates (inherit, the task's mode off): a stored `waiting` they decided
-        # (counted), the same unread, the same not decided by the classes (both hidden)
+        # the default (inherit, the task's mode off) with a stored `waiting` the classes decided, the same unread, the
+        # same not decided by the classes: all three show `waiting`
         (task, session, "1 second", "clean", "1 second", None, False, None, None, ("waiting", True, "checks")),
         (task, session, "1 second", "clean", "1 second", None, False, None, None, ("waiting", True, "unread")),
         (task, session, "1 second", "clean", "1 second", None, False, None, None, ("waiting", False, "checks")),
@@ -821,12 +821,14 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     }
     # every figure counts some links and leaves others out, so a rule of the aggregate that differs changes a figure:
     # untold 0 (read long ago), 1 (conflict), 3 (never reported), 5 (checking an hour ago), 9 (the mode's task) - not
-    # the told conflict, the fresh ones or the closed task's; waiting 1 (stored), 3 (setting), 8 (the task's mode) and
-    # 11 (the classes' decided `waiting`) - not the classes' `waiting` that is not theirs (4, 13) or unread (12), `off`
-    # (5), `stopped` (9), `merging` (14) or the closed task's (10)
-    assert read == {"open": 13, "conflict": 4, "untold": 5, "waiting": 4, "stale": 6}
+    # the told conflict, the fresh ones or the closed task's; waiting every open link of an open task whose setting is
+    # not `off` and whose stored state is none or `waiting`, whatever the mode, the classes or their reason: 0 and 2
+    # (the default, no state), 1 and 4 (a stored `waiting`), 3 (setting `on`), 8 (the task's mode), 11, 12 and 13 (a
+    # stored `waiting` decided by the classes, unread or not theirs) - not `off` (5), `stopped` (9), `merging` (14) or
+    # the closed task's (10)
+    assert read == {"open": 13, "conflict": 4, "untold": 5, "waiting": 9, "stale": 6}
     assert {key[1] for key in every if merges[key]["state"] == "waiting"} == {
-        f"c{number:041d}A" for number in (1, 3, 8, 11)
+        f"c{number:041d}A" for number in (0, 1, 2, 3, 4, 8, 11, 12, 13)
     }
     # the rows of every open link in the form of `list_links` as far as `open_counts` reads them (index 6: created_at)
     rows = owner.execute(

@@ -507,35 +507,19 @@ WAITING_JOINS = (
     " ON ws.wg_id = {link}.wg_id AND ws.epoch = {link}.epoch AND ws.tag = {link}.tag"
     " LEFT JOIN hub.auto_merge_state wa"
     " ON wa.wg_id = {link}.wg_id AND wa.epoch = {link}.epoch AND wa.tag = {link}.tag"
-    " LEFT JOIN hub.auto_merge_release wr ON wr.wg_id = {link}.wg_id"
 )
 """The rows `WAITING_SQL` decides by, joined to the link `hub.pr_link {link}` as `_LINKS` joins them: its task `wt`, its
-setting `ws`, its stored state `wa` and the workgroup's release `wr`."""
-_SETTING = f"COALESCE(ws.setting, '{INHERIT}')"
-_MODE_ON = (
-    "EXISTS (SELECT 1 FROM hub.task_mode wm WHERE wm.task_id = {link}.task_id"
-    f" AND wm.mode = '{MODE}' AND wm.state = 'on')"
-)
-_ACCOUNT = (
-    "EXISTS (SELECT 1 FROM hub.credential c JOIN hub.github_enablement e ON e.identity_id = c.id"
-    " AND e.wg_id = {link}.wg_id WHERE c.id = wr.identity_id AND c.kind = 'github' AND c.owner_kind = 'org'"
-    " AND c.owner_id = wt.org_id)"
-)
+setting `ws` and its stored state `wa`."""
 WAITING_SQL = (
-    "(wt.state <> 'closed' AND ("
-    # wanted (`Link.wanted`): `waiting` without a stored state, or with a stored `waiting` - a candidate shows it, and a
-    # link the workgroup holds (its switch or merge account, `Link.blocker`) shows `waiting` with the blocker
-    f"(({_SETTING} = '{ON}' OR ({_SETTING} = '{INHERIT}' AND {_MODE_ON}))"
+    f"(wt.state <> 'closed' AND COALESCE(ws.setting, '{INHERIT}') <> '{OFF}'"
     f" AND (wa.state IS NULL OR wa.state = '{WAITING}'))"
-    # only the classes (`Link.by_class`): a candidate the classes decided (`classed`, read: not `hidden`) whose stored
-    # state is `waiting`; without a state, or held by the workgroup, nothing is shown
-    f" OR ({_SETTING} = '{INHERIT}' AND NOT {_MODE_ON} AND wa.state = '{WAITING}' AND wa.classed"
-    f" AND wa.reason IS DISTINCT FROM 'unread' AND COALESCE(wr.enabled, false) AND {_ACCOUNT})))"
 )
 """SQL that holds exactly when `view` shows `waiting` for an open link of `hub.pr_link {link}` (no outcome and no kept
-watch state `merged`, so not `ended`) with `WAITING_JOINS`: the rule of `view` - the task open and the setting not
-`off` (not `gone`), then a wanted link waits unless its stored state is `merging` (`outcome_pending`) or ended
-(`done`), and a link only the classes make a candidate waits only as an unhidden candidate with a stored `waiting`.
+watch state `merged`, so not `ended`) with `WAITING_JOINS`: the task open and the setting not `off` (else `gone`: the
+setting `on`, or `inherit` with or without the task's mode - `Link.wanted` or `Link.by_class`), and no stored state
+(a candidate shows `waiting`/`unread`, a link the workgroup holds `waiting` with its `blocker`) or a stored `waiting`;
+a stored `merging` (`outcome_pending`), `merged` or `stopped` (`done`) shows itself. Neither the workgroup's switch
+nor its merge account nor the task's mode changes whether it shows `waiting`, only its reason.
 `agent_hub.contexts.store.open_counts` counts the open links of a workgroup by it in one aggregate (ADR-1191 section
 6), so the figure never reads `view` of every open link; a test compares it with `view` link by link."""
 
