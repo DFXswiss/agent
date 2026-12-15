@@ -107,12 +107,11 @@ SPLIT_HEADER_ORDER = (*HEADER_ORDER, "hub_wide")
 """The header of an org file of the split form: the self-contained header and the reference to its hub-wide file."""
 HUB_WIDE_REF_ORDER = ("sha256", "rows")
 NIL = UUID(int=0)
-# LOCK_TIMEOUT_MS (imported from `agent_hub.db.migrate`, the lock timeout of a migration; `agent_hub.backup.restore`
-# keeps its own `LOCK_TIMEOUT_MS` of the same 60 s): how long the export waits for each table lock of `_snapshot`
-# before it gives up (`LockNotAvailable`). A nightly run so waits out a short maintenance statement that holds an
-# `ACCESS EXCLUSIVE` lock as long as a migration waits for its own locks, while a forgotten session or a long
-# `VACUUM FULL` of `storage-reclaim` ends the backup with a refusal instead of an endless wait. The database counts it
-# per lock, so a run that meets several busy tables waits that long for each.
+# LOCK_TIMEOUT_MS (imported from `agent_hub.db.migrate`, a migration's lock timeout; `agent_hub.backup.restore` keeps
+# its own of the same 60 s): how long the export waits for each table lock of `_snapshot` before it gives up
+# (`LockNotAvailable`). A nightly run so waits out a short maintenance statement that holds an `ACCESS EXCLUSIVE` lock
+# as long as a migration waits for its own locks, while a forgotten session or a long `VACUUM FULL` of `storage-reclaim`
+# ends the backup with a refusal instead of an endless wait. The database counts it per lock, so each busy table counts.
 
 
 class OrgUnknown(LookupError):
