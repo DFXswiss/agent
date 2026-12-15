@@ -10,6 +10,7 @@ without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import pytest
@@ -89,13 +90,19 @@ def seed(checkpoints: Checkpoints) -> int:
     return LINKS // OPEN_EVERY
 
 
-def read_all(client: Any, path: str, query: dict[str, str]) -> list[dict[str, Any]]:
-    """Every row of the list, page by page."""
+def read_all(
+    client: Any, path: str, query: dict[str, str], times: dict[str, list[float]] | None = None
+) -> list[dict[str, Any]]:
+    """Every row of the list, page by page; with `times` the time of each request in ms, by `first` (the first page,
+    which carries `counts`) and `later` (the pages after it)."""
     rows: list[dict[str, Any]] = []
     cursor: str | None = None
     while True:
         params = {**query, "limit": str(LIMIT), **({"cursor": cursor} if cursor else {})}
+        start = time.perf_counter()
         response = client.get(path, params=params, extensions=NOT_CONTRACT)
+        if times is not None:
+            times["later" if cursor else "first"].append((time.perf_counter() - start) * 1000)
         assert response.status_code == 200, response.text
         answer = response.json()
         rows += answer["items"]
@@ -119,7 +126,18 @@ def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(checkp
     assert counts["open"] == opened
     assert 0 < counts["waiting"] < opened
     assert counts["waiting"] == sum(1 for row in rows if row["auto_merge"]["state"] == "waiting")
-    took = rounds_within(
-        lambda: read_all(scene.reader.browser, path, {"state": "open"}), BUDGET_MS, warmup=WARMUP, runs=RUNS
-    )
-    assert took[-1] <= BUDGET_MS, f"the open list took {took} ms at the 95th percentile, per round"
+    # the measure of ADR-1191 section 2 is each request: the time of every request is kept per round, by the first page
+    # (with `counts`) and the later pages, and its maximum printed - the figures of a pull request on this route
+    rounds: list[dict[str, list[float]]] = []
+    calls = iter(range(10**6))
+
+    def measured() -> None:
+        index = next(calls) % (WARMUP + RUNS)  # `rounds_within`: `WARMUP` reads, then `RUNS` measured, per round
+        if index == 0:
+            rounds.append({"first": [], "later": []})
+        read_all(scene.reader.browser, path, {"state": "open"}, None if index < WARMUP else rounds[-1])
+
+    took = rounds_within(measured, BUDGET_MS, warmup=WARMUP, runs=RUNS)
+    maxima = [{kind: round(max(times), 1) for kind, times in each.items()} for each in rounds]
+    print("per request, the maximum in ms per round (first page with counts, later pages):", maxima)
+    assert took[-1] <= BUDGET_MS, f"the open list took {took} ms at the 95th percentile, per round (maxima {maxima})"

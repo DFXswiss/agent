@@ -655,8 +655,10 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     """ADR-1191 section 6: `counts` come from aggregates (`store.open_counts`), not from reading every open link's
     watch, untold and auto-merge facts - and they are exactly what those reads give over every open link: each kind of
     link counted or not (a conflict told and untold, a link read or reported long ago or never, a fresh one; wanted by
-    its setting, by its task's mode, held, with a stored `waiting`, `merged` or none; ended, merged by the watch, of a
-    closed task)."""
+    its setting or by its task's mode, with a stored `waiting`, `merging`, `merged`, `stopped` or none; one only the
+    classes make a candidate, with a stored `waiting` the classes decided, unread or not decided by them; ended, merged
+    by the watch, of a closed task) - in a workgroup switched on with a valid merge account, so the classes' branch of
+    `automerge.WAITING` counts a link."""
     scene, desk = checkpoints.scene, checkpoints.outbox.desk
     task, session = checkpoints.outbox.session()
     moded, moded_session = checkpoints.outbox.session()
@@ -668,19 +670,52 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
         scene.writer.id,
         scene.writer.id,
     )
+    # the merge account: a GitHub record of the organization enabled for the workgroup, and the workgroup switched on
+    account = new_id()
+    desk.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary, owner_kind) VALUES (%s, %s, 'github', 1, 1, '{}', %s, %s, now(), now(), false, 'org')",
+        account,
+        scene.org,
+        bytes(40),
+        bytes(64),
+    )
+    desk.execute(
+        "INSERT INTO hub.github_enablement (identity_id, wg_id, set_by, set_at) VALUES (%s, %s, %s, now())",
+        account,
+        scene.wg,
+        scene.admin.id,
+    )
+    desk.execute(
+        "INSERT INTO hub.auto_merge_release (wg_id, org_id, enabled, identity_id, set_by, set_at)"
+        " VALUES (%s, %s, true, %s, %s, now())",
+        scene.wg,
+        scene.org,
+        account,
+        scene.admin.id,
+    )
+    stopped = ("stopped", False, None)
     kinds = [
-        # (task, session, created, watch state, checked, conflict since, told, outcome, setting, stored state)
+        # (task, session, created, watch state, checked, conflict since, told, outcome, setting,
+        #  stored state as (state, classed, reason) or None)
         (task, session, "2 days", "clean", "2 days", None, False, None, None, None),
-        (task, session, "2 days", "conflict", "2 days", "2 days", False, None, "on", "waiting"),
+        (task, session, "2 days", "conflict", "2 days", "2 days", False, None, "on", ("waiting", False, None)),
         (task, session, "2 days", "conflict", "2 days", "2 days", True, None, None, None),
         (task, session, "2 days", None, None, None, False, None, "on", None),
-        (task, session, "1 second", "clean", "1 second", None, False, None, None, "waiting"),
+        (task, session, "1 second", "clean", "1 second", None, False, None, None, ("waiting", False, None)),
         (task, session, "1 second", "checking", "1 hour", None, False, None, "off", None),
-        (task, session, "2 days", "merged", "2 days", None, False, None, "on", "merged"),
+        (task, session, "2 days", "merged", "2 days", None, False, None, "on", ("merged", False, None)),
         (task, session, "2 days", None, None, None, False, "closed", "on", None),
         (moded, moded_session, "3 hours", "clean", "1 second", None, False, None, None, None),
-        (moded, moded_session, "2 days", "conflict", "1 hour", "1 hour", False, None, "inherit", "stopped"),
+        (moded, moded_session, "2 days", "conflict", "1 hour", "1 hour", False, None, "inherit", stopped),
         (closed, closed_session, "2 days", "conflict", "2 days", "2 days", False, None, "on", None),
+        # only the classes make these candidates (inherit, the task's mode off): a stored `waiting` they decided
+        # (counted), the same unread, the same not decided by the classes (both hidden)
+        (task, session, "1 second", "clean", "1 second", None, False, None, None, ("waiting", True, "checks")),
+        (task, session, "1 second", "clean", "1 second", None, False, None, None, ("waiting", True, "unread")),
+        (task, session, "1 second", "clean", "1 second", None, False, None, None, ("waiting", False, "checks")),
+        # a wanted link whose attempt's outcome is pending: `merging`, not waiting
+        (task, session, "1 second", "clean", "1 second", None, False, None, "on", ("merging", False, None)),
     ]
     for number, kind in enumerate(kinds):
         owner_task, owner_session, created, state, checked, since, told, outcome, setting, stored = kind
@@ -724,12 +759,19 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
                 scene.writer.id,
             )
         if stored is not None:
+            state_of, classed, reason = stored
+            merging = state_of == "merging"  # an attempt with its keys (`auto_merge_state_attempt`)
             desk.execute(
-                "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, refusals, updated_at)"
-                " VALUES (%s, 1, %s, %s, 0, now())",
+                "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt,"
+                " refusals, updated_at, classed) VALUES (%s, 1, %s, %s, %s, %s, %s, %s, 0, now(), %s)",
                 scene.wg,
                 tag,
-                stored,
+                state_of,
+                reason,
+                "H" * 42 + "A" if merging else None,
+                "F" * 42 + "Q" if merging else None,
+                new_id() if merging else None,
+                classed,
             )
     desk.execute("UPDATE hub.task SET state = 'closed' WHERE id = %s", closed)
     now = datetime.now(UTC)
@@ -751,9 +793,13 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     }
     # every figure counts some links and leaves others out, so a rule of the aggregate that differs changes a figure:
     # untold 0 (read long ago), 1 (conflict), 3 (never reported), 5 (checking an hour ago), 9 (the mode's task) - not
-    # the told conflict, the fresh ones or the closed task's; waiting 1 (stored), 3 (setting), 8 (the task's mode), all
-    # held by the workgroup - not the classes' link with a stored `waiting` (4), `off` (5) or `stopped` (9)
-    assert read == {"open": 9, "conflict": 4, "untold": 5, "waiting": 3, "stale": 6}
+    # the told conflict, the fresh ones or the closed task's; waiting 1 (stored), 3 (setting), 8 (the task's mode) and
+    # 11 (the classes' decided `waiting`) - not the classes' `waiting` that is not theirs (4, 13) or unread (12), `off`
+    # (5), `stopped` (9), `merging` (14) or the closed task's (10)
+    assert read == {"open": 13, "conflict": 4, "untold": 5, "waiting": 4, "stale": 6}
+    assert {key[1] for key in every if merges[key]["state"] == "waiting"} == {
+        f"c{number:041d}A" for number in (1, 3, 8, 11)
+    }
     assert open_counts(owner, wg, now=now) == read
     # `waiting` in SQL (`automerge.WAITING`) decides every open link as `view` does, not only the total
     waits = (
