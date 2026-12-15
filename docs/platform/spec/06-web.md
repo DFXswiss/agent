@@ -210,6 +210,10 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: wg:read
 - Route: `/o/:org/t/:task`
   - Screen: the task (§5.2b Details, default since 2026-12-02), tabs: Details, Claude Code (§5.2a, `?tab=terminal`), Chat (§5.2), Sessions, Pull requests (§5.6), CI (§5.6a, `?tab=ci`), Operations, Costs, Whiteboard, Audit
+    With the task at a glance its head is the one of §5.1e.
+  - Right: task:read
+- Route: `/o/:org/t/:task/pulls`
+  - Screen: the full list of the pull requests of the task at a glance (§5.1e, ADR-796)
   - Right: task:read
 - Route: `/o/:org/s/:session`
   - Screen: session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5);
@@ -2175,6 +2179,36 @@ A failed read is
 - The page reads the list when it opens, on "Try again" and after every reconnect or resync of the live channel
   (`useLiveReload`); nothing is kept across loads.
 
+### 5.1e Task at a glance (head of the task page, `/o/:org/t/:task/pulls`, TASK-GLANCE)
+
+While the hub answers `GET /v1/tasks/{task}/glance` (feature switch `task_glance`, contracts/changes/TASK-GLANCE.md), the head of the task page on every tab but "Claude Code" is the task at a glance (`ui/screens/task/glance/`).
+It answers without scrolling and without the chat, in this order:
+
+- **What the task is:** its organization, its workgroup as a link and its number, then its title, who started it (the signed author, as §5.2b names it) and when.
+- **Whether it needs a decision:** a waiting question or approval is the most prominent part of the page, with the controls of the start page (§4.0, `Actions`) for writers; readers see the question and whom it waits for.
+- **What it does now:** the one state word of the glance (working, waiting, done, failed) with an icon and since when, the state line of §4.0, and the last step as a link to its operation.
+- **Its figures:** the runtime, the cost so far (the total of its charges as a link to the tab Costs, a calm word while it is read or not available), the model and the subagents at work.
+- **Its pull requests:** how many, and the newest ten as cards; with more, the link "Show all {n}" leads to their full list `/o/:org/t/:task/pulls` (§12.3c C3, C4).
+
+A card shows the identity of the pull request as its row on the tab "Pull requests" renders it (`PullName`: `owner/name#n` as the link to GitHub, and its title).
+Beside it the card shows the state of the pull request (draft, open, merged, closed), below it its author and branches, Review 1 and Review 2 on the current head, the CI and, for an open pull request, whether it merges without a conflict and whether the hub counts it ready to merge.
+A merged pull request shows the branches of its repository's release flow as a stepper: whether each contains the change, since when and how the hub knows it, the release pull request, the hub's reason in words for an unknown stage, and when the hub last checked a stage not reached.
+A reverted pull request names the pull request that took it back.
+The head is the one place of the state word and the conflict state of the pull requests it lists (rule E-61, §12.3b): while it is shown, the row of such a pull request on the tab "Pull requests" leaves both out (§5.6).
+The tab stays the one place of the task's review verdict, the actions, the migration check and the responsible person.
+A row is matched to a card by the repository and the number of the task's link the reader opened, since a link's tag and body are sealed and the hub cannot name it (04-crypto.md §4.11, §4.11a).
+The model is a link to its one place, whose label is the model (§12.3b, as "Cost so far" is the total of the tab Costs): the model of the main session, linked to the head of the conversation (the tab Chat); before a main session, the model chosen for the task, or "The owner's default", linked to the tab "Details" (§5.2b).
+The task's agent, the analysis badge, its placement, the agent combination, the GitHub identity, the profile, the working modes and the task menu stay in the head.
+Every value is the hub's answer; the client derives no state of its own.
+The head reads the glance when the page opens, shortly after every task or attention frame of the task, after every reconnect and every 60 seconds while the page is visible.
+A later read that fails keeps the last answer and says so with "Try again".
+Without a glance (the switch off, an older hub, a first read that failed) the head is the one of §2.4 and §5.
+
+The full list `/o/:org/t/:task/pulls` (`GlancePullsScreen.tsx`) shows every pull request the hub answered as the same cards, newest first and at most 100, with "The newest 100 of n are shown" when the task has more.
+It is a sub-page in the shared shell of §12.3c: the way back to the task, a search over repository, number, title and branches, and the order newest or oldest first, each in the address.
+It reads the task first when a link opens it directly, and the glance as the head reads it.
+While the hub has no glance it says that the overview is not available.
+
 ### 5.2a Claude Code (`/o/:org/t/:task?tab=terminal`, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
 
 The second tab of the task page since the owner's decision of 2026-12-02 ("wenn ich sage gib mir den link zum task dann
@@ -2340,12 +2374,15 @@ The task list links here
   to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
   left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
   "Reload").
+  While the head of the page shows the task at a glance (§5.1e), the summary shows only the last change and the consumption.
+  The number, the title, the workgroup, the agent's state, who created the task and when are then in the head, and so is the total of the charges, as "Cost so far".
 - **Consumption** (`task.details.consumption`, [ADR-477](../adr/477-what-every-task-has-consumed.md)): what the task
   has consumed at one glance - the USD equivalent at market prices, tokens, the comparison value (never money
   charged), the CPU core time, the memory peak and the runtime of its sessions, "not measured" for what was never
   measured - as a link to the tab Consumption
   (§5.2c; `GET /v1/tasks/{task}/consumption`, read as the tab reads it; left out when the hub refuses it with
   `forbidden` or `not_found`, any other failure an alert with "Reload").
+  While the head shows the task at a glance, the line leaves out the runtime, which the head shows as "Runtime".
 - **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
   description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
   it read-only.
@@ -2936,6 +2973,7 @@ Every frame
   draft / merged / closed and, for an open one, "Conflict" (`mergeable: false` alone), "Being checked"
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
   conflict"; the link to GitHub (https only) and the task.
+  On the task page while its head is the task at a glance (§5.1e), the row of a pull request the head lists leaves out the state word open, draft, merged or closed and the conflict state, whose one place is then the head; a state of the row's own read (being read, not readable, failed) and everything else of the row stay.
   `github_not_connected` offers "Connect GitHub" in the row
   (§8.1, E-05); other failures show their reason and "Check again".
   A pull request whose head is in another
