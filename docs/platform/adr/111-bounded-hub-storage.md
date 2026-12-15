@@ -308,6 +308,7 @@ The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented
 - **No disk is freed.**
   `agent-hub storage-cleanup` keeps only the phases `terminal` and `browser`; `storage-reclaim`
   gives back only what those and `VACUUM` free.
+  Later decisions of the owner added classes that delete by hand: those of 2026-12-14 for rows of the archives, and those of 2026-12-15 also for live checkpoints above 32 MiB and stored logs (addenda 2026-12-14 and 2026-12-15 below).
 
 **Growth.**
 Without deletion the database grows.
@@ -400,6 +401,7 @@ the older versions travel inside the export as `row_history`.
 ## Consequences
 - Since E-66 (section 7) nothing of the consequences below frees disk except the phases `terminal` and `browser`;
   "gives back" and "go" mean that the rows leave the live tables for their archive.
+  The classes of the owner's decisions of 2026-12-14 and 2026-12-15 (addenda below) free disk too, after `storage-reclaim`.
 - The checkpoint tables stop growing with the size of the repositories; they grow with the work done in the sessions
   and give the checkpoints of closed tasks back after 30 days.
   Existing full checkpoints are replaced by small ones as
@@ -721,6 +723,7 @@ Owner decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren spei
 From then on `hub.context_object` and `hub.context_chunk` grow by checkpoints only: the hub takes no object of kind `log` (the full output of a test run, a work VM job, a job on a Mac or a CI check; ADR-080, addendum) and none of kind `workspace` (the copy of a workspace or head archive a handed test run or CI check carried; ADR-631, addendum).
 A `workvm.run` event keeps no output (section on events above); its event names only the size of the output and that it stays on the job's machine.
 The logs and workspace copies stored before stay (E-66) and are counted in the figures above; the log quota and the log limit of section B (`AGENT_HUB_LOG_*`) bound nothing any more.
+Since the owner's decision of 2026-12-15 the operator may delete those logs by hand with the classes `log-stored` and `log-archive` (second addendum 2026-12-15 below).
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.

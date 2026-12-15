@@ -10,6 +10,7 @@ What leaves a live table moves into its archive
 `hub.<table>_removed` (migration `20261210092541_removed_archives`), and every other delete or overwrite is kept in
 `hub.row_history` (migration `20261210092540_row_history`).
 Since decision B of 2026-12-14 (`20261214164822_narrow_archives`, `agent_hub.storage.history.ARCHIVED_WHEN` and `NOT_ARCHIVED`) the chunks of a checkpoint a newer complete checkpoint of its session supersedes, outbox receipts, request nonces and raw samples the rollup of their bucket took in are deleted without a copy.
+Since the owner's decision of 2026-12-15 (ADR-111, second addendum 2026-12-15) the operator also deletes by hand, by class, the live checkpoints above 32 MiB sealed before 2026-12-11 and the logs taken before 2026-12-13 of tasks no session works on, with their archived chunks (section 3).
 The database therefore grows; section 6 says how to size the disk.
 
 ## 1. What bounds what
@@ -18,12 +19,14 @@ The database therefore grows; section 6 says how to size the disk.
   - Bound of the live table: the transcript (without Claude Code's `file-history`) and a git reference, no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; checkpoints sealed before still hold what git did not hold and stay until a newer one of their task replaces them, E-66); at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) each;
     `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days; the space of what went is reused once vacuum cleans the index, at about 2 % dead pages of the TOAST (vacuum after fixed dead-row thresholds, migration `0107_context_chunk_autovacuum`)
   - Where: the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum
+    By hand: `checkpoint-oversized`, `checkpoint-oversized-idle` and `checkpoint-oversized-archive` (section 3) delete the checkpoints above 32 MiB sealed before 2026-12-11, also those of an idle task, which no newer checkpoint replaces.
   - What is kept: `context_object_removed`, `context_chunk_removed`
     Since decision B `context_object_removed` keeps every removed object and `context_chunk_removed` only the chunks of the last checkpoint of each session, not those of a checkpoint a newer complete checkpoint of its session supersedes.
 - Data: Logs of test runs and work VM jobs
   - Bound of the live table: no new log is stored since 2026-12-12 (ADR-080 addendum of 2026-12-12: the hub takes no object of kind `log`), so `AGENT_HUB_LOG_KEEP`, `AGENT_HUB_LOG_ORG_BYTES` and `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bound nothing;
     the logs stored before go a closed task's `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days after it closed
   - Where: job `storage.context_retention` (hourly); the commit no longer prunes logs (no log is stored since 2026-12-12)
+    By hand: `log-stored` and `log-archive` (section 3) delete the logs taken before 2026-12-13 of every task no session works on, also of an idle one.
   - What is kept: `context_object_removed`, `context_chunk_removed`
 - Data: Terminal recording (`session.terminal`)
   - Bound of the live table: none (rule E-46): the hub refuses the kind; every stored event goes
