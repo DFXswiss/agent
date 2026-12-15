@@ -2537,6 +2537,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "no_merge_account",
                         "read_throttled",
                         "read_failed",
+                        "not_tied",
                         "not_core",
                         "not_read_yet",
                         "unread",

@@ -1674,7 +1674,6 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     effective: true,
     state,
     reason: null,
-    detail: null,
     refusals: 0,
     updated_at: ENDED_AT,
   });

@@ -248,7 +248,7 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
     assert named == [reason for reason, _change in breaks]
     # without facts the hub names why (`reads.READ_REASONS`); `unread` stays only on rows of a previous hub
     assert ["workgroup_off", "no_merge_account", *READ_REASONS, "unread", *named] == list(REASONS)
-    assert [reason for reason, _check in CHECKS] == list(REASONS[7:])
+    assert [reason for reason, _check in CHECKS] == list(REASONS[3 + len(READ_REASONS) :])
 
 
 def test_an_unknown_value_never_passes() -> None:

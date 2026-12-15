@@ -32,6 +32,7 @@ export const AUTO_MERGE_REASONS = [
   'no_merge_account',
   'read_throttled',
   'read_failed',
+  'not_tied',
   'not_core',
   'not_read_yet',
   'unread',
@@ -60,6 +61,27 @@ export const AUTO_MERGE_REASONS = [
   'stopped',
 ] as const;
 
+/**
+ * The codes a detail names (`auto_merge_read_detail.code`): the hub's GitHub App client's (`hub.core_repo.read_failure`
+ * of `20261215194512_auto_merge_read_reasons`), and why the reader cannot read a repository at all (`not_configured`,
+ * `read_error`). Each has words in de and en; a code outside the list is shown as "another error", the code itself only
+ * on demand (calm pages C8).
+ */
+export const READ_DETAIL_CODES = [
+  'unauthorized',
+  'forbidden',
+  'not_found',
+  'rate_limited',
+  'unavailable',
+  'timeout',
+  'unreachable',
+  'invalid_answer',
+  'refused',
+  'not_configured',
+  'not_installed',
+  'alias_unmapped',
+] as const;
+
 export const APPROVALS_MAX = 10;
 export const CHECKS_MAX = 20;
 export const QUIET_MAX = 1440;
@@ -86,17 +108,20 @@ function parseConditions(value: unknown): AutoMergeConditions | null | undefined
   };
 }
 
-const KEYS = ['setting', 'conditions', 'effective', 'state', 'reason', 'detail', 'refusals', 'updated_at'];
+const KEYS = ['setting', 'conditions', 'effective', 'state', 'reason', 'refusals', 'updated_at'];
+/** Present only with a reason without facts, absent otherwise (contracts/changes/ADR-695.md, "Reasons without facts"). */
+const DETAIL = 'detail';
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const PRINTABLE = /^[ -~]{1,200}$/;
 
 /**
  * `auto_merge_read_detail` (ADR-1316 P5): why the hub has no facts of the head - the source and GitHub's code, status
  * and message of a failed read, its time, the points remaining, the time the reader reads again and the period of its
- * reconciliation; null for null, undefined for anything out of the contract's form.
+ * reconciliation; null when the hub names none (the key is absent), undefined for anything out of the contract's
+ * form (also null, which the hub never sends).
  */
 function parseDetail(value: unknown): AutoMergeDetail | null | undefined {
-  if (value === null) return null;
+  if (value === undefined) return null;
   if (!isRecord(value)) return undefined;
   const {
     source,
@@ -135,7 +160,13 @@ function parseDetail(value: unknown): AutoMergeDetail | null | undefined {
 
 /** The hub's `auto_merge` of a link, null when it is not of the contract's form (module comment). */
 export function parseAutoMerge(value: unknown): AutoMerge | null {
-  if (!isRecord(value) || Object.keys(value).length !== KEYS.length || !KEYS.every((key) => key in value)) return null;
+  if (
+    !isRecord(value) ||
+    Object.keys(value).length !== KEYS.length + (DETAIL in value ? 1 : 0) ||
+    !KEYS.every((key) => key in value)
+  ) {
+    return null;
+  }
   const { setting, effective, state, reason, refusals, updated_at: updatedAt } = value;
   const conditions = parseConditions(value.conditions);
   const detail = parseDetail(value.detail);

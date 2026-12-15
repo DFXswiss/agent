@@ -94,12 +94,13 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   until the device reports it.
 - **Without facts** (ADR-1316 P5; incident of 2026-12-15, when ten finished pull requests waited `unread` without a
   word why): a report of a candidate without facts is decided with the reason `agent_hub.automerge.reads.why` names
-  from the hub's own records of the link's pull request - `read_throttled`, `read_failed`, `not_core` or
+  from the hub's own records of the link's pull request - `read_throttled`, `read_failed`, `not_tied`, `not_core` or
   `not_read_yet` - and its detail (`State.detail`, `hub.auto_merge_state.reason_detail`: GitHub's code, status and
   message, the reset and the remaining points of the reader's budget, the source of a failed read). It is audited as
   the event `waiting` with the detail, flat and without GitHub's message (`READ_AUDIT`, `read_<name>`), whenever the
-  reason or its detail changed, shown with the link
-  (`detail`) and told to the task once per new reason (`tell` with `detail`; not by `told_key`, which needs a head).
+  reason or its detail changed, shown with the link (`detail`, absent where there is none, so a client before
+  ADR-1316 P5 still reads every other link) and told to the task once per new reason (`tell` with `detail`; not by
+  `told_key`, which needs a head).
   Every other reason carries no detail. `unread` is never decided any more; a row a previous hub wrote keeps it until
   the link is decided again.
 - **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a
@@ -508,11 +509,15 @@ def view(link: Link) -> dict[str, Any]:
         shown = {"state": WAITING, "reason": "not_read_yet", "detail": None} if state is None else shown
     elif not link.done:  # wanted, task open, not ended (above) and no candidate: the workgroup holds it (`blocker`)
         shown = {"state": WAITING, "reason": link.blocker, "detail": None}
+    detail = shown.pop("detail")
     return {
         "setting": link.setting,
         "conditions": conditions_json(link.conditions),
         "effective": link.candidate,
         **shown,
+        # only where there is one, so a client before ADR-1316 P5 still reads every other link (contracts/changes/
+        # ADR-695.md, rollout)
+        **({} if detail is None else {"detail": detail}),
         "refusals": 0 if state is None else state.refusals,
         "updated_at": None if state is None or state.updated_at is None else format_time(state.updated_at),
     }

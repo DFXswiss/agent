@@ -3,8 +3,9 @@
 Incident of 2026-12-15 (18:30-19:10 UTC): ten finished pull requests waited `unread` and nothing said why - the device
 read nothing with the spent shared installation, `facts_of` swallowed the error, and the hub turned missing facts into
 `unread` without a word. Here a candidate whose report carries no facts waits with the reason the hub's own records of
-its core pull request name (`read_throttled` with the reset, `read_failed` with GitHub's code and message, `not_core`,
-`not_read_yet`), stored, audited with the detail, shown with the link and told to the task once per new reason.
+its core pull request name (`read_throttled` with the reset, `read_failed` with GitHub's code and message, `not_tied`,
+`not_core`, `not_read_yet`), stored, audited with the detail, shown with the link and told to the task once per new
+reason.
 
 A real PostgreSQL; the reader's records are written by its own functions (`agent_hub.pulls.store.set_reader`,
 `set_read_failure`), the way `tests/platform/hub/pulls/test_pull_reader.py` drives them from GitHub's answers.
@@ -199,7 +200,7 @@ def test_a_failed_read_of_the_hubs_reader_is_read_failed_with_githubs_error(chec
     assert read_rows(checkpoints)[0]["read_source"] == "hub"
     assert "read_message" not in read_rows(checkpoints)[0]  # GitHub's words stay out of the audit
     assert decided(checkpoints, merge_item(facts(guard="pending"))) == waiting("guard")
-    assert shown(checkpoints)["detail"] is None
+    assert "detail" not in shown(checkpoints)  # absent with every other reason (contracts/changes/ADR-695.md)
     assert checkpoints.outbox.desk.rows("SELECT reason, reason_detail FROM hub.auto_merge_state") == [("guard", None)]
 
 
@@ -267,6 +268,46 @@ def test_a_link_of_an_unlisted_repository_is_not_core(checkpoints: Checkpoints) 
     assert shown(checkpoints)["detail"] == {}
 
 
+def test_a_link_of_a_core_repository_without_a_task_link_is_not_tied_not_not_core(checkpoints: Checkpoints) -> None:
+    """Review 1 of #1319: a link whose involvement rows carry no task link of a core pull request - here a person's
+    row of `involvement.ask` for a pull request of a listed, read core repository - is not told `not_core`, which
+    would be false: the hub cannot tie the sealed link to a pull request, and says exactly that (`not_tied`)."""
+    task, _session, _identity = ready(checkpoints)
+    desk = checkpoints.outbox.desk
+    repo = uuid7()
+    desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)"
+        " VALUES (%s, %s, 'invented-org/invented-core', now(), 'ok', 60)",
+        repo,
+        desk.org,
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7,"
+        " 'Invented change', 'dev-one', false, 'open', 'develop', 'feature', %s, now(), now(), 'waiting', true,"
+        " false, false, now(), 'reconcile')",
+        uuid7(),
+        desk.org,
+        repo,
+        "a" * 40,
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, user_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 1, %s, %s, %s, 'asked', %s, now(), now())",
+        uuid7(),
+        desk.wg,
+        TAG,
+        task,
+        checkpoints.scene.writer.id,
+        SEALED,
+    )
+    [answer] = full(checkpoints, merge_item(None))
+    assert (answer["state"], answer["reason"]) == ("waiting", "not_tied")
+    assert answer["tell"] == {"event": "waiting", "reason": "not_tied", "code": None, "head_key": None, "detail": {}}
+    assert shown(checkpoints)["reason"] == "not_tied"
+    assert [row["reason"] for row in read_rows(checkpoints)] == ["not_tied"]
+
+
 def test_reads_of_no_link_read_nothing(checkpoints: Checkpoints) -> None:
     with checkpoints.outbox.desk.hub.pool.connection() as connection:
         assert reads.rows(connection, []) == {}
@@ -275,7 +316,7 @@ def test_reads_of_no_link_read_nothing(checkpoints: Checkpoints) -> None:
 @pytest.mark.parametrize(
     ("read", "reason", "detail"),
     [
-        (reads.NOT_CORE, "not_core", {}),
+        (reads.NOT_TIED, "not_tied", {}),
         (reads.Read(mapped=True, listed=False), "not_core", {}),
         (
             reads.Read(mapped=True, listed=True, reader="not_configured"),

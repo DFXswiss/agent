@@ -482,7 +482,6 @@ def install_auto_merge(
             "effective": effective,
             "state": "waiting" if effective else None,
             "reason": "guard" if effective else reason,
-            "detail": None,
             "refusals": 0,
             "updated_at": now_ms_text(),
         }

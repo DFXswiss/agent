@@ -20,6 +20,7 @@ import {
   type ConditionsInput,
   conditionsOf,
   inputOf,
+  READ_DETAIL_CODES,
   setAutoMerge,
 } from '../../core/pulls/autoMerge';
 import type { PullLink } from '../../core/pulls/state';
@@ -79,10 +80,15 @@ export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) 
   );
 }
 
+const isReadCode = (code: string): code is (typeof READ_DETAIL_CODES)[number] =>
+  (READ_DETAIL_CODES as readonly string[]).includes(code);
+
 /**
  * What the hub knows about a reason without facts of the head (ADR-1316 P5), exactly as it answered: the time its
- * reader reads again (in the user's zone, `useClock` of the release times), the period of its reconciliation, whose read failed and
- * GitHub's code, status and words. Nothing is computed; a detail without any of them shows nothing.
+ * reader reads again (in the user's zone, `useClock` of the release times), the period of its reconciliation, whose
+ * read failed and what GitHub said - its code in words of the catalog (`READ_DETAIL_CODES`; the code itself only on
+ * demand, as the title and `data-code` of the text, calm pages C8), the HTTP status and GitHub's own message. Nothing
+ * is computed; a detail without any of them shows nothing.
  */
 function AutoMergeDetailText({ detail }: { readonly detail: AutoMergeDetail }) {
   const { t } = useI18n();
@@ -95,15 +101,20 @@ function AutoMergeDetailText({ detail }: { readonly detail: AutoMergeDetail }) {
     parts.push(t('pulls.auto-merge.detail.within', { seconds: detail.reconcileSeconds }));
   }
   if (detail.source !== undefined) parts.push(t(`pulls.auto-merge.detail.source.${detail.source}`));
+  const code = detail.code;
   const said = [
-    detail.code,
+    code === undefined ? undefined : t(`pulls.auto-merge.detail.code.${isReadCode(code) ? code : 'other'}`),
     detail.status === undefined ? undefined : `HTTP ${detail.status}`,
     detail.message === undefined ? undefined : `"${detail.message}"`,
   ].filter((part): part is string => part !== undefined);
   if (said.length > 0) parts.push(t('pulls.auto-merge.detail.github', { said: said.join(', ') }));
   if (parts.length === 0) return null;
   return (
-    <span className="text-gray-700" data-testid="pulls.auto-merge.detail">
+    <span
+      className="text-gray-700"
+      data-testid="pulls.auto-merge.detail"
+      {...(code !== undefined && { title: code, 'data-code': code })}
+    >
       {parts.join(' · ')}
     </span>
   );

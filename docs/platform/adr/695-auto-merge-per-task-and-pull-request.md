@@ -368,14 +368,16 @@ On 2026-12-15 from about 18:30 to 19:10 UTC ten finished pull requests waited wi
 The watching device read the facts with the shared company installation, whose budget was spent; `facts_of` turned the error into no facts and only logged it, and the hub turned missing facts into `unread`.
 Since this addendum the hub never decides `unread` any more.
 A report of a candidate without facts waits with the reason the hub's own records of the link's pull request name (`agent_hub.automerge.reads`), the first that applies:
-- `not_core`: the link names no pull request of a core repository the hub reads itself (ADR-1137), or the repository is no longer listed; the owner's decision D-2 of ADR-1316 on other repositories is open, and there is no fallback.
+- `not_tied`: no involvement row of the link carries a task link of a core pull request, so the hub cannot tie the sealed link to a pull request it reads (ADR-1137) and cannot tell why.
+  It may be a repository outside the core list (the owner's decision D-2 of ADR-1316 on other repositories is open, and there is no fallback), a person's row, rows written before the core pull requests, or a device that does not send the pull request.
+- `not_core`: the link's pull request is in a repository that is no longer on the core list.
 - `read_failed` with `source` `hub`: the hub runs without its reader's App (`not_configured`), GitHub does not let the App read the repository, or the reader's newest read failed (GitHub's code, status, message, the time and the budget then).
 - `read_throttled`: the reader's guard holds every read; the detail names the time it reads again, the points remaining and GitHub's words of the refusal.
 - `not_read_yet`: the reader has not read the pull request yet; the detail names the period of its reconciliation.
 - `read_failed` with `source` `device`: the hub reads the pull request, but the watching device read no facts of the head.
 
 The reader records every read GitHub refused or that did not reach it on the repository (`hub.core_repo.read_failure*`) until a reconciliation succeeds.
-The reason and its detail are kept with the link's state (`hub.auto_merge_state.reason_detail`), audited `pr.auto_merge` (event `waiting`, the detail as `read_*` without GitHub's message) whenever either changes, shown with the link (`detail`, `pr show`, the task's pull request page) and told to the task's session once per new reason.
+The reason and its detail are kept with the link's state (`hub.auto_merge_state.reason_detail`), audited `pr.auto_merge` (event `waiting`, the detail as `read_*` without GitHub's message) whenever either changes, shown with the link (`detail`, absent with every other reason; `pr show`, the task's pull request page) and told to the task's session once per new reason.
 `unread` stays only on a row a previous hub wrote.
 The facts themselves are still read by the watching device in this step; that the hub builds them from its own reader and the device stops reading them is the next step of work package P5 of ADR-1316.
 

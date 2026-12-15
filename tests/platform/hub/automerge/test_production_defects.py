@@ -318,11 +318,12 @@ def test_a_head_without_a_clean_review_2_is_never_told_finished(checkpoints: Che
 def test_a_merge_of_a_link_without_a_state_row_changes_nothing_and_tells_nothing(checkpoints: Checkpoints) -> None:
     """A `merged` outcome of a link the hub holds no state row of: the hub never ordered an attempt for it (`_merged`),
     so nothing is merged, audited or told - the link is decided on the report's facts as any candidate (here none:
-    `not_core`, the link names no core pull request), and the answer's `tell` names only that reason, no merge."""
+    `not_tied`, the hub cannot tie the link to a pull request), and the answer's `tell` names only that reason, no
+    merge."""
     ready(checkpoints)
     stranger = {"id": "01930005-0000-7000-8000-0000000000aa"}
     [answer] = full(checkpoints, merge_item(None, outcome(stranger, "merged")))
-    assert (answer["state"], answer["reason"], answer["attempt"]) == ("waiting", "not_core", None)
-    assert answer["tell"] == {"event": "waiting", "reason": "not_core", "code": None, "head_key": None, "detail": {}}
+    assert (answer["state"], answer["reason"], answer["attempt"]) == ("waiting", "not_tied", None)
+    assert answer["tell"] == {"event": "waiting", "reason": "not_tied", "code": None, "head_key": None, "detail": {}}
     assert merged_rows(checkpoints) == []
     assert [event for event, _reason, _code in events(checkpoints)] == ["waiting"]

@@ -5,23 +5,27 @@ Incident of 2026-12-15 (18:30-19:10 UTC): ten finished pull requests waited with
 why. When a candidate's report carries no facts (`agent_hub.automerge.store.decide`), the hub now names the cause from
 its own records of the link's pull request, the first that applies (`reason_of`):
 
-1. `not_core` - the link names no pull request of a core repository the hub keeps (ADR-1137): no involvement row of
-   the link carries a task link of `hub.core_pull_task` (the device names a pull request in the clear only for a core
-   repository, `agent_hub.pulls.tasks.link_operation`, under the involvement row's ID), or the repository is no longer
-   listed. Detail: none. Repositories outside the core list wait for the owner's decision D-2 of ADR-1316.
-2. `read_failed` with `source` `hub` and the `code` `not_configured` - the hub runs without its reader's App.
-3. `read_failed` with `source` `hub` and the repository's `read_error` as `code` - GitHub does not let the App read
+1. `not_tied` - the hub cannot tie the link to a pull request: no involvement row of the link carries a task link of
+   `hub.core_pull_task` (the device names a pull request in the clear only for a core repository,
+   `agent_hub.pulls.tasks.link_operation`, under the involvement row's ID). The link is sealed, so the hub cannot tell
+   why: a repository outside the core list (which waits for the owner's decision D-2 of ADR-1316), a person's row
+   (`involvement.ask`), rows written before `20261214110324_core_pulls`, or a device that does not send the pull
+   request. Detail: none.
+2. `not_core` - the link's pull request is in a repository that is no longer on the core list (its rows are kept,
+   E-66). Detail: none.
+3. `read_failed` with `source` `hub` and the `code` `not_configured` - the hub runs without its reader's App.
+4. `read_failed` with `source` `hub` and the repository's `read_error` as `code` - GitHub does not let the App read
    the repository (`not_installed`, `forbidden`, `alias_unmapped`).
-4. `read_throttled` - the reader's guard holds every read (`hub.core_repo.reader` `throttled`): `reset_at` the time it
+5. `read_throttled` - the reader's guard holds every read (`hub.core_repo.reader` `throttled`): `reset_at` the time it
    reads again, and from the newest failed read (`read_failure*`, `agent_hub.pulls.store.set_read_failure`) the points
    `remaining` then and GitHub's `code`, `status` and `message` (for example "API rate limit exceeded for installation
    ID ...").
-5. `read_failed` with `source` `hub` - the newest read of the repository failed and no reconciliation succeeded since
+6. `read_failed` with `source` `hub` - the newest read of the repository failed and no reconciliation succeeded since
    (any code but `rate_limited`, whose hold has passed once the reader is no longer throttled): `code`, `status`,
    `message`, `at`, `remaining`, `reset_at`.
-6. `not_read_yet` - the reader has not read the pull request yet (no `hub.core_pull` row): `reconcile_seconds`, the
+7. `not_read_yet` - the reader has not read the pull request yet (no `hub.core_pull` row): `reconcile_seconds`, the
    period within which its reconciliation reads it.
-7. `read_failed` with `source` `device` - the hub reads the pull request, but the watching device read no facts of the
+8. `read_failed` with `source` `device` - the hub reads the pull request, but the watching device read no facts of the
    head (its read of the facts with the merge account failed; the device names no cause yet).
 
 `reason_of` is a pure function of the row `rows` reads; `rows` is one statement for any number of links (the index
@@ -44,14 +48,15 @@ from agent_hub.crypto.encoding import format_time
 Connection = psycopg.Connection[Any]
 Key = tuple[str, int, str]
 """A link: `(wg_id, epoch, tag)`."""
-READ_REASONS = ("read_throttled", "read_failed", "not_core", "not_read_yet")
+READ_REASONS = ("read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet")
 """The reasons of a candidate without facts, which replace `unread` (contracts/enums/auto-merge-reasons.json)."""
 Detail = dict[str, Any]
 
 
 @dataclass(frozen=True)
 class Read:
-    """What the hub keeps of a link's core pull request (module docstring); `mapped` False: no core repository."""
+    """What the hub keeps of a link's core pull request (module docstring); `mapped` False: no involvement row of the
+    link ties it to a core pull request."""
 
     mapped: bool
     listed: bool = False
@@ -68,7 +73,7 @@ class Read:
     pull_read: bool = False
 
 
-NOT_CORE = Read(mapped=False)
+NOT_TIED = Read(mapped=False)
 
 
 def _time(value: datetime | None) -> str | None:
@@ -93,14 +98,14 @@ def _failure(read: Read) -> Detail:
 
 
 def _unreadable(read: Read) -> str | None:
-    """Why the hub's reader cannot read the repository at all (module docstring, 2 and 3), None when it can."""
+    """Why the hub's reader cannot read the repository at all (module docstring, 3 and 4), None when it can."""
     return "not_configured" if read.reader == "not_configured" else read.read_error
 
 
 def reason_of(read: Read) -> tuple[str, Detail]:
     """The reason and its detail of a candidate without facts (module docstring, the first rule that applies)."""
     if not read.mapped or not read.listed:
-        return "not_core", {}
+        return "not_tied" if not read.mapped else "not_core", {}
     unreadable = _unreadable(read)
     if unreadable is not None:
         return "read_failed", {"source": "hub", "code": unreadable}
@@ -143,9 +148,9 @@ def rows(connection: Connection, keys: Iterable[Key]) -> dict[Key, Read]:
             "tags": [tag for _wg, _epoch, tag in wanted],
         },
     ).fetchall()
-    return {(str(row[0]), int(row[1]), str(row[2])): Read(*row[3:]) if row[3] else NOT_CORE for row in found}
+    return {(str(row[0]), int(row[1]), str(row[2])): Read(*row[3:]) if row[3] else NOT_TIED for row in found}
 
 
 def why(connection: Connection, key: Key) -> tuple[str, Detail]:
     """The reason and detail of one candidate without facts (`reason_of` of its row)."""
-    return reason_of(rows(connection, [key]).get(key, NOT_CORE))
+    return reason_of(rows(connection, [key]).get(key, NOT_TIED))

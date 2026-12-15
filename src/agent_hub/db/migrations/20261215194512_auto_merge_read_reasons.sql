@@ -14,8 +14,8 @@
 -- kept.
 --
 -- `hub.auto_merge_state.reason_detail` is what the hub knows about a reason that says why it has no facts of the head
--- (`agent_hub.automerge.reads`): `read_throttled`, `read_failed`, `not_core` or `not_read_yet` replace `unread` for new
--- decisions. `unread` stays allowed: the previous hub code writes it after a rollback, and rows it wrote keep it until
+-- (`agent_hub.automerge.reads`): `read_throttled`, `read_failed`, `not_tied`, `not_core` or `not_read_yet` replace
+-- `unread` for new decisions. `unread` stays allowed: the previous hub code writes it after a rollback, and rows it wrote keep it until
 -- the link is decided again. Additive: the previous hub code ignores the new columns, which default to null.
 
 ALTER TABLE hub.core_repo ADD COLUMN read_failure text
@@ -34,7 +34,7 @@ ALTER TABLE hub.auto_merge_state ADD COLUMN reason_detail jsonb
   CHECK (jsonb_typeof(reason_detail) = 'object' AND octet_length(reason_detail::text) <= 1024);
 ALTER TABLE hub.auto_merge_state DROP CONSTRAINT auto_merge_state_reason_check;
 ALTER TABLE hub.auto_merge_state ADD CONSTRAINT auto_merge_state_reason_check
-  CHECK (reason IN ('workgroup_off', 'no_merge_account', 'unread', 'read_throttled', 'read_failed', 'not_core',
-    'not_read_yet', 'closed', 'draft', 'fork', 'release_base', 'base_not_allowed', 'draft_hold', 'guard', 'review1',
-    'review2', 'checks', 'migrations', 'not_mergeable', 'changes_requested', 'pr_text', 'merge_criteria',
+  CHECK (reason IN ('workgroup_off', 'no_merge_account', 'unread', 'read_throttled', 'read_failed', 'not_tied',
+    'not_core', 'not_read_yet', 'closed', 'draft', 'fork', 'release_base', 'base_not_allowed', 'draft_hold', 'guard',
+    'review1', 'review2', 'checks', 'migrations', 'not_mergeable', 'changes_requested', 'pr_text', 'merge_criteria',
     'protected_path', 'merge_method', 'approvals', 'named_checks', 'quiet_time', 'refused', 'outdated', 'stopped'));

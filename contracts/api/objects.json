@@ -7143,12 +7143,13 @@
     },
     "auto_merge_reason": {
       "type": "string",
-      "description": "contracts/changes/ADR-695.md: a reason of auto-merge, exactly enums/auto-merge-reasons.json (the conditions in the order the hub checks them, then refused, outdated, stopped); without facts of the head the hub names why (read_throttled, read_failed, not_core, not_read_yet, ADR-1316 P5), and unread stays only on a row a previous hub wrote",
+      "description": "contracts/changes/ADR-695.md: a reason of auto-merge, exactly enums/auto-merge-reasons.json (the conditions in the order the hub checks them, then refused, outdated, stopped); without facts of the head the hub names why (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5), and unread stays only on a row a previous hub wrote",
       "enum": [
         "workgroup_off",
         "no_merge_account",
         "read_throttled",
         "read_failed",
+        "not_tied",
         "not_core",
         "not_read_yet",
         "unread",
@@ -7370,15 +7371,8 @@
           ]
         },
         "detail": {
-          "description": "ADR-1316 P5: what the hub knows about a reason without facts of the head (auto_merge_read_detail); null with every other reason",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/auto_merge_read_detail"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "description": "ADR-1316 P5: what the hub knows about a reason without facts of the head (auto_merge_read_detail); absent with every other reason, so a client that knows no detail still reads those links (contracts/changes/ADR-695.md, rollout of the addendum of 2026-12-15)",
+          "$ref": "#/$defs/auto_merge_read_detail"
         },
         "refusals": {
           "type": "integer",
@@ -7402,7 +7396,6 @@
         "effective",
         "state",
         "reason",
-        "detail",
         "refusals",
         "updated_at"
       ],
@@ -7867,7 +7860,7 @@
           ]
         },
         "tell": {
-          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text; or waiting with a reason without facts of the head (read_throttled, read_failed, not_core, not_read_yet, ADR-1316 P5) and its detail, once per new reason",
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text; or waiting with a reason without facts of the head (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5) and its detail, once per new reason",
           "anyOf": [
             {
               "type": "object",

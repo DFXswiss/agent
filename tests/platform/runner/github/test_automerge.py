@@ -4152,7 +4152,8 @@ def test_a_tell_out_of_form_has_no_notice(tell: Any) -> None:
             "the hub's read of the repository failed (GitHub: not_configured)",
         ),
         ("read_failed", {"source": "device"}, "this device could not read the facts of the head"),
-        ("not_core", {}, "the repository is not one of the core repositories the hub reads itself"),
+        ("not_tied", {}, "the hub cannot tie the link to a pull request it reads"),
+        ("not_core", {}, "the repository is no longer one of the core repositories the hub reads itself"),
         (
             "not_read_yet",
             {"reconcile_seconds": 300},
@@ -4166,7 +4167,17 @@ def test_a_tell_out_of_form_has_no_notice(tell: Any) -> None:
             "held by GitHub's rate limit. It decides",
         ),
     ],
-    ids=["throttled", "hub-failed", "no-app", "device", "not-core", "not-read-yet", "no-detail", "out-of-form"],
+    ids=[
+        "throttled",
+        "hub-failed",
+        "no-app",
+        "device",
+        "not-tied",
+        "not-core",
+        "not-read-yet",
+        "no-detail",
+        "out-of-form",
+    ],
 )
 def test_a_reason_without_facts_is_told_with_the_hubs_detail(reason: str, detail: Any, words: str) -> None:
     """ADR-1316 P5: the hub tells why it has no facts of the head, with what it knows; the device writes the notice

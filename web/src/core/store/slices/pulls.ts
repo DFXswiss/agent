@@ -307,7 +307,7 @@ export interface AutoMerge {
   readonly state: 'waiting' | 'merging' | 'merged' | 'stopped' | null;
   /** One of the closed list `enums/auto-merge-reasons.json`, or null. */
   readonly reason: string | null;
-  /** What the hub knows about a reason without facts of the head (ADR-1316 P5), null with every other reason. */
+  /** What the hub knows about a reason without facts of the head (ADR-1316 P5); null where it names none. */
   readonly detail: AutoMergeDetail | null;
   readonly refusals: number;
   readonly updatedAt: string | null;

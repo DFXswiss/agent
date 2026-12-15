@@ -124,6 +124,7 @@ AUTO_MERGE_REASONS = (
     "no_merge_account",
     "read_throttled",
     "read_failed",
+    "not_tied",
     "not_core",
     "not_read_yet",
     "unread",
@@ -152,9 +153,9 @@ AUTO_MERGE_REASONS = (
     "stopped",
 )
 """The closed list of `enums/auto-merge-reasons.json` (ADR-695 section 10 point 7), in the order the hub checks them."""
-AUTO_MERGE_KEYS = frozenset(
-    {"setting", "conditions", "effective", "state", "reason", "detail", "refusals", "updated_at"}
-)
+AUTO_MERGE_KEYS = frozenset({"setting", "conditions", "effective", "state", "reason", "refusals", "updated_at"})
+"""The keys of every `pr_link_auto_merge`; `detail` comes only with a reason without facts (contracts/changes/
+ADR-695.md, "Reasons without facts")."""
 READ_DETAIL_KEYS = frozenset(
     {"source", "code", "status", "message", "at", "remaining", "reset_at", "reconcile_seconds"}
 )
@@ -281,19 +282,17 @@ def valid_conditions(value: object) -> bool:
 
 def valid_auto_merge(value: object) -> bool:
     """The link's `auto_merge` as the hub serves it (`pr_link_auto_merge` of contracts/api/objects.json): setting,
-    conditions, the hub's decision `effective`, `state`, `reason` of the closed list with its `detail`, `refusals` and
-    `updated_at`."""
+    conditions, the hub's decision `effective`, `state`, `reason` of the closed list, its `detail` where the hub names
+    one (absent otherwise), `refusals` and `updated_at`."""
     return (
         isinstance(value, dict)
-        and set(value) == AUTO_MERGE_KEYS
+        and set(value) - {"detail"} == AUTO_MERGE_KEYS
         and value["setting"] in AUTO_MERGE_SETTINGS
         and valid_conditions(value["conditions"])
         and isinstance(value["effective"], bool)
         and value["state"] in AUTO_MERGE_STATES
         and (value["reason"] is None or value["reason"] in AUTO_MERGE_REASONS)
-        and (
-            value["detail"] is None or (isinstance(value["detail"], dict) and set(value["detail"]) <= READ_DETAIL_KEYS)
-        )
+        and ("detail" not in value or (isinstance(value["detail"], dict) and set(value["detail"]) <= READ_DETAIL_KEYS))
         and isinstance(value["refusals"], int)
         and not isinstance(value["refusals"], bool)
         and value["refusals"] >= 0
@@ -353,7 +352,7 @@ def auto_merge_line(value: dict[str, Any] | None) -> str | None:
         text = f"Auto-merge: {value['state']}"
     if value["reason"] is not None:
         text += f" - {value['reason']}"
-    detail = read_detail_text(value["detail"]) if value["detail"] else ""
+    detail = read_detail_text(value["detail"]) if value.get("detail") else ""
     if detail:
         text += f" {detail}"
     if value["refusals"]:
