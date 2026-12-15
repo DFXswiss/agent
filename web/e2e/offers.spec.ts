@@ -54,6 +54,11 @@ test('the offers, the Mac and the calculator show the route', async ({ page }) =
   }
   await expect(page.getByTestId('offers.mac.minimum')).toContainText('24 hours');
   await expect(page.getByTestId('offers.mac.minimum')).toContainText('$20.74');
+  // the calculator's heading stands open, its fields and figures are closed until they are asked for (calm pages C2)
+  const calcToggle = page.getByTestId('offers.calc.disclosure.toggle');
+  await expect(calcToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('offers.calc.total')).toHaveCount(0);
+  await calcToggle.click();
   await expect(page.getByTestId('offers.calc.total')).toHaveText('40');
   await page.getByTestId('offers.calc.ram').selectOption('4');
   await page.getByTestId('offers.calc.agents').fill('30');

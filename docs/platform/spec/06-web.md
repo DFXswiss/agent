@@ -439,6 +439,7 @@ The public page at `/offers` ([E-84](../KONZEPT.md#e-84) point 8, [ADR-1085](../
   While it answers `false`, the page says that a Mac mini is held for one task or session and erased before the next one gets it (ADR-325).
   Either way it shows the minimum of one booking or assignment because of the macOS licence (`mac_minimum_hours`, `mac_minimum_charge_usd`, E-86 point 1) whenever `mac_minimum_hours` is above 0: the hub charges it once per assignment whatever the switch (`12-billing.md` §2).
 - **Calculator.**
+  Its heading stands open, its fields and figures are behind a `Disclosure`, closed by default, so the page opens within the height of calm pages (criterion C2); the values chosen stay while it is closed and opened again.
   It takes the RAM of one agent (2, 4, 6, 8, 12, 16 or 24 GiB; 8 GiB is today's session VM of four packages) and the number of agents (1 to 1000) and shows the packages in total and the cost per month of continuous running as the figures of the calm `Overview`; the breakdown (packages per agent, the VM per agent, the cost per hour and per day) is behind a `Disclosure`, closed by default.
   The route rounds the need up to the next size offered; when it answers `rounded_up: true`, the calculator says so.
 - **No answer.**

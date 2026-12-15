@@ -2,10 +2,11 @@
 // route offers with their price per hour (`ResponsiveTable`, at most ten rows), the whole Mac mini with its hour
 // (E-84 point 10), its minimum of one assignment whenever the hub names minimum hours, and, only while the hub switch
 // `mac_booking` is on, the booking by the workgroup (E-86), otherwise the Mac of a task or session (ADR-325) - and
-// the calculator for a number of autonomous agents, whose need the route rounds up to the next size offered: its result as the figures of an
-// `Overview`, its breakdown closed until it is asked for (`Disclosure`). "Billed to the second" is said of the Ubuntu
-// VMs only, never of the Mac, and only while the route names a unit of a second or finer. Every figure is the answer of
-// the public hub route (`offers.ts`); the page formats it and computes nothing (rule E-58). While the route does not
+// the calculator for a number of autonomous agents, whose need the route rounds up to the next size offered: its
+// heading open, its fields and result closed until they are asked for (`Disclosure`, calm pages C2), the result as the
+// figures of an `Overview`, its breakdown closed again until it is asked for. "Billed to the second" is said of the
+// Ubuntu VMs only, never of the Mac, and only while the route names a unit of a second or finer. Every figure is the
+// answer of the public hub route (`offers.ts`); the page formats it and computes nothing (rule E-58). While the route does not
 // answer, or answers something else, the section shows a neutral notice instead of any figure.
 import { type FormEvent, useEffect, useId, useState } from 'react';
 import { formatMoney, formatNumber } from '../../../core/i18n/format';
@@ -117,7 +118,11 @@ function Estimate({ estimate }: { readonly estimate: VmEstimate }) {
   );
 }
 
-/** The calculator: the RAM of one agent and the number of agents; the hub answers packages and cost. */
+/**
+ * The calculator: the RAM of one agent and the number of agents; the hub answers packages and cost. Its heading stands
+ * open, its fields and figures are closed until they are asked for (calm pages C2, C6); the chosen values live here, so
+ * they stay when it is closed and opened again.
+ */
 function Calculator({ offers, onQuery }: { readonly offers: Offers; readonly onQuery: (query: Query) => void }) {
   const { t, locale } = useI18n();
   const id = useId();
@@ -133,54 +138,58 @@ function Calculator({ offers, onQuery }: { readonly offers: Offers; readonly onQ
       <h3 id={`${id}-title`} className="text-lg font-semibold">
         {t('offers.calc.title')}
       </h3>
-      <p className="text-gray-700">{t('offers.calc.lead')}</p>
-      <form className="flex flex-wrap items-end gap-4" onSubmit={submit} noValidate>
-        <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-ram`}>
-          {t('offers.calc.ram')}
-          <select
-            id={`${id}-ram`}
-            className={FIELD}
-            value={agentRamGib}
-            onChange={(event) => setAgentRamGib(Number(event.target.value))}
-            data-testid="offers.calc.ram"
-          >
-            {AGENT_RAM_PRESETS.map((gib) => (
-              <option key={gib} value={gib}>
-                {t('offers.gib', { amount: formatNumber(gib, locale) })}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-agents`}>
-          {t('offers.calc.agents')}
-          <input
-            id={`${id}-agents`}
-            className={`${FIELD} w-32`}
-            type="number"
-            inputMode="numeric"
-            min={MIN_AGENTS}
-            max={MAX_AGENTS}
-            step={1}
-            value={agentsText}
-            aria-invalid={agents === null}
-            aria-describedby={agents === null ? `${id}-invalid` : undefined}
-            onChange={(event) => setAgentsText(event.target.value)}
-            data-testid="offers.calc.agents"
-          />
-        </label>
-        <button type="submit" className={BUTTON} disabled={agents === null} data-testid="offers.calc.submit">
-          {t('offers.calc.submit')}
-        </button>
-      </form>
-      {agents === null && (
-        <p id={`${id}-invalid`} className="text-sm text-red-800" data-testid="offers.calc.invalid">
-          {t('offers.calc.agents.invalid', {
-            min: formatNumber(MIN_AGENTS, locale),
-            max: formatNumber(MAX_AGENTS, locale),
-          })}
-        </p>
-      )}
-      <Estimate estimate={offers.estimate} />
+      <Disclosure summary={t('offers.calc.open')} testId="offers.calc.disclosure">
+        <div className="flex flex-col gap-3">
+          <p className="text-gray-700">{t('offers.calc.lead')}</p>
+          <form className="flex flex-wrap items-end gap-4" onSubmit={submit} noValidate>
+            <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-ram`}>
+              {t('offers.calc.ram')}
+              <select
+                id={`${id}-ram`}
+                className={FIELD}
+                value={agentRamGib}
+                onChange={(event) => setAgentRamGib(Number(event.target.value))}
+                data-testid="offers.calc.ram"
+              >
+                {AGENT_RAM_PRESETS.map((gib) => (
+                  <option key={gib} value={gib}>
+                    {t('offers.gib', { amount: formatNumber(gib, locale) })}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-agents`}>
+              {t('offers.calc.agents')}
+              <input
+                id={`${id}-agents`}
+                className={`${FIELD} w-32`}
+                type="number"
+                inputMode="numeric"
+                min={MIN_AGENTS}
+                max={MAX_AGENTS}
+                step={1}
+                value={agentsText}
+                aria-invalid={agents === null}
+                aria-describedby={agents === null ? `${id}-invalid` : undefined}
+                onChange={(event) => setAgentsText(event.target.value)}
+                data-testid="offers.calc.agents"
+              />
+            </label>
+            <button type="submit" className={BUTTON} disabled={agents === null} data-testid="offers.calc.submit">
+              {t('offers.calc.submit')}
+            </button>
+          </form>
+          {agents === null && (
+            <p id={`${id}-invalid`} className="text-sm text-red-800" data-testid="offers.calc.invalid">
+              {t('offers.calc.agents.invalid', {
+                min: formatNumber(MIN_AGENTS, locale),
+                max: formatNumber(MAX_AGENTS, locale),
+              })}
+            </p>
+          )}
+          <Estimate estimate={offers.estimate} />
+        </div>
+      </Disclosure>
     </section>
   );
 }

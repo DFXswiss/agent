@@ -104,6 +104,20 @@ async function openOffers(languages: readonly string[], overrides: Record<string
   return made!;
 }
 
+/**
+ * The calculator, opened: its heading stands open and its fields and figures are closed until they are asked for
+ * (calm pages C2); the toggle opens them.
+ */
+async function openCalculator(): Promise<HTMLElement> {
+  const calc = await screen.findByTestId('offers.calc');
+  const toggle = within(calc).getByTestId('offers.calc.disclosure.toggle');
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(within(calc).queryByTestId('offers.calc.agents')).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  return calc;
+}
+
 describe('the page of the offers and prices', () => {
   it.each([
     {
@@ -242,7 +256,7 @@ describe('the page of the offers and prices', () => {
         price_list_valid_from: VALID_FROM,
         mac_per_hour_usd: 1,
       });
-      const calc = await screen.findByTestId('offers.calc');
+      const calc = await openCalculator();
       // the result as the figures of the calm overview
       const summary = within(calc).getByTestId('offers.calc.summary.figures');
       expect(within(summary).getByTestId('offers.calc.total')).toHaveTextContent(/^40$/);
@@ -269,6 +283,14 @@ describe('the page of the offers and prices', () => {
       expect(within(calc).getByTestId('offers.calc.size')).toHaveTextContent('120 GiB');
       expect(within(calc).getByTestId('offers.calc.hour')).toHaveTextContent(money(answer.cost_per_hour_usd, locale));
       expect(within(calc).getByTestId('offers.calc.day')).toHaveTextContent(money(answer.cost_per_day_usd, locale));
+      // closed and opened again, the calculator keeps the values chosen and the hub's figures for them
+      const toggle = within(calc).getByTestId('offers.calc.disclosure.toggle');
+      fireEvent.click(toggle);
+      expect(within(calc).queryByTestId('offers.calc.total')).toBeNull();
+      fireEvent.click(toggle);
+      expect(within(calc).getByTestId('offers.calc.ram')).toHaveValue('12');
+      expect(within(calc).getByTestId('offers.calc.agents')).toHaveValue(25);
+      expect(within(calc).getByTestId('offers.calc.total')).toHaveTextContent(/^200$/);
       // charged: no note that billing has not started
       expect(screen.queryByTestId('offers.not-charged')).toBeNull();
       // a Mac hour other than that of the largest VM: its price alone, no comparison with a VM
@@ -288,7 +310,7 @@ describe('the page of the offers and prices', () => {
 
   it('sends nothing when the form is submitted by Enter with an invalid number of agents', async () => {
     const made = await openOffers(['en-US']);
-    const calc = await screen.findByTestId('offers.calc');
+    const calc = await openCalculator();
     fireEvent.change(within(calc).getByTestId('offers.calc.agents'), { target: { value: '0' } });
     // the button is disabled, but Enter in the field still submits the form (`noValidate`)
     fireEvent.submit(within(calc).getByTestId('offers.calc.agents').closest('form')!);
@@ -309,7 +331,7 @@ describe('the page of the offers and prices', () => {
       if (agents === 20) await held;
       return offersAnswer(8, agents);
     });
-    const calc = await screen.findByTestId('offers.calc');
+    const calc = await openCalculator();
     for (const agents of ['20', '30']) {
       fireEvent.change(within(calc).getByTestId('offers.calc.agents'), { target: { value: agents } });
       fireEvent.click(within(calc).getByTestId('offers.calc.submit'));
