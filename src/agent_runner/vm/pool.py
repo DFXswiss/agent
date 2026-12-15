@@ -75,7 +75,15 @@ from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.vm import records
-from agent_runner.vm.capacity import NO_USAGE, Capacity, Usage, compute, disk_room_gib, vm_footprint_mib
+from agent_runner.vm.capacity import (
+    NO_USAGE,
+    SLOT_STATES,
+    Capacity,
+    Usage,
+    compute,
+    disk_room_gib,
+    vm_footprint_mib,
+)
 from agent_runner.vm.lima import Instance, Lima, LimaError, memory_gib
 from agent_runner.vm.lima import blocking as lima_blocking
 from agent_runner.vm.records import GoldenRef, TokenStore, VmRow
@@ -472,13 +480,16 @@ class VmEnv:
         """The device's capacity now: the VM rows, the other areas, the VMs of every kind still settling in the
         device's admission (`Admission.settling_mib`, ADR-364 addendum of 2026-12-15) and the memory the host really
         uses (ADR-364)."""
+        other = await self.other_usage()
+        # a settling entry counts while its VM holds memory: the workgroup VMs here, the other areas' by their keys
+        alive = {row.id for row in await records.live(self.db, *SLOT_STATES)} | other.keys
         return compute(
             physical_mib=self.physical_mib(),
             reserve_mib=self.settings.memory_reserve_mib,
             vm_memory_mib=self.settings.memory_mib,
             vms=await records.slot_rows(self.db),
             in_flight=in_flight,
-            other=await self.other_usage() + Usage(settling_mib=self.admission.settling_mib()),
+            other=other + Usage(settling_mib=self.admission.settling_mib(alive)),
             measured_used_mib=await self.blocking(self.measured_used_mib),
         )
 
@@ -817,7 +828,7 @@ class Pool:
         finally:
             self.filling -= 1
         # out of `filling` and in the store: it settles from here like a started VM (`Admission.settling_mib`)
-        env.admission.settle(vm_footprint_mib(row.memory_mib))
+        env.admission.settle(vm_footprint_mib(row.memory_mib), row.id)
         await env.emit(row)
         env.log("vm.pool_filled", {"vm_id": row.id, "lima_name": row.lima_name})
         return row
@@ -859,7 +870,7 @@ class Pool:
                 continue
             # its session starts now: the guest begins to touch its memory, so it settles from here
             # (`Admission.settling_mib`, ADR-364 addendum of 2026-12-15)
-            env.admission.settle(vm_footprint_mib(running.memory_mib))
+            env.admission.settle(vm_footprint_mib(running.memory_mib), running.id)
             self._changed()
             return running
 

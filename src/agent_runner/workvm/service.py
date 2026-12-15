@@ -54,6 +54,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubTransportError
 from agent_runner.vm import records as vm_records
+from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.capacity import (
     Usage,
     compute,
@@ -748,7 +749,10 @@ def workvms_for(context: Any) -> WorkVms | None:
         measurement the bounded promise of the VMs of every kind counts), less a workgroup VM admitted and in flight."""
         live = await records.live(db, *records.MEMORY_STATES)
         pooled = await records.pool(db)
-        settling = records.settling_mib(pooled) + device_admission.settling_mib()
+        # a settling entry counts while its VM holds memory: the work VMs here, the workgroup VMs of the VM area
+        workgroup = {row.id for row in await vm_records.live(db, *VM_SLOT_STATES)}
+        alive = records.memory_keys(live, pooled) | workgroup
+        settling = records.settling_mib(pooled) + device_admission.settling_mib(alive)
         found = compute(
             physical_mib=int(physical_memory_mib()),
             reserve_mib=config.memory_reserve_mib,

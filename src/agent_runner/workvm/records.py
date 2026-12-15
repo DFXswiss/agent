@@ -252,6 +252,12 @@ def settling_mib(pooled: Sequence[Pooled]) -> int:
     return sum(vm_footprint_mib(entry.memory_mib) for entry in pooled if entry.state == "starting")
 
 
+def memory_keys(live: Sequence[WorkVm], pooled: Sequence[Pooled]) -> frozenset[str]:
+    """The keys of the work VMs that hold their memory (`live`, states of `MEMORY_STATES`) and of the pool entries
+    (their Lima names): a settling entry of the device's admission counts only for them (`vm.capacity.Usage.keys`)."""
+    return frozenset(vm.id for vm in live) | frozenset(entry.lima_name for entry in pooled)
+
+
 async def pool(db: Any) -> list[Pooled]:
     """Every pool entry, oldest first."""
     rows = await _rows(db, f"SELECT {POOL_COLUMNS} FROM runner.workvm_pool ORDER BY created_at, lima_name")

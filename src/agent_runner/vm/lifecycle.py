@@ -1179,6 +1179,8 @@ class VmManager:
                 wg_id=wg_id,
             )
             release()  # the `assigning` row holds the slot now
+            # its guest boots from here and touches its memory only later: it settles (ADR-364 addendum of 2026-12-15)
+            env.admission.settle(vm_footprint_mib(memory_mib), vm_id)
 
             async def record_name(lima_name: str) -> None:
                 await records.update(env.db, vm_id, lima_name=lima_name)
@@ -1214,6 +1216,8 @@ class VmManager:
         env = self.env
         # the VM keeps its size: the admission counts its own RAM
         async with self._slot(row.wg_id, (row.cpus, row.memory_mib), evict=evict):
+            # its guest boots again and touches its memory only later: it settles (ADR-364 addendum of 2026-12-15)
+            env.admission.settle(vm_footprint_mib(row.memory_mib), row.id)
             try:
                 await self._start_assigned(row)
             except (RunnerError, GuestError) as exc:
@@ -1340,7 +1344,8 @@ class VmManager:
                     await self._give_room(short, wg_id, size, evict=evict)
             # the boot: the core counts from now, and a cancellation below gives this booking back (review 2, 70b85912)
             booked = self.env.admission.rebook(booked)
-            await self.env.admission.started(SESSION, booked=True, memory_mib=footprint)
+            # its memory settles once its row exists (`_clone`, `_restart`): the key is the VM's id
+            await self.env.admission.started(SESSION, booked=True)
         except BaseException:
             self.reserved -= 1
             self.reserved_mib -= footprint

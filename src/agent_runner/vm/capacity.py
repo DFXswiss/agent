@@ -114,6 +114,9 @@ class Usage:
     `admission.Admission.settling_mib`, or a work VM pool entry that boots): a guest touches its memory lazily, so the
     measurement does not show them yet and the real room is cut by them while the host is measured (ADR-364 addendum
     of 2026-12-15)."""
+    keys: frozenset[str] = frozenset()
+    """The keys of the area's VMs that hold their memory (ids; a work VM pool entry: its Lima name): a settling entry of
+    the device's admission counts only while its VM is among them (`admission.Admission.settling_mib`)."""
 
     def __add__(self, other: Usage) -> Usage:
         return Usage(
@@ -123,6 +126,7 @@ class Usage:
             self.yielding_mib + other.yielding_mib,
             self.disk_gib + other.disk_gib,
             self.settling_mib + other.settling_mib,
+            self.keys | other.keys,
         )
 
 

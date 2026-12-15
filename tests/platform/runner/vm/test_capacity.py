@@ -262,20 +262,28 @@ def test_every_started_vm_settles_in_the_admission_for_a_while() -> None:
         return 0.0
 
     gate = admission.Admission(cpu_load=idle, clock=lambda: now[0])
-    asyncio.run(gate.started(admission.SESSION, memory_mib=VM))
+    alive = {"vm-a", "wvm-b", "vm-c"}
+    asyncio.run(gate.started(admission.SESSION, memory_mib=VM, key="vm-a"))
     now[0] += 60
-    asyncio.run(gate.started(admission.WORK, memory_mib=VM))  # e.g. a stopped work VM started again
-    asyncio.run(gate.started(admission.WORK))  # a start that names no memory settles nothing
-    assert gate.settling_mib() == 2 * VM
+    asyncio.run(gate.started(admission.WORK, memory_mib=VM, key="wvm-b"))  # e.g. a stopped work VM started again
+    asyncio.run(gate.started(admission.WORK, key="wvm-x"))  # a start that names no memory settles nothing
+    asyncio.run(gate.started(admission.WORK, memory_mib=VM))  # nor one without a key
+    assert gate.settling_mib(alive) == 2 * VM
+    # a VM deleted or stopped meanwhile gives its entry up at once, before its window ends
+    assert gate.settling_mib({"vm-a"}) == VM
     now[0] += capacity.SETTLE_S - 60
-    assert gate.settling_mib() == VM  # the first one settled
+    assert gate.settling_mib(alive) == VM  # the first one settled
     now[0] += 60
-    assert gate.settling_mib() == 0
-    gate.settle(VM)  # a warm pool VM handed to a session (`Pool.take`) or a new one (`Pool.fill_one`)
-    gate.settle(0)
-    assert gate.settling_mib() == VM
-    now[0] += capacity.SETTLE_S
-    assert gate.settling_mib() == 0
+    assert gate.settling_mib(alive) == 0
+    gate.settle(VM, "vm-c")  # a warm pool VM handed to a session (`Pool.take`) or a new one (`Pool.fill_one`)
+    gate.settle(0, "vm-c")
+    now[0] += 30
+    gate.settle(VM, "vm-c")  # handed over after it was added: one entry, from the newer start
+    assert gate.settling_mib(alive) == VM
+    now[0] += capacity.SETTLE_S - 10
+    assert gate.settling_mib(alive) == VM
+    now[0] += 10
+    assert gate.settling_mib(alive) == 0
 
     def entry(state: str) -> SimpleNamespace:
         return SimpleNamespace(state=state, created_at=NOW, memory_mib=8192)

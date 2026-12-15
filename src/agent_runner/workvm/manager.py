@@ -1588,7 +1588,9 @@ class WorkVms:
                         waiter.workvm_id = row.id
                         inserted = await self._insert(row)
                         # it boots: the next one sees its cores taken and its memory settling
-                        await self.deps.admission.started(kind, memory_mib=vm_footprint_mib(memory_mib))
+                        await self.deps.admission.started(
+                            kind, memory_mib=vm_footprint_mib(memory_mib), key=inserted.id
+                        )
                         # only a VM whose row exists; an implicit start names the earlier time of its call
                         self.requested.setdefault(inserted.id, requested)
                         return inserted
@@ -2231,6 +2233,8 @@ class WorkVms:
         if vm is None:
             return None
         self.requested.setdefault(vm.id, requested)  # only once the row is assigned
+        # its work starts now and touches the guest's memory: it settles (ADR-364 addendum of 2026-12-15)
+        self.deps.admission.settle(vm_footprint_mib(vm.memory_mib), vm.id)
         self.pool_wanted.set()
         result = await self.deps.shell_for(vm)(
             jobs.list_argv(), stdin=None, timeout=POOL_HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT
@@ -2985,7 +2989,9 @@ class WorkVms:
                     if fits:
                         mine = True  # from here on an exit before `_start_stopped` puts the row back
                         # it boots: the next one sees its cores taken and its memory settling
-                        await self.deps.admission.started(waiter.kind, memory_mib=vm_footprint_mib(vm.memory_mib))
+                        await self.deps.admission.started(
+                            waiter.kind, memory_mib=vm_footprint_mib(vm.memory_mib), key=vm.id
+                        )
                         return current
                 # no pool entry goes while the volume is away: its deletion would count as done (`volume_away`)
                 if not await self.volume_away() and (

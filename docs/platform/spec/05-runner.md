@@ -1155,8 +1155,9 @@ purgeable + wired + compressor pages; the file cache is free memory the OS gives
     room         = min(real room, promise room)          (without a reading the promise is the real use)
 
 A VM settles for `SETTLE_S` (600 s) from its start - a clone or restart, a warm pool VM added or handed to a session,
-a work, browser, test or CI VM started or resumed (`Admission.settling_mib`) - and a work VM pool entry while it boots:
-its guest has not touched its memory yet, so it counts with its whole memory and host share beside the reading.
+a work, browser, test or CI VM started, resumed or handed over from its warm pool (`Admission.settling_mib`) - and a
+work VM pool entry while it boots: its guest has not touched its memory yet, so it counts with its whole memory and
+host share beside the reading, as long as the VM still holds its memory (deleted or stopped, it counts no more).
 With a reading, no more VMs run than `max_vms` (MEMORY_OVERCOMMIT × RAM in VMs of 2 GiB with their host share, the
 count the daemon's open files are sized for, `files.need`).
 A new VM fits when its memory plus host share fits into the room; what idle work VMs yield (§3.7) counts for a

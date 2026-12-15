@@ -73,7 +73,7 @@ import os
 import secrets
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -267,8 +267,8 @@ class Admission:
         """When the VMs of the last `START_S` were admitted (`started`)."""
         self.admitted: list[tuple[float, str]] = []
         """When and of which kind the VMs of the last `RATE_WINDOW_S` were admitted (`estimate_s`)."""
-        self.settling: list[tuple[float, int]] = []
-        """When the VMs of the last `SETTLE_S` started and their memory with host share (`started`, `settling_mib`)."""
+        self.settling: list[tuple[float, str, int]] = []
+        """When the VMs of the last `SETTLE_S` started, their key and their memory with host share (`settle`)."""
         self.born = clock()
         self.refusals: dict[str, Verdict] = {}
         """The last refusal per kind (log and status)."""
@@ -344,33 +344,37 @@ class Admission:
         found.reason = known_reason(reason)
         await self.mirror()
 
-    async def started(self, kind: str, *, booked: bool = False, memory_mib: int = 0) -> None:
+    async def started(self, kind: str, *, booked: bool = False, memory_mib: int = 0, key: str | None = None) -> None:
         """A VM of `kind` boots: it holds `START_CORES` for `START_S` from now (`booked`: the caller booked it with
         `rebook` just before), its hold ends, and then it counts as admitted - a cancellation leaves no admission. Its
-        `memory_mib` (memory and host share) settles for `SETTLE_S` from now (`settling_mib`) - a new VM and a stopped
-        one started again alike."""
+        `memory_mib` (memory and host share) settles for `SETTLE_S` from now under `key`, the VM's id (`settle`) - a new
+        VM and a stopped one started again alike."""
         if not booked:
             self.booting()
         await self.placed(kind)
         self.admitted.append((self.clock(), kind))
-        self.settle(memory_mib)
+        self.settle(memory_mib, key)
         self.refusals.pop(kind, None)
 
-    def settle(self, memory_mib: int) -> None:
-        """`memory_mib` (memory and host share) settles for `SETTLE_S` from now: a VM started without `started` - a
-        warm pool VM handed to a session, a new warm pool VM (`vm.pool.Pool.take`, `Pool.fill_one`)."""
-        if memory_mib > 0:
-            self.settling.append((self.clock(), memory_mib))
+    def settle(self, memory_mib: int, key: str | None) -> None:
+        """`memory_mib` (memory and host share) of the VM `key` (its id; a work VM pool entry: its Lima name) settles
+        for `SETTLE_S` from now, in place of an earlier entry of the same VM. Also for a VM started without `started`: a
+        warm pool VM added or handed to a session (`vm.pool.Pool.fill_one`, `Pool.take`), a workgroup VM cloned or
+        restarted, a work VM handed over from its pool. Without a key nothing is recorded."""
+        if memory_mib > 0 and key:
+            self.settling = [entry for entry in self.settling if entry[1] != key]
+            self.settling.append((self.clock(), key, memory_mib))
 
-    def settling_mib(self) -> int:
-        """The memory and host share of the VMs of every kind that started less than `SETTLE_S` ago (`started`): their
-        guests have not touched their memory yet, so a measured host takes them off its room (`vm.capacity.Usage`,
-        ADR-364 addendum of 2026-12-15). Kept in the daemon's memory: after a restart of the daemon the VMs started
-        before it count by the measurement alone. While a workgroup VM's start is still reserved (`pending`) it counts
-        there as well, on the safe side."""
+    def settling_mib(self, alive: Collection[str]) -> int:
+        """The memory and host share of the VMs that started less than `SETTLE_S` ago and still hold their memory (their
+        key in `alive`: a VM deleted or stopped meanwhile gives its entry up at once): their guests have not touched
+        their memory yet, so a measured host takes them off its room (`vm.capacity.Usage`, ADR-364 addendum of
+        2026-12-15). Kept in the daemon's memory: after a restart of the daemon the VMs started before it count by the
+        measurement alone. While a workgroup VM's start is still reserved (`pending`) it counts there as well, on the
+        safe side."""
         now = self.clock()
-        self.settling = [(at, mib) for at, mib in self.settling if now - at < SETTLE_S]
-        return sum(mib for _at, mib in self.settling)
+        self.settling = [entry for entry in self.settling if now - entry[0] < SETTLE_S]
+        return sum(mib for _at, key, mib in self.settling if key in alive)
 
     async def placed(self, kind: str) -> None:
         """A request of `kind` for the task the current start names got its place without a new VM - a running VM,

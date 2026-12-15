@@ -47,6 +47,7 @@ async def usage(context: Any) -> Usage:
         yielding_mib=sum(entry.memory_mib for entry in pooled) + sum(vm.memory_mib for vm in idle),
         disk_gib=await records.disk_in_use(db, _pool_gib(context, workvms)),
         settling_mib=records.settling_mib(pooled),
+        keys=records.memory_keys(live, pooled),
     )
 
 
