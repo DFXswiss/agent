@@ -520,7 +520,7 @@ def composed_key(query: sql.Composable) -> object:
     """The key under which the shape of a composed query is remembered, without rendering its text: an SQL part is its
     text (a `str`), an identifier its names (a `tuple` of `str`), a composition `(_COMPOSED_TAG, <keys of its parts>)`,
     a placeholder `(_PLACEHOLDER_TAG, <its text>)`, and every other part - a `sql.Literal` and anything else
-    `composed_text` writes as `?` - `None`. The four forms differ in type or first item, so no value reaches the key,
+    `composed_text` writes as `?` - `None`. The five forms differ in type or first item, so no value reaches the key,
     and two queries share a key only when `composed_text` gives both the same text. It reads psycopg's own field
     `_obj` of each part (`test_timing.test_the_composed_key_reads_psycopgs_parts` fails when it moves); the exact types
     come first, as they are what the hub builds, and `_composed_key_of` decides every other part."""
