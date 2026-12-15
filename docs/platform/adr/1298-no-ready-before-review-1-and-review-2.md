@@ -23,6 +23,15 @@ The evidence:
 - GitHub's timeline of #1290 holds the event `ready_for_review` at 13:20:15 UTC by the platform's App.
 - The platform's operation `github.update_pull_request` `01a279dc-5aef-7b8c-8d3e-cf566463a5dc` ran from 13:20:14 to 13:20:18 UTC in session `01a2780c-04c7-72b6-9d67-38b35198f0c0` of task `01a26cb3-b4ef-7712-9c0e-1a38d5b63ba2`.
 - The hub's audit holds `pr.involved` with the role `updated` at 13:20:26 UTC on the link of the pull request, which was `draft: true` at 13:20:12 UTC.
+- The same session marked DFXswiss/agent#1248 ready at 13:16:12 UTC (operation `github.update_pull_request` `01a279d8-abc3-7574-97d1-eac6641fc649`, `draft: false`).
+
+It was no single case.
+Across the organization DFXswiss on 2026-12-15, the platform's App marked pull requests ready 60 times:
+
+- 28 of them without a first-review comment at the head, among them agent#1252, #1117, #1257, #1070, #1264, #1256, #1076, #1269, #1167, #1215, #1275, #1278, #1248, #1290, #1282; app#2025, #2037, #2046, #2051, #1955, #2071; backend#6940, #6947, #6949, #6952; wallet-api#160, #191.
+- 2 of them without a second review: pricing-proxy#20, wallet-api#160.
+
+The rule therefore applies to every repository the platform writes to, also one the approval policy does not serve (decision 1).
 
 Why it passed:
 
