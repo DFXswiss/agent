@@ -1,23 +1,23 @@
 """Routes of the audit area (03-api.md section 4.11): `GET /v1/orgs/{org}/audit` (`org:admin` every row of the org,
 `org:member` the rows of readable workgroups and the member's own actions) and `GET /v1/orgs/{org}/audit/verify`
-(`org:admin`). Semantics in `agent_hub.audit.query`; unknown, malformed and forbidden orgs are `404 not_found`. The
-read log (`read.org.audit`, `read.org.audit.verify`) is written by the pipeline, after the response - a verification
-does not see its own read row. Verifications run one at a time per process (they recompute the whole chain).
-`GET /v1/me/audit` (`user`, KOR-24): the caller's account audit (`read.me.audit`). Both lists take the time window
-`from`/`to` (`agent_hub.audit.query.parse_window`, rule E-58).
+(`org:admin`). Semantics of the lists in `agent_hub.audit.query`, of the verification in
+`agent_hub.audit.verification` (the stored result of the job `audit.verify`; ADR-1191); unknown, malformed and
+forbidden orgs are `404 not_found`. The read log (`read.org.audit`, `read.org.audit.verify`) is written by the
+pipeline, after the response - a verification does not see its own read row. `GET /v1/me/audit` (`user`, KOR-24):
+the caller's account audit (`read.me.audit`). Both lists take the time window `from`/`to`
+(`agent_hub.audit.query.parse_window`, rule E-58).
 """
 
 from __future__ import annotations
 
 import asyncio
 import functools
-import threading
 from typing import Any, cast
 from uuid import UUID
 
 from fastapi import Query
 
-from agent_hub.audit import query
+from agent_hub.audit import query, verification
 from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -25,8 +25,6 @@ from agent_hub.orgs import rights
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
-# A verification recomputes the whole chain; one at a time per process bounds the load repeated requests can cause.
-_VERIFYING = threading.Lock()
 
 
 def _list(
@@ -46,8 +44,8 @@ def _list(
 def _verify(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
-    with _VERIFYING, context.pool.connection() as connection:
-        return query.verify(connection, context.signer.key_id, context.signer.public_key)
+    with context.pool.connection() as connection:
+        return verification.stored_verification(connection, context.signer.key_id, context.signer.public_key)
 
 
 @router.get("/v1/orgs/{org}/audit", auth="browser", right=("org:admin", "org:member"), read_resource="org.audit")
