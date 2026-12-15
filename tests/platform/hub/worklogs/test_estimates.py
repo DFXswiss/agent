@@ -95,7 +95,8 @@ def test_a_move_beside_the_estimates_is_one_request(board: Board) -> None:
     assert moved < anchor
     assert estimates(board, task) == (3600, 1800)
     assert [detail for _actor, detail in audits(board, task, "task.fields")] == [
-        {"rank": moved, "estimate_seconds": 3600, "remaining_seconds": 1800}
+        # the move is named with its anchor, never with a rank (the rank is hub-internal)
+        {"rank": "moved", "before_task_id": first, "estimate_seconds": 3600, "remaining_seconds": 1800}
     ]
     assert told(board, reader, task) == [
         ("task.changed", {"by": writer.id, "fields": ["estimate_seconds", "remaining_seconds"]})
