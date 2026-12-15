@@ -600,6 +600,96 @@ def test_no_accepted_prompt_within_reach_does_not_hold(
     assert (waited["answer"], waited["timed_out"], clock.sleeps) == ("I ask a reviewer first.", False, 0)
 
 
+def asking(hub: HubFake, task: str, reason: str = "question") -> None:
+    """The task's attention record as the hub serves it: an open question or approval (`needs_decision`)."""
+    row = hub.tasks[task]["task"]
+    hub.tasks[task]["attention"] = hub.served(
+        row, {"task_id": task, "category": "needs_decision", "reason": reason, "ref_id": uuid7()}
+    )
+
+
+@pytest.mark.parametrize(("reason", "action"), [("question", "answer"), ("approval", "approve")])
+def test_a_task_that_waits_for_a_persons_answer_settles_at_once(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, reason: str, action: str
+) -> None:
+    """2026-12-14 (task 01a27503, ADR-076 addendum 2026-12-14): an orchestrator watching with `task wait` must see that
+    the task waits for a person - the answer names `agent_state` and `next_action` as `task show` does, and the open
+    question is not held for the final message of the turn (`ANSWER_GRACE_S`). The queue is read once, as for every
+    waiting task, and is empty."""
+    stamp = stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    child = subagent(hub, task)
+    last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    write("session.hook", ACCEPTED)
+    stamp[0] = "2026-12-14T15:15:00.000Z"
+    write("session.output", output(REVIEW, 1), session=child)
+    hub.tasks[task]["task"]["state"] = "idle"
+    asking(hub, task, reason)
+    reads = queue(hub, task, [[]])
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["state"], waited["timed_out"], waited["prompt_pending"], clock.now, reads) == (
+        "idle",
+        False,
+        False,
+        0,
+        [1],
+    )
+    assert (waited["agent_state"], waited["next_action"]) == ("question", action)
+
+
+def test_a_prompt_in_the_queue_holds_the_wait_of_a_task_with_an_open_question(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1229: a person sent a prompt while the main session worked; in that turn the session asked a
+    question and the turn ended with the prompt undelivered. The open question does not settle the wait: the earlier
+    text is not the answer to the queued prompt, so the wait goes on and `prompt_pending` says so when the time is
+    up."""
+    task, write = working_task(tool, hub, account)
+    write("session.output", {"message_id": "m1", "role": "assistant", "text": QUESTION, "turn": 1})
+    hub.tasks[task]["task"]["state"] = "idle"
+    asking(hub, task)
+    reads = queue(hub, task, [[queued("01930004-0000-7000-8000-000000000001")]])
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["state"], waited["answer"], waited["timed_out"], waited["prompt_pending"], clock.sleeps) == (
+        "idle",
+        QUESTION,
+        True,
+        True,
+        2,
+    )
+    assert (waited["agent_state"], waited["next_action"]) == ("question", "answer")
+    assert len(reads) == 3  # one read per poll: at 0, 2 and 4 seconds
+
+
+def test_an_open_question_does_not_settle_the_wait_while_the_session_works_on(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1229: the platform woke the main session after it asked (a subagent's finish), so the task works
+    again with the approval still open. The wait goes on as for every working task (a caller's loop on `state` or
+    `timed_out` never spins), and once the task settles it returns at once with the two fields."""
+    task, _write = working_task(tool, hub, account)
+    asking(hub, task, "approval")
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["state"], waited["timed_out"], clock.sleeps) == ("working", True, 2)
+    assert (waited["agent_state"], waited["next_action"]) == ("question", "approve")
+
+    def settles() -> None:
+        hub.tasks[task]["task"]["state"] = "idle"
+
+    clock = clocked(monkeypatch, [settles])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "600")[1]
+    assert (waited["state"], waited["timed_out"], clock.sleeps) == ("idle", False, 1)
+    assert (waited["agent_state"], waited["next_action"]) == ("question", "approve")
+    # a task without a record names neither field
+    hub.tasks[task]["task"]["state"] = "working"
+    del hub.tasks[task]["attention"]
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "0")[1]
+    assert (waited["timed_out"], waited["agent_state"], waited["next_action"]) == (True, None, None)
+
+
 def test_pull_request_addresses() -> None:
     text = f"{PR_7}, {PR_7}#discussion and https://github.com/acme/app/issues/3 or http://github.com/a/b/pull/1"
     assert tasks.PULL_URL.findall(text) == [PR_7, PR_7]

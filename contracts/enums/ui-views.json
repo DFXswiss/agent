@@ -94,6 +94,7 @@
       "/settings/connections/vault",
       "/subscriptions",
       "/subscriptions/all",
+      "/subscriptions/limits/:subscription",
       "/subscriptions/usage",
       "/subscriptions/usage/people",
       "/subscriptions/usage/all",
@@ -141,7 +142,8 @@
       "/o/:org/milestones/:milestone/tasks",
       "/o/:org/milestones/:milestone/items",
       "/monitors",
-      "/monitors/all"
+      "/monitors/all",
+      "/o/:org/t/:task/pulls"
     ]
   },
   "buckets_ms": [200, 500, 1000, 2000, 5000, 10000, 30000],

@@ -46,6 +46,7 @@ places and their reasons are listed there.
     Runners MUST verify (pinned hub key); browsers SHOULD.
     Streaming responses (SSE `/v1/stream`, the WebSocket upgrade `/v1/device/ws` and its frames) are **not** response-signed: they carry hints or data that is itself signed (events, log entries, wraps).
     Long polls are ordinary signed responses.
+    The long poll and the streams of the hub that ADR-1191 section 5 lists by name are open calls under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 - Topic: Root-signed requests
   - Rule: Operator CLI requests (`POST /v1/platform/log`, `GET /v1/platform/enrollments`) use `agent-request-v1` with key ID `platform-root`, signed by the platform root key (Ed25519); the hub verifies against `AGENT_HUB_PLATFORM_ROOT_KEY`.
 - Topic: Idempotency
@@ -57,6 +58,13 @@ places and their reasons are listed there.
     A reverse proxy in front reuses its upstream connections for less than 120 s. A runner request that fails on a reused connection before any byte of the answer arrived is sent once more (exactly once; the broken connection is dropped), newly signed with the same body; byte-identical repeats are harmless for every device endpoint (Idempotency, `origin_seq`, `seq`, stored credential bytes).
     The same holds for the copy of a late outbox push, which may reach the hub while the first request is still being processed (the device's stream row serialises them, ADR-050).
     Answers that do not verify are never repeated (KOR-18, `05-runner.md` §2.3).
+- Topic: Response time
+  - Rule: Every route of the hub answers every single request within 100 ms, and no database statement behind a route takes longer ([E-87](../KONZEPT.md#e-87), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+    The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or to the end of the hub's work when the client leaves first, receiving the body and every wait inside the hub included (ADR-1191 section 2).
+    Work that needs longer is rebuilt (ADR-1191 section 4); a call over the bound is a bug.
+    Each wait, hold or timeout of this document that ADR-1191 section 9 lists is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
+    Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
+    The page budget of `06-web.md` section 12.2a (50 ms for the requests a held page waits for) stays the stricter bound where it applies.
 - Topic: HEAD
   - Rule: Every route that answers `GET` answers `HEAD` with the status and headers of that `GET` (`Content-Length`, `Cache-Control`, security headers) and no body; rights, rate limit and read log as for the `GET`; the route ends after its response start, so the runner package is not read and a stream is closed at once (HOT-19).
 - Topic: Pagination
@@ -191,6 +199,7 @@ The hub is operated as exactly one process
     The hub also refuses its fields in existing routes with `400 request_invalid` and the field's pointer, and leaves its fields out of its answers.
     Which environment has a feature on is the file's line and nowhere else: switching a feature on or off in an environment is a change of exactly that one line in a pull request (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"), so this document names the switches, never their positions.
     `cost_monitoring` is the switch of the two routes of §4.11b (ADR-1010 §6).
+    `start_net_free` is the switch of the start page of the web client that shows the net free figure of "DFX Workspace" and its course (contracts/changes/START-NET-FREE.md); no route of the hub is behind it.
     A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
 - Endpoint: `GET /v1/public/vm-offers` **(rule E-84 point 8, ADR-1085 D14)**
@@ -312,6 +321,7 @@ The hub is operated as exactly one process
     handed over from the hub's memory and never stored (owner decision of 2026-12-12, `hostbridge.relay`); the bridge opens them as the session device's and runs them only when their stored form (§10 "Stored forms") is the `params` of the session's sealed `operation.params` event - or `null`;
     a poll without `relay` (a bridge older than that rule, which would read the stored form) gets no request, and a waiting one ends `outdated`; a request whose parameters the hub no longer holds (a restart) ends `params_lost` (nothing ran); first the user's requests whose time ran out end (`host_offline` not taken by its time, `timeout` taken and not answered within 900 s;
     also requests the device abandoned, so none blocks the bridge or the limit); a request whose operation is no longer open, whose session ended or whose task closed ends `closed`, one whose workgroup no longer passes the release or the owner-only rule `released` - each audited, never handed over; audit `host.use` (outcome `taken`); `enabled` false: the bridge is switched off
+    This long poll, held up to 20 s, is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 - Endpoint: `POST /v1/me/host/answer` **(ADR-904 stage S4a)**
   - Right: user (the user's personal agent, else `403 agent_only`, or `403 personal_agent_only` for the agent of a platform session, stage S4b)
   - Request → Response: `{operation_id, attempt, answer | reason}` → `{recorded}`: exactly one of the sealed answer (the event format of `04-crypto.md` §4.3, kind `host.answer`, the request's organization, workgroup, task, session and operation as `ref`, under the workgroup key and signed by the agent; else `400 request_invalid`;
@@ -461,8 +471,9 @@ New audit actions: `auth.method_add`,
     →
     `{default:{model_access,model_id|null},models:[{model_id,label,provider_family?,retires|null,context_window,max_output|null,price_per_mtok|null,available,state:available|quota_used_up|dfx_setting|not_preferred|no_access|not_offered,until|null,selectable,access:[{kind:subscription|operator|api_key|platform,available,reason:not_offered|no_access|quota_used_up|not_preferred|dfx_setting|null,until|null}]}],withheld:[{model_id,label,reason:verified_organizations_only|retired}]}`:
     the models one may choose for a task of the organization, one source for the web client and the agent tool (KONZEPT E-65, ADR-641 §4):
-    the caller's default (`settings`), every model of the catalog in catalog order (while the feature `multi_agent` is on, each with its `provider_family`, `claude` or `openrouter`, followed by the models of the relayed families `openai` and `google` from the hub's table `agent_hub.agents.programs.FAMILY_MODELS` with their family,
-    `max_output` and `price_per_mtok` null and as their only access the caller's own `api_key` record of that family, ADR-1027 §4; with the feature off the answer is as before, without `provider_family`) and, per access (the caller's own subscription,
+    the caller's default (`settings`), every model of the catalog in catalog order (while the feature `multi_agent` is on, each with its `provider_family`, `claude` or `openrouter`, followed by the models of the further programs' families `openai` and `google` from the hub's table `agent_hub.agents.programs.FAMILY_MODELS` with their family,
+    `max_output` and `price_per_mtok` null; as its accesses a model of the second program's family `openai` names the caller's own `api_key` and `subscription` records under `CK` (the owner decision of 2026-12-14), a model of the relayed family `google` only the caller's own `api_key` record of that family, ADR-1027 §4;
+    with the feature off the answer is as before, without `provider_family`) and, per access (the caller's own subscription,
     the organization's pool - the DFX subscriptions it is granted and the subscriptions the one rule of the list `GET /v1/me/subscriptions` and of the placement releases for it (ADR-788: shared with it by an owner who is an active member of it or, while it is granted, with the operator's pool by an owner with the platform role `operator`;
     ADR-090 §3) -, the caller's own API key, DFX access over OpenRouter), whether it offers the model now – `not_offered` (the catalog does not allow it on that access), `no_access` (no such access), `quota_used_up` until the earliest known release of a window that counts for the model (the 5 hours, the week and the week of the model's family, for Fable the week of Fable;
     `quotas.subscription_state` with the family) or `not_preferred` (the access would offer it, but the caller's access preference does not use it:
@@ -762,6 +773,7 @@ New audit actions: `auth.method_add`,
   - Request → Response: `?since=` (HOME-TOTALS, rule E-58) → `{total, orgs:[{org_id, summary}], subscription_requests}` (`subscription_requests`: the caller's subscriptions that ask their owner to act - own records the hub verifies whose need names a blocker, and for the holder of the role `operator` the unreadable token files of granted organizations;
     counted by the hub, owner rule 2026-12-10): `summary` is the answer of `GET /v1/orgs/{org}/attention/summary` for every org the caller is an active member of, newest org first as in `GET /v1/me`;
     `total` every counter summed over them – the start page's tiles, their sum and "Finished today" over every organization of the user, computed by the hub and shown by the web client and `status --overview` as they are
+    (while the web client's feature `start_net_free` is on, its start page shows none of them: the landing page of the tasks and the sub-pages of the situations show them, 06-web.md §5.1a, ADR-1189 §5)
 - Endpoint: `GET /v1/orgs/{org}/people/agents`
   - Right: org:member (open tasks of readable workgroups only)
   - Request → Response: `?after=&limit=` (KOR-52, ADR-095 §5) → `{people:[{owner_id,agents,needs_decision,blocked,working,subagents_active}],next_after}`: per responsible person (task owner) the number of open main agents (tasks not `closed`), of those waiting for a decision, stuck and running (attention category) and the active subagents;
@@ -995,6 +1007,7 @@ longer is stopped and the request refused with `413 quota_exceeded`, `detail.quo
 in milliseconds - never a `5xx`, and a request without those parameters is not bounded.
 The bound is per
 statement: a request runs several, so it can take a multiple of the 10 seconds before it is answered.
+This timeout and the time it allows are open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 It also ends
 a statement that waits for a lock (while a migration holds one, for example): such a request is refused the same
 way though its query costs nothing, and no lock timeout is set beside it.
@@ -1895,8 +1908,8 @@ names its own in `combination_detail` (below).
   A triple outside the table, a partial triple (each missing field among the pointers) or a model
   outside the combination: `400 request_invalid`.
   A combination whose use waits for the owner (`subscription` of
-  `openai` or `google`, ADR-1027 §12 b and c): `409 combination_unavailable` with `detail.reason`
-  `owner_decision_open`.
+  `google`, ADR-1027 §12 b and c; the owner decision of 2026-12-14 lifted it for `openai`): `409
+  combination_unavailable` with `detail.reason` `owner_decision_open`.
   A captured task and an analysis run `claude-code` and `codex-app-server` (the owner's
   decision of 2026-12-14, ADR-1027): `antigravity-cli` is `400 request_invalid` at `/agent_program`, and its default
   does not apply to them.
@@ -1940,13 +1953,28 @@ names its own in `combination_detail` (below).
   (`models_allowed`, the relay form's list the guest gateway enforces) and the tool lists (`permitted_kinds`,
   `disabled_tools`, the guest start's `tools`; without them the guest refuses with `409 decision_missing`).
 - **Access** (ADR-818 §2).
-  For `openai` and `google` the only route is `relay` with the pinned access kind and the
-  owner's credential of kind `openai_api_key` or `google_api_key` (§4.8; sealed only to the central executor; check
-  and renewal are device requests offered only to a central executor, §4.10).
-  The kinds `openai_subscription` and
-  `google_subscription` wait for the owner (ADR-1027 §12 b and c): `PUT /v1/me/model-credentials/{kind}` of them and
-  a `model.login` request are `409 combination_unavailable` with `detail.reason` `owner_decision_open`, as is a task
-  pin or a workgroup default with access kind `subscription` of these families.
+  For `openai` (the owner decision of 2026-12-14, ADR-1027 §3 amendment) the access is the owner's own record of
+  the pinned kind, `openai_api_key` or `openai_subscription`, an owner record under `CK` exactly like
+  `anthropic_api_key` and `claude_subscription` (§4.8, `PUT /v1/me/credentials/{kind}`): the order walks its own step
+  from it (`own`); a missing record is `combination_unavailable` with `combination_detail` `credential`, a record the
+  device cannot open is tried again later, and once the session's task has read production logs the family is left
+  out before any record is read.
+  Its subscription login is the device request `program.login`, routed like `claude.login` (§4.10), and only the
+  device that measures the owner renews it without a request (`renewal: true` of `PUT
+  /v1/device/credentials/{owner}/openai_subscription`, §6.1, `subscriptions.api` 7).
+  `PUT /v1/me/model-credentials/{kind}` of the family's kinds is `404 not_found`; rows stored there before are
+  listed, removable and count for no access.
+  All of it belongs to the feature `multi_agent`: while it is off the hub answers the two kinds like an unknown kind
+  (§4.8 and §6.1: reads and the owner's writes `404 not_found`, the device's write and renewal `403 forbidden`) and
+  `program.login` like an unknown request kind (`400 header_invalid`), elects no measuring device for an owner of
+  that login alone and announces `subscriptions.api` 6.
+  For `google` the only route is `relay` with the pinned access kind and the owner's credential of kind
+  `google_api_key` (§4.8; sealed only to the central executor; check and renewal are device requests offered only to
+  a central executor, §4.10).
+  The kind `google_subscription` waits for the owner (ADR-1027 §12 b and c): `PUT
+  /v1/me/model-credentials/google_subscription` and a `model.login` request are `409 combination_unavailable` with
+  `detail.reason` `owner_decision_open`, as is a task pin or a workgroup default with access kind `subscription` of
+  this family.
 - **Failure.**
   A combination that cannot run fails the session visibly with the reason `combination_unavailable` and
   `combination_detail` `relay` (no central model relay of ADR-538 §3 serves the session), `credential` (no record of
@@ -2312,6 +2340,19 @@ Every active member reads it; anybody else, an unknown or a malformed organizati
 Read log `read.org.usage.hours`.
 Malformed query: `400 request_invalid` with the pointer |
 | `GET /v1/subscriptions/{id}` | user | → `{owner_id,primary,record}` for an own subscription record; otherwise `404` |
+| `GET /v1/subscriptions/{id}/limits` | user | `?cursor` → `{subscription_id,primary,version,at,limits:[{id,at,kind,status,model,reason,identity,until,session_id,task_id,readable,wg_id,org_id,device_id,end:{cause,at}}],next_cursor}` (SUB-LIMITS).
+The history of the limits the hub made of an own subscription record (`hub.access_limit`, ADR-818 §6), newest first (`at`, then the limit's ID), at most 50 a page, `next_cursor` null on the last page; read from the database at request time.
+The access key is the record's ID, for the primary record `own:<owner>`.
+`kind` is `blocked`, `exhausted`, `deferred`, `refused_model` or `runner_refused`.
+`status` is the status of a refusal of the same session and access at the same time, kept in the same push as the limit, the one whose effect is the limit's kind first (`401`, `403`, `429`, `402`, `model_not_in_plan`; a `success` row of the same push is never taken), null for a refusal of the runner's own check; the provider's error text is stored nowhere and not part of the answer.
+`identity` is the record version the limit was made for (null for the primary record's).
+`end` is null while the limit holds, else what ended it first: `until` (its time passed), `reading` or `success` (`hub.access_limit.ended_by`; an end without it: `version` for the primary record's block, else `reading`) or `version` (a new version of the record).
+The time of an end by a new version is the write of the next version while the record still holds that version; after a later version it is kept nowhere a reader reads, so `at` is null, and an end at or before the write of the current version is named instead, since it may have come first.
+A limit made for a version the record does not hold - a greater one than the record's, one that is no plain version number, or an older one when the record's current version was written before the limit was made - does not hold (as the hub decides with it): `end` is `other_version` with `at` null, a greater one until the record reaches that version.
+A current version written at the very time the limit was made counts as written after it.
+`readable` tells whether the caller reads the session's workgroup (`by_session` of `GET /v1/me/subscriptions/usage`); `wg_id`, `org_id` and `device_id` only then.
+Only the record's owner reads it: any other caller, an unknown or a malformed ID `404 not_found`; a cursor the hub did not make `400 request_invalid` at `/cursor`.
+Read log `read.subscription.limits` |
 | `PUT /v1/subscriptions/{id}` | user | `{record,expected_version,use?:{pool,orgs}}` (0 = create) → `{version}` (`use`: the plaintext mirror of the sealed use, ADR-090 §3; absent: the mirror stays): an own further subscription sealed under the caller's `CK`, author the caller or its own-identity agent; a new record is never primary;
 the primary record is `403 forbidden` (it is written through `PUT /v1/me/credentials/claude_subscription`); at most 200 records per user, the primary one included (`size_exceeded`; 40 until 2026-12-04) |
 | `DELETE /v1/subscriptions/{id}` | user | → `{}`: deletes the live rows of an own subscription record (also the primary one) and its reading; their metadata and readings stay in `row_history`, never `ct` (E-66) |
@@ -2426,6 +2467,7 @@ user's tasks that failed `model_access_unavailable` continue: the hub creates th
 over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`).
 
 Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more);
+a record that shows an open question or approval (`needs_decision/question`, `needs_decision/approval`) does not hold back `task.failed` (ADR-076 addendum 2026-12-14);
 `task.attention` (KOR-39) to the task owner when the task's attention record enters `needs_decision` or `blocked` (not for a `blocked` record of a failed task, which `task.failed` covers), once per occasion and, for a further occasion of the same task, only once the previous `task.attention` of that task was read (`ref` = `<category>:<reason>:<seq>`;
 workgroup-wide causes `device_missing`, `device_unreachable`, `no_capacity` once per owner, workgroup and reason while the previous one is unread, `ref` = `<category>:<reason>:wg`), while the owner reads the workgroup (for `needs_decision/assigned` to the person the task was captured for instead, ADR-351);
 `task.reply` (ADR-351) on a task assigned to another person than its owner: a new task-level whiteboard entry without `notify` (`ref` = the entry, in the storing transaction) and the close of the task (`ref` = `completed`) reach owner and assignee except the author or closer (the user of an agent), each while it reads the workgroup; `invite.accepted` to the inviting admin;
@@ -2583,6 +2625,19 @@ failure codes has no closer one); any other follow-up body is ignored.
 The hub stores the request only for a device
 whose runner announced the feature `telegram` (`Agent-Features`, §6.2); for any other it answers `409 peer_outdated`
 with `detail.devices` naming that device (an older runner answers the kind `failed` `upstream_error` at once).
+
+A `program.login {kind: "openai_subscription"}` (the owner decision of 2026-12-14, ADR-1027 §3 amendment) is the
+subscription login of the second agent program, routed like `claude.login`: to the device the client chose for the
+purpose `subscription_login` (the central executor where one exists, else a runner device).
+The device answers `authorize {url, user_code?}` and, once it stored the owner's `openai_subscription` record under
+`CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the `request_id`), `done` with `final`; no response
+carries a token.
+It is a request kind of its own so that the hub sees in the signed header which login it routes.
+A `model.check {kind}` and a `model.login {kind}` (ADR-1027 §3) go to a valid central executor only (`403
+device_not_assigned` for any other device, `409 conflict` `central_unavailable` without one); a `model.login` is the
+login of the held family and is refused at its creation with `409 combination_unavailable` and `detail.reason`
+`owner_decision_open` until the owner decides (ADR-1027 §12 b and c), whatever kind its sealed body names - nothing is
+stored.
 
 If `GET /v1/me/devices` is empty (fresh private org), the web client first runs the device auto-assign batch of
 §4.6.1 step 1 for the user's default workgroup, then sends the request.
@@ -3378,6 +3433,7 @@ A malformed query value is `400 request_invalid` with its pointer; a malformed p
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`).
+The stream stays open, so it is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 Query: `org=<id>` (one
 active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<session_id>` (repeatable, max 3, with `browser_kbps=100…10000`, default 1000; KOR-44, `13-work-vm.md` §13.6), `cursors=<scope_id>:<seq>,…`, `monitoring=1` (adds `metrics` frames).
 Response frames
@@ -3439,6 +3495,7 @@ Gap detection: a frame with `scope_seq >
 cursor + 1` makes the client pull the gap with `GET /v1/scopes/{scope_id}/events`.
 Latency target hub
 receive → browser frame: p95 < 300 ms on LAN.
+This target is a percentile above 100 ms and is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 
 ## 6. Device API (signed by the device key)
 
@@ -3497,8 +3554,10 @@ receive → browser frame: p95 < 300 ms on LAN.
     when `from_session` is the session it continues, no wait for its final checkpoint and the failover notice); such a session's `context` is the checkpoint pinned at the move while it is complete.
     GitHub identities (KOR-47, ADR-078 §3): `github_identity` = the session's own, `task_github_identity` = the task's, `github_defaults` = the defaults of the organizations and workgroups the device is assigned to; `github_enablement` = the workgroups among them each company record is enabled for (ADR-113; a runner keeps the rule of ADR-078 while a hub never sent it);
     `credentials_changed` also names organizations whose company records changed.
-    `subscriptions:{api:6,shared:[{subscription_id,owner_id,orgs}]}` (KOR-69, ADR-090): the hub accepts `quota.subscription_id` and the subscription endpoints of this section (api 1), `usage.subscription_id` (2, ADR-103), `quota.account_ref` (3, HOT-39) and `quota.need` (4, SUB-NEED, 05-runner.md §10.6a: what a subscription needs, `{cause,blocker}`, on either form of `quota`;
-    a report without it clears the stored need), every row of `shared` carries `orgs` (5, ADR-788), and the hub decides the model access of every session (6, ADR-818 §5: `sessions[].access`, `child_access` of a registration answer; it accepts the outbox items `access_observation` and `access_refused` and `child_model` of a registration);
+    `subscriptions:{api:7,shared:[{subscription_id,owner_id,orgs}]}` (KOR-69, ADR-090): the hub accepts `quota.subscription_id` and the subscription endpoints of this section (api 1), `usage.subscription_id` (2, ADR-103), `quota.account_ref` (3, HOT-39) and `quota.need` (4, SUB-NEED, 05-runner.md §10.6a: what a subscription needs, `{cause,blocker}`, on either form of `quota`;
+    a report without it clears the stored need), every row of `shared` carries `orgs` (5, ADR-788), and the hub decides the model access of every session (6, ADR-818 §5: `sessions[].access`, `child_access` of a registration answer; it accepts the outbox items `access_observation` and `access_refused` and `child_model` of a registration),
+    and it accepts the renewal of the second agent program's subscription login without a request (7, the owner decision of 2026-12-14: `renewal: true` of `PUT /v1/device/credentials/{owner}/openai_subscription` below), so a runner renews such a login only towards a hub of level 7;
+    level 7 belongs to the feature `multi_agent`: while it is off the hub announces `api` 6 (`agent_hub.subscriptions.device_state.api_of`) and everything of the levels 1 to 6 stays;
     `shared` names the further subscriptions the one rule of the list `GET /v1/me/subscriptions` and of the placement releases for an organization the device is assigned in (ADR-788, `shared.released_in`:
     their mirrored use names such an organization their owner is an active member of, or - for a platform device - the operator's pool while their owner holds the platform role `operator` and the verified platform log grants it to such an organization) and whose owner's `CK` the device holds, each with `orgs`, those organizations,
     sorted (the runner uses it only for a session of one of them whose organization the sealed use allows as well); `api` 3 and `duplicates:[owner_id]` (HOT-39, ADR-081 §8):
@@ -3583,8 +3642,13 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Right: device eligible for owner's CK
   - Request → Response: → record
 - Endpoint: `PUT /v1/device/credentials/{owner}/{kind}`
-  - Right: same, only while answering a device request of `owner`
-  - Request → Response: `{record,expected_version,request_id,bot_id?}` → `{version}`; `bot_id` (ADR-706) required for `telegram_bot` (a `telegram.link`: the stored `bot_id` of `hub.telegram_bot_use`, unchanged), refused for every other kind (`400 request_invalid`, `/bot_id`)
+  - Right: same, only while answering a device request of `owner` (`request_id`), or for the renewal of the second agent program's subscription login (`renewal: true`) only the device the hub elects to measure the owner (`quota_poll_owners`, with the central executors that take the measurement; `agent_hub.credentials.renewal.measures_owner`)
+  - Request → Response: `{record,expected_version,request_id,bot_id?}` or `{record,expected_version,renewal:true}` → `{version}`; `bot_id` (ADR-706) required for `telegram_bot` (a `telegram.link`: the stored `bot_id` of `hub.telegram_bot_use`, unchanged), refused for every other kind (`400 request_invalid`, `/bot_id`)
+  - Renewal (the owner decision of 2026-12-14, `subscriptions.api` 7): exactly one of `request_id` and `renewal`, else `400 request_invalid` with the pointer `/renewal`;
+    `renewal: true` only for `openai_subscription` and only from the elected measuring device, any other kind or device `403 forbidden`; the measuring device without a stored record `404 not_found` (a new login comes with its request `program.login`).
+    The rules 1 and 4 of the first program's further subscriptions (`PUT /v1/device/subscriptions/{id}` below: a re-seal under an older epoch, the author of the stored version) do not hold here: the owner's rotation of `CK` re-seals the record.
+    The record is checked as every device write (form, author = the device, header owner and kind, the current epoch, `409 version_conflict` against `expected_version`).
+    The second program's kinds and their renewal belong to the feature `multi_agent`: while it is off the hub answers every device write of them `403 forbidden` and announces `subscriptions.api` 6.
 - Endpoint: `PUT /v1/device/telegram/{owner}` **(ADR-706)**
   - Right: device: only the device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), for that session (`403 device_not_assigned` for any other device or session, and for every device while the user has no such session on a device, also for an unknown or malformed owner:
     the route tells no device whether a user has a hosted orchestrator; the code `telegram.link` gives a device that does not serve)
@@ -3871,7 +3935,8 @@ receive → browser frame: p95 < 300 ms on LAN.
     Otherwise, in one transaction, it stores the attempt in `hub.log_query` and audits `loki.read` (outcome `started`, the time range, limit, direction and the SHA-256 of the query text);
     then it sends `GET {url}/loki/api/v1/query_range` (one total deadline of 20 s, no redirects, the answer read as a stream of at most 16 MiB - beyond: `upstream_error`), parses and shapes the answer in a worker thread, records the outcome and the number of entries and audits them in a second `loki.read` (`ok`/`failed`);
     before it relays an `ok` answer it checks the task's sessions again (ADR-775 §3): a session the hub by then knows to resume, run outside the permitted access or hold an open claim of a start outside it withholds the result - the answer is `failed` `rights_denied`, while the record and the second `loki.read` stay `ok` with the entry count, so `logs_read` stays set;
-    the result passes through memory only
+    the result passes through memory only.
+    With its call to the log store inside the request and the deadline of 20 s, this route is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 - Endpoint: `POST /v1/device/loki/claim` **(LOKI-02, ADR-775 §3)**
   - Right: device:session
   - Request → Response: `{session_id, position}` (`position`: the device's outbox position at the claim) → `{granted}`: while the hub sends `outside_claims` in the desired state, the device claims a start or resume of its session on a model access outside the permitted one before it makes it.
@@ -3890,7 +3955,8 @@ receive → browser frame: p95 < 300 ms on LAN.
     The hub decides every use (`agent_hub.hostbridge.service.admit`, audit `host.use` `denied` with the code): another attempt of an operation that has a request (`rights_denied`), an operation not `accepted`/`executing`, an ended session or a closed task (`rights_denied`), a workgroup the task owner did not release the bridge to,
     or one outside the owner's private organization or with another writer (`rights_denied`, decision 13), a session on a device that is no own device of the task's organization (`rights_denied`, decision 5), a bridge that is not connected while `wait_seconds` is 0 (`host_offline`, naming when it was last seen), more than 4 open requests of the owner (`limit_exceeded`).
     An admitted request (audit `host.use` `started`) that the bridge does not take within 30 s, or within `wait_seconds` when the session asked to wait, ends `host_offline`; while it waits for a bridge that is not connected, the task owner gets the notification `host.waiting` (stage S4b, section 4.9: in the app and as a push notification, naming only the operation);
-    one it took and does not answer within 900 s ends `timeout`; it is never queued for later
+    one it took and does not answer within 900 s ends `timeout`; it is never queued for later.
+    With its hold of up to 20 s (`agent_hub.hostbridge.routes.HOLD`) this route is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 - Endpoint: `POST /v1/device/pr-involvement` **(ADR-650)**
   - Right: device:session
   - Request → Response: `{session_id,operation_id,epoch,tag,role,sealed}` → `{replayed}`: a succeeded operation of the session - a main session or a subagent - touched the pull request of the opaque tag (`agent_hub.contexts.involvement`): rights as for `POST /v1/device/pr-links`, the epoch one of the workgroup (`400` at `/epoch`);
@@ -4088,6 +4154,8 @@ once they can be sealed, so `origin_seq` stays gapless and other scopes are not 
 ADR-047).
 
 ### 6.2 Device WebSocket (`GET /v1/device/ws`, signed upgrade request)
+
+The WebSocket stays open while the device is connected, so it is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6); so are the terminal and remote screen WebSockets of the hub.
 
 The upgrade request may carry the header `Agent-Features: <feature>[,<feature>…]` (not signed, not a query parameter:
 an older hub ignores unknown headers but refuses unknown query parameters).
@@ -4920,6 +4988,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: –
   - Result: `{}` – succeeds at once; the hub books the task as completed at the end of the turn (`task.close {by: "agent", reason: "agent_done", operation}`, `completed_by` `agent`) when no pull request of it is open, no prompt waits for delivery, its attention record is `done/idle`,
     no question or approval came after the newest prompt and no task it captured with `person.request` is open and no pull request it created lacks its link (only a report of the turn that just ended counts; `attention.recheck` books a waiting report once nothing is open)
+  - Changed by ADR-076 addendum 2026-12-14: the newest input of a person ends a question here as in the attention record, the newer of the newest prompt and the newest turn a person typed into the pane of a main session (`agent_hub.attention.store.person_input`).
 - Type: `task.mode`
   - Params: `{mode,on,quote?}`
   - Formal checks (runner): `mode` a mode name; `on: true` needs `quote` (3–1000 chars), a part of the acting person's verified instruction of the turn (white space and case folded; a turn of typed text has none, ADR-636) – else `mode_not_instructed` (pre-check, KOR-75, ADR-098 §3; 18-working-modes.md §3)
@@ -5350,6 +5419,9 @@ same pair and kind under another link ID); direct messages (ADR-1050 C4): `confl
 `readers_changed` with `detail.readers`, the readers the hub expects).
 
 ## 12. Limits and timeouts (defaults; configurable only where marked)
+
+Every route of the hub answers within 100 ms (section 1, "Response time").
+Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
 
 - Item: Ceremony TTL
   - Value: 300 s

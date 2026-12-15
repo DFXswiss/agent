@@ -1,0 +1,27 @@
+{
+  "subscription_id": "0190f000-0000-7000-8000-000000000601",
+  "primary": false,
+  "version": 1,
+  "at": "2026-12-01T13:00:00.000Z",
+  "limits": [
+    {
+      "id": "0190f000-0000-7000-8000-000000000701",
+      "at": "2026-12-01T12:30:00.000Z",
+      "kind": "blocked",
+      "status": "401",
+      "model": null,
+      "reason": null,
+      "identity": "1",
+      "until": null,
+      "session_id": null,
+      "task_id": null,
+      "readable": false,
+      "wg_id": null,
+      "org_id": null,
+      "device_id": null,
+      "end": null,
+      "message": "invalid token"
+    }
+  ],
+  "next_cursor": null
+}

@@ -1,8 +1,8 @@
 """U-HUB-models (ADR-1027, rule E-76): what the hub decides for a session of the second and the third agent program,
 and how it reaches the runner and the guest.
 
-- the tables of `agent_hub.agents.programs`: the models of each relayed family (the pin's and the task model's check,
-  `combinations.model_allowed`) and the tool lists of each further program;
+- the tables of `agent_hub.agents.programs`: the models of each further program's family (the pin's and the task
+  model's check, `combinations.model_allowed`) and the tool lists of each further program;
 - the chain hub -> runner -> guest for both families, with a model and without one (the program's own default): the
   device state's `program`, the runner's reading of it (no catalog of the first program, no choice of its own), the
   relay form's allow-list and the guest gateway's check of a model against it, and the tool lists of the guest's start;
@@ -22,7 +22,7 @@ import pytest
 from agent_guest.gateway_credentials import parse_credential
 from agent_guest.relay_grant import Grant, credential_body
 from agent_hub.agents import combinations, programs, relay
-from agent_hub.agents.combinations import ALLOWED, CLAUDE_CODE, PROGRAMS, RELAYED_FAMILIES, Combination
+from agent_hub.agents.combinations import ALLOWED, CLAUDE_CODE, PROGRAM_FAMILIES, PROGRAMS, Combination
 from agent_hub.errors import HubError
 from agent_hub.models import allowed
 from agent_hub.operations import register
@@ -31,14 +31,23 @@ from agent_runner.model import relay as runner_relay
 from agent_runner.sessions import desired as runner_desired
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import CATALOG, T0, _decide, _settings
-from tests.platform.hub.models.test_pinned import CODEX_KEY, _desk, _order, _platform, _pooled, _put, _relay_ready
+from tests.platform.hub.models.test_pinned import (
+    CODEX_KEY,
+    _desk,
+    _order,
+    _platform,
+    _pooled,
+    _put,
+    _record,
+    _relay_ready,
+)
 
 GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
 FIRST_MODEL = CATALOG["access"]["api_key"]["allowed"][0]
 
 
 def test_one_table_per_family_and_per_program() -> None:
-    assert set(programs.FAMILY_MODELS) == set(RELAYED_FAMILIES)
+    assert set(programs.FAMILY_MODELS) == set(PROGRAM_FAMILIES)
     assert set(programs.PROGRAM_TOOLS) == set(PROGRAMS) - {CLAUDE_CODE}
     google = [item.model_id for item in programs.FAMILY_MODELS["google"]]
     assert "gemini-4-neon-medium" in google  # the third program's own default is one of the list (ADR-1027 12 e)
@@ -114,6 +123,9 @@ def test_the_chain_from_the_hub_to_the_guest_carries_the_hubs_model_list_and_too
     _settings(keys, "auto", FIRST_MODEL)  # the owner's default of the first program never reaches such a session
     assert _put(keys, combination).status_code == 200
     program = combination["agent_program"]
+    if family == "openai":
+        # the second program's family runs on the owner's own record under `CK` (owner decision of 2026-12-14)
+        _record(keys, keys.bill.scene.writer.id, "openai_api_key")
     _relay_ready(keys, monkeypatch, combinations.RUNTIME_FEATURES[program], relay.RUNNER_FEATURE)
     _platform(monkeypatch)
     task, session = desk.started()
@@ -153,6 +165,8 @@ def _limited(keys: Keys, monkeypatch: pytest.MonkeyPatch, combination: dict[str,
     desk = _desk(keys)
     _pooled(keys)
     assert _put(keys, combination).status_code == 200
+    if combination["provider_family"] == "openai":
+        _record(keys, keys.bill.scene.writer.id, "openai_api_key")  # the owner's own record under `CK`
     program = combination["agent_program"]
     _relay_ready(keys, monkeypatch, combinations.RUNTIME_FEATURES[program], relay.RUNNER_FEATURE)
     _platform(monkeypatch)

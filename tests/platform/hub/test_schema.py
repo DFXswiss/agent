@@ -544,6 +544,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("subagents_active", INT),
         ("updated_at", TS),
         ("wait_until", TS),  # KOR-50, migration 0025 (ADR-081)
+        ("asked_since", TS),  # ADR-076 addendum 2026-12-14, migration 20261214195512_open_questions
     ],
     "session": [
         ("id", U),
@@ -2679,6 +2680,16 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("task_attention", "(org_id, category, since DESC, task_id DESC)"),
         ("task_attention", "(wg_id, category, since)"),
         ("task_attention", "(owner_id, category, wg_id)"),
+        # the open question of a task and the typed turns (ADR-076 addendum 2026-12-14, 20261214195512_open_questions)
+        (
+            "operation",
+            "(task_id, created_at DESC, id DESC) WHERE ((state = 'succeeded'::text)"
+            " AND (type = ANY (ARRAY['human.approval'::text, 'human.question'::text])))",
+        ),
+        (
+            "session_transition",
+            "(session_id, received_at) WHERE ((state = 'working'::text) AND (reason = 'typed_prompt'::text))",
+        ),
         ("task_mode", "(chosen_by) WHERE (state = 'on'::text)"),
         ("event", "(task_id, received_at DESC) WHERE (kind = 'prompt'::text)"),
         ("credential", "(owner_id, kind) WHERE is_primary"),
@@ -2958,12 +2969,14 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "telegram.link",  # migration 0099_telegram_bot (ADR-706)
                 "model.check",  # 20261212104023_central_credential (ADR-1027): central executors only
                 "model.login",
+                "program.login",  # 20261214065326_second_program_credentials: the second program's login
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
         # the change notices know every credential kind, the personal rules (ADR-344, migration 0055), the KAS
         # login (migration `0061_kas_credential`), the Cloudflare Pages token (ADR-524, migration
-        # `0090_cloudflare_pages_credential`) and the Telegram bot (migration `0099_telegram_bot`, ADR-706) too
+        # `0090_cloudflare_pages_credential`), the Telegram bot (migration `0099_telegram_bot`, ADR-706) and the second
+        # agent program's API key and subscription (migration `20261214065326_second_program_credentials`) too
         (
             "credential_notice",
             "kind",
@@ -2977,8 +2990,11 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "kas",
                 "cloudflare_pages",
                 "telegram_bot",
+                "openai_api_key",
+                "openai_subscription",
             ],
         ),
+        # rows of the family `openai` written before 20261214065326_second_program_credentials stay valid (E-66)
         (
             "central_credential",
             "kind",

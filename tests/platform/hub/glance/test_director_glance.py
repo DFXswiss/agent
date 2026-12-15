@@ -94,6 +94,15 @@ def test_each_scenario_shows_its_pull_requests_and_stages(ops: Ops, origin: str,
     assert frames(published, "task")
 
 
+def test_the_scenario_many_gives_more_pull_requests_than_the_head_shows(ops: Ops, origin: str) -> None:
+    task, _session = ops.session()
+    numbers = _seed(origin, task, scenario="many").json()["numbers"]
+    assert len(numbers) == 12
+    glance = _glance(ops, task)
+    assert glance["pulls_total"] == 12
+    assert {(p["state"], p["ci"]) for p in glance["pulls"]} == {("open", "success")}
+
+
 @pytest.mark.parametrize(
     "reason",
     [

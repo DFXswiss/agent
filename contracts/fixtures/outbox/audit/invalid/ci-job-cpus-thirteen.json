@@ -1,0 +1,18 @@
+{
+  "action": "ci.job",
+  "result": "ok",
+  "task_id": "0193001e-0000-7000-8000-00000000001e",
+  "target_kind": "ci_job",
+  "target_id": "ci:0f1e2d3c4b5a69788796a5b4",
+  "detail": {
+    "stage": "ended",
+    "event": "pull_request",
+    "basis": "pull_request",
+    "reason": "ci_ended",
+    "result": "succeeded",
+    "size": null,
+    "duration_ms": 734000,
+    "workvm_id": "wvm-0123abcd",
+    "cpus": 13
+  }
+}

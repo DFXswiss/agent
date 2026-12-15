@@ -38,7 +38,10 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   task shows `working/github_wait` with that time while a live session of it waits. With `cause: model_retry` (FIX-02
   amendment 2026-12-11) it is the time the platform continues by itself the turn a model error ended
   (`agent_runner.model.retry`; null: none is due any more): `session.retry_wait_until` / `retry_wait_at` the same way;
-  the task shows `working/model_retry` with that time while a live session of it waits.
+  the task shows `working/model_retry` with that time while a live session of it waits. A session that ended
+  (`stopped`, `failed`) keeps the continuation the hub had at its end (`LIVE_ONLY`): the runner reports null when it
+  drops the continuation of a failed session, and the hub's task state reads the stored time of a failed main session
+  (`agent_hub.sessions.recovery.rests`, addendum of 2026-12-14 to ADR-076).
 - `audit` (an extension after the outbox area's handler): a stored `session.model_switched` notifies the task's
   owner (`agent_hub.notifications.rules.switch_rule`, published after the commit) - except the cause `renewed`
   (HOT-26: a refused access continued on its renewal; the task's line is enough, nobody needs to act).
@@ -120,6 +123,9 @@ KEPT_APART: Mapping[str, tuple[str, str]] = {
     MODEL_RETRY: ("retry_wait_until", "retry_wait_at"),
 }
 """The causes of `session_wait` kept apart from the model-quota wait: the columns of their time and report time."""
+LIVE_ONLY = " AND state NOT IN ('stopped', 'failed')"
+"""SQL: the condition under which a `model_retry` report changes the session - only while it has not ended (module
+docstring): whether a failed main session owed a continuation is a fact of its failure, which no later report undoes."""
 UPSERT_SNAPSHOT = (
     "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s, %s)"
     " ON CONFLICT (device_id) DO UPDATE SET at = EXCLUDED.at, snapshot = EXCLUDED.snapshot,"
@@ -372,10 +378,11 @@ def session_wait(item: ItemContext, body: SessionWaitBody) -> None:
     until = None if body.wait_until is None else moment(body.wait_until)
     if body.cause in KEPT_APART:
         until_column, at_column = KEPT_APART[body.cause]
+        live = LIVE_ONLY if body.cause == MODEL_RETRY else ""
         changed = item.connection.execute(
             f"UPDATE hub.session SET {until_column} = %s, {at_column} = %s WHERE id = %s"
             f" AND ({at_column} IS NULL OR {at_column} <= %s)"
-            f" AND {until_column} IS DISTINCT FROM %s::timestamptz RETURNING id",
+            f" AND {until_column} IS DISTINCT FROM %s::timestamptz{live} RETURNING id",
             (until, moment(body.at), session, moment(body.at), until),
         ).fetchone()
         if changed is not None:
