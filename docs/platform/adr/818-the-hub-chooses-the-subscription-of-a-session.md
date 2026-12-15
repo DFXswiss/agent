@@ -715,7 +715,10 @@ Each is applied in its simplest reading until the owner decides otherwise.
    `hub.session.requested_model`, a required model); the outbox item `access_refused {session_id, seq, reason}`
    makes a limit `runner_refused` for the access on that device for 300 s - for a record only while its version is
    the refused one; an own API key and the platform key of a platform device are kept under `apikey:<owner>` and
-   `platform:<device>`; a refusal for production logs, `logs_read`, keeps none - and an immediate re-decision for
+   `platform:<device>`, and for a session whose task is pinned to a further program's family (ADR-1027) its own
+   subscription under `own:<family>:<owner>` and its own API key under `apikey:<family>:<owner>`, apart from the
+   first program's `own:<owner>` and `apikey:<owner>` (`limits.own_key`, `limits.own_api_key`; amendment 2026-12-15);
+   a refusal for production logs, `logs_read`, keeps none - and an immediate re-decision for
    that session (`limits.refuse`, then `occasions.reported`, trigger `refusal`); every
    order the hub changes from an outbox item is announced with the hint `reconcile {}`.
    Hub migration

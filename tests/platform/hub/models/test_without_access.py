@@ -184,6 +184,9 @@ def test_a_reading_of_a_subscription_asks_for_the_sessions_it_may_serve(keys: Ke
     # the owner's own subscription serves the owner's sessions; a further one the organizations it is released for
     assert _unserved(keys, limits.own_key(writer)) == [session]
     assert _unserved(keys, first, limits.own_key(reader)) == [session]
+    # the own subscription of a further program's family (`own:<family>:<owner>`) names its owner the same way
+    assert _unserved(keys, limits.own_key(writer, "openai")) == [session]
+    assert _unserved(keys, limits.own_key(reader, "openai")) == []
     # token files serve the organizations the verified platform log grants the operator's subscriptions
     _grant_operator_subscriptions(keys)
     assert _unserved(keys, limits.operator_key("max-01")) == [session]
