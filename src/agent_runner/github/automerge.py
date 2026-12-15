@@ -138,12 +138,15 @@ so an older hub, whose contract forbids an unknown fact, never gets one):
 checks (`{head_key, workflow}`); the device starts it with the merge account (`DISPATCH_TYPE`, `actions: write`) by
 `workflow_dispatch` on the default branch with the input `pr`, only while the head is still the ordered one, and
 never twice for one order. A repository without that workflow (GitHub's `404` of the start) is told to the task
-(`NO_WORKFLOW`), since nothing else would show why the light checks never start.
+(`NO_WORKFLOW`), since nothing else would show why the light checks never start; any other failed call is told as
+well, with its code (`NOT_DISPATCHED`, `failure_code`), because the hub does not order the start again for that head.
 
 **Ready** (`ready`): the hub's answer may order a finished draft marked ready for review (`{head_key}`); the device
 marks it with the merge account (`READY_TYPE`, the GraphQL mutation of `pull_update.TO_READY`) only while the head is
 still the ordered one and the pull request still a draft, and never twice for one order. Its light checks are then
-started by a later `dispatch`, as for any pull request that is no draft.
+started by a later `dispatch`, as for any pull request that is no draft. The hub's `readied` notice is handed only
+when the mutation went through; a failed call is told instead, with its code (`NOT_READY`): the pull request is still a
+draft and the hub does not order it again for that head.
 
 **Told** (`tell_text`): the answer's `tell` (merged, refused, stopped, readied, or the reason that holds a finished
 head) is
@@ -246,6 +249,11 @@ DISPATCH_TYPE = "github.ci_dispatch"
 """The scope of the client that starts the CI gate (`app.WANTED`: `actions: write`, `dispatch`)."""
 NO_WORKFLOW = "no_workflow"
 """The device's own notice of a `dispatch` GitHub answered `404`: the repository has no such workflow (`dispatch`)."""
+NOT_DISPATCHED = "dispatch_failed"
+"""The device's own notice of a `dispatch` whose call failed otherwise, with the failure's code (`dispatch`)."""
+NOT_READY = "not_ready"
+"""The device's own notice of a `ready` whose call failed, with the failure's code: the pull request is still a draft
+(`ready`)."""
 READY_TYPE = "github.ci_ready"
 """The scope of the client that marks a draft ready for review (`app.WANTED`: `pull_requests` and `contents` write,
 `ready`)."""
@@ -1812,12 +1820,15 @@ async def dispatch(
     comment of the head itself and dispatches the light workflows for exactly that head. False when the order is out
     of form, names no merge account, the head moved or any call failed (nothing is tried again: the hub orders once per
     head). GitHub's `404` of the start itself means the repository has no such workflow: then a notice to the task
-    (`no_workflow`, `TELL_TEXTS`) is added to `told`, because nothing else would show why its checks never start."""
+    (`no_workflow`, `TELL_TEXTS`) is added to `told`, because nothing else would show why its checks never start; any
+    other failure of a call adds the notice `dispatch_failed` with its code (`failure_code`, for example GitHub's `403`
+    of a merge account without `actions: write`)."""
     head_key, workflow = _field(wanted, "head_key"), _field(wanted, "workflow")
     if order.identity_id is None or not isinstance(head_key, str) or not KEY_RE.fullmatch(head_key):
         return False
     if not isinstance(workflow, str) or not WORKFLOW_RE.fullmatch(workflow):
         return False
+    started = False
     try:
         async with merger_client(env, target, order, DISPATCH_TYPE) as (client, _settings):
             pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
@@ -1827,27 +1838,30 @@ async def dispatch(
                 return False
             _base, default = await _branches(client, target.repo, pull)
             body = {"ref": default, "inputs": {"pr": str(target.number)}}
-            try:
-                await client.request("POST", f"/repos/{target.repo}/actions/workflows/{workflow}/dispatches", body=body)
-            except GitHubError as missing:
-                if missing.status == 404 and told is not None:
-                    told.append(
-                        {"event": NO_WORKFLOW, "reason": None, "code": None, "head_key": head_key, "workflow": workflow}
-                    )
-                raise
+            started = True
+            await client.request("POST", f"/repos/{target.repo}/actions/workflows/{workflow}/dispatches", body=body)
     except Exception as exc:  # the order of one head only: the hub does not order it again for the same head
         env.log(f"runner.github auto_merge dispatch_failed session_id={target.session_id} error={type(exc).__name__}")
+        if told is not None:
+            missing = started and isinstance(exc, GitHubError) and exc.status == 404
+            event = NO_WORKFLOW if missing else NOT_DISPATCHED
+            code = None if missing else failure_code(exc)
+            told.append({"event": event, "reason": None, "code": code, "head_key": head_key, "workflow": workflow})
         return False
     env.log(f"runner.github auto_merge dispatched session_id={target.session_id}")
     return True
 
 
-async def ready(env: SessionEnv, target: Target, order: Order, wanted: object) -> bool:
+async def ready(
+    env: SessionEnv, target: Target, order: Order, wanted: object, told: list[dict[str, Any]] | None = None
+) -> bool:
     """Mark the draft ready for review as the hub ordered in its answer (`ready {head_key}`, module docstring "Ready"):
     with the merge account, only while the pull request's head is the one of `head_key` and it is still a draft - the
     GraphQL mutation `markPullRequestReadyForReview` with its node id (`pull_update.TO_READY`; the REST API cannot
-    change it). False when the order is out of form, names no merge account, the head moved, the pull request is no
-    draft any more or any call failed (nothing is tried again: the hub orders once per head)."""
+    change it). True only when the mutation went through. False when the order is out of form, names no merge account,
+    the head moved, the pull request is no draft any more or any call failed (nothing is tried again: the hub orders
+    once per head); a failed call adds the notice `not_ready` with its code (`failure_code`) to `told`, because the
+    task would otherwise wait for a draft nobody marks ready."""
     head_key = _field(wanted, "head_key")
     if order.identity_id is None or not isinstance(head_key, str) or not KEY_RE.fullmatch(head_key):
         return False
@@ -1864,9 +1878,20 @@ async def ready(env: SessionEnv, target: Target, order: Order, wanted: object) -
             await client.graphql(pull_update.TO_READY, {"id": node})
     except Exception as exc:  # the order of one head only: the hub does not order it again for the same head
         env.log(f"runner.github auto_merge ready_failed session_id={target.session_id} error={type(exc).__name__}")
+        if told is not None:
+            told.append({"event": NOT_READY, "reason": None, "code": failure_code(exc), "head_key": head_key})
         return False
     env.log(f"runner.github auto_merge readied session_id={target.session_id}")
     return True
+
+
+def failure_code(exc: BaseException) -> str:
+    """The code of a failed `ready` or `dispatch` in its notice: GitHub's HTTP status (`GitHub 403`), else GitHub's
+    closed kind of the failure (`GitHub unreachable`), else the class name of the error (no message: it could carry a
+    repository or path)."""
+    if isinstance(exc, GitHubError):
+        return f"GitHub {exc.status}" if exc.status is not None else f"GitHub {exc.kind}"
+    return type(exc).__name__
 
 
 def _field(value: object, key: str) -> object:
@@ -1889,7 +1914,8 @@ TELL_TEXTS: Mapping[str, str] = {
     ),
     "readied": (
         "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), so the hub had the"
-        " draft marked ready for review; its light checks start next, and the hub merges it once they pass."
+        " draft marked ready for review; the hub merges it once every condition holds on that head, its light checks"
+        " among them."
     ),
     "waiting": (
         "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), but the hub cannot"
@@ -1899,6 +1925,18 @@ TELL_TEXTS: Mapping[str, str] = {
         "The hub had the light checks of pull request {repo}#{number} at head {head} started, but the repository has"
         " no workflow {workflow} on its default branch (GitHub answered 404), so they never start and the hub cannot"
         " merge it. Ask a person to add the CI gate of ADR-902 or to start the checks by hand."
+    ),
+    NOT_DISPATCHED: (
+        "The hub had the light checks of pull request {repo}#{number} at head {head} started, but the start with the"
+        " workgroup's merge account failed ({code}), so they did not start and the hub does not start them again for"
+        " this head. Ask an admin of the organization to grant the merge account `Actions: write`, or push a new head"
+        " or start the checks by hand."
+    ),
+    NOT_READY: (
+        "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), but marking the draft"
+        " ready for review with the workgroup's merge account failed ({code}), so it is still a draft and the hub does"
+        " not try again for this head. Ask an admin of the organization to grant the merge account `Pull requests:"
+        " write` and `Contents: write`, or ask a person to mark it ready."
     ),
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""

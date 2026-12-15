@@ -1486,7 +1486,9 @@ async def answered(
     of the light checks the answer orders (`dispatch`) is carried out (`automerge.dispatch`),
     and what the answer tells the task (`tell`) is handed to the link's session as a notice of the platform
     (`_told`, with the `deliverer` of the round) - with the device's own notice of a start GitHub refused because the
-    repository has no such workflow (`automerge.NO_WORKFLOW`)."""
+    repository has no such workflow (`automerge.NO_WORKFLOW`), of a start that failed otherwise
+    (`automerge.NOT_DISPATCHED`) and of a draft it could not mark ready (`automerge.NOT_READY`); the hub's `readied` is
+    handed only when the device marked the draft ready in this round."""
     sent = {key: item for item in items if (key := _notice_key(item)) is not None}
     merging = {link.report_key: link for link in links if link.merging and not link.local_only}
     taken: list[str] = []
@@ -1511,24 +1513,33 @@ async def answered(
             await automerge.carry_out(env, _target(link), order, attempt)
         except Exception as exc:  # this attempt only; a row it wrote is settled by the next report
             _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
-    await _carried_orders(env, found["ready"], automerge.ready)
-    for link, wanted in found["dispatch"]:
-        order = automerge.order_of(link.auto_merge)
-        if order is not None:
-            told: list[dict[str, Any]] = []
-            await automerge.dispatch(env, _target(link), order, wanted, told)
-            found["tell"] += [(link, tell) for tell in told]  # a repository without the workflow: told to the task
+    readied = await _carried_orders(env, found["ready"], automerge.ready, found["tell"])
+    # the hub's `readied` is handed only for a draft the device did mark ready now (a failed call is told by itself)
+    found["tell"] = [
+        (link, tell) for link, tell in found["tell"] if _field(tell, "event") != "readied" or link.report_key in readied
+    ]
+    await _carried_orders(env, found["dispatch"], automerge.dispatch, found["tell"])
     if deliverer is not None:
         await _told(deliverer, links, found["tell"])
 
 
-async def _carried_orders(env: SessionEnv, orders: list[tuple[Link, Any]], carry: Any) -> None:
-    """Carry out each order of one kind (`automerge.ready`) with its link's order; a link whose order is out of form
-    carries out nothing."""
+async def _carried_orders(
+    env: SessionEnv, orders: list[tuple[Link, Any]], carry: Any, tells: list[tuple[Link, object]]
+) -> set[tuple[str, int, str]]:
+    """Carry out each order of one kind (`automerge.ready`, `automerge.dispatch`) with its link's order; a link whose
+    order is out of form carries out nothing. The device's own notices of a failed call (`automerge.NOT_READY`,
+    `automerge.NO_WORKFLOW`, `automerge.NOT_DISPATCHED`) are added to `tells`; the report keys of the links whose order
+    went through are returned."""
+    done: set[tuple[str, int, str]] = set()
     for link, wanted in orders:
         order = automerge.order_of(link.auto_merge)
-        if order is not None:
-            await carry(env, _target(link), order, wanted)
+        if order is None:
+            continue
+        told: list[dict[str, Any]] = []
+        if await carry(env, _target(link), order, wanted, told):
+            done.add(link.report_key)
+        tells += [(link, tell) for tell in told]
+    return done
 
 
 def _orders(found: dict[str, list[tuple[Link, Any]]], link: Link, decided: dict[str, Any]) -> None:

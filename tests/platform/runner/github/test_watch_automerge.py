@@ -782,8 +782,12 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
             return False
         return True
 
-    async def ready(env: Any, target: Any, ordered: Any, wanted: Any) -> bool:
+    async def ready(env: Any, target: Any, ordered: Any, wanted: Any, told: Any = None) -> bool:
         started.append((target.tag, {"ready": wanted}))
+        if wanted.get("fail"):  # the mutation failed, e.g. GitHub's 403 for a merge account without the right
+            key = wanted["head_key"]
+            told.append({"event": automerge.NOT_READY, "reason": None, "code": "GitHub 403", "head_key": key})
+            return False
         return True
 
     monkeypatch.setattr(automerge, "ready", ready)
@@ -795,7 +799,7 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
     monkeypatch.setattr(automerge, "dispatch", dispatch)
     monkeypatch.setattr(watch, "_hand", hand)
 
-    async def body(r: R10) -> None:
+    async def body(r: R10) -> None:  # noqa: PLR0915 - one answer, its orders in turn
         sid, deliverer = await checked_out(r)
         tag = await candidate(r, hub, sid)
         assert await watch.run_once(deliverer) == 1  # the facts of the head: the round knows its head
@@ -849,6 +853,19 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
         assert started[-1] == (tag, missing)
         assert "has no workflow missing.yml" in handed[-1][2]
         assert handed[-1][0] == sid
+        # Review 2 at 7d03ccb: the hub's `readied` is handed only when the draft was marked ready in this round; a
+        # failed mutation drops it and hands the device's own notice that the pull request is still a draft
+        readied = {"event": "readied", "reason": "draft", "code": None, "head_key": facts["head_key"]}
+        await watch.answered(deliverer.env, [link], items, answer(ready=marked, tell=readied), deliverer)
+        assert "had the draft marked ready for review" in handed[-1][2]
+        count = len(handed)
+        failing = {**marked, "fail": True}
+        await watch.answered(deliverer.env, [link], items, answer(ready=failing, tell=readied), deliverer)
+        assert started[-1] == (tag, {"ready": failing})
+        assert len(handed) == count + 1
+        assert "so it is still a draft" in handed[-1][2]
+        assert "(GitHub 403)" in handed[-1][2]
+        assert all("had the draft marked ready" not in entry[2] for entry in handed[count:])
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 

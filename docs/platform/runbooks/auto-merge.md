@@ -112,6 +112,7 @@ The hub's answer tells the device what to tell the task's live session, and the 
 - `merged`: "The hub merged pull request <repo>#<n> at head <sha>", once the hub took the merge;
 - `refused` with GitHub's code, and `stopped` after three refusals of one head;
 - the reason that holds a head whose Review 1 and Review 2 are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, or no allowed merge method.
+- `readied` once a finished draft was marked ready, and the device's own notices of a call that failed: the draft could not be marked ready (`not_ready`), the repository has no CI gate (`no_workflow`), or the start of the light checks failed otherwise (`dispatch_failed`).
 
 Each is told once per head and reason, like its audit row `pr.auto_merge`; a session that cannot take it now gets it after the next report while the link is assigned, and a closed task is told nothing.
 Notices that wait are handed in the order the hub told them, and a newer one never replaces one that waits.
@@ -130,7 +131,8 @@ Remedy: the task's session posts the Review 1 comment of the head again in the c
 
 A finished pull request that is still a draft is marked ready for review by the hub (ADR-695, owner decision of 2026-12-14, point 8 "Ready").
 The hub orders it once per head, when the draft is the only thing that holds the merge: no person's draft hold, Review 1 and Review 2 clean on the head, no red check, no fork, no release, no protected path, a valid text and a merge method.
-The device marks it with the merge account (audit event `readied`), and the task is told.
+The device marks it with the merge account (audit event `readied`), and the task is told once the mutation went through.
+When the call fails, the task is told instead that the pull request is still a draft, with the code (for example `GitHub 403`).
 The next report then starts the light checks as under "Missing light checks", and the hub merges once they pass.
 A person who keeps a draft on purpose sets a draft hold (the lifecycle's hold) or sets the link's auto-merge `off`; a held draft is never marked ready.
 The merge account needs `contents: write` and `pull_requests: write` for it, as for any change of a pull request's draft state.
@@ -179,6 +181,9 @@ every pull request a person set `off`.
 - Shown: `merge_method`
   - Meaning: GitHub allows neither a merge commit nor a squash on the base, or the methods could not be read
   - Remedy: allow a squash or a merge commit in the base's ruleset
+- Told: the draft is still a draft (`not_ready`), or the start of the light checks failed (`dispatch_failed`), each with GitHub's code
+  - Meaning: the device's call with the merge account failed, for example with `403` for a merge account without `Pull requests: write` or `Actions: write`; the hub does not order the Ready step or the start again for the same head
+  - Remedy: an admin of the organization grants the merge account the missing right; then a new head, a person who marks the draft ready, or a start of the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) goes on
 - Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")

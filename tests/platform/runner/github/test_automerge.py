@@ -1232,6 +1232,8 @@ GATE = (
     "src/agent_hub/db/migrations/20261211124936_auto_merge.sql",
     "src/agent_hub/db/migrations/20261212055535_auto_merge_restarted.sql",
     "src/agent_hub/db/migrations/20261214104512_auto_merge_classed.sql",
+    "src/agent_hub/db/migrations/20261214182732_auto_merge_finished.sql",
+    "src/agent_hub/operations/releases.py",
     "src/agent_runner/github/automerge.py",
     "src/agent_runner/github/watch.py",
     "src/agent_runner/github/approval_policy.py",
@@ -3380,8 +3382,7 @@ def test_a_moved_head_or_a_failed_call_starts_nothing(monkeypatch: pytest.Monkey
 
 def test_a_repository_without_the_ci_gate_is_told_to_the_task(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 nit at b3b8a13: GitHub answers the start of a workflow the repository does not have with 404; that is
-    told to the task (`NO_WORKFLOW`) instead of a log line nobody reads. Another refusal, or a pull request that does
-    not read, tells nothing."""
+    told to the task (`NO_WORKFLOW`) instead of a log line nobody reads."""
     env: Any = SimpleNamespace(log=lambda _line: None)
     dispatcher(monkeypatch, GitHubError("not_found", status=404))
     told: list[dict[str, Any]] = []
@@ -3394,16 +3395,41 @@ def test_a_repository_without_the_ci_gate_is_told_to_the_task(monkeypatch: pytes
     assert HEAD in text
     # a workflow name out of form is not written into the notice
     assert "of the CI gate" in str(automerge.tell_text({**told[0], "workflow": "../x"}, REPO, 5, HEAD))
-    # without a list to tell into, and for any other refusal, nothing is told
+    # without a list to tell into nothing is told
     assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START)) is False
+
+
+def test_a_start_that_fails_otherwise_is_told_to_the_task_with_its_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 at 7d03ccb: the hub orders the start once per head, so a start that fails with anything but the 404 of
+    the start itself - a merge account without `actions: write` (403), a pull request that does not read (its 404 is
+    no missing workflow), an account that does not open - is told to the task (`NOT_DISPATCHED`) with its code."""
+    env: Any = SimpleNamespace(log=lambda _line: None)
     dispatcher(monkeypatch, GitHubError("forbidden", status=403))
+    told: list[dict[str, Any]] = []
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START, told)) is False
+    expected = {"event": "dispatch_failed", "reason": None, "head_key": HEAD_KEY, "workflow": "ci-after-review-1.yml"}
+    assert told == [{**expected, "code": "GitHub 403"}]
+    text = automerge.tell_text(told[0], REPO, 5, HEAD)
+    assert text is not None
+    assert "failed (GitHub 403)" in text
+    assert HEAD in text
+    assert "Actions: write" in text
+    unread = dispatcher(monkeypatch)
+    unread.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = GitHubError("unreachable")
     other: list[dict[str, Any]] = []
     assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START, other)) is False
-    assert other == []
-    unread = dispatcher(monkeypatch)
-    unread.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = GitHubError("not_found", status=404)
-    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START, other)) is False
-    assert other == []
+    assert other == [{**expected, "code": "GitHub unreachable"}]
+    missing = dispatcher(monkeypatch)
+    missing.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = GitHubError("not_found", status=404)
+    gone: list[dict[str, Any]] = []
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START, gone)) is False
+    assert gone == [{**expected, "code": "GitHub 404"}]  # the pull request's 404, not a missing workflow
+
+
+def test_the_code_of_a_failed_call_names_no_message() -> None:
+    assert automerge.failure_code(GitHubError("forbidden", status=403, message="repo x/y")) == "GitHub 403"
+    assert automerge.failure_code(GitHubError("unreachable")) == "GitHub unreachable"
+    assert automerge.failure_code(RuntimeError("path a/b")) == "RuntimeError"
 
 
 # --- the Ready step ---------------------------------------------------------------------------------------------------
@@ -3465,6 +3491,28 @@ def test_a_moved_head_a_draft_no_more_or_a_failed_call_marks_nothing(monkeypatch
     assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is False
     assert len(mutations(refusing)) == 1
     assert any("ready_failed" in line and "GitHubError" in line for line in lines)
+
+
+def test_a_draft_that_could_not_be_marked_ready_is_told_to_the_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 at 7d03ccb: a failed mutation is told (`NOT_READY`, with its code) - the pull request is still a draft
+    and the hub does not order it again for the head; a moved head or a draft a person already marked tells nothing."""
+    env: Any = SimpleNamespace(log=lambda _line: None)
+    readier(monkeypatch, GitHubError("forbidden", status=403))
+    told: list[dict[str, Any]] = []
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY, told)) is False
+    assert told == [{"event": "not_ready", "reason": None, "code": "GitHub 403", "head_key": HEAD_KEY}]
+    text = automerge.tell_text(told[0], REPO, 5, HEAD)
+    assert text is not None
+    assert "failed (GitHub 403), so it is still a draft" in text
+    assert HEAD in text
+    quiet: list[dict[str, Any]] = []
+    readier(monkeypatch, draft=False)
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY, quiet)) is False
+    readier(monkeypatch)
+    moved = {"head_key": prnotice.head_key(KEYS.head, head_sha=OTHER, tag=TAG)}
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, moved, quiet)) is False
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY, quiet)) is True
+    assert quiet == []
 
 
 # --- the notice to the task ------------------------------------------------------------------------------------------
@@ -3534,5 +3582,14 @@ def test_every_reason_the_hub_tells_has_a_text() -> None:
         "merge_method",
     }
     assert set(automerge.REASON_TEXTS) == told
-    # the hub's events, and the device's own notice of a repository without the CI gate (`NO_WORKFLOW`)
-    assert set(automerge.TELL_TEXTS) == {"merged", "refused", "stopped", "readied", "waiting", automerge.NO_WORKFLOW}
+    # the hub's events, and the device's own notices of a start or a Ready that failed
+    assert set(automerge.TELL_TEXTS) == {
+        "merged",
+        "refused",
+        "stopped",
+        "readied",
+        "waiting",
+        automerge.NO_WORKFLOW,
+        automerge.NOT_DISPATCHED,
+        automerge.NOT_READY,
+    }

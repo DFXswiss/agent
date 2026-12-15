@@ -444,6 +444,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
    The verdicts on A38 - the gate's check run `agent/approval` and the guard's status - stay red while a required check is missing, so the device reports a red check without them (`red_checks`).
    It records the head (`dispatched`) and merges once the checks are green; any other red check never starts it.
    A repository without that workflow is told to the task: the device's start then fails, and nothing else would show it.
+   A start that fails otherwise, for example GitHub's 403 for a merge account without `actions: write`, is told to the task as well, with its code (`dispatch_failed`).
 7. **Told and shown.**
    The link shows `merged` after the hub's merge, and every reason it waits for.
    The answer tells the task (`tell`): `merged` at its head, each refusal with its code, `stopped` after three refusals, and the reason that holds a head whose reviews are clean (a red check, the gate's red verdict, the migration status, a conflict, a review requesting changes, the text, the merge criteria, a protected path, no merge method).
@@ -452,6 +453,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
    A finished pull request often stays a draft (#1195), and a draft is never merged, so its task was never told either.
    When a candidate misses only that it is a draft - no person's draft hold, Review 1 and Review 2 clean on the head, no red check but the verdicts on A38, no fork, no release, no protected path, a valid text and a merge method -, the hub orders the device once per head to mark it ready for review (`ready`, `conditions.ready_wanted`, recorded as `readied`).
    The device marks it with the merge account (`markPullRequestReadyForReview`, which needs `contents: write`), only while the head is the ordered one and the pull request still a draft, and the task is told (`readied`).
+   The device hands `readied` only when the mutation went through; when the call fails, for example with GitHub's 403 for a merge account without `pull_requests: write`, it tells the task instead that the pull request is still a draft, with the code (`not_ready`).
    What may still be missing then is only what a draft cannot have: its light checks, the gate's verdict on them, GitHub's mergeable state, and the criteria and conditions that depend on them.
    The next report shows a pull request that is no draft, so the light checks are started as in point 6 - the CI gate of ADR-902 starts no check of a draft without the label `ci`, but one of a pull request that is ready - and the merge follows once they pass.
    A person's draft hold (`held`, `pending`, `unavailable`) always blocks the Ready step.
@@ -469,6 +471,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
 
 - A workgroup without a merge account is shown `no_merge_account` on its links, but no task is told: without the merge account no device reads the facts that would show a pull request finished.
 - An answer that orders the start of the light checks and is lost is not repeated for the same head; a new head, or a person who posts the Review 1 comment again, starts the gate.
+- The hub orders the Ready step and the start of the light checks once per head and never again for the same head, also when the device's call failed; the task is told the failure (`not_ready`, `dispatch_failed`, `no_workflow`), and a new head, a person who marks the draft ready, or a start of the gate by hand goes on.
 
 ## Addendum of 2026-12-14: github.merge refuses every release
 
