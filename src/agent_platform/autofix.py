@@ -9,8 +9,9 @@ and the tool shows what the hub decided - it decides nothing of it (KONZEPT E-58
 - A pull request is named to the hub by its repository and number, which the tool holds in the clear once it opened
   a link: `read` asks `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>#<n>` (1 to `PULLS_MAX` per request,
   `auto_fix` null for one the hub's central state does not hold), `put` sets it with
-  `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix {setting}` (a person; `404` for a pull request the hub
-  does not hold or that no task links: `auto_fix_not_kept`).
+  `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix {setting}` (a person: `wg:write` on the workgroup of its
+  newest task link, an admin of the organization while no task is linked; `404` only for a pull request the hub's
+  central state does not hold in the organization: `auto_fix_not_kept`).
 - `valid_auto_fix` checks an `auto_fix` of the read or of the setting's answer as the hub serves it (ADR-1088 section
   13: `setting`, `effective`, `state`, `reason`, `last_ordered_at`, `order`, `step`), `auto_fix_line` prints it in one
   line (`Auto-fix: on - last sent 2026-12-14 10:02 UTC`) and `step_of` names the step that unblocks a blocked state:
@@ -34,7 +35,8 @@ FEATURE = "auto_fix_conflicts"
 CONFIG = "/v1/config"
 SWITCHED_OFF = "auto_fix_conflicts_off"
 NOT_KEPT = "auto_fix_not_kept"
-"""`pr auto-fix` for a pull request the hub's central state does not hold, or that no task links (`404`)."""
+"""`pr auto-fix` for a pull request the hub's central state does not hold in the organization (a read with `auto_fix`
+null, or `404`); one no task links yet is held and set by an admin of the organization."""
 PULLS_MAX = 50
 """The pull requests of one read (`pull` 1 to 50 times)."""
 Ref = tuple[str, int]

@@ -15,7 +15,8 @@
 //   the database holds"); a failed or malformed read leaves those pull requests without an entry, so nothing older is
 //   shown. Nothing is read while the hub has the feature `auto_fix_conflicts` off (the route does not exist then).
 // - `setAutoFix`: `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix {setting}` (`wg:write` on the pull
-//   request's workgroup, a person only: the hub refuses a session; `404` for a pull request it does not hold); the
+//   request's workgroup, an admin of the organization while no task is linked, a person only: the hub refuses a
+//   session; `404` only for a pull request its central state does not hold in the organization); the
 //   setting belongs to the pull request, so the hub's answer replaces its entry and every row of it shows it.
 // - `autoFixShown`: the hub publishes the feature (`GET /v1/config`) and answered an `auto_fix` for the pull request -
 //   else the pull request view shows nothing of it.

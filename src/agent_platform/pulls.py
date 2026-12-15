@@ -915,10 +915,12 @@ def _auto_fix_of(account: Account, org: str, pull: autofix.Ref, setting: str | N
 
 def pr_auto_fix(account: Account, ref: str, setting: str | None, wg: str | None) -> dict[str, Any]:
     """The auto-fix of a pull request (ADR-1088 section 7), named to the hub by its repository and number in each
-    organization of its links: with `setting` (`on` or `off`) set (`autofix.put`, a person with `wg:write`; a session is
-    refused), without it read (`autofix.read`). The answers are the hub's decision (`effective`, `state`, `reason`,
-    `step`: KONZEPT E-58). `hub_refused` with `auto_fix_conflicts_off` while the hub has the feature off, and with
-    `auto_fix_not_kept` when no organization holds the pull request (or no task links it there: `404`)."""
+    organization of its links: with `setting` (`on` or `off`) set (`autofix.put`, a person with `wg:write` on the
+    workgroup of its newest task link, an admin of the organization while no task is linked; a session is refused),
+    without it read (`autofix.read`). The answers are the hub's decision (`effective`, `state`, `reason`, `step`:
+    KONZEPT E-58). `hub_refused` with `auto_fix_conflicts_off` while the hub has the feature off, and with
+    `auto_fix_not_kept` when the hub's central state holds the pull request in no organization of its links (a read
+    with `auto_fix` null, or `404`)."""
     if setting is not None and setting not in autofix.SETTINGS:
         raise PlatformError("invalid_argument", reason="setting")
     repo, number = parse_ref(ref)

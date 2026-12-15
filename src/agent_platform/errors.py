@@ -544,8 +544,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`agent-platform pr fix-conflicts <pull>`, and run the command again once it is switched on."
     ),
     ("hub_refused", "auto_fix_not_kept"): (
-        "The platform keeps no state of this pull request (it is not in a core repository, or no task links it in "
-        "this organization), so it orders no fix for it; nothing was changed. Send the fix by hand with "
+        "The platform keeps no state of this pull request in this organization (it is not in a core repository), "
+        "so it orders no fix for it; nothing was changed. Send the fix by hand with "
         "`agent-platform pr fix-conflicts <pull>`."
     ),
     ("hub_refused", "direct_messages_off"): (

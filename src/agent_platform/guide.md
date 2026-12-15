@@ -1329,7 +1329,7 @@ Your user is told once per head and reason.
 Only a person may switch it, a session is refused (`forbidden`), so use it only when your user asks.
 The setting is one per pull request: the tool names it by repository and number in each organization of its links (`pulls`), and `links` lists the links it found.
 Without `on` or `off` it shows the setting.
-A pull request the platform keeps no state of (not in a core repository, or no task links it there) ends as `hub_refused` `auto_fix_not_kept`.
+A pull request the platform keeps no state of in the organization (not in a core repository) ends as `hub_refused` `auto_fix_not_kept`; one no task is linked to yet is kept, and an admin of the organization may switch it.
 `task follow` shows each hand-over as an event `pr.fix_instruction` with its `line` ("agent.dfx.swiss sent the instruction 'fix merge conflicts' (priority 1) for owner/name#n: head ..., base develop at ...").
 While the hub has the feature off, `pr auto-fix` ends as `hub_refused` `auto_fix_conflicts_off`, and a link carries no `auto_fix`.
 
