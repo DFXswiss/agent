@@ -37,8 +37,11 @@ one commit of the task at a time, the commit deletes the complete checkpoints of
 `AGENT_HUB_CONTEXT_KEEP` (default 1, HOT-37). Never deleted are the one just committed and a checkpoint the hub pinned
 for a successor after a device failure (`session.restore_object`, ADR-087 section 3) while that successor has no
 complete checkpoint of its own (HOT-37). The audit row `session.context_saved {chunks, size, pruned}` names the device.
-A deleted checkpoint, log or upload moves with its chunks to `hub.context_object_removed` and
-`hub.context_chunk_removed` (rule E-66, migration `20261210092541_removed_archives`), where no reader looks.
+A deleted checkpoint, log or upload moves to `hub.context_object_removed` (rule E-66, migration
+`20261210092541_removed_archives`), where no reader looks. Its chunks move to `hub.context_chunk_removed` unless a newer
+complete checkpoint of the same session supersedes it - the last checkpoint of each session, logs and uploads keep
+them, the checkpoints this commit supersedes do not (decision B of 2026-12-14, migration
+`20261214164822_narrow_archives`, decided at the commit).
 
 **Newest first** means: ordered by the creation time of the checkpoint's session at the hub, then by the object ID
 (UUIDv7, chosen by the session's own device), both descending - never by a device clock or by the time of the commit.

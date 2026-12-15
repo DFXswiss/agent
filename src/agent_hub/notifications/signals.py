@@ -9,6 +9,8 @@
 - `task.attention` (attention, KOR-39): `task.attention` to the owner; `operator.request` to the operators and
   `device.needed` to the admins (ADR-079);
 - `invite.accepted` (invites): `invite.accepted` to the inviting admin;
+- `notification.written` (models): the `notification` frame and the push of a row the access decision of a placement,
+  a new child or a runner that starts to obey wrote (`model.access_none`, `model.switched`);
 - `device.presence` (stream) with `online` 0: `prompt.waiting_for_device` to the authors of the prompts still pending
   at that device (`agent_hub.sessions.prompts.device_pending`), unless it is online again by the time the work runs.
 
@@ -182,7 +184,15 @@ def on_presence(_name: str, ids: Mapping[str, Any]) -> None:
         _queue(_offline(ids["device_id"]))
 
 
+def on_written(_name: str, ids: Mapping[str, Any]) -> None:
+    """`notification.written` (`notification_id`): a row a committed transaction wrote for a caller without a list of
+    its own (the access decision of a placement or a new child, `agent_hub.models.access.decide`), published now."""
+    notification = UUID(str(ids["notification_id"]))
+    _queue(_rows(lambda connection, _now: rules.written_row(connection, notification)))
+
+
 SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
+    rules.WRITTEN: [on_written],
     "event.appended": [on_event],
     "task.state": [on_task_state],
     "task.attention": [on_task_attention],

@@ -337,6 +337,8 @@ def runner_usage(account: Account, org: str, range_id: str) -> dict[str, Any]:
 
 
 def rows_of_points(answer: dict[str, Any]) -> list[list[Any]]:
+    """The `[time, value]` points of an answer as `web/src/core/monitoring/series.ts` `parsePoints` keeps them: a point
+    whose time is no ISO time (`Date.parse` gives NaN there) or whose value is neither null nor a number is left out."""
     points = answer.get("points")
     if not isinstance(points, list):
         raise unverified("response_invalid")
@@ -345,7 +347,7 @@ def rows_of_points(answer: dict[str, Any]) -> list[list[Any]]:
         for point in points
         if isinstance(point, list)
         and len(point) == 2
-        and isinstance(point[0], str)
+        and parsed_time(point[0]) is not None
         and (point[1] is None or (isinstance(point[1], int | float) and not isinstance(point[1], bool)))
     ]
 

@@ -43,6 +43,9 @@ export interface OverviewProps {
   readonly limit?: number;
   readonly allTo?: string;
   readonly remainder?: Remainder;
+  /** The figures side by side in one wrapping row, each as wide as it is, instead of the grid of the summary: for a
+   *  figure that stands beside the controls of its chart (the start page of net free, ADR-1189). */
+  readonly inline?: boolean;
   /** Prefix of the test ids: `<testId>.figures`, `.figure.<id>`, `.show-all`, `.remainder`. */
   readonly testId?: string;
 }
@@ -56,7 +59,11 @@ export function Overview(props: OverviewProps) {
     <section className="flex min-w-0 flex-col gap-3" data-testid={testId}>
       {figures.length > 0 && (
         <dl
-          className="grid min-w-0 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-6"
+          className={
+            props.inline === true
+              ? 'flex min-w-0 flex-wrap gap-x-6 gap-y-3'
+              : 'grid min-w-0 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-6'
+          }
           data-testid={`${testId}.figures`}
         >
           {figures.slice(0, OVERVIEW_FIGURES).map((figure) => (

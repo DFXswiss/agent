@@ -25,13 +25,15 @@ import {
 import { formatPercent } from '../../../core/monitoring/units';
 import { Disclosure } from '../../calm/Disclosure';
 import { type Figure, Overview, OverviewList } from '../../calm/Overview';
+import { ReadState } from '../../calm/ReadState';
 import { Chart } from '../../charts/Chart';
 import { RangeSwitch } from '../../charts/RangeSwitch';
 import { useI18n } from '../../i18n';
 import {
   CAPACITY_RANGE_KEY,
-  ReadState,
+  CAPACITY_READ,
   RUNNERS_RANGE_KEY,
+  RUNNERS_READ,
   runnerAttributes,
   runnerKey,
   RunnerRow,
@@ -65,15 +67,15 @@ export function CapacityChart({ org }: { readonly org: string }) {
   const [range] = useRangeParam(CAPACITY_RANGE_KEY);
   const read = useHubRead(loadCapacity, org, range.id);
   const chart = useMemo(
-    () => (read.value === null ? null : { capacity: read.value, data: capacityChartData(read.value) }),
-    [read.value],
+    () => (read.answer === null ? null : { capacity: read.answer, data: capacityChartData(read.answer) }),
+    [read.answer],
   );
   const title = t('monitoring.capacity.title');
   return (
     <section className="flex min-w-0 flex-col gap-2" data-testid="monitoring.capacity" data-range={range.id}>
       <p className="text-sm text-gray-700">{t('monitoring.capacity.intro')}</p>
       <RangeRow testId="monitoring.capacity.range" rangeKey={CAPACITY_RANGE_KEY} />
-      <ReadState read={read} failed="monitoring.capacity.failed" testId="monitoring.capacity" />
+      <ReadState read={read} {...CAPACITY_READ} testId="monitoring.capacity" />
       {chart !== null && (
         <>
           <Chart
@@ -115,7 +117,7 @@ export function RunnerUsage({ org }: { readonly org: string }) {
   const coreHours = useCoreHours();
   const [range] = useRangeParam(RUNNERS_RANGE_KEY);
   const read = useHubRead(loadRunnerUsage, org, range.id);
-  const usage = read.value;
+  const usage = read.answer;
   const items = useRunnerItems(org, usage?.people ?? null);
   const count = (value: number) => formatNumber(value, locale);
   const total = usage?.total ?? null;
@@ -145,7 +147,7 @@ export function RunnerUsage({ org }: { readonly org: string }) {
     <section className="flex min-w-0 flex-col gap-3" data-testid="monitoring.runners" data-range={range.id}>
       <p className="text-sm text-gray-700">{t('monitoring.runners.intro')}</p>
       <RangeRow testId="monitoring.runners.range" rangeKey={RUNNERS_RANGE_KEY} />
-      <ReadState read={read} failed="monitoring.runners.failed" testId="monitoring.runners" />
+      <ReadState read={read} {...RUNNERS_READ} testId="monitoring.runners" />
       {usage !== null && items.length === 0 && (
         <p className="text-gray-700" data-testid="monitoring.runners.empty">
           {t('monitoring.runners.empty')}

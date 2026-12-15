@@ -19,8 +19,8 @@ One line per class `{"class", "table", "removed", "bytes", "seconds"}`, or `{"cl
 removed; run it again for that class), framed by `before` and `after`.
 
 The archive classes clean the rows already in the archives as the owner decided on 2026-12-14
-(`agent_hub.storage.classes`); #1182 restored the archives, and what the hub archives from now on is the narrower
-rule of a later pull request of task 01a2739a.
+(`agent_hub.storage.classes`); #1182 restored the archives; `20261214164822_narrow_archives` narrows what the hub
+archives from then on (decision B, `agent_hub.storage.history.ARCHIVED_WHEN`, `NOT_ARCHIVED`).
 
 Since the owner's decision of 2026-12-12 an entry of `browser.action` is text only; the class `browser-pictures` still
 removes the stored record with the older pictures and was run as the phase `browser` on production on 2026-12-12

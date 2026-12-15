@@ -178,7 +178,9 @@ def test_the_hubs_mark_of_a_task(sessions: Any, *, read: bool) -> None:
 
 def test_which_kinds_run_anthropic_models() -> None:
     kinds = ("subscription", "api_key", access.OPERATOR, "platform")
-    assert [kind for kind in kinds if access.anthropic(kind)] == ["subscription", "api_key", access.OPERATOR]
+    assert [kind for kind in kinds if access.anthropic(kind, "claude")] == ["subscription", "api_key", access.OPERATOR]
+    # the second program's kinds have the same names: only the family tells them apart (owner decision 2026-12-14)
+    assert [kind for kind in kinds if access.anthropic(kind, "openai")] == []
 
 
 def test_without_a_daemon_context_only_the_hubs_mark_counts() -> None:

@@ -32,19 +32,24 @@ def test_parse_features(value: str | None, expected: tuple[str, ...]) -> None:
 
 
 def test_every_token_of_a_fully_configured_runner_fits() -> None:
-    """A runner with every GitHub way and a CI area announces all its tokens; none is cut off by the bound."""
+    """A runner with every GitHub way, a CI area, the relay, both attested programs and the second program's login
+    announces all its tokens; none is cut off by the bound."""
     announced = (
         *runner_ws.FEATURES,
         runner_ws.DEVICE_FLOW,
         runner_ws.OAUTH_APP,
         runner_ws.OPERATOR_GITHUB,
         runner_ws.CI_CHECKS,
+        runner_ws.PROGRAM_LOGIN,
         *runner_ws.RELAY_FEATURES,
         *runner_ws.CENTRAL_FEATURES,
+        *runner_ws.RUNTIME_FEATURES.values(),
     )
+    assert len(announced) == 40
     assert len(set(announced)) == len(announced) < features.MAX_FEATURES
     assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
     assert features.CI_CHECKS in announced
+    assert features.PROGRAM_LOGIN == runner_ws.PROGRAM_LOGIN
 
 
 def test_the_full_announcement_of_a_runner_is_kept_whole() -> None:

@@ -193,6 +193,8 @@ def test_monitoring(tool: Tool, hub: HubFake, account: User) -> None:
         ["x"],
         [1, 2],
         ["t", "v"],
+        # a time that is no ISO time: `parsePoints` of `monitoring/series.ts` leaves it out (`Date.parse` gives NaN)
+        ["yesterday", 1],
     ]
     assert inbox.now_ms() > 1_700_000_000_000
     session = uuid7()

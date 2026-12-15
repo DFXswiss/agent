@@ -1,8 +1,8 @@
 // What the device capacity charts of the monitoring page (`CapacityCharts`) and the full list of the runner usage
 // (`RunnerUsageScreen`) share (08-monitoring.md section 6.3, feature `device_capacity_charts`): the read of a hub
-// answer for the organization and range (`useHubRead`: now, again every `POLL_MS` and on "Load again"; an answer of
+// answer for the organization and range (`useHubRead`: now, again every `POLL_MS` and on "Reload"; an answer of
 // another range or a page that was left is dropped, nothing is kept beyond the page), the range in the address, the
-// state of a read, the names of the people and the row of one person.
+// texts of the shared state of a read (`ui/calm/ReadState.tsx`), the names of the people and the row of one person.
 //
 // Every figure is the hub's (rule E-58): the page only formats it - percent, core hours (the hub's core-seconds over
 // the seconds of an hour), cores, counts.
@@ -36,9 +36,13 @@ export function useRangeParam(key: string): readonly [Range, (id: string) => voi
   return [capacityRange(value), set] as const;
 }
 
+/** The texts of a failed read and of loading in the shared `ReadState` (`ui/calm/ReadState.tsx`). */
+export const CAPACITY_READ = { failed: 'monitoring.capacity.failed', loading: 'monitoring.chart.loading' } as const;
+export const RUNNERS_READ = { failed: 'monitoring.runners.failed', loading: 'monitoring.chart.loading' } as const;
+
 export interface HubRead<T> {
   /** The newest answer of this organization and range, null until it is read. */
-  readonly value: T | null;
+  readonly answer: T | null;
   /** The error code of the newest failed read, null while none failed. */
   readonly error: string | null;
   readonly reload: () => void;
@@ -80,47 +84,10 @@ export function useHubRead<T>(
     setRound((value) => value + 1);
   }, []);
   return {
-    value: answer?.key === key ? answer.value : null,
+    answer: answer?.key === key ? answer.value : null,
     error: failure?.key === key ? failure.code : null,
     reload,
   };
-}
-
-/** The state of a read while it has no answer: "loading", or the failure with "Load again". */
-export function ReadState({
-  read,
-  failed,
-  testId,
-}: {
-  readonly read: HubRead<unknown>;
-  /** The catalog key of the failure's sentence (with `{code}`). */
-  readonly failed: string;
-  readonly testId: string;
-}) {
-  const { t } = useI18n();
-  if (read.error !== null)
-    return (
-      <div className="flex flex-wrap items-center gap-x-4" data-testid={`${testId}.error`}>
-        <p className="text-red-800" role="alert">
-          {t(failed, { code: read.error })}
-        </p>
-        <button
-          type="button"
-          className="min-h-11 rounded px-2 text-sm text-blue-800 underline"
-          onClick={read.reload}
-          data-testid={`${testId}.retry`}
-        >
-          {t('monitoring.capacity.retry')}
-        </button>
-      </div>
-    );
-  if (read.value === null)
-    return (
-      <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.loading`}>
-        {t('monitoring.chart.loading')}
-      </p>
-    );
-  return null;
 }
 
 /** Core-seconds as the page writes them: "12.5 core hours". */

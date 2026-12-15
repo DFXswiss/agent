@@ -2,8 +2,9 @@
 
 With access kind ``subscription`` (owner point ADR-1027 section 12 b and c), and on a guest whose gateway had no relay
 upstream, a start of a relay-only program is ``409 combination_unavailable`` with cause ``relay``; with the relay
-(every guest of this release) it is ``device_runtime`` until the session manager drives that program. Nothing is
-created and the first program never runs instead (no fallback).
+(every guest of this release) it is ``device_runtime`` until the session manager drives that program. The second
+program is no relay-only program (owner decision of 2026-12-14: its direct form). Nothing is created and the first
+program never runs instead (no fallback).
 """
 
 from __future__ import annotations
@@ -20,6 +21,9 @@ from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import SESSION, FakeSystem, request
 
 PROGRAMS = ["codex-app-server", "antigravity-cli"]
+RELAY_ONLY = ["antigravity-cli"]
+"""The programs that run only through the central relay: the second program has its direct form too (owner decision of
+2026-12-14), so its start never depends on the relay."""
 PARENT = "01a1ee56-5e00-7001-8f1b-340691d99f01"
 
 
@@ -88,7 +92,7 @@ def test_the_first_and_the_second_program_run_every_session_kind(
         assert (refused.value.code, refused.value.cause) == ("combination_unavailable", "device_runtime")
 
 
-@pytest.mark.parametrize("program", PROGRAMS)
+@pytest.mark.parametrize("program", RELAY_ONLY)
 def test_a_relay_only_program_without_the_relay_is_combination_unavailable_relay(
     *,
     manager: sessions.SessionManager,
@@ -110,7 +114,7 @@ def test_a_relay_only_program_without_the_relay_is_combination_unavailable_relay
     assert fake_system.stopped == []
 
 
-@pytest.mark.parametrize("program", PROGRAMS)
+@pytest.mark.parametrize("program", RELAY_ONLY)
 def test_with_the_relay_a_subscription_stays_relay_and_a_key_needs_the_runtime(
     manager: sessions.SessionManager,
     control_client: ControlClient,
@@ -121,6 +125,26 @@ def test_with_the_relay_a_subscription_stays_relay_and_a_key_needs_the_runtime(
     assert (login.status, login.json()) == (409, {"error": "combination_unavailable", "detail": {"cause": "relay"}})
     key = control_client.request("POST", "/v1/sessions", started(program))
     assert (key.status, key.json()) == (
+        409,
+        {"error": "combination_unavailable", "detail": {"cause": "device_runtime"}},
+    )
+
+
+@pytest.mark.parametrize("upstream", [True, False])
+@pytest.mark.parametrize("access", ["api_key", "subscription"])
+def test_the_second_program_needs_no_relay_for_either_access(
+    manager: sessions.SessionManager,
+    control_client: ControlClient,
+    monkeypatch: pytest.MonkeyPatch,
+    upstream: bool,
+    access: str,
+) -> None:
+    """Owner decision of 2026-12-14: the second program runs on its direct form as well, with its key and with its
+    subscription login, so neither a missing relay upstream nor the subscription is a cause `relay`; its next check is
+    the golden's attestation of its runtime (`device_runtime`)."""
+    monkeypatch.setattr(relay, "relay_upstream", lambda: upstream)
+    reply = control_client.request("POST", "/v1/sessions", started("codex-app-server", access))
+    assert (reply.status, reply.json()) == (
         409,
         {"error": "combination_unavailable", "detail": {"cause": "device_runtime"}},
     )

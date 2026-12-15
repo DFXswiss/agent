@@ -9,16 +9,27 @@ Each request goes through these steps; the first that fails answers ``{"error": 
    (``x-goog-api-key``), exactly one distinct value, resolved by the control process for the connecting UID: else
    ``401 unauthorized`` (``429 rate_limited`` while the UID's failure limit holds).
 2. **Wire** - the request must fit the family's wire (``wires.py``): else its status and code.
-3. **Relay** - the request is handed to ``FORWARD``, the gateway's relay upstream (``through_relay``): the session's
-   provisioning from the runner (the hand-off and store of ``gateway.Gateway``, ``provisioned``) must be the relay
-   form (``relay_grant``: upstream ``<relay>/<wire>``, ``Authorization: Bearer <grant token>``) - anything else, or
-   none, is ``503 combination_unavailable`` detail ``relay``: there is no other upstream, no provider address and no
-   provider key on this path. The model must be one of the provisioning's (``400 model_not_allowed``). The body goes
-   unchanged to ``<relay>/<wire><path>`` with only the wire's forwarded query keys (``alt`` of the Gemini wire), the
-   grant as the one credential header, ``Content-Type`` and ``Accept-Encoding: identity``; the session token never
-   leaves the VM. The relay's answer is streamed back unchanged (status, end-to-end headers, body); the relay checks
-   the grant and the order, injects the provider's key and reports usage and refusals itself (ADR-538 section 3a).
-   An unreachable relay is ``502 unavailable``.
+3. **Relay** - the request is handed to ``FORWARD``, the gateway's upstream (``through_relay``): the session's
+   provisioning from the runner (the hand-off and store of ``gateway.Gateway``, ``provisioned``) is
+   - the relay form (``relay_grant``: upstream ``<relay>/<wire>``, ``Authorization: Bearer <grant token>``): the body
+     goes unchanged to ``<relay>/<wire><path>`` with only the wire's forwarded query keys (``alt`` of the Gemini wire),
+     the grant as the one credential header, ``Content-Type`` and ``Accept-Encoding: identity``; the relay checks the
+     grant and the order, injects the provider's key and reports usage and refusals itself (ADR-538 section 3a);
+   - or, for a family with a direct form (the second program; owner decision of 2026-12-14), the direct form of
+     exactly this wire (``Credential.wire``, ``gateway_credentials``): the body goes unchanged to the provider's
+     ``<upstream><path>`` - for the subscription login ``<upstream>/responses``, the path of the backend the pinned
+     program uses for such a login (``UPSTREAM_PATHS``; openai/codex tag ``rust-v0.166.0``,
+     ``codex-rs/codex-api/src/endpoint/responses.rs`` line 67) - with the session's end-to-end headers, from which
+     its own credential headers, hop-by-hop headers and the names of the provisioning's extra headers are removed,
+     and the injection of the provisioning (``Credential.upstream_headers``: ``Authorization: Bearer <key or access
+     token>``, for the subscription ``chatgpt-account-id``). Exactly as for the first program, the key or token lives
+     only in the memory of the gateway's API process: the program's process holds only its session token.
+   Anything else, or none, is ``503 combination_unavailable`` detail ``relay``. The model must be one of the
+   provisioning's (``400 model_not_allowed``). The session token never leaves the VM. The answer is streamed back
+   unchanged (status, end-to-end headers, body). An unreachable relay or provider is ``502 unavailable``. The direct
+   form journals one ``usage`` record per request; one it answered itself (``400 model_not_allowed``, ``403
+   turn_unconfirmed``, ``429 budget_exceeded``, ``502 unavailable``) carries ``gateway_refusal: true``, as every answer
+   the first program's gateway gives itself.
 
 The control process unreachable is ``503 unavailable`` (``api_routes/model.py``).
 """
@@ -26,7 +37,10 @@ The control process unreachable is ``503 unavailable`` (``api_routes/model.py``)
 from __future__ import annotations
 
 import http.client
+import json
 import ssl
+import sys
+import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from email.message import Message
@@ -34,10 +48,11 @@ from typing import Any
 from urllib.parse import urlencode
 
 from agent_guest import peer
-from agent_guest.apisock import ApiClient, AuthLimited
-from agent_guest.gateway import RESPONSE_DROPPED, gateway_for
+from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
+from agent_guest.gateway import GATEWAY_REFUSAL, RESPONSE_DROPPED, Gateway, gateway_for
 from agent_guest.gateway_credentials import Credential
 from agent_guest.relay import DETAIL_RELAY, UNAVAILABLE
+from agent_guest.responses_usage import ResponsesMeter
 from agent_guest.routing import Request, Response, json_response
 from agent_guest.wires import Wire, WireRefused, WireRequest, wire_for
 
@@ -75,7 +90,8 @@ def session_token(headers: Message, wire: Wire) -> str | None:
 
 @dataclass(frozen=True)
 class RelayCall:
-    """A checked request of a relay-only family on its way to the relay upstream (step 3)."""
+    """A checked request of a further program's family on its way upstream (step 3): to the central model relay, or
+    in the direct form of a family that has one (the second program) to the provider."""
 
     session_id: str
     wire: Wire
@@ -91,9 +107,13 @@ Forward = Callable[[RelayCall], Response]
 
 
 def not_connected(call: RelayCall) -> Response:
-    """The answer without a relay provisioning (module docstring, step 3)."""
+    """The answer without a provisioning this route can use - neither the relay form nor the direct form of its own
+    wire (module docstring, step 3)."""
     del call
-    message = "Model access of this program runs only through the central model relay, which is not connected."
+    message = (
+        "No model access of this program is connected for this session: neither the central model relay nor a direct"
+        " access for this program."
+    )
     return relay_error(503, UNAVAILABLE, message, DETAIL_RELAY)
 
 
@@ -116,6 +136,96 @@ class _Body:
         self._connection.close()
 
 
+class _Metered(_Body):
+    """The provider's answer on the direct path, streamed unchanged while ``responses_usage.ResponsesMeter`` reads it;
+    at its end - read through, broken off or closed - one ``usage`` record of the request is journaled (``journal``),
+    as the first program's gateway journals one per forwarded request (``gateway.Gateway._finish``)."""
+
+    def __init__(
+        self,
+        connection: http.client.HTTPConnection,
+        upstream: http.client.HTTPResponse,
+        meter: ResponsesMeter,
+        journal: Callable[[ResponsesMeter], None],
+        slot: Any,
+    ) -> None:
+        super().__init__(connection, upstream)
+        self._meter = meter
+        self._journal: Callable[[ResponsesMeter], None] | None = journal
+        self._slot = slot
+        """The request's model-request slot (``gateway._Slot``), given back once the answer ended."""
+
+    def __iter__(self) -> Iterator[bytes]:
+        try:
+            for chunk in super().__iter__():
+                self._meter.feed(chunk)
+                yield chunk
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        super().close()
+        journal, self._journal = self._journal, None
+        if journal is not None:
+            try:
+                self._meter.finish()
+                journal(self._meter)
+            finally:
+                self._slot.give_back()
+
+
+def usage_body(
+    call: RelayCall, credential: Credential, status: int, meter: ResponsesMeter, *, own: bool = False
+) -> dict[str, Any]:
+    """The ``usage`` record of a request on the direct path (``guest/journal/usage.json``): the fields the first
+    program's gateway writes (``gateway.Gateway._usage``) from what the Responses answer names. ``own``: the direct path
+    answered the request itself (``_own_refusal``), so the record carries ``GATEWAY_REFUSAL``: its status is no answer
+    of the provider."""
+    body: dict[str, Any] = {
+        "request_id": f"gw_{uuid.uuid4().hex}",
+        "model": call.checked.model,
+        **meter.tokens(),
+        "context_window_tokens": credential.policy.context_window(call.checked.model) or 0,
+        "request_bytes": len(call.raw),
+        "response_bytes": meter.size,
+        "status": status,
+    }
+    if own:
+        body[GATEWAY_REFUSAL] = True
+    if meter.refusal is not None and status >= 400:
+        body["refusal"] = meter.refusal
+    return body
+
+
+def _own_refusal(gateway: Gateway, call: RelayCall, credential: Credential, refused: Response) -> Response:
+    """``refused``, an answer the direct path gave itself, journaled as ``usage`` with ``GATEWAY_REFUSAL`` - as the
+    first program's gateway journals every answer it gives itself (``gateway.Gateway._refuse``,
+    ``_usage(..., own=True)``). The runner takes such a status for no answer of the provider about the access: it
+    sends no ``access_observation`` (``agent_runner.model.orders.observation``) and starts no quota read
+    (``agent_runner.model.usage.handle``)."""
+    meter = ResponsesMeter(streaming=False, status=refused.status)
+    assert isinstance(refused.body, bytes)
+    meter.size = len(refused.body)
+    gateway.journal("usage", usage_body(call, credential, refused.status, meter, own=True), call.session_id)
+    return refused
+
+
+def _journal(call: RelayCall, credential: Credential, upstream: http.client.HTTPResponse) -> Callable[..., None]:
+    status = upstream.status
+    wait = (upstream.getheader("Retry-After") or "").strip()
+
+    def journal(meter: ResponsesMeter) -> None:
+        body = usage_body(call, credential, status, meter)
+        if status >= 400 and wait.isdigit() and len(wait) <= 9:
+            body["retry_after"] = int(wait)
+        try:
+            call.control.append("usage", body, call.session_id)
+        except ApiSockError as error:
+            sys.stderr.write(f"agent-guest-api: journal usage failed: {error.code}\n")
+
+    return journal
+
+
 def _connect(credential: Credential) -> http.client.HTTPConnection:
     connection: http.client.HTTPConnection
     if credential.scheme == "https":
@@ -130,22 +240,96 @@ def _connect(credential: Credential) -> http.client.HTTPConnection:
     return connection
 
 
+UPSTREAM_PATHS = {("openai-responses", "subscription", "/v1/responses"): "/responses"}
+"""``(wire, access, the program's path) -> the upstream path`` of a direct provisioning where it differs from the
+program's path (module docstring, step 3)."""
+
+
+def _direct(credential: Credential, call: RelayCall) -> bool:
+    """The provisioning is the direct form of exactly the call's wire (module docstring, step 3)."""
+    return not credential.relay and credential.wire is not None and credential.wire == call.wire.name
+
+
+def _headers(credential: Credential, call: RelayCall) -> list[tuple[str, str]]:
+    """The upstream headers of the call: the relay form's grant alone, or the direct form's injection with the
+    session's end-to-end headers (module docstring, step 3)."""
+    if credential.relay:
+        content_type = call.request.headers.get("Content-Type") or "application/json"
+        return [("Content-Type", content_type), (credential.auth_header, credential.auth_value)]
+    return credential.upstream_headers(call.request.headers.items())
+
+
+def _acts(raw: bytes) -> bool:
+    """The Responses request can make the agent act: it offers tools or names a tool choice other than ``none`` (the
+    first program's ``gateway.can_act`` for the Messages wire)."""
+    try:
+        data = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        return True  # fail closed: the wire let only a JSON object through, anything else is treated as acting
+    if not isinstance(data, dict):
+        return True
+    choice = data.get("tool_choice")
+    return bool(data.get("tools")) or (choice is not None and choice != "none")
+
+
+def _direct_refusal(gateway: Gateway, call: RelayCall, credential: Credential, observed: float) -> Response | None:
+    """The checks of the first program's gateway before it forwards (``gateway`` module docstring, steps 4 and 5) for
+    the direct path: a request that can make the agent act only while the session's turn is confirmed (op
+    ``turn.check``; else ``403 turn_unconfirmed`` and ``guest.error turn_unconfirmed``) - this program has no
+    compaction window of its own, so nothing is forwarded outside a turn -, and the provisioning's budget (``429
+    budget_exceeded``). A refusal is the direct path's own answer and journaled with ``gateway_refusal``
+    (``_own_refusal``), like every answer the first program's gateway gives itself."""
+    refused: Response | None = None
+    if _acts(call.raw) and not gateway.turn(call.session_id)[0]:
+        gateway.journal("guest.error", {"code": "turn_unconfirmed"}, call.session_id)
+        refused = relay_error(403, "turn_unconfirmed", "The platform did not confirm a prompt for this turn.")
+    elif not credential.policy.within_budget(observed):
+        refused = relay_error(429, "budget_exceeded", "The daily model budget of the organization is used up.")
+    return None if refused is None else _own_refusal(gateway, call, credential, refused)
+
+
 def through_relay(call: RelayCall) -> Response:
-    """``FORWARD``: the request to the central model relay (module docstring, step 3)."""
-    found = gateway_for(call.control, call.peer_table).provisioned(call.session_id)
-    if found is None or not found[0].relay:
+    """``FORWARD``: the request to the central model relay or, in the direct form, to the provider (module
+    docstring, step 3). The direct form holds one of the VM's model-request slots of the first program's gateway from
+    its checks until its answer ended (``gateway.Gateway.model_slot``; none free: ``529 overloaded``) and passes the
+    turn and budget checks (``_direct_refusal``), as the first program's requests do. The direct form journals its own
+    ``400 model_not_allowed`` and ``502 unavailable`` with ``gateway_refusal`` as well (``_own_refusal``); the relay
+    form journals nothing, the relay reports."""
+    gateway = gateway_for(call.control, call.peer_table)
+    found = gateway.provisioned(call.session_id)
+    if found is None or not (found[0].relay or _direct(found[0], call)):
         return not_connected(call)
-    credential = found[0]
+    credential, observed = found
     if credential.policy.context_window(call.checked.model) is None:
-        return relay_error(400, "model_not_allowed", "The model is not allowed for this session.")
+        refused = relay_error(400, "model_not_allowed", "The model is not allowed for this session.")
+        return refused if credential.relay else _own_refusal(gateway, call, credential, refused)
+    if credential.relay:
+        return _forward(gateway, call, credential, None)
+    slot = gateway.model_slot()
+    if not slot.take():
+        return relay_error(529, "overloaded", "Too many model requests in this VM; retry shortly.")
+    answer: Response | None = None
+    try:
+        answer = _direct_refusal(gateway, call, credential, observed) or _forward(gateway, call, credential, slot)
+        return answer
+    finally:
+        if answer is None or not isinstance(answer.body, _Metered):
+            slot.give_back()  # a metered answer gives it back when it ended
+
+
+def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: Any) -> Response:
+    """The checked request to its upstream and the answer streamed back (module docstring, step 3); `slot`: the
+    model-request slot of a direct request, given back when its answer ended. A provider the direct form cannot reach
+    is its own ``502`` (``_own_refusal``)."""
     query = {name: value for name, value in call.request.query.items() if name in call.checked.forwarded_query}
-    target = credential.base_path + call.path + (f"?{urlencode(query)}" if query else "")
+    path = UPSTREAM_PATHS.get((str(credential.wire), credential.policy.access, call.path), call.path)
+    target = credential.base_path + path + (f"?{urlencode(query)}" if query else "")
     connection: http.client.HTTPConnection | None = None
     try:
         connection = _connect(credential)
         connection.putrequest("POST", target, skip_accept_encoding=True)
-        connection.putheader("Content-Type", call.request.headers.get("Content-Type") or "application/json")
-        connection.putheader(credential.auth_header, credential.auth_value)
+        for name, value in _headers(credential, call):
+            connection.putheader(name, value)
         connection.putheader("Accept-Encoding", "identity")
         connection.putheader("Content-Length", str(len(call.raw)))
         connection.endheaders(call.raw)
@@ -153,13 +337,22 @@ def through_relay(call: RelayCall) -> Response:
     except (OSError, http.client.HTTPException, ValueError):
         if connection is not None:
             connection.close()
-        return relay_error(502, "unavailable", "The central model relay could not be reached.")
+        if credential.relay:
+            return relay_error(502, "unavailable", "The central model relay could not be reached.")
+        unreached = relay_error(502, "unavailable", "The model provider could not be reached.")
+        return _own_refusal(gateway, call, credential, unreached)
     headers: dict[str, str] = {}
     for name, value in upstream.getheaders():
         if name.lower() not in RESPONSE_DROPPED:
             headers[name] = f"{headers[name]}, {value}" if name in headers else value
     content_type = upstream.getheader("Content-Type") or "application/json"
-    body = _Body(connection, upstream)
+    body: _Body
+    if credential.relay:
+        body = _Body(connection, upstream)  # the relay reports what the provider answered (ADR-538 section 3a)
+    else:
+        streaming = content_type.lower().startswith("text/event-stream")
+        meter = ResponsesMeter(streaming=streaming, status=upstream.status)
+        body = _Metered(connection, upstream, meter, _journal(call, credential, upstream), slot)
     return Response(status=upstream.status, body=body, content_type=content_type, headers=headers)
 
 
