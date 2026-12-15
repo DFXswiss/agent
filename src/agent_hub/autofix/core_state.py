@@ -1,7 +1,11 @@
 """The adapter of auto-fix's port (`pulls.PullState`) to the hub's central pull request state of ADR-1137 (task
 `01a273cf`, migration `20261214110324_core_pulls`): it reads `hub.core_repo`, `hub.core_branch`, `hub.core_pull`,
-`hub.core_pull_change` and `hub.core_pull_task` and writes nothing. ADR-1137's module has no read functions, so this
-adapter reads its tables, which section 4 of ADR-1137 fixes; nothing is added to that module.
+`hub.core_pull_change` and `hub.core_pull_task` and writes nothing. ADR-1137's read functions, `agent_hub.pulls.read`
+(`summary`, `pulls`, `pull`, `changes`), answer its section-7 routes per organization and filter, formatted for
+clients; this adapter has a different job: it maps rows by pull request ID to the port's `Pull` with consistency and
+liveness, reads the change feed after auto-fix's last decision (`decided_at`), the conflicts in that order, the task
+links with their roles, and `elsewhere` by operation. It reads the tables section 4 of ADR-1137 fixes; nothing is
+added to that module.
 
 The mapping of ADR-1088's interface (its section "Interface with the hub's central pull request state" records it):
 

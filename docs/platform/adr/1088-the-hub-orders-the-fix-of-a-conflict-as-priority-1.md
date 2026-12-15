@@ -40,7 +40,8 @@ What exists and what this decision builds on:
 ## Interface with the hub's central pull request state
 
 This decision reads ADR-1137's central state (migration `20261214110324_core_pulls`) and writes nothing of it.
-ADR-1137's module has no read functions, so this side reads its tables through an adapter of its own, `agent_hub.autofix.core_state.CoreState`, behind the port `agent_hub.autofix.pulls.PullState`, and adds nothing to that module.
+ADR-1137's read functions, `agent_hub.pulls.read` (`summary`, `pulls`, `pull`, `changes`), answer its section-7 routes per organization and filter, formatted for clients; this side has a different job and reads ADR-1137's tables through an adapter of its own, `agent_hub.autofix.core_state.CoreState`, behind the port `agent_hub.autofix.pulls.PullState`, and adds nothing to that module.
+The adapter maps rows by pull request ID to the port's `Pull` with consistency and liveness, and reads the change feed after auto-fix's last decision (`decided_at`), the conflicts in that order, the task links with their roles, and `elsewhere` by operation.
 The hub binds the adapter at its start (`pulls.bound`); the unit suites bind the double `tests/platform/hub/autofix/pulls_double.py`, and while nothing is bound auto-fix acts on nothing and the hub logs that once.
 
 ### I-1. A pull request
