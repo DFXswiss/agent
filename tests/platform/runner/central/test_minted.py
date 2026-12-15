@@ -345,24 +345,22 @@ def test_a_hand_over_whose_owner_record_was_not_read_is_not_confirmed(store_dsn:
     run(store_dsn, body)
 
 
-def test_a_legacy_record_the_refresh_did_not_cache_is_read_once_more(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The legacy record arrived after the refresh (here: a refresh that read nothing): the check's own read caches it,
-    and the copy is kept."""
-
-    async def nothing(_context: Any, _owner: str) -> None:
-        return None
+def test_a_legacy_record_the_refresh_did_not_cache_is_read_once_more(store_dsn: str) -> None:
+    """The real refresh fails once on every legacy kind (503): the check's own read of the `github` kind then caches
+    the record, and the copy is kept."""
 
     async def body(rig: Rig) -> None:
         env, context = rig.env, rig.env.context
         await env.add_ck()
         env.hub.records[(ALICE, "github")] = make_record(github_body(token=TOKEN))
-        monkeypatch.setattr(identities, "refresh", nothing)
+        env.hub.get_refusals = [UNAVAILABLE] * len(cache.KINDS)
         item = entry()
         await handed.take(context, revocation(env, DEVICE, minted=[item]))
+        failed = f"runner.credentials refresh_failed owner={ALICE} kind=github error=HubRefusal code=unavailable"
+        assert failed in env.log().splitlines()
+        assert env.hub.get_refusals == []  # each legacy kind failed once in the refresh
         assert rig.hub.confirms == [{"handover_id": item["handover_id"], "outcome": "kept"}]
-        assert rig.identities.listed == []  # the cached legacy record answered it
+        assert [(row[0], row[1]) for row in await env.cache_rows() if row[1] == "github"] == [(ALICE, "github")]
 
     run(store_dsn, body)
 

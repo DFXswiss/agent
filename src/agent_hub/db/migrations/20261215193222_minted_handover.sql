@@ -9,8 +9,8 @@
 -- the hub never learns the hash itself), central executor and its certification (`executor_seq`, as in
 -- `hub.renewal_handover`), with the token's hash sealed to that executor's device key (`sealed`, HPKE) and signed by
 -- the sender (`sig`). The hub holds ciphertext and metadata only, never a key. The executor confirms its own copy
--- (`confirmed_at`, `confirmed_by`, `outcome`: `kept` or `refused`), and the sender deletes its own row once one copy is
--- kept or the newest copy of every executor is refused.
+-- (`confirmed_at`, `confirmed_by`, `outcome`: `kept` or `refused`), and the sender deletes its own row only once one
+-- copy is kept; while the newest copy of every executor is refused it keeps the row and revokes the token itself.
 -- Nothing is deleted (E-66): the writer has no DELETE; the hub inserts a row and sets its confirmation once, nothing
 -- else (`agent_hub.central.minted`). The device and owner columns carry no foreign key, like `hub.renewal_handover`:
 -- the table is hub-wide and every org export carries it completely (`agent_hub.backup.tables`). A new table only:
