@@ -17,30 +17,36 @@ and the time to the state; `read_status` is the one bounded, non-blocking read o
 - `failed`: the last full run was not successful (`last_run_failed`), or the free space plus what the next run may
   prune, less the reserve, does not hold the next dump (`no_space_for_dump`);
 - `stale`: the last complete backup is older than `STALE_AFTER_SECONDS` (`last_success_too_old`) or there is none
-  (`no_success_recorded`: absent or 0);
-- `degraded`: fewer than `MIN_GENERATIONS` further full backups fit (`space_low`), or the prunable space is absent and
-  the space without it is below an estimate that is present (`space_unknown`);
+  (`no_success_recorded`: absent or 0; a time beyond the calendar is `clock_skew` only);
+- `degraded`: fewer than `MIN_GENERATIONS` further full backups fit, or the headroom is below 0 whatever estimates
+  there are (`space_low`), or the prunable space is absent and the space without it is below an estimate that is
+  present (`space_unknown`);
 - `ok` otherwise. Several reasons may hold; the worst state wins (`SEVERITY`). Without free space or reserve there is
-  no space verdict at all, without the estimate of the next full run no generations and without that of the next dump
-  no dump verdict; each such case lists `space_unknown` once, without changing the state. The script leaves the
-  prunable space out when it cannot size a folder, so an absent prunable figure is not known, never 0: the space
-  without it is a lower bound, and below the next dump or `MIN_GENERATIONS` full runs (each judged when its estimate
-  is present) the answer is `degraded` with `space_unknown`, never `failed` (`_space`).
+  no space verdict at all, without the estimate of the next full run (absent or 0) no generations and without that of
+  the next dump (absent) no dump verdict; each such case lists `space_unknown` once, without changing the state. The
+  script leaves the prunable space out when it cannot size a folder, so an absent prunable figure is not known, never
+  0: the space without it is a lower bound, and below the next dump or `MIN_GENERATIONS` full runs (each judged when
+  its estimate is present) the answer is `degraded` with `space_unknown`, never `failed` (`_space`).
+
+`StateCache` serves the state of each status directory for `CACHE_SECONDS` and reads the file at most once at a
+time, single-flight on the event loop (its docstring).
 """
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import math
 import os
 import re
 import stat
-import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agent_hub.clock import Clock
 from agent_hub.crypto.encoding import format_time
 
 STATUS_FILE = "agent_hub_backup.prom"
@@ -53,18 +59,10 @@ CLOCK_SKEW_SECONDS = 3600
 MIN_GENERATIONS = 2
 """Fewer further full backups than this that fit into the free space is `degraded`."""
 CACHE_SECONDS = 30
-"""The answer is computed at most once in this many seconds per hub process and may be cached as long."""
-LOCK_WAIT_SECONDS = 0.01
-"""A request waits at most this long for the computation of another one; when that computation still runs, the
-request answers at once from the last computed state (`GRACE_SECONDS`) instead of holding a thread of the pool."""
-GRACE_SECONDS = 2 * CACHE_SECONDS
-"""While another computation runs, the last computed state is answered as long as it is this young: a computation
-starts only once the cache expired, so a request in the meantime finds an expired entry by definition, and a slow but
-healthy read must not answer `unknown`. A read that hangs turns into `503 unknown` at the latest this long after the
-last computation."""
-FIRST_WAIT_SECONDS = 1.0
-"""With nothing computed yet for a directory (the first requests after a start), a request waits at most this long in
-all for the running computation before it answers `unknown`, so a slow first read does not page either."""
+"""A computed state is served for this many seconds after its read ended (per hub process), and no longer."""
+WAIT_SECONDS = 2.0
+"""A request waits at most this long, counted from the start of the read, for the read in flight; a read still running
+after it is hung: its waiters and every later request answer `unknown` (`StateCache`)."""
 MAX_FIGURE = 2**53
 """The largest value of a gauge: every figure of the script (seconds, bytes, 0/1) is a whole number up to it, exact as
 a float, so no computation of the rule can overflow."""
@@ -240,19 +238,23 @@ def _space(gauges: Mapping[str, float]) -> tuple[list[str], float | None, str]:
     """The space reasons, the number of further full backups that fit and the state the space alone stands for.
 
     The headroom is the free space plus what the next run may prune less the reserve. Without the free space or the
-    reserve there is no verdict at all; without the estimate of the next full run (or one of 0) no generations,
-    without that of the next dump no dump verdict; each case lists `space_unknown` once and stays `ok`. Without the
-    prunable space (the script could not size a folder) the headroom without it is a lower bound, judged for each
-    estimate that is present: below the next dump or below `MIN_GENERATIONS` full runs the answer cannot say how much
-    is missing, so it is `degraded` with `space_unknown` and no generations, never `failed` from an absent figure;
-    when it holds both, the space is certainly enough (`ok` without a space reason, generations of that bound); when
-    it holds the one present, `ok` with `space_unknown` for the absent one."""
+    reserve there is no verdict at all; without the estimate of the next full run (absent or 0) no generations,
+    without that of the next dump (absent; 0 is a figure) no dump verdict; each case lists `space_unknown` once and
+    stays `ok`. A headroom below 0 is always `space_low`, whatever estimates are present or absent. Without the
+    prunable space (the script could not size a folder) the headroom without it is a lower bound: below 0 it is
+    `space_low` with `space_unknown`; otherwise it is judged for each estimate that is present: below the next dump or
+    below `MIN_GENERATIONS` full runs the answer cannot say how much is missing, so it is `degraded` with
+    `space_unknown`; when it holds both, the space is certainly enough (`ok` without a space reason, generations of
+    that bound); when it holds the one present, `ok` with `space_unknown` for the absent one. Without the prunable
+    space there are no generations unless the bound holds both estimates, and never `failed` from the absent figure."""
     free, prunable, reserve = gauges.get(FREE_BYTES), gauges.get(PRUNABLE_BYTES), gauges.get(RESERVE_BYTES)
     next_full, next_dump = gauges.get(NEXT_FULL_BYTES), gauges.get(NEXT_DUMP_BYTES)
     if free is None or reserve is None:
         return [SPACE_UNKNOWN], None, OK
     if prunable is None:
         bound = free - reserve
+        if bound < 0:
+            return [SPACE_UNKNOWN, SPACE_LOW], None, DEGRADED
         if (next_dump is not None and bound < next_dump) or (next_full and bound < MIN_GENERATIONS * next_full):
             return [SPACE_UNKNOWN], None, DEGRADED
         fit_bound = _fit(bound, next_full) if next_full else None
@@ -264,8 +266,8 @@ def _space(gauges: Mapping[str, float]) -> tuple[list[str], float | None, str]:
     fit: float | None = None
     if next_full:
         fit = _fit(headroom, next_full)
-        if headroom < MIN_GENERATIONS * next_full:
-            reasons.append(SPACE_LOW)
+    if headroom < (MIN_GENERATIONS * next_full if next_full else 0):
+        reasons.append(SPACE_LOW)
     if next_dump is not None and headroom < next_dump:
         reasons.append(NO_SPACE_FOR_DUMP)
     return reasons, fit, OK
@@ -293,9 +295,9 @@ def backup_state(gauges: Mapping[str, float] | None, now: datetime) -> BackupSta
     if _ahead(gauges, now):
         reasons.append(CLOCK_SKEW)
     last_success = _instant(gauges, LAST_SUCCESS_TIMESTAMP)
-    if last_success is None:
-        reasons.append(NO_SUCCESS_RECORDED)
-    elif (now - last_success).total_seconds() > STALE_AFTER_SECONDS:
+    if not gauges.get(LAST_SUCCESS_TIMESTAMP):
+        reasons.append(NO_SUCCESS_RECORDED)  # absent or 0; a time beyond the calendar is `clock_skew` only
+    elif last_success is not None and (now - last_success).total_seconds() > STALE_AFTER_SECONDS:
         reasons.append(LAST_SUCCESS_TOO_OLD)
     space_reasons, fit, space_state = _space(gauges)
     reasons.extend(space_reasons)
@@ -304,49 +306,90 @@ def backup_state(gauges: Mapping[str, float] | None, now: datetime) -> BackupSta
 
 
 UNREADABLE = BackupState(UNKNOWN, (STATUS_UNREADABLE,), None, None, None)
-"""The state without a readable file, also the answer while another computation hangs and the last computed state is
-older than `GRACE_SECONDS` (or none came within `FIRST_WAIT_SECONDS`)."""
+"""The state without a readable file, also the answer while the read in flight is hung (`WAIT_SECONDS`)."""
+
+
+def compute(directory: Path, clock: Clock) -> tuple[datetime, BackupState]:
+    """One read of the status file and the rule at the end of that read (runs in a worker thread): the time of the
+    rule and the state. An exception of the read or the rule is a state as well, `UNREADABLE`."""
+    try:
+        gauges = read_status(directory)
+        now = clock()
+        return now, backup_state(gauges, now)
+    except Exception:
+        return clock(), UNREADABLE
+
+
+@dataclass(frozen=True)
+class Served:
+    """A state and the seconds a shared cache may keep the answer (`Cache-Control: max-age`)."""
+
+    state: BackupState
+    keep_seconds: int
+
+
+@dataclass
+class _Flight:
+    started: float
+    """`loop.time()` when the read started."""
+    task: asyncio.Future[tuple[datetime, BackupState]]
 
 
 class StateCache:
-    """The state per status directory, computed at most once in `CACHE_SECONDS` (per hub process): an outside check
-    that calls often reads the file no more often than that. One computation runs at a time (`_lock`: the route
-    computes in the thread pool, so two requests could otherwise read the file at once). A request waits for the lock
-    at most `LOCK_WAIT_SECONDS`; when another computation still holds it, the request answers at once the last computed
-    state while it is less than `GRACE_SECONDS` away from the request's time (either way: the time of a request is read
-    before it reaches the cache, so a concurrent one may be a little earlier), else `UNREADABLE`. With nothing computed
-    yet for the directory, the request waits for the lock at most `FIRST_WAIT_SECONDS` in all, then answers
-    `UNREADABLE`. So a slow but healthy read never answers `unknown`, a hung read holds one thread of the pool, no
-    other request waits longer than `LOCK_WAIT_SECONDS` (`FIRST_WAIT_SECONDS` before the first state), and the route
-    answers `503 unknown` at the latest `GRACE_SECONDS` after the last computation, never an old `ok`. With the lock
-    free, a clock that went back computes anew."""
+    """The state per status directory of this hub process, touched only on the event loop (no lock).
+
+    - A computed state is served while it is younger than `CACHE_SECONDS` by the hub's clock, counted from the end of
+      its read (`compute` takes the time of the rule there); a clock that went back makes it expired.
+    - After that one request starts the read, in a worker thread (`asyncio.to_thread`): at most one read per directory
+      runs at any time, so this route holds at most one thread of the pool per directory, also when the read hangs.
+    - Every request in the meantime awaits the same read on the event loop (single-flight, `asyncio.shield`, so the
+      timeout of one waiter never cancels it), at most until `WAIT_SECONDS` after the read started; then it answers
+      `UNREADABLE`. Every later request while that read still runs answers `UNREADABLE` at once: no wait, no further
+      read. When the read ends, its state is cached and served as any other.
+    - The bound of a stale answer: no answer comes from a read that ended more than `CACHE_SECONDS` before it, and
+      `keep_seconds` (the route's `max-age`) is the rest of that time (0 for `UNREADABLE` of a hung read), so a shared
+      cache that keeps it that long serves it at most `CACHE_SECONDS` after the end of its read, too. A request at
+      expiry never gets the expired state: it waits at most `WAIT_SECONDS` for the fresh read, or answers
+      `UNREADABLE`. So an `ok` is seen at most `CACHE_SECONDS` (30 s) after the read that found it ended, by the hub
+      and every cache together."""
 
     def __init__(self) -> None:
         self._entries: dict[Path, tuple[datetime, BackupState]] = {}
-        self._lock = threading.Lock()
+        self._flights: dict[Path, _Flight] = {}
 
-    def _cached(self, directory: Path, now: datetime) -> BackupState | None:
-        """The cached state of `directory` while it is younger than `CACHE_SECONDS` at `now`, else None."""
+    def _fresh(self, directory: Path, now: datetime) -> Served | None:
         entry = self._entries.get(directory)
-        if entry is not None and 0 <= (now - entry[0]).total_seconds() < CACHE_SECONDS:
-            return entry[1]
+        if entry is None:
+            return None
+        age = (now - entry[0]).total_seconds()
+        if 0 <= age < CACHE_SECONDS:
+            return Served(entry[1], math.floor(CACHE_SECONDS - age))
         return None
 
-    def state(self, directory: Path, now: datetime) -> BackupState:
-        """The state of the status file in `directory` at `now`, from the cache while it is younger than
-        `CACHE_SECONDS` (class docstring for the answer while another computation runs)."""
-        if not self._lock.acquire(timeout=LOCK_WAIT_SECONDS):
-            last = self._entries.get(directory)
-            if last is not None:
-                return last[1] if abs((now - last[0]).total_seconds()) < GRACE_SECONDS else UNREADABLE
-            if not self._lock.acquire(timeout=FIRST_WAIT_SECONDS - LOCK_WAIT_SECONDS):
-                return UNREADABLE
+    def _land(self, directory: Path, flight: _Flight, _task: object) -> None:
+        """The read of `flight` ended: cache its state (a read that was cancelled or failed outside `compute`, for
+        example with the executor shut down, caches nothing) and end the flight."""
+        if self._flights.get(directory) is flight:
+            del self._flights[directory]
+        if not flight.task.cancelled() and flight.task.exception() is None:
+            self._entries[directory] = flight.task.result()
+
+    async def state(self, directory: Path, clock: Clock) -> Served:
+        """The state of the status file in `directory` (class docstring)."""
+        fresh = self._fresh(directory, clock())
+        if fresh is not None:
+            return fresh
+        loop = asyncio.get_running_loop()
+        flight = self._flights.get(directory)
+        if flight is None:
+            flight = _Flight(loop.time(), asyncio.ensure_future(asyncio.to_thread(compute, directory, clock)))
+            self._flights[directory] = flight
+            flight.task.add_done_callback(functools.partial(self._land, directory, flight))
+        remaining = WAIT_SECONDS - (loop.time() - flight.started)
+        if remaining <= 0:
+            return Served(UNREADABLE, 0)  # the read in flight is hung: no wait, no further read
         try:
-            cached = self._cached(directory, now)
-            if cached is not None:
-                return cached
-            state = backup_state(read_status(directory), now)
-            self._entries[directory] = (now, state)
-            return state
-        finally:
-            self._lock.release()
+            _at, state = await asyncio.wait_for(asyncio.shield(flight.task), remaining)
+        except Exception:  # TimeoutError: the read is hung; any other: the read failed outside `compute`
+            return Served(UNREADABLE, 0)
+        return self._fresh(directory, clock()) or Served(state, 0)

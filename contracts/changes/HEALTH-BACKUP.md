@@ -12,23 +12,29 @@
 - `failed`, `stale` and `unknown` answer the error body `503 {"error":"backup_unhealthy","detail":{...}}` with the same five fields as `detail`.
 - A monitor alerts on a status other than `200` and warns on a `200` whose body does not hold `"status":"ok"`.
 - That warning is `degraded`: the backup still works, but fewer than two further full backups fit, so the backup disk must grow or old backups must go before the space runs out.
-- The times are those of the file (`null`: absent or 0); `generations_fit` is the number of further full backups that fit, one decimal rounded down, or `null` without a space verdict.
+- The times are those of the file (`null`: absent, 0 or after the year 9999); `generations_fit` is the number of further full backups that fit, one decimal rounded down, or `null` without a space verdict.
 - The rule, from best to worst state (the worst reason wins; `agent_hub.health.backup`):
   - `ok`: no reason, or only `space_unknown` for an absent free space, reserve or estimate;
-  - `degraded`: `space_low`, fewer than 2 further full backups fit into free space plus prunable space less the reserve; or `space_unknown` for an absent prunable space when the space without it is below the next dump or 2 further full backups;
-  - `stale`: `no_success_recorded` (no complete backup, 0 or absent) or `last_success_too_old` (older than 26 hours);
+  - `degraded`: `space_low`, fewer than 2 further full backups fit into free space plus prunable space less the reserve, or that headroom is below 0 whatever estimates are present or absent; or `space_unknown` for an absent prunable space when the space without it is below the next dump or 2 further full backups;
+  - `stale`: `no_success_recorded` (no complete backup: its time 0 or absent; a time after the year 9999 is `clock_skew` only) or `last_success_too_old` (older than 26 hours);
   - `unknown`: `status_unreadable` (no readable file), `no_run_recorded` (no gauges of a full run) or `clock_skew` (a time of a run, of the last complete backup or of the last dump more than 1 hour after the hub's time);
   - `failed`: `last_run_failed` (the last full run was not successful) or `no_space_for_dump` (free plus prunable less the reserve is below the estimate of the next dump).
-- `space_unknown` is listed when free space, reserve, the estimate of the next full run or of the next dump is absent, and when the prunable space is absent, unless free space less the reserve holds both estimates (below); a verdict that needs the missing figure is not given.
-- Without free space or reserve there is no space verdict at all, and the state does not change for it (`ok`); the same for an absent estimate of the next full run or of the next dump: a script without these gauges must not warn for ever.
+- `space_unknown` is listed when free space, reserve, the estimate of the next full run (absent or 0) or of the next dump (absent) is missing, and when the prunable space is absent, unless free space less the reserve holds both estimates (below); a verdict that needs the missing figure is not given.
+- An estimate of the next dump of 0 is a figure: it is judged like any other.
+- Without free space or reserve there is no space verdict at all, and the state does not change for it (`ok`); the same for a missing estimate of the next full run or of the next dump: a script without these gauges must not warn for ever.
+- One exception: free space plus prunable space less the reserve below 0 is always `space_low` (`degraded`), whatever estimates are present or absent.
 - An absent prunable space is different: the script leaves it out when it cannot size a folder, so it is not known and never counts as 0.
-  Free space less the reserve is then a lower bound, judged against each estimate that is present.
+  Free space less the reserve is then a lower bound.
+  Below 0, the answer is `degraded` with `space_unknown` and `space_low`.
+  Otherwise it is judged against each estimate that is present.
   Below the next dump, or below 2 further full backups, the answer is `degraded` with `space_unknown` and `generations_fit` `null`, so the monitor warns, and never `failed` from the absent figure.
   When it holds both estimates, the space is certainly enough: `ok` without a space reason (`generations_fit` that lower bound).
   When it holds the one estimate that is present (exactly that figure is enough), the answer is `ok` with `space_unknown` for the absent one.
-- `Cache-Control: public, max-age=30` on both answers, and each hub process reads the file at most once in 30 seconds (one computation at a time, under a lock, in a thread of the pool, never on the event loop).
-  A request waits at most 10 milliseconds for the lock; while another computation runs it answers at once the last computed state while that is less than 60 seconds away from the request's time, else `unknown` with `status_unreadable`.
-  A computation starts only once the cache expired, so a slow but healthy read never answers `unknown`, and a hung read is `503 unknown` within 60 seconds and holds no further thread.
-  With nothing computed yet (the first requests after a start), a request waits at most 1 second for the running computation before it answers `unknown`.
+- Each hub process reads the file in a worker thread, never on the event loop, and at most one read runs at any time.
+  A computed state is served for 30 seconds after its read ended; a clock that went back reads anew.
+  The next request then starts one read; every request in the meantime awaits that same read on the event loop (single-flight), holding no thread, at most 2 seconds after the read started, and the timeout of one request never cancels the read.
+  A read still running after 2 seconds is hung: its waiters and every later request answer `unknown` with `status_unreadable` at once, without another read, until it ends; its state, also `unknown` for an exception of the read, is then served as any other.
+  So a slow but healthy read under 2 seconds answers the true state to every request, and the route holds at most one thread of the pool, also when the first read after a start hangs.
+  No answer comes from a read that ended more than 30 seconds before it: `Cache-Control: public, max-age=<s>` gives the rest of those 30 seconds (30 for a state just read, 0 for `unknown` of a hung read), so a shared cache serves it no later either.
   The anonymous rate limit applies as to every anonymous route.
 - The answer names no path, no byte figure and no host name.

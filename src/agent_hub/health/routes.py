@@ -3,8 +3,10 @@
 
 `GET /v1/health/backup` (anon): the state of the daily backup of the hub database from the status file of the backup
 script (`agent_hub.health.backup`): `200` with the state for `ok` and `degraded`, the error body
-`503 backup_unhealthy` with the state as its `detail` for `failed`, `stale` and `unknown`, both cacheable for
-`backup.CACHE_SECONDS`; no database access. `404 not_found` while `AGENT_HUB_BACKUP_STATUS_DIR` is not set."""
+`503 backup_unhealthy` with the state as its `detail` for `failed`, `stale` and `unknown`, both cacheable for the
+rest of the state's `backup.CACHE_SECONDS` (`max-age`, 0 for `unknown` of a hung read); the file is read in a worker
+thread, at most one read at a time, and waiting requests await it on the event loop (`backup.StateCache`); no
+database access. `404 not_found` while `AGENT_HUB_BACKUP_STATUS_DIR` is not set."""
 
 from __future__ import annotations
 
@@ -20,7 +22,6 @@ from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 
 PROBE_TIMEOUT_SECONDS = 2.0
-BACKUP_CACHE_CONTROL = f"public, max-age={backup.CACHE_SECONDS}"
 
 router = HubRouter()
 backup_states = backup.StateCache()
@@ -46,7 +47,8 @@ async def health_backup(context: Context) -> JSONResponse:
     directory = context.config.backup_status_dir
     if directory is None:
         raise HubError("not_found")
-    state = await asyncio.to_thread(backup_states.state, directory, context.clock())
-    if not state.healthy:
-        raise HubError("backup_unhealthy", detail=state.body(), headers={"Cache-Control": BACKUP_CACHE_CONTROL})
-    return JSONResponse(state.body(), headers={"Cache-Control": BACKUP_CACHE_CONTROL})
+    served = await backup_states.state(directory, context.clock)
+    headers = {"Cache-Control": f"public, max-age={served.keep_seconds}"}
+    if not served.state.healthy:
+        raise HubError("backup_unhealthy", detail=served.state.body(), headers=headers)
+    return JSONResponse(served.state.body(), headers=headers)
