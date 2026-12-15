@@ -39,7 +39,7 @@ from agent_runner.github.client import (
     graphql_url,
     refused_here,
 )
-from agent_runner.github.label_names import DECODE_ROUNDS
+from agent_runner.github.label_names import DECODE_ROUNDS, MAX_DEPTH
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.vaultuse import web
@@ -1164,3 +1164,12 @@ def test_a_github_graphql_body_that_does_not_read_or_hides_a_mutation_is_refused
         web.check(web_params("POST", "https://api.linear.app/graphql", body))
     assert ready_shapes.web_mutation(escaped, [], [escaped]) is True
     assert ready_shapes.web_mutation(json.dumps({"query": "{ viewer { login } }"}), [], []) is False
+    # Review 1 at c4d4716a: a body nested deeper than `label_names.MAX_DEPTH` is refused by its own depth, also when its
+    # decoded texts were given as read; the same body nested within the bound passes
+    deep = json.dumps({"query": "query { viewer { login } }", "variables": {"x": nested}})
+    shallow: Any = "x"
+    for _ in range(MAX_DEPTH - 3):
+        shallow = [shallow]
+    flat = json.dumps({"query": "query { viewer { login } }", "variables": {"x": shallow}})
+    assert ready_shapes.web_mutation(deep, [], [deep]) is True
+    assert ready_shapes.web_mutation(flat, [], [flat]) is False
