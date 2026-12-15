@@ -1279,6 +1279,40 @@ def test_free_memory_counts_held_workgroup_vms_and_work_vms(
     assert used == 65536 - 4096 - 1000 - (8192 + 512 + 4096 + 1024 + 4 * 208) - (8192 + 4096 + 2 * 208)
 
 
+def test_settling_vms_cut_the_room_of_a_start_but_not_of_the_pressure_pass(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store_dsn: str
+) -> None:
+    """ADR-364 addendum of 2026-12-15, review 2 of DFXswiss/agent#1313: on a measured host `free_memory_mib` takes the
+    VMs still booting off the room - a running work VM settling in the device's admission and a warm pool entry that
+    boots - while `real_free_memory_mib`, the figure of the pressure pass, does not; a settling entry whose VM no longer
+    holds memory counts for neither."""
+    monkeypatch.setattr(service, "physical_memory_mib", lambda: 65536)
+    monkeypatch.setattr(service, "measured_used_mib", lambda: 20000)
+
+    async def run() -> tuple[int, int]:
+        db = await open_pool(store_dsn)
+        try:
+            fake_service(monkeypatch, db)
+            ctx = context(tmp_path)
+            workvms = service.workvms_for(ctx)
+            assert workvms is not None
+            device = admission.of(ctx)
+            device.pending = lambda: 0
+            await insert_workvm(db, workvm_row("wvm-00000000", slot=0, state="running", memory_mib=8192))
+            await records.pool_add(db, records.Pooled("agent-pool", 1, "img", 4096, "starting", AT))
+            device.settle(capacity.vm_footprint_mib(8192), "wvm-00000000")  # started just now
+            device.settle(capacity.vm_footprint_mib(16384), "wvm-gone")  # deleted meanwhile: holds nothing
+            assert workvms.deps.real_free_memory_mib is not None
+            return await workvms.deps.free_memory_mib(), await workvms.deps.real_free_memory_mib()
+        finally:
+            await db.close()
+
+    free, real = asyncio.run(run())
+    really_free = 65536 - 20000 - 4096
+    assert real == really_free
+    assert free == really_free - capacity.vm_footprint_mib(8192) - capacity.vm_footprint_mib(4096)
+
+
 # -- test runs, log capture and credit (KOR-43) ----------------------------------------------------------------------
 
 
