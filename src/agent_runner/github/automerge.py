@@ -150,11 +150,13 @@ longer awaits it ("Settled"). The wipe of a closed task keeps the task's rows un
 (`agent_runner.taskwipe.wipe`, gate `auto_merge`), unless the device recorded the task `gone`: the hub never ends an
 attempt of a task the device may no longer read, so those rows go with the wipe.
 
-**Consumer** (incident of 2026-12-15): the facts' reads and an attempt's are the type of work `KIND` (`quota.CALLER`,
-set by `watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: nobody waits for them at the moment, so they wait below
-the background floor like the keeper's, and the meter counts them as their own consumer
+**Consumer** (incident of 2026-12-15): the round's facts reads are the type of work `KIND` (`quota.CALLER`, set by
+`watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: nobody waits for them at the moment, so they wait below the
+background floor like the keeper's, and the meter counts them as their own consumer
 (`agent_runner_github_requests_total{type="auto_merge"}`). Before, the watch called them after the link's round had
 reset its type of work, so they ran as `other` in the lane of the reads a person waits for.
+An attempt (`carry_out`) is `ATTEMPT_KIND` without a session, in the read lane: it reads under `github.merge`'s lock of
+the base, and a read held at the background floor would keep every merge onto that base waiting until the reset.
 
 **Kept facts** (`facts_of`, `_stamp`, `_kept`; ADR-798 A1): the facts of a link are read in full only when something
 they rest on changed. While the webhooks of the repository's owner are live (`quota.ResponseCache.is_live`) the round
@@ -226,8 +228,10 @@ MIGRATIONS = "agent/migrations"
 MERGE_TYPE = "github.merge"
 """The scope of the merge call's client (`app.WANTED`: `contents: write`)."""
 KIND = "auto_merge"
-"""The type of work of the facts' reads and an attempt's (module docstring, "Consumer"; one of
-`quota.BACKGROUND_KINDS`)."""
+"""The type of work of the round's facts reads (module docstring, "Consumer"; one of `quota.BACKGROUND_KINDS`)."""
+ATTEMPT_KIND = "auto_merge_attempt"
+"""The type of work of an attempt (`carry_out`): its reads under `github.merge`'s lock and the merge call, in the read
+lane (not in `quota.BACKGROUND_KINDS`), so a held read never keeps the base's lock until the reset."""
 KEPT = "github_auto_merge_kept"
 """The daemon's attribute that holds the kept facts by link (`_kept`)."""
 KEPT_WHAT = "auto_merge_kept"
@@ -1688,6 +1692,10 @@ async def carry_out(
         return None
     reader = read or (lambda: facts_of(env, target, order))
     seen: list[Read] = []
+    # the attempt holds `github.merge`'s lock of the base while it reads: in the read lane, never the background
+    # lane of the round's reads (`KIND`), so it never waits at the background floor while every merge onto the base
+    # waits for the lock; no session, so no session's fair share holds it either
+    caller = quota.CALLER.set((ATTEMPT_KIND, None))
     try:
         outcome, code = await _carried(env, target, order, attempt, reader, seen=seen)
     except ops.NotConnected:
@@ -1697,6 +1705,8 @@ async def carry_out(
         # merge onto the base ran out (`merge.BUSY`, an `OperationFailed`), or the base or the checks did not read -
         # nothing was called and nothing about the head is refused, the hub decides again
         outcome, code = OUTDATED, None
+    finally:
+        quota.CALLER.reset(caller)
     await finish(env, attempt.id, outcome, code)
     env.log(f"runner.github auto_merge session_id={target.session_id} outcome={outcome} code={code or '-'}")
     if outcome == MERGED and order.by_class and seen:

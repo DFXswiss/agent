@@ -248,17 +248,14 @@ def test_forget_drops_the_kept_facts_of_a_link(monkeypatch: pytest.MonkeyPatch) 
     asyncio.run(body())
 
 
-def test_an_attempt_reads_the_facts_in_full_under_the_lock(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An attempt never merges on kept facts: `_carried` forgets them under `github.merge`'s lock, so the default
-    reader of `carry_out` (`facts_of`) reads the facts in full there, although the round kept them a moment before
-    and nothing they rest on changed. Red without the `forget` in `_carried`: the read under the lock reports the
-    kept facts and counts one more `auto_merge_kept`."""
+def attempt_world(monkeypatch: pytest.MonkeyPatch, on_read: Any) -> Merger:
+    """A live merger whose `read_facts` calls `on_read(under the lock)`, with `github.merge`'s lock watched and the
+    rules of every merge that are proved in their own tests passing."""
     merger, _clock, _reads = live_merger(monkeypatch)
     locked = [False]
-    reads: list[bool] = []
 
     async def read_facts(client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any) -> Any:
-        reads.append(locked[0])
+        on_read(locked[0])
         return read_as()
 
     monkeypatch.setattr(automerge, "read_facts", read_facts)
@@ -286,6 +283,16 @@ def test_an_attempt_reads_the_facts_in_full_under_the_lock(store_dsn: str, monke
         return ("runner",)
 
     monkeypatch.setattr(migration_numbers, "read_series", declared)
+    return merger
+
+
+def test_an_attempt_reads_the_facts_in_full_under_the_lock(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An attempt never merges on kept facts: `_carried` forgets them under `github.merge`'s lock, so the default
+    reader of `carry_out` (`facts_of`) reads the facts in full there, although the round kept them a moment before
+    and nothing they rest on changed. Red without the `forget` in `_carried`: the read under the lock reports the
+    kept facts and counts one more `auto_merge_kept`."""
+    reads: list[bool] = []
+    merger = attempt_world(monkeypatch, reads.append)
 
     async def body(env: Any) -> None:
         assert await automerge.facts_of(env, TARGET, ORDER) == read_as()
@@ -298,6 +305,41 @@ def test_an_attempt_reads_the_facts_in_full_under_the_lock(store_dsn: str, monke
         assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
 
     with_env(store_dsn, body)
+
+
+def test_an_attempt_under_the_lock_does_not_wait_at_the_background_floor(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the budget below the background floor (40 %) and above the read floor (15 %), the round's facts read waits
+    until the reset, but the attempt's read under `github.merge`'s lock goes at once: `carry_out` runs in the read
+    lane without a session, also inside the watch's `auto_merge` work (`watch._auto_merge`), and gives that back
+    afterwards. Red with the attempt in the background lane: its read would hold the base's lock until the reset."""
+    now = 1_000_000.0
+    budget = quota.Budget(limit=100, remaining=30, reset=now + 1800)  # 30 %: between the two floors
+    held: list[tuple[bool, str, str | None, float | None]] = []
+
+    def on_read(locked: bool) -> None:
+        kind, session = quota.CALLER.get()
+        held.append((locked, kind, session, budget.hold(quota.lane_of("GET", kind), session, now)))
+
+    attempt_world(monkeypatch, on_read)
+
+    async def body(env: Any) -> None:
+        caller = quota.CALLER.set((automerge.KIND, SESSION))  # as `watch._auto_merge` sets it for the whole item
+        try:
+            await automerge.facts_of(env, TARGET, ORDER)  # the round's read
+            assert await automerge.carry_out(env, TARGET, ORDER, ATTEMPT) == automerge.MERGED
+            assert quota.CALLER.get() == (automerge.KIND, SESSION)  # given back after the attempt
+        finally:
+            quota.CALLER.reset(caller)
+
+    with_env(store_dsn, body)
+    assert held == [
+        (False, automerge.KIND, SESSION, 1800.0),  # the round's read waits for the reset
+        (True, automerge.ATTEMPT_KIND, None, None),  # the attempt's read under the lock goes now
+    ]
+    assert automerge.ATTEMPT_KIND not in quota.BACKGROUND_KINDS
+    assert automerge.ATTEMPT_KIND not in quota.WRITE_KINDS
 
 
 def test_kept_facts_are_pruned_to_the_links_of_the_round() -> None:
