@@ -545,6 +545,43 @@ def test_a_restart_books_the_growth_of_the_stores_row_not_of_the_callers_snapsho
     assert reserved == 0  # the refusal gives the reservation back
 
 
+def test_a_work_vm_sees_the_growth_a_restart_holds(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #1306: while a stopped workgroup VM restarts, its row stays `stopped` (booking what it allocated)
+    through the boot and the health wait; the growth its restart reserved must count for a work VM requested meanwhile
+    (`Admission.pending_disk` in `workvm.service.disk_room_of`), and nothing stays counted after the restart."""
+    from agent_runner.workvm import service  # noqa: PLC0415 - the work VM area's disk room
+
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    stopped = stop_vm_of(harness)
+    harness.sql("UPDATE runner.vm SET disk_gib = 180")
+    total = capacity.HOST_DISK_RESERVE_GIB + 180 + 60  # room for the restart's growth and one work VM of 60 GiB
+    monkeypatch.setattr(service, "disk_total_gib", lambda _home: total)
+    monkeypatch.setattr(service, "allocated_gib", lambda _home, _name: 12)
+
+    async def body(manager: VmManager) -> Any:
+        short_disk(manager, 0)
+        manager.env.allocated_gib = lambda _name: 12
+        manager.env.disk_total_gib = lambda: total
+        work_room = service.disk_room_of("M6", manager.env.db, lambda: "/lima", manager.env.admission.pending_disk)
+        seen: list[tuple[int, int | None]] = []
+        start = manager._start_assigned
+
+        async def booting(row: Any) -> None:
+            seen.append((manager.env.admission.pending_disk(), await work_room()))
+            await start(row)
+
+        manager._start_assigned = booting  # type: ignore[method-assign]
+        await manager._restart(stopped)
+        return seen, manager.env.admission.pending_disk(), await work_room()
+
+    seen, after, room_after = harness.run(body)
+    # during the boot: the growth (180 - 12) counts, so a second 60 GiB VM would not fit next to the work VM's 60
+    assert seen == [(168, 60)]
+    # after the restart the row is `running` and books its whole disk; nothing stays in flight
+    assert (after, room_after) == (0, 60)
+
+
 def test_the_pool_fills_only_what_the_disk_holds(harness: Harness) -> None:
     """A warm VM's disk is promised like any other: the refill starts no clone the disk room cannot hold."""
     harness.add_golden()

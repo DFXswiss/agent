@@ -700,8 +700,15 @@ class Pool:
         # one transaction (`Admission.lock`), so the work VMs never claim the same RAM meanwhile.
         self.slot_lock = env.admission.lock
         self.disk_reserved = 0
-        """GiB of the clones checked under `slot_lock` whose row does not exist yet (`VmManager._slot`): counted in
-        `disk_room_gib` until the row holds the disk."""
+        """GiB checked under `slot_lock` that the store's rows do not show yet (`VmManager._slot`): the disk of a clone
+        until its row holds it, the growth of a restart until it ends. Counted in `disk_room_gib` and, through
+        `Admission.pending_disk`, in the work VMs' disk room (`disk_in_flight`)."""
+
+    def disk_in_flight(self) -> int:
+        """GiB of workgroup VMs in flight that no row shows yet (`disk_reserved` and the pool VMs being filled): the
+        device's `Admission.pending_disk`, which every area's disk room counts (ADR-1085 D3; review 1 of #1306: a
+        restart's growth was invisible to the work VMs)."""
+        return self.disk_reserved + self.filling * self.env.settings.disk_gib
 
     async def disk_room_gib(self) -> int | None:
         """The disk a new workgroup VM may still be promised (`capacity.disk_room_gib`, ADR-1085 D3): the VM volume less
@@ -723,8 +730,7 @@ class Pool:
 
         rows = await records.disk_promised(self.env.db, allocated)
         other = (await self.env.other_usage()).disk_gib
-        in_flight = self.disk_reserved + self.filling * self.env.settings.disk_gib
-        return disk_room_gib(total, rows + other + in_flight)
+        return disk_room_gib(total, rows + other + self.disk_in_flight())
 
     async def missing(self, golden: GoldenRef | None) -> int:
         """Clones to start now: up to POOL_SIZE, at most 2 in flight, only into free slots."""

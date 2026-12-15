@@ -360,6 +360,8 @@ class VmManager:
         env.admission.pending = lambda: (
             self.pool.filling * vm_footprint_mib(env.settings.memory_mib) + self.reserved_mib
         )
+        # the disk in flight likewise: a restart's growth, a clone before its row (ADR-1085 D3, review 1 of #1306)
+        env.admission.pending_disk = self.pool.disk_in_flight
         env.admission.counters[SESSION] = self.active
         env.admission.store = env.db
         self._locks: dict[str, asyncio.Lock] = {}

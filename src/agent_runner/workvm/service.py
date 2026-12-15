@@ -628,13 +628,17 @@ class VolumeCheck:
             self.log("runner.workvm volume_restored")
 
 
-def disk_room_of(vm_class: str, db: Any, home: Callable[[], str]) -> Callable[[], Awaitable[int | None]]:
+def disk_room_of(
+    vm_class: str, db: Any, home: Callable[[], str], in_flight: Callable[[], int] = lambda: 0
+) -> Callable[[], Awaitable[int | None]]:
     """`Deps.disk_room_gib` of the device: the disk a new VM may still be promised (ADR-1085 D3,
     `vm.capacity.disk_room_gib`) - the volume of the workgroup VMs `home()` (its APFS container, which the volume of the
     slot homes shares) less the host reserve, less the disks of every workgroup VM, work VM and pool entry that is not
     deleted, also of a stopped one (a stopped workgroup VM with what it really allocated, `capacity.booked_disk_gib`, as
-    `Pool.disk_room_gib` counts it). None (no bound) on a device of a class that is not sold (M5): only the sold class
-    never overbooks the disk, so such a device holds as many VMs as before the packages."""
+    `Pool.disk_room_gib` counts it), less the workgroup VMs' disk in flight that no row shows yet (`in_flight`, the
+    device's `Admission.pending_disk`: the growth of a restarting VM whose row is still `stopped`, a clone before its
+    row). None (no bound) on a device of a class that is not sold (M5): only the sold class never overbooks the disk, so
+    such a device holds as many VMs as before the packages."""
 
     async def disk_room_gib_now() -> int | None:
         if vm_size.overcommit(vm_class):
@@ -646,7 +650,7 @@ def disk_room_of(vm_class: str, db: Any, home: Callable[[], str]) -> Callable[[]
 
         pool_disk = vm_size.disk_gib(POOL_CPUS, vm_class)
         promised = await vm_records.disk_promised(db, allocated) + await records.disk_in_use(db, pool_disk)
-        return disk_room_gib(total, promised)
+        return disk_room_gib(total, promised + in_flight())
 
     return disk_room_gib_now
 
@@ -694,7 +698,10 @@ def workvms_for(context: Any) -> WorkVms | None:
         )
         return found.balance_mib - device_admission.pending()
 
-    device_disk_room_gib = disk_room_of(config.vm_class, db, lambda: str(lima_home(context.host.env)))
+    # the workgroup VMs' disk in flight counts as well (`Admission.pending_disk`, set by the VM manager)
+    device_disk_room_gib = disk_room_of(
+        config.vm_class, db, lambda: str(lima_home(context.host.env)), lambda: device_admission.pending_disk()
+    )
 
     def shell_for(vm: WorkVm) -> VmShell:
         return VmShell(command, vm.slot, vm.lima_name)
