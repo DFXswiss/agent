@@ -75,9 +75,9 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "platform_join": lambda: OMIT,  # ADR-471: the organizations a platform device may still join
     "contexts": lambda: OMIT,  # ADR-111: the object limits; `size` of a chunk upload is accepted
     "central": lambda: OMIT,  # ADR-538 step P1: always provided by the central area (`agent_hub.central`)
-    "capacity_move": lambda: OMIT,  # ADR-631: only behind the gate `AGENT_HUB_CAPACITY_MOVE` (`agent_hub.capacity`)
+    "capacity_move": lambda: OMIT,  # ADR-631: always provided by `agent_hub.capacity` (no gate since ADR-1284)
     "queue_move": lambda: OMIT,  # ADR-953: always provided by `agent_hub.capacity` (the move of a stuck work start)
-    "outside_claims": lambda: OMIT,  # ADR-775 section 3: only with that gate and a log login (`agent_hub.loki`)
+    "outside_claims": lambda: OMIT,  # ADR-775 section 3: only with a log login (`agent_hub.loki`)
     "vm_class": lambda: OMIT,  # the device classes: always provided by the sessions area (`hub.device.vm_class`)
     "ci_retry": lambda: OMIT,  # CI-RETRY: always provided by `agent_hub.capacity` (the retry schedule of CI checks)
     "mac_bookings": lambda: OMIT,  # ADR-1106: only while the switch `mac_booking` is on (`agent_hub.macbooking`)

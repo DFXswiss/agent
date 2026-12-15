@@ -681,7 +681,7 @@ New audit actions: `auth.method_add`,
     it takes over the undelivered prompts, §4.6.3), which acts for the author of the first prompt it takes, else for the person the ended start was for (`triggered_by`), and whose `session_row` names `failover_of` with `model_outdated: true` - unless the ended start itself continued an earlier session (`failover_of` set, e.g. the successor of a session lost with its device):
     then the successor takes over its `failover_of` and pinned checkpoint, continues that session (listed in `failovers` with `from_session` = it, §6.1) and its row says `model_outdated: false` (a start the device already began may still run there briefly until it reconciles; its later reports are refused);
     a subagent accepted before the choice that still waits to start (`requested`) on such a device is ended the same way (`failed`) and not continued - on the parent's own device that device stops it at its next reconcile, at the earliest 60 s after the child was created (`FRESH_S`;
-    a start it already began may run on the access default until then), and the parent reads it `stopped` (its device answers `get_subagent_result` from its own store); on another device (ADR-631 §7, `AGENT_HUB_CAPACITY_MOVE` on) the parent's remote record takes the `failed`, so its waiting `subagent.request` fails with `upstream_error` and a read answers `failed`;
+    a start it already began may run on the access default until then), and the parent reads it `stopped` (its device answers `get_subagent_result` from its own store); on another device (ADR-631 §7) the parent's remote record takes the `failed`, so its waiting `subagent.request` fails with `upstream_error` and a read answers `failed`;
     either way the parent may ask again; audit `task.model {model_id}` (none for an unchanged value), the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions:
     the task's next main session runs on the new model (a running session keeps the model it is bound to, ADR-791, superseding ADR-641 §3), every subagent that names no model of its own on its next start
     (unless the task's owner set a model for their subagents, `settings.subagent_model_id`, which comes before the task's model, ADR-1032) (KONZEPT E-65, ADR-641 §1–3)
@@ -1173,11 +1173,8 @@ so a task whose chosen device is closed goes to another device and a workgroup w
 as changed): it is taken while it is eligible among all candidates (strain counts against it while another device is not strained), otherwise the decision is made among all
 candidates as without a choice.
 A stored choice counts only while the actor of the task's newest `task.placement` audit row holds the role `operator` (a `POST /v1/tasks` with a device writes that row as well), so a device a member stored before rule E-78 counts as no choice (`placement_offline` and `placement_full` are no longer given; kept as known reasons of stored tasks).
-Running sessions, their prompts and resumes, their subagents (which
-start on their parent's device) and their work VMs are not touched.
-With `AGENT_HUB_CAPACITY_MOVE` on (ADR-631 §7,
-§8.3 `child_elsewhere`) a closed parent device has no room for a new subagent: it starts on another device with room,
-and only with none on its parent's device, also a closed one.
+Running sessions, their prompts and resumes, their subagents and their work VMs are not touched.
+A closed parent device has no room for a new subagent (ADR-631 §7, §8.3 `child_elsewhere`; no gate since ADR-1284): it starts on another device with room, and only with none on its parent's device, also a closed one.
 
 **The load score and the order** (rule E-71, ADR-819; `agent_hub.scheduler.core`).
 Every device measures the CPU use
@@ -1282,7 +1279,7 @@ resume, a move off a failed or full device, a child elsewhere - only on a device
 left like any other that is not eligible), and while no device of the workgroup runs the model the task waits
 `device_outdated` (no waiting action).
 A subagent of a parent whose device has not announced `task.model` is refused
-until the device is updated or the model cleared: whatever `AGENT_HUB_CAPACITY_MOVE` says, the `subagent.request` is
+until the device is updated or the model cleared: the `subagent.request` is
 `denied` with `model_not_allowed` and no child is created, neither on the parent's device nor on another one (such a
 runner predates the remote children of ADR-631 §7).
 No candidate: task stays `scheduling` with reason `device_offline`, `load_unknown` (devices are online, hold the keys
@@ -1431,19 +1428,15 @@ processes never count the same room twice.
 With these terms the hub moves a task off a short device
 (§4.6.3, §4.6.5), places a new subagent on a device with room when its parent's device has none (§8.3,
 `child_elsewhere`) and hands a `test.run` or a CI check to a device with room (`13-work-vm.md` §12.2a).
-All of it
-only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1` (default off, until implementation step 5 of ADR-631 is
-merged); with the gate off an open release mark is still cleared (the job `capacity.rebalance`, the session's end)
-and the end of a session released before still completes its move, so switching the gate off strands no mark.
-One case moves whatever the gate says (ADR-953 decision 4, `agent_hub.capacity.stuck`): a work start in a device's
-fresh VM start queue that had waited longer than 600 s (before the runner's time-out of 900 s) moves its task - its newest main session on
+All of it always: the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone (ADR-1284, the owner's rule of 2026-12-15 that a bug fix never sits behind a switch), and a hub whose environment still sets it ignores it and names it once as retired.
+The queue rule of ADR-953 (decision 4, `agent_hub.capacity.stuck`) runs first in every round: a work start in a device's
+fresh VM start queue that had waited longer than 600 s (before the runner's time-out of 900 s), or longer than 60 s on a full device when another device is clearly less strained (ADR-1284), moves its task - its newest main session on
 that device - to a device with room, by the same release (a cut of the turn that waits for it, or a release between
-turns), unless the task moved within `MOVE_COOLDOWN` (30 minutes); the device state lists such a request also with the
-gate off and every hub sends `queue_move: {api: 1}`.
+turns), unless the task moved within `MOVE_COOLDOWN` (30 minutes); every hub sends `capacity_move: {api: 1}` and `queue_move: {api: 1}`.
 The audit row `task.queue_wait` records each request (`moving`)
 and, once per task and outcome within 30 minutes, why the task stays (`no_room`, `moved_lately`, `held`).
 A turn it
-cannot cut moves right after its end, also with the gate off (`move_after_turn` marked by its `held` row); a request
+cannot cut moves right after its end (`move_after_turn` marked by its `held` row); a request
 that went unanswered is not asked again for that session within 30 minutes.
 Since ADR-819 "room for a task" includes that the device is eligible for it by this scheduler (a fresh load
 score among the points), and among several devices with room the one with the lowest load score is the target; the
@@ -1456,11 +1449,10 @@ Main session `idle` → device delivers it; `suspended` → device
 resumes (`claude --resume`) then delivers (when the session's VM is gone, the runner restores it from its newest
 checkpoint on another VM first); `stopping`/`stopped`/`failed`, or a closed task (reopened) → the hub creates a new
 main session (depth 0, same task) on the scheduler's device, **on any device of the workgroup** - except while a move
-releases the session: its mark is open while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, or it is `stopping` with
-`device_short` and no person asked to stop it (`session.control` `stop`), whatever the gate says.
+releases the session: its mark is open, or it is `stopping` with
+`device_short` and no person asked to stop it (`session.control` `stop`).
 Then the prompt is
-held back and the session's end creates the next one on the device with room (below), so a cut turn is repeated also
-after the gate went off; after a person's stop the end creates no next session, so the prompt creates the next main
+held back and the session's end creates the next one on the device with room (below), so a cut turn is repeated; after a person's stop the end creates no next session, so the prompt creates the next main
 session at once.
 A prompt with `running_only: true` (ADR-706, the agent tool sends it for every prompt of a `channel`,
 e.g. a Telegram text) is the exception: the hub neither creates a main session nor reopens the task for it - no main
@@ -1519,9 +1511,7 @@ are still pending there, the hub creates the next main session at once, placed l
 follow-up's, without a new prompt; after a user's "Stop" or on a closed task they wait for the next follow-up
 (KOR-11).
 
-**A task that moves off a device short of room (ADR-631 §§3, 4; asked, refused and held back for an open mark only
-with `AGENT_HUB_CAPACITY_MOVE=1` - asked also without it when a work VM start that has waited 600 s in its device's queue - before the runner's own time-out of 900 s - moves its task to a device with room (ADR-953 decision 4, `agent_hub.capacity.stuck`), §4.6.2; with the gate off an open mark is still cleared, a session `stopping` for the move
-still holds its prompts back, and the end of a session released before still completes its move, §4.6.2).**
+**A task that moves off a device short of room (ADR-631 §§3, 4, and the queue rule of ADR-953 decision 4, `agent_hub.capacity.stuck`, §4.6.2; always, no gate since ADR-1284).**
 A task
 whose
 device is short (§4.6.2) and whose main session is `idle` or `suspended` - no subagent turn, no open operation, no
@@ -1669,8 +1659,7 @@ stays.
 - **Lost device.**
   Its later transitions for the session are refused, its registrations denied (H1), its events
   stamped after the move refused (E7); it gets `reconcile` and finds the session no longer listed.
-- **A device short of room (ADR-631; asked only with `AGENT_HUB_CAPACITY_MOVE=1`, or without it when a work VM start that has waited 600 s in its device's queue - before the runner's own time-out of 900 s - moves its task to a device with room (ADR-953 decision 4, `agent_hub.capacity.stuck`); a session cut before the gate went
-  off is still repeated).**
+- **A device short of room (ADR-631, and the queue rule of ADR-953 decision 4, `agent_hub.capacity.stuck`; always, no gate since ADR-1284).**
   A task also moves off a device that
   works but is short (§4.6.2) while another device has room: between its turns through the release of §4.6.3, and in
   the middle of a turn that waits for a work VM start by a **cut**.
@@ -3783,12 +3772,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     the hub accepts `quota.account_ref`, and `duplicates` names the owners whose `CK` the device holds and whose own subscription is an account that already is a subscription of one of their organizations (since ADR-818 the hub leaves that own subscription out of its decision;
     a runner that obeys access orders no longer reads the list, a runner before it skips that own subscription in its selection).; `vm_switch:[vm_id]` – the device's live workgroup VMs a member asked to switch to the newest golden now, oldest request first, until the VM is current or deleted; always present, so the runner knows the hub reads `upgrade`/`replaced_by` of `vm_state` (ADR-093 §5);
     `vm_switch_at:{vm_id:time}` – the time of each request; `vm_upgrade_version` (always 2) – the hub also reads the hold reason `checkpoint_impossible` and the hold field `checkpoint_at` (a runner reports `checkpoint_missing` without `checkpoint_at` to a hub without it; ADR-093 addendum HOT-24).
-    ADR-631 (a task moves off a device short of room, §4.6.2–§4.6.5; a move, a release request and a child placed on another device only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, except `failovers[].cut` and the release request of a task whose work VM start is stuck (ADR-953 decision 4, listed whatever the switch);
-    `parent_elsewhere`, `child_prompts`, `jobs` and `remote_children` are listed whatever the switch and list no child while no child was ever placed elsewhere): `outside_claims:{api:1}` (LOKI-02, ADR-775 §3) – sent while `AGENT_HUB_CAPACITY_MOVE` is on and the hub holds a login at the log store:
+    ADR-631 (a task moves off a device short of room, §4.6.2–§4.6.5; moves, release requests and children placed on another device always, no gate since ADR-1284;
+    `parent_elsewhere`, `child_prompts`, `jobs` and `remote_children` list no child while no child was ever placed elsewhere): `outside_claims:{api:1}` (LOKI-02, ADR-775 §3) – sent while the hub holds a login at the log store:
     the device claims every start or resume of a session on an ordered access outside the permitted one at `POST /v1/device/loki/claim` first; absent otherwise.
     `capacity_move:{api:1}` – the hub accepts the outbox items `session_release` and `child_prompt`, `jobs` of a `session_transition`, the reason `device_short` (no object kind `workspace`, no `workspace_copy` and no `/v1/device/ci-handovers` since the ADR-631 addendum of 2026-12-12: no test run or CI check is handed to another device),
-    and the runner sends them only to such a hub (`session_release` and the reason `device_short` also to a hub that sends `queue_move`); the hub sends it only from implementation step 5 on (behind `AGENT_HUB_CAPACITY_MOVE=1`, which stays off until then);
-    `queue_move:{api:1}` (ADR-953) - sent by every hub: it accepts `session_release` and the reason `device_short` and asks for the release of a task whose work VM start is stuck also with the switch off; the runner answers release requests with `queue_move` or `capacity_move` and takes nothing else of ADR-631 from `queue_move`;
+    and the runner sends them only to such a hub (`session_release` and the reason `device_short` also to a hub that sends `queue_move`); every hub of ADR-1284 sends it (the former switch `AGENT_HUB_CAPACITY_MOVE` is gone);
+    `queue_move:{api:1}` (ADR-953) - sent by every hub: it accepts `session_release` and the reason `device_short` and asks for the release of a task whose work VM start is stuck; the runner answers release requests with `queue_move` or `capacity_move` and takes nothing else of ADR-631 from `queue_move`;
     `sessions[].release:{reason:"device_short",within_s,cut,prompt_event_id?,requested_at}` – the hub asks the device to release this main session (`prompt_event_id` exactly with `cut: true`: the queue prompt of the turn to cut and repeat;
     `requested_at`: the hub's time and identity of the request, new for every new request after `busy`, after its timeout or after the session's next start), each `requested_at` answered once with `session_release` (05-runner.md §6.7);
     `sessions[].parent_elsewhere:true` with `child_prompts:[{operation_id,params_event_id,triggered_by}]` – a child the hub placed on this device for a parent on another device and its instructions the device has neither accepted nor refused yet, while their operation is `accepted` or `executing` (the `subagent.request` and the routed `subagent.instruct` operations;
@@ -4854,7 +4843,7 @@ the `subagent.request` with a sentence that names the model, the setting it came
 A child the hub placed on another device fails its request with the same sentence: the hub lists it to the parent's
 device with `remote_children[].setting_failure` `{model_id, reason}` (§6.1).
 While the requesting device has not announced `model.access_order`, a `subagent.request` whose child would take the
-setting is `denied` with `model_not_allowed` and no child is created, whatever `AGENT_HUB_CAPACITY_MOVE` says, and a
+setting is `denied` with `model_not_allowed` and no child is created, and a
 child placed on another device goes only to a device that announced it - the rule of the task's model (ADR-641,
 amendment 2026-12-12): such a runner gets no `child_model` (and does not name the
 model its request asked for), so it would start the child on another model.
@@ -4873,7 +4862,7 @@ names it as `executor_id` (null: the session's device executes it), so a client 
 of that author.
 Without such a pair, for a device of an organization (D-538-1) and for an
 older runner the session's device executes it as before; registration, rights and dedupe do not change.
-A task that moves (ADR-631, only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`): while a release mark of the task's
+A task that moves (ADR-631; no gate since ADR-1284): while a release mark of the task's
 main session is open, or the session is `stopping` with `device_short` and no person asked to stop it
 (`session.control` `stop`; after a person's stop operations are accepted, §4.6.3), every registration of the task's
 sessions fails with `503 unavailable`, `detail.reason` `device_short` and `Retry-After` - nothing is stored (no

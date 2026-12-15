@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -142,14 +141,9 @@ def test_the_attempt_after_a_refused_successor_takes_the_binding_over(keys: Keys
 
 @pytest.fixture
 def moves(keys: Keys, fleet: Fleet) -> Iterator[Moves]:
-    """The moves scene (`tests.platform.hub.capacity.test_moves`) on the scene of `keys`, with the hub's gate on."""
+    """The moves scene (`tests.platform.hub.capacity.test_moves`) on the scene of `keys` (no gate since ADR-1284)."""
     desk: Desk = keys.bill.meter.desk
-    found = Moves(desk, fleet)
-    state = desk.hub.app.state
-    original = state.hub
-    state.hub = replace(original, config=replace(original.config, capacity_move=True))
-    yield found
-    state.hub = original
+    yield Moves(desk, fleet)
 
 
 def test_the_next_session_after_a_cut_move_takes_the_binding_over(keys: Keys, moves: Moves) -> None:

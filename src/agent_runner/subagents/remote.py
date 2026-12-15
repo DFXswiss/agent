@@ -215,9 +215,8 @@ class _Op:
 
 def moving(desired: Mapping[str, Any] | None) -> bool:
     """Whether the hub sends `capacity_move` (contracts/changes/ADR-631.md). The runner takes it as its sign that the
-    hub accepts the item `child_prompt` and the field `jobs` and may place children elsewhere; this hub places children
-    elsewhere only behind `AGENT_HUB_CAPACITY_MOVE`, which stays off until implementation step 5 sends `capacity_move`
-    (`agent_hub.config`). Without it this area sends the hub none of them, starts no child for a parent elsewhere and
+    hub accepts the item `child_prompt` and the field `jobs` and may place children elsewhere; the hub of this tree
+    always sends it (ADR-1284, `agent_hub.capacity.device_state`). Without it (an older hub) this area sends the hub none of them, starts no child for a parent elsewhere and
     keeps no `operation.params` of other devices."""
     return isinstance((desired or {}).get("capacity_move"), Mapping)
 
@@ -288,8 +287,8 @@ async def keep(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent) -
     """The inbox consumer of this area (module docstring): the `operation.params` of a subagent request or instruction
     of another device, and the outputs and the turn marks (`MARK_REASONS`) of a remote child of this device, kept as
     received with the author's verified signing key. The `operation.params` only while the hub sends `capacity_move`
-    (`moving`): the runner's sign that the hub may place a child on this device (this hub does so only behind
-    `AGENT_HUB_CAPACITY_MOVE`, off until step 5 sends `capacity_move`)."""
+    (`moving`): the runner's sign that the hub may place a child on this device (the hub of this tree always does,
+    ADR-1284)."""
     from agent_runner.subagents.controller import existing  # noqa: PLC0415 - the controller imports this module
 
     header = event.header

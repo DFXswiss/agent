@@ -896,7 +896,7 @@ machine-id at first boot (cloud-init new instance-id).
   No fixed share per organization (the former, never
   built `WORKVM_ORG_RAM_SHARE` is dropped, ADR-075 addendum 2).
   A work VM still runs on the device of its session
-  (ADR-059 decision 11), but since ADR-631 (behind the hub's `AGENT_HUB_CAPACITY_MOVE`) a start that waits on a
+  (ADR-059 decision 11), but since ADR-631 (always since ADR-1284, which also moves a start on a full device after 60 s) a start that waits on a
   device short of room no longer only waits while another device has room: the hub moves the task there - a turn that
   waits for the start and has had no effect outside the platform is cut and repeated on that device (the waiting
   `workvm.request` or `browser.open` ends `failed` with `device_short`, an implicit start is cancelled; 05-runner.md

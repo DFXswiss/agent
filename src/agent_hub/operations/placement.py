@@ -1,8 +1,8 @@
 """Where the child of an accepted `subagent.request` starts (ADR-631 sections 1 and 7).
 
-Behind the hub switch `AGENT_HUB_CAPACITY_MOVE` (`HubConfig.capacity_move`; off: every child starts on its parent's
-device, as before) `device_for` chooses the child's device, in the registration's transaction, which already holds the
-global audit lock (`agent_hub.operations.register`), so two registrations never book the same room:
+`device_for` chooses the child's device - always: the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone (ADR-1284,
+the owner's rule of 2026-12-15 that a bug fix never sits behind a switch) - in the registration's transaction, which
+already holds the global audit lock (`agent_hub.operations.register`), so two registrations never book the same room:
 
 - a child of a test workgroup (ADR-112, `hub.wg_vm_policy.vm_per_task`) shares its parent's VM, made for their task
   alone, and always stays with its parent; so does a child of a task that holds a dedicated Mac (ADR-325: the Mac is

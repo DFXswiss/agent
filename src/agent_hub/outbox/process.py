@@ -338,12 +338,11 @@ def process(
     *,
     now: datetime,
     root_key: bytes,
-    capacity_move: bool = False,
     online_seconds: int = 30,
     read_log: ReadLog | None = None,
 ) -> Outcome:
-    """Apply one push in the caller's transaction (module docstring); `capacity_move` and `online_seconds` reach the
-    handlers through the push context (ADR-631), and so does the hub's `read_log` (the windows of read rows,
+    """Apply one push in the caller's transaction (module docstring); `online_seconds` reaches the handlers through
+    the push context (ADR-631), and so does the hub's `read_log` (the windows of read rows,
     `agent_hub.outbox.handlers_audit`)."""
     last = _position(connection, device)
     planned = plan(connection, device, items, last)
@@ -352,7 +351,6 @@ def process(
         device=device,
         now=now,
         root_key=root_key,
-        capacity_move=capacity_move,
         online_seconds=online_seconds,
         read_log=read_log,
     )

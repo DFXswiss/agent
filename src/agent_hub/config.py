@@ -72,7 +72,6 @@ LOKI_USER = "AGENT_HUB_LOKI_USER"
 LOKI_PASSWORD = "AGENT_HUB_LOKI_PASSWORD"
 LOKI_ACCESS_CLIENT_ID = "AGENT_HUB_LOKI_ACCESS_CLIENT_ID"
 LOKI_ACCESS_CLIENT_SECRET = "AGENT_HUB_LOKI_ACCESS_CLIENT_SECRET"
-CAPACITY_MOVE = "AGENT_HUB_CAPACITY_MOVE"
 COMMIT = "AGENT_HUB_COMMIT"
 CORE_REPOS_ORG = "AGENT_HUB_CORE_REPOS_ORG"
 CORE_REPO_ALIASES = "AGENT_HUB_CORE_REPO_ALIASES"
@@ -122,7 +121,6 @@ KNOWN_VARIABLES = frozenset(
         LOKI_PASSWORD,
         LOKI_ACCESS_CLIENT_ID,
         LOKI_ACCESS_CLIENT_SECRET,
-        CAPACITY_MOVE,
         COMMIT,
         CORE_REPOS_ORG,
         CORE_REPO_ALIASES,
@@ -131,9 +129,13 @@ KNOWN_VARIABLES = frozenset(
         GITHUB_APP_KEY,
     }
 )
-RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING"})
-"""Fixed numbers of what may run at once that no longer exist (ADR-075 addendum 2): set in an older configuration they
-are ignored - no start failure - and named once at the start (`HubConfig.retired`, `serve`)."""
+RETIRED_VARIABLES = frozenset(
+    {"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING", "AGENT_HUB_CAPACITY_MOVE"}
+)
+"""Settings that no longer exist: the fixed numbers of what may run at once (ADR-075 addendum 2) and the former gate of
+ADR-631 `AGENT_HUB_CAPACITY_MOVE` (a bug fix never sits behind a switch, owner rule of 2026-12-15, ADR-1284: the moves,
+the child placement and the release requests are always on). Set in an older configuration they are ignored - no start
+failure - and named once at the start (`HubConfig.retired`, `serve`)."""
 
 DEFAULT_PORT = 8788
 DEFAULT_DEVICE_ONLINE_SECONDS = 30
@@ -385,19 +387,6 @@ class HubConfig:
     """`AGENT_HUB_LOKI_URL`, `…_USER` (default `agent-hub`), `…_PASSWORD` and the optional pair
     `…_ACCESS_CLIENT_ID`/`…_ACCESS_CLIENT_SECRET`: the hub's read login at the log store for `loki.query` (ADR-775
     section 2); None = every log query is refused `upstream_error`, nothing is read."""
-    capacity_move: bool = False
-    """`AGENT_HUB_CAPACITY_MOVE` (`1`): the gate of ADR-631 - the hub sends `capacity_move`, lists release requests to
-    the devices and asks for the moves of `agent_hub.capacity`, places the child of an accepted `subagent.request`
-    on a device with room (`agent_hub.operations.placement.device_for`, called by
-    `agent_hub.operations.children.create_child`), so a device state may list `remote_children` and `child_prompts`
-    (default `0`: no release is asked and no operation refused, every child starts on its parent's device, and an open
-    mark holds no prompt back; a session `stopping` for a move that no person asked to stop still holds its prompts for
-    the next session; an open mark is still cleared - the job's `marks.expire`, the end's carry-over, which completes
-    the move of a session released before - so switching the gate off strands no mark). A test run or a CI check is
-    never handed to another device, whatever the gate says (ADR-631, addendum of 2026-12-12). Except the queue rule of
-    ADR-953 (`agent_hub.capacity.stuck`): whatever the gate says it asks for the release of a task whose work VM start
-    is stuck, computes the room after a turn it flagged and lists its own release requests to the device, and every
-    device state carries `queue_move`."""
     features: feature_file.Switches = feature_file.OFF
     """The feature switches of this hub's environment, from the versioned file `agent_hub/features.json` and the
     host of `AGENT_HUB_PUBLIC_URL` (ADR-906 section 11, `agent_hub.features`); a configuration built without the file
@@ -925,7 +914,6 @@ def load_config(
             environ, CONTEXT_CLOSED_DAYS, DEFAULT_CONTEXT_CLOSED_DAYS, _SECONDS_RE, MAX_CONTEXT_CLOSED_DAYS
         ),
         modes_test=_switch(environ, MODES_TEST),
-        capacity_move=_switch(environ, CAPACITY_MOVE),
         loki=_loki(environ),
         features=_features(public, features_path),
         commit=parse_commit(environ.get(COMMIT)),

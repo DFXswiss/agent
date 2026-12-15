@@ -1,10 +1,12 @@
 """ADR-953: a task whose work VM start is stuck (waited 600 s, before the runner's time-out of 900 s) moves to a device
-with room, also with the gate `AGENT_HUB_CAPACITY_MOVE` off; without room it keeps waiting, visibly; a task that
-moved lately stays.
+with room; without room it keeps waiting, visibly; a task that moved lately stays. ADR-1284: on a full device it moves
+from 60 s on.
 
 The scene of `test_moves` (ADR-631): the device `S` (here full: the start of the task waits in its queue) and the
-device `B` with room, with the hub's gate OFF. The job `capacity.rebalance`, the device state and the end of a released
-session run through the hub's real code; the device's answers are outbox items as the runner sends them.
+device `B` with room. `Rule.run` runs this rule alone - the round's clearing of overdue marks and `stuck.run` - so the
+general rule of ADR-631, which runs after it in every round of the job `capacity.rebalance` (no gate since ADR-1284),
+does not blur what this rule does; `full_round` runs the whole job. The device state and the end of a released session
+run through the hub's real code; the device's answers are outbox items as the runner sends them.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.capacity import marks, room, stuck
+from agent_hub.capacity import marks, rebalance, room, stuck
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.scheduler.core import Candidate, Capacity, Placement
 from agent_hub.sessions.effects import Effects
@@ -31,18 +33,25 @@ STUCK = stuck.STUCK_QUEUE_SECONDS + 1
 """A wait just over the stuck bound (600 s)."""
 
 
+class Rule(Moves):
+    """The scene of `test_moves`; a round runs the queue rule alone (module docstring)."""
+
+    def run(self) -> int:
+        rebalance.expire_overdue(self.context)
+        return stuck.run(self.context)
+
+    def full_round(self) -> int:
+        """A whole round of the job: the queue rule, then the general rule of ADR-631."""
+        return rebalance.run(self.context)
+
+
 @pytest.fixture
-def moves(world: World, fleet: Fleet) -> Iterator[Moves]:
-    """The scene of `test_moves` with the gate off (the production setting the owner's finding was made with)."""
+def moves(world: World, fleet: Fleet) -> Iterator[Rule]:
+    """The scene of `test_moves`, a round of the queue rule alone (`Rule`)."""
     desk = Desk(org_device_scene(world))
     desk.online(desk.scene.device, SHORT)
     desk.online(desk.scene.other_device, ROOM)
-    found = Moves(desk, fleet)
-    state = desk.hub.app.state
-    original = state.hub
-    state.hub = replace(original, config=replace(original.config, capacity_move=False))
-    yield found
-    state.hub = original
+    yield Rule(desk, fleet)
 
 
 def waits(moves: Moves, task: str) -> list[dict[str, Any]]:
@@ -56,9 +65,9 @@ def waits(moves: Moves, task: str) -> list[dict[str, Any]]:
 
 
 def test_a_stuck_start_on_a_full_device_moves_its_task_to_a_device_with_room(moves: Moves) -> None:
-    """Owner, 2026-12-11: the start of the task is stuck (waited 600 s) on `S` while `B` has room - with the gate off
-    the hub asks `S` to release the task's main session to `B`, lists the request to `S` (with `queue_move`, without
-    `capacity_move`), records it on the task, and the device's release moves the task: its next session runs on `B`."""
+    """Owner, 2026-12-11: the start of the task is stuck (waited 600 s) on `S` while `B` has room - the hub asks `S` to
+    release the task's main session to `B`, lists the request to `S`, records it on the task, and the device's release
+    moves the task: its next session runs on `B`."""
     task, session = moves.task()
     moves.queue(moves.short, task, waited=STUCK)
     assert moves.run() == 1
@@ -73,8 +82,7 @@ def test_a_stuck_start_on_a_full_device_moves_its_task_to_a_device_with_room(mov
         "to_device": moves.room.id,
     }
     listed = moves.state(moves.short)
-    assert "capacity_move" not in listed
-    assert listed["queue_move"] == {"api": 1}
+    assert (listed["capacity_move"], listed["queue_move"]) == ({"api": 1}, {"api": 1})
     assert [entry.get("release") for entry in listed["sessions"]] == [
         {
             "reason": "device_short",
@@ -192,9 +200,9 @@ def uncuttable(moves: Moves) -> tuple[str, str]:
     return task, session
 
 
-def test_a_turn_that_cannot_be_cut_moves_right_after_it_with_the_gate_off(moves: Moves) -> None:
-    """D1: the end of the turn asks for the release whatever the gate says, the flag goes, the request is recorded and
-    listed to the device."""
+def test_a_turn_that_cannot_be_cut_moves_right_after_it(moves: Moves) -> None:
+    """D1: the end of the turn asks for the release, also when the device is not short for ADR-631 any more; the flag
+    goes, the request is recorded and listed to the device."""
     task, session = uncuttable(moves)
     assert moves.run() == 0  # while the turn runs: no new request, no second row
     assert len(waits(moves, task)) == 1
@@ -235,21 +243,19 @@ def test_a_flag_of_the_rule_without_room_after_the_turn_is_cleared(moves: Moves)
     assert (moves.mark(session).requested_at, flag(moves, task)) == (None, False)
 
 
-def test_a_flag_the_gate_did_not_see_never_lifts_the_cooldown(moves: Moves) -> None:
+def test_a_flag_of_the_rule_never_lifts_the_cooldown_of_the_general_rule(moves: Rule) -> None:
     """D1: a flag of the queue rule left on a task (its turn ended without the after-turn path) does not let the
-    general rule of ADR-631 skip the cooldown once the gate is switched on."""
+    general rule of ADR-631 skip the cooldown in a whole round of the job."""
     task, session = uncuttable(moves)
     moves.desk.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", moves.now() - timedelta(minutes=10), task)
     moves.desk.transition(session, "idle")  # directly: no after-turn path
     moves.make_short()  # another task's slow start: the device is short for the general rule
-    with moves.gate(True):
-        assert moves.run() == 0
+    assert moves.full_round() == 0
     assert moves.mark(session).requested_at is None
     moves.desk.execute(
         "UPDATE hub.task SET move_after_turn = %s WHERE id = %s", moves.now() + timedelta(seconds=1), task
     )  # a flag of the general rule (no `held` row at or after it) still lifts the cooldown, as ADR-631 says
-    with moves.gate(True):
-        assert moves.run() == 1
+    assert moves.full_round() == 1
 
 
 def held_outcomes(moves: Moves, task: str) -> list[tuple[str, int]]:
@@ -314,8 +320,8 @@ def test_a_flag_set_at_the_very_start_of_its_turn_is_that_turns(moves: Moves) ->
 
 
 def test_a_marking_row_of_another_session_claims_no_flag(moves: Moves) -> None:
-    """A `held` row of another session of the task at the flag's time does not make the flag the rule's: with the
-    gate off the end of the turn moves nothing."""
+    """A `held` row of another session of the task at the flag's time does not make the flag the rule's: it is a flag
+    of ADR-631, and as the device is not short (no slow start in its queue) the end of the turn moves nothing."""
     task, session = moves.task(state="working")
     mark_flag(moves, task, new_id())
     moves.idle(session)
@@ -335,9 +341,9 @@ def test_the_race_of_a_flag_committed_after_the_end_of_its_turn(moves: Moves) ->
 
 
 def test_a_flag_of_adr_631_is_not_claimed_by_a_later_held_row(moves: Moves) -> None:
-    """D4 secondary: a flag the general rule set before (gate on at that time), then a `held` row of the queue rule at
-    a later moment (a turn it cannot cut; `COALESCE` keeps the older flag, so the rule writes no marking row): with the
-    gate off the end of the turn moves nothing."""
+    """D4 secondary: a flag the general rule set before, then a `held` row of the queue rule at a later moment (a turn
+    it cannot cut; `COALESCE` keeps the older flag, so the rule writes no marking row): the flag stays one of ADR-631,
+    so the end of the turn moves the task by ADR-631 (the device is short) and the rule records no `moving` row."""
     task, session = moves.task(state="working")
     moves.desk.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", moves.now(), task)
     moves.desk.hub.clock.advance(5)
@@ -347,8 +353,9 @@ def test_a_flag_of_adr_631_is_not_claimed_by_a_later_held_row(moves: Moves) -> N
     assert moves.run() == 0
     assert held_outcomes(moves, task) == [("held", STUCK)]
     moves.idle(session)
-    assert moves.mark(session).requested_at is None
-    assert flag(moves, task) is True  # a flag of ADR-631 stays for the gate, as before
+    assert moves.mark(session).target == moves.room.id
+    assert flag(moves, task) is False
+    assert held_outcomes(moves, task) == [("held", STUCK)]
 
 
 def test_the_moving_row_counts_only_the_flagged_turn(moves: Moves) -> None:
@@ -400,8 +407,8 @@ def busy_to_the_rules_cut(moves: Moves) -> tuple[str, str]:
 
 def test_a_busy_to_the_rules_cut_moves_the_task_right_after_the_turn(moves: Moves) -> None:
     """Review 1 of 557e54e7, D1: `settle` sets `move_after_turn`; the rule's `held` row at the answer's time marks it
-    as the rule's, so with the gate off the end of the turn asks for the release (the rule does not ask the same turn
-    again, `refused_cut`)."""
+    as the rule's, so the end of the turn asks for the release (the rule does not ask the same turn again,
+    `refused_cut`)."""
     task, session = busy_to_the_rules_cut(moves)
     moves.queue(moves.short, task, waited=STUCK)
     assert moves.run() == 0
@@ -438,18 +445,19 @@ def test_a_flag_of_an_earlier_turn_never_keeps_a_later_turn_from_being_marked(mo
     assert flag(moves, task) is False
 
 
-def test_a_busy_to_a_cut_of_adr_631_is_no_flag_of_the_rule(moves: Moves) -> None:
-    """A `busy` to a cut the general rule of ADR-631 asked (gate on, a slow start of 120 s) writes no `task.queue_wait`
-    row: the flag stays one of ADR-631, so with the gate off the end of the turn moves nothing."""
+def test_a_busy_to_a_cut_of_adr_631_is_no_flag_of_the_rule(moves: Rule) -> None:
+    """A `busy` to a cut the general rule of ADR-631 asked (a slow start of 120 s) writes no `task.queue_wait` row:
+    the flag stays one of ADR-631, whose end of the turn moves the task off the short device without a row of the
+    rule."""
     task, session = moves.task(state="working")
     moves.make_short(task=task)
-    with moves.gate(True):
-        assert moves.run() == 1
+    assert moves.full_round() == 1
     assert moves.mark(session).cut is True
     assert [status for _seq, status, _error in moves.answer(session, "busy")] == ["ok"]
     assert (flag(moves, task), waits(moves, task)) == (True, [])
     moves.idle(session)
-    assert moves.mark(session).open is False
+    assert (moves.mark(session).open, moves.mark(session).cut) == (True, False)
+    assert waits(moves, task) == []
 
 
 def test_a_round_that_overlaps_another_hub_process_writes_no_held_row(
@@ -622,19 +630,18 @@ def test_stuck_starts_of_a_full_device_are_early() -> None:
     assert [(item.task_id, item.early) for item in stuck.stuck_starts(roomy)] == [(late, False)]
 
 
-def test_the_job_runs_the_rule_with_the_gate_on_as_well(moves: Moves) -> None:
-    """With the gate on the rule runs first in the round and the general rule of ADR-631 finds the mark open."""
+def test_the_job_runs_the_rule_first_in_its_round(moves: Rule) -> None:
+    """In a whole round the rule runs first and the general rule of ADR-631 finds the mark open."""
     task, session = moves.task()
     moves.queue(moves.short, task, waited=STUCK)
-    with moves.gate(True):
-        assert moves.run() == 1
-        assert moves.state(moves.short)["capacity_move"] == {"api": 1}
+    assert moves.full_round() == 1
+    assert moves.state(moves.short)["capacity_move"] == {"api": 1}
     assert [detail["outcome"] for detail in waits(moves, task)] == ["moving"]
     assert moves.mark(session).target == moves.room.id
 
 
-def test_a_mark_of_the_general_rule_is_not_listed_with_the_gate_off(moves: Moves) -> None:
-    """With the gate off only the rule's own marks are listed (`marks.QUEUE_MARK_SQL`)."""
+def test_a_mark_of_the_general_rule_is_listed_like_the_rules(moves: Rule) -> None:
+    """No gate (ADR-1284): a mark of ADR-631 is listed to the device like one of the rule."""
     _task, session = moves.task()
     effects = Effects()
     with moves.desk.hub.pool.connection() as connection, connection.transaction():
@@ -650,6 +657,4 @@ def test_a_mark_of_the_general_rule_is_not_listed_with_the_gate_off(moves: Moves
             need_mib=4096,
         )
     assert moves.mark(session).open
-    assert [entry.get("release") for entry in moves.state(moves.short)["sessions"]] == [None]
-    with moves.gate(True):
-        assert moves.state(moves.short)["sessions"][0]["release"]["reason"] == "device_short"
+    assert moves.state(moves.short)["sessions"][0]["release"]["reason"] == "device_short"

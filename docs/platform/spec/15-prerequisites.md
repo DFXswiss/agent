@@ -322,7 +322,7 @@ packages that add them.
   - Where: session end (device, after a release request)
   - Class: `technical`
   - Why it is needed: the device was short of room while another device had room; the device released the session so that its task moves (ADR-631 §3, §6)
-  - Handling: the step the platform starts (E-05): the hub creates the next main session on the device with room, which restores the final checkpoint and takes the prompts not yet delivered (held back from the request on while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, and while the session is `stopping` for the move whatever the gate says;
+  - Handling: the step the platform starts (E-05): the hub creates the next main session on the device with room, which restores the final checkpoint and takes the prompts not yet delivered (held back from the request on, and while the session is `stopping` for the move;
     a cut turn is repeated, also after the gate went off) (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device;
     the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path), unless a person asked to stop the session (then none follows, 03-api.md §4.6.3); nothing to do
   - Started by: hub

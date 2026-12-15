@@ -35,11 +35,11 @@ notifies its author once (`prompt.waiting_for_device`). That session continues t
 state names the previous main session (`resume_from`) and the task's newest context checkpoint (`context`), which the
 runner restores before it resumes the agent (03-api.md section 4.6.3, ADR-072); only when no checkpoint can be used does
 the session start a new conversation, and the runner reports that. Replays answer the original `scope_seq` and session.
-**A task that moves** (ADR-631 sections 3 and 4, `agent_hub.capacity`): behind the gate `AGENT_HUB_CAPACITY_MOVE`, the
+**A task that moves** (ADR-631 sections 3 and 4, `agent_hub.capacity`; no gate since ADR-1284): the
 room of a task whose main session waits (`idle`, `suspended`) on a short device is computed before `append_events`
 (`rebalance.prepare`), and after `lock_task` the prompt asks the device to release the session (`rebalance.on_prompt`,
-which re-reads only the bookings). While a main session is released - its mark is open and the gate is on, or it is
-`stopping` with `device_short` and no person asked to stop it (`session.control` `stop`), whatever the gate says - a
+which re-reads only the bookings). While a main session is released - its mark is open, or it is
+`stopping` with `device_short` and no person asked to stop it (`session.control` `stop`) - a
 prompt is stored and routed to it as always,
 but the hub sends no hint and creates no session: the session's end creates the next one, which takes it. After a
 person's stop the end creates no next session, so a prompt creates the next main session at once.
@@ -919,9 +919,7 @@ def add_prompt(
             and task.state != "closed"
             # ADR-706: a `running_only` prompt to an ending main session is refused below, also while a move ends it
             and not (running_only and main.state in ENDING)
-            and rebalance.on_prompt(
-                connection, early, task, main, gate=context.config.capacity_move, effects=outcome.effects
-            )
+            and rebalance.on_prompt(connection, early, task, main, effects=outcome.effects)
         )
         if held:
             # ADR-631 section 3 step 1: the session is released for a move; its end creates the next session, which

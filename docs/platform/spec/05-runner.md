@@ -2298,7 +2298,7 @@ the relay's part defines.
    the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
    A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
    are let go: the Deliverer refuses it like every ending session, so no prompt is handed over after the decision; the hub
-   holds the task's new prompts back meanwhile (also after `AGENT_HUB_CAPACITY_MOVE` went off) and the next main session
+   holds the task's new prompts back meanwhile and the next main session
    takes them, after the cut turn it repeats, unless a person asked to stop the session (`session.control` `stop`): then its
    end creates no next session, so a prompt creates the next main session at once (03-api.md §4.6.3).
 
@@ -2778,8 +2778,8 @@ Deltas of different subscriptions are not merged.
 Until ADR-631 everything of a task stayed on the device of its main session except after a device failure (ADR-087).
 The hub now also moves a task off a device that works but is short of room while another device has room (03-api.md
 §4.6.2, §4.6.3, §4.6.5).
-Only while the hub sends `capacity_move` in the device state (it does so behind
-`AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 of ADR-631 is merged); before that the runner answers
+Only while the hub sends `capacity_move` in the device state (every hub of ADR-1284 does, the former hub switch
+`AGENT_HUB_CAPACITY_MOVE` is gone); to an older hub without it the runner answers
 nothing and sends nothing of this section - except that it answers the release request of a hub that sends
 `queue_move` (every hub from ADR-953 on: it asks only for the move of a task whose work VM start is stuck, decision
 4; nothing else of this section).
@@ -5512,8 +5512,8 @@ The device decides nothing (rule E-76); the hub decides every use.
   preference; full, not measured, of an older size or of an older golden, the child gets another VM of the workgroup
   (running with room, restarted, or new).
   That is the choice within its
-  parent's device; the device itself is the hub's (ADR-631 §7, only with `AGENT_HUB_CAPACITY_MOVE=1`): the parent's
-  device while it is not short and has room for the child, else a device with room, else the parent's device as
+  parent's device; the device itself is the hub's (ADR-631 §7, always since ADR-1284): the parent's
+  device while it has room for the child and is not strained, else the least strained device with room, else the parent's device as
   before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
   the scheduler's candidates and so has no room, and with the switch off a child starts on its parent's device also
   when it is closed; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
@@ -5625,8 +5625,7 @@ The device decides nothing (rule E-76); the hub decides every use.
   `get_subagent_result`.
 - Full session in every respect: own events, terminal, hooks, audit, metrics; visible in the web as a child (at any
   depth).
-- **A child on another device** (ADR-631 §7; the hub places one only while it runs with `AGENT_HUB_CAPACITY_MOVE`,
-  and lists it and takes its items whatever the switch): the hub may place the child on another device with room (the registration answers `child_elsewhere`).
+- **A child on another device** (ADR-631 §7; always since ADR-1284): the hub may place the child on another device with room (the registration answers `child_elsewhere`).
   The parent's device keeps
   it as `runner.remote_child`, not as a session row, so nothing of the above reaches it there
   (`subagents/remote.py`): the request succeeds with `{session_id}` once the hub lists the child started, and fails

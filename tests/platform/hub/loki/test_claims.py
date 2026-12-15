@@ -192,13 +192,10 @@ def test_a_session_that_is_not_the_devices_unknown_or_ended_is_not_found(logs: L
     assert claim(logs, session, logs.ops.device).status_code == 404
 
 
-@pytest.mark.parametrize(
-    ("capacity_move", "login", "sent"),
-    [(True, True, True), (True, False, False), (False, True, False), (False, False, False)],
-)
-def test_the_desired_state_asks_for_claims_only_with_moves_and_a_login(
-    capacity_move: bool, login: bool, sent: bool
-) -> None:
-    config = SimpleNamespace(capacity_move=capacity_move, loki=object() if login else None)
+@pytest.mark.parametrize(("login", "sent"), [(True, True), (False, False)])
+def test_the_desired_state_asks_for_claims_only_with_a_login(login: bool, sent: bool) -> None:
+    """The hub always places sessions of one task on several devices (ADR-631, no gate since ADR-1284): the claims
+    are asked for whenever the hub holds a login at the log store."""
+    config = SimpleNamespace(loki=object() if login else None)
     found = device_state.provide(SimpleNamespace(config=config))  # type: ignore[arg-type]
     assert found["outside_claims"] == ({"api": device_state.API} if sent else OMIT)

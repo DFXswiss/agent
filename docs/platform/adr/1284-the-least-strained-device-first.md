@@ -1,7 +1,7 @@
 # ADR-1284: When every device is strained, the least strained one takes the session
 
 Status: Accepted (2026-12-15; order of the task owner).
-Amends [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md), [ADR-819](819-one-load-score-per-device.md) section 4 and [ADR-953](953-free-memory-as-macos-counts-it-and-the-hub-moves-a-stuck-work-start.md).
+Amends [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md), [ADR-819](819-one-load-score-per-device.md) section 4, [ADR-953](953-free-memory-as-macos-counts-it-and-the-hub-moves-a-stuck-work-start.md) and [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) (its gate is removed).
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71)
 - Deviates from DESIGN.md: no
@@ -23,7 +23,7 @@ The hub's placement log of that day was not at hand for this change; the counter
 The only other path by which a full device wins a new session over one with 36 free slots is point 8: three start failures of the other device within 30 minutes (`failing(<n>)` in the placement log), which this decision leaves as it is.
 
 A second path ignores point 7 by design: the child of a `subagent.request` (ADR-631 section 7, `agent_hub.operations.placement`) stays on its parent's device while that device has room by its capacity warning and RAM, whatever its queue and slots.
-With the hub switch `AGENT_HUB_CAPACITY_MOVE` off, every child starts on its parent's device without any judgment, so the subagents of a task on the Mac mini all started there.
+With the hub switch `AGENT_HUB_CAPACITY_MOVE` off (its default, `HubConfig.capacity_move` false), every child started on its parent's device without any judgment, no task was moved off a short device by ADR-631, and no prompt was held for a move, so the subagents of a task on the Mac mini all started there.
 A third path is no new session at all: the work VMs of a session start on its own device (ADR-059 decision 11) and wait in its queue there.
 
 ## Decision
@@ -32,11 +32,15 @@ A third path is no new session at all: the work VMs of a session start on its ow
 2. A new session (`judge` with `strain`) is ordered by `room_key`, then by the stored load score, then by the device ID.
    While any eligible device is not strained, only such devices stay eligible (ADR-910) and the key is the same for all of them, so the order of ADR-819 is unchanged.
    When every eligible device is strained, a device with a free slot comes before a full one, one with RAM before one without, the shorter queue before the longer, whatever the scores.
-3. A child placed by the hub (behind `AGENT_HUB_CAPACITY_MOVE`) stays on its parent's device only while that device has room and is not strained; otherwise it goes to the first other candidate with room, the least strained first.
+3. A child placed by the hub stays on its parent's device only while that device has room and is not strained; otherwise it goes to the first other candidate with room, the least strained first.
 4. The targets of a move of ADR-631 (`agent_hub.capacity.room.eligible` without `strain`) keep the order of the scores: their own room test asks for the RAM the move needs.
-5. A work VM start waiting on a **full** device (no free VM slot and no ready pool VM) moves its task from 60 s on (`agent_hub.capacity.stuck.EARLY_QUEUE_SECONDS`, the runner's own alarm bound), not only from 600 s (ADR-953), with the gate `AGENT_HUB_CAPACITY_MOVE` on or off like the rule of ADR-953.
+5. A work VM start waiting on a **full** device (no free VM slot and no ready pool VM) moves its task from 60 s on (`agent_hub.capacity.stuck.EARLY_QUEUE_SECONDS`, the runner's own alarm bound), not only from 600 s (ADR-953).
    Its targets are only the devices with room for the task (ADR-631) that have a free slot or a ready pool VM and are strictly less strained than the full device (`early_candidates`, `strain_key`).
    Against flapping: 60 s of waiting, a target that is clearly better by that order, the move cooldown of ADR-631 (`marks.MOVE_COOLDOWN`), and nothing recorded before 600 s when no such target exists, so the rule of ADR-953 keeps its rows and its outcomes from 600 s on.
+6. **No switch** (the owner's rule of 2026-12-15 through the orchestrator, in its words: "a bug fix never sits behind a feature switch"; placing work on a full device while others have room is a bug).
+   The hub switch `AGENT_HUB_CAPACITY_MOVE` (`HubConfig.capacity_move`) is removed from every code path: the least loaded placement, a child leaving a strained parent device, the moves of ADR-631 off a short device (the job, the prompt path, the end of a turn), the held prompts and refused operations of a moving task, the release requests and `capacity_move: {api: 1}` in every device state, and the early moves of decision 5 are always on, in every environment.
+   A hub whose environment still sets the variable starts, ignores it and names it once as retired (`agent_hub.config.RETIRED_VARIABLES`); no operator has to do anything for it.
+   This amends ADR-631 (its gate), ADR-953 (its "whatever the gate says"), ADR-775 section 3 (`outside_claims` needs only the log login) and every older text that names the switch.
 
 The same day the owner decided the other half of the task through the orchestrator: „your part is the backward compatibility for older guests (a default size again, refuse size at once instead of hanging)“; that transition is recorded in the [ADR-1085 addendum of 2026-12-15](1085-vm-sizes-are-cpu-packages.md#addendum-2026-12-15-sessions-of-an-older-guest), as the owner's exception to rule E-84 for guests that cannot name cores.
 
@@ -51,5 +55,5 @@ The device class does not enter the key: the counters already say what a device 
 
 ## What stays open
 
-- With `AGENT_HUB_CAPACITY_MOVE` off, a child still starts on its parent's device, also a full one: the remote start of a child needs runners that take it (ADR-631 section 7), and switching the gate on is the operator's step; decision 3 applies only with the gate on.
+- A runner older than the remote children of ADR-631 section 7 ignores `capacity_move` and cannot start a child whose parent is elsewhere; the runner of this tree carries that code (implementation step 4, `agent_runner.subagents.remote`), so this is no switch of the hub, only the protocol field a runner reads (`agent_runner.subagents.remote.moving`).
 - A session that waits on a full device for its own session VM (placed, no VM yet) is placed again only after the device refuses it (`capacity_exhausted`, ADR-819 section 5 point 7); with decisions 1 and 2 no new session is placed on such a device while another has a free slot.

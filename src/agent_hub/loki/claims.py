@@ -3,8 +3,8 @@
 
 A device learns that a task read production logs (`logs_read` of the desired state) only with its next desired state,
 so a session of the task on another device than the one that ran the query could start or resume on an access outside
-the permitted one meanwhile. While the hub may place sessions of one task on several devices (`AGENT_HUB_CAPACITY_MOVE`)
-and holds a login at the log store, it says so in the desired state (`outside_claims`, `device_state`), and a device
+the permitted one meanwhile. The hub places sessions of one task on several devices (ADR-631, always since ADR-1284);
+while it holds a login at the log store, it says so in the desired state (`outside_claims`, `device_state`), and a device
 then claims every start or resume of a session on such an access here before it makes it:
 
 - under the lock of the log query's admission (`service.LOCK`), so a claim and an admission never interleave;

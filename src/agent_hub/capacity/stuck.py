@@ -4,7 +4,7 @@ moving or starting it).
 
 The device reports its VM start queue (VM-QUEUE, `hub.device_vm_queue`: each waiting request's task, size, age and
 reason) and nothing more is asked of it (E-71: the hub decides, the device reports). Every round of the job
-`capacity.rebalance` - with the gate `AGENT_HUB_CAPACITY_MOVE` on or off - this rule:
+`capacity.rebalance` this rule:
 
 - finds, on every online device with a fresh queue, the work starts (kind `work`, not a hold) that had waited longer
   than `STUCK_QUEUE_SECONDS` (600 s) when the device sampled them, while the request still waits in the queue it
@@ -26,14 +26,14 @@ reason) and nothing more is asked of it (E-71: the hub decides, the device repor
   an early start records nothing and is judged again next round, and from 600 s on by the rule below as before;
 - records the outcome as the audit row `task.queue_wait {device, waited_s, outcome, need_mib, to_device}` of the task
   (`record`): `moving` with every request (its target in `to_device`; the device state lists the request with the
-  session also while the gate is off, `marks.QUEUE_MARK_SQL`), and once per task and outcome within
+  session, `marks.listing`), and once per task and outcome within
   `marks.MOVE_COOLDOWN` `no_room` (no other device has room: the start keeps waiting, and the task says why),
   `moved_lately` (the task moved within the cooldown) or `held` (the task cannot move now: busy, bound to its device, a
   turn that cannot be cut, the round's bound, or its last request of this rule went unanswered within the cooldown -
   a runner without `queue_move`, `marks.UNANSWERED_QUEUE_SQL`);
 - a turn that cannot be cut gets `move_after_turn` (`rebalance._cut`); its `held` row is then written whatever the
   once-per-cooldown bound (`record(force=True)`) and marks the flag as this rule's (`marks.QUEUE_FLAG_SQL`), so the end
-  of the turn asks for the release whatever the gate says and records it (`after_turn_moving`), or clears the flag
+  of the turn asks for the release whether the device is short and records it (`after_turn_moving`), or clears the flag
   without room (`rebalance.prepare_after_turn`, `after_turn`).
 
 Limit (ADR-953 decision 4 item 7): the hub sees a request only while it waits in the reported queue - it judges it in
@@ -250,7 +250,7 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
 def busy_cut(connection: Connection, task: TaskRow, session_id: UUID, device_id: str, now: datetime) -> None:
     """The device answered `busy` to a cut (`marks.settle`, which set `move_after_turn` at `now`): when the cut was
     this rule's (`marks.QUEUE_MARK_SQL`), its `held` row at `now` marks the flag as the rule's, so the end of the turn
-    moves the task whatever the gate says (`rebalance.prepare_after_turn`); the wait is that of the request's `moving`
+    moves the task whether the device is short (`rebalance.prepare_after_turn`); the wait is that of the request's `moving`
     row plus the time since."""
     row = connection.execute(
         f"SELECT {marks.QUEUE_MARK_SQL}, (SELECT (a.detail->>'waited_s')::bigint FROM hub.audit a"
