@@ -1262,6 +1262,23 @@ describe('the page', () => {
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
   });
 
+  it('names the address of every opened record, or that it is unknown', async () => {
+    const t = await fullWorld();
+    mount(t, ALL, '/subscriptions/all');
+    await openedSections();
+    toggle(category('workspace'), true);
+    toggle(category('view'), true);
+    const email = (key: string) => within(account(key)).queryByTestId('subscriptions.account.email');
+    // the own subscription with the address of its account
+    expect(email(id(2))).toHaveTextContent('claude@example.com');
+    expect(email(id(2))).toHaveAttribute('data-known', 'yes');
+    // a record that names none says so
+    expect(email(id(4))).toHaveTextContent('e-mail unknown');
+    expect(email(id(4))).toHaveAttribute('data-known', 'no');
+    // one that does not verify says nothing of its address
+    expect(email(id(7))).toBeNull();
+  });
+
   it('shows on its levels everything the removed table showed, and "Log in now"', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');

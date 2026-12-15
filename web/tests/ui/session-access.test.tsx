@@ -252,13 +252,16 @@ describe('the line of every branch, as the tool says it too', () => {
 });
 
 describe('a record of the reader', () => {
-  it('is named as "My subscriptions" names it', async () => {
+  it.each([
+    ['with the address of its account', SUBSCRIPTION.email, 'Team (claude@example.com)'],
+    ['saying that its address is unknown', null, 'Team (e-mail unknown)'],
+  ])('is named as "My subscriptions" names it, %s', async (_case, email, name) => {
     const t = await credWorld();
     setPhase(t.store, 'unlocked');
     const at = '2026-12-04T09:00:00.000Z';
     const row = { id: SUB, owner_id: t.me.id, primary: false, version: 1, epoch: 1, reading: null };
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [{ ...row, created_at: at, updated_at: at }] }));
-    const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name: 'Team' }, { id: SUB });
+    const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, email, name: 'Team' }, { id: SUB });
     t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
     const block = { ...SERVED, decision: decision(candidate(40, { subscription_id: SUB })) };
     const detail = { status: 'ready' as const, code: null, children: [], subscriptions: sessionSubscriptions(block)! };
@@ -266,7 +269,7 @@ describe('a record of the reader', () => {
     mount(t, [{ path: '/', element: <SessionAccess session={MAIN} /> }], '/');
     await waitFor(() =>
       expect(screen.getByTestId('session.access')).toHaveTextContent(
-        'Runs on Team – 40% free, the most of the subscriptions it may use.',
+        `Runs on ${name} – 40% free, the most of the subscriptions it may use.`,
       ),
     );
   });
