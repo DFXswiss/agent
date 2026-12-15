@@ -72,6 +72,7 @@ production the operator decides the next attempt, and every attempt needs the tw
 - #: 5
   - Step: `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files except those with the header `-- transaction: none` in one transaction
     Then, after its commit, each pending file whose header holds `-- transaction: none` outside a transaction, statement by statement (an index built concurrently, which blocks no writer of its table; under the advisory lock `OUTSIDE_LOCK`, `objid = 742180105`, which the run takes before its transaction and holds to its end, each statement with the 60 s lock timeout).
+    A second run started meanwhile waits for that lock up to the lock timeout (60 s), also while the first one builds its indexes, applies nothing in that time and then ends `failed lock`; run it again once no backend holds `OUTSIDE_LOCK` any more.
     Migration `20261214164819_routing_indexes` builds five indexes this way, three of hub.audit and two of hub.session_transition.
     In the measurement of its pull request (12 million audit rows, 10 GB; 5.4 million transitions, 402 MB; cold) the first four took 6.4 s, 6.4 s, 1.7 s and 0.8 s, and the file with them 10.5 s; each build of hub.audit reads the table about twice.
     The fifth, `audit_task_action`, was added later and measured on another copy (12 million audit rows in 5.5 GB; cold): 3.4 s, where `audit_session_action` took 2.8 s, so expect about as long as each other build of hub.audit.

@@ -480,6 +480,53 @@ def test_the_lock_of_the_migrations_outside_a_transaction(migrated_db: HubDataba
     assert _index(migrated_db, "principal_created_outside") is not None
 
 
+def test_a_run_waits_for_another_runs_outside_lock_before_its_transaction(
+    migrated_db: HubDatabase, tmp_path: Path
+) -> None:
+    """Every run takes OUTSIDE_LOCK before its transaction, also with only files inside a transaction pending or
+    nothing pending: while another session holds it, the run ends `failed lock` at its timeout and applies nothing, so
+    it can never commit its transaction and then find a file outside a transaction that another run is building."""
+    directory = _copy_migrations(tmp_path / "m")
+    (directory / f"{ID}_inside.sql").write_text("ALTER TABLE hub.principal ADD COLUMN waiting_note text NULL;\n")
+    with psycopg.connect(**{**migrated_db.admin_params, "dbname": migrated_db.name}, autocommit=True) as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (migrate.OUTSIDE_LOCK,))
+        # a file inside a transaction pending
+        assert run_migrate(migrated_db.migrate_env(), directory=directory, lock_timeout_ms=300) == ("failed lock", 1)
+        assert ID not in [row[0] for row in _versions(migrated_db)]
+        # nothing pending
+        assert run_migrate(migrated_db.migrate_env(), lock_timeout_ms=300) == ("failed lock", 1)
+        holder.execute("SELECT pg_advisory_unlock(%s)", (migrate.OUTSIDE_LOCK,))
+    assert run_migrate(migrated_db.migrate_env(), directory=directory) == (f"applied {COUNT + 1}", 0)
+
+
+def test_a_run_that_waits_for_the_outside_lock_holds_no_snapshot(migrated_db: HubDatabase) -> None:
+    """The waiting run asks with `pg_try_advisory_lock` on its autocommit connection: between two asks it is idle,
+    outside a transaction and without a snapshot, so it holds back no index build of the run it waits for."""
+    samples: list[tuple[str, object]] = []
+    results: list[tuple[str, int]] = []
+    with psycopg.connect(**{**migrated_db.admin_params, "dbname": migrated_db.name}, autocommit=True) as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (migrate.OUTSIDE_LOCK,))
+        run = threading.Thread(
+            target=lambda: results.append(run_migrate(migrated_db.migrate_env(), lock_timeout_ms=3000))
+        )
+        run.start()
+        waiting = (
+            "SELECT state, backend_xmin FROM pg_stat_activity"
+            " WHERE query LIKE '%pg_try_advisory_lock%' AND pid <> pg_backend_pid()"
+        )
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and not any(state == "idle" for state, _xmin in samples):
+            row = holder.execute(waiting).fetchone()
+            if row is not None:
+                samples.append((str(row[0]), row[1]))
+            time.sleep(0.01)
+        holder.execute("SELECT pg_advisory_unlock(%s)", (migrate.OUTSIDE_LOCK,))
+        run.join()
+    assert results == [(f"unchanged {COUNT}", 0)]
+    assert {state for state, _xmin in samples} <= {"idle", "active"}  # never `idle in transaction`
+    assert [xmin for state, xmin in samples if state == "idle"][:1] == [None]
+
+
 def test_a_recorded_only_file_outside_a_transaction_is_recorded_without_running(
     migrated_db: HubDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
