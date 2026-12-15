@@ -2090,8 +2090,9 @@ them - and no two writers of this release wait for each other in a circle.
 Where the database still ends a transaction
 for a deadlock or a serialization failure (only beside the previous hub code during a rollout or after a rollback,
 which takes the triggers' locks after its audit row or its task's row), and where the trigger refuses what the route's
-check missed, the fields route, the create of a task with a topic and the start of keys answer `409 conflict` with
-`detail.reason` `hierarchy`, never a failure; the request may be sent again.
+check missed, the fields route, the start of keys and every inserter of a task - the create of a task with or without
+a topic, and the registration of a `person.request` after its one retry of a deadlock (§4.6.12) - answer `409
+conflict` with `detail.reason` `hierarchy`, never a failure; the request may be sent again.
 What serializes: hierarchy requests of
 one workgroup among themselves; requests with `topic_id` or `parent_id`, creates with a topic and starts of keys of
 one organization among themselves - in both switch states (switched off only `topic_id` of the fields route and of a
@@ -2208,6 +2209,159 @@ Its share of the App's budget (ADR-1137 section 3): one pass every 150 s with at
 It runs only while the guard is `ok`: below 1,000 remaining points (`slow`) and while `throttled` it sends nothing and yields the budget to the pull reader, read again before every pull request.
 
 **Audit:** the read appends `read.task.glance`.
+
+#### 4.6.12 The rank and the boards (WM-05, ADR-906 §3)
+
+Every route of this section belongs to the feature `work_management` (§4.1): while it is off the route does not
+exist (`404 not_found`, and `POST /v1/tasks/rank` is answered like any other path under `/v1/tasks/` the hub does not
+have), the task field `rank` is `400 request_invalid` at `/rank`, `order=rank` of the task list is `400` at `/order`,
+the event kind `board.profile` is refused like a kind the hub does not have.
+The
+rank itself is the hub's for every writer whatever the switch says, and it is hub-internal in both states: no answer,
+audit detail, frame or cursor names a rank.
+Reading needs org:member, configuring org:admin
+(ADR-906, open decision D-906-2), a move `task:write` on each moved task.
+
+- Endpoint: `GET /v1/orgs/{org}/topics/{topic}/boards`
+  - Right: org:member
+  - Body / response: `?archived=true` → `{boards:[board], live, archived}`: the topic's live boards by position (with `archived` the archived ones as well; at most 50, the stored bound), and the computed default board first while the topic has no live stored board; `live` and `archived` are the hub's numbers of its live and archived stored boards
+- Endpoint: `GET /v1/orgs/{org}/boards/{board}`
+  - Right: org:member
+  - Body / response: → `{board}`.
+    `{board}` is a board's ID or `default-<topic ID>`, the computed default board of a topic without a live stored board (`404` once it has one; any other text `404` too, judged by its length first).
+    `board {board_id, topic_id, computed, mode, swimlane, position, version, created_by, created_at, updated_by, updated_at, archived_at, columns:[{column_id, statuses, wip_max, archived_at}], unmapped}`: every stored column in its order; `statuses` the status keys a column shows (a default status by its category, any other status by its ID) in the order of the topic's workflow;
+    `unmapped` the live statuses no live column shows.
+    The computed board: mode `kanban`, no swimlane, one column per live status of the topic's workflow, named by its status key, version 0
+- Endpoint: `PUT /v1/orgs/{org}/boards/{board}`
+  - Right: org:admin
+  - Body / response: `{expected_version, topic_id?, mode, swimlane, columns:[{column_id, statuses, wip_max?, archived?}]}` → `{board}`: the whole configuration under a client-chosen UUIDv7.
+    A new column's `column_id` is a client-chosen UUIDv7 in canonical form (`400` at `/columns/<i>/column_id` otherwise).
+    `expected_version` 0 creates the board (`topic_id` required, a topic of the organization, else `400` at `/topic_id`; it never changes); otherwise the stored version (`409 version_conflict`, `detail.expected`).
+    Every stored column is named in its order (`400` at `/columns`); a column is archived by `archived: true`, its statuses then stand in no column, and an archived column stays archived (`400` at its `archived`).
+    A status key is a live status of the topic's workflow and stands in at most one live column (`400` at `/columns/<i>/statuses/<j>`); a default status named by its ID is stored as its category.
+    At most 10 live columns (`413 quota_exceeded`, scope `board`), 50 stored (the body's bound), and 10 live, 50 stored boards per topic (`413`, scope `topic`).
+    An archived board is restored first (`409 conflict`, `archived`).
+    The same body again changes nothing
+- Endpoint: `POST /v1/orgs/{org}/boards/{board}/archive`, `…/unarchive`
+  - Right: org:admin
+  - Body / response: `{}` → `{board}`: an archived board keeps its columns and map; a topic whose last live board is archived has the computed default board again; restoring needs room among the topic's live boards (`413`, scope `topic`)
+- Endpoint: `GET /v1/orgs/{org}/boards/{board}/view`
+  - Right: org:member
+  - Body / response: `?lane=&query=&tz=` → `{board, columns:[{column_id, statuses, wip_max, count, wip_count, over_limit, cards}], summary:{total, by_category}, readers, lanes?, lanes_total?}`:
+    the board the hub computes over the tasks of its topic in the workgroups the caller reads - each live column by position with its first ten cards by rank (task rows), `count` (the hub's number of its cards the caller reads under the request's filters), `wip_count` (the hub's number of all tasks of the topic in the column, in every workgroup and without the request's filters:
+    the same for every reader, the exception of a bound of ADR-906 §12, invariant 2 - a number, never a task) and `over_limit` (`wip_count` above `wip_max`: a mark, never a refusal, the same for every reader); `readers` the per-reader parts of every card (§4.6);
+    `lanes` the first ten lanes of the board's swimlane and `lanes_total` the number of all (absent without a swimlane).
+    `lane` filters to one lane: `none`, an urgency code, or an ID in its canonical form of 36 lower-case characters (`400` at `/lane` for any other value, an ID in upper case too, or a board without swimlane); `query` and `tz` are the hub part of a query (§4.18) as the task list takes them, without an order (`400` at `/query/order`)
+- Endpoint: `GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards`
+  - Right: org:member
+  - Body / response: `?lane=&query=&tz=&cursor=&limit=` (1-200, default 50) → `{tasks, readers, next_cursor, total}`: one live column's cards by rank, a page after the cursor; `total` the column's count under the same filters; a column the board does not show `404`.
+    The cursor names the page's last card, never a rank, and the next page starts after the place that card holds when it is asked for; a cursor whose task is no task of the organization the caller reads is `400` at `/cursor`, like any cursor out of form
+- Endpoint: `GET /v1/orgs/{org}/boards/{board}/lanes`
+  - Right: org:member
+  - Body / response: `?query=&tz=&cursor=&limit=` → `{lanes:[{key, count}], next_cursor, total}`: every lane of the swimlane with its number of cards, largest first, then by key, the lane `none` (the cards without a value) last; `total` the number of all lanes; a board without swimlane answers none
+- Endpoint: `POST /v1/tasks/rank`
+  - Right: task:write on each moved task
+  - Body / response: `{task_ids (1-100, in their new order), before_task_id | after_task_id}` → `{tasks:[task_row]}`, the moved tasks in the order named (no rank): the tasks of one organization (`400` at `/task_ids` otherwise, and for a task named twice or the anchor among them) placed before or after the anchor in one transaction; a task the caller reads but may not write `403 forbidden`;
+    a task or an anchor the caller cannot read `404 not_found` like an unknown one; nothing is moved then.
+    Tasks already standing there in that order change nothing
+
+**The rank.**
+The rank (`hub.task.rank`) is the task's position in the one order of its organization:
+base-36 digits compared byte by byte, at most 40 characters, never ending in `0`.
+It is hub-internal: no answer, audit detail, frame or cursor names a rank, so neither a rank nor the distance between
+two ranks reaches a client (ADR-906 §12, invariant 2); a client reads the order - a list ordered by rank - and moves by
+anchor.
+Every task has one from its insert
+on (the trigger `task_rank_assign`): a new task's rank is a head, ten base-36 digits and `i`, the moment of its insert in microseconds since 1970 plus its organization's offset,
+and where that does not pass its organization's last head one above it, the offset rising by the difference (`hub.task_counter.rank_last` and `rank_offset`, the
+organization's own source, exported and restored with it); the existing tasks were ranked by their creation.
+So no rank depends on another organization, and after a jump of the source ahead of the clock (a restore onto a clock behind, an explicit head written from outside; no route brings that about) the heads follow the clock again from the next create on.
+A head written from outside the hub's moves - a restore, a statement with an explicit rank - raises the organization's source in the same trigger, so after a restore the next create and a move to the end are answered as before and the new task stands last.
+From the last head on (the year 2085, also for a source at the type's maximum), and when a create's head is held already by a task a writer stored bypassing the trigger, `POST /v1/tasks` and the registration of a `person.request` are `409 conflict` with `detail.reason` `rank` (the request may be sent again).
+Every head is a fixed boundary: a move takes its rank right after its lower neighbour and below the next head above it, and a spread shifts only moved tasks between two neighbouring heads.
+A move's gap lies between the tasks the mover reads, and a person's move appends three digits of the moved task's own ID to the midpoint, so where the moved task stands among the tasks the mover reads depends on nothing the mover cannot read.
+So a new task, committed or still in flight, stands after every task that stood before it when it took its value; a move "to the end" (after the last task the mover sees) stands before a create that commits later.
+`PUT /v1/tasks/{task}/fields` takes the write-only `rank {before_task_id | after_task_id}`: the anchor is a task of the
+organization the caller reads, not the task itself (`400` at `/rank` otherwise, invariant 2); with `status_id` or
+`status` in the same request it is the drop of a card on a board, applied whole or not at all; the answer is the task
+row (without a rank), and the audit row `task.fields` names the move as `rank` `moved` with its anchor
+(`before_task_id` or `after_task_id`) where the anchor stands in the task's own workgroup - every reader of the row
+reads it then -, else without one.
+A task already in that place keeps its rank.
+When the
+midpoint of a gap would be longer than 40 characters the hub shifts up to 1600 neighbours above the gap upwards (where
+the band up to the next head has no room, from the gap's lower end downwards) by one fixed distance until the first
+with room behind it, in the same transaction, keeping their order, and the moved tasks take ranks in the widened gap
+(the shortest rank of each of equal parts where the midpoints do not fit), so a move of several tasks fits whenever
+the gap holds as many ranks.
+Which neighbours the run takes, and whether a move needs a spread at all, depends on every task of the band, readable
+or not (a readable task further up is shifted exactly when the tasks before it stand packed), so nothing a reader can
+fetch depends on it: a shifted neighbour - also one the caller cannot read - gets no audit row and no frame, nothing a
+client reads of it changes, and the answer names none; its overwritten rank is kept in `hub.row_history` (trigger
+`task_history_rank`), which no route answers.
+Every move request that changes a rank writes exactly one spread row - `task.rank` with `cause` `spread` on its
+(first) moved task, `shifted` the number of neighbours shifted, 0 without a spread - as the last of its audit rows,
+spread or not, and no list answers it (§4.11); so the number of the audit chain's rows a move writes, and where they
+stand, depend on the moved tasks alone.
+A move is refused (`409`, `rank`) when the 1600 neighbours on each side of its gap stand packed, readable or not: a
+bound the hub accepts (ADR-906 §3).
+A gap
+without room, and a deadlock with a writer of a neighbour's row (also of a request of the fields route that names
+`rank` and no field of the hierarchy or the keys), are `409 conflict` with `detail.reason` `rank`; nothing
+moves.
+A change of the rank tells no watcher (ADR-906 §9: the field is not `notifies`).
+The task list orders by it with
+`order=rank` (ascending; its cursor `next_before` names the page's last task, never a rank, and the next page starts
+after the place that task holds when it is asked for; a cursor whose task is no task of the workgroup is `400` at
+`/before`); the children of a task by rank
+are the list with the query `parent = <task>` and `order=rank`.
+
+**Concurrent writes.**
+Only a move takes the organization's advisory lock of its ranks (`agent_hub.boards.ranks.RANK_LOCK`), place 2b of
+the one lock order (`agent_hub.workitems.store.LOCK_ORDER`, after the tree lock and the keys lock, before the base's
+order and the audit lock): the fields route for a request that names `rank` (after the right is checked without a
+lock, before the task's row) and `POST /v1/tasks/rank` before the rows it moves.
+So every gap is read as the previous move left it and no two moves take one rank.
+No insert takes it: the trigger `task_rank_assign` gives a new task its head on the row of its organization's task
+counter, which the insert locks already, and a move never takes a rank at or above the next head above its gap.
+A create of a task and the registration of a `person.request` therefore wait for no move, in either state of the
+switch, and close no circle with a writer that takes the audit lock first - the previous hub code included; creates of
+one organization still follow each other from their insert to their commit on the row of its task counter, as before
+this release.
+Should the database still end one of them for a deadlock or a serialization failure (the registration after its one
+retry), the answer is `409 conflict` with `detail.reason` `hierarchy` (§4.6.9), never a failure; `POST /v1/tasks/rank`
+answers one with `rank`.
+A write of other fields takes no rank lock and waits for none; the write routes of work logs (§4.6.10) take none
+either.
+Every write of a board, and the change of a board with a status that goes, takes the organization's lock of its
+configuration first (the lock of §4.6.7), so a board is judged against the topic's workflow as the last change of
+either left them.
+What serializes: the moves of one organization among themselves; the configuration writes of one organization among
+themselves, as before.
+
+**A status that goes.**
+When an admin archives a status (`PUT …/workflows/{workflow}`) or gives a topic another
+workflow (`PUT …/topics/{topic}/workflow`), the same transaction ends every row of a board's map that names a status
+that goes and maps the status that takes over its tasks to the same column where the board shows it in no column, with
+an audit row `board.remap` (`cause` `status_archived` or `workflow_change`, `ended`, `added`) on each changed board under
+the admin; each changed board gets its next `version`, so a `PUT` with the version before is `409 version_conflict`.
+A card stands in the column of the status its task's stored configuration gives it
+(`hub.board_status_key`), also while the task waits for the job `workflows.moves`.
+
+**Audit:** `board.put` (`topic_id`, `version`, `mode`, `swimlane`, `columns`, `created`), `board.archive`,
+`board.unarchive`, `board.remap` on the organization, target the board; `task.rank` (`cause` `moved` with the anchor
+where it stands in the task's workgroup, or `spread` with `shifted`, one per move request, never listed) on the task; `task.fields` gains `rank` `moved`,
+`before_task_id` and `after_task_id`.
+No audit detail names a rank.
+The reads append `read.org.topic.boards`,
+`read.org.board`, `read.org.board.view`, `read.org.board.column.cards` and `read.org.board.lanes`.
+
+**The sealed names.**
+`board.profile` (org scope, an admin's, `ref` the board ID) holds `{name, columns: {<column ID>:
+name}, quick_filters: [{id, name, query, pinned}]}`: names of 1-60 characters on one line, at most 50 columns and 10
+quick filters of at most 2000 characters each (the largest body stays far below the event size limit, invariant 9).
+The
+hub never reads it; a quick filter is stored here (WM-05), edited by WM-19 and applied by WM-20.
 
 ### 4.7 Operations (read-only for browsers)
 
@@ -2697,6 +2851,20 @@ Follow-up requests
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit
+
+**Rows no list answers.**
+Neither list - nor the device's audit read of a workgroup for a process analysis (§6.1) - answers the rows `task.rank`
+with `cause` `spread`: the one spread row of each move request of the hub-internal rank (§4.6.12,
+`agent_hub.audit.query.HIDDEN`), whose `shifted` depends on tasks the reader may not read (ADR-906 §12, invariant 2).
+The row is kept like every other (invariant 5): in the chain, in `…/audit/verify`, which recomputes the whole chain at
+the hub (a client receives no hash field and verifies no chain of its own), and in the export.
+Rows that no list answers exist already: a row without an organization whose actor is the hub or a device
+(`invite.release`, `relay_grant.put`) reaches neither list.
+`seq` is the row's place in the hub's one chain, and one request's rows stand together in it (the audit lock is held
+to the commit): a move request writes one spread row always, after its other rows, so the distance of two `seq` a
+reader sees of one request never depends on a spread; between two requests it counts every row the hub wrote - of
+other organizations, of workgroups the reader cannot read (a `task.create` there) -, the chain's numbering for every
+row a reader does not see.
 - Endpoint: `GET /v1/orgs/{org}/audit/verify`
   - Right: org:admin
   - Request → Response: → `{ok,head:{seq,hash},checkpoint}`

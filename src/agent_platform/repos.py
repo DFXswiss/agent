@@ -501,7 +501,7 @@ def register(tree: Tree) -> None:
         "the core pull requests you ignore, with repository, number, title and state",
         example="agent-platform repo ignore list --org <org_id>",
         words="ignorieren ignoriert ausgeblendet ignore ignored hidden pull requests",
-        then="agent-platform repo ignore remove --org <org_id> <owner/name>#<number>",
+        then="agent-platform repo ignore remove --org <org_id> <owner/name>#<n>",
     )
     sub.add_argument("--org", required=True)
     sub = tree.command(
@@ -510,7 +510,7 @@ def register(tree: Tree) -> None:
         lambda account, args, context: ignore_add(account, args.org, args.pulls),
         "leave core pull requests out of your own lists, counts and changes (only yours)",
         writes=True,
-        example="agent-platform repo ignore add --org <org_id> <owner/name>#<number>...",
+        example="agent-platform repo ignore add --org <org_id> <owner/name>#<n>...",
         words="ignorieren ausblenden ignore hide pull request",
         then="agent-platform repo ignore list --org <org_id>",
     )
@@ -522,7 +522,7 @@ def register(tree: Tree) -> None:
         lambda account, args, context: ignore_remove(account, args.org, args.pulls),
         "show ignored core pull requests in your own reads again",
         writes=True,
-        example="agent-platform repo ignore remove --org <org_id> <owner/name>#<number>...",
+        example="agent-platform repo ignore remove --org <org_id> <owner/name>#<n>...",
         words="nicht mehr ignorieren einblenden unignore show again",
         then="agent-platform repo ignore list --org <org_id>",
     )

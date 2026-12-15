@@ -2573,6 +2573,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   verloren.
   Die engere Bereinigung folgt in einem eigenen Pull Request
   ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14).
+- **Ergänzt am 2026-12-15 – die Zeilen der sechs Archive werden gelöscht:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): „löschen“; der Entscheid nimmt zurück, was R2 erhalten hat (die Zeilen); den vollen Abbau führt die Produktion weiterhin nie aus (`RECORDED_ONLY`).
+    Der Entscheid fiel, nachdem in der Produktion gemessen gezeigt wurde, dass keine Seite und keine API des Hubs diese Zeilen liest, nur der Export einer Organisation.
+  - **Was:** eine Löschung gespeicherter Zeilen, vom Auftraggeber entschieden, einmal.
+    Die Migration `20261215011719_empty_six_archives` leert jedes der sechs Archive, das Zeilen hält, mit `TRUNCATE`: `context_chunk_removed` (50 GB), `metric_sample_removed` (2,1 GB), `request_nonce_removed` (1,5 GB), `outbox_receipt_removed` (1,1 GB); `attachment_chunk_removed` und `metric_rollup_removed` sind leer und bleiben unberührt.
+    Auf DEV und STG leert sie ein Archiv, das seit der Wiederherstellung Zeilen gesammelt hat, ebenso; ein leeres berührt sie nicht.
+  - **Bleibt:** die Metadaten entfernter Objekte (`context_object_removed`, `attachment_object_removed`), die Kopier-Trigger der Live-Tabellen, jede Live-Tabelle, `hub.row_history`, die Ereignisse und das Audit; die Audit-Kette wird nicht berührt und bleibt prüfbar (`agent-hub audit verify`).
+  - **Zurück** nur aus einer Kopie von vor der Migration, etwa dem Wiederherstellungspunkt des Releases ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §8).
 
 <a id="e-67"></a>
 

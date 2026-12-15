@@ -1139,6 +1139,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: – (agent only until the task page of work package WM-08: a task's type, parent and an epic's colour, its children with their progress, and the resolution of a key; a key is taken wherever a command names a task; behind the feature `work_management`; ADR-906 §2)
   - Command: `task hierarchy --task --type --parent --color`, `task children --task`, `task key --key --org`
   - State: done
+- Action: boards
+  - Screen: – (agent only until the board page of work package WM-20 and the configuration pages of WM-19: the boards of a topic with their columns, status map, WIP limits, swimlane and quick filters, the computed default board, and the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3)
+  - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes`
+  - State: done
+- Action: task-rank
+  - Screen: – (agent only until the board and backlog pages of work packages WM-20 and WM-21: a task moved before or after another one in the one order of its organization, one or several at once; the task list by rank; behind the feature `work_management`; ADR-906 §3)
+  - Command: `task rank --task --before --after`
+  - State: done
 - Action: tasks-table
   - Screen: screens/tasks (the view switch "List | Table | Board" of the dashboard: chosen columns – custom fields of the chosen topic too –, sort and filter per column, inline edit, widths and order; ADR-455 §5)
   - Command: `task view apply --org --view` (the rows of a view's columns in its sort), `task view save --org --name --columns --sort --width --mode`, `task overview` with its filters, `task edit --task` (inline edit)

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topic-boards.response.json",
+  "title": "GET /v1/orgs/{org}/topics/{topic}/boards response",
+  "description": "The boards of the topic by position (the stored bound of 50 keeps the list whole), with the computed default board first while the topic has no live stored board; live and archived: the hub's numbers of its live and archived stored boards.",
+  "type": "object",
+  "properties": {
+    "boards": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/board"
+      },
+      "minItems": 1,
+      "maxItems": 51
+    },
+    "live": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10
+    },
+    "archived": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    }
+  },
+  "required": [
+    "boards",
+    "live",
+    "archived"
+  ],
+  "additionalProperties": false
+}

@@ -45,9 +45,13 @@ FORMER_MAX = 10
 TASK_OPTIONS = ("task", "parent")
 """The options that name a task wherever a command has them (`--task`, `--parent`): each takes a key as well as an
 ID, also as a repeated option (a list of values)."""
-COMMAND_TASK_OPTIONS: Mapping[tuple[str, str], tuple[str, ...]] = {("task", "link"): ("to",)}
-"""Options that name a task in one command only (`task link --to`); `--to` of `task move` names a status. A test walks
-every option of the tool and fails for one that names a task and is in neither table."""
+COMMAND_TASK_OPTIONS: Mapping[tuple[str, str], tuple[str, ...]] = {
+    ("task", "link"): ("to",),
+    ("task", "rank"): ("before", "after"),
+}
+"""Options that name a task in one command only (`task link --to`, `task rank --before` and `--after`); `--to` of
+`task move` names a status. A test walks every option of the tool and fails for one that names a task and is in neither
+table."""
 NUMBER_MAX = 999_999_999
 """The highest number of a key: the hub's `agent_hub.workitems.store.KEY_NUMBER_MAX` (a test compares them)."""
 

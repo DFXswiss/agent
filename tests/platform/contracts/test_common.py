@@ -192,6 +192,16 @@ CASES: list[tuple[str, object, bool]] = [
     ("task_key_number", 0, False),
     ("task_key_number", 1000000000, False),
     ("task_key_number", 9007199254740991, False),
+    # ADR-906 section 3: the WIP limit of a column and a board in a path (its ID or default-<topic ID>); the rank of a
+    # task is hub-internal and has no contract
+    ("board_wip", 1, True),
+    ("board_wip", 9999, True),
+    ("board_wip", 0, False),
+    ("board_wip", 10000, False),
+    ("board_ref", "01936f0e-8a2b-7c3d-9e4f-0a1b2c3d4e5f", True),
+    ("board_ref", "default-01936f0e-8a2b-7c3d-9e4f-0a1b2c3d4e5f", True),
+    ("board_ref", "default-", False),
+    ("board_ref", "default-todo", False),
     # ADR-906 section 9: an estimate in seconds (the one bound of every writer) and the length of a work log
     ("estimate_seconds", 0, True),
     ("estimate_seconds", 999999999, True),

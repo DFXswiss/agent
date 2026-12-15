@@ -490,8 +490,9 @@ export function TaskTable({
   return (
     <div
       ref={table}
-      tabIndex={-1}
-      className={`flex flex-col gap-2 ${LIST_FOCUS}`}
+      // only while work management is on is the list the focus fallback of a dismissed move; off it renders as before
+      tabIndex={workOn ? -1 : undefined}
+      className={workOn ? `flex flex-col gap-2 ${LIST_FOCUS}` : 'flex flex-col gap-2'}
       data-testid="tasks.table"
       aria-busy={view.busy || scan.loading}
     >
