@@ -20,6 +20,7 @@ import pytest
 from agent_doubles.login_cli import codes
 from agent_platform import claude
 from agent_platform.account import Account
+from agent_platform.credentials import put_record
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
 from agent_runner.crypto.credential import open_credential
@@ -584,7 +585,7 @@ def test_a_record_without_an_address_gets_it_on_the_next_sync(
     opened = Account.open(Home.from_env(tool.env))
     try:
         # the record as every `claude connect` stored it before (no address)
-        claude.put_record(opened, claude.KIND, claude.login_body(TOKEN, int(time.time() * 1000) + 3_600_000))
+        put_record(opened, claude.KIND, claude.login_body(TOKEN, int(time.time() * 1000) + 3_600_000))
     finally:
         opened.close()
     assert stored_body(hub, account)["email"] is None
