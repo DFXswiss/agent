@@ -339,6 +339,9 @@
     "agent_runner.selfcheck.check": {
       "JOIN_S": "transport"
     },
+    "agent_runner.sessions.desired": {
+      "vm_size_choice": "format"
+    },
     "agent_runner.sessions.lookahead": {
       "BACKOFF_S": "transport"
     },
@@ -458,6 +461,9 @@
       "HEALTH_TIMEOUT_S": "physics",
       "SELFTEST_POLL_S": "transport",
       "_admission": "format"
+    },
+    "agent_runner.vm_size": {
+      "takes_budget": "format"
     },
     "agent_runner.vnc.requests": {
       "MARGIN_SECONDS": "transport"

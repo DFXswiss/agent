@@ -711,7 +711,7 @@ def test_the_slot_pass_keeps_a_vm_whose_start_ended_while_lima_listed(world: Wor
     add_session(world, SESSION, TASK, "idle")
 
     async def body(vms: WorkVms) -> tuple[str, list[str]]:
-        ident = (await vms.request(session(), {}))["workvm_id"]
+        ident = (await vms.request(session(), {"cpus": 4}))["workvm_id"]
         await records.update(vms.deps.db, ident, state="starting")  # as the pass reads it while the start runs
 
         def finished(found: World) -> None:  # the start ends while Lima lists: the row is `running` again

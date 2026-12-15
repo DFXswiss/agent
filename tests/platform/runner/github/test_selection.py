@@ -56,6 +56,7 @@ def desired_session(session_id: str = SESSION, **extra: Any) -> dict[str, Any]:
         "model_access_pref": "auto",
         "model_id_pref": None,
         "vm_cpus": 4,
+        "vm_class": "M6",  # the class of the device, named with every session (ADR-1085 D15)
         **extra,
     }
 
