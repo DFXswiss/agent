@@ -440,6 +440,17 @@ class Estate:
                 (new_id(), org, core_repo, self.task, now),
             ),
             (
+                # the stage the merged pull request reached and the pull request that reverted it (TASK-GLANCE)
+                "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
+                " carrier_sha, checked_at) VALUES (%s, %s, %s, 7, 'staging', 'reached', 'ancestor', %s, %s, %s)",
+                (new_id(), org, core_repo, now, "c" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_pull_revert (id, org_id, repo_id, number, by_number, found_at)"
+                " VALUES (%s, %s, %s, 7, 8, %s)",
+                (new_id(), org, core_repo, now),
+            ),
+            (
                 # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
                 "INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source)"
                 " VALUES (%s, %s, %s, %s, %s, 'creator')",

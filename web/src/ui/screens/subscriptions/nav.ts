@@ -12,8 +12,9 @@ export const nav: NavEntry[] = [
     id: 'subscriptions',
     order: 17,
     to: '/subscriptions',
-    // also on its full list (the other pages of the category lie below `/subscriptions` as well, so not `nested`)
-    also: ['/subscriptions/all'],
+    // also on its full list and on the page "Refusals and limits" of one subscription (the other pages of the category
+    // lie below `/subscriptions` as well, so not `nested`)
+    also: ['/subscriptions/all', '/subscriptions/limits/:subscription'],
     labelKey: 'shell.page.subscriptions',
     category: 'ai',
     hidden: signedOut,

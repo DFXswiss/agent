@@ -18,9 +18,11 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { putOperations } from '../../src/core/store/slices/operations';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { glanceOf } from '../../src/core/tasks/glance';
+import { GlancePullsScreen } from '../../src/ui/screens/task/glance/GlancePullsScreen';
 import { GLANCE_SETTLE_MS } from '../../src/ui/screens/task/glance/useGlance';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { consumptionBody } from '../core/consumption/world';
+import { sealedRow } from '../core/pulls/rows';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { mount, TASK, verified } from './chat-world';
 import { names } from './org-world';
@@ -95,6 +97,16 @@ interface Options {
   readonly route?: (t: TaskWorld, row: TaskRow) => unknown;
   /** Runs before the page is mounted. */
   readonly before?: (t: TaskWorld) => void;
+  /** The full list of the pull requests (`/o/:org/t/:task/pulls`) instead of the task page. */
+  readonly all?: boolean;
+  /** The pull requests the task's tab "Pull requests" lists (its links, sealed as a device seals them). */
+  readonly linked?: readonly {
+    readonly repo: string;
+    readonly number: number;
+    readonly outcome?: 'merged' | 'closed';
+    /** The merge state the platform keeps for the link (`pr_watch`). */
+    readonly watch?: 'conflict' | 'clean';
+  }[];
 }
 
 /** The glance of `row`: the no-pull fixture without its question, with `overrides`. */
@@ -131,7 +143,13 @@ async function glancePage(options: Options = {}) {
   t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
   t.client.on(`GET /v1/tasks/${TASK}/charges`, () => ({ sessions: [], total_micro_usd: 1_234_567, next_before: null }));
   t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => consumptionBody(TASK));
-  t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+  const links = await Promise.all(
+    (options.linked ?? []).map(async ({ outcome, watch, ...ref }) => ({
+      ...(await sealedRow(t, { task: TASK, ref, ...(outcome !== undefined && { outcome }) })),
+      ...(watch !== undefined && { watch: { state: watch, checked_at: '2026-11-21T12:30:00.000Z', current: true } }),
+    })),
+  );
+  t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: links, next_cursor: null }));
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
   t.client.on('GET /v1/me/github-identities', () => ({ identities: [], defaults: [] }));
   // the operation the task waits on, with its sealed question opened (`Actions`)
@@ -146,11 +164,14 @@ async function glancePage(options: Options = {}) {
   options.before?.(t);
   const mounted = mount(
     t,
-    [{ path: PAGE, element: <TaskScreen /> }],
-    `/o/${t.org}/t/${TASK}${options.search ?? ''}`,
+    [
+      { path: PAGE, element: <TaskScreen /> },
+      { path: `${PAGE}/pulls`, element: <GlancePullsScreen /> },
+    ],
+    `/o/${t.org}/t/${TASK}${options.all ? '/pulls' : ''}${options.search ?? ''}`,
     options.locale,
   );
-  await screen.findByTestId('task.screen');
+  if (!options.all) await screen.findByTestId('task.screen');
   return { t, row, ...mounted };
 }
 
@@ -286,7 +307,12 @@ describe('what the task is and what it does', () => {
     // what the task really cost: the charges total, not the glance's comparison value
     expect(await screen.findByTestId('glance.cost.link')).toHaveTextContent('$1.23');
     expect(screen.getByTestId('glance.cost.link')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=charges`);
-    expect(screen.getByTestId('glance.model')).toHaveTextContent('Opus 5.5');
+    // the model as a link to its one place, the head of the conversation (06-web.md section 12.3b: a link whose label
+    // is the one figure of the place it leads to)
+    const model = screen.getByTestId('glance.model.link');
+    expect(model).toHaveTextContent('Opus 5.5');
+    expect(model).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=chat`);
+    expect(model).toHaveAttribute('data-place', 'chat');
     expect(screen.getByTestId('glance.subagents')).toHaveTextContent('1 of 3');
     // nothing waits: no card
     expect(screen.queryByTestId('glance.waiting')).toBeNull();
@@ -307,8 +333,19 @@ describe('what the task is and what it does', () => {
     expect(word).toHaveAttribute('data-tone', tone);
     expect(word.querySelector(`svg[data-icon="${icon}"]`)).not.toBeNull();
     expect(screen.getByTestId('glance.step.none')).toHaveTextContent('No step yet');
-    expect(screen.getByTestId('glance.model')).toHaveTextContent("The owner's default");
     expect(screen.getByTestId('glance.subagents')).toHaveTextContent('None');
+  });
+
+  it('links the model chosen for the task to the tab "Details" while no main session runs', async () => {
+    const { t } = await glancePage({
+      task: { main_session_id: null },
+      glance: (w, row) => base(w, row, { model_id: null }),
+    });
+    await shown();
+    const model = screen.getByTestId('glance.model.link');
+    expect(model).toHaveTextContent("The owner's default");
+    expect(model).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=details`);
+    expect(model).toHaveAttribute('data-place', 'details');
   });
 });
 
@@ -383,7 +420,7 @@ describe('the pull requests', () => {
     expect(pulls).toHaveAttribute('data-total', '0');
   });
 
-  it('shows one open pull request with its reviews, CI and merge state', async () => {
+  it('shows one open pull request with its state, author, reviews, CI and merge state', async () => {
     await glancePage({ glance: (w, row) => base(w, row, { pulls: [DRAFT], pulls_total: 1 }) });
     await shown();
     expect(screen.getByTestId('glance.pulls.count')).toHaveTextContent('1 pull request');
@@ -396,17 +433,103 @@ describe('the pull requests', () => {
     expect(link).toHaveAttribute('href', 'https://github.com/dfxswiss/agent/pull/12');
     expect(link).toHaveAttribute('target', '_blank');
     expect(within(pull).getByTestId('glance.pull.title')).toHaveTextContent('01930003 - Draft of the change');
-    expect(within(pull).getByTestId('glance.pull.state')).toHaveTextContent('Draft');
     expect(within(pull).getByTestId('glance.pull.review1')).toHaveTextContent('Review 1 passed');
     expect(within(pull).getByTestId('glance.pull.review1')).toHaveAttribute('data-tone', 'good');
     expect(within(pull).getByTestId('glance.pull.review2')).toHaveTextContent('Review 2 not yet');
     expect(within(pull).getByTestId('glance.pull.ci')).toHaveTextContent('CI running');
+    expect(within(pull).getByTestId('glance.pull.branches')).toHaveTextContent('feature/change → develop');
+    // the head is the one place of the state word and the conflict state (Review 2 of #1245)
+    expect(within(pull).getByTestId('glance.pull.state')).toHaveTextContent('Draft');
     expect(within(pull).getByTestId('glance.pull.mergeable')).toHaveTextContent('Conflict');
     expect(within(pull).getByTestId('glance.pull.mergeable')).toHaveAttribute('data-tone', 'bad');
-    expect(within(pull).getByTestId('glance.pull.branches')).toHaveTextContent('feature/change → develop');
+    expect(within(pull).getByTestId('glance.pull.author')).toHaveTextContent(/^by /);
     // an open pull request has no stages
     expect(within(pull).queryByTestId('glance.stages')).toBeNull();
     expect(within(pull).queryByTestId('glance.pull.ready')).toBeNull();
+  });
+
+  it('keeps the state words on the card also for a pull request the tab lists, and the tab row leaves them out', async () => {
+    // the tab's link names the repository as GitHub spells it; the glance names it in lower case
+    await glancePage({
+      search: '?tab=pulls',
+      glance: (w, row) => base(w, row, { pulls: [{ ...MERGED, number: 30 }], pulls_total: 1 }),
+      linked: [
+        { repo: 'DFXswiss/agent', number: 30, outcome: 'merged' },
+        { repo: 'dfxswiss/agent', number: 99, outcome: 'closed' },
+      ],
+    });
+    await shown();
+    const card = screen.getByTestId('glance.pull');
+    expect(within(card).getByTestId('glance.pull.state')).toHaveTextContent('Merged');
+    expect(within(card).queryByTestId('glance.pull.mergeable')).toBeNull();
+    const rows = await screen.findAllByTestId('pulls.item');
+    await waitFor(() => expect(rows).toHaveLength(2));
+    const listed = rows.find((row) => row.dataset.pull?.endsWith('#30'))!;
+    const other = rows.find((row) => row.dataset.pull?.endsWith('#99'))!;
+    // the row of the pull request the head lists: no state word and no conflict state; the rest of the row stays
+    expect(listed).toHaveAttribute('data-glance', 'yes');
+    expect(within(listed).queryByTestId('pulls.state')).toBeNull();
+    expect(within(listed).queryByTestId('pulls.conflict')).toBeNull();
+    expect(within(listed).getByTestId('pulls.details.toggle')).toBeInTheDocument();
+    // a pull request the head does not list keeps its state word on the tab
+    expect(other).toHaveAttribute('data-glance', 'no');
+    expect(within(other).getByTestId('pulls.state')).toHaveAttribute('data-state', 'closed');
+  });
+
+  it('trims only the rows of the pull requests the head shows, not those beyond its first ten', async () => {
+    // eleven pull requests in the hub's order: the head shows the first ten, the eleventh is only on the full list
+    const pulls = Array.from({ length: 11 }, (_, index) => ({
+      ...DRAFT,
+      state: 'open',
+      number: 200 + index,
+      url: `https://github.com/dfxswiss/agent/pull/${200 + index}`,
+    }));
+    await glancePage({
+      search: '?tab=pulls',
+      glance: (w, row) => base(w, row, { pulls, pulls_total: 11 }),
+      linked: [
+        { repo: 'dfxswiss/agent', number: 200, watch: 'conflict' },
+        { repo: 'dfxswiss/agent', number: 210, watch: 'conflict' },
+      ],
+    });
+    await shown();
+    expect(screen.getAllByTestId('glance.pull')).toHaveLength(10);
+    const rows = await screen.findAllByTestId('pulls.item');
+    await waitFor(() => expect(rows).toHaveLength(2));
+    const first = rows.find((row) => row.dataset.pull?.endsWith('#200'))!;
+    const eleventh = rows.find((row) => row.dataset.pull?.endsWith('#210'))!;
+    // on the head: the row leaves its state word and conflict state to the card
+    expect(first).toHaveAttribute('data-glance', 'yes');
+    expect(within(first).queryByTestId('pulls.state')).toBeNull();
+    expect(within(first).queryByTestId('pulls.conflict')).toBeNull();
+    // not on the head: no card shows them on this page, so the row keeps both
+    expect(eleventh).toHaveAttribute('data-glance', 'no');
+    expect(within(eleventh).getByTestId('pulls.state')).toHaveAttribute('data-state', 'open');
+    expect(within(eleventh).getByTestId('pulls.conflict')).toHaveAttribute('data-conflict', 'conflict');
+  });
+
+  it('leaves the rows of the tab as they are without a glance', async () => {
+    await glancePage({
+      search: '?tab=pulls',
+      glance: null,
+      linked: [{ repo: 'dfxswiss/agent', number: 30, outcome: 'merged' }],
+    });
+    await waitFor(() => expect(screen.getByTestId('task.screen')).toHaveAttribute('data-glance', 'off'));
+    const row = await screen.findByTestId('pulls.item');
+    expect(row).toHaveAttribute('data-glance', 'no');
+    expect(within(row).getByTestId('pulls.state')).toHaveAttribute('data-state', 'merged');
+  });
+
+  it.each([
+    ['clean', 'No conflict'],
+    ['unknown', 'Merge state not known'],
+  ])('says the merge state %s of an open pull request', async (mergeable, text) => {
+    await glancePage({
+      glance: (w, row) => base(w, row, { pulls: [{ ...DRAFT, state: 'open', mergeable }], pulls_total: 1 }),
+    });
+    await shown();
+    expect(screen.getByTestId('glance.pull.state')).toHaveTextContent('Open');
+    expect(screen.getByTestId('glance.pull.mergeable')).toHaveTextContent(text);
   });
 
   it('tells every review state and a pull request ready to merge', async () => {
@@ -448,12 +571,10 @@ describe('the pull requests', () => {
     expect(within(first!).getByTestId('glance.pull.review1')).toHaveTextContent('Review 1 found defects');
     expect(within(first!).getByTestId('glance.pull.review2')).toHaveTextContent('Review 2 invalid');
     expect(within(first!).getByTestId('glance.pull.ci')).toHaveTextContent('CI failed');
-    expect(within(first!).getByTestId('glance.pull.mergeable')).toHaveTextContent('Merge state not known');
-    expect(within(second!).getByTestId('glance.pull.state')).toHaveTextContent('Open');
+    expect(within(first!).queryByTestId('glance.pull.ready')).toBeNull();
     expect(within(second!).getByTestId('glance.pull.review1')).toHaveTextContent('Review 1 on an older head');
     expect(within(second!).getByTestId('glance.pull.review2')).toHaveTextContent('Review 2 without a result');
     expect(within(second!).getByTestId('glance.pull.ci')).toHaveTextContent('CI passed');
-    expect(within(second!).getByTestId('glance.pull.mergeable')).toHaveTextContent('No conflict');
     expect(within(second!).getByTestId('glance.pull.ready')).toHaveTextContent('Ready to merge');
   });
 
@@ -464,8 +585,8 @@ describe('the pull requests', () => {
     const [draft, done, reverted] = screen.getAllByTestId('glance.pull');
     expect(draft).toHaveAttribute('data-state', 'draft');
     // merged: develop and staging contain it, main not yet, with the open release pull request
-    expect(within(done!).getByTestId('glance.pull.state')).toHaveTextContent('Merged');
-    expect(within(done!).queryByTestId('glance.pull.mergeable')).toBeNull();
+    expect(done).toHaveAttribute('data-state', 'merged');
+    expect(within(done!).queryByTestId('glance.pull.ready')).toBeNull();
     const stages = within(done!).getAllByTestId('glance.stage');
     expect(stages.map((node) => [node.dataset.branch, node.dataset.state])).toEqual([
       ['develop', 'reached'],
@@ -601,17 +722,155 @@ describe('the pull requests', () => {
     expect(screen.getAllByTestId('glance.stage.checked')).toHaveLength(2);
   });
 
-  it('shows the newest ten and the rest on request, and says when the hub cut the list', async () => {
+  it('shows the newest ten and "Show all" as a link to the full list (calm pages C3, C4)', async () => {
     const pulls = Array.from({ length: 12 }, (_, index) => ({ ...DRAFT, number: 100 + index }));
-    await glancePage({ glance: (w, row) => base(w, row, { pulls, pulls_total: 130 }) });
+    const { t } = await glancePage({ glance: (w, row) => base(w, row, { pulls, pulls_total: 130 }) });
     await shown();
     expect(screen.getAllByTestId('glance.pull')).toHaveLength(10);
     expect(screen.getByTestId('glance.pulls.count')).toHaveTextContent('130 pull requests');
+    // no disclosure on the landing page: the full list is the sub-page with its own address
+    expect(screen.queryByTestId('glance.pulls.more.toggle')).toBeNull();
+    expect(screen.queryByTestId('glance.pulls.cut')).toBeNull();
+    // the calm overview's list (`OverviewList`, no list markup of its own) and its link
+    expect(screen.getByTestId('glance.pulls.list')).toHaveAttribute('data-calm-list', '');
+    expect(screen.getAllByTestId('glance.pulls.list.item')).toHaveLength(10);
+    const all = screen.getByTestId('glance.pulls.overview.show-all');
+    expect(all).toHaveTextContent('Show all 130');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/pulls`);
+  });
+
+  it('offers no link to the full list while the page shows every pull request', async () => {
+    const pulls = Array.from({ length: 10 }, (_, index) => ({ ...DRAFT, number: 100 + index }));
+    await glancePage({ glance: (w, row) => base(w, row, { pulls, pulls_total: 10 }) });
+    await shown();
+    expect(screen.getAllByTestId('glance.pull')).toHaveLength(10);
+    expect(screen.queryByTestId('glance.pulls.overview.show-all')).toBeNull();
+  });
+});
+
+describe('the full list of the pull requests (/o/:org/t/:task/pulls)', () => {
+  /** `count` open pull requests, the newest (highest number) first as the hub orders them. */
+  const many = (count: number): Json[] =>
+    Array.from({ length: count }, (_, index) => {
+      const number = 100 + count - index;
+      return {
+        ...DRAFT,
+        number,
+        title: `01930003 - Change ${number}`,
+        url: `https://github.com/dfxswiss/agent/pull/${number}`,
+        // a day after the merged pull request of the fixture, one minute apart
+        created_at: `2026-11-22T10:${String(number - 100).padStart(2, '0')}:00.000Z`,
+      };
+    });
+
+  it('reads the task, then lists every pull request the hub answered, with the way back and the cut', async () => {
+    const { t, router } = await glancePage({
+      all: true,
+      glance: (w, row) => base(w, row, { pulls: [merged(30, [DEVELOP]), ...many(11)], pulls_total: 130 }),
+      linked: [{ repo: 'dfxswiss/agent', number: 111 }],
+    });
+    const page = await screen.findByTestId('glance.pulls.page');
+    await waitFor(() => expect(screen.getAllByTestId('glance.pull').length).toBeGreaterThan(0));
+    expect(page).toHaveAttribute('data-calm-page', 'full-list');
+    // the task's row was not in the store: the page read it first
+    expect(t.client.of(`GET /v1/tasks/${TASK}`).length).toBeGreaterThan(0);
+    expect(screen.getByTestId('glance.pulls.page.title')).toHaveTextContent('Pull requests of the task');
+    await waitFor(() => expect(screen.getAllByTestId('glance.pull')).toHaveLength(12));
+    expect(screen.getByTestId('glance.pulls.page.count')).toHaveTextContent('12');
     expect(screen.getByTestId('glance.pulls.cut')).toHaveTextContent('The newest 12 of 130 are shown.');
-    const more = screen.getByTestId('glance.pulls.more.toggle');
-    expect(more).toHaveTextContent('Show all 12');
-    fireEvent.click(more);
-    expect(screen.getAllByTestId('glance.pull')).toHaveLength(12);
+    expect(page).toHaveTextContent('A branch that contains the change is not necessarily deployed.');
+    // the hub's order, newest first: the merged one (created earlier) comes last
+    expect(screen.getAllByTestId('glance.pull').map((node) => node.dataset.number)).toEqual([
+      ...Array.from({ length: 11 }, (_, index) => String(111 - index)),
+      '30',
+    ]);
+    // the cards are the head's: stages for the merged one, and every card with its state and conflict state, also
+    // for a pull request the tab lists
+    expect(screen.getAllByTestId('glance.stage')).toHaveLength(1);
+    const cards = screen.getAllByTestId('glance.pull');
+    expect(within(cards[0]!).getByTestId('glance.pull.state')).toHaveTextContent('Draft');
+    expect(within(cards[0]!).getByTestId('glance.pull.mergeable')).toHaveTextContent('Conflict');
+    expect(within(cards[11]!).getByTestId('glance.pull.state')).toHaveTextContent('Merged');
+    const back = screen.getByTestId('glance.pulls.page.back');
+    expect(back).toHaveTextContent('Back to the task');
+    expect(back).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
+    // oldest first, in the address
+    fireEvent.change(screen.getByTestId('glance.pulls.page.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(router.state.location.search).toBe('?sort=oldest'));
+    expect(screen.getAllByTestId('glance.pull')[0]).toHaveAttribute('data-number', '30');
+  });
+
+  it('searches by repository, number, title and branch', async () => {
+    await glancePage({
+      all: true,
+      search: '#q=Change%20105',
+      glance: (w, row) => base(w, row, { pulls: many(12), pulls_total: 12 }),
+    });
+    await screen.findByTestId('glance.pulls.page');
+    await waitFor(() => expect(screen.getAllByTestId('glance.pull')).toHaveLength(1));
+    expect(screen.getByTestId('glance.pull')).toHaveAttribute('data-number', '105');
+    // the whole list was read: no cut
+    expect(screen.queryByTestId('glance.pulls.cut')).toBeNull();
+  });
+
+  it('says that the task has no pull request yet', async () => {
+    await glancePage({ all: true });
+    // first while the glance is read, then the answer
+    expect(await screen.findByTestId('glance.pulls.page.empty')).toHaveAttribute('data-state', 'loading');
+    await waitFor(() =>
+      expect(screen.getByTestId('glance.pulls.page.empty')).toHaveTextContent('This task has no pull request yet.'),
+    );
+    expect(screen.getByTestId('glance.pulls.page.empty')).toHaveAttribute('data-state', 'ready');
+  });
+
+  it('says that the overview is not available while the hub has no glance (404)', async () => {
+    await glancePage({ all: true, glance: null });
+    const empty = await screen.findByTestId('glance.pulls.page.empty');
+    await waitFor(() => expect(empty).toHaveAttribute('data-state', 'off'));
+    expect(empty).toHaveTextContent("The overview of the task's pull requests is not available.");
+  });
+
+  it('names a failed re-read and keeps the last list', async () => {
+    let fail = false;
+    const { t } = await glancePage({
+      all: true,
+      glance: (w, row) => {
+        if (fail) throw new HubError('unavailable', 503);
+        return base(w, row, { pulls: many(2), pulls_total: 2 });
+      },
+    });
+    await waitFor(() => expect(screen.getAllByTestId('glance.pull')).toHaveLength(2));
+    fail = true;
+    act(() =>
+      putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, last_activity_at: '2026-11-21T11:00:00.000Z' }]),
+    );
+    expect(await screen.findByTestId('glance.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getAllByTestId('glance.pull')).toHaveLength(2);
+  });
+
+  it('shows the reason when the task cannot be read, and reads it again on request', async () => {
+    let fail = true;
+    await glancePage({
+      all: true,
+      before: (w) =>
+        w.client.on(`GET /v1/tasks/${TASK}`, () => {
+          if (fail) throw new HubError('unavailable', 503);
+          return { task: taskRow(w, { task_id: TASK }), sessions: [], transitions: [] };
+        }),
+    });
+    await screen.findByTestId('glance.pulls.error');
+    expect(screen.queryByTestId('glance.pulls.page')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByTestId('load-error.retry'));
+    expect(await screen.findByTestId('glance.pulls.page')).toBeInTheDocument();
+  });
+
+  it('waits for the task while it is read', async () => {
+    await glancePage({
+      all: true,
+      before: (w) => w.client.on(`GET /v1/tasks/${TASK}`, () => new Promise(() => undefined)),
+    });
+    expect(await screen.findByTestId('glance.pulls.loading')).toHaveTextContent(/./);
   });
 });
 
@@ -807,7 +1066,7 @@ describe('German', () => {
     await shown();
     expect(screen.getByTestId('glance.state.word')).toHaveTextContent('Wartet');
     expect(screen.getByTestId('glance.pulls.count')).toHaveTextContent('3 Pull Requests');
-    expect(screen.getAllByTestId('glance.pull.state')[1]).toHaveTextContent('Gemergt');
+    expect(screen.getAllByTestId('glance.stage.via')[0]).toHaveTextContent('hineingemergt');
     expect(screen.getAllByTestId('glance.stage.reason')[0]).toHaveTextContent(
       'die Plattform kann die Branches des Repositorys noch nicht lesen',
     );
