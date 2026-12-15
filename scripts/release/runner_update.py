@@ -60,10 +60,11 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   on the host (`npm install -g` as the administrator `sudo` names) when its version is not the release's pin or, on a
   device of the legacy path (its login browser exists), when it is missing; a stripped host without it gets none (rule
   E-62, a device stripped per ADR-538 has none); and the login program of the second agent program (`program_login`,
-  owner decision of 2026-12-14: its login runs on every device) when the host's copy is not the release's pin for the
-  device's architecture (`scripts/macos-package/lock.json` `codex`, the pin the package installs as well), downloaded,
-  checked against its SHA-256 and installed root-owned at `HOST_TOOLS/bin/codex`, the runner's fixed login command
-  (`config.PROGRAM_LOGIN_ARGV`, no device setting); a failure is exit 4.
+  by the same rule: its login takes the first program's paths only, so a stripped host without it gets none) when the
+  host's copy is not the release's pin for the device's architecture (`scripts/macos-package/lock.json` `codex`, the
+  pin the package installs as well), downloaded, checked against its SHA-256 and installed root-owned at
+  `HOST_TOOLS/bin/codex`, the runner's fixed login command (`config.PROGRAM_LOGIN_ARGV`, no device setting); a failure
+  is exit 4.
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
@@ -1166,7 +1167,7 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     own code changed since the release it last ran with (`Plan.workvm_host`, `WORKVM_INSTALLED`), with the command of
     `current`, and Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the
     release or, on a device of the legacy path (`Device.login_path`), when it is missing; a stripped host without it
-    gets none (`claude_code`); and the second agent program's login program on every device when it is not the
+    gets none (`claude_code`); and the second agent program's login program by the same rule when it is not the
     release's pin of the device's build (`program_login`). A failure is exit 4: the runner runs."""
     started = device.system.clock()
     if planned and not (plan(device, sha).needed or plan(device, sha).host):
@@ -1331,8 +1332,24 @@ def host_program(device: Device, pin: ProgramPin) -> bool:
     return done.returncode == 0 and pin.version in done.stdout.split()
 
 
+def program_found(device: Device) -> bool:
+    """Whether the host has the second program's login command at all: `<HOST_TOOLS>/bin/codex` exists, also as a
+    broken link or another file (a broken install is not an absent one; a path that cannot be examined counts as
+    there, never as absent)."""
+    try:
+        (device.system.host_tools / "bin" / PROGRAM).lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def program_wanted(device: Device, sha: str) -> bool:
-    """Whether `program_login` has something to do (an unreadable or missing pin counts: `host` reports it)."""
+    """Whether `program_login` has something to do (an unreadable or missing pin counts: `host` reports it); a stripped
+    host without the program needs none, as for Claude Code (`claude_code`)."""
+    if not device.login_path and not program_found(device):
+        return False
     try:
         return not host_program(device, program_pin(device, sha))
     except Red:
@@ -1377,11 +1394,15 @@ def install_program(tools: Path, pin: ProgramPin, content: bytes) -> None:
 
 def program_login(device: Device, sha: str) -> str:
     """The second agent program's login program on the host at the release's pin for the device's build
-    (`program_pin`), on every device (owner decision of 2026-12-14; the runner's doctor fails `program_login_cli`
-    without it): `current` when the host has it (`host_program`), else downloaded, its SHA-256 checked against the pin
-    (`program_digest` otherwise: nothing is installed), the member extracted and installed (`install_program`), checked
-    afterwards. So the login program follows the pin with every release, never by hand (KONZEPT E-50), as the package
-    installs it (`install/hosttools.py` `ensure_program`)."""
+    (`program_pin`), on the devices where the first program's login program is provisioned (decision A of the
+    ADR-1027 amendment: the login takes the first program's paths only, `claude_code`): `absent` when a stripped device
+    (no login browser, `Device.login_path`: rule E-62, a device stripped per ADR-538 never gets a login part back) has
+    none (`program_found`), `current` when the host has it (`host_program`), else downloaded, its SHA-256 checked
+    against the pin (`program_digest` otherwise: nothing is installed), the member extracted and installed
+    (`install_program`), checked afterwards. So the login program follows the pin with every release, never by hand
+    (KONZEPT E-50), as the package installs it (`install/hosttools.py` `ensure_program`)."""
+    if not device.login_path and not program_found(device):
+        return "absent"
     pin = program_pin(device, sha)
     if host_program(device, pin):
         return "current"

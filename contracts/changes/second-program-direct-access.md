@@ -36,7 +36,9 @@ kept): the guest gateway injects it.
   (`requests/program.login.request.json`, its responses and fixtures) come from the hub's pull request #1071; this
   change is the runner's handler of it (`agent_runner.login.program_login`, registered in `login/requests.py`).
 - `program.login` is answered like `claude.login` by the device the hub sends it to (the central executor where one
-  exists, else a runner device), on every device, a central executor too: the program's device-code login (`codex
+  exists, else a runner device), on the devices where the first program's login runs (it announces the device feature
+  `login.program` only together with `subscriptions`; a stripped device neither), a central executor too: the
+  program's device-code login (`codex
   login --device-auth` of the pinned build the installation puts at `<payload>/host/bin/codex`, an absolute path fixed
   in the code, `config.PROGRAM_LOGIN_ARGV`, no device setting) answers `authorize {url, user_code}`, and its result is
   stored as the owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription`

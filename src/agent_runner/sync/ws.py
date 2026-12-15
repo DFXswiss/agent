@@ -205,18 +205,21 @@ def login_ready(context: Any) -> bool:
 
 PROGRAM_LOGIN = "login.program"
 """Announced while this device runs the second agent program's subscription login (`program.login`, the owner decision
-of 2026-12-14; `program_login_ready`): the hub offers the purpose `program_login` only to such a device and stores a
-`program.login` only for it (`agent_hub.device.features.PROGRAM_LOGIN`), a central executor included."""
+of 2026-12-14; `program_login_ready`, only where the first program's login is offered too): the hub offers the purpose
+`program_login` only to such a device and stores a `program.login` only for it
+(`agent_hub.device.features.PROGRAM_LOGIN`), a central executor included."""
 PROGRAM_LOGIN_KIND = "program.login"
 
 
 def program_login_ready(context: Any) -> bool:
-    """Whether this device runs `program.login`: the login area registers its handler (`login.requests.HANDLERS`) and
-    the program's login command (`config.PROGRAM_LOGIN_ARGV`, fixed in the code: the absolute path of the pinned build
-    the installation puts on the host, never a device setting and never looked up in the daemon's `PATH`) resolves
-    exactly as the login starts it (`login.relay.resolved`, the lookup of the doctor check `program_login_cli`). A
-    context without the daemon configuration (no `config`) runs no login."""
-    if getattr(context, "config", None) is None:
+    """Whether this device runs `program.login`: only where the first program's login is offered too (`login_ready`:
+    the login takes the first program's paths only, ADR-1027 amendment decision A, so a stripped device announces
+    neither), the login area registers its handler (`login.requests.HANDLERS`) and the program's login command
+    (`config.PROGRAM_LOGIN_ARGV`, fixed in the code: the absolute path of the pinned build the installation puts on the
+    host, never a device setting and never looked up in the daemon's `PATH`) resolves exactly as the login starts it
+    (`login.relay.resolved`, the lookup of the doctor check `program_login_cli`). A context without the daemon
+    configuration (no `config`) runs no login."""
+    if getattr(context, "config", None) is None or not login_ready(context):
         return False
     from agent_runner.login import relay  # noqa: PLC0415 - the login area is loaded only when a check is due
     from agent_runner.login import requests as login_requests  # noqa: PLC0415
@@ -238,7 +241,8 @@ def features(context: Any) -> tuple[str, ...]:
     (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
     program was installed. `PROGRAM_LOGIN` follows while the second program's login runs here (`program_login_ready`,
-    checked at the same moments, on every device including a central executor). `RELAY_FEATURES` follow while the
+    checked at the same moments, only together with the logins of `LOGIN_FEATURES`, a central executor included).
+    `RELAY_FEATURES` follow while the
     installation can serve the relay
     (`relay.tasks.configured`), and `CENTRAL_FEATURES` close the list on every device: the hub gives a device those
     functions only while a valid central certificate names it (ADR-538 section 1)."""

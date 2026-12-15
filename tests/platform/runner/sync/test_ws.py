@@ -831,10 +831,13 @@ def test_the_announcement_and_the_doctor_check_agree(tmp_path: Path, monkeypatch
     program = installed(monkeypatch, tmp_path / "program")
     path = str(tmp_path)
     host = SimpleNamespace(env={"PATH": path})
+    home = tmp_path / "home"
+    (home / "ms-playwright").mkdir(parents=True)  # a device of the legacy path: its login browser exists
+    config = SimpleNamespace(**vars(PROGRAM_LOGINS), home=home)
 
     def agree(expected: bool) -> None:
-        found = checks.check_program_login_cli(PROGRAM_LOGINS, path, 5.0)  # type: ignore[arg-type]
-        assert ws_module.program_login_ready(SimpleNamespace(config=PROGRAM_LOGINS, host=host)) is expected
+        found = checks.check_program_login_cli(config, path, 5.0)  # type: ignore[arg-type]
+        assert ws_module.program_login_ready(SimpleNamespace(config=config, host=host)) is expected
         assert (found.result == checks.OK) is expected, found
 
     from agent_runner.login import relay  # noqa: PLC0415
@@ -849,6 +852,36 @@ def test_the_announcement_and_the_doctor_check_agree(tmp_path: Path, monkeypatch
     agree(False)
     program.chmod(0o755)
     agree(True)
+    # a stripped device (no login browser) without the program: the doctor does not fail, and nothing is announced
+    program.unlink()
+    (home / "ms-playwright").rmdir()
+    found = checks.check_program_login_cli(config, path, 5.0)  # type: ignore[arg-type]
+    assert (found.result, found.detail) == (checks.OK, "stripped")
+    assert ws_module.program_login_ready(SimpleNamespace(config=config, host=host)) is False
+
+
+def test_login_program_is_announced_only_where_the_first_programs_login_is_offered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decision A of the ADR-1027 amendment: the second program's login takes the first program's paths only, so a
+    device that offers no subscription login of the first program (`login_ready` false: it announces
+    `login.cli_missing`, as a stripped device does) announces no `login.program` either, even with the program there."""
+    installed(monkeypatch, executable(tmp_path / "program"))
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    host = SimpleNamespace(env={"PATH": str(bins)})
+    config = SimpleNamespace(**{**vars(PROGRAM_LOGINS), "login_argv": ("claude", "setup-token")})
+    context = SimpleNamespace(config=config, host=host)
+    assert ws_module.login_ready(context) is False
+    assert ws_module.program_login_ready(context) is False
+    announced = ws_module.features(context)
+    assert ws_module.LOGIN_CLI_MISSING in announced
+    assert ws_module.PROGRAM_LOGIN not in announced
+    executable(bins / "claude")
+    assert ws_module.program_login_ready(context) is True
+    announced = ws_module.features(context)
+    assert set(ws_module.LOGIN_FEATURES) <= set(announced)
+    assert ws_module.PROGRAM_LOGIN in announced
 
 
 def test_a_device_announces_the_program_login_once_its_command_is_installed(

@@ -276,8 +276,9 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
     warn `version_mismatch` (value: the host's version) – install the pinned version; warn `version_unknown` – no answer within 10 s or no version in the output, check `claude --version` by hand; warn `pin_missing` – `images/versions.json` of the checkout is unreadable.
     A different `LOGIN_ARGV` (test double) is only checked for being executable: ok `executable`.
     The release of step P6 removes this check on platform devices; on a device of an organization it stays until D-538-1 (ADR-538 §6)
-- Check: `program_login_cli` (the second agent program's subscription login, which runs on every device: owner decision of 2026-12-14)
-  - ok: the login command (the pinned build the installation put at `<payload>/host/bin/codex`, an absolute path fixed in the runner's code, no setting) runs and its `--version` equals the golden's `codex` pin (value: the version)
+- Check: `program_login_cli` (the second agent program's subscription login, which runs where the first program's login runs: decision A of the ADR-1027 amendment)
+  - ok: the login command (the pinned build the installation put at `<payload>/host/bin/codex`, an absolute path fixed in the runner's code, no setting) runs and its `--version` equals the golden's `codex` pin (value: the version);
+    ok `stripped` when it is absent on a device without the login browser `<home>/ms-playwright` (stripped, rule E-62: no release brings it back, and the device announces no `login.program`)
   - Typical fail / warn and remedy: `program_login_cli_missing` – missing, not executable or `--version` fails:
     on an own Mac the installation (root helper or maintenance run) downloads the pinned build for the Mac's architecture from the signed manifest and verifies its SHA-256 (`host_tools` in `state.json` names a failure such as `host_tools_invalid`);
     run the installation again or wait for the next maintenance run, never install the program by hand;
@@ -286,7 +287,8 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
     warn `version_mismatch`, `version_unknown` or `pin_missing` as for `login_cli`
 - Check: `hardware_only`
   - ok: `clean`: nothing of a credential function is on the device (rule E-62, ADR-538 §6)
-  - Typical fail / warn and remedy: warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude` (a login program in the daemon's `PATH`), `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`),
+  - Typical fail / warn and remedy: warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude`, `program:codex` (a login program in the daemon's `PATH` or in the directory of the second program's fixed login command),
+    `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`),
     `store:<table>` (a credential table of the store with a row; `store:scope_key` – a credential or platform key; `store:unknown` – the store exists but could not be read, so the tables were not looked at; a plist that cannot be read counts as no settings and is checked by hand).
     Expected on the legacy path; after the strip it must read `clean` (§7)
 - Check: `hub`

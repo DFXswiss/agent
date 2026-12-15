@@ -258,7 +258,7 @@ daemon's settings name; an image built or activated by hand ([golden-image-relea
 the record wrong - remove its entry, and the next release builds it.
 After the images, `images` takes the host parts
 along (the release command calls it only on devices the plan changes, `all` the same; each part checks itself, so a
-call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them) (`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current>`):
+call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them) (`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
 `workvm install --runner-account <account> --quota-gib <AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB>` as root with the
 daemon's settings and the command of `current`, when the daemon's settings carry that quota and the installation's
 own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.workvm-installed` (it keeps what exists
@@ -268,8 +268,9 @@ the administrator the release command signs in as (`sudo` names them), into the 
 there is not the pin `<V>` of the release's `images/versions.json` or, on a device of the legacy path (its login
 browser `<runner home>/ms-playwright` exists), when there is none - the plan then says `host=do` for that device
 alone; a stripped device without it stays without (`claude=absent`, rule E-62).
-Then, on every device (owner decision of 2026-12-14: the second agent program's login runs on every device, and
-the doctor fails `program_login_cli` without it), that program's login program: the build of the release's
+Then, by the same rule as Claude Code (the second agent program's login runs only where the first program's login
+runs, decision A of the ADR-1027 amendment), that program's login program: on a stripped device without it nothing
+(`program=absent`, rule E-62; its doctor reports `program_login_cli` ok `stripped` there), otherwise the build of the release's
 `scripts/macos-package/lock.json` `codex` for the device's system and architecture (`darwin-arm64`,
 `darwin-x86-64`; the package's pin), downloaded as root, refused unless its SHA-256 is the pin's
 (`program_digest`, nothing installed), installed root-owned 0755 at

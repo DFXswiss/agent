@@ -765,17 +765,63 @@ def test_the_plan_names_a_host_part_left_to_do_so_the_release_again_finishes_it(
 
 
 def test_a_stripped_host_without_claude_code_gets_none(device: FakeDevice) -> None:
-    """Rule E-62: a stripped device (no login browser) has no Claude Code on its host, and a release never puts one
-    there - not even with an unreadable pin."""
+    """Rule E-62: a stripped device (no login browser) has neither Claude Code nor the second program's login program
+    on its host, and a release never puts one there - not even with unreadable pins (decision A of the ADR-1027
+    amendment: the second program's login takes the first program's paths only)."""
     with_workvms(device, "")  # no work VMs either: nothing else for the host
     (device.home / ru.BROWSERS).rmdir()
     device.claude = None
+    remove_program(device)
     device.pin_text = ""
+    device.lock_text = ""
     assert main(device, "all", "--commit", NEW) == 0
     assert device.claude is None
     assert not any("npm" in call for call in device.calls)
+    assert device.fetched == []
+    assert not os.path.lexists(program_link(device))
     assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=keep" in stripped(device)
-    assert "release.host workvm=not_installed claude=absent program=current" in stripped(device)
+    assert "release.host workvm=not_installed claude=absent program=absent" in stripped(device)
+    # a release that changes nothing else: the plan names nothing for the stripped host
+    device.changes = {}
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep host=keep" in stripped(device)
+
+
+def test_a_stripped_host_that_kept_a_login_program_follows_the_pin(device: FakeDevice) -> None:
+    """A stripped host whose second program's login program is still there (also a broken one) is kept at the pin,
+    as Claude Code (`claude_code`): only an absent one stays absent."""
+    with_workvms(device, "")
+    (device.home / ru.BROWSERS).rmdir()
+    device.claude = None
+    program_pin("darwin-arm64").binary(device.tools).write_bytes(b"")  # broken: no version
+    device.changes = {}
+    assert main(device, "all", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep host=do" in stripped(device)
+    assert f"release.host workvm=not_installed claude=absent program=installed_{PROGRAM_VERSION}" in stripped(device)
+    assert program_link(device).read_bytes() == program_content("darwin-arm64")
+
+
+def test_an_unexaminable_login_program_on_a_stripped_host_is_never_taken_for_absent(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link that cannot be examined may still be a login program: the host part checks it against the pin."""
+    (device.home / ru.BROWSERS).rmdir()
+    link = str(program_link(device))
+    original = Path.lstat
+
+    def lstat(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if str(self) == link:
+            raise PermissionError(link)
+        return original(self, *args, **kwargs)
+
+    target = ru.load_device(device.system(), ru.load_conf(settings(device)), device.base / "plist")
+    assert ru.program_found(target) is True
+    shutil.rmtree(device.tools)
+    assert ru.program_found(target) is False  # gone: absent
+    monkeypatch.setattr(Path, "lstat", lstat)
+    assert ru.program_found(target) is True  # cannot be examined: never absent
+    assert ru.program_wanted(target, NEW) is True  # so the host part checks it against the pin
 
 
 def uninstall_claude(device: FakeDevice) -> None:
@@ -878,7 +924,7 @@ def program_link(device: FakeDevice) -> Path:
 
 
 def remove_program(device: FakeDevice) -> None:
-    """A device that never had the second program's login program (every platform device before this release)."""
+    """A device that never had the second program's login program (each platform device before this release)."""
     shutil.rmtree(device.tools)
 
 
@@ -886,7 +932,8 @@ def remove_program(device: FakeDevice) -> None:
 def test_the_host_gets_the_pinned_program_login_of_its_architecture(
     device: FakeDevice, machine: str, build: str
 ) -> None:
-    """Every device gets the release's pinned build for its own system and architecture, checked against the pin's
+    """A device of the legacy path (its login browser exists, as for Claude Code) gets the release's pinned build for
+    its own system and architecture, checked against the pin's
     SHA-256, root-owned 0755 in a directory named by the digest and linked as `host/bin/codex`; the next release finds
     it current and downloads nothing."""
     with_workvms(device, "")

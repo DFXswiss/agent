@@ -234,8 +234,8 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["landlock"] == [("ok", "abi", "4")]
     assert found["login_cli"] == [("ok", "version", PIN)]
     assert found["program_login_cli"] == [("ok", "version", PROGRAM_PIN)]
-    # the login program is still on the device until the strip of ADR-538: only a warning
-    assert found["hardware_only"] == [("warn", "credential_functions", "program:claude")]
+    # the login programs are still on the device until the strip of ADR-538: only a warning
+    assert found["hardware_only"] == [("warn", "credential_functions", "program:claude,program:codex")]
     assert found["hub"] == [("ok", "pinned_key", "active")]
     assert found["clock"] == [("ok", "skew_seconds", "0")]
     assert found["textfile"] == [("ok", "writable", None)]
@@ -895,7 +895,16 @@ def test_the_installed_program_at_the_pin_passes_and_another_version_warns(case:
     assert program_login_cli(case) == (0, [("warn", "version_unknown", None)])
 
 
+def legacy_path(case: Case) -> Path:
+    """A device of the legacy path, not stripped yet: its login browser exists (`login.profile.BROWSERS_DIR`)."""
+    ensure_private_dir(case.home)
+    browser = case.home / "ms-playwright"
+    browser.mkdir(exist_ok=True)
+    return browser
+
+
 def test_a_missing_program_fails_and_the_path_is_never_searched(case: Case) -> None:
+    legacy_path(case)
     case.program_path.unlink()
     case.claude(f"echo 'codex-cli {PROGRAM_PIN}'", name="codex")  # one in the daemon's PATH does not count
     assert program_login_cli(case) == (1, [("fail", "program_login_cli_missing", None)])
@@ -905,6 +914,32 @@ def test_a_missing_program_fails_and_the_path_is_never_searched(case: Case) -> N
     assert program_login_cli(case) == (1, [("fail", "program_login_cli_missing", None)])
     case.program().write_text("no interpreter line\n")  # executable, but exec(2) refuses it
     assert program_login_cli(case) == (1, [("fail", "program_login_cli_missing", None)])
+
+
+def test_a_stripped_device_without_the_program_does_not_fail(case: Case) -> None:
+    """Rule E-62, decision A of the ADR-1027 amendment: the second program's login takes the first program's paths
+    only, and a release never brings a login program back to a stripped device (no login browser,
+    `scripts/release/runner_update.py` `program_login` answers `absent`): its absence there is no failure. One that is
+    there but broken still fails, as the release installs it again."""
+    without_login_program(case)
+    case.enroll()
+    case.golden()
+    _code, out, err = case.cli("doctor")
+    assert err == ""
+    found = check_map(out)
+    assert found["program_login_cli"] == [("ok", "stripped", None)]
+    assert found["login_cli"] == [("fail", "login_cli_missing", None)]  # the first program's: not judged here
+    assert found["hardware_only"] == [("ok", "clean", None)]
+    case.program(mode=0o644)  # there, not executable: a broken install
+    assert program_login_cli(case) == (1, [("fail", "program_login_cli_missing", None)])
+    case.program_path.unlink()
+    case.program_path.symlink_to(case.program_path.parent / "gone")  # a dangling link is no absent program either
+    assert program_login_cli(case)[1] == [("fail", "program_login_cli_missing", None)]
+    case.program_path.unlink()
+    browser = legacy_path(case)  # the legacy path: the release installs it, so its absence fails
+    assert program_login_cli(case)[1] == [("fail", "program_login_cli_missing", None)]
+    browser.rmdir()
+    assert program_login_cli(case)[1] == [("ok", "stripped", None)]
 
 
 def test_the_programs_version_check_runs_with_the_allow_list_environment(case: Case) -> None:
@@ -973,8 +1008,10 @@ def hardware_only(case: Case) -> tuple[int, list[tuple[str, str, str | None]]]:
 
 
 def without_login_program(case: Case) -> None:
-    """A stripped device: no login program in `PATH` (the `login_cli` line then fails; not judged here)."""
+    """A stripped device: no login program in `PATH` and none at the second program's fixed login command (the
+    `login_cli` line then fails; not judged here)."""
     (case.bin / "claude").unlink()
+    case.program_path.unlink()
 
 
 def test_every_credential_setting_is_named_without_its_value(case: Case, tmp_path: Path) -> None:
@@ -1031,7 +1068,7 @@ def test_only_a_central_executor_the_signed_state_names_is_no_runner_device(case
     state verifies and a central certificate in it names this device, which the platform log of the store certifies
     with its own keys under the configured root key; else the normal listing. There is no setting of the role: the
     retired `CENTRAL_EXECUTOR` is no runner setting at all (ADR-820 section 3)."""
-    leftover = [("warn", "credential_functions", "setting:CLAUDE_OAUTH_CLIENT_ID,program:claude")]
+    leftover = [("warn", "credential_functions", "setting:CLAUDE_OAUTH_CLIENT_ID,program:claude,program:codex")]
     case.env["AGENT_RUNNER_CLAUDE_OAUTH_CLIENT_ID"] = "double-client"
     case.env["AGENT_RUNNER_PLATFORM_ROOT_KEY"] = ROOT
     case.enroll()
@@ -1137,7 +1174,19 @@ def test_an_empty_setting_of_the_plist_does_not_hide_the_callers(case: Case, tmp
     assert hardware_only(case)[1] == [("warn", "credential_functions", "setting:OPENROUTER_KEY_FILE")]
 
 
+def test_the_second_programs_login_program_is_left_over(case: Case) -> None:
+    """The second program's login program counts like the first program's (ADR-538 section 1): at its fixed login
+    command's place, which is in no `PATH`, and in the daemon's `PATH`."""
+    (case.bin / "claude").unlink()
+    assert hardware_only(case) == (0, [("warn", "credential_functions", "program:codex")])
+    case.program_path.unlink()
+    assert hardware_only(case)[1] == [("ok", "clean", None)]
+    case.claude(f"echo 'codex-cli {PROGRAM_PIN}'", name="codex")
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "program:codex")]
+
+
 def test_a_login_program_on_the_daemons_path_is_left_over(case: Case) -> None:
+    case.program_path.unlink()  # the first program's alone
     assert hardware_only(case) == (0, [("warn", "credential_functions", "program:claude")])
     plist = case.home / "swiss.dfx.agent-runner.plist"
     plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"PATH": "/usr/bin:/bin"}}))

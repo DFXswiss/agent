@@ -1,5 +1,6 @@
 """U-RUN-login: the subscription login of the second agent program (`program.login {kind: "openai_subscription"}`,
-`login.program_login`; owner decision of 2026-12-14: like `claude.login`, on every device, a central executor too).
+`login.program_login`; owner decision of 2026-12-14: like `claude.login`, where the first program's login runs, a
+central executor too).
 
 A double of the program's device-code login (a script in a real PTY) prints the prompt of the pinned version and
 stores its tokens in `$CODEX_HOME/auth.json`, as `codex login --device-auth` does (openai/codex tag `rust-v0.166.0`,
@@ -279,7 +280,7 @@ def test_a_failed_write_is_answered_with_its_code(
 def test_a_central_executor_runs_the_login_itself_and_stores_under_ck(
     tmp_path: Path, stored: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`program.login` runs `program_login` on every device, a relay-configured central executor
+    """`program.login` runs `program_login` like `claude.login`, on a relay-configured central executor
     (`central_models.records.central`) too: the result is the owner's record under `CK`
     (`PUT /v1/device/credentials/{owner}/openai_subscription`), never the central store, which answers `404` for this
     kind; the central `model.login` handler is never reached."""

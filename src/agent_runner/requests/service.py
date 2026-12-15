@@ -830,7 +830,8 @@ def handlers_for(context: Any) -> dict[str, Any]:
     of ADR-1027 (`agent_runner.central_models.handlers.HANDLERS`), which no area discovers: each refuses with
     `forbidden` while no central certificate names this device (`central_models.records.central`). A kind an area
     handles itself keeps its area's handler. The second program's subscription login is the login area's own kind
-    `program.login` (`login.program_login`), run like `claude.login` on every device, a central executor too;
+    `program.login` (`login.program_login`), registered like `claude.login` on every runner, a central executor too, and
+    offered only where the first program's login is (`sync.ws.program_login_ready`);
     `model.login` is only the central handler's."""
     from agent_runner.relay import tasks  # noqa: PLC0415 - the relay's task imports the model area
 
