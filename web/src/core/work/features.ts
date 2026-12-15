@@ -96,15 +96,10 @@ export const costMonitoringOff = (state: StoreState): boolean => !costMonitoring
 export const COST_ROUTE: FeatureHandle = { feature: COST_MONITORING };
 
 /** The device capacity charts of the monitoring page (08-monitoring.md section 6.3): the free device capacity over time
- *  and the runner capacity per person, both shown only where the hub has them on. */
+ *  and the runner capacity per person, both shown only where the hub has them on. The page asks
+ *  `deviceCapacityChartsOn` of `core/monitoring/capacity.ts`, which loads with the page, not with the first load of the
+ *  app (06-web.md section 12.2); only the name and the route's `handle` are here, for the router. */
 export const DEVICE_CAPACITY_CHARTS = 'device_capacity_charts';
-
-/** Whether this hub has the device capacity charts switched on. */
-export const deviceCapacityChartsOn = (state: StoreState): boolean =>
-  featureOn(state.config.config, DEVICE_CAPACITY_CHARTS);
-
-/** `hidden` of an entry of the device capacity charts: hidden while the hub has them switched off. */
-export const deviceCapacityChartsOff = (state: StoreState): boolean => !deviceCapacityChartsOn(state);
 
 /** The `handle` of every route of the device capacity charts. */
 export const DEVICE_CAPACITY_ROUTE: FeatureHandle = { feature: DEVICE_CAPACITY_CHARTS };
