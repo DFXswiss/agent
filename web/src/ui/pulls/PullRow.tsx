@@ -14,7 +14,9 @@
 //   write access to the workgroup) apart in it, in the danger tone.
 //
 // The second line: the task it is linked to (the workgroup's pages), its responsible person and its age (`Person.tsx`,
-// PR-AGE-RESPONSIBLE: "Older than 24 h" where the hub says so), the migration check in one sentence (HOT-54, ADR-386:
+// PR-AGE-RESPONSIBLE: "Older than 24 h" where the hub says so), the hub's reader of the repository when it is not
+// `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App - the row is its last read,
+// REVIEW.md E-88), the migration check in one sentence (HOT-54, ADR-386:
 // the commit status `agent/migrations` of the head from the hub's row - "Not mergeable" while it fails, else passed or
 // running), the task's newest review verdict with its head (marked when the head has moved on since), the auto-merge
 // line as the hub decided it (ADR-695, `AutoMerge.tsx`), the one-line conflict auto-fix state as the hub decided it
@@ -42,7 +44,8 @@ import { fixConflicts } from '../../core/pulls/fix';
 import { linkErrorCode, refreshCounts, unlinkPull } from '../../core/pulls/links';
 import { checkPulls } from '../../core/pulls/status';
 import { type Verdict, verdictApplies } from '../../core/pulls/verdict';
-import type { MigrationStatus } from '../../core/pulls/checks';
+import { formatClock, localTimeZone } from '../../core/i18n';
+import type { HubReader, MigrationStatus } from '../../core/pulls/checks';
 import { HUB_CODES } from '../../core/pulls/hubState';
 import { canFix, endedOf, type PullDisplay, stateOf } from '../../core/pulls/view';
 import type { PullLink } from '../../core/pulls/state';
@@ -56,6 +59,7 @@ import { GithubConnect } from '../settings/sections/github/Connect';
 import { useGlanceLists } from '../screens/task/glance/context';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { useNow } from '../countdown/useNow';
 import { AutoFixBlock } from './AutoFix';
 import { AutoMergeBlock } from './AutoMerge';
 import { usePull, useTaskTitle } from './hooks';
@@ -126,6 +130,25 @@ function MigrationSummary({ status }: { readonly status: MigrationStatus }) {
   ) : (
     <span data-testid="pulls.migrations.summary" data-status={status}>
       {t(`pulls.migrations.${status}`)}
+    </span>
+  );
+}
+
+/** The hub's reader of the repository when it is not `ok`, in one sentence on the row's second line (module comment):
+ * `throttled` with the time GitHub's budget returns, `not_configured`; the row is the hub's last read. */
+function ReaderLine({ reader }: { readonly reader: HubReader }) {
+  const { t, locale } = useI18n();
+  // read once: it only decides whether the time needs its date
+  const now = useNow(false);
+  const at = reader.state === 'throttled' && reader.reset_at !== null ? Date.parse(reader.reset_at) : Number.NaN;
+  const words = Number.isNaN(at)
+    ? t(`pulls.reader.${reader.state}`)
+    : t('pulls.reader.throttled_until', {
+        time: formatClock(at, { locale, timeZone: localTimeZone(), now }),
+      });
+  return (
+    <span data-testid="pulls.reader" data-reader={reader.state}>
+      {words}
     </span>
   );
 }
@@ -333,7 +356,7 @@ export function PullRow({
       data-state={state}
       data-conflict={conflict ?? ''}
       data-glance={glanced ? 'yes' : 'no'}
-      data-source={display.kind === 'kept' ? 'platform' : display.kind === 'found' ? 'device' : ''}
+      data-source={display.kind === 'kept' ? 'platform' : display.kind === 'found' ? 'hub' : ''}
     >
       {/* the pull request and its title, then its state and what belongs to it; the actions at the right of both
           lines (on a phone a row with "Fix conflicts" takes them onto a line of their own) */}
@@ -383,6 +406,7 @@ export function PullRow({
           {showTask && <TaskLink org={org} task={task} />}
           <PersonLine org={org} link={link} />
           <AgeLine link={link} />
+          {display.kind === 'found' && display.reader !== null && <ReaderLine reader={display.reader} />}
           {migrations !== null && <MigrationSummary status={migrations} />}
           {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
           <AutoMergeBlock link={link} writer={writer} part="line" />

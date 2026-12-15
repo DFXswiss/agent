@@ -79,6 +79,8 @@ Decision for [E-72](../KONZEPT.md#e-72).
    A reconnect of the same GitHub account keeps the release (`github.connect_store._carry`).
    A person's own read on their own device
    (`github.pull_status`, `own_read`) needs no release: no task acts there.
+   Superseded in part by ADR-1316 (2026-12-15, work package P2): `github.pull_status` and `pull_status.Reader` are
+   removed; the stand-in `Reader` with `own_read` lives in `github/stand_in.py`.
    The background reads of a task (branch
    keeper, moved target, pull-request outcomes) act with the task owner's records like its operations
    (`acting.task_owner`); before, they used the person of the last turn and did nothing without one.

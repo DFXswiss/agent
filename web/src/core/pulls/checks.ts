@@ -31,6 +31,14 @@ export const MIGRATIONS_CONTEXT = 'agent/migrations';
 /** What the commit status `agent/migrations` of the head says (`migrationStatus`). */
 export type MigrationStatus = 'passed' | 'failed' | 'pending';
 
+/** The state of the hub's reader of a repository when it is not `ok` (`GET /v1/orgs/{org}/pulls/summary`; ADR-1137
+ * section 6): `throttled` while GitHub's budget is used up, until `reset_at` (null when the hub names no time), or
+ * `not_configured` without the hub's GitHub App. The row is then the hub's last read (REVIEW.md E-88: a state names the
+ * cause of a read that did not happen; twin of `pullstate._reader_words`). */
+export type HubReader =
+  | { readonly state: 'throttled'; readonly reset_at: string | null }
+  | { readonly state: 'not_configured' };
+
 /** The state of one pull request as the view shows it. */
 export interface PullState {
   readonly repo: string;
@@ -55,6 +63,8 @@ export interface PullState {
   readonly opened_by?: string | null;
   /** The commit status `agent/migrations` of the head; absent when the head has none (a base without series). */
   readonly migrations?: MigrationStatus;
+  /** The hub's reader of the repository when it is not `ok` (`HubReader`); absent while it reads. */
+  readonly reader?: HubReader;
 }
 
 /** A row of the hub's core pull requests as far as the view reads it (module comment). */

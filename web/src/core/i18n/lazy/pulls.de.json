@@ -268,5 +268,10 @@
   "hub.read_not_installed": "Die GitHub-App des Hubs ist in diesem Repository nicht installiert, darum kann der Hub es nicht lesen.",
   "hub.read_forbidden": "GitHub verweigert der GitHub-App des Hubs dieses Repository, darum kann der Hub es nicht lesen.",
   "hub.read_alias_unmapped": "Der Hub kann den Alias dieses Repositorys keinem Repository auf GitHub zuordnen und es darum nicht lesen.",
-  "hub.response_invalid": "Der Hub hat den Zustand dieses Pull Requests in anderer Form beantwortet."
+  "hub.response_invalid": "Der Hub hat den Zustand dieses Pull Requests in anderer Form beantwortet.",
+  "hub.no_row_throttled": "Der Hub hat noch keinen Pull Request mit dieser Nummer: Das GitHub-Kontingent seines Lesers ist aufgebraucht, er liest später wieder.",
+  "hub.no_row_not_configured": "Der Hub hat keinen Pull Request mit dieser Nummer: Ihm fehlt eine GitHub-App zum Lesen.",
+  "reader.throttled": "Das GitHub-Kontingent des Lesers im Hub ist aufgebraucht: Das ist der letzte Stand, den der Hub gelesen hat.",
+  "reader.throttled_until": "Das GitHub-Kontingent des Lesers im Hub ist bis {time} aufgebraucht: Das ist der letzte Stand, den der Hub gelesen hat.",
+  "reader.not_configured": "Dem Hub fehlt eine GitHub-App zum Lesen: Das ist der letzte Stand, den der Hub gelesen hat."
 }

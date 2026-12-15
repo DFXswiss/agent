@@ -144,6 +144,45 @@ describe('readStatuses', () => {
     });
   });
 
+  it("carries the hub's reader with the row, and names it as the cause of a missing row (REVIEW.md E-88)", async () => {
+    const { w } = await world();
+    const reset = '2026-12-15T11:00:00.000Z';
+    const repos: Record<string, unknown> = {
+      'a/b': { state: 'throttled', reset_at: reset },
+      'c/d': { state: 'throttled' },
+      'e/f': { state: 'not_configured' },
+      'g/h': { state: 'ok', reconcile_seconds: 60 },
+      'i/j': 'junk',
+      'k/l': { state: 'throttled', reset_at: reset },
+      'm/n': { state: 'not_configured' },
+      'o/p': { state: 'throttled', reset_at: reset },
+    };
+    w.client.on(`GET /v1/orgs/${w.org}/pulls/o/p/1`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    w.client.on(`GET /v1/orgs/${w.org}/pulls/summary`, () => ({
+      repos: Object.entries(repos).map(([repo, reader]) => ({ repo, read_error: null, reader })),
+    }));
+    for (const repo of ['c/d', 'e/f', 'g/h', 'i/j']) w.client.on(`GET /v1/orgs/${w.org}/pulls/${repo}/1`, () => row(repo, 1));
+    for (const repo of ['k/l', 'm/n'])
+      w.client.on(`GET /v1/orgs/${w.org}/pulls/${repo}/1`, () => {
+        throw new HubError('not_found', 404);
+      });
+    const refs = Object.keys(repos).map((repo) => ({ repo, number: 1 }));
+    const states = await readStatuses(w.context, target(w), refs);
+    const reader = (key: string) => (states.get(key) as PullState).reader;
+    expect(reader('a/b#1')).toEqual({ state: 'throttled', reset_at: reset });
+    expect(reader('c/d#1')).toEqual({ state: 'throttled', reset_at: null });
+    expect(reader('e/f#1')).toEqual({ state: 'not_configured' });
+    // a reader that reads, or one of another form, adds nothing
+    expect(states.get('g/h#1')).not.toHaveProperty('reader');
+    expect(states.get('i/j#1')).not.toHaveProperty('reader');
+    expect(states.get('k/l#1')).toBe('no_row_throttled');
+    expect(states.get('m/n#1')).toBe('no_row_not_configured');
+    // a refusal of the hub itself stays what it is
+    expect(states.get('o/p#1')).toBe('forbidden');
+  });
+
   it('fails the whole batch when the summary is refused or of another form', async () => {
     const { w } = await world();
     const refs = [{ repo: 'a/b', number: 1 }];

@@ -51,6 +51,8 @@ last instruction, not on whose task it is.
    The rounds of
    the branch keeper and the outcome reads act for a task and count as well; only a person's own read on their own
    device (pull request status for that person, `pull_status.Reader.own_read`) is refused without the alarm.
+   Superseded in part by ADR-1316 (2026-12-15, work package P2): `pull_status` is removed; the stand-in `Reader` with
+   `own_read` lives in `github/stand_in.py`, and the state of a pull request is the hub's row (ADR-1137).
    These
    rounds and the conflict check of the moved-target rule (`moved_target._github`, which reads with the keeper's
    identity) are never registered at the hub, so H2 does not back them: besides the person of the turn

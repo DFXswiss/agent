@@ -123,7 +123,11 @@ describe('displayOf', () => {
       url: 'https://github.com/Org/Repo/pull/4',
       openedBy: null,
       migrations: null,
+      reader: null,
     });
+    // the hub's reader when it is not ok: the row is its last read (ADR-1316, REVIEW.md E-88)
+    const reader = { state: 'throttled', reset_at: '2026-12-15T11:00:00.000Z' } as const;
+    expect(displayOf(REF, ready({ reader }))).toMatchObject({ reader });
     expect(displayOf(REF, ready({ opened_by: 'acme-bot' }))).toMatchObject({ openedBy: 'acme-bot' });
     expect(displayOf(REF, ready({ opened_by: null }))).toMatchObject({ openedBy: null });
   });

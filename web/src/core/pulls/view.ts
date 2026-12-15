@@ -28,7 +28,7 @@
 //   `agent/migrations` of its head from the hub's row (`checks.migrationStatus`: passed, failed - "not mergeable" -
 //   or running); null for a closed or merged one and for a head without the status.
 import { httpsUrl } from '../operations/view';
-import type { MigrationStatus } from './checks';
+import type { HubReader, MigrationStatus } from './checks';
 import type { PullOutcome, PullWatch } from '../store/slices/pulls';
 import type { PullStatus } from './state';
 import { type PullRef, pullUrl } from './address';
@@ -65,6 +65,8 @@ export type PullDisplay =
       readonly url: string;
       readonly openedBy: string | null;
       readonly migrations: MigrationStatus | null;
+      /** The hub's reader of the repository when it is not `ok`: the row is its last read (`checks.HubReader`). */
+      readonly reader: HubReader | null;
     };
 
 /** A device read that runs, or that found the pull request merged or closed: it shows over the hub's outcome. */
@@ -123,6 +125,7 @@ export function displayOf(
     url: httpsUrl(read.url) ?? pullUrl(ref),
     openedBy: read.opened_by ?? null,
     migrations: live ? (read.migrations ?? null) : null,
+    reader: read.reader ?? null,
   };
 }
 

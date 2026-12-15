@@ -11,7 +11,7 @@ import { prLinkBodyKey, sealPrLink } from '../../src/core/crypto/context';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { openEvent } from '../../src/core/crypto/event';
-import { createI18n } from '../../src/core/i18n';
+import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
 import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type PullRef, pullKey } from '../../src/core/pulls/address';
@@ -501,9 +501,9 @@ describe('row variants', () => {
     await waitFor(() => expect(marked(B, 'pulls.connect')).toBe(true));
     expect(within(item(B)).getByTestId('pulls.kept-failed')).toHaveAttribute('data-code', 'github_not_connected');
     expect(shown(B)).toEqual(['open', 'clean', 'platform']);
-    // the device's answer replaces the kept state in the row, live
+    // the read of the hub's row replaces the kept state in the row, live
     act(() => statuses(t, [[B, ready(B, { mergeable: false })]]));
-    await waitFor(() => expect(shown(B)).toEqual(['open', 'conflict', 'device']));
+    await waitFor(() => expect(shown(B)).toEqual(['open', 'conflict', 'hub']));
     expect(shown(A)).toEqual(['open', 'clean', 'platform']);
   });
 
@@ -548,7 +548,7 @@ describe('row variants', () => {
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
     // a device answered: a conflict
     act(() => statuses(t, [[A, ready(A, { mergeable: false })]]));
-    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'hub'));
     expect(item(A)).toHaveAttribute('data-conflict', 'conflict');
     const frame = (watch: Record<string, unknown>) =>
       act(() => {
@@ -556,7 +556,7 @@ describe('row variants', () => {
       });
     // the same kept state again changes nothing: the device's answer is newer
     frame(kept);
-    expect(item(A)).toHaveAttribute('data-source', 'device');
+    expect(item(A)).toHaveAttribute('data-source', 'hub');
     // the conflict was solved and the platform's newer read says clean: the row shows it, without a device read
     frame({ ...kept, checked_at: '2026-11-25T09:00:00.000Z' });
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
@@ -581,11 +581,11 @@ describe('row variants', () => {
     // the device answered for the kept conflict before the page was opened again
     statuses(t, [[A, ready(A, { mergeable: false })]]);
     mount(t, SCREEN, `/o/${t.org}/pulls`);
-    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'hub'));
     // the list again with the same kept state: the device's answer stays
     cleanup();
     mount(t, SCREEN, `/o/${t.org}/pulls`);
-    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'hub'));
     // the list again with a newer kept state: merged in the meantime
     watch = { ...kept, state: 'merged', checked_at: '2026-11-25T09:00:00.000Z' };
     cleanup();
@@ -616,6 +616,8 @@ describe('row variants', () => {
   it.each([
     ['not_kept', 'The hub does not keep this repository: it is no core repository of the organization'],
     ['no_row', 'The hub keeps this repository but holds no pull request of this number yet.'],
+    ['no_row_throttled', "The hub holds no pull request of this number yet: GitHub's budget of its reader is used up"],
+    ['no_row_not_configured', 'The hub holds no pull request of this number: it has no GitHub App to read with'],
     ['read_not_installed', "The hub's GitHub App is not installed on this repository"],
     ['read_forbidden', "GitHub refuses the hub's GitHub App this repository"],
     ['read_alias_unmapped', "The hub cannot map this repository's alias to a repository on GitHub"],
@@ -623,6 +625,39 @@ describe('row variants', () => {
   ])("says in the hub's words why it cannot show the state: %s (ADR-1316)", async (code, words) => {
     await rows([[A, { status: 'failed', code }]]);
     expect(within(item(A)).getByTestId('pulls.state')).toHaveTextContent(words);
+  });
+
+  it("names the hub's reader when it is not ok: the row is its last read (REVIEW.md E-88, ADR-1316)", async () => {
+    const refs = [1, 2, 3, 4].map((number) => ({ repo: 'o/r', number }));
+    const until = Date.parse('2026-11-24T15:30:00Z');
+    await rows([
+      [refs[0]!, ready(refs[0]!, { reader: { state: 'throttled', reset_at: '2026-11-24T15:30:00Z' } })],
+      [refs[1]!, ready(refs[1]!, { reader: { state: 'throttled', reset_at: null } })],
+      [refs[2]!, ready(refs[2]!, { reader: { state: 'not_configured' } })],
+      [refs[3]!, ready(refs[3]!)],
+    ]);
+    const line = (ref: PullRef) => within(item(ref)).getByTestId('pulls.reader');
+    expect(line(refs[0]!)).toHaveAttribute('data-reader', 'throttled');
+    const time = formatClock(until, { locale: 'en', timeZone: localTimeZone(), now: Date.now() });
+    expect(line(refs[0]!)).toHaveTextContent(
+      `GitHub's budget of the hub's reader is used up until ${time}: this is the hub's last read.`,
+    );
+    expect(line(refs[1]!)).toHaveTextContent("GitHub's budget of the hub's reader is used up: this is the hub's last read.");
+    expect(line(refs[2]!)).toHaveAttribute('data-reader', 'not_configured');
+    expect(line(refs[2]!)).toHaveTextContent("The hub has no GitHub App to read with: this is the hub's last read.");
+    expect(within(item(refs[3]!)).queryByTestId('pulls.reader')).toBeNull();
+    // the row's state is the hub's, never a device's
+    expect(item(refs[3]!)).toHaveAttribute('data-source', 'hub');
+  });
+
+  it("has German words for the hub's reader (ADR-1316)", () => {
+    const german = pullsDe as Record<string, string>;
+    const english = pullsEn as Record<string, string>;
+    for (const key of ['reader.throttled', 'reader.throttled_until', 'reader.not_configured']) {
+      expect(german[key], key).toMatch(/Hub/);
+      expect(german[key]).not.toBe(english[key]);
+    }
+    expect(german['reader.throttled_until']).toContain('{time}');
   });
 
   it("has German words for every failure of the hub's state (ADR-1316)", () => {
