@@ -7,7 +7,7 @@
 //   ("Check again"). A row never queues a pull request whose link the hub knows as merged or closed (`outcome`,
 //   contracts/changes/PR-LINKS.md; `ui/pulls/hooks.ts` `usePull`): it is shown with that outcome, and only "Check
 //   again" reads it.
-// - `readStatuses`: the summary of the organization (`GET /v1/orgs/{org}/pulls/summary`: the core repositories the hub
+// - `readStatuses` (`hubState.ts`, re-exported): the summary of the organization (`GET /v1/orgs/{org}/pulls/summary`: the core repositories the hub
 //   keeps, each with its `read_error`), then the hub's row of each pull request
 //   (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, `checks.fromHub`). A pull request of a repository the hub
 //   does not keep is the failure `not_kept` (no core repository; the owner's decision D-2 on the others is open), one
@@ -20,22 +20,18 @@
 //   read state's head is not yet the merge commit (ADR-084 section 5: followed by a fresh read).
 //
 // Results that arrive after a sign-out write nothing.
-import { HubError } from '../net/signedFetch';
-import { isRecord } from '../registry';
 import { requestErrorCode } from '../requests/client';
-import { fromHub, isHubPull, PULLS_MAX, type PullState } from './checks';
+import { PULLS_MAX, type PullState } from './checks';
+import { readStatuses } from './hubState';
 import { pullStatus, type PullStatus, setStatuses, statusKey, unread } from './state';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { type PullRef, pullKey } from './address';
 
+export { NO_ROW, NOT_KEPT, readStatuses, RESPONSE_INVALID } from './hubState';
+
 /** The automatic second read of a pull request whose `mergeable` is still unknown. */
 export const RECHECK_MS = 10_000;
-/** The failure codes of one pull request's read (module comment). */
-export const NOT_KEPT = 'not_kept';
-export const NO_ROW = 'no_row';
-export const RESPONSE_INVALID = 'response_invalid';
-
 /** Where a view's pull requests belong: the organization, the workgroup and, when known, the task. */
 export interface StatusTarget {
   readonly org: string;
@@ -81,54 +77,6 @@ function queueOf(store: Store): Queue {
   };
   queues.set(store, queue);
   return queue;
-}
-
-/** The `read_error` of every core repository the hub keeps for `org`, by its full name in lower case. */
-async function keptRepos(context: TasksContext, org: string): Promise<Map<string, string | null>> {
-  const answer = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/pulls/summary`);
-  const repos = isRecord(answer) ? answer.repos : undefined;
-  if (!Array.isArray(repos)) throw new HubError(RESPONSE_INVALID, 200);
-  const kept = new Map<string, string | null>();
-  for (const item of repos) {
-    if (!isRecord(item) || typeof item.repo !== 'string') continue; // an alias the hub could not map names nothing
-    kept.set(item.repo.toLowerCase(), typeof item.read_error === 'string' ? item.read_error : null);
-  }
-  return kept;
-}
-
-/** The hub's row of `ref` in the view's form, or the failure code of its read (module comment). */
-async function readOne(context: TasksContext, org: string, ref: PullRef): Promise<PullState | string> {
-  const [owner, name] = ref.repo.split('/') as [string, string];
-  const path = `/v1/orgs/${encodeURIComponent(org)}/pulls/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${ref.number}`;
-  let row: unknown;
-  try {
-    row = await context.client.request('GET', path);
-  } catch (error) {
-    if (error instanceof HubError && error.code === 'not_found') return NO_ROW;
-    return requestErrorCode(error);
-  }
-  return isHubPull(row) && row.number === ref.number && row.repo.toLowerCase() === ref.repo.toLowerCase()
-    ? fromHub(ref, row)
-    : RESPONSE_INVALID;
-}
-
-/** The state of `refs` in the organization of `target` from the hub alone, by `pullKey`: a state or a failure code
- * (module comment); a refusal of the summary rejects. */
-export async function readStatuses(
-  context: TasksContext,
-  target: StatusTarget,
-  refs: readonly PullRef[],
-): Promise<Map<string, PullState | string>> {
-  const kept = await keptRepos(context, target.org);
-  const states = new Map<string, PullState | string>();
-  for (const ref of refs) {
-    const repo = ref.repo.toLowerCase();
-    const error = kept.get(repo);
-    if (!kept.has(repo)) states.set(pullKey(ref), NOT_KEPT);
-    else if (error !== null && error !== undefined) states.set(pullKey(ref), error);
-    else states.set(pullKey(ref), await readOne(context, target.org, ref));
-  }
-  return states;
 }
 
 /** An open pull request whose `mergeable` GitHub has not computed yet. */

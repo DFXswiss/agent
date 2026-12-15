@@ -3809,17 +3809,7 @@
    "/oneOf/1/properties/scopes/maxItems": "answer"
   },
   "contracts/requests/objects.json": {
-   "/$defs/github_body/properties/scopes/maxItems": "answer",
-   "/$defs/migration_check/properties/added/items/properties/late/maximum": "integer",
-   "/$defs/migration_check/properties/added/items/properties/version/maximum": "integer",
-   "/$defs/migration_check/properties/added/maxItems": "answer",
-   "/$defs/migration_check/properties/findings/maxItems": "answer",
-   "/$defs/migration_check/properties/overlaps/items/properties/number/maximum": "integer",
-   "/$defs/migration_check/properties/overlaps/items/properties/version/maximum": "integer",
-   "/$defs/migration_check/properties/overlaps/maxItems": "answer",
-   "/$defs/pull_address/properties/number/maximum": "integer",
-   "/$defs/pull_state/oneOf/0/properties/number/maximum": "integer",
-   "/$defs/pull_state/oneOf/1/properties/number/maximum": "integer"
+   "/$defs/github_body/properties/scopes/maxItems": "answer"
   },
   "contracts/requests/terminal.attach.request.json": {
    "/oneOf/1/properties/files/maxItems": "answer"
