@@ -35,7 +35,8 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    While the verified platform log grants it the operator's subscriptions, these are also the token files of `quotas.operator_subscriptions`, as `summary.file_row` builds them (once per label, `summary.newest_files`).
    No own subscription of a member counts: it serves only its owner's sessions.
 2. `agent_hub.subscriptions.summary` computes it, beside the figure per viewer, in one place: `org_rows` gives the rows, `org_figure` the headline of a variant.
-   No other module computes a figure: only the rule (`urgency.rule.org_figures` and the memo `urgency.rule.Figures` of a decision pass) and the job `urgency.sweep` call these two functions.
+   No other module computes a figure: only the job `urgency.sweep` calls `org_rows` and `org_figure`, through `urgency.rule.org_figures` and its memo of one pass of the job, `urgency.rule.Figures` (`urgency.store.live_figures`).
+   A decision computes none: it reads the kept figure through `urgency.rule.Kept` (point 4).
    The task page, "My subscriptions" and the agent tool read the figure the hub stored from them (`hub.urgency_figure`, §6 point 5) and compute none.
 3. The variant is the one the choice of the subscription uses for the session (`access._figure` with the model family of `Reader.model`, ADR-091 §3a): the second variant of the summary for a session whose model belongs to the family that variant counts, else `general`.
    The session draws on that quota, so the rule protects what the session uses.
@@ -123,6 +124,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 3. The rows are never deleted (rule E-66): the writer may select, insert and set the end of a row.
    The job `urgency.sweep` ends the open holds of sessions that ended every 60 s (cause `ended`, no figure), whatever the switch says.
    It ends each hold with one `UPDATE ... RETURNING` and audits and counts only the holds it ended itself: a hold the periodic review released in between is neither audited nor counted again.
+   It reads the open holds without a lock and ends the holds of one task in a short transaction of their own (`urgency.store.end_ended`, `end_task`), so it holds a task row and the lock of the audit chain only for one task at a time (ADR-1191 §3); a task that fails is logged and stops no other.
 4. The hub writes and ends a hold in the transaction that records the order, under the task's row lock (`access.decide`), and before it writes the wait of the session and refreshes the task's attention record, so that record reads the hold as it is now.
    A placement takes the task row its caller already holds.
 5. `hub.urgency_figure` (hub migration `20261215092422_urgency_figure`) keeps the figure the decisions of §4 and the reads of §7 read, so no request computes it (ADR-1191 section 4: a figure the hub keeps up to date instead of computing it per request).
@@ -210,8 +212,11 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 2. The rule reads it from the bound hub configuration (`agent_hub.scheduler.settings.AccessSettings.features`).
    Switched off, the rule adds no work to a decision: no statement of the rule, no read of a rights profile, no verdict (`access._over`).
    Only a decision whose current order is still held (its reason `urgency_hold`) reads that session's open hold and ends it with the cause `switch_off`.
-   Every other open hold of a live session is ended by the job `urgency.sweep` within 60 s, which runs whatever the switch says: it ends each hold with one `UPDATE ... RETURNING` under the task's row lock, audited as every release (`urgency.store.end_switched_off`, as `end_ended`).
-   The job then decides again for those sessions (`occasions.reported`), so the decision gives the walk's order, clears the session's wait and derives the task again, as every release does.
+   Every other open hold of a live session is ended by the job `urgency.sweep` within 60 s, which runs whatever the switch says (`urgency.jobs.switched_off`).
+   It reads the open holds without a lock and then works one task at a time, in a short transaction of its own, as the periodic review decides one session at a time (`occasions.review`).
+   In that transaction it ends the task's holds with one `UPDATE ... RETURNING` each under the task's row lock, audited as every release (`urgency.store.end_task`), and decides again for their sessions (`access.decide_again`).
+   That decision gives the walk's order, clears the session's wait and derives the task again, as every release does; the frames and notifications go out after the commit.
+   So the job holds a task row, the lock of the audit chain and the access lock only for the holds of one task at a time (ADR-1191 §3), and a task that fails is logged and stops no other.
 
 ### 10. Known limits
 
