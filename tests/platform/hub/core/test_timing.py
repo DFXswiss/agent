@@ -708,6 +708,23 @@ def test_a_failing_measurement_never_breaks_a_commit(
     assert figures.failures >= 3  # BEGIN, the INSERT and the COMMIT went on unmeasured
 
 
+def test_the_check_of_a_lent_connection_counts_under_the_borrower(
+    hub_pool: ConnectionPool[Any], figures: timing.Timings
+) -> None:
+    """The pool checks a connection in the borrower's thread when it lends it (`check_connection`): the check counts
+    under the borrower's owner, never under `thread pool`."""
+    sent: list[str] = []
+    ConnectionPool.check_connection(
+        cast(psycopg.Connection[Any], SimpleNamespace(autocommit=True, execute=sent.append))
+    )
+    [check] = sent
+    check_text = timing.shape_of(check).text
+    with timing.attributed("lend", "task"), hub_pool.connection():
+        pass
+    assert counted(figures, "task lend").get(check_text) == 1
+    assert check_text not in counted(figures, f"thread {POOL_OWNER}")
+
+
 def test_the_pool_owns_the_return_of_a_connection(hub_pool: ConnectionPool[Any], figures: timing.Timings) -> None:
     """Pins psycopg_pool's private step `_return_connection` (`HubPool`): a connection returned inside a transaction is
     rolled back by the pool in its own thread, under `thread pool`, never `(unattributed)`."""
@@ -1120,6 +1137,56 @@ def test_a_failed_write_keeps_the_larger_maximum_for_the_next_file() -> None:
     found.snapshot(interval=True)
     found.written()
     assert largest(found) == ({"/v1/x": 0.0}, {})  # an interval without a request
+
+
+def test_the_snapshot_is_sorted_outside_the_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The copy is sorted by route and by owner and statement as before, the buckets cumulative, and both sort keys
+    run while the lock is free, so recording does not wait for the sorting."""
+    found = timing.Timings()
+    later, earlier = timing.Shape("bbbbbbbbbbbb", "SELECT b"), timing.Shape("aaaaaaaaaaaa", "SELECT a")
+    found.request("POST", "/v1/z", "plain", 0.3)
+    found.request("GET", "/v1/z", "long_poll", 0.002)
+    found.request("GET", "/v1/a", "plain", 0.05)
+    found.request("GET", "/v1/a", "plain", 0.2)
+    found.statement("job y", later, 0.01)
+    found.statement("job y", earlier, 0.02)
+    found.statement("job x", later, 0.15)
+    held: list[bool] = []
+    route_order, statement_order = timing._route_order, timing._statement_order
+
+    def checked_route(item: Any) -> Any:
+        held.append(found._lock.locked())
+        return route_order(item)
+
+    def checked_statement(item: timing.StatementFigures) -> tuple[str, str]:
+        held.append(found._lock.locked())
+        return statement_order(item)
+
+    monkeypatch.setattr(timing, "_route_order", checked_route)
+    monkeypatch.setattr(timing, "_statement_order", checked_statement)
+    taken = found.snapshot(interval=True)
+    assert held == [False] * 6
+    assert [(item.method, item.route, item.kind) for item in taken.routes] == [
+        ("GET", "/v1/a", "plain"),
+        ("GET", "/v1/z", "long_poll"),
+        ("POST", "/v1/z", "plain"),
+    ]
+    first = taken.routes[0]
+    assert (first.count, first.over, first.largest) == (2, 1, 0.2)
+    assert first.seconds == pytest.approx(0.25)
+    assert first.buckets[timing.bucket_index(0.05)] == 1
+    assert first.buckets[-1] == 2
+    assert list(first.buckets) == sorted(first.buckets)
+    assert taken.statements == (
+        timing.StatementFigures("job x", later, 1, 1, 0.15, 0.15),
+        timing.StatementFigures("job y", earlier, 1, 0, 0.02, 0.02),
+        timing.StatementFigures("job y", later, 1, 0, 0.01, 0.01),
+    )
+    assert taken.failures == 0
+    found.written()  # the interval copy started the maxima anew
+    after = found.snapshot()
+    assert [item.largest for item in after.routes] == [0.0] * 3
+    assert [item.largest for item in after.statements] == [0.0] * 3
 
 
 def test_concurrent_recording_loses_no_maximum_and_no_count() -> None:

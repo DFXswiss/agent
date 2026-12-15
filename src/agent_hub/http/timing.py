@@ -262,40 +262,41 @@ class Timings:
 
     def snapshot(self, *, interval: bool = False) -> Snapshot:
         """An immutable copy of the figures; with `interval` (the textfile job, before it writes) the longest duration
-        since this copy starts anew (`recent`, see `written`)."""
+        since this copy starts anew (`recent`, see `written`). Only the copy of the counters holds the lock; the sorting
+        and the running totals of the buckets are computed after it is released."""
         with self._lock:
-            routes = tuple(
-                RouteFigures(
-                    method,
-                    route,
-                    kind,
-                    cumulative(found.buckets),
-                    found.count,
-                    found.over,
-                    found.seconds,
-                    found.largest,
-                )
-                for (method, route, kind), found in sorted(self._routes.items())
-            )
-            statements = tuple(
+            kept_routes = [
+                ((method, route, kind), tuple(found.buckets), found.count, found.over, found.seconds, found.largest)
+                for (method, route, kind), found in self._routes.items()
+            ]
+            kept_statements = [
                 StatementFigures(owner, shape, found.count, found.over, found.seconds, found.largest)
-                for (owner, shape), found in sorted(self._statements.items(), key=_statement_order)
-            )
+                for (owner, shape), found in self._statements.items()
+            ]
+            failures = self.failures
             if interval:
                 for item in self._routes.values():
                     item.recent = 0.0
                 for each in self._statements.values():
                     each.recent = 0.0
-            return Snapshot(routes, statements, self.failures)
+        routes = tuple(
+            RouteFigures(method, route, kind, cumulative(buckets), count, over, seconds, largest)
+            for (method, route, kind), buckets, count, over, seconds, largest in sorted(kept_routes, key=_route_order)
+        )
+        statements = tuple(sorted(kept_statements, key=_statement_order))
+        return Snapshot(routes, statements, failures)
 
 
 TIMINGS = Timings()
 """The figures of this process."""
 
 
-def _statement_order(item: tuple[tuple[str, Shape], _Statement]) -> tuple[str, str]:
-    (owner, shape), _found = item
-    return owner, shape.digest
+def _route_order(item: tuple[tuple[str, str, str], tuple[int, ...], int, int, float, float]) -> tuple[str, str, str]:
+    return item[0]
+
+
+def _statement_order(item: StatementFigures) -> tuple[str, str]:
+    return item.owner, item.shape.digest
 
 
 def bucket_index(seconds: float) -> int:
@@ -622,9 +623,8 @@ def _inside(connection: psycopg.Connection[Any]) -> Iterator[None]:
 
 class TimedConnection(psycopg.Connection[Any]):
     """The connection class of the pools of `agent_hub.db.pool.open_pool`: times every command psycopg sends through
-    its private hook `_exec_command` outside a statement of a `TimedCursor` (`COMMANDS`). The tests run with psycopg
-    3.2.0 and 3.3.10; `test_timing.test_every_transaction_command_passes_the_hook` fails when the hook is no longer
-    called."""
+    its private hook `_exec_command` outside a statement of a `TimedCursor` (`COMMANDS`).
+    `test_timing.test_every_transaction_command_passes_the_hook` fails when the hook is no longer called."""
 
     inside_statement = 0
     """How many statements of a `TimedCursor` run on the connection now: a command sent inside one is timed as part of

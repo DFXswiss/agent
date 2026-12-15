@@ -25,13 +25,14 @@ load within 100 ms)."""
 
 POOL_OWNER = "pool"
 """The owner of the pool's own statements (`thread pool`, `agent_hub.http.timing`): the settings of a new connection,
-and the `ROLLBACK` and `reset` of a returned one."""
+and the `ROLLBACK` and `reset` of a returned one. The pool's check of a connection it lends (`check_connection`) runs in
+the borrower's thread and counts under the borrower's owner, not under this one."""
 
 
 class HubPool(ConnectionPool[psycopg.Connection[Any]]):
     """The hub's pool: psycopg_pool's own, with the return of a connection counted under `thread pool`. The return has
-    no public hook: `_return_connection` is psycopg_pool's private one; the tests run with psycopg_pool 3.2.0 and 3.3.4,
-    and `test_timing.test_the_pool_owns_the_return_of_a_connection` fails when it is no longer called."""
+    no public hook: `_return_connection` is psycopg_pool's private one, and
+    `test_timing.test_the_pool_owns_the_return_of_a_connection` fails when it is no longer called."""
 
     def _return_connection(self, conn: psycopg.Connection[Any], *args: Any, **kwargs: Any) -> None:
         with attributed(POOL_OWNER, "thread"):
