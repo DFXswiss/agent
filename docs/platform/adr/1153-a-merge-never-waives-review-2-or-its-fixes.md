@@ -1,7 +1,7 @@
 # ADR-1153: A merge never waives Review 2 or its fixes
 
 Status: Accepted (2026-12-14, decision of the owner).
-Extends [ADR-094](094-reviews-and-merge-criteria.md) (the checks of `github.merge`), [ADR-695](695-auto-merge-per-task-and-pull-request.md) (the conditions of auto-merge) and the system's completion of a task (HOT-53, `agent_hub.tasks.completion`); it weakens no rule of them.
+Extends [ADR-094](094-rights-profiles-and-agent-roles.md) (the checks of `github.merge`), [ADR-695](695-auto-merge-per-task-and-pull-request.md) (the conditions of auto-merge) and the system's completion of a task (HOT-53, `agent_hub.tasks.completion`); it weakens no rule of them.
 Builds on [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (the hub's state of the core pull requests).
 
 - [KONZEPT](../KONZEPT.md): none
