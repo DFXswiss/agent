@@ -154,6 +154,7 @@ PROTECTED_PATHS = (
     "src/agent_hub/automerge/**",
     "src/agent_hub/contexts/watch.py",
     "src/agent_hub/db/migrations/*_auto_merge*.sql",
+    "src/agent_hub/operations/releases.py",
     "src/agent_runner/github/automerge*.py",
     "src/agent_runner/github/watch.py",
     "src/agent_runner/github/approval_policy.py",
