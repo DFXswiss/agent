@@ -734,8 +734,10 @@ the contract changes `contracts/changes/WM-05.md`).
   `spread` on its (first) moved task, `shifted` the number of neighbours shifted (0 without a spread), as the last of
   its audit rows (the fields route's final step `finish`, after every other area's rows), whether a spread happened or
   not; no list answers it to a client (`agent_hub.audit.query.HIDDEN`).
-  So invariant 5 holds - the overwritten values stay in the history and the act is an audit row of the moved task -,
-  and invariant 2 too: the audit chain numbers every row of the hub (`seq`), and one request's rows stand together in
+  For invariant 5 the overwritten values stay in the history, and the change is audited by that one row of the request
+  that made it - on the moved task, not on each neighbour: a deviation from "an audit row of the task it changes"
+  decided here, because a row per neighbour would count them in the chain.
+  Invariant 2 holds: the audit chain numbers every row of the hub (`seq`), and one request's rows stand together in
   it (the audit lock is held to the commit), so the number of rows a move writes, and their order, must not depend on
   the neighbours; they depend on the moved tasks alone (`tests/platform/hub/boards/test_unseen.py`).
   No list answering a row has a precedent: a row without an organization written by the hub or a device
@@ -745,8 +747,9 @@ the contract changes `contracts/changes/WM-05.md`).
   organizations, a `task.create` in a workgroup the reader cannot read -; a move adds a constant to it.
   A bound the hub accepts: a move is refused (`409 conflict`, `rank`) when the 1600 neighbours on each side of its gap
   stand packed, readable or not - which needs more than 1600 moves into one place, each closer than the shift to the
-  next -, so that refusal can tell of unseen tasks packed there; it is the exception of a bound of invariant 2, like a
-  full sprint.
+  next -, so that refusal depends on unseen tasks and can tell that unseen tasks stand packed there (so many that,
+  with the readable ones, 1600 fill a side), never an ID or a content; it is a further exception to invariant 2 beside the two that section 12 lists, accepted here like the bound
+  of a sprint, because the order needs a bound on the length of a rank.
   This
   changes tasks the caller may not write or read - an integrity change of the order that changes no order, like the
   container rule of invariant 1, recorded here as such; the answer names none of them (invariant 2).
