@@ -844,6 +844,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         ),
         report_memory=report_memory,
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
+        default_cpus=lambda: vm_size.default_cpus(service.env.desired),
         volume_ok=volume_check,
         volume_look=volume_check.fresh,
         volume_away_at=volume_check.last_away,

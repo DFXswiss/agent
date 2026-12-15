@@ -437,3 +437,30 @@ The rows of [KONZEPT part D](../KONZEPT.md#d-offen) name these points.
 ## Deviation from DESIGN.md
 
 None.
+
+## Addendum 2026-12-15: sessions of an older guest
+
+The deploy order above assumed that the guest changes with the runner.
+It did not: the golden image build failed since this change (#1283 fixes it), so every session VM still ran a guest without the contract change `ADR-1085-vm-cpus`.
+Such a guest cannot name cores: its `workvm_exec` and `workvm_browse` have no `cpus`, its `workvm.request` and `test.run` offer only `size` (`standard`, `large`, `xlarge`), and its harness rules promise "without a declaration you get standard (4 CPU / 8 GiB)".
+Two failures followed in production.
+
+1. Every work VM start of such a session without a resource declaration ended `cores missing`, a refusal the session cannot fix (task 01a27997, the owner's report of 2026-12-15).
+2. A `workvm.request` with `size` stayed `pending` for good: the runner refused it with `vm_size_invalid` (`checks._size_check`), and the guest refused that answer.
+   The operation error codes of its contracts have no `vm_size_invalid`, and `guest_features.answer_for` had no older form for it.
+   The hub recorded the operation `rejected` while the session waited (operation 01a27998-181c-7a29-a5e4-90dfeda03181, and 01a27999-c017-749a-9353-fde3ffdad4b5 on a device with 45 of 59 slots free).
+
+The owner decided on 2026-12-15, confirmed through the orchestrator in the owner's words: „wenn man nichts mitgibt bekommt man 1 Kern“.
+The owner recorded it in rule [E-84](../KONZEPT.md#e-84) point 2, with the same meaning in `CONTRIBUTING.md` and `REVIEW.md`: default = 1 core when no size is given.
+This replaces the "no default" of D1, D2 and D8 and an earlier transition idea of the same day (a default of 4 cores for older guests only); this addendum carries out the rule and grants no exception of its own.
+
+Decision, for every guest:
+
+- A `workvm.request`, a `test.run` or the implicit start of `workvm_exec` / `workvm_browse` that names no size - no `cpus` and no resource declaration - gets 1 core.
+- The hub decides the default (ADR-820, rule E-76): every device state names `default_cpus` (1; null for a device without a class; `agent_hub.vm_size.default_cpus`, `agent_hub.sessions.device_state`).
+- The runner carries it out (`WorkVms.default_cpus`, `Deps.default_cpus`): it never replaces a VM the scope already has, so the default never enlarges anything.
+  Without the hub's value (an older hub) the start fails visibly with `vm_size_invalid` and the reason `vm_size.DEFAULT_MISSING`; the runner chooses no size itself.
+- An invalid size stays refused at once as D1 and D2 say: cores that are no size of the class table, a RAM or disk that does not follow from the cores, and a size name (`size names are gone`).
+- A guest without the contract change `ADR-1085-vm-cpus` knows no error code `vm_size_invalid`: the runner gives it `params_invalid` with the same message, in the operation answer, `get_operation`, `list_operations` and `list_workgroup_operations` (`guest_features.without_size_codes`, `code_for`), so every refusal reaches it at once and nothing hangs.
+  Its `size` is refused like every size name; it asks again without a size and gets 1 core.
+  A session whose VM or golden the runner does not know counts as such an older guest, as for every gate of `guest_features`.
