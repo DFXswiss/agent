@@ -268,8 +268,15 @@ def test_the_overview_filters_as_the_hub_and_pages_on(
     assert numbers("--class", "draft") == [[2], []]
     assert sent() == {"class": "draft"}
     assert numbers("--class", "draft", "--class", "merge_ready") == [[1, 2], [7]]
+    # several classes with release among them read the release pull requests too: without one class the hub leaves
+    # them out
+    assert numbers("--class", "release", "--class", "draft") == [[2, 3], []]
+    assert sent() == {"release": "1"}
+    # the hub compares the author exactly; the tool filters it without case, as GitHub's logins are
     assert numbers("--author", "OTHER") == [[2], []]
-    assert sent() == {"author": "OTHER"}
+    assert sent() == {}
+    assert numbers("--author", "other", "--no-task") == [[2], []]
+    assert sent() == {"task": "none"}
     assert numbers("--no-task") == [[2], [7]]
     assert sent() == {"task": "none"}
     assert numbers("--release") == [[3], []]

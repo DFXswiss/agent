@@ -141,7 +141,7 @@ def _install_pulls(hub: HubFake, role: Callable[[Request, str], str | None]) -> 
                 and item["ignored"] is (query.get("ignored") == "1")
                 and str(query.get("repo", item["repo"])).lower() in (item["repo"], item["alias"])
                 and query.get("class", item["class"]) == item["class"]
-                and str(query.get("author", item["author"])).lower() == item["author"].lower()
+                and query.get("author", item["author"]) == item["author"]
                 and (query.get("task") != "none" or item["task"] is None)
                 and item["id"] > query.get("after", "")
             )

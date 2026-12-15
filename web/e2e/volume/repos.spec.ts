@@ -13,6 +13,7 @@ export const COVERS = [
   'list:repos.all',
   'route:/o/:org/repos/:owner/:name',
   'list:repos.pulls',
+  'route:/o/:org/repos/:former',
 ];
 
 /** A repository of the page of one repository (no core repository of the volume org: its list is empty). */
@@ -44,5 +45,15 @@ test('route:/o/:org/repos/:owner/:name', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('repos.repo.empty').or(page.getByTestId('repos.pull').first()),
     primary: (page) => page.getByTestId('repos.repo.release'),
     also: ['list:repos.pulls'],
+  });
+});
+
+test('route:/o/:org/repos/:former', async ({ volume }, info) => {
+  // the retired manage page of before leads to the landing page
+  await openView(volume, info, {
+    id: 'route:/o/:org/repos/:former',
+    path: orgPath(volume.data, '/repos/manage'),
+    ready: (page) => page.getByTestId('repos.empty').or(page.getByTestId('repos.table')),
+    primary: (page) => page.getByTestId('repos.title'),
   });
 });

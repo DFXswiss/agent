@@ -64,6 +64,12 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
   const { app } = useAppEnv();
   const changes = useChanges(org);
   const [status, setStatus] = useState<PullsStatus>({ kind: 'loading' });
+  // the status as last set (before React renders it): "Load more" reads from it, never from an older render
+  const latest = useRef<PullsStatus>(status);
+  const put = useCallback((next: PullsStatus) => {
+    latest.current = next;
+    setStatus(next);
+  }, []);
   const generation = useRef(0);
   const { repo, cls, author, withoutTask, release, ignored } = query;
   // the filter the page shows now, set when it is committed (before the first page's read starts): a further page
@@ -73,42 +79,40 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
   useLayoutEffect(() => {
     shown.current = filter;
   }, [filter]);
+  // the read whose first page the list shown comes from: while a newer read is on its way the list is of the old
+  // filter or an older frame, and its cursor `next` belongs to that read, so no further page is read for it
+  const listed = useRef(0);
   useEffect(() => {
     const mine = (generation.current += 1);
     loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored }).then(
       (page) => {
-        if (generation.current === mine) setStatus({ kind: 'ready', pulls: page.pulls, next: page.next, more: false });
+        if (generation.current !== mine) return;
+        listed.current = mine;
+        put({ kind: 'ready', pulls: page.pulls, next: page.next, more: false });
       },
       (failure: unknown) => {
-        if (generation.current === mine) setStatus({ kind: 'error', code: sendErrorCode(failure) });
+        if (generation.current === mine) put({ kind: 'error', code: sendErrorCode(failure) });
       },
     );
-  }, [app, org, repo, cls, author, withoutTask, release, ignored, changes]);
+  }, [app, org, repo, cls, author, withoutTask, release, ignored, changes, put]);
   const loadMore = useCallback(() => {
-    if (status.kind !== 'ready' || status.next === null || status.more) return;
+    const now = latest.current;
+    if (now.kind !== 'ready' || now.next === null || now.more) return;
+    if (listed.current !== generation.current || shown.current !== filter) return;
     const mine = generation.current;
-    const loaded = status.pulls;
-    setStatus({ ...status, more: true });
-    // a further page lands only on the list it extends: a first page that arrived meanwhile (a new filter or a live
-    // frame) replaced that list, and the further page is dropped then
-    const extending = (current: PullsStatus): boolean =>
-      generation.current === mine &&
-      shown.current === filter &&
-      current.kind === 'ready' &&
-      current.more &&
-      current.pulls === loaded;
-    loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, after: status.next }).then(
+    const asked: PullsStatus = { ...now, more: true };
+    put(asked);
+    // a further page lands only on the list it extends: a newer read (a new filter or a live frame) replaces that
+    // list, and the further page is dropped then, in whichever order the answers arrive
+    const extending = () => latest.current === asked && generation.current === mine && shown.current === filter;
+    loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, after: now.next }).then(
       (page) => {
-        setStatus((current) =>
-          extending(current)
-            ? { kind: 'ready', pulls: [...loaded, ...page.pulls], next: page.next, more: false }
-            : current,
-        );
+        if (extending()) put({ kind: 'ready', pulls: [...now.pulls, ...page.pulls], next: page.next, more: false });
       },
       (failure: unknown) => {
-        setStatus((current) => (extending(current) ? { kind: 'error', code: sendErrorCode(failure) } : current));
+        if (extending()) put({ kind: 'error', code: sendErrorCode(failure) });
       },
     );
-  }, [app, org, repo, cls, author, withoutTask, release, ignored, status, filter]);
+  }, [app, org, repo, cls, author, withoutTask, release, ignored, filter, put]);
   return { status, loadMore };
 }

@@ -9,6 +9,7 @@
   "all.search": "Search a repository",
   "blocked": "Red CI on develop or staging blocks every merge there: {repos}",
   "ignored": "{count} open pull requests you ignore are left out of the figures.",
+  "ignored.one": "1 open pull request you ignore is left out of the figures.",
   "figure.blocked": "Blocked by red develop or staging",
   "figure.superseded": "Superseded pull requests",
   "column.repo": "Repository",

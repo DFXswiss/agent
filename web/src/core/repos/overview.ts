@@ -41,6 +41,9 @@ export interface Reader {
   readonly resetAt: string | null;
 }
 
+/** The hub's counts of a repository: `open_issues` is null while it was never read, every other count is a number. */
+export type RepoCounts = Readonly<Record<Exclude<Count, 'open_issues'>, number> & { open_issues: number | null }>;
+
 export interface RepoRow {
   readonly id: string;
   /** `owner/name`, null while the hub has not mapped the alias to a repository yet. */
@@ -52,8 +55,7 @@ export interface RepoRow {
   readonly reader: Reader;
   readonly blocked: boolean;
   readonly branches: Readonly<Record<Branch, CiState | null>>;
-  /** The hub's counts; `open_issues` is null while it was never read. */
-  readonly counts: Readonly<Record<Count, number | null>>;
+  readonly counts: RepoCounts;
   /** Open pull requests of the caller's ignore list the counts leave out. */
   readonly ignored: number;
 }
@@ -125,7 +127,7 @@ function totals(value: unknown): Record<Count, number> {
   return Object.fromEntries(COUNTS.map((name) => [name, value[name]])) as Record<Count, number>;
 }
 
-function counts(value: unknown): Record<Count, number | null> {
+function counts(value: unknown): RepoCounts {
   if (!isRecord(value)) invalid();
   const found = Object.fromEntries(
     COUNTS.map((name) => {
@@ -134,7 +136,7 @@ function counts(value: unknown): Record<Count, number | null> {
       return [name, count];
     }),
   );
-  return found as Record<Count, number | null>;
+  return found as RepoCounts;
 }
 
 function branches(value: unknown): Record<Branch, CiState | null> {

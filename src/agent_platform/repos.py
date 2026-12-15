@@ -8,9 +8,9 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   end). No GitHub token and no key is needed: the hub counts (KONZEPT E-58), the tool prints.
   `--repo <owner/name>` or `--repo <alias>` (repeatable) only those repositories; `--summary` one object per repository
   without its pull requests; `--fields a,b,...` only these fields of each pull request (`PULL_FIELDS`); `--class`
-  (repeatable) only pull requests of these classes, `--author` only those of an author, `--no-task` only those without
-  a task (the hub filters where its route takes the filter: one repository, one class, the author, `task=none`; the
-  figures stay the hub's); `--release` the release pull requests instead (head branch `develop` or `staging`, never
+  (repeatable) only pull requests of these classes, `--author` only those of an author (without case), `--no-task`
+  only those without a task (the hub filters where its route takes the filter: one repository, one class, `task=none`;
+  the figures stay the hub's); `--release` the release pull requests instead (head branch `develop` or `staging`, never
   counted); `--since <time>` what changed after that time instead (`GET /v1/orgs/{org}/pulls/changes?since=`, then the
   pages after `next`, at most `CHANGE_PAGES`): `opened`, `merged`, `closed`, `class` with `from` and `to` and the other
   kinds of the hub's feed, oldest first, `more` when it stopped before the end.
@@ -230,19 +230,31 @@ def _repo_line(row: dict[str, Any]) -> dict[str, Any]:
 
 def _pulls(account: Account, org: str, args: Any, names: list[str] | None) -> tuple[list[dict[str, Any]], bool]:
     """The pull requests `repo overview` lists, every page of the hub up to `PULL_PAGES`, filtered by the hub where its
-    route takes the filter (one `--repo`, one `--class`, `--author`, `--no-task`, `--release`); whether it stopped
-    before the end."""
+    route takes the filter (one `--repo`, one `--class`, `--no-task`, `--release`); whether it stopped before the end.
+    `--author` is filtered here, without case as GitHub's logins are, because the hub compares it exactly. Several
+    classes with `release` among them read the release pull requests in a second pass (`release=1`): without one
+    `class` the hub leaves them out."""
     query: dict[str, str] = {}
     if names is not None and len(names) == 1:
         query["repo"] = names[0]
     if args.cls and len(args.cls) == 1:
         query["class"] = args.cls[0]
-    if args.author is not None:
-        query["author"] = args.author
     if args.no_task:
         query["task"] = "none"
     if args.release:
         query["release"] = "1"
+    found, more = _pages(account, org, query)
+    if args.cls and len(args.cls) > 1 and "release" in args.cls and not args.release:
+        releases, further = _pages(account, org, {**query, "release": "1"})
+        found, more = found + releases, more or further
+    if args.author is not None:
+        author = args.author.lower()
+        found = [item for item in found if isinstance(item.get("author"), str) and item["author"].lower() == author]
+    return found, more
+
+
+def _pages(account: Account, org: str, query: dict[str, str]) -> tuple[list[dict[str, Any]], bool]:
+    """Every page of `GET /v1/orgs/{org}/pulls` with `query` up to `PULL_PAGES`; whether it stopped before the end."""
     found: list[dict[str, Any]] = []
     after: str | None = None
     for _ in range(PULL_PAGES):

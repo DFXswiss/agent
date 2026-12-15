@@ -9,6 +9,7 @@
   "all.search": "Repository suchen",
   "blocked": "Rote CI auf develop oder staging blockiert dort jeden Merge: {repos}",
   "ignored": "{count} offene Pull Requests, die du ignorierst, fehlen in den Zahlen.",
+  "ignored.one": "1 offener Pull Request, den du ignorierst, fehlt in den Zahlen.",
   "figure.blocked": "Blockiert durch rotes develop oder staging",
   "figure.superseded": "Überholte Pull Requests",
   "column.repo": "Repository",

@@ -52,7 +52,7 @@ function IgnoredNote({ count }: { readonly count: number }) {
   if (count === 0) return null;
   return (
     <p className="text-sm text-gray-700" data-testid="repos.ignored">
-      {t('repos.ignored', { count: formatNumber(count, locale) })}
+      {count === 1 ? t('repos.ignored.one') : t('repos.ignored', { count: formatNumber(count, locale) })}
     </p>
   );
 }
@@ -129,7 +129,7 @@ export function ReposScreen() {
 
 function RepoLine({ item }: RowProps<RepoRow & { readonly org: string }>) {
   const { t, locale } = useI18n();
-  const count = (value: number | null) => (value === null ? t('repos.ci.absent') : formatNumber(value, locale));
+  const count = (value: number) => formatNumber(value, locale);
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 py-2" data-testid="repos.all.row">
       {item.repo === null ? (

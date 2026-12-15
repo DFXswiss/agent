@@ -227,7 +227,7 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
                   {t('repos.repo.github')}
                 </a>
                 <span>
-                  {t('repos.column.open')} {formatNumber(row.counts.open ?? 0, locale)}
+                  {t('repos.column.open')} {formatNumber(row.counts.open, locale)}
                 </span>
                 <span>
                   {t('repos.column.issues')}{' '}

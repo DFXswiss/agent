@@ -15,6 +15,7 @@ import { RepoScreen } from '../../src/ui/screens/repos/RepoScreen';
 import { AllReposScreen, ReposScreen } from '../../src/ui/screens/repos/ReposScreen';
 import { routes } from '../../src/ui/screens/repos/routes';
 import { nav } from '../../src/ui/screens/repos/nav';
+import { ReaderLabel, repoLabel } from '../../src/ui/screens/repos/parts';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { AT, pullRow, summary, summaryRepo, TASK, taskOf, ZERO } from '../core/repos/answers';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
@@ -123,14 +124,26 @@ describe('the repository overview', () => {
   it('says until when GitHub throttles the reader', async () => {
     const t = await taskWorld();
     serveSummary(t, () =>
-      summary([summaryRepo({ reader: { state: 'throttled', reconcile_seconds: null, reset_at: AT } })]),
+      summary([summaryRepo({ reader: { state: 'throttled', reconcile_seconds: null, reset_at: AT } })], { ignored: 1 }),
     );
     mount(t, `/o/${t.org}/repos`);
     expect(await screen.findByTestId('repos.reader.note')).toHaveTextContent('GitHub holds the hub');
+    expect(screen.getByTestId('repos.ignored')).toHaveTextContent('1 open pull request you ignore is left out');
     for (const cell of screen.getAllByTestId('repos.reader')) {
       expect(cell).toHaveAttribute('data-state', 'throttled');
       expect(cell).toHaveTextContent(/^throttled until \S/);
     }
+  });
+
+  it('says that GitHub throttles the reader without a time when GitHub named none', async () => {
+    const t = await taskWorld();
+    serveSummary(t, () =>
+      summary([summaryRepo({ reader: { state: 'throttled', reconcile_seconds: null, reset_at: null } })]),
+    );
+    mount(t, `/o/${t.org}/repos`);
+    expect(await screen.findByTestId('repos.reader.note')).toHaveTextContent('GitHub holds the hub');
+    for (const cell of screen.getAllByTestId('repos.reader')) expect(cell).toHaveTextContent(/^throttled$/);
+    expect(screen.queryByTestId('repos.reader.reset')).toBeNull();
   });
 
   it('names why a read failed, a repository named only by its alias, one not read yet and the ignored ones', async () => {
@@ -260,6 +273,84 @@ describe('a repository', () => {
     expect(screen.getByTestId('repos.repo.ignored')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('repos.repo.ignored')).toHaveTextContent(/^Show ignored$/);
     expect(screen.getByTestId('repos.pull.ignored')).toHaveTextContent('ignored by you');
+    // switched off again: the hub lists the pull requests the user does not ignore
+    fireEvent.click(screen.getByTestId('repos.repo.ignored'));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1', '2']),
+    );
+    expect(queries.at(-1)!.get('ignored')).toBeNull();
+    expect(screen.getByTestId('repos.repo.ignored')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('drops the failure of a first page a newer read replaced', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const held: { fail?: () => void } = {};
+    let reads = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, async () => {
+      reads += 1;
+      if (reads === 1) {
+        await new Promise<void>((resolve) => (held.fail = resolve));
+        throw new HubError('unavailable', 503);
+      }
+      return { pulls: [pullRow(1)], more: false, next: null };
+    });
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    await waitFor(() => expect(held.fail).toBeDefined());
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await screen.findAllByTestId('repos.pull');
+    await act(async () => {
+      held.fail!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByTestId('repos.error')).toBeNull();
+    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
+  });
+
+  it('says that the open issues of a repository were never read', async () => {
+    const t = await taskWorld();
+    serveSummary(t, () => summary([summaryRepo({ counts: { ...ZERO, open: 2, open_issues: null } })]));
+    servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    const facts = await screen.findByTestId('repos.repo.facts');
+    expect(facts).toHaveTextContent('Open 2');
+    expect(facts).toHaveTextContent('Issues –');
+  });
+
+  it('says why a further page failed, and drops the failure of a further page a new first page replaced', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const held: { reject?: () => void } = {};
+    let mode: 'fail' | 'hold' = 'fail';
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, async (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1] ?? '');
+      if (query.get('after') !== null) {
+        if (mode === 'fail') throw new HubError('unavailable', 503);
+        await new Promise<void>((resolve) => (held.reject = resolve));
+        throw new HubError('unavailable', 503);
+      }
+      return { pulls: [pullRow(1)], more: true, next: '0190f000-0000-7000-8000-0000000b0001' };
+    });
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    await screen.findAllByTestId('repos.pull');
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    expect(await screen.findByTestId('repos.error')).toHaveAttribute('data-code', 'unavailable');
+    // a live frame reads the first page again; a further page that fails after a newer first page arrived is dropped
+    mode = 'hold';
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await screen.findAllByTestId('repos.pull');
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    await waitFor(() => expect(held.reject).toBeDefined());
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      held.reject!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByTestId('repos.error')).toBeNull();
+    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
   });
 
   it('drops a further page of the previous filter that arrives after the filter changed', async () => {
@@ -288,14 +379,15 @@ describe('a repository', () => {
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['5']);
   });
 
-  it('drops a further page asked for after the filter changed when the new first page arrived before it', async () => {
+  it('reads no further page of the old list while the first page of a new filter is on its way', async () => {
     const t = await taskWorld();
     serveSummary(t);
-    const held: { first?: () => void; further?: () => void } = {};
+    const held: { first?: () => void } = {};
+    const further: URLSearchParams[] = [];
     t.client.on(`GET /v1/orgs/${t.org}/pulls`, async (_body, target) => {
       const query = new URLSearchParams(target.split('?')[1] ?? '');
       if (query.get('after') !== null) {
-        await new Promise<void>((resolve) => (held.further = resolve));
+        further.push(query);
         return { pulls: [pullRow(4)], more: false, next: null };
       }
       if (query.get('ignored') === '1') {
@@ -313,18 +405,36 @@ describe('a repository', () => {
     // the new filter's first page is still on its way when "Load more" is clicked on the old list
     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
     await waitFor(() => expect(held.first).toBeDefined());
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
-    await waitFor(() => expect(held.further).toBeDefined());
+    // the old list's cursor belongs to the old filter: in either order of the answers it would mix the two lists
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(further).toHaveLength(0);
+    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1', '2']);
     await act(async () => {
       held.first!();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['50']);
+    expect(further).toHaveLength(0);
+  });
+
+  it('reads further pages again once the first page of a live frame arrived', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const queries = servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    await screen.findAllByTestId('repos.pull');
+    const before = queries.length;
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(queries.length).toBe(before + 1));
     await act(async () => {
-      held.further!();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['50']);
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    await waitFor(() => expect(screen.getAllByTestId('repos.pull')).toHaveLength(3));
+    expect(queries.at(-1)!.get('after')).toBe('0190f000-0000-7000-8000-0000000b0002');
   });
 
   it('ignores and unignores a pull request for the user and reads the page again', async () => {
@@ -425,8 +535,40 @@ describe('the routes and navigation', () => {
       '/o/:org/repos',
       '/o/:org/repos/all',
       '/o/:org/repos/:owner/:name',
+      '/o/:org/repos/:former',
     ]);
     expect(routes.every((route) => route.handle === undefined)).toBe(true);
     expect(nav[0]).not.toHaveProperty('hidden');
+  });
+
+  it('name a row without repository and alias with nothing, and show no reader state while it reads', () => {
+    expect(repoLabel({ repo: null, alias: null })).toBe('');
+    const { container } = render(
+      <I18nProvider value={createI18n('en')}>
+        <ReaderLabel reader={{ state: 'ok', resetAt: null }} />
+      </I18nProvider>,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('lead the addresses of before to the landing page', async () => {
+    for (const former of ['manage', '0190f000-0000-7000-8000-00000000d001']) {
+      const t = await taskWorld();
+      serveSummary(t);
+      const view = render(
+        wrap(
+          t,
+          <MemoryRouter initialEntries={[`/o/${t.org}/repos/${former}`]}>
+            <Routes>
+              {routes.map((route) => (
+                <Route key={route.path} path={route.path} element={route.element} />
+              ))}
+            </Routes>
+          </MemoryRouter>,
+        ),
+      );
+      expect(await screen.findByTestId('repos.blocked')).toHaveTextContent('dfxswiss/backend');
+      view.unmount();
+    }
   });
 });
