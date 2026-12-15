@@ -1,0 +1,297 @@
+"""The facts of an auto-merge candidate are read again only when something they rest on changed (incident of
+2026-12-15, `agent_runner.github.automerge`, "Kept facts"), and their reads are the consumer `auto_merge` in the
+background lane (`quota.BACKGROUND_KINDS`, `watch._auto_merge`).
+
+On 2026-12-15 the App installation's `core` budget (7 850 an hour) was used up twice. The watch read every fact of
+every auto-merge candidate in every round of the keeper's tick (two minutes) - some thirty requests each - after the
+link's round had reset its type of work, so the meter counted them as `other` and the scheduler held them only at the
+reads' floor, never at the background floor. Red on the old state: every round read every fact, the reads ran as
+`other` in the read lane, and no kept facts were counted.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.github import automerge, quota, watch
+from tests.platform.runner.github.test_automerge import (
+    HEAD,
+    MERGE,
+    ORDER,
+    REPO,
+    SESSION,
+    TARGET,
+    Merger,
+    pull_data,
+    read_as,
+)
+
+OWNER = REPO.split("/")[0].lower()
+PULL = ("GET", f"/repos/{REPO}/pulls/5")
+PATH = f"/repos/{REPO.lower()}"
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def live_merger(monkeypatch: pytest.MonkeyPatch, *, live: bool = True) -> tuple[Merger, Clock, list[int]]:
+    """The merge account's client with the daemon's response cache, meter and clock; `read_facts` counts its reads."""
+    merger = Merger()
+    merger.install(monkeypatch)
+    clock = Clock()
+    client: Any = merger.client
+    client.cache = quota.ResponseCache()
+    client.meter = quota.Meter()
+    client.wall = clock
+    if live:
+        client.cache.set_live([OWNER], clock.now + 10 * quota.FRESH_LIVE_S)
+    reads: list[int] = []
+
+    async def read_facts(client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any) -> Any:
+        reads.append(1)
+        return read_as()
+
+    monkeypatch.setattr(automerge, "read_facts", read_facts)
+    return merger, clock, reads
+
+
+def env_of() -> Any:
+    lines: list[str] = []
+    return SimpleNamespace(context=SimpleNamespace(pool="pool"), log=lines.append, lines=lines)
+
+
+def test_an_unchanged_head_is_not_read_again_while_the_webhooks_are_live(monkeypatch: pytest.MonkeyPatch) -> None:
+    merger, _clock, reads = live_merger(monkeypatch)
+    env = env_of()
+
+    async def body() -> None:
+        first = await automerge.facts_of(env, TARGET, ORDER)
+        again = await automerge.facts_of(env, TARGET, ORDER)
+        assert first is not None and again is not None
+        assert {**again.facts, "head_at": None} == {**first.facts, "head_at": None}
+        assert (again.head_sha, again.base_ref) == (first.head_sha, first.base_ref)
+        assert len(reads) == 1
+        assert merger.client.meter.webhooks == {automerge.KEPT_WHAT: 1}
+        # each round still asks for the pull request itself (a conditional read GitHub answers `304`, not counted)
+        assert merger.client.paths("GET").count(PULL[1]) == 2
+
+    asyncio.run(body())
+
+
+def test_every_change_the_facts_rest_on_reads_them_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    merger, _clock, reads = live_merger(monkeypatch)
+    env = env_of()
+    cache: quota.ResponseCache = merger.client.cache
+    other = replace(ORDER, checks=("e2e",))
+
+    async def body() -> None:
+        await automerge.facts_of(env, TARGET, ORDER)
+        assert len(reads) == 1
+        cache.touch(PATH, f"sha:{HEAD}")  # a check run, check suite, workflow run or status of the head (webhook)
+        await automerge.facts_of(env, TARGET, ORDER)
+        assert len(reads) == 2
+        cache.touch(PATH, f"sha:{MERGE}")  # the same of GitHub's merge commit
+        await automerge.facts_of(env, TARGET, ORDER)
+        assert len(reads) == 3
+        cache.touch(PATH)  # a push to any branch of the repository (the base, the default branch's trusted files)
+        await automerge.facts_of(env, TARGET, ORDER)
+        assert len(reads) == 4
+        cache.written(PATH)  # a write of this daemon to the repository
+        await automerge.facts_of(env, TARGET, ORDER)
+        assert len(reads) == 5
+        merger.client.routes[PULL] = pull_data(mergeable_state="blocked")  # a comment, a review, a label, a state
+        await automerge.facts_of(env, TARGET, ORDER)
+        assert len(reads) == 6
+        await automerge.facts_of(env, TARGET, other)  # another order of the hub
+        assert len(reads) == 7
+        merger.settings = replace(merger.settings, repositories=frozenset({REPO.lower()}))  # the workgroup's settings
+        await automerge.facts_of(env, TARGET, other)
+        assert len(reads) == 8
+        cache.touch(PATH, f"sha:{'d' * 40}")  # a commit the facts do not rest on
+        await automerge.facts_of(env, TARGET, other)
+        assert len(reads) == 8
+
+    asyncio.run(body())
+
+
+def test_the_kept_facts_are_read_again_after_the_fresh_window_of_live_webhooks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _merger, clock, reads = live_merger(monkeypatch)
+    env = env_of()
+
+    async def body() -> None:
+        await automerge.facts_of(env, TARGET, ORDER)
+        clock.now += quota.FRESH_LIVE_S - 1
+        await automerge.facts_of(env, TARGET, ORDER)
+        assert len(reads) == 1
+        clock.now += 1  # the slow fallback for a delivery that never came (ADR-798 A1)
+        await automerge.facts_of(env, TARGET, ORDER)
+        assert len(reads) == 2
+
+    asyncio.run(body())
+
+
+def test_without_live_webhooks_every_round_reads_the_facts(monkeypatch: pytest.MonkeyPatch) -> None:
+    merger, _clock, reads = live_merger(monkeypatch, live=False)
+    env = env_of()
+
+    async def body() -> None:
+        for _ in range(3):
+            assert await automerge.facts_of(env, TARGET, ORDER) == read_as()
+        assert len(reads) == 3
+        assert merger.client.meter.webhooks == {}
+        assert merger.client.paths("GET").count(PULL[1]) == 0  # no read of its own: the round reads as before
+        assert TARGET.key not in automerge._kept(env.context)
+
+    asyncio.run(body())
+
+
+def test_failed_facts_are_never_reported_from_the_kept_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    merger, _clock, _reads = live_merger(monkeypatch)
+    env = env_of()
+    answers: list[Any] = [read_as(), automerge.Unread("x"), read_as()]
+
+    async def read_facts(client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any) -> Any:
+        found = answers.pop(0)
+        if isinstance(found, BaseException):
+            raise found
+        return found
+
+    monkeypatch.setattr(automerge, "read_facts", read_facts)
+
+    async def body() -> None:
+        assert await automerge.facts_of(env, TARGET, ORDER) == read_as()
+        merger.client.routes[PULL] = RuntimeError("unreachable")
+        assert await automerge.facts_of(env, TARGET, ORDER) is None  # the pull request does not read: no facts
+        merger.client.routes[PULL] = pull_data(mergeable_state="blocked")
+        assert await automerge.facts_of(env, TARGET, ORDER) is None  # changed, and its read fails: no facts
+        assert await automerge.facts_of(env, TARGET, ORDER) == read_as()
+        assert answers == []
+        assert env.lines == [
+            f"runner.github auto_merge unread session_id={SESSION} error=RuntimeError",
+            f"runner.github auto_merge unread session_id={SESSION} error=Unread",
+        ]
+
+    asyncio.run(body())
+
+
+def test_kept_facts_carry_the_time_of_the_round_when_their_head_at_was_a_read_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`head_at` is the time of the read when GitHub names no push time (`head_time`); kept, it would let a quiet time
+    pass that the module docstring keeps closed, so kept facts carry the time of the round instead."""
+    merger, _clock, _reads = live_merger(monkeypatch)
+    env = env_of()
+    head_ats = ["2099-01-01T00:00:00.000Z", "2026-12-11T10:00:00.000Z"]
+
+    async def read_facts(client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any) -> Any:
+        found = read_as()
+        return replace(found, facts={**found.facts, "head_at": head_ats.pop(0)})
+
+    monkeypatch.setattr(automerge, "read_facts", read_facts)
+
+    async def body() -> None:
+        first = await automerge.facts_of(env, TARGET, ORDER)
+        kept = await automerge.facts_of(env, TARGET, ORDER)
+        assert first is not None and kept is not None
+        assert first.facts["head_at"] == "2099-01-01T00:00:00.000Z"
+        assert kept.facts["head_at"] != first.facts["head_at"]  # a time after the read began is the read's own
+        assert {**kept.facts, "head_at": None} == {**first.facts, "head_at": None}
+        merger.client.cache.touch(PATH)
+        pushed = await automerge.facts_of(env, TARGET, ORDER)
+        again = await automerge.facts_of(env, TARGET, ORDER)
+        assert pushed is not None and again is not None
+        assert again.facts["head_at"] == pushed.facts["head_at"] == "2026-12-11T10:00:00.000Z"  # a push time stays
+
+    asyncio.run(body())
+
+
+def test_an_attempt_never_merges_on_kept_facts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`carry_out` forgets the kept facts under the lock, so the read it compares with the hub's keys asks GitHub."""
+    merger, _clock, reads = live_merger(monkeypatch)
+    env = env_of()
+
+    async def body() -> None:
+        await automerge.facts_of(env, TARGET, ORDER)
+        assert TARGET.key in automerge._kept(env.context)
+        automerge.forget(env.context, TARGET)
+        assert TARGET.key not in automerge._kept(env.context)
+        await automerge.facts_of(env, TARGET, ORDER)
+        assert len(reads) == 2
+        automerge.forget(SimpleNamespace(), TARGET)  # a daemon that kept nothing yet
+        automerge.forget(None, TARGET)
+
+    asyncio.run(body())
+
+
+def test_kept_facts_are_pruned_to_the_links_of_the_round() -> None:
+    context = SimpleNamespace()
+    automerge.prune(context, set())  # nothing kept yet: nothing to prune
+    kept = automerge._kept(context)
+    kept[TARGET.key] = automerge.Kept("s", read_as(), 0.0, datetime.now(UTC))
+    kept[("other", 1, "t")] = automerge.Kept("s", read_as(), 0.0, datetime.now(UTC))
+    automerge.prune(context, {TARGET.key})
+    assert set(automerge._kept(context)) == {TARGET.key}
+
+
+def test_the_auto_merge_reads_are_their_own_background_consumer(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, str | None]] = []
+
+    async def item(env: Any, target: Any, raw: object) -> dict[str, Any]:
+        seen.append(quota.CALLER.get())
+        if raw == "fails":
+            raise RuntimeError("records")
+        return {"facts": None, "attempt": None}
+
+    monkeypatch.setattr(automerge, "item", item)
+    lines: list[str] = []
+    env: Any = SimpleNamespace(log=lines.append)
+    monkeypatch.setattr(watch, "_line", lambda env, text: lines.append(text))
+    link: Any = SimpleNamespace(
+        wg_id=TARGET.wg_id,
+        epoch=TARGET.epoch,
+        tag=TARGET.tag,
+        task_id=TARGET.task_id,
+        session_id=SESSION,
+        repo=REPO,
+        number=5,
+        merge_keys=TARGET.keys,
+        auto_merge={},
+    )
+
+    async def body() -> None:
+        assert await watch._auto_merge(env, link) == {"facts": None, "attempt": None}
+        assert await watch._auto_merge(env, replace_link(link, "fails")) == {"facts": None, "attempt": None}
+
+    asyncio.run(body())
+    assert seen == [(automerge.KIND, SESSION)] * 2
+    assert quota.CALLER.get() == ("other", None)  # the type of work ends with the call, also after a failure
+    assert lines == [f"auto_merge_failed session_id={SESSION} error=RuntimeError"]
+    assert automerge.KIND in quota.BACKGROUND_KINDS
+    assert quota.lane_of("GET", automerge.KIND) == "background"
+    assert quota.lane_of("PUT", automerge.KIND) == "write"
+
+
+def replace_link(link: Any, auto_merge: object) -> Any:
+    return SimpleNamespace(**{**vars(link), "auto_merge": auto_merge})
+
+
+def test_the_auto_merge_reads_count_for_no_sessions_fair_share() -> None:
+    """Background work done for a session is not the session's own (`quota.Budget.spend`): the auto-merge reads never
+    use up the fair share of the session whose link they read."""
+    budget = quota.Budget(limit=100, remaining=50, reset=2_000_000.0)
+    budget.spend(automerge.KIND, SESSION, quota.lane_of("GET", automerge.KIND))
+    assert budget.spent == {}
+    assert budget.counted == {"background": 1}

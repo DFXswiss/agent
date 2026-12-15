@@ -123,7 +123,10 @@ differently on the same tip was never told.
    without `auto_merge` is read and reported exactly as before. A link this device cannot open (step 1) whose item
    carries `auto_merge` carries nothing out and reads nothing: its `checking` report carries the oldest outcome the hub
    has not taken, after the attempt the item names (`attempt` or `pending_attempt`) was recorded `outdated` when this
-   device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too.
+   device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too. Its requests are the
+   background work `automerge.KIND`, never the round's `keeper` or `other` (`_auto_merge`), and an unchanged head
+   reports its kept facts while the owner's webhooks are live (`automerge` module docstring, "Kept facts"; pruned to
+   the round's links, `automerge.prune`).
 8. **Settled** (`settled`): the device's attempt rows the hub has not taken yet (the oldest, at most
    `automerge.SETTLE_PAGE`) are named to the hub (`POST /v1/device/auto-merge-attempts`); those it answers it no
    longer awaits - it took their outcomes although the report's answer was lost, or no link waits for them any more,
@@ -1483,12 +1486,16 @@ def _target(link: Link) -> automerge.Target:
 async def _auto_merge(env: SessionEnv, link: Link) -> dict[str, Any]:
     """The `auto_merge` of an auto-merge candidate's report item (`automerge.item`: an attempt the assignment orders
     carried out, the facts of the head, the outcome the hub has not taken); facts and attempt null when the device's
-    own records fail."""
+    own records fail. Its requests are the type of work `automerge.KIND` (background work, counted as its own consumer;
+    `automerge` module docstring, "Consumer")."""
+    caller = quota.CALLER.set((automerge.KIND, link.session_id))
     try:
         return await automerge.item(env, _target(link), link.auto_merge)
     except Exception as exc:  # this link's auto-merge only: nothing merges without facts
         _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
         return {"facts": None, "attempt": None}
+    finally:
+        quota.CALLER.reset(caller)
 
 
 def _field(value: object, key: str) -> object:
@@ -1625,6 +1632,7 @@ async def run_once(deliverer: Any) -> int:
     for kept_map in (kept.forks, kept.clean_at, kept.sealed, kept.texts, kept.text_told, _unconfirmed(env.context)):
         for gone in [key for key in kept_map if key not in current]:
             del kept_map[gone]
+    automerge.prune(env.context, {(link.wg_id, link.epoch, link.tag) for link in links if link.merging})
     kept.links = links
     relayable = {key: notice for notice in notices if (key := _notice_key(notice)) is not None}
     gate = asyncio.Semaphore(PARALLEL)

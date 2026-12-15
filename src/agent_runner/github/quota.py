@@ -109,12 +109,14 @@ DEFAULT_WAIT_S = 60.0
 """The wait when GitHub named no reset or `Retry-After`: of a held request, and of the client's refusals
 (`client.DEFAULT_RETRY_AFTER_S` is this value)."""
 WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
-BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "overview"})
+BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "overview", "auto_merge"})
 """Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
-moved-target check, the reads of the pull requests' outcome and the reads of the repository overview (`overview`,
-`github.overview.KIND`, ADR-1035). Not the CI controller's polls (`ci`, ADR-1051 addendum of 2026-12-15): a person
-waits for every check they start, and the background floor - the reads' whole demand of the hour above the write
-reserve - held them for 25 minutes on 2026-12-15 while GitHub had 5 490 of 7 850 left; they are reads."""
+moved-target check, the reads of the pull requests' outcome, the reads of the repository overview (`overview`,
+`github.overview.KIND`, ADR-1035) and the auto-merge facts of the conflict watch and their attempts (`auto_merge`,
+`github.automerge.KIND`; incident of 2026-12-15: they ran as `other` in the read lane). Not the CI controller's polls
+(`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the background floor - the
+reads' whole demand of the hour above the write reserve - held them for 25 minutes on 2026-12-15 while GitHub had
+5 490 of 7 850 left; they are reads."""
 WRITE_KINDS = frozenset(
     {
         "github.comment",
