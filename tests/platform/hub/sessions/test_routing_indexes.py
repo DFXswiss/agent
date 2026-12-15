@@ -162,10 +162,12 @@ def volume(migrated_db: HubDatabase) -> HubDatabase:
     wait before its open release request and an open `move_after_turn` of its task: every check reads its rows."""
     with migrated_db.admin() as admin:
         admin.execute("SET session_replication_role = replica")  # rows the statements read, without their parents
+        # the rank as the trigger `task_rank_assign` would give it, which does not fire with replica role
         admin.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
-            " status_at, move_after_turn) SELECT ('0194a000-0000-7000-8000-' || lpad(to_hex(t), 12, '0'))::uuid,"
-            " %s, %s, %s, 'working', now(), now(), now(), 100000 + t, now(), now() FROM generate_series(1, %s) t",
+            " status_at, move_after_turn, rank) SELECT ('0194a000-0000-7000-8000-' || lpad(to_hex(t), 12, '0'))::uuid,"
+            " %s, %s, %s, 'working', now(), now(), now(), 100000 + t, now(), now(), hub.rank_head(t)"
+            " FROM generate_series(1, %s) t",
             (ORG, WG, OWNER, TASKS),
         )
         admin.execute(
