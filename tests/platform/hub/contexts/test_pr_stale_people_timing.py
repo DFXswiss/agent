@@ -39,7 +39,7 @@ TAG = "substr(md5(i::text) || md5((i + 7)::text), 1, 43)"
 """The tag of the `i`-th link of `seed`."""
 
 
-def seed(checkpoints: Checkpoints) -> None:
+def seed(checkpoints: Checkpoints) -> str:
     """`TASKS` tasks - copies of one real task row - opened by the scene's writer and reader, their agents and
     `PERSONS` other users, every fifth with a person of its own; `OPEN` open links over them, the first `OLD` of them
     older than 24 hours, every tenth with a person set by hand; `ENDED` links that ended, half with an outcome, half
@@ -98,6 +98,7 @@ def seed(checkpoints: Checkpoints) -> None:
     )
     for table in ("hub.task", "hub.pr_link", "hub.pr_link_watch", "hub.agent"):
         desk.execute(f"ANALYZE {table}")
+    return model
 
 
 def measured(read: Callable[[], object]) -> list[float]:
@@ -152,20 +153,14 @@ def test_a_change_of_a_links_person_and_a_new_link_answer_within_100_ms(checkpoi
     """ADR-1191 section 6: the two writes whose answers name the link's person (`PUT .../assignee`, `POST
     .../pr-links`) on the same volume - each a change (the person set and cleared in turn), each a new link."""
     scene = checkpoints.scene
-    seed(checkpoints)
+    # the task a session opened (the copies of `seed` have IDs of another form than a request names)
+    task = seed(checkpoints)
     path = f"/v1/workgroups/{scene.wg}/pr-links"
     first = scene.reader.browser.get(path, params={"state": "open"}, extensions=NOT_CONTRACT).json()
-    link, task = first["items"][0]["tag"], first["items"][0]["task_id"]
     persons = itertools.cycle([scene.reader.id, None])
     numbers = itertools.count(100_000)
     named: list[bool] = []
-
-    def change() -> None:
-        response = scene.writer.browser.put(
-            f"{path}/1/{link}/assignee", json={"assignee_id": next(persons)}, extensions=NOT_CONTRACT
-        )
-        assert response.status_code == 200, response.text
-        named.append("person_id" in response.json())
+    added: list[str] = []
 
     def add() -> None:
         tag = context.pr_link_tag(context.pr_link_key(WK), "o/r", next(numbers))
@@ -173,9 +168,18 @@ def test_a_change_of_a_links_person_and_a_new_link_answer_within_100_ms(checkpoi
         response = scene.writer.browser.post(path, json=body, extensions=NOT_CONTRACT)
         assert response.status_code == 201, response.text
         named.append("person_id" in response.json()["link"])
+        added.append(tag)
+
+    def change() -> None:
+        # a link the writes above added (the seeded tags are not of the routes' form)
+        response = scene.writer.browser.put(
+            f"{path}/1/{added[0]}/assignee", json={"assignee_id": next(persons)}, extensions=NOT_CONTRACT
+        )
+        assert response.status_code == 200, response.text
+        named.append("person_id" in response.json())
 
     on = "stale_people" in first
-    for name, call in (("PUT assignee", change), ("POST link", add)):
+    for name, call in (("POST link", add), ("PUT assignee", change)):
         took = measured(call)
         report(f"{name} ({'on' if on else 'off'})", took)
         assert took[-1] <= BUDGET_MS, f"{name} took up to {took[-1]:.1f} ms"
