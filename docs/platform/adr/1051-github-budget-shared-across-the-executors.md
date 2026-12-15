@@ -135,7 +135,7 @@ view, as before this decision.
   (`keeper`) and the outcome reads (`outcomes`); the CI controller's polls (`ci`) were among them until the addendum of
   2026-12-15 made them reads of a session of their own.
   The reads of the repository overview of ADR-1035 (`overview`) were among them until their device reader was removed (ADR-1137 section 9).
-  The overview's GraphQL queries are reads (`graphql_read`): sent as
+  A GraphQL query of background work is a read (`graphql_read`): sent as
   `graphql`'s `POST` they would be in the write lane, never held below a floor, able to use up the write reserve, and
   a refused one would count a write hold and raise `github_person_held` although nobody waits for it.
   A hold of
