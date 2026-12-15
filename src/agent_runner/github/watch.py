@@ -1485,7 +1485,8 @@ async def answered(
     report. A finished draft the answer orders marked ready (`ready`) is marked next (`automerge.ready`), then the start
     of the light checks the answer orders (`dispatch`) is carried out (`automerge.dispatch`),
     and what the answer tells the task (`tell`) is handed to the link's session as a notice of the platform
-    (`_told`, with the `deliverer` of the round)."""
+    (`_told`, with the `deliverer` of the round) - with the device's own notice of a start GitHub refused because the
+    repository has no such workflow (`automerge.NO_WORKFLOW`)."""
     sent = {key: item for item in items if (key := _notice_key(item)) is not None}
     merging = {link.report_key: link for link in links if link.merging and not link.local_only}
     taken: list[str] = []
@@ -1511,14 +1512,19 @@ async def answered(
         except Exception as exc:  # this attempt only; a row it wrote is settled by the next report
             _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
     await _carried_orders(env, found["ready"], automerge.ready)
-    await _carried_orders(env, found["dispatch"], automerge.dispatch)
+    for link, wanted in found["dispatch"]:
+        order = automerge.order_of(link.auto_merge)
+        if order is not None:
+            told: list[dict[str, Any]] = []
+            await automerge.dispatch(env, _target(link), order, wanted, told)
+            found["tell"] += [(link, tell) for tell in told]  # a repository without the workflow: told to the task
     if deliverer is not None:
         await _told(deliverer, links, found["tell"])
 
 
 async def _carried_orders(env: SessionEnv, orders: list[tuple[Link, Any]], carry: Any) -> None:
-    """Carry out each order of one kind (`automerge.ready`, `automerge.dispatch`) with its link's order; a link whose
-    order is out of form carries out nothing."""
+    """Carry out each order of one kind (`automerge.ready`) with its link's order; a link whose order is out of form
+    carries out nothing."""
     for link, wanted in orders:
         order = automerge.order_of(link.auto_merge)
         if order is not None:

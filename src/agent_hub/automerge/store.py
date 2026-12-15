@@ -128,6 +128,7 @@ from agent_hub.automerge.conditions import (
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.operations.releases import RELEASE_BASES  # the branches never an auto-merge base (ADR-695 section 2)
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
@@ -175,8 +176,6 @@ trusted configuration, the hub's decision and the device's facts and merge with 
 the approval policy, the merge's checks, the merge criteria), their records, contracts, documents and the agent's
 command. Globs as the device matches them (`agent_runner.github.automerge.matches`; at most 64, the contract's
 `protected_paths`)."""
-RELEASE_BASES = ("staging", "main")
-"""The branches that are never an auto-merge base (ADR-695 section 2)."""
 DISPATCH_WORKFLOW = "ci-after-review-1.yml"
 """The CI gate of ADR-902 the device starts for a head without light checks (`dispatch`): it checks the Review 1
 comment of the current head itself and dispatches the light workflows for exactly that head."""

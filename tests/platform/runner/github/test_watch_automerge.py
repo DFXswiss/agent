@@ -775,8 +775,11 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
     handed: list[tuple[str, str, str]] = []
     takes = [False]
 
-    async def dispatch(env: Any, target: Any, ordered: Any, wanted: Any) -> bool:
+    async def dispatch(env: Any, target: Any, ordered: Any, wanted: Any, told: Any = None) -> bool:
         started.append((target.tag, wanted))
+        if wanted.get("workflow") == "missing.yml":  # GitHub's 404: the repository has no such workflow
+            told.append({"event": automerge.NO_WORKFLOW, "reason": None, "code": None, **wanted})
+            return False
         return True
 
     async def ready(env: Any, target: Any, ordered: Any, wanted: Any) -> bool:
@@ -839,6 +842,13 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
         assert started[2:] == [(tag, {"ready": marked}), (tag, start)]
         await watch.answered(deliverer.env, [broken], items, answer(ready=marked))
         assert len(started) == 4
+        # a repository without the ordered workflow (GitHub's 404 of the start): the task is told, not only a log line
+        takes[0] = True
+        missing = {**start, "workflow": "missing.yml"}
+        await watch.answered(deliverer.env, [link], items, answer(dispatch=missing), deliverer)
+        assert started[-1] == (tag, missing)
+        assert "has no workflow missing.yml" in handed[-1][2]
+        assert handed[-1][0] == sid
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 

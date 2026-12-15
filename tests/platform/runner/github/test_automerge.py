@@ -3377,6 +3377,34 @@ def test_a_moved_head_or_a_failed_call_starts_nothing(monkeypatch: pytest.Monkey
     assert any("dispatch_failed" in line and "GitHubError" in line for line in lines)
 
 
+def test_a_repository_without_the_ci_gate_is_told_to_the_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 nit at b3b8a13: GitHub answers the start of a workflow the repository does not have with 404; that is
+    told to the task (`NO_WORKFLOW`) instead of a log line nobody reads. Another refusal, or a pull request that does
+    not read, tells nothing."""
+    env: Any = SimpleNamespace(log=lambda _line: None)
+    dispatcher(monkeypatch, GitHubError("not_found", status=404))
+    told: list[dict[str, Any]] = []
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START, told)) is False
+    expected = {"event": "no_workflow", "reason": None, "code": None, "head_key": HEAD_KEY}
+    assert told == [{**expected, "workflow": "ci-after-review-1.yml"}]
+    text = automerge.tell_text(told[0], REPO, 5, HEAD)
+    assert text is not None
+    assert "no workflow ci-after-review-1.yml" in text
+    assert HEAD in text
+    # a workflow name out of form is not written into the notice
+    assert "of the CI gate" in str(automerge.tell_text({**told[0], "workflow": "../x"}, REPO, 5, HEAD))
+    # without a list to tell into, and for any other refusal, nothing is told
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START)) is False
+    dispatcher(monkeypatch, GitHubError("forbidden", status=403))
+    other: list[dict[str, Any]] = []
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START, other)) is False
+    assert other == []
+    unread = dispatcher(monkeypatch)
+    unread.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = GitHubError("not_found", status=404)
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START, other)) is False
+    assert other == []
+
+
 # --- the Ready step ---------------------------------------------------------------------------------------------------
 
 READY = {"head_key": HEAD_KEY}
@@ -3505,4 +3533,5 @@ def test_every_reason_the_hub_tells_has_a_text() -> None:
         "merge_method",
     }
     assert set(automerge.REASON_TEXTS) == told
-    assert set(automerge.TELL_TEXTS) == {"merged", "refused", "stopped", "readied", "waiting"}
+    # the hub's events, and the device's own notice of a repository without the CI gate (`NO_WORKFLOW`)
+    assert set(automerge.TELL_TEXTS) == {"merged", "refused", "stopped", "readied", "waiting", automerge.NO_WORKFLOW}

@@ -137,7 +137,8 @@ so an older hub, whose contract forbids an unknown fact, never gets one):
 **Dispatch** (`dispatch`): the hub's answer may order the start of the CI gate of ADR-902 for a head without light
 checks (`{head_key, workflow}`); the device starts it with the merge account (`DISPATCH_TYPE`, `actions: write`) by
 `workflow_dispatch` on the default branch with the input `pr`, only while the head is still the ordered one, and
-never twice for one order.
+never twice for one order. A repository without that workflow (GitHub's `404` of the start) is told to the task
+(`NO_WORKFLOW`), since nothing else would show why the light checks never start.
 
 **Ready** (`ready`): the hub's answer may order a finished draft marked ready for review (`{head_key}`); the device
 marks it with the merge account (`READY_TYPE`, the GraphQL mutation of `pull_update.TO_READY`) only while the head is
@@ -236,12 +237,14 @@ MAX_CLASS_PATTERNS = 64
 CLASS_PATTERN_RE = re.compile(r"^[ -~]{1,255}$")
 DEFAULT_BASES = ("develop",)
 MIGRATIONS = "agent/migrations"
-MERGE_TYPE = "github.merge"
-"""The scope of the merge call's client (`app.WANTED`: `contents: write`)."""
+MERGE_TYPE = merge.TYPE
+"""The scope of the merge call's client (`app.WANTED`: `contents: write`): the type of `github.merge`."""
 ORDERED_METHODS = ("merge", "squash")
 """The merge methods an attempt may name (the hub's choice, `auto_merge_order.merge_method`)."""
 DISPATCH_TYPE = "github.ci_dispatch"
 """The scope of the client that starts the CI gate (`app.WANTED`: `actions: write`, `dispatch`)."""
+NO_WORKFLOW = "no_workflow"
+"""The device's own notice of a `dispatch` GitHub answered `404`: the repository has no such workflow (`dispatch`)."""
 READY_TYPE = "github.ci_ready"
 """The scope of the client that marks a draft ready for review (`app.WANTED`: `pull_requests` and `contents` write,
 `ready`)."""
@@ -1799,13 +1802,16 @@ async def item(
 # -- the orders of the answer: the light checks and the notice to the task ---------------------------------------------
 
 
-async def dispatch(env: SessionEnv, target: Target, order: Order, wanted: object) -> bool:
+async def dispatch(
+    env: SessionEnv, target: Target, order: Order, wanted: object, told: list[dict[str, Any]] | None = None
+) -> bool:
     """Start the CI gate the hub ordered in its answer (`dispatch {head_key, workflow}`, module docstring "Dispatch"):
     with the merge account, only while the pull request's head is the one of `head_key` - `POST
     /actions/workflows/{workflow}/dispatches` on the default branch with the input `pr`. The gate checks the Review 1
     comment of the head itself and dispatches the light workflows for exactly that head. False when the order is out
     of form, names no merge account, the head moved or any call failed (nothing is tried again: the hub orders once per
-    head)."""
+    head). GitHub's `404` of the start itself means the repository has no such workflow: then a notice to the task
+    (`no_workflow`, `TELL_TEXTS`) is added to `told`, because nothing else would show why its checks never start."""
     head_key, workflow = _field(wanted, "head_key"), _field(wanted, "workflow")
     if order.identity_id is None or not isinstance(head_key, str) or not KEY_RE.fullmatch(head_key):
         return False
@@ -1820,7 +1826,14 @@ async def dispatch(env: SessionEnv, target: Target, order: Order, wanted: object
                 return False
             _base, default = await _branches(client, target.repo, pull)
             body = {"ref": default, "inputs": {"pr": str(target.number)}}
-            await client.request("POST", f"/repos/{target.repo}/actions/workflows/{workflow}/dispatches", body=body)
+            try:
+                await client.request("POST", f"/repos/{target.repo}/actions/workflows/{workflow}/dispatches", body=body)
+            except GitHubError as missing:
+                if missing.status == 404 and told is not None:
+                    told.append(
+                        {"event": NO_WORKFLOW, "reason": None, "code": None, "head_key": head_key, "workflow": workflow}
+                    )
+                raise
     except Exception as exc:  # the order of one head only: the hub does not order it again for the same head
         env.log(f"runner.github auto_merge dispatch_failed session_id={target.session_id} error={type(exc).__name__}")
         return False
@@ -1881,6 +1894,11 @@ TELL_TEXTS: Mapping[str, str] = {
         "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), but the hub cannot"
         " merge it: {reason}. Fix it with a new head, or ask a person; the hub merges by itself once it holds."
     ),
+    NO_WORKFLOW: (
+        "The hub had the light checks of pull request {repo}#{number} at head {head} started, but the repository has"
+        " no workflow {workflow} on its default branch (GitHub answered 404), so they never start and the hub cannot"
+        " merge it. Ask a person to add the CI gate of ADR-902 or to start the checks by hand."
+    ),
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""
 REASON_TEXTS: Mapping[str, str] = {
@@ -1917,7 +1935,9 @@ def tell_text(tell: object, repo: str, number: int, head: str | None, guard_sour
     if reason == "guard":
         words = GUARD_TEXTS.get(str(guard_source), words)
     shown = UNKNOWN_HEAD if head is None else head
-    return template.format(repo=repo, number=number, head=shown, code=code or "no code", reason=words)
+    workflow = _field(tell, "workflow")
+    named = workflow if isinstance(workflow, str) and WORKFLOW_RE.fullmatch(workflow) else "of the CI gate"
+    return template.format(repo=repo, number=number, head=shown, code=code or "no code", reason=words, workflow=named)
 
 
 async def unopened_item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any] | None:
