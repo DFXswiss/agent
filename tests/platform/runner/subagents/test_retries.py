@@ -219,41 +219,41 @@ def test_a_request_placed_elsewhere_follows_the_attempt_of_its_refused_child(rig
     async def body(env: Any) -> None:
         found = await setup(env)
         parent = await found.parent()
-        child, attempt = uuid7(), uuid7()
+        first, attempt = uuid7(), uuid7()
         sleeps: list[float] = []
 
         async def sleep(seconds: float) -> None:
             sleeps.append(seconds)
             if len(sleeps) == 1:
                 # the next reconcile records the attempt, whose device started it meanwhile
-                started = _attempt(attempt, child, parent, op_ids[0], "agent_starting")
-                state(found, remote_children=[listed(child, parent, "failed"), started])
+                started = _attempt(attempt, first, parent, op_ids[0], "agent_starting")
+                state(found, remote_children=[listed(first, parent, "failed"), started])
                 await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
 
         op_ids: list[str] = []
         original = found.controller.remote.start
 
-        async def start(ctx: OperationContext, placed: remote.RemoteChild) -> dict[str, Any]:  # as `Remote.start`
+        async def start(ctx: OperationContext, child: remote.RemoteChild) -> dict[str, Any]:  # as `Remote.start`
             op_ids.append(ctx.operation.id)
             # its device refused it: the hub lists it failed and its attempt, not recorded here yet
-            waiting = _attempt(attempt, child, parent, ctx.operation.id)
-            state(found, remote_children=[listed(child, parent, "failed"), waiting])
-            return await original(ctx, placed)
+            waiting = _attempt(attempt, first, parent, ctx.operation.id)
+            state(found, remote_children=[listed(first, parent, "failed"), waiting])
+            return await original(ctx, child)
 
         found.controller.remote.start = start  # type: ignore[method-assign]
         found.controller.sleep = sleep
         decision = {
             "state": "accepted",
-            "child_session_id": child,
+            "child_session_id": first,
             "child_elsewhere": True,
             "child_access": CHILD_ORDER,
             "child_model": {"model_id": None, "required": False},
         }
-        state(found, remote_children=[listed(child, parent, "requested")])
-        op = await found.subagent(parent, child=child, decision=decision)
-        assert (op.state, op.result) == ("succeeded", {"session_id": child})
+        state(found, remote_children=[listed(first, parent, "requested")])
+        op = await found.subagent(parent, child=first, decision=decision)
+        assert (op.state, op.result) == ("succeeded", {"session_id": first})
         assert len(sleeps) == 1  # waited once: listed, not recorded yet
-        assert any(f"start_retried child_session_id={child} attempt={attempt}" in line for line in found.lines)
+        assert any(f"start_retried child_session_id={first} attempt={attempt}" in line for line in found.lines)
 
     run(rig, body)
 
