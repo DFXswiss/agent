@@ -31,6 +31,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions.derive import ENDING
@@ -221,7 +222,8 @@ def remove_watch(connection: Connection, org: UUID, watch_id: UUID, user: UUID, 
 
 
 def reader_of(connection: Connection, org: UUID, root_key: bytes, now: datetime, online_seconds: int) -> UUID | None:
-    """The device that reads GitHub for the organization (module docstring), None while there is none."""
+    """The device that reads GitHub for the organization (module docstring), None while there is none; never one whose
+    runner is below the minimum runner version (KONZEPT E-88)."""
     candidates = central.executors(connection, root_key)
     if not candidates:
         return None
@@ -229,6 +231,7 @@ def reader_of(connection: Connection, org: UUID, root_key: bytes, now: datetime,
         "SELECT d.id FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id AND d.state = 'active'"
         " JOIN hub.device_presence p ON p.device_id = d.id"
         " WHERE m.org_id = %s AND m.removed_seq IS NULL AND d.id = ANY(%s::uuid[]) AND %s = ANY(d.features)"
+        f" AND {runner_version.meets_sql('d')}"
         " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s ORDER BY d.id LIMIT 1",
         (org, [str(found) for found in candidates], FEATURE, now - timedelta(seconds=online_seconds)),
     ).fetchone()

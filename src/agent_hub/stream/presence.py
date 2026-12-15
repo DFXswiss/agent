@@ -151,12 +151,13 @@ def connect(
         "SELECT last_heartbeat_at, disconnected_at FROM hub.device_presence WHERE device_id = %s FOR UPDATE",
         (device_id,),
     ).fetchone()
+    # `runner_reported`: this connection's runner version was judged (KONZEPT E-88, `agent_hub.failover.outdated`)
     connection.execute(
-        "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
-        " VALUES (%s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
+        "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at, runner_reported)"
+        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
         " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at, inbox_drained = NULL,"
-        " disconnected_at = NULL",
-        (device_id, instance, now, now),
+        " disconnected_at = NULL, runner_reported = EXCLUDED.runner_reported",
+        (device_id, instance, now, now, runner is not None),
     )
     connection.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", (device_id,))
     _audit(connection, "device.connect", device_id, now)

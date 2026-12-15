@@ -1,6 +1,7 @@
 // The one presentation of a device (06-web.md section 7.3, ADR-760, ADR-642): the card of the page "Devices". It shows
 // what the verified log says of the device (name, kind, workgroups or "Whole organization", decertified), what the
-// hub's device list adds (presence, last seen, version, the load score with its bars, the memory bar, the capacity-low badge and its (i),
+// hub's device list adds (presence, last seen, version, a runner below the minimum version (KONZEPT E-88), the load
+// score with its bars, the memory bar, the capacity-low badge and its (i),
 // the capacity details, whom a platform device serves) and what the monitoring overview measured (06-web.md section
 // 9.1: the age of the newest value, reachability, the disk as a third bar of the same style, network, uptime), with the
 // prepared VMs, the drill-down "VMs of your workgroups (n)" (their rows follow the card in the same windowed list,
@@ -14,7 +15,7 @@ import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/device-card';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { type MonitoredDevice, netRates } from '../../../core/monitoring/overview';
-import { capacityDetails, type DeviceRow, type HubDevice } from '../../../core/org/devices';
+import { capacityDetails, type DeviceRow, type HubDevice, runnerBelow } from '../../../core/org/devices';
 import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import type { RowAttributes } from '../../lists/WindowedList';
@@ -163,6 +164,26 @@ function Facts({ card, hub }: { readonly card: CardRow; readonly hub: HubDevice 
   );
 }
 
+/** KONZEPT E-88: the badge of a device whose runner is below the minimum version, with the running and the expected
+ *  version as the hub judged them (`runner_version`; the client judges nothing); none otherwise. */
+function RunnerBelow({ hub }: { readonly hub: HubDevice }) {
+  const { t } = useI18n();
+  const below = runnerBelow(hub);
+  if (below === null) return null;
+  return (
+    <span
+      className="rounded bg-red-100 px-2 text-sm text-red-900"
+      data-testid="devices.item.runner-below"
+      data-running={below.running ?? ''}
+      data-expected={below.expected}
+    >
+      {below.running === null
+        ? t('device-card.runner-below.unknown', { expected: String(below.expected) })
+        : t('device-card.runner-below', { running: String(below.running), expected: String(below.expected) })}
+    </span>
+  );
+}
+
 /** The card of one device (module comment). */
 export function DeviceCard({ card }: { readonly card: CardRow }) {
   const { row, context, monitored } = card;
@@ -205,6 +226,7 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
             {t('devices.decertified')}
           </span>
         )}
+        {hub !== null && <RunnerBelow hub={hub} />}
       </div>
       {(hub !== null || monitored !== null) && (
         <div className="flex flex-wrap items-center gap-3 text-sm text-gray-700">

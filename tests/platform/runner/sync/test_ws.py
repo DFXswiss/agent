@@ -28,6 +28,8 @@ from agent_runner.sync.ws import (
     FEATURES,
     HEARTBEAT_S,
     NAME_HEADER,
+    RUNNER_VERSION,
+    VERSION_HEADER,
     WsClient,
     connection_features,
     name_headers,
@@ -411,6 +413,21 @@ def test_the_upgrade_names_the_hardware_once(harness: Harness) -> None:
             encoded = "Mac%20Studio%20M5%20Ultra%20%E2%80%93%20B%C3%BCro"
             assert env.hub.ws_names == [encoded, encoded]
             assert asked == [1]
+
+    run(body)
+
+
+def test_every_upgrade_names_the_runner_version_of_this_release(harness: Harness) -> None:
+    """KONZEPT E-88: every upgrade request, also a repeated one, carries `Agent-Runner-Version: <RUNNER_VERSION>`; the
+    hub judges it, the runner only reports it."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            env.hub.refuse_ws = 1
+            env.clock.on_sleep = lambda seconds: env.context.stopping.set() if seconds == HEARTBEAT_S else None
+            await asyncio.wait_for(env.sync.ws.run(env.context.stopping), 20)
+            assert env.hub.ws_versions == [str(RUNNER_VERSION), str(RUNNER_VERSION)]
+            assert VERSION_HEADER == "Agent-Runner-Version"
 
     run(body)
 

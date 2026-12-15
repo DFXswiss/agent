@@ -3560,6 +3560,9 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   rotation job unassigns it).
   Members who are no admins see nothing of it.
 - Rename (admin, `device.profile`).
+- **Runner below the minimum version (KONZEPT E-88).**
+  The card of a device whose `runner_version` the hub judged `below_minimum_version` shows a red badge with the running and the expected version, "Runner below the minimum version (runs 1, needs 2) – gets no new work" / "Runner unter der Mindestversion (läuft 1, braucht 2) – bekommt keine neuen Aufträge" (an unknown running version: "runs an older runner" / "läuft ein älterer Runner").
+  A device that meets the minimum, a malformed value or an older hub without the field shows nothing; the client judges nothing itself.
 - **Names of devices without a label.**
   The runner proposes a name from the hardware (`name_hint` of the hub's device
   lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the

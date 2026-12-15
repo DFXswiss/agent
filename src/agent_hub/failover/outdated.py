@@ -26,6 +26,7 @@ does not speak:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -33,15 +34,20 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.contexts import store as contexts
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.device import runner_version
 from agent_hub.failover import sweep as failed
+from agent_hub.monitor import rules
+from agent_hub.monitor import store as monitors
 from agent_hub.operations import remote
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import DEVICE_OUTDATED, Decision, NoPlacement, choose
 from agent_hub.sessions import failover, prompts
-from agent_hub.sessions.derive import IDLE, SUSPENDED
+from agent_hub.sessions.derive import DEVICE_FAILED, IDLE, SUSPENDED
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.lifecycle import Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow, refresh_task
 
 Connection = psycopg.Connection[Any]
@@ -54,10 +60,12 @@ def devices(
 ) -> dict[str, failed.Failed]:
     """The online active devices whose runner is below the minimum runner version, by ID (as a failed device of the
     device-failure sweep, `offline_since` the hub's time); `lock` holds their rows `FOR UPDATE SKIP LOCKED`, so a
-    device that is connecting - its runner may just have been updated - is not taken in this transaction."""
+    device that is connecting - its runner may just have been updated - is not taken in this transaction. Only a
+    connection whose version the live channel of this release judged counts (`device_presence.runner_reported`): a
+    presence row from before the migration names a version nobody reported yet, so its sessions are not ended for it."""
     found = connection.execute(
         "SELECT d.id, d.kind, d.owner_org FROM hub.device d JOIN hub.device_presence p ON p.device_id = d.id"
-        " WHERE d.state = 'active' AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s"
+        " WHERE d.state = 'active' AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s AND p.runner_reported"
         f" AND NOT {runner_version.meets_sql('d')}" + (" ORDER BY d.id FOR UPDATE OF d SKIP LOCKED" if lock else ""),
         (load.online_after(now, online_seconds),),
     ).fetchall()
@@ -66,11 +74,46 @@ def devices(
     }
 
 
-def _pending(connection: Connection, task_id: UUID, sessions: list[failed.Live]) -> bool:
-    """One of the task's `sessions` holds a pending prompt (a main session) or an open instruction (a child placed
-    apart from its parent)."""
+def monitor_work(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> set[UUID]:
+    """Those of `task_ids` whose monitor holds work for the task's main session (ADR-940): a wake not yet delivered,
+    or a run that is due (`agent_hub.monitorops.placement.due`); only while the monitor's mode is on and the task open.
+    A device below the minimum gets neither (`agent_hub.monitor.store`, `agent_hub.monitor.device_state`), so such work
+    counts like a pending prompt."""
+    if not task_ids:
+        return set()
+    wanted = [str(task) for task in task_ids]
+    found = {
+        UUID(str(row[0]))
+        for row in connection.execute(
+            "SELECT DISTINCT w.task_id FROM hub.monitor_wake w JOIN hub.task t ON t.id = w.task_id"
+            " WHERE w.task_id = ANY(%s::uuid[]) AND w.delivered_at IS NULL AND w.cancelled_at IS NULL"
+            f" AND {monitors.ACTIVE}",
+            (wanted,),
+        ).fetchall()
+    }
+    for (task,) in connection.execute(
+        f"SELECT m.task_id FROM hub.monitor m JOIN hub.task t ON t.id = m.task_id WHERE m.task_id = ANY(%s::uuid[])"
+        f" AND {monitors.ACTIVE}",
+        (wanted,),
+    ).fetchall():
+        monitor = monitors.load(connection, task)
+        if monitor is not None and (
+            monitor.state in monitors.SHOULD_RUN
+            and monitor.check_version is not None
+            and rules.due(monitor.last_started_at, monitor.interval_s, now, resumed_at=monitor.cap_since)
+        ):
+            found.add(UUID(str(task)))
+    return found
+
+
+def _pending(connection: Connection, task_id: UUID, sessions: list[failed.Live], now: datetime) -> bool:
+    """One of the task's `sessions` holds a pending prompt or monitor work (a main session, `monitor_work`) or an open
+    instruction (a child placed apart from its parent)."""
     routed = prompts.routing(connection, [task_id])
-    if any(item.depth == 0 and routed[str(item.id)].pending for item in sessions if str(item.id) in routed):
+    mains = [item for item in sessions if item.depth == 0]
+    if any(str(item.id) in routed and routed[str(item.id)].pending for item in mains):
+        return True
+    if mains and monitor_work(connection, [task_id], now):
         return True
     placed = remote.placed(connection, [str(item.id) for item in sessions if item.depth > 0])
     return any(placed.values())
@@ -97,6 +140,29 @@ def decision(
     return choose(found.candidates, now=now, preferred=found.preferred)
 
 
+def _monitor_successor(
+    connection: Connection, task: TaskRow, lost: UUID, placement: Decision, *, now: datetime, effects: Effects
+) -> UUID:
+    """The successor of a resting monitor session that holds no prompt (`failover.successor` creates none for it): a
+    main session that continues it from the newest checkpoint, first transition `requested` with `device_failed`, so
+    its device delivers the wake or runs the due run (`agent_hub.monitor.store` orders it once the session is live)."""
+    pinned = contexts.newest(connection, str(task.id))
+    created = now + prompts.TICK
+    session_id = UUID(uuid7(int(created.timestamp() * 1000)))
+    create_main_session(
+        connection,
+        task,
+        session_id,
+        placement,
+        created,
+        actor=HUB,
+        effects=effects,
+        reason=DEVICE_FAILED,
+        continues=Continues(failover_of=lost, restore_object=None if pinned is None else pinned["object_id"]),
+    )
+    return session_id
+
+
 def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds: int, effects: Effects) -> bool:
     """One task with sessions on devices below the minimum (module docstring); whether its sessions there ended."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
@@ -110,7 +176,7 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
     derived = False
     for device_id in sorted({str(item.device_id) for item in live if str(item.device_id) in old}):
         there = [item for item in live if str(item.device_id) == device_id]
-        if any(item.state not in QUIET for item in there) or not _pending(connection, task.id, there):
+        if any(item.state not in QUIET for item in there) or not _pending(connection, task.id, there, now):
             continue
         main = next((item for item in there if item.id == newest), None)
         if task.state == "closed" or main is None:
@@ -130,6 +196,9 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
                 now=now,
                 effects=effects,
             )
+            if found is None and monitor_work(connection, [task.id], now):
+                # a resting monitor session without a prompt: its wake or due run is taken by a successor all the same
+                found = _monitor_successor(connection, task, main.id, placement, now=now, effects=effects)
             prompts.carry_over(connection, task, main.id, now, effects, by_device=False, create=found is None)
             # the successor's placement derived the task with the scheduler's reason (`lifecycle.place`)
             derived = found is not None
@@ -147,17 +216,18 @@ RESTING = (
 """The resting sessions on the devices below the minimum (`due`)."""
 
 
-def due(connection: Connection, old: set[str] | list[str]) -> list[UUID]:
+def due(connection: Connection, old: set[str] | list[str], now: datetime) -> list[UUID]:
     """The tasks due on the devices `old` (module docstring), read without a lock (`sweep`): a resting main session
     there with a pending prompt - the hub's own routing (`prompts.routing` with its count of delivery steps,
-    `delivered_count`, and the prompts carried over from earlier main sessions), run once for all such tasks -, or a
-    resting child there with an open instruction (`remote.placed`, once for all). The same rules `handle` checks again
-    under the audit lock (`_pending`); only these tasks take it."""
+    `delivered_count`, and the prompts carried over from earlier main sessions), run once for all such tasks - or with
+    monitor work (`monitor_work`), or a resting child there with an open instruction (`remote.placed`, once for all).
+    The same rules `handle` checks again under the audit lock (`_pending`); only these tasks take it."""
     rows = connection.execute(RESTING, (sorted(old),)).fetchall()
     mains = [(str(row[0]), UUID(str(row[1]))) for row in rows if row[2] == 0]
     children = [(str(row[0]), UUID(str(row[1]))) for row in rows if row[2] > 0]
     routed = prompts.routing(connection, sorted({str(task) for _session, task in mains}))
     found = {task for session, task in mains if session in routed and routed[session].pending}
+    found |= monitor_work(connection, sorted({task for _session, task in mains}), now)
     placed = remote.placed(connection, [session for session, _task in children])
     found |= {task for session, task in children if placed.get(session)}
     return sorted(found)
@@ -172,7 +242,7 @@ def sweep(context: Any) -> int:
         old = devices(connection, now, online)
         if not old:
             return 0
-        affected = due(connection, set(old))
+        affected = due(connection, set(old), now)
     moved = 0
     for task_id in affected:
         effects = Effects()

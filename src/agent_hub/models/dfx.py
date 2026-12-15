@@ -50,6 +50,7 @@ from agent_hub.billing import credit, prices
 from agent_hub.billing.outbox import book
 from agent_hub.crypto.encoding import b64u_encode, parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import DfxKeyIssuedBody, DfxKeyUsageBody
@@ -75,10 +76,12 @@ _REQUEST = (
 
 
 def issuer(connection: Connection, now: datetime, window: int) -> UUID | None:
-    """The elected issuer (module docstring), None without one."""
+    """The elected issuer (module docstring), None without one; never a device whose runner is below the minimum runner
+    version (KONZEPT E-88)."""
     row = connection.execute(
         "SELECT d.id FROM hub.dfx_issuer i JOIN hub.device d ON d.id = i.device_id AND d.kind = 'platform'"
-        " AND d.state = 'active' JOIN hub.principal p ON p.id = d.id AND p.disabled_at IS NULL"
+        f" AND d.state = 'active' AND {runner_version.meets_sql('d')}"
+        " JOIN hub.principal p ON p.id = d.id AND p.disabled_at IS NULL"
         " JOIN hub.device_presence dp ON dp.device_id = d.id AND dp.disconnected_at IS NULL"
         " AND dp.last_heartbeat_at > %s"
         " ORDER BY d.id::text LIMIT 1",

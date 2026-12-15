@@ -42,6 +42,7 @@ The runner decides nothing with the number (rule E-76); the hub judges it.
 - A chosen device below the minimum is left like any device that is not eligible (rule E-78 point 6).
 - A subagent of a parent whose device is below the minimum starts on another device that has room, never on the parent's device (`agent_hub.operations.placement.below_minimum`); without one the `subagent.request` is denied with the existing code `workvm_unavailable`, which an older runner reads.
 - A central executor below the minimum is handed no operation (`agent_hub.central.store.route_operation`); the session's own device executes it as before.
+  The shared checks of the central executors leave it out as well (`central.store.serving` and `online`, through `current`), so it takes no device request, serves no relay and holds no secrets function; it is neither an organization's GitHub reader (`repos.store.reader_of`) nor the DFX key issuer (`models.dfx.issuer`).
 - A prompt and an instruction of `subagent.instruct` are work as well.
   For them a device below the minimum counts exactly like an offline device, and its work continues the way a device failure continues it (ADR-087), never with the moves of ADR-631, which an older runner does not speak (`agent_hub.failover.outdated`):
   - Its device state lists no pending prompt of a session that has started and no open instruction of a child placed apart from its parent (`runner_version.withheld`); a follow-up prompt to such a main session sends no hint and tells its author that it waits for a device.
@@ -51,6 +52,8 @@ The runner decides nothing with the number (rule E-76); the hub judges it.
   - Without such a device the successor waits with the scheduler's reason, `device_outdated` when every online device is below the minimum, and the rescheduling places it once a device meets it.
   - A child there whose main session runs elsewhere ends like a child on a failed device; the main session may ask for a new subagent.
   - A running turn is never ended: the task is taken once its sessions there rest.
+  - The work of a monitor (ADR-940) counts as well: the hub orders no run for such a device and its device state lists no run, wake or notice; a resting monitor session with an undelivered wake or a due run continues elsewhere like one with a pending prompt (`failover.outdated.monitor_work`).
+  - The sweep judges only a connection whose version the live channel of this release judged (`device_presence.runner_reported`): a presence row from before the migration ends nothing until the device connects again, while the scheduler already counts its unknown version as below, so work only waits for that short time.
 - A device below the minimum serves no purpose of a device request (`can` of `GET /v1/me/devices` is empty, so no client prefers it for a login), and the hub refuses a new request to it with `409 peer_outdated` and the device (`agent_hub.requests.store.create_request`); a step of a chain that runs there already (`follows`) goes on.
 
 ### 4. What stays

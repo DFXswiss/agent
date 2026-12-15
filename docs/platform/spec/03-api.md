@@ -1687,7 +1687,8 @@ The code `device_failed` names both triggers: the device failed (below), or it r
   (`device_failed`), as for a closed task, and its next instruction is placed by the scheduler like any other.
 - **Device below the minimum runner version (KONZEPT E-88, ADR-1299 §3).**
   For new instructions an online device whose runner is below the minimum version counts as offline: its device state lists no `pending_prompts` of a session that has started and no open `child_prompts`, and a follow-up prompt to such a main session sends no hint and notifies its author `prompt.waiting_for_device`.
-  The same job `failover.sweep` takes each task whose sessions there rest (`idle`, `suspended`) while one holds a pending prompt or open instruction; nothing is interrupted, a running turn is never ended.
+  The same job `failover.sweep` takes each task whose sessions there rest (`idle`, `suspended`) while one holds a pending prompt, an open instruction or monitor work (an undelivered wake, a due run; such a device gets no run, wake or notice in its device state); nothing is interrupted, a running turn is never ended.
+  It judges only a connection whose version the live channel of this release judged (`device_presence.runner_reported`).
   It ends them as for a failed device, with the same code: sessions `stopped` (`device_failed`), operations `failed` (`device_failed`), and the successor (`failover_of`, first transition `requested` with `device_failed`).
   The successor goes to a device that meets the minimum, or waits with `device_outdated` until the rescheduling places it; a child there whose main session runs elsewhere ends without a successor.
   `device_failed` therefore means: the device failed or runs a runner below the minimum version; the code is kept, so an older guest needs no new text.

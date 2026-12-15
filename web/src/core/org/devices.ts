@@ -139,6 +139,29 @@ export interface HubDevice extends CapacityFigures {
   readonly serves?: DeviceServes;
   /** The retirement mark (ADR-1006 C6): null or absent (an older hub) for a device that is not retired. */
   readonly retired?: DeviceRetirement | null;
+  /** KONZEPT E-88: the runner version the hub judged (absent from an older hub, and dropped when malformed). */
+  readonly runner_version?: DeviceRunnerVersion;
+}
+
+/** `runner_version` of a device row: below the minimum the hub gives the device no new work (KONZEPT E-88). */
+export interface DeviceRunnerVersion {
+  readonly state: 'ok' | 'below_minimum_version';
+  /** The version the runner named on its last connection; null for a runner older than the rule. */
+  readonly running: number | null;
+  readonly expected: number;
+}
+
+const isDeviceRunnerVersion = (value: unknown): value is DeviceRunnerVersion =>
+  isRecord(value) &&
+  (value.state === 'ok' || value.state === 'below_minimum_version') &&
+  (value.running === null || (typeof value.running === 'number' && Number.isInteger(value.running))) &&
+  typeof value.expected === 'number' &&
+  Number.isInteger(value.expected);
+
+/** The runner version of a hub row when it is below the minimum (the card's badge), else null. */
+export function runnerBelow(hub: HubDevice): DeviceRunnerVersion | null {
+  const found = hub.runner_version;
+  return found !== undefined && found.state === 'below_minimum_version' ? found : null;
 }
 
 /** `serves` of a platform device: organizations served, joined this one by itself, sessions and VMs on it. */
@@ -156,10 +179,15 @@ const isDeviceServes = (value: unknown): value is DeviceServes =>
   count(value.sessions) &&
   count(value.vms);
 
-/** The row with its proposal checked: a malformed `name_hint` is dropped, never the row. */
+/** The row with its proposal and its runner version checked: a malformed `name_hint` or `runner_version` is dropped,
+ *  never the row. */
 function hubDevice(row: HubDevice): HubDevice {
-  const { name_hint: hint, ...rest } = row as HubDevice & { readonly name_hint?: unknown };
-  return { ...rest, ...withNameHint(hint) };
+  const {
+    name_hint: hint,
+    runner_version: version,
+    ...rest
+  } = row as HubDevice & { readonly name_hint?: unknown; readonly runner_version?: unknown };
+  return { ...rest, ...withNameHint(hint), ...(isDeviceRunnerVersion(version) && { runner_version: version }) };
 }
 
 const isHubDevice = (value: unknown): value is HubDevice =>

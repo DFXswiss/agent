@@ -150,9 +150,24 @@ def _announced(connection: Connection, devices: Iterable[UUID], feature: str) ->
     return [cast(UUID, row[0]) for row in rows]
 
 
+def current(connection: Connection, devices: Iterable[UUID]) -> list[UUID]:
+    """Those of `devices` whose runner meets the minimum runner version (KONZEPT E-88,
+    `agent_hub.device.runner_version`), by ID: a central executor below it serves no function, as a device below it
+    gets no other work."""
+    wanted = sorted(set(devices))
+    if not wanted:
+        return []
+    rows = connection.execute(
+        f"SELECT d.id FROM hub.device d WHERE d.id = ANY(%s::uuid[]) AND {runner_version.meets_sql('d')} ORDER BY d.id",
+        ([str(device) for device in wanted],),
+    ).fetchall()
+    return [cast(UUID, row[0]) for row in rows]
+
+
 def serving(connection: Connection, root_key: bytes, function: str) -> list[UUID]:
-    """The valid central executors that take `function` (their runner announced its feature), by ID."""
-    return _announced(connection, executors(connection, root_key), FEATURES[function])
+    """The valid central executors that take `function` (their runner announced its feature and meets the minimum
+    runner version, `current`), by ID."""
+    return current(connection, _announced(connection, executors(connection, root_key), FEATURES[function]))
 
 
 def online(connection: Connection, devices: Iterable[UUID], *, now: datetime, online_seconds: int) -> list[UUID]:
@@ -161,10 +176,11 @@ def online(connection: Connection, devices: Iterable[UUID], *, now: datetime, on
     rule of `agent_hub.stream.presence.online_devices`. The one online check of the central executors: the routing of
     an operation (`route_operation`), the relay (`agent_hub.central.relay.serves`) and the function `secrets`
     (`functions`) - a crashed or disconnected executor keeps its certificate and its announced features, but takes
-    nothing (ADR-538 section 1: any executor answers, none strands work)."""
+    nothing (ADR-538 section 1: any executor answers, none strands work). An executor whose runner is below the minimum
+    runner version counts as not online (KONZEPT E-88, `current`): every function that asks this check follows it."""
     from agent_hub.stream import presence  # noqa: PLC0415 - the stream area imports the device areas
 
-    wanted = sorted(set(devices))
+    wanted = current(connection, devices)
     found = presence.online_devices(connection, wanted, now, online_seconds)
     return [device for device in wanted if device in found]
 

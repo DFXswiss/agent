@@ -6,6 +6,8 @@
   "uptime": "Running for {value}",
   "pool": "Prepared VMs: {count}",
   "sync-fatal": "Synchronisation stopped",
+  "runner-below": "Runner below the minimum version (runs {running}, needs {expected}) – gets no new work",
+  "runner-below.unknown": "Runner below the minimum version (runs an older runner, needs {expected}) – gets no new work",
   "vms": "VMs of your workgroups ({count})",
   "sessions-of": "Sessions ({count} of {limit})",
   "monitoring-link": "The devices with their measured values, VMs, sessions and charts: Devices",

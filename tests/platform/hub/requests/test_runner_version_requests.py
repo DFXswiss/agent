@@ -40,3 +40,13 @@ def test_a_new_request_to_a_device_below_the_minimum_is_refused(desk: Desk) -> N
     assert refused.status_code == 409, refused.text
     assert refused.json()["error"] == "peer_outdated"
     assert refused.json()["detail"]["devices"] == [device.id]
+
+
+def test_a_step_of_a_running_request_to_an_old_device_still_goes_through(desk: Desk) -> None:
+    """A `follows` step of a chain that runs on the device already is running work: it is not refused for the version
+    (`requests.store._require_device`)."""
+    writer, device = desk.scene.writer, desk.scene.device
+    root = _send(desk, writer, device)
+    _old(desk, device.id)
+    step = _send(desk, writer, device, follows=root)
+    assert desk.state(step) == "pending"

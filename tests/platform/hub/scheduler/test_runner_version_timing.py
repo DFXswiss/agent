@@ -175,7 +175,7 @@ def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
             )
             figures["placement.below_minimum"] = _slowest(lambda: placement.below_minimum(connection, device))
             outdated = importlib.import_module("agent_hub.failover.outdated")
-            figures["failover.outdated.due"] = _slowest(lambda: outdated.due(connection, {str(device)}))
+            figures["failover.outdated.due"] = _slowest(lambda: outdated.due(connection, {str(device)}, now))
     browser = scene.writer.browser
     figures["GET /v1/orgs/{org}/devices"] = _slowest(lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices")))
     figures["GET /v1/platform/fleet"] = _slowest(lambda: _ok(browser.get("/v1/platform/fleet")))

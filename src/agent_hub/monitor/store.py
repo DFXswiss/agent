@@ -57,6 +57,7 @@ import psycopg
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.modes import store as modes
 from agent_hub.monitor import rules
@@ -484,6 +485,10 @@ def _order_due(connection: Connection, task: TaskRow, now: datetime) -> UUID | N
     if pending is not None or live is None:
         return None
     session, device = live
+    if runner_version.device_below(connection, device):
+        # KONZEPT E-88: no run for a device below the minimum runner version; the failover sweep continues the resting
+        # session on another device (`agent_hub.failover.outdated`), where the next sweep orders the run
+        return None
     connection.execute(
         "INSERT INTO hub.monitor_run (id, task_id, session_id, device_id, check_version, state, timeout_s, ordered_at)"
         " VALUES (%s, %s, %s, %s, %s, 'ordered', %s, %s)",

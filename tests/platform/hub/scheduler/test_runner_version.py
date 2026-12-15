@@ -16,9 +16,12 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.central import relay
 from agent_hub.central import store as central
 from agent_hub.device import runner_version
+from agent_hub.models import dfx
 from agent_hub.operations import placement
+from agent_hub.repos import store as repos
 from agent_hub.scheduler import load, reschedule
 from agent_hub.scheduler.core import CATEGORIES, DEVICE_OUTDATED, Candidate, NoPlacement, Placement, choose, judge
 from agent_hub.stream import presence
@@ -151,6 +154,12 @@ def test_every_connection_records_the_version_its_runner_named(world: World) -> 
     with desk.hub.pool.connection() as connection, connection.transaction():
         presence.connect(connection, device, "a", desk.hub.clock(), window, runner=runner_version.Reported(None))
     assert _version(desk, str(device)) is None
+    # the presence row says whether this connection's version was judged (also for a runner that named none)
+    reported = "SELECT runner_reported FROM hub.device_presence WHERE device_id = %s"
+    assert desk.rows(reported, str(device)) == [(True,)]
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        presence.connect(connection, device, "a", desk.hub.clock(), window)
+    assert desk.rows(reported, str(device)) == [(False,)]
 
 
 def test_the_placement_skips_an_old_device_and_waiting_work_moves_to_a_compliant_one(world: World) -> None:
@@ -220,6 +229,42 @@ def test_a_central_executor_below_the_minimum_is_handed_no_operation(
     assert routed() is None
     _set(desk, executor.id, runner_version.MINIMUM)
     assert routed() == UUID(executor.id)
+
+
+def test_every_central_function_leaves_an_executor_below_the_minimum(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shared checks of the central executors (`central.store.serving` and `online`, both through `current`), so
+    the request takers, the relay and the secrets follow it, and the GitHub reader of an organization
+    (`repos.store.reader_of`) and the DFX key issuer (`models.dfx.issuer`): an executor whose runner is below the
+    minimum serves none of them."""
+    desk = Desk(org_device_scene(world))
+    executor = desk.scene.device
+    desk.online(executor)
+    desk.execute(
+        "UPDATE hub.device SET kind = 'platform', owner_org = NULL, features = %s WHERE id = %s",
+        [central.FEATURES[central.REQUESTS], relay.FEATURE, repos.FEATURE],
+        executor.id,
+    )
+    desk.execute("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", executor.id, desk.hub.clock())
+    monkeypatch.setattr(central, "executors", lambda _connection, _root: [UUID(executor.id)])
+    monkeypatch.setattr(central, "is_executor", lambda _connection, _device, _root: True)
+    root, now, window = desk.hub.config.platform_root_key, desk.hub.clock(), desk.hub.config.device_online_seconds
+
+    def served() -> tuple[object, ...]:
+        with desk.hub.pool.connection() as connection:
+            return (
+                central.serving(connection, root, central.REQUESTS),
+                central.online(connection, [UUID(executor.id)], now=now, online_seconds=window),
+                relay.serves(connection, UUID(executor.id), root, relay.Online(now, window)),
+                repos.reader_of(connection, UUID(desk.org), root, now, window),
+                dfx.issuer(connection, now, window),
+            )
+
+    device = UUID(executor.id)
+    assert served() == ([device], [device], True, device, device)
+    _set(desk, executor.id, None)
+    assert served() == ([], [], False, None, None)
 
 
 def test_the_platform_overview_shows_the_runner_version(world: World, fleet: Fleet) -> None:

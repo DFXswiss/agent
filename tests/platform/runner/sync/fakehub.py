@@ -97,6 +97,8 @@ class FakeHub:
     connections: int = 0
     ws_features: list[str | None] = field(default_factory=list)
     ws_names: list[str | None] = field(default_factory=list)
+    ws_versions: list[str | None] = field(default_factory=list)
+    """The header `Agent-Runner-Version` of each upgrade request (KONZEPT E-88)."""
     refuse_ws: int = 0
     redirect_ws: int = 0
     to_send: asyncio.Queue[str | None] = field(default_factory=asyncio.Queue)
@@ -292,6 +294,7 @@ class FakeHub:
         headers = {k.lower(): v for k, v in request.headers.raw_items()}
         self.ws_features.append(headers.get("agent-features"))
         self.ws_names.append(headers.get("agent-device-name"))
+        self.ws_versions.append(headers.get("agent-runner-version"))
         if self.refuse_ws > 0:
             self.refuse_ws -= 1
             return connection.respond(503, "unavailable\n")

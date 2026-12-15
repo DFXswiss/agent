@@ -154,6 +154,39 @@ describe('device list', () => {
     expect(screen.queryByText('Device without a name')).toBeNull();
   });
 
+  it('marks a device whose runner is below the minimum version with both versions (KONZEPT E-88)', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[0] = hubRow(w.others.dev1.id, { runner_version: { state: 'below_minimum_version', running: 1, expected: 2 } });
+    devices[1] = hubRow(w.others.dev2.id, {
+      runner_version: { state: 'below_minimum_version', running: null, expected: 2 },
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.runner-below')).toBeVisible());
+    const known = within(item(w.others.dev1.id)).getByTestId('devices.item.runner-below');
+    expect(known).toHaveTextContent('Runner below the minimum version (runs 1, needs 2)');
+    expect(known.dataset.running).toBe('1');
+    expect(known.dataset.expected).toBe('2');
+    expect(within(item(w.others.dev2.id)).getByTestId('devices.item.runner-below')).toHaveTextContent(
+      'runs an older runner, needs 2',
+    );
+  });
+
+  it('shows no runner badge for a device that meets the minimum, a malformed value or an older hub', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[0] = hubRow(w.others.dev1.id, { runner_version: { state: 'ok', running: 2, expected: 2 } });
+    devices[1] = hubRow(w.others.dev2.id, { runner_version: { state: 'odd' } as never });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(w.others.dev2.id)).getByTestId('devices.item.version')).toBeVisible());
+    expect(screen.queryByTestId('devices.item.runner-below')).toBeNull();
+  });
+
+  it('names the minimum runner version in German', () => {
+    const i18n = createI18n('de');
+    expect(i18n.t('device-card.runner-below', { running: '1', expected: '2' })).toBe(
+      'Runner unter der Mindestversion (läuft 1, braucht 2) – bekommt keine neuen Aufträge',
+    );
+  });
+
   it('shows labels, kind, presence, version, workgroups and capacity; readers get no controls', async () => {
     const { w, one, pdev } = await deviceWorld({ as: 'bob', private: true });
     label(w, w.others.dev1.id, 'Studio');
