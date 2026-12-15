@@ -647,6 +647,7 @@ test of a rule that only one component enforces, as `path::test name`.
 - Rule: KM-36
   - Statement: The hub never holds a scope key, private key, PRF output, code or credential value (its own operator settings aside: the database credentials, ADR-775 its read login at the log store and ADR-1137 the private key of its read-only GitHub App); a full flow leaves no canary in its database or logs.
     The exception of [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (rule [E-83](KONZEPT.md#e-83)): the App's key lies in the hub's service environment, its installation tokens in the hub's memory only.
+    A GitHub write credential the hub would need to carry out coordination itself (rule [E-88](KONZEPT.md#e-88), [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)) is not an exception until the owner decides D-1 of ADR-1316.
   - Enforced by: hub
   - Evidence: test:`e2e/platform/specs/e2e-09-zero-knowledge.spec.ts::the hub sees no confidential content over the full flows`; test:`tests/platform/hub/requests/test_devices_and_zero_knowledge.py::test_canaries_never_reach_hub_storage`
 - Rule: KM-37
@@ -1348,6 +1349,12 @@ bearing on keys).
   - Section: –
 - Concept: [E-87](KONZEPT.md#e-87)
   - Bearing on the key model: Every API call of the hub answers within 100 ms, and no database statement behind a route takes longer ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md)): a rule on response time and on how the hub is built, with no secret involved.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-88](KONZEPT.md#e-88)
+  - Bearing on the key model: Hub work runs only on the hub; runner devices run CI jobs, sessions and VMs ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
+    The rule moves coordination off the devices and adds no key by itself; a GitHub write credential on the hub, which would be a further exception of KM-36, is the owner's open decision D-1 of ADR-1316.
     No new key, no new key holder.
   - Status: none
   - Section: –

@@ -79,6 +79,14 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   or a job is in progress in it (`limit_exceeded`, retryable, with the sentence of §2.1); a larger one is returned
   as it is.
   A VM never shrinks.
+  Its disk never shrinks either, because Lima can grow the disk of a clone but cannot shrink it (2026-12-15, every start on class M5 had failed with "shrinking the disk (50GiB --> 25GiB) is not supported").
+  So the clone base of each slot has the smallest disk of the device class's table (15 GiB on M6, 25 GiB on M5; `service.Bases.disk_gib`, from `contracts/vm/packages.json`), and every clone grows it to exactly the disk of its cores.
+  A base is never smaller than the exported disk of its image, because Lima creates no disk smaller than its source image; an image built with the 50 GiB of `images/workvm.yaml` therefore keeps its bases at 50 GiB.
+  That a VM then holds a larger disk than its row is the owner's decision of 2026-12-15: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
+  The bases already follow the class minimum, so a smaller work image, a separate change, makes every clone get exactly the disk of its row.
+  The runner writes the base template `<image>.yaml` again whenever its `disk:` differs, and it deletes and creates again a base whose disk is larger than that (`runner.workvm.base.replaced`): the start that asks holds the slot, so no other clone from that base is in flight.
+  A clone gets the larger of the disk of its cores and its base's disk (`WorkVms._clone_gib`): the disk checks reserve that disk before the clone, and the row records it (`disk_gib`).
+  If a base is larger still (its deletion failed, or the image instance in self mode), the clone keeps that base's disk, which the runner reads from Lima before every clone and records (`WorkVms._clone_disk`, `runner.workvm clone_disk`).
 - Scope `task` (default for the main session): the VM of the task.
   Scope `session`: a VM of the requesting session
   only; a subagent always gets scope `session` (its request's `scope` is ignored), because a VM's `/workspace`
@@ -265,6 +273,10 @@ Five MCP tools of the `platform` server.
 The guest forwards each call as journal record `workvm.call
 {pending_id, tool, arguments}` (pending kind `workvm`), waits for the runner's answer up to the call's
 `wait_seconds` + 5 s (at most 33 s, below the `/mcp` route limit) and returns it.
+The runner answers every call within that time, counted from the moment it took the call, less 1 s for the answer's way (`workvm.journal.guest_waits`, `DELIVERY_S`).
+A call whose work has not ended by then is answered with the tool error `timeout` and the advice of HOT-60 (`SLOW`); its work goes on, its own result is not sent, and its end is logged as `runner.workvm call_slow` with its seconds.
+An answer the guest no longer takes because it gave up on the call (`404 not_found`) is late: it is logged once as `runner.workvm answer_late` and never sent again.
+An answer the guest refuses (`400 request_invalid`) is replaced once by the tool error `unavailable`, and the refusal is logged with the guest's code and pointers (`runner.workvm answer_refused`); only a guest that could not be reached is asked again, at most 3 times.
 They are not reads: no
 `platform.read` event, no `read.session.*` audit; every call is visible in the chat as the `session.tool` event of the
 transcript (input and result) and in the terminal (Claude Code's own rendering).

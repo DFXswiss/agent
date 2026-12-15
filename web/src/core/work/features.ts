@@ -139,6 +139,10 @@ export const START_NET_FREE = 'start_net_free';
 /** Whether this hub has the start page of net free switched on. */
 export const startNetFreeOn = (state: StoreState): boolean => featureOn(state.config.config, START_NET_FREE);
 
+/** The open pull requests older than 24 hours per responsible person (PR-STALE-BY-PERSON): on, the hub names the person
+ *  of every row of a pull-request list, so the filter "Responsible" offers no "nobody" (`ui/screens/pulls`). */
+export const PULLS_STALE_BY_PERSON = 'pulls_stale_by_person';
+
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
   return isRecord(handle) && typeof handle.feature === 'string' ? handle.feature : null;

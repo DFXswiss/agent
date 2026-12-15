@@ -9,9 +9,11 @@ registration runs in one transaction:
 2. The `operation.params` event is stored with the event rules (`agent_hub.events.store.append_events`, author = the
    device); its header must be of kind `operation.params` and name the operation (`ref`), the request's workgroup
    (`scope_id`), task and session, and the epoch of the dedupe tag; the request's task and workgroup must be the
-   session's (`400 request_invalid` with the pointer otherwise). Then the global audit lock is taken (`append_events`
-   takes it already when it stores the event; a repetition stores nothing), so every registration holds it before the
-   task row and the dedupe slot - the lock order events → audit → task → slot of every registration.
+   session's (`400 request_invalid` with the pointer otherwise). Then the global audit lock is taken explicitly:
+   `append_events` writes no audit row for the `operation.params` event (its kind is in
+   `agent_hub.audit.eventbatch.BATCHED_KINDS` since the owner decision of 2026-12-15, ADR-063 section 4), and a
+   repetition stores nothing, so this explicit lock is what makes every registration hold it before the task row and
+   the dedupe slot - the lock order events → audit → task → slot of every registration.
 3. Idempotency: the operation row is inserted in state `received` (transition 1, `at` = `requested_at`, by the
    device). An operation ID that exists already is a repetition: with the same content (session, task, workgroup,
    type, `requested_at`, dedupe slot, params event, local check and its error code) the original decision is

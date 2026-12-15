@@ -348,6 +348,19 @@ Each of these is a defect:
 Not a defect: measuring and reporting the device's own state; carrying out a value the hub sent; the work packages of
 the inventory, which move a decision to the hub and shrink the allow-list.
 
+## Hub work runs only on the hub (E-88)
+
+This is a rule of the owner ([KONZEPT E-88](docs/platform/KONZEPT.md#e-88), [ADR-1316](docs/platform/adr/1316-hub-work-runs-only-on-the-hub.md)), in the owner's words: "Hub work happens on the hub and nowhere else."
+A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs, plus only what these strictly need; everything else is coordination and runs on the hub only.
+Each of these is a defect:
+
+- A change adds coordination to `src/agent_runner` or `src/agent_guest`, also when the guard does not find it: a GitHub read or write for coordination, a notice to a session that is not the answer of its own operation, a schedule, a cleanup job, an audit, or any periodic or background job that does not execute a task.
+  GitHub coordination is the pull request state, a watch, auto-merge facts or the merge, ready marking, a gate dispatch and conflict detection.
+- A change adds an entry to a work package's file in `tests/platform/runner_coordination/`, raises the `ceiling` of such a file, moves an entry of a coordination item to `execution.json` while the coordination stays on the device, or lists a new entry in `execution.json` that is coordination.
+- A change lets a device carry out coordination when the hub cannot (a device fallback), or shows a coordination state without the cause of a failed read (GitHub's error and the account's quota).
+
+Not a defect: running a CI job, a session, its operations or a VM; the work packages P1 to P12 of [runner-coordination-inventory.md](docs/platform/runner-coordination-inventory.md), which move coordination to the hub and shrink the allow-list.
+
 ## Switching a feature on or off is a one-line change
 
 The rule of the same name in [CONTRIBUTING.md](CONTRIBUTING.md) and rule 6 of the [A38 pull request quality rules](docs/a38.md#pull-request-quality-rules) hold.
