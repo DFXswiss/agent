@@ -11,7 +11,6 @@ from agent_hub import signals
 from agent_hub.device import signals as device_signals
 from agent_hub.device import state
 from agent_hub.orgs import logs
-from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.stream import publish
 from tests.platform.hub.auth.authenticator import FakeBrowser
@@ -20,7 +19,7 @@ from tests.platform.hub.conftest import HubHarness
 
 @pytest.fixture(autouse=True)
 def fresh_state() -> Iterator[None]:
-    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS, platform_log.CACHE):
+    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS):
         cache.clear()
     scheduler_signals._context.clear()
     device_signals._context.clear()

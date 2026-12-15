@@ -61,8 +61,8 @@ with declarations need the largest value of each (`Need.merge`). Files are read 
 files `workvm_sync` mirrors into the VM's `/workspace`), not from the VM: a file only in the VM has no declaration.
 
 **Choice** (`choose`): the cores of the declaration and the cores the request names (`cpus`), the larger of both;
-`declared` when the declaration chose them, else `requested`; neither is no choice (None: the caller refuses an
-implicit start with `vm_size_invalid`, there is no default size); more cores than the device gives fail (`TooLarge`).
+`declared` when the declaration chose them, else `requested`; neither is no choice (None: the caller takes the
+default size the hub names, `default_cpus`, KONZEPT E-84 point 2); more cores than the device gives fail (`TooLarge`).
 `enlarged` is a VM that was too small and replaced (`enlarged`); `not_declared` is history only.
 """
 

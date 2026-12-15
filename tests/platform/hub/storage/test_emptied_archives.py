@@ -7,7 +7,12 @@ empties each of the six archives that holds rows, once, by TRUNCATE, and leaves 
   and every other table keep their rows and files; the copy triggers on the live tables are as the migration found
   them - with `20261214164822_narrow_archives` (#1215) applied before, pending in the same run, or not present;
 - DEV and STG: archives that collected rows since the restore are emptied; empty ones are not touched (same files);
-- a fresh database: nothing changes; a second run is `unchanged`; a run that fails after it keeps every row.
+- a fresh database: nothing changes; a second run is `unchanged`; a run that fails after it keeps every row;
+- the limits (Review 2 of #1256): an append-only trigger of any `*_removed` table, the object archives included, that
+  is not enabled always when the last step checks fails the run; the `_no_truncate` trigger of an archive with rows is
+  enabled always by the migration itself, whatever its state before, so it never fails the run unless it is missing,
+  which fails its `DISABLE TRIGGER`; any other missing trigger is not detected; a missing archive is left out; the
+  identity of `removed_seq` goes on where it was.
 """
 
 from __future__ import annotations
@@ -207,12 +212,12 @@ def dev_and_stg(db: HubDatabase, tmp_path: Path) -> None:
 
 
 def assert_guarded(connection: Connection) -> None:
-    """The append-only guard refuses DELETE and TRUNCATE on every archive, also for the owner (a row is put in each
-    first, so the row trigger fires; everything is rolled back)."""
+    """The append-only guard refuses UPDATE, DELETE and TRUNCATE on every archive, also for the owner (a row is put in
+    each first, so the row trigger fires; everything is rolled back)."""
     with connection.transaction(force_rollback=True):
         for table in ARCHIVES:
             connection.execute(sql.SQL("INSERT INTO {} DEFAULT VALUES").format(sql.Identifier("hub", table)))
-        for statement in ("DELETE FROM {}", "TRUNCATE {}"):
+        for statement in ("UPDATE {} SET removed_at = removed_at", "DELETE FROM {}", "TRUNCATE {}"):
             for table in ARCHIVES:
                 with pytest.raises(psycopg.errors.RaiseException), connection.transaction():
                     connection.execute(sql.SQL(statement).format(sql.Identifier("hub", table)))
@@ -337,3 +342,161 @@ def test_a_failed_run_keeps_every_archive_row(hub_db: HubDatabase, tmp_path: Pat
         assert recorded == (0,)
     previous = directory(tmp_path / "previous", leave_out={EMPTIED_BY})
     assert run_migrate(hub_db.migrate_env(), directory=previous)[0].startswith("unchanged")
+
+
+def applied(connection: Connection) -> bool:
+    version = migration(EMPTIED_BY).version
+    row = connection.execute("SELECT count(*) FROM hub.schema_version WHERE version = %s", (version,)).fetchone()
+    assert row is not None
+    return bool(row[0])
+
+
+@pytest.mark.parametrize(
+    ("table", "trigger", "state"),
+    [
+        pytest.param("context_object_removed", "no_change", sql.SQL("DISABLE"), id="object-archive-disabled"),
+        pytest.param("attachment_object_removed", "no_change", sql.SQL("ENABLE"), id="object-archive-origin"),
+        pytest.param("context_object_removed", "no_truncate", sql.SQL("ENABLE REPLICA"), id="object-archive-replica"),
+        pytest.param("attachment_object_removed", "no_truncate", sql.SQL("DISABLE"), id="object-archive-truncate"),
+        pytest.param("metric_rollup_removed", "no_change", sql.SQL("DISABLE"), id="emptied-archive-disabled"),
+    ],
+)
+def test_an_append_only_trigger_not_enabled_always_fails_the_migration(
+    hub_db: HubDatabase, tmp_path: Path, table: str, trigger: str, state: sql.SQL
+) -> None:
+    """The final check of `EMPTIED_BY` reads every append-only trigger of a `*_removed` table of the schema, also of the
+    two object archives it does not empty: one it leaves untouched that is not enabled always fails the run, and nothing
+    is emptied."""
+    production(hub_db, tmp_path, pending=set())
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        owner.execute(
+            sql.SQL("ALTER TABLE {} {} TRIGGER {}").format(
+                sql.Identifier("hub", table), state, sql.Identifier(f"{table}_{trigger}")
+            )
+        )
+        before = counts(owner, (*ARCHIVES, *OBJECT_ARCHIVES))
+    assert run_migrate(hub_db.migrate_env()) == ("failed migrate", 1)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert counts(owner, (*ARCHIVES, *OBJECT_ARCHIVES)) == before
+        assert not applied(owner)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param(sql.SQL("DISABLE"), id="disabled"),
+        pytest.param(sql.SQL("ENABLE"), id="origin"),
+        pytest.param(sql.SQL("ENABLE REPLICA"), id="replica"),
+    ],
+)
+def test_the_truncate_trigger_of_an_archive_it_empties_is_enabled_always_whatever_it_was(
+    hub_db: HubDatabase, tmp_path: Path, state: sql.SQL
+) -> None:
+    """For an archive with rows the migration disables `<archive>_no_truncate` and enables it always again before its
+    last step, so a trigger that was not enabled always before does not fail the run: it is enabled always
+    afterwards."""
+    production(hub_db, tmp_path, pending=set())
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert counts(owner, ("context_chunk_removed",)) == {"context_chunk_removed": 2}
+        owner.execute(
+            sql.SQL("ALTER TABLE hub.context_chunk_removed {} TRIGGER context_chunk_removed_no_truncate").format(state)
+        )
+    count = len(load_migrations())
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert applied(owner)
+        assert counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
+        row = owner.execute(
+            "SELECT tgenabled::text FROM pg_trigger WHERE tgrelid = 'hub.context_chunk_removed'::regclass"
+            " AND tgname = 'context_chunk_removed_no_truncate'"
+        ).fetchone()
+        assert row == ("A",)
+
+
+def test_a_missing_truncate_trigger_of_an_archive_with_rows_fails_the_migration(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    """The migration disables `<archive>_no_truncate` of an archive with rows by its name: when that trigger is missing,
+    its `ALTER TABLE ... DISABLE TRIGGER` fails the run, and nothing is emptied."""
+    production(hub_db, tmp_path, pending=set())
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        owner.execute("DROP TRIGGER context_chunk_removed_no_truncate ON hub.context_chunk_removed")
+        before = counts(owner, ARCHIVES)
+    assert run_migrate(hub_db.migrate_env()) == ("failed migrate", 1)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert counts(owner, ARCHIVES) == before
+        assert not applied(owner)
+
+
+def test_a_missing_archive_is_left_out(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """An archive that does not exist is skipped (`to_regclass` is NULL); the others are emptied."""
+    production(hub_db, tmp_path, pending=set())
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        owner.execute("DROP TABLE hub.request_nonce_removed")
+    count = len(load_migrations())
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        present = tuple(table for table in ARCHIVES if table != "request_nonce_removed")
+        assert counts(owner, present) == dict.fromkeys(present, 0)
+        assert counts(owner, OBJECT_ARCHIVES) == dict.fromkeys(OBJECT_ARCHIVES, 1)
+        row = owner.execute("SELECT to_regclass('hub.request_nonce_removed')").fetchone()
+        assert row == (None,)
+        assert applied(owner)
+
+
+def identities(connection: Connection) -> dict[str, int | None]:
+    """Per archive: the `last_value` of the identity sequence of `removed_seq` (None before its first value)."""
+    found: dict[str, int | None] = {}
+    for table in ARCHIVES:
+        row = connection.execute(
+            "SELECT s.last_value FROM pg_sequences s"
+            " WHERE format('%%I.%%I', s.schemaname, s.sequencename)::regclass"
+            " = pg_get_serial_sequence(%s, 'removed_seq')::regclass",
+            (f"hub.{table}",),
+        ).fetchone()
+        assert row is not None
+        found[table] = None if row[0] is None else int(row[0])
+    return found
+
+
+def highest(connection: Connection, table: str) -> int:
+    row = connection.execute(sql.SQL("SELECT max(removed_seq) FROM {}").format(sql.Identifier("hub", table))).fetchone()
+    assert row is not None
+    assert row[0] is not None
+    return int(row[0])
+
+
+def test_the_emptying_keeps_the_identity_of_each_archive(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """`TRUNCATE` keeps the identity (no `RESTART IDENTITY`): the sequence of `removed_seq` stays where it was, so a row
+    archived after the emptying never gets the `removed_seq` of a deleted one."""
+    production(hub_db, tmp_path, pending=set())
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        before = identities(owner)
+        last = {table: highest(owner, table) for table in ARCHIVES}
+    count = len(load_migrations())
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
+        assert identities(owner) == before
+        for table in ARCHIVES:
+            owner.execute(sql.SQL("INSERT INTO {} DEFAULT VALUES").format(sql.Identifier("hub", table)))
+            assert highest(owner, table) == last[table] + 1
+
+
+@pytest.mark.parametrize("table", ["context_object_removed", "request_nonce_removed"])
+def test_a_missing_append_only_trigger_is_not_detected(hub_db: HubDatabase, tmp_path: Path, table: str) -> None:
+    """The limit of the final check: it reads the triggers that exist, so a dropped `<table>_no_change` passes it and
+    the migration applies (the runbook's check before the release looks for it, hub-storage.md section 8)."""
+    production(hub_db, tmp_path, pending=set())
+    trigger = f"{table}_no_change"
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        owner.execute(sql.SQL("DROP TRIGGER {} ON {}").format(sql.Identifier(trigger), sql.Identifier("hub", table)))
+    count = len(load_migrations())
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert applied(owner)
+        assert counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
+        row = owner.execute(
+            "SELECT count(*) FROM pg_trigger WHERE tgrelid = %s::regclass AND tgname = %s", (f"hub.{table}", trigger)
+        ).fetchone()
+        assert row == (0,)

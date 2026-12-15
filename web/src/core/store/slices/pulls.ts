@@ -7,7 +7,8 @@
 //   (`code`: `legacy` for a link without a body, else the crypto code); such a link shows "details unavailable".
 // - `lists`: the loaded links of a workgroup (`listKey(wg, null)`) or of one task (`listKey(wg, task)`), newest
 //   first, with the cursor of the next page and the load state; the workgroup's list also keeps the hub's figures over
-//   every open link (`counts`, PR-AGE-RESPONSIBLE).
+//   every open link (`counts`, PR-AGE-RESPONSIBLE) and the old ones per responsible person (`stalePeople`,
+//   PR-STALE-BY-PERSON).
 // - `status`: per workgroup and pull request (`statusKey`): `checking` while a device request runs, `ready` with the
 //   checked `pull_state` and the local time of the read, or `failed` with the code of the whole request. A status that
 //   is not `ready` keeps the last checked state (`last`), so what was learnt from it (the head branch of the fix
@@ -65,6 +66,10 @@ export interface PullLink {
   /** The hub's decision that the link is older than 24 hours (PR-AGE-RESPONSIBLE, E-58); absent from a hub before it
    *  and from a form of the row without it. */
   readonly stale?: boolean;
+  /** The link's responsible person by the hub's rule (contracts/changes/PR-STALE-BY-PERSON.md), the person
+   *  `stalePeople` counts it for; absent while the hub has the feature `pulls_stale_by_person` off, from a hub before
+   *  it and from a form of the row without it. */
+  readonly personId?: string;
   /** What the merge of the link left open (ADR-1153, `pr_link_obligation`): "merged, review pending" (`review`),
    *  "merged, fix pending" (`fix`) or `met`; absent for a link without one and from a hub before it. The hub decides
    *  it (E-58). */
@@ -87,6 +92,13 @@ export function parseObligation(value: unknown): PullObligation | null | undefin
     return undefined;
   }
   return { state: value.state as PullObligation['state'], openedAt: value.opened_at };
+}
+
+/** One entry of the hub's `stale_people` (PR-STALE-BY-PERSON): a person and the number of their open pull requests
+ *  older than 24 hours. */
+export interface StalePerson {
+  readonly person: string;
+  readonly count: number;
 }
 
 /** The hub's figures over every open link of a workgroup (PR-AGE-RESPONSIBLE, the first page of the open list), not
@@ -288,7 +300,7 @@ export interface PullWatch {
   readonly current: boolean;
 }
 
-/** The auto-merge setting of a link: on, off, or as the task's working mode (`inherit`, the default). */
+/** The auto-merge setting of a link: on, off, or the default (`inherit`: the hub merges it once it is finished). */
 export type AutoMergeSetting = 'on' | 'off' | 'inherit';
 
 /** The extra conditions of a link (ADR-695 D1), each optional. */
@@ -325,6 +337,9 @@ export interface LinkList {
   /** The hub's figures of the workgroup's open list, from its first page; absent from a hub before them and for a
    *  task's list. */
   readonly counts?: PullCounts;
+  /** The hub's open pull requests older than 24 hours per responsible person, from the same first page as `counts`
+   *  (PR-STALE-BY-PERSON); absent while the hub has the feature off, from a hub before it and for a task's list. */
+  readonly stalePeople?: readonly StalePerson[];
 }
 
 export type PullStatus =

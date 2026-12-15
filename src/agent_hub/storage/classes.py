@@ -47,7 +47,8 @@ The classes, in the order a run takes them:
   count for a rollup (`agent_hub.monitoring.rollup.RAN`) and were received no later than that rollup's
   `received_through`, the newest `received_at` the rollup pass took in (migration `20261214164822_narrow_archives`).
   A rollup whose `received_through` is later than the sample's `removed_at` less `LATE_COMMIT_SECONDS` was built after
-  the sample was pruned and never takes it in.
+  the sample was pruned, in the pruning pass itself, or by a pass that committed while the pruning pass waited for the
+  cursor's lock; in each case it took in no archived sample.
   A sample received after its bucket's rollup became final (also after a stalled pass) is not taken in. A rollup
   written before that column has none: whether it took a sample in is not known, so its samples are not in this class.
 - `sample-unrolled-expired`: archived raw samples no rollup took in as `sample-archive` knows it, taken more than
@@ -62,6 +63,36 @@ The classes, in the order a run takes them:
   Before 2026-12-12 an entry carried a JPEG of the page; the hub cannot tell the sealed entries apart, so the class
   removes the text-only entries after that day too.
 - `terminal`: every stored `session.terminal` event, through `hub.prune_terminal` (rule E-46).
+
+**The classes of the stored legacy follow the owner's decision of 2026-12-15** („mach es selbst“, an exception to E-66
+for what the hub stored before its bounds; ADR-111, second addendum 2026-12-15). They remove what readers still load
+from the live table `hub.context_object` and what its archive keeps of it, never an event or an audit row:
+
+- `checkpoint-oversized`: a live complete context checkpoint larger than `OVERSIZED` (the default bound
+  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB, decided on 2026-12-08, the production hub's limit from that day and the
+  hub's default since the release of 2026-12-10, #797) and sealed (`completed_at`) before `OVERSIZED_SEALED_BEFORE`,
+  2026-12-11T00:00Z, of a task that is closed or failed. Such a checkpoint was sealed up to 2026-12-10, with Claude
+  Code's `file-history` or a workspace (ADR-111 addenda 2026-12-08 and 2026-12-12; the measurement of the second
+  addendum 2026-12-15); the seal time keeps every later checkpoint, also on a hub with a higher configured bound or
+  after a change of the default. A reopened task then starts from its messages (`context_missing`, ADR-072 section 7),
+  as after the 30 days of `AGENT_HUB_CONTEXT_CLOSED_DAYS`.
+- `checkpoint-oversized-idle`: the same for a task that is idle (no session works on it): its next prompt starts from
+  the task's messages instead of the conversation. A class of its own, so that the owner decides it apart.
+- `log-stored`: a live log (`kind = 'log'`) of a task that no session works on (closed, failed or idle), taken
+  (`created_at`) before `LOG_CREATED_BEFORE`, 2026-12-13T00:00Z. The hub takes no log since 2026-12-12 (ADR-080
+  addendum), so every stored one is from before and the cutoff is only a safety net; the full output of a test run or
+  a work VM job is then no longer readable, its event (`test.run`, `workvm.run`) stays.
+- `checkpoint-oversized-archive` and `log-archive`: the archived chunks (`context_chunk_removed`) of such a checkpoint
+  (archived complete context object larger than `OVERSIZED`, sealed before the same cutoff) or of a log (taken before
+  the same cutoff); the object's row in `context_object_removed` stays. The live classes move what they remove into
+  the archives like every removal of the hub (the copy triggers of `20261214164822_narrow_archives`: a log's chunks
+  and those of the last checkpoint of a session are copied), so the owner names the archive class with its live class;
+  a run takes the live classes first (`CLASSES`).
+
+A live class removes one object per transaction, like the job `storage.context_retention`
+(`agent_hub.storage.contexts`): its chunks follow by cascade, the condition is repeated in the delete, and the task's
+row is locked for share in it, so a task reopened meanwhile keeps its object. No lock on a table is taken; the archive
+classes hold the lock of `context_chunk_removed` for at most `CHUNK_BATCH` chunks, like `checkpoint-superseded`.
 
 **Which version of a history run stays.** A history row holds the old values of the columns an update changed; the
 value of a column at some moment is the old value of the next newer row that holds the column, else the live row's. A
@@ -87,6 +118,7 @@ from psycopg import sql
 from psycopg_pool import ConnectionPool
 
 from agent_hub.capacity.room import _readable_time
+from agent_hub.config import DEFAULT_CONTEXT_MAX_OBJECT_BYTES
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, LATE_COMMIT_SECONDS, ran
 from agent_hub.outbox.handlers_metrics import SINCE_JITTER
 from agent_hub.storage import terminal
@@ -446,6 +478,90 @@ class EventClass(Class):
         return terminal.prune_all(pool, now, batches.batch, self.kind, pause=batches.pause)
 
 
+@dataclass(frozen=True)
+class LiveObjectClass(Class):
+    """Live objects of `hub.context_object` (the row `o`) that match `where`, a condition with a placeholder `{lock}`
+    for the share lock on the task's row in the delete (module docstring, the legacy classes). `rows` counts objects,
+    `bytes` the stored bytes of each object's row and its chunks."""
+
+    where: str = "false"
+
+    def condition(self, *, lock: bool) -> sql.Composable:
+        """`where`, with the share lock on the task's row for the delete."""
+        return sql.SQL(self.where.format(lock=" FOR SHARE" if lock else ""))
+
+    def stored(self, connection: Connection) -> sql.Composed:
+        """The stored bytes of the object `o` and its chunks (read without fetching TOAST)."""
+        return sql.SQL("({} + COALESCE((SELECT sum({}) FROM hub.context_chunk c WHERE c.object_id = o.id), 0))").format(
+            size_of(connection, "context_object", "o"), size_of(connection, "context_chunk", "c")
+        )
+
+    def found(self, connection: Connection, now: datetime) -> Pruned:
+        query = sql.SQL("SELECT count(*), COALESCE(sum({}), 0)::bigint FROM hub.context_object o WHERE {}").format(
+            self.stored(connection), self.condition(lock=False)
+        )
+        row = connection.execute(query).fetchone()
+        assert row is not None  # an aggregate returns one row
+        return Pruned(int(row[0]), int(row[1]))
+
+    def remove(self, pool: Pool, now: datetime, batches: Batches) -> Pruned:
+        """The objects found in one read, then one transaction each (no table lock; the row locks of the object, its
+        chunks and its task's row), the condition repeated; a pause after every `batches.batch` objects."""
+        total = Pruned()
+        with pool.connection() as connection:
+            search = sql.SQL("SELECT o.id FROM hub.context_object o WHERE {} ORDER BY o.id").format(
+                self.condition(lock=False)
+            )
+            found = [row[0] for row in connection.execute(search).fetchall()]
+            delete = sql.SQL(
+                "WITH stored AS (SELECT {} AS bytes FROM hub.context_object o WHERE o.id = %(id)s)"
+                " DELETE FROM hub.context_object o WHERE o.id = %(id)s AND {} RETURNING (SELECT bytes FROM stored)"
+            ).format(self.stored(connection), self.condition(lock=True))
+            connection.commit()
+            for index, object_id in enumerate(found):
+                if index and index % batches.batch == 0:
+                    batches.pause()
+                started = time.monotonic()
+                with connection.transaction():
+                    timeout = f"{batches.lock_timeout_ms}ms"
+                    connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (timeout,))
+                    row = connection.execute(delete, {"id": object_id}).fetchone()
+                    batches.fault(self.name)
+                batches.timings.append(time.monotonic() - started)
+                batches.sizes.append(0 if row is None else 1)
+                if row is not None:
+                    total += Pruned(1, int(row[0]))
+        return total
+
+
+OVERSIZED = DEFAULT_CONTEXT_MAX_OBJECT_BYTES
+"""The size above which a stored checkpoint is legacy: the bound of a checkpoint decided on 2026-12-08, the production
+hub's limit from that day and the hub's default since the release of 2026-12-10 (#797)."""
+OVERSIZED_SEALED_BEFORE = "2026-12-11T00:00:00+00:00"
+"""A checkpoint is legacy only when it was sealed (`completed_at`) before this moment: the measured oversized
+checkpoints were sealed up to 2026-12-10, so a later one - on a hub with a higher configured bound, or after a change
+of the default - is never taken."""
+LOG_CREATED_BEFORE = "2026-12-13T00:00:00+00:00"
+"""A log is legacy only when the hub took it (`created_at`) before this moment, the day after the hub stopped taking
+logs (2026-12-12): a safety net, since no later log can exist."""
+_TASK_IN = "EXISTS (SELECT 1 FROM hub.task k WHERE k.id = o.task_id AND k.state IN ({states}){{lock}})"
+_LIVE_OVERSIZED = (
+    f"o.kind = 'context' AND o.state = 'complete' AND o.size > {OVERSIZED}"
+    f" AND o.completed_at < '{OVERSIZED_SEALED_BEFORE}'::timestamptz AND "
+)
+_LIVE_LOG = f"o.kind = 'log' AND o.state = 'complete' AND o.created_at < '{LOG_CREATED_BEFORE}'::timestamptz AND "
+_ARCHIVED = (
+    "EXISTS (SELECT 1 FROM hub.context_object_removed r WHERE r.id = t.object_id AND {which}"
+    " AND NOT EXISTS (SELECT 1 FROM hub.context_object o WHERE o.id = r.id))"
+)
+OVERSIZED_ARCHIVED = _ARCHIVED.format(
+    which=f"r.kind = 'context' AND r.state = 'complete' AND r.size > {OVERSIZED}"
+    f" AND r.completed_at < '{OVERSIZED_SEALED_BEFORE}'::timestamptz"
+)
+"""The archived chunk `t` belongs to an archived complete checkpoint larger than `OVERSIZED`, sealed before
+`OVERSIZED_SEALED_BEFORE`, that is not live again."""
+LOG_ARCHIVED = _ARCHIVED.format(which=f"r.kind = 'log' AND r.created_at < '{LOG_CREATED_BEFORE}'::timestamptz")
+"""The archived chunk `t` belongs to an archived log taken before `LOG_CREATED_BEFORE` that is not live again."""
 _SAME_SESSION = " n.session_id = r.session_id AND n.kind = 'context' AND n.state = 'complete' AND n.id > r.id"
 SUPERSEDED = (
     "EXISTS (SELECT 1 FROM hub.context_object_removed r WHERE r.id = t.object_id AND r.kind = 'context'"
@@ -462,11 +578,17 @@ BUCKET = f"to_timestamp(floor(extract(epoch FROM t.ts) / {BUCKET_SECONDS}) * {BU
 
 _SAME_BUCKET = f"r.entity_kind = t.entity_kind AND r.entity_id = t.entity_id AND r.ts = {BUCKET}"
 _BUILT_BEFORE = f"r.received_through <= t.removed_at - make_interval(secs => {LATE_COMMIT_SECONDS})"
-"""The rollup `r` took in nothing received after the sample `t` was pruned, less the late-commit bound: a rollup built
-after the prune took in a sample committed after it, received after `t.removed_at - LATE_COMMIT_SECONDS` (the pass
-assumes every transaction started before that bound has committed), and its `received_through` is at least the earlier
-of that receipt and its pass's start minus `LATE_COMMIT_SECONDS`, both later than the bound. A rollup the pass wrote
-before the prune ends at that earlier pass's start minus `LATE_COMMIT_SECONDS` at the latest."""
+"""The rollup `r` ends at or below the sample `t`'s `removed_at` less the late-commit bound. A rollup a later pass
+writes is built from the samples live then and never took `t` in; its `received_through` is the earlier of that pass's
+start (`rollup.STARTED`) minus `LATE_COMMIT_SECONDS` and the newest `received_at` of the counted samples it took in.
+That start is read once the pass holds the cursor's lock, so it is later than the cursor the pass before it left,
+whatever order PostgreSQL handed the lock in, and that cursor is the pruning pass's start or later, which is later than
+`t.removed_at` (unless the database's clock stepped back). Only a counted
+sample (`rollup.ran`) received since that cursor less `LATE_COMMIT_SECONDS` touches a bucket (`rollup.ROLLUP`), so
+both terms are later than the bound (#1279). A rollup a pass committed before the pruning pass's transaction began
+ends at that pass's start minus `LATE_COMMIT_SECONDS` at the latest, below the bound; one the pruning pass writes
+itself (or a pass that committed while the pruning pass waited for the cursor's lock) may end above it, but the
+trigger judged the sample against that rollup at its delete and copied it only when the rollup did not take it in."""
 _LIVE_TOOK_IN = (
     f"EXISTS (SELECT 1 FROM hub.metric_rollup r WHERE {_SAME_BUCKET}"
     f" AND r.received_through IS NOT NULL AND t.received_at <= r.received_through AND {_BUILT_BEFORE})"
@@ -478,7 +600,7 @@ _PRUNED_WITH = (
 )
 """Whether the rollup that was live when the archived sample `t` was pruned took it in: the first rollup of its bucket
 removed at or after the sample (NULL when none is archived yet); False for a rollup without `received_through` and for
-one built after the prune (`_BUILT_BEFORE`: then no rollup of the bucket was live at the prune)."""
+one that ends above the bound of `_BUILT_BEFORE`."""
 
 
 def folded(rollups: tuple[str, ...]) -> str:
@@ -488,7 +610,8 @@ def folded(rollups: tuple[str, ...]) -> str:
     archive of rollups in `rollups`) and, when none is archived, the live one (`_LIVE_TOOK_IN`).
     A bucket can have a second rollup over its life (the pass prunes rollups after 90 days, and builds a rollup for a
     later sample of a bucket that had none or whose rollup was pruned, whose `ts` the device chooses); such a rollup was
-    built after `t` was pruned and fails the upper bound, so it never makes `t` taken in.
+    built after `t` was pruned and fails the upper bound, because only a counted sample received after the prune makes
+    the pass build it (`_BUILT_BEFORE`).
     The trigger of migration `20261214164822_narrow_archives` judges the same sample at its delete against the rollup
     live then. A rollup without `received_through` (written before that column) counts as not known: its samples are
     not taken here, `unrolled_expired` takes them."""
@@ -574,6 +697,44 @@ CLASSES: tuple[Class, ...] = (
         "event",
         "terminal recordings (session.terminal), refused since rule E-46, accounted in event_pruned",
         kind=terminal.KIND,
+    ),
+    LiveObjectClass(
+        "checkpoint-oversized",
+        "context_object",
+        "a live context checkpoint above 32 MiB, sealed before 2026-12-11, of a closed or failed task; a reopened task"
+        " starts from its messages (context_missing); its chunks move to the archive (checkpoint-oversized-archive)",
+        _LIVE_OVERSIZED + _TASK_IN.format(states="'closed', 'failed'"),
+    ),
+    LiveObjectClass(
+        "checkpoint-oversized-idle",
+        "context_object",
+        "a live context checkpoint above 32 MiB, sealed before 2026-12-11, of an idle task; its next prompt starts from"
+        " the task's messages (context_missing); its chunks move to the archive (checkpoint-oversized-archive)",
+        _LIVE_OVERSIZED + _TASK_IN.format(states="'idle'"),
+    ),
+    LiveObjectClass(
+        "log-stored",
+        "context_object",
+        "a stored log of a test run or work VM job, taken before 2026-12-13 (the hub takes none since 2026-12-12), of a"
+        " task no session works on; the run's event stays; its chunks move to the archive (log-archive)",
+        _LIVE_LOG + _TASK_IN.format(states="'closed', 'failed', 'idle'"),
+    ),
+    ArchiveClass(
+        "checkpoint-oversized-archive",
+        "context_chunk_removed",
+        "the archived chunks of a context checkpoint above 32 MiB, sealed before 2026-12-11; the object's row stays",
+        OVERSIZED_ARCHIVED,
+        reads=("context_object_removed",),
+        max_batch=CHUNK_BATCH,
+    ),
+    ArchiveClass(
+        "log-archive",
+        "context_chunk_removed",
+        "the archived chunks of a log of a test run or work VM job, taken before 2026-12-13 (the hub takes none since"
+        " 2026-12-12); the object's row stays",
+        LOG_ARCHIVED,
+        reads=("context_object_removed",),
+        max_batch=CHUNK_BATCH,
     ),
 )
 NAMES = tuple(found.name for found in CLASSES)

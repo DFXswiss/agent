@@ -427,6 +427,41 @@ def test_only_a_prompt_in_the_queue_can_be_withdrawn(desk: Desk) -> None:
     assert (response.status_code, response.json()["error"]) == (409, "version_conflict")
 
 
+def test_a_withdrawal_reads_the_routing_once(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, published: MemoryPublisher
+) -> None:
+    """The withdrawal reads the task's routing once and takes the queue and the check for a delivered prompt from it
+    (it read the same routing twice in one transaction before); with a device, nothing changes the routing in between.
+    The answer and the queue are as before."""
+    device, writer = desk.scene.device, desk.scene.writer
+    task, session = desk.started()
+    first = first_prompt(desk, task)
+    second = follow(desk, task)
+    announce(desk, device)
+    read: list[list[str]] = []
+    main_sessions = prompts.main_sessions
+
+    def counted(connection: Any, task_ids: Any) -> Any:
+        read.append([str(task) for task in task_ids])
+        return main_sessions(connection, task_ids)
+
+    monkeypatch.setattr(prompts, "main_sessions", counted)
+    published.clear()
+    assert withdraw(writer.browser, task, second).json() == {"state": "withdrawing"}
+    assert read == [[task]]
+    assert reconciles(published) == [(device.id, {})]
+    monkeypatch.undo()
+    assert states(desk, task) == [(first, "waiting"), (second, "withdrawing")]
+    assert {entry["session_id"] for entry in queue(desk, task)["prompts"]} == {session}
+    # a prompt already delivered is refused as before, from the same single read
+    desk.walk(session, "prompt_delivering", "working")
+    read.clear()
+    monkeypatch.setattr(prompts, "main_sessions", counted)
+    response = withdraw(writer.browser, task, first)
+    assert (response.status_code, response.json()["error"]) == (409, "version_conflict")
+    assert read == [[task]]
+
+
 # --- withdrawal without a device -------------------------------------------------------------------------------------
 
 

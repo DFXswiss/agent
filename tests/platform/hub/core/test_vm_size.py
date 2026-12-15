@@ -11,6 +11,15 @@ import pytest
 from agent_hub import vm_size
 
 
+def test_the_hub_names_the_default_size_of_a_request_without_a_size() -> None:
+    """KONZEPT E-84 point 2 (owner decision of 2026-12-15, "wenn man nichts mitgibt bekommt man 1 Kern"): the hub, not
+    the runner, names the cores of a VM request that names none - 1 core on every class, none without a class."""
+    assert vm_size.DEFAULT_CPUS == 1
+    assert vm_size.default_cpus("M6") == vm_size.default_cpus("M5") == 1
+    assert vm_size.default_cpus(None) is None
+    assert vm_size.default_cpus("M9") is None
+
+
 def test_the_catalogue_holds_exactly_the_offered_sizes() -> None:
     """Owner decision of 2026-12-14: only the sizes that make sense are offered."""
     assert vm_size.SIZES == (1, 2, 4, 8, 12)

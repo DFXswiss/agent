@@ -3,6 +3,7 @@
 Status: Accepted (2026-11-25); amended by ADR-1006 (2026-12-12): a device a platform operator retired (`retired_at`)
 has failed at once, whatever `offline_since` says (§1), and its sessions end `stopped` with `device_failed` instead of
 waiting when no placement is found (§3 point 2), since a retired device never comes back
+Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the hub switch `AGENT_HUB_CAPACITY_MOVE` named below is removed; the moves of ADR-631 off a short device are always on.
 
 - [KONZEPT](../KONZEPT.md): [Idee 44](../KONZEPT.md#k-idee-44), [§16 Punkt 5](../KONZEPT.md#k-16-b5) and [§16 Punkt 7](../KONZEPT.md#k-16-b7), [Idee 38](../KONZEPT.md#k-idee-38), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
