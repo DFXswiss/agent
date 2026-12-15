@@ -254,18 +254,20 @@ def _amount_or_null(value: object) -> bool:
 
 
 def _capacity_device(item: object) -> dict[str, Any]:
-    """One device of `GET /v1/monitoring/capacity` as `web/src/core/monitoring/capacity.ts` `parseDevice` reads it."""
+    """One device of `GET /v1/monitoring/capacity` as `web/src/core/monitoring/capacity.ts` `parseDevice` reads it:
+    `cpus` must be present, a count or `null`; a device without the field is refused like there."""
     if not (
         isinstance(item, dict)
         and isinstance(item.get("device_id"), str)
         and (item.get("name_hint") is None or isinstance(item.get("name_hint"), str))
-        and (item.get("cpus") is None or _is_count(item.get("cpus")))
+        and "cpus" in item
+        and (item["cpus"] is None or _is_count(item["cpus"]))
     ):
         raise unverified("response_invalid")
     return {
         "device_id": item["device_id"],
         "name_hint": item.get("name_hint"),
-        "cpus": item.get("cpus"),
+        "cpus": item["cpus"],
         "points": rows_of_points(item),
     }
 

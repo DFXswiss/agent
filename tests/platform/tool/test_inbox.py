@@ -310,6 +310,8 @@ def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, 
     device = capacity["devices"][0]
     for broken in (
         {**capacity, "devices": [{**device, "cpus": -1}]},
+        # a device without `cpus` at all, which `parseDevice` refuses as well (`null` is the hub's "not known")
+        {**capacity, "devices": [{k: v for k, v in device.items() if k != "cpus"}]},
         {**capacity, "devices": [{**device, "name_hint": 5}]},
         {**capacity, "devices": ["x"]},
         {**capacity, "devices_truncated": "no"},

@@ -95,13 +95,15 @@ WRITERS = [pytest.param(by_reader, id="reader"), pytest.param(by_delivery, id="h
 
 def task_with(desk: Desk, seed: Seed, prefix: str) -> str:
     """A task of the organization whose ID starts with `prefix` (8 hex digits): the tasks a test makes share the prefix
-    of their creation time (UUIDv7)."""
+    of their creation time (UUIDv7). The copy takes a number and a rank of its own (the triggers `task_number` and
+    `task_rank_assign`): a copied rank breaks `task_rank_unique` of migration `20261214072649_boards`."""
     scene = desk.scene
     task = seed.task(scene.wg, scene.writer.id)
     copy = f"{prefix}-0000-7000-8000-{seed.id()[-12:]}"
     seed.run(
         "INSERT INTO hub.task SELECT (jsonb_populate_record(NULL::hub.task, to_jsonb(t)"
-        " || jsonb_build_object('id', %(copy)s::text, 'number', NULL))).* FROM hub.task t WHERE t.id = %(task)s",
+        " || jsonb_build_object('id', %(copy)s::text, 'number', NULL, 'rank', NULL))).* FROM hub.task t"
+        " WHERE t.id = %(task)s",
         {"copy": copy, "task": task},
     )
     return copy
