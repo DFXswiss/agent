@@ -110,11 +110,11 @@ const course = (target: string, free: number) => {
 /** The figures of the one subscription: net 8.1 % free (for Fable 15 %), its course for the window asked for, and the
  *  preview of the next 7 days with its milestones (50 % now, 75 % and 100 % in 3 hours), which "My subscriptions" shows
  *  as "When free again". */
-const figures = (free: number, target: string, withHeadline = true) =>
+const measured = (free: number, target: string) =>
   variant(NOW, [account(SUB, { measured_at: iso(NOW - 5 * 60_000), state: 'usable', figure: figure(free, true) })], {
     sections: [
       section('workspace', [part(SUB, free)], {
-        ...(withHeadline && { headline: headline(free, 1, NOW - 5 * 60_000) }),
+        headline: headline(free, 1, NOW - 5 * 60_000),
         counted: 1,
         usable: 1,
       }),
@@ -133,6 +133,12 @@ const figures = (free: number, target: string, withHeadline = true) =>
     ]),
     history: course(target, free),
   });
+
+/** The figures of the hub: `measured`, or without a headline a subscription without a reading yet, as the hub gives it -
+ *  no figure, its part left out as `unmeasured`, so "DFX Workspace" has no headline (`assertHubAnswer` refuses a
+ *  headline of null beside a part with a figure). */
+const figures = (free: number, target: string, withHeadline = true) =>
+  withHeadline ? measured(free, target) : variant(NOW, [account(SUB)], { history: course(target, free) });
 
 /** A user with one subscription of their own; the hub's summary as `figures` gives it. */
 async function world(options: { headline?: boolean; on?: boolean } = {}): Promise<CredWorld> {
