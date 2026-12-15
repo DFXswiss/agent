@@ -28,8 +28,9 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
     whose wake failed (`wake_failed`, `wake.wake`): no new order for that head (`HEAD_BLOCKED`);
   - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `autofix.instruction`)
     unless one of the same pull request, head and base exists that no clean read cleared (`pr_fix_once`, also against a
-    concurrent decision), one of the same head is open, or - for the same head - the newest taken one was ordered less
-    than `SAME_HEAD_S` ago, its turn has not ended or the task waits for a person's answer (decision 4). An order not
+    concurrent decision), one of the same head is open, or - for the same head - the newest one that reached a device
+    (handed, taken or `lost`) was ordered less than `SAME_HEAD_S` ago, or the newest taken one's turn has not ended or
+    the task waits for a person's answer (decision 4). An order not
     handed yet of another head or base, and a handed one of another head, is `superseded` by the new one, else
     `outdated`: a pull request never has two open orders.
 - A blocked occasion is told once per pull request, head and reason (`pr.conflict_unfixable`, `notify`) to the task's
@@ -101,7 +102,8 @@ REASONS = (FORK_UNWRITABLE, *OPERATION_CODES, NO_TASK, WAKE_FAILED, UNDELIVERED)
 EVENTS = (ORDERED, HANDED, TAKEN, OUTDATED, SUPERSEDED, LOST, BLOCKED, "started", "notified")
 PRIORITY = 1
 SAME_HEAD_S = 3600
-"""For the same head, a new order only when the newest order taken was ordered at least this long ago (decision 4)."""
+"""For the same head, a new order only when the newest order that reached a device was ordered at least this long ago
+(decision 4)."""
 REHAND_AFTER_S = 300
 """`rehand_after_s` of an order: a device hands a handed order again when its prompt was not taken this long after the
 hand-over (the order's prompt ID makes it the same prompt; ADR-1088 section 13)."""
@@ -387,7 +389,10 @@ def _turn_ended(connection: Connection, order: Order) -> bool:
 
 
 def _may_order(decision: Decision, found: list[Order], pull: port.Pull, task_id: UUID, stale: set[UUID]) -> bool:
-    """No repeats (module docstring; decision 4); `stale` are the orders this decision ends anyway."""
+    """No repeats (module docstring; decision 4); `stale` are the orders this decision ends anyway. The hour of the same
+    head counts from the newest order of that head that reached a device (`_sent`), so an order that ended `lost`
+    makes no new one with every new base of its head; an order ended before it was handed was never sent, and one a
+    clean read or a change of the responsible task cleared ended its occasion: neither counts."""
     made = [order for order in found if order.state != BLOCKED and order.id not in stale]
     key = (pull.head_sha, pull.base_sha)
     if any((order.head_sha, order.base_sha) == key and order.cleared_at is None for order in made):
@@ -395,13 +400,23 @@ def _may_order(decision: Decision, found: list[Order], pull: port.Pull, task_id:
     same = [order for order in made if order.head_sha == pull.head_sha]
     if any(order.state in OPEN for order in same):
         return False
-    taken = next((order for order in same if order.taken_at is not None), None)
-    if taken is None:
+    sent = next((order for order in same if _sent(order)), None)
+    if sent is None:
         return True
+    taken = next((order for order in same if order.taken_at is not None), None)
     connection = decision.connection
-    if taken.ordered_at > decision.now - timedelta(seconds=SAME_HEAD_S) or not _turn_ended(connection, taken):
+    if sent.ordered_at > decision.now - timedelta(seconds=SAME_HEAD_S) or (
+        taken is not None and not _turn_ended(connection, taken)
+    ):
         return False
-    return connection.execute(f"SELECT EXISTS {WAITING_PERSON}", (task_id,)).fetchone() == (False,)
+    return taken is None or connection.execute(f"SELECT EXISTS {WAITING_PERSON}", (task_id,)).fetchone() == (False,)
+
+
+def _sent(order: Order) -> bool:
+    """The order counts for the hour of its head: it was taken, or it reached a device - handed, or ended `lost`
+    (refused by the device, `undelivered`) - and no clean read or change of the responsible task cleared it since."""
+    reached = order.handed_at is not None or order.state == LOST
+    return order.taken_at is not None or (reached and order.cleared_at is None)
 
 
 def newest_session(connection: Connection, task_id: UUID) -> tuple[UUID, str, UUID | None] | None:

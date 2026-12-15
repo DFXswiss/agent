@@ -4,6 +4,7 @@ Status: Accepted (2026-12-04); amends [ADR-014](014-pull-request-model-deferred.
 [ADR-084](084-fix-conflicts-by-merge-commit.md) section 1; section 3 amended by
 [ADR-930](930-who-made-a-pull-request-in-one-read.md) (2026-12-11: every tag in one read, with the person and the title)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §2: a runner device of the platform loses the workgroup key with P7, so who tags, seals and registers the involvement rows from then on is part of open decision D-538-3 (recommendation: the central executor, which runs the GitHub operations from P4); until then the runner does it as decided here.
+Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (2026-12-14): its section 3 names the responsible task of a pull request from the task links (`created`, else the last pusher), the task the hub's order to fix a conflict goes to.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

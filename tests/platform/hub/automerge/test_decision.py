@@ -17,7 +17,6 @@ import pytest
 from agent_hub.automerge import metrics, store
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.agents.support import stored_agent
-from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import NO_AUTO_MERGE, NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
@@ -931,7 +930,6 @@ def test_an_ended_link_gets_no_new_order_after_its_attempt(checkpoints: Checkpoi
     assert watched(checkpoints)["items"] == []
 
 
-@without_auto_fix  # a closed task's link is read by auto-fix (ADR-1088 decision 2)
 def test_an_open_attempt_of_a_closed_task_is_reported_without_reopening_it(checkpoints: Checkpoints) -> None:
     """The task's completion (ADR-387) or a person closed the task before the device's report: the link stays assigned
     without the order, its report is found and its outcome taken - no merge state, no notice, no session, no
@@ -1386,7 +1384,6 @@ def test_the_involvement_link_and_the_single_link_carry_auto_merge(checkpoints: 
     assert (status, body["auto_merge"]) == (200, expected)
 
 
-@without_auto_fix  # a closed task's link is read by auto-fix (ADR-1088 decision 2)
 def test_a_closed_task_is_no_candidate(checkpoints: Checkpoints) -> None:
     task, _session, _identity = ready(checkpoints)
     closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})

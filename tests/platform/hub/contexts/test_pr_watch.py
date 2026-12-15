@@ -778,8 +778,8 @@ def test_a_session_that_ended_after_the_locks_waits_for_the_next_report(
     real = watch._watched
     calls: list[int] = []
 
-    def live_at_the_locks(*args: Any, **options: Any) -> Any:
-        scope = real(*args, **options)
+    def live_at_the_locks(*args: Any) -> Any:
+        scope = real(*args)
         calls.append(1)
         return dataclasses.replace(scope, session_state="working") if len(calls) == 1 and scope else scope
 

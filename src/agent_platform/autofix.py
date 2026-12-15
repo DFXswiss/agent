@@ -76,9 +76,14 @@ STEPS = {
     " fix-conflicts <pull>",
 }
 """The step that unblocks each reason, shown to the person (ADR-1088 section 8)."""
-SHA = re.compile(r"[0-9a-f]{7,64}")
+SHA = re.compile(r"[0-9a-f]{40}")
+"""A full commit of the order, as `body_pr_fix_instruction` (`contracts/events/objects.json`) takes it."""
 REPO = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")
-REF_MAX = 255
+REF = re.compile(r"[A-Za-z0-9._/-]{1,255}")
+"""The base branch as `body_pr_fix_instruction` takes it."""
+NUMBER_MAX = 2147483647
+INSTRUCTION_VERSION = 2
+"""The version of the instruction text the event names (ADR-1088 section 9); any other is not the contract's."""
 WHEN = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2}:[0-9]{2})")
 CHAT_KEYS = frozenset(
     {
@@ -251,25 +256,25 @@ def fields(value: object) -> dict[str, Any] | None:
     return {"auto_fix": shaped, "auto_fix_line": auto_fix_line(shaped), "auto_fix_step": step_of(shaped)}
 
 
-def _count(value: object, low: int) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= low
+def _count(value: object, low: int, high: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
 
 
 def chat_line(body: object) -> str | None:
     """The one line of a `pr.fix_instruction` event (ADR-1088 section 10): "agent.dfx.swiss sent the instruction 'fix
-    merge conflicts' (priority 1) for owner/name#n: head abc, base develop at def"; None for a body of another form."""
+    merge conflicts' (priority 1) for owner/name#n: head abc, base develop at def"; None for a body of another form
+    than the contract's `body_pr_fix_instruction` (instruction v2, priority 1, full commits), as the web's chat."""
     if (
         not isinstance(body, dict)
         or set(body) != CHAT_KEYS
         or not (isinstance(body["order_id"], str) and is_uuid7(body["order_id"]))
         or not (isinstance(body["session_id"], str) and is_uuid7(body["session_id"]))
         or not (isinstance(body["repo"], str) and REPO.fullmatch(body["repo"]))
-        or not _count(body["number"], 1)
-        or not _count(body["instruction_version"], 1)
-        or not _count(body["priority"], 1)
+        or not _count(body["number"], 1, NUMBER_MAX)
+        or not _count(body["instruction_version"], INSTRUCTION_VERSION, INSTRUCTION_VERSION)
+        or not _count(body["priority"], 1, 1)
         or not all(isinstance(body[key], str) and SHA.fullmatch(body[key]) for key in ("head_sha", "base_sha"))
-        or not (isinstance(body["base_ref"], str) and 1 <= len(body["base_ref"]) <= REF_MAX)
-        or not body["base_ref"].isprintable()
+        or not (isinstance(body["base_ref"], str) and REF.fullmatch(body["base_ref"]))
     ):
         return None
     return (

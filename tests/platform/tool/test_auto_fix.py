@@ -530,8 +530,12 @@ def test_an_answer_of_another_form_is_invalid() -> None:
 
 
 def test_the_chat_line() -> None:
+    """The body of `body_pr_fix_instruction` exactly (note (c) of Review 2 at 8d37cda): instruction v2, priority 1, full
+    commits and a base branch of the contract's characters, as the web's `parseFixInstruction`."""
     assert autofix.chat_line(CHAT) == LINE
-    assert autofix.chat_line({**CHAT, "head_sha": "abc1234"}) == LINE.replace("aaaaaaaaaaaa", "abc1234")
+    assert autofix.chat_line({**CHAT, "number": 2147483647, "base_ref": "release/v1.2_x"}) == LINE.replace(
+        "Repo#5", "Repo#2147483647"
+    ).replace("develop", "release/v1.2_x")
     for wrong in (
         "x",
         {**CHAT, "extra": 1},
@@ -545,9 +549,18 @@ def test_the_chat_line() -> None:
         {**CHAT, "number": 0},
         {**CHAT, "number": True},
         {**CHAT, "number": "5"},
+        {**CHAT, "number": 2147483648},
         {**CHAT, "instruction_version": 0},
+        {**CHAT, "instruction_version": 1},
+        {**CHAT, "instruction_version": 3},
         {**CHAT, "priority": 0},
+        {**CHAT, "priority": 2},
         {**CHAT, "head_sha": "xyz"},
+        {**CHAT, "head_sha": "abc1234"},
+        {**CHAT, "head_sha": "a" * 39},
+        {**CHAT, "head_sha": "a" * 41},
+        {**CHAT, "base_sha": "b" * 64},
+        {**CHAT, "base_ref": "dev elop"},
         {**CHAT, "base_sha": None},
         {**CHAT, "base_ref": ""},
         {**CHAT, "base_ref": "x" * 256},

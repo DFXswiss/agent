@@ -129,7 +129,10 @@ On every decision (`agent_hub.autofix.store.decide(connection, pull)`, called by
    - no order of the pull request with the same `head_sha` and `base_sha` exists whose `cleared_at` is null (point 4: never twice for the same pull request, head and base, until the pull request was read clean in between), enforced by the unique index `pr_fix_once (pull_id, head_sha, base_sha) WHERE cleared_at IS NULL AND state <> 'blocked'` (a blocked row is no order and holds no key);
      an order that ends (`outdated`, `superseded`) before it was handed was never sent and is cleared with its end (`store.end` sets `cleared_at`), so it uses up nothing;
    - no order of the pull request is open (`ordered`, `handed`) for the same `head_sha` - a newer base of the same head waits until that order ended (section 6), because `github.merge_base` merges the newest base tip anyway;
-   - for the same `head_sha`, the newest order was taken, its turn ended (the order's turn of section 8), it was ordered at least `SAME_HEAD_S` (3600 s) ago, and the task waits for no person's answer (no open `human.question` or `human.approval` of the task), so a session that waits for a person on that head is not ordered again with every push to the base (decision 4).
+   - for the same `head_sha`, the newest order that reached a device (handed, taken, or ended `lost` because the device refused it) was ordered at least `SAME_HEAD_S` (3600 s) ago;
+     an order that ended before it was handed was never sent and starts no hour, and one that was not taken stops counting once a clean read or a change of the responsible task cleared it;
+     when an order of that head was taken, the newest taken one's turn ended (the order's turn of section 8) and the task waits for no person's answer (no open `human.question` or `human.approval` of the task);
+     so a session that waits for a person on that head, or a device that refuses the order, is not ordered again with every push to the base (decision 4).
 2. An open order (`ordered` or `handed`) of another head, and an order not handed yet of another base of the same head, is `superseded` by the new one, or `outdated` when there is no new one, so a pull request never has two open orders; a handed order of the same head and another base runs to its end, because `github.merge_base` merges the newest base tip anyway.
 3. A consistent `clean` sets `cleared_at` on every order of the pull request, and an open order becomes `outdated`.
    `merged` or `closed` makes an open order `outdated` too.
@@ -262,7 +265,7 @@ It takes at most `SWEEP_LIMIT` (200) rows per path and pass, and each path order
 
 - the changed and conflicting pull requests and those with an open order, the one decided longest ago first (`hub.pr_fix_state.decided_at`, which every decision moves; a pull request never decided, or only held for a wake or a read, carries the epoch and comes first);
 - the `ordered` orders to wake, the one checked longest ago first (`hub.pr_fix.checked_at`, set when the pass checked it; never checked first, then by `ordered_at`);
-- the taken orders to read for a refusal, the one checked longest ago first (`checked_at`, then `taken_at`); an order whose turn ended without a refusal is settled (`settled_at`) and never read again, and a taken order never leaves `taken`;
+- the taken orders to read for a refusal, the one checked longest ago first (`checked_at`, then `taken_at`); an order whose turn ended without a refusal is settled (`settled_at`), stays `taken` and is never read again, while an order whose turn's own operation was refused leaves `taken` for `blocked` with its reason (section 8, `blocked.refusals`);
 - an order whose pull request is no longer in effect ends `outdated` (audited), one whose pull request the central state no longer knows too.
 
 ### 12. Data, contracts, metric
@@ -292,7 +295,7 @@ Every field below exists only while the switch is on.
   - `outcome` one of `handed`, `taken`, `lost`, `refused`, and `session_id` the order's session with every outcome;
   - `code` the guest's refusal code with `refused` (`guest_unsupported` for an older guest without `first`, `prompt_id_reused` when another session of the device holds the prompt ID), null otherwise;
   - the device sends each outcome once per order and takes a refusal (`4xx`) as told.
-- ADR-608's assignment item of `GET /v1/device/pr-watch` carries `auto_fix {open, fixing}` and nothing else: `open` true while the watching task has an open or running order, `fixing` a list (possibly empty) of `<owner>/<name>#<number>`, the pull requests those orders fix (section 6).
+- ADR-608's assignment item of `GET /v1/device/pr-watch` carries `auto_fix {open, fixing}` and nothing else: `fixing` a list (possibly empty) of `<owner>/<name>#<number>`, the pull requests of the watching task's orders that are open (`ordered`, `handed`) or taken while their turn runs (`store.fixing`, section 6), and `open` true exactly while `fixing` is not empty (`contexts.watch`).
   The device holds back a link's conflict notice only for the pull request named in an open order's `chat {repo, number}`.
 - `auto_fix` is `{setting, effective, state, reason, last_ordered_at, order, step}`; `order` is `{id, state, at}` or null, `step` is `{reason, url}` or null, `url` `https://…` (the install link of the App) or null.
 - `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>#<number>` (`org:member`, `pull` 1 to 50 times, the `#` sent as `%23`) answers `{items: [{pull, auto_fix}]}` in the order asked, `pull` as `<owner>/<name>#<number>` in lower case, `auto_fix` null for a pull request the central state does not hold in the organization; a malformed or missing `pull` is `400 request_invalid` at `/pull`.

@@ -307,6 +307,38 @@ def test_never_twice_for_the_same_pull_request_head_and_base(checkpoints: Checkp
     assert open_orders == [(1,)]
 
 
+def test_the_hour_of_a_head_counts_from_the_newest_order_a_device_got(
+    checkpoints: Checkpoints, pulls: PullsDouble
+) -> None:
+    """Note (a) of Review 2 at 8d37cda, decision 4 (at most once per hour per pull request and head): the hour counts
+    from the newest order of the head that reached a device - refused by it (`lost/undelivered`) or handed and ended
+    without a turn - so a new base of that head waits; an order ended before it was handed was never sent and holds
+    nothing, so `off` and `on` again orders at once."""
+    base3, base4, base5 = "c" * 40, "d" * 40, "e" * 40
+    pull, _task, session = linked(checkpoints, pulls)
+    assert decide(checkpoints, pull) == ["ordered"]
+    [order] = fetch(checkpoints)
+    refused = answer(checkpoints, order["id"], "refused", session_id=session, code="client_outdated")
+    assert refused == (200, {"state": "lost"})
+    newer = pulls.put(pull, base_sha=BASE2, base_tip=BASE2)
+    assert decide(checkpoints, newer) == []  # within the hour of the refused order
+    later(checkpoints, store.SAME_HEAD_S)
+    assert decide(checkpoints, pulls.put(newer)) == ["ordered"]
+    # ended before it was handed: never sent, the next base is ordered at once
+    assert setting(checkpoints, pull, "off")[1]["state"] == "idle"
+    assert decide(checkpoints, pulls.put(newer)) == []
+    assert setting(checkpoints, pull, "on")[1]["effective"] is True
+    assert decide(checkpoints, pulls.put(newer, base_sha=base3, base_tip=base3)) == ["ordered"]
+    # handed and ended by the pull request's close: it was sent, the next base waits for the hour
+    [order] = fetch(checkpoints)
+    assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    assert decide(checkpoints, pulls.put(newer, base_sha=base3, base_tip=base3, state="closed")) == ["outdated"]
+    reopened = pulls.put(newer, base_sha=base4, base_tip=base4, state="open")
+    assert decide(checkpoints, reopened) == []
+    later(checkpoints, store.SAME_HEAD_S)
+    assert decide(checkpoints, pulls.put(reopened, base_sha=base5, base_tip=base5)) == ["ordered"]
+
+
 def test_two_concurrent_decisions_make_one_order(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
     """Section 4: the pull request's decision row is taken `SKIP LOCKED` (a second decider ends at once), and
     `pr_fix_once` holds one order of a pull request, head and base even against a writer that skipped the row."""
@@ -1159,6 +1191,7 @@ def test_a_person_is_told_once_per_head_and_reason(checkpoints: Checkpoints, pul
         assert decide(checkpoints, pulls.put(pull, base_sha=base, base_tip=base)) == ["ordered"]
         [order] = fetch(checkpoints)
         assert answer(checkpoints, order["id"], "refused", code="client_outdated") == (200, {"state": "lost"})
+        later(checkpoints, store.SAME_HEAD_S)  # a refused order holds its head for the hour (decision 4)
     assert len(notified(checkpoints)) == 1
     # the second occasion is not told again: it counts as told, and nothing is audited as told (Review 2 note)
     assert [event for event, _reason in events(checkpoints)].count("notified") == 1
