@@ -447,8 +447,14 @@ CORE_PULL_TABLES = (
     # reverts of a merged core pull request
     "core_pull_revert",
     "core_pull_stage",
+    # ADR-1137 "Coordination with open pull requests" (#1117, migration `20261214222314_core_pull_ignore`): the pull
+    # requests of the core repositories a person ignores, each naming its row of `core_pull`
+    "core_pull_ignore",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-up."""
+
+CORE_PULL_BY_PULL = frozenset({"core_pull_ignore"})
+"""Tables that name their core repository through their row of `core_pull` (a foreign key), not through `repo_id`."""
 
 
 def test_no_pull_request_table(ops: Ops) -> None:
@@ -456,7 +462,8 @@ def test_no_pull_request_table(ops: Ops) -> None:
 
     The owner's decision of 2026-12-14 (ADR-1137, amendment of ADR-014) supersedes ADR-014 for the pull requests of the
     core repositories: exactly the `hub.core_*` tables of ADR-1137 and its follow-up are allowed, and each keeps state
-    only of a listed core repository (`repo_id` references `hub.core_repo`) of one organization (`org_id`). Everywhere
+    only of a listed core repository (`repo_id` references `hub.core_repo`, or the row references `hub.core_pull`) of
+    one organization (`org_id`). Everywhere
     else ADR-014 still holds: no other pull request table, and the link tables of other repositories hold no plaintext
     pull request data."""
     tables = ops.desk.rows(
@@ -468,15 +475,8 @@ def test_no_pull_request_table(ops: Ops) -> None:
     # state and kept notice (ADR-608) only that tag, an HMAC conflict key and a sealed notice body;
     # `pr_involvement` the same tag with the task, session and role of an operation that touched it (ADR-650);
     # `pr_link_auto_merge` the same tag with the link's auto-merge setting and its extra conditions (ADR-695 section
-    # 10); `milestone_pr` names such link rows by their tag (ADR-1049). The one exception are the pull requests of the
-    # core repositories, which the hub reads itself and keeps in the clear (rule E-83, ADR-1137): `core_pull`, its
-    # changes and its tasks, and the stages and reverts of a merged one (the task at a glance, TASK-GLANCE)
+    # 10); `milestone_pr` names such link rows by their tag (ADR-1049)
     assert sorted(tables) == [
-        ("core_pull",),
-        ("core_pull_change",),
-        ("core_pull_revert",),
-        ("core_pull_stage",),
-        ("core_pull_task",),
         ("milestone_pr",),
         ("pr_involvement",),
         ("pr_link",),
@@ -494,7 +494,12 @@ def test_no_pull_request_table(ops: Ops) -> None:
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
         " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_repo'::regclass"
     )
-    assert sorted(name for (name,) in bound) == sorted(set(CORE_PULL_TABLES) - {"core_repo"})
+    assert sorted(name for (name,) in bound) == sorted(set(CORE_PULL_TABLES) - {"core_repo"} - CORE_PULL_BY_PULL)
+    by_pull = ops.desk.rows(
+        "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
+        " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_pull'::regclass"
+    )
+    assert {name for (name,) in by_pull} >= CORE_PULL_BY_PULL
     owned = ops.desk.rows(
         "SELECT table_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name LIKE 'core\\_%%'"
         " AND column_name = 'org_id' AND is_nullable = 'NO'"

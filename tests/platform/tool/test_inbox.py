@@ -282,6 +282,64 @@ def test_monitoring_prints_the_figures_of_the_shared_fixtures(tool: Tool, hub: H
     assert [value for _, value in series["points"]] == [None, 1000, None, 500, None]
 
 
+def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, account: User) -> None:
+    """The two charts of the monitoring page (08-monitoring.md section 6.3, `web/src/core/monitoring/capacity.ts`): the
+    tool prints the shared fixtures the hub tests produce as they came, asks for the chart's default range 24h, leaves
+    out malformed points and refuses a malformed device, person, total or window as the web client does."""
+    org = private_org(hub, account)
+    capacity = json.loads((FIXTURES / "monitoring-capacity.response/valid/basic.json").read_text())
+    usage = json.loads((FIXTURES / "monitoring-runner-usage.response/valid/basic.json").read_text())
+    nothing = json.loads((FIXTURES / "monitoring-runner-usage.response/valid/nothing-measured.json").read_text())
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(capacity)
+    hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(usage)
+    code, shown = tool.run("monitoring", "--org", org, "--capacity")
+    assert code == 0, shown
+    # a device without a name hint prints it as null, like the web's `nameHint`
+    devices = [{"name_hint": None, **device} for device in capacity["devices"]]
+    assert shown == {"ok": True, "org_id": org, **capacity, "devices": devices}
+    assert [r.query for r in hub.requests if r.path == "/v1/monitoring/capacity"][-1] == {"org": org, "range": "24h"}
+    shown = tool.run("monitoring", "--org", org, "--runner-usage", "--range", "7d")[1]
+    assert shown == {"ok": True, "org_id": org, **usage}
+    assert [r.query for r in hub.requests if r.path == "/v1/monitoring/runner-usage"][-1] == {"org": org, "range": "7d"}
+    hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(nothing)
+    assert tool.run("monitoring", "--org", org, "--runner-usage")[1]["total"]["core_seconds"] is None
+    # malformed points are left out; a malformed device, person, total or window refuses the answer
+    gappy = {**capacity, "points": [*capacity["points"], ["x"], [1, 2]]}
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(gappy)
+    assert tool.run("monitoring", "--org", org, "--capacity")[1]["points"] == capacity["points"]
+    device = capacity["devices"][0]
+    for broken in (
+        {**capacity, "devices": [{**device, "cpus": -1}]},
+        {**capacity, "devices": [{**device, "name_hint": 5}]},
+        {**capacity, "devices": ["x"]},
+        {**capacity, "devices_truncated": "no"},
+        {**capacity, "available": None},
+        {**capacity, "step": True},
+    ):
+        hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(broken)
+        assert tool.run("monitoring", "--org", org, "--capacity")[1]["reason"] == "response_invalid", broken
+    person = usage["people"][0]
+    for broken in (
+        {**usage, "people": [{**person, "share": 1.5}]},
+        {**usage, "people": [{**person, "sessions": -1}]},
+        {**usage, "people": [{**person, "workvm_core_seconds": "x"}]},
+        {**usage, "people": [{**person, "core_seconds": True}]},
+        {**usage, "total": {**usage["total"], "people": None}},
+        {**usage, "total": None},
+        {**usage, "people": None},
+        {**usage, "from": "x"},
+    ):
+        hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(broken)
+        assert tool.run("monitoring", "--org", org, "--runner-usage")[1]["reason"] == "response_invalid", broken
+    # one chart at a time, never with a series
+    for argv in (
+        ("--capacity", "--runner-usage"),
+        ("--capacity", "--entity-kind", "vm", "--entity-id", "vm-0a1b2c3d", "--metric", "cpu_ratio"),
+    ):
+        assert tool.run("monitoring", "--org", org, *argv)[1]["error"] == "invalid_argument", argv
+    assert tool.run("monitoring", "--org", "x", "--capacity")[1]["error"] == "invalid_argument"
+
+
 def audit_row(org: str | None, actor: str, **extra: Any) -> dict[str, Any]:
     row = {
         "seq": 1,

@@ -101,6 +101,8 @@ interface Options {
   readonly all?: boolean;
   /** Act as a plain member (not admin) of the organization. */
   readonly member?: boolean;
+  /** A private organization (the default) or a shared one. */
+  readonly private?: boolean;
   /** The pull requests the task's tab "Pull requests" lists (its links, sealed as a device seals them). */
   readonly linked?: readonly {
     readonly repo: string;
@@ -128,7 +130,7 @@ const base = (_t: TaskWorld, row: TaskRow, overrides: Json = {}): Json => ({
 });
 
 async function glancePage(options: Options = {}) {
-  const t = await taskWorld({ member: options.member ?? false });
+  const t = await taskWorld({ member: options.member ?? false, private: options.private ?? true });
   const row = taskRow(t, {
     number: 42,
     state: 'working',
@@ -750,11 +752,38 @@ describe('the pull requests', () => {
   });
 });
 
-describe('a plain member of a private organization', () => {
-  it('sees the glance of the task, without the right to assign a computer', async () => {
-    // not an admin: the right to assign follows from a private organization and the right to write the workgroup
-    await glancePage({ member: true });
-    expect(await shown()).toBeVisible();
+describe('a task that waits for a computer, for a plain member (not an admin)', () => {
+  /** The glance of a task that waits for a computer of its workgroup (`device_missing`, next step `assign`). */
+  const deviceMissing = (w: TaskWorld, row: TaskRow): Json => ({
+    ...fixture('no-pull'),
+    task: row,
+    attention: {
+      ...asking(w, 'question', 'answer'),
+      reason: 'device_missing',
+      next_action: 'assign',
+      situation: 'decision',
+    },
+    waiting: { ...(fixture('no-pull').waiting as Json), reason: 'device_missing', action: 'assign' },
+  });
+
+  it('lets a member of a private organization, who writes the workgroup, assign a computer', async () => {
+    // every member writes the default workgroup; in a private organization that is enough to assign (TaskScreen)
+    await glancePage({ member: true, glance: deviceMissing });
+    await shown();
+    const card = screen.getByTestId('glance.waiting');
+    expect(card).toHaveAttribute('data-action', 'assign');
+    expect(within(card).getByTestId('attention.assign')).toHaveAttribute('href', expect.stringMatching(/\/devices$/));
+    expect(within(card).queryByTestId('attention.assign.hint')).toBeNull();
+  });
+
+  it('shows a member of a shared organization, who writes but may not assign, the hint to the administrators', async () => {
+    await glancePage({ member: true, private: false, glance: deviceMissing });
+    await shown();
+    const card = screen.getByTestId('glance.waiting');
+    expect(within(card).getByTestId('attention.assign.hint')).toHaveTextContent(
+      'The administrators of the organization have been asked',
+    );
+    expect(within(card).queryByTestId('attention.assign')).toBeNull();
   });
 });
 

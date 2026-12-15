@@ -2183,6 +2183,8 @@ agent-platform costs overview --org <org_id> --period 30d --all-people --people-
 agent-platform costs person --org <org_id> --user <user_id> --sort number_desc --models-sort tokens_desc   # the hub orders
 agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
+agent-platform monitoring --org <org_id> --capacity --range 7d   # free device capacity over time (default 24h)
+agent-platform monitoring --org <org_id> --runner-usage --range 7d   # who used how much runner capacity, per person
 agent-platform audit                                             # your user's security activity
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
 agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T23:59:59.999Z   # a time window
@@ -2210,6 +2212,11 @@ second since the sample before, null without one or after a restart), `mem_share
 the sample), each session its `vm_id` and `context_share`, the overview a `summary` (devices with low capacity, VMs
 with a fresh memory alarm, entries assigned to no device or VM), and a series of `--range` (`15m`, `1h`, `6h`, `24h`,
 `7d`, `30d`, `90d`) the window the hub chose (`from`, `to`, `step`, `rollup`).
+The two charts of the monitoring page take the ranges `1h`, `5h`, `24h`, `7d`, `30d` and `90d` (default `24h`) while
+the hub has them switched on: `monitoring --capacity` gives the free device capacity in percent per step (`points`),
+the devices counted per step (`available`) and per device its own free percent (`devices`, `devices_truncated` when the
+hub cut its device list); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
+work VMs with the mean cores and the share (`people`, most first) and the `total`, null where nothing was measured.
 `platform fleet` gives each VM its
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
 since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole

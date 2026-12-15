@@ -897,6 +897,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/devices (the one card of a device with its VMs, sessions and work VMs below it, ADR-760), screens/monitoring (warnings, the unassigned VMs and sessions)
   - Command: `monitoring --org --entity-kind --entity-id --metric --range`
   - State: done
+- Action: monitoring-capacity
+  - Screen: screens/monitoring, the two charts of the device capacity (feature `device_capacity_charts`, 08-monitoring.md section 6.3, #1234): the free device capacity over 1, 5 or 24 hours, 7, 30 or 90 days (`GET /v1/monitoring/capacity`)
+    and "Who used how much" of the runner capacity per person with its full list `/o/:org/monitoring/runner-usage` (`GET /v1/monitoring/runner-usage`); every figure the hub's
+  - Command: `monitoring --org --capacity --range`, `monitoring --org --runner-usage --range`
+  - State: done
 - Action: job-timeline
   - Screen: task-tabs/ci (the job of an ended check), chat cards `test.run` and `workvm.run` (the memory and CPU timeline of an ended job; JOB-TIMELINE)
   - Command: `test show --session|--task`
@@ -1315,6 +1320,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: subscriptions-workspace-hours
 - Route: `GET /v1/subscriptions/{id}`
   - Actions: subscriptions-list, subscriptions-edit, subscriptions-use, subscriptions-logout
+- Route: `GET /v1/subscriptions/{id}/limits`
+  - Actions: subscriptions-limits
 - Route: `PUT /v1/subscriptions/{id}`
   - Actions: subscriptions-edit, subscriptions-use, subscriptions-logout, subscriptions-add, subscriptions-add-many, subscriptions-mailbox
 - Route: `DELETE /v1/subscriptions/{id}`
@@ -1353,6 +1360,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: monitoring
 - Route: `GET /v1/monitoring/job`
   - Actions: test-runs, job-timeline
+- Route: `GET /v1/monitoring/capacity`
+  - Actions: monitoring-capacity
+- Route: `GET /v1/monitoring/runner-usage`
+  - Actions: monitoring-capacity
 - Route: `GET /v1/community`
   - Actions: community-read
 - Route: `POST /v1/community/join`
