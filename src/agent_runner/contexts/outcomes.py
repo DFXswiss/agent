@@ -26,11 +26,21 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    pull request of the task in the work (`task_state`, `waiting`): `completed` and `closed` end the reports of the
    task, `open` repeats them next round (the agent may stop working) at no cost of GitHub; a pull request the hub
    never finds is `unknown` and not reported again. A hub that cannot be reached or refuses is retried next round.
+   A merged item always carries the review facts (`reviews`: those read, else `unread`; ADR-1153, `obligations`), for
+   a core repository the hub's answer named its pull request in the clear (`pull`), and the obligation whose
+   instruction reached the session (`instructed`); the hub's answer names the link's obligation with the session to
+   instruct, whether to read the link's review facts (`read_reviews`) and the core repositories, which the device
+   keeps (`obligations.remember`, `obligations.remember_core`);
+4. **review facts** (`read_reviews`): the A38 review facts at the merged head of every pull request the hub's answer
+   asked for, with the same identity as the state (`obligations.read`); they go with the next report, and a read that
+   fails keeps what was read before;
+5. **instruction**: the instruction of every obligation the hub orders goes to the session it names
+   (`obligations.instruct`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -38,11 +48,12 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
+from agent_runner.contexts import obligations
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.credentials import acting
 from agent_runner.crypto import context as crypto
-from agent_runner.github import app, identity, ops, quota
-from agent_runner.github.client import GitHubError
+from agent_runner.github import app, identity, merge, ops, quota
+from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
 from agent_runner.orgs.keys import load_scope_key
@@ -137,6 +148,31 @@ def state_of(pull: dict[str, Any]) -> tuple[str, datetime | None]:
 
 async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
     """The state of one pull request at GitHub (module docstring, step 2); `Unread` when it cannot be read."""
+
+    async def state(client: GitHubClient) -> tuple[str, datetime | None]:
+        answer = await client.request("GET", f"/repos/{pull.repo}/pulls/{pull.number}")
+        return state_of(ops.obj(answer.data))
+
+    # `GET /pulls/{n}` alone: pull requests read
+    return await _with_client(env, pull, ops.READ_PULLS, (), state)
+
+
+async def _reviews(env: ContextEnv, pull: Pull) -> None:
+    """The review facts at the merged head of a pull request (module docstring, step 4; `obligations.read`);
+    `Unread` when they cannot be read."""
+
+    async def read(client: GitHubClient) -> None:
+        await obligations.read(env, pull.operation_id, client, pull.repo, pull.number)
+
+    # the review rule's reads: the pull request, its files, commits and comments, `REVIEW.md` and the trusted files
+    await _with_client(env, pull, ops.READ_CONTENTS, tuple(merge.REVIEW_READS), read)
+
+
+async def _with_client[T](
+    env: ContextEnv, pull: Pull, scope: str, reads: tuple[str, ...], work: Callable[[GitHubClient], Awaitable[T]]
+) -> T:
+    """`work` with the client of the identity the task's operations use (module docstring, step 2), scoped to the
+    pull request's repository (`scope`, and `reads` beyond it); `Unread` when there is none or GitHub refuses."""
     sessions = env.sessions
     async with sessions.transaction() as conn:
         session = await records.get(conn, pull.session_id)
@@ -153,10 +189,10 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))
         # one repository's client: a company account's App reads with a token of exactly it (ADR-681 section 2)
-        scoped = ops.on_repo(operation, pull.repo, ops.READ_PULLS)  # `GET /pulls/{n}` alone: pull requests read
-        async with ops.identity_client(sessions.context, scoped, found.data()) as client:
-            answer = await client.request("GET", f"/repos/{pull.repo}/pulls/{pull.number}")
-            return state_of(ops.obj(answer.data))
+        scoped = ops.on_repo(operation, pull.repo, scope)
+        with app.reading(*reads):
+            async with ops.identity_client(sessions.context, scoped, found.data()) as client:
+                return await work(client)
     except CheckFailed as failed:
         raise Unread(f"identity_{failed.code}") from None
     except (HubTransportError, ops.NotConnected):
@@ -199,6 +235,17 @@ async def read_due(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:
     return list(found.values())
 
 
+async def read_reviews(env: ContextEnv, pulls: Sequence[Pull]) -> None:
+    """Step 4 of the module docstring: the review facts of every merged pull request the hub's answer asked for."""
+    for pull in pulls:
+        if pull.outcome != "merged" or not obligations.wanted(env, pull.operation_id):
+            continue
+        try:
+            await _reviews(env, pull)
+        except Unread as unread:  # the facts kept stay; the hub keeps what it has
+            env.line(f"pr_reviews_unread operation_id={pull.operation_id} reason={unread}")
+
+
 async def _links(env: ContextEnv, pull: Pull) -> list[tuple[int, str]]:
     """The links the pull request may have at the hub: the one it registered, else one per epoch the device holds."""
     if pull.epoch is not None and pull.tag is not None:
@@ -230,6 +277,8 @@ async def _items(env: ContextEnv, pulls: Sequence[Pull]) -> list[tuple[Pull, dic
                 "outcome": pull.outcome,
                 "at": utc_time(pull.outcome_at),
             }
+            if pull.outcome == "merged":  # the review facts and the instruction handed (ADR-1153)
+                body.update(obligations.item_fields(env, pull.operation_id, pull.repo, pull.number))
             items.append((pull, body))
     return items
 
@@ -247,6 +296,7 @@ async def _store_answer(
     found = answer.get("items") if isinstance(answer, dict) else None
     if not isinstance(found, list) or len(found) != len(sent):
         raise ValueError("answer")
+    obligations.remember_core(env, answer)  # the core repositories whose merged pull requests it names (ADR-1153)
     matched: dict[str, tuple[int, str]] = {}
     tasks: dict[str, tuple[str, str | None]] = {}
     for (pull, body), item in zip(sent, found, strict=True):
@@ -256,6 +306,7 @@ async def _store_answer(
         if not isinstance(task, dict) or task.get("state") not in (*DONE_STATES, "open"):
             raise ValueError("answer")
         matched[pull.operation_id] = (int(body["epoch"]), str(body["tag"]))
+        obligations.remember(env, pull.operation_id, item)
         waiting = task.get("waiting")
         tasks[pull.task_id] = (str(task["state"]), waiting if isinstance(waiting, str) else None)
     reported = {pull.operation_id for pull, _body in sent}
@@ -303,4 +354,11 @@ async def round(env: ContextEnv) -> int:
         pulls = await work(conn)
     if not pulls:
         return 0
-    return await report(env, await read_due(env, pulls))
+    from agent_runner.prompts.deliver import deliverer_for  # noqa: PLC0415 - the deliverer imports the session area
+
+    found = await read_due(env, pulls)
+    sent = await report(env, found)
+    # steps 4 and 5: the review facts the hub asked for and the instruction of every obligation it orders (ADR-1153)
+    await read_reviews(env, found)
+    await obligations.instruct(env, lambda: deliverer_for(env.sessions.context), found)
+    return sent

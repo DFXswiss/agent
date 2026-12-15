@@ -22,6 +22,8 @@
 //   state not known yet, then the clean ones; the hub's order, newest first, within each), one calm row each
 //   (`PullRow`), then "Show all {n}" to the full list (`PullsAllScreen`) – the rows of the overview are the first rows
 //   of the full list in its default order (ADR-796: the overview is the beginning of the list);
+// - "Merged, reviews or fixes pending" (ADR-1153): the way to the sub-page of the merged pull requests whose merge
+//   left reviews or fixes owed (`PullsObligationsScreen`), which the open list never holds;
 // - "Who worked on a pull request?" (ADR-650, `InvolvedLookup`) closed until asked for (C6): for any pasted address,
 //   also of a pull request without a link, one read answers who is responsible – the task and the person across every
 //   workgroup the user reads (PR-LIST-OPEN) – and who worked on it.
@@ -164,6 +166,14 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
             />
           )}
         </Overview>
+        {/* a merged pull request is no open one: those whose merge left reviews or fixes owed have their own list */}
+        <Link
+          className={`${FIGURE_LINK} self-start text-sm text-blue-800`}
+          to={scope.path(wg, 'obligations')}
+          data-testid="pulls.obligations.link"
+        >
+          {t('pulls.obligations.link')}
+        </Link>
         <Disclosure summary={t('pulls.involved.lookup')} testId="pulls.lookup">
           <InvolvedLookup org={org} wg={wg} />
         </Disclosure>

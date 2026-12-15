@@ -38,6 +38,8 @@ export const VIEW_PATTERNS = {
     '/o/:org/w/:wg/pulls/all',
     '/o/:org/pulls/people',
     '/o/:org/w/:wg/pulls/people',
+    '/o/:org/pulls/obligations',
+    '/o/:org/w/:wg/pulls/obligations',
   ],
   starts: ['/o/:org/starts'],
   'wg-settings': ['/o/:org/w/:wg/settings'],

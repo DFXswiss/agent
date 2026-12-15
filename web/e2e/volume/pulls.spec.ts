@@ -1,7 +1,7 @@
 // Volume gate (ADR-086 §4): the pull requests of the volume workgroup (1 000 links over the hub's cursor pages) – the
 // default workgroup's landing page, the same page by its workgroup, the full list of each (calm pages WP-6, ADR-796),
-// the sub-page of every responsible person of the old ones of each, and the "Pull requests" tab of the big task (750
-// links).
+// the sub-page of every responsible person of the old ones of each, the list of each of the merged pull requests whose
+// reviews or fixes are pending (ADR-1153), and the "Pull requests" tab of the big task (750 links).
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
@@ -10,6 +10,8 @@ export const COVERS = [
   'route:/o/:org/w/:wg/pulls',
   'route:/o/:org/pulls/all',
   'route:/o/:org/w/:wg/pulls/all',
+  'route:/o/:org/pulls/obligations',
+  'route:/o/:org/w/:wg/pulls/obligations',
   'list:pulls',
   'route:/o/:org/pulls/people',
   'route:/o/:org/w/:wg/pulls/people',
@@ -73,6 +75,26 @@ test('route:/o/:org/w/:wg/pulls/people', async ({ volume }, info) => {
     id: 'route:/o/:org/w/:wg/pulls/people',
     path: orgPath(volume.data, `/w/${volume.data.wg}/pulls/people`),
     ready: (page) => page.getByTestId('pulls.people.row').first(),
+    primary: (page) => page.getByTestId('calm.filter.search'),
+  });
+});
+
+// the merged pull requests whose reviews or fixes are pending (ADR-1153): the hub's own list (`state=obligation`); the
+// page is ready once its heading stands, whether the volume workgroup has such pull requests or not
+test('route:/o/:org/pulls/obligations', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/pulls/obligations',
+    path: orgPath(volume.data, '/pulls/obligations'),
+    ready: (page) => page.getByTestId('pulls.obligations.title'),
+    primary: (page) => page.getByTestId('calm.filter.search'),
+  });
+});
+
+test('route:/o/:org/w/:wg/pulls/obligations', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/w/:wg/pulls/obligations',
+    path: orgPath(volume.data, `/w/${volume.data.wg}/pulls/obligations`),
+    ready: (page) => page.getByTestId('pulls.obligations.title'),
     primary: (page) => page.getByTestId('calm.filter.search'),
   });
 });

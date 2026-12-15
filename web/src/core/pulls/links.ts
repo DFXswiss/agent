@@ -41,6 +41,10 @@
 //   and the first page of the workgroup's open list `stale_people`, the open pull requests older than 24 hours per
 //   person, kept with `counts` and read anew with them (`parseStalePeople`). Without them (the feature off, an older
 //   hub) the list is as before.
+// - Every row of a list may carry `obligation` (ADR-1153, `pr_link_obligation`): what the merge of the link left open,
+//   as the hub decided it; a malformed one refuses the row. A merged link is no open link, so the workgroup's open list
+//   never holds one: the links whose obligation is open are their own list (`state=obligation`, `obligationsKey`),
+//   which the sub-page "Merged, reviews or fixes pending" reads (`ui/screens/pulls/PullsObligationsScreen.tsx`).
 import { openPrLinkBody, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
 import type { Secret } from '../crypto/secret';
 import { isUuid7 } from '../encoding/ids';
@@ -56,13 +60,21 @@ import {
   listLoading,
   type ListFigures,
   listPage,
+  obligationsKey,
   type PullLink,
   removeLink,
   setLinkAssignee,
   setListCounts,
   type StalePerson,
 } from './state';
-import { parseUntold, type PullCounts, type PullOutcome, type PullUntold, type PullWatch } from '../store/slices/pulls';
+import {
+  parseObligation,
+  parseUntold,
+  type PullCounts,
+  type PullOutcome,
+  type PullUntold,
+  type PullWatch,
+} from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
@@ -112,6 +124,8 @@ interface LinkRow {
   readonly stale?: boolean;
   /** In a list: the link's responsible person by the hub's rule (PR-STALE-BY-PERSON). */
   readonly person_id?: string;
+  /** In a list: what the merge of the link left open (ADR-1153, `pr_link_obligation`), or null. */
+  readonly obligation?: unknown;
 }
 
 const WATCH_STATES: readonly string[] = ['clean', 'conflict', 'checking', 'merged', 'closed'];
@@ -165,7 +179,8 @@ export function isLinkRow(value: unknown): value is LinkRow {
     (value.watching_task_id === undefined || isUuid7(value.watching_task_id)) &&
     nullableUuid(value.assignee_id) &&
     (value.stale === undefined || typeof value.stale === 'boolean') &&
-    (value.person_id === undefined || isUuid7(value.person_id))
+    (value.person_id === undefined || isUuid7(value.person_id)) &&
+    parseObligation(value.obligation) !== undefined
   );
 }
 
@@ -224,6 +239,7 @@ export async function openLink(
   const autoMerge = parseAutoMerge(row.auto_merge);
   const watch = watchOf(row.watch);
   const untold = parseUntold(row.untold) as PullUntold | null; // `isLinkRow` refused another form
+  const obligation = parseObligation(row.obligation) ?? null;
   const base = {
     wg,
     epoch,
@@ -240,6 +256,7 @@ export async function openLink(
     ...(typeof row.assignee_id === 'string' && { assigneeId: row.assignee_id }),
     ...(row.stale !== undefined && { stale: row.stale }),
     ...(row.person_id !== undefined && { personId: row.person_id }),
+    ...(obligation === null ? {} : { obligation }),
   };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };
@@ -267,11 +284,12 @@ export async function openLink(
 
 /** The query of a list page: a task's own links (all of them), or the workgroup's open links (`state=open`,
  *  PR-LIST-OPEN: the hub lists only those it keeps as open, so the view reads one page instead of every link the
- *  workgroup ever had). */
-function listQuery(task: string | null, cursor: string | null, limit: number): string {
+ *  workgroup ever had), or with `obligations` the workgroup's links whose merge obligation is open
+ *  (`state=obligation`, ADR-1153: merged, review or fix pending). */
+function listQuery(task: string | null, cursor: string | null, limit: number, obligations = false): string {
   const params = new URLSearchParams();
   if (task !== null) params.set('task', task);
-  else params.set('state', 'open');
+  else params.set('state', obligations ? 'obligation' : 'open');
   if (cursor !== null) params.set('cursor', cursor);
   params.set('limit', String(limit));
   return params.toString();
@@ -290,8 +308,9 @@ async function readPage(
   task: string | null,
   cursor: string | null,
   limit: number,
+  obligations = false,
 ): Promise<Page> {
-  const query = listQuery(task, cursor, limit);
+  const query = listQuery(task, cursor, limit, obligations);
   const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`);
   const counts = isRecord(body) ? parseCounts(body.counts) : undefined;
   const stalePeople = isRecord(body) ? parseStalePeople(body.stale_people) : undefined;
@@ -314,8 +333,9 @@ async function readPage(
 }
 
 /**
- * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`); a list that is
- * loading or has no further page is left alone (module comment).
+ * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`; with `obligations`
+ * the workgroup's links whose merge obligation is open, under `obligationsKey`); a list that is loading or has no
+ * further page is left alone (module comment).
  */
 export async function loadLinks(
   context: TasksContext,
@@ -323,15 +343,17 @@ export async function loadLinks(
   wg: string,
   task: string | null,
   more = false,
+  obligations = false,
 ): Promise<void> {
   const { store } = context;
-  const key = listKey(wg, task);
+  const key = obligations ? obligationsKey(wg) : listKey(wg, task);
   const known = store.getState().pulls.lists[key];
   if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
   const generation = store.generation;
   listLoading(store, key);
   try {
-    const page = await readPage(context, org, wg, task, more ? known!.nextCursor : null, LIST_LIMIT);
+    const cursor = more ? known!.nextCursor : null;
+    const page = await readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations);
     if (store.generation === generation) listPage(store, key, page.items, page.nextCursor, !more, page.figures);
   } catch (error) {
     if (store.generation === generation) listFailed(store, key, sendErrorCode(error));

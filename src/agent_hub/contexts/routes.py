@@ -60,6 +60,7 @@ from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import core_repos, tasks
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import obligations
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -71,9 +72,10 @@ MAX_SAFE = 2**53 - 1
 LIST_MAX = 1000
 UUID7_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 CURSOR_RE = re.compile(r"[A-Za-z0-9_-]{1,256}")
-STATE_RE = re.compile("open")
+STATE_RE = re.compile("open|obligation")
 """`state` of `GET /v1/workgroups/{wg}/pr-links`: `open` lists only the links the hub keeps as open
-(`store.OPEN_FILTER`); absent lists every link."""
+(`store.OPEN_FILTER`), `obligation` only the links whose merge obligation is open (`obligations.OPEN_FILTER`,
+ADR-1153); absent lists every link."""
 Uuid7 = Annotated[str, StringConstraints(pattern=f"^{UUID7_RE.pattern}$")]
 Tag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 Sealed = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$")]
@@ -484,6 +486,7 @@ def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) ->
         found["watch"] = watch.watches(connection, wg, [(epoch, tag)], now=now).get((epoch, tag))
         found["untold"] = watch.untold(connection, wg, [(epoch, tag)], now=now, online_seconds=online).get((epoch, tag))
         found["auto_merge"] = automerge.views(connection, wg, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
+        found["obligation"] = obligations.views(connection, wg, [(epoch, tag)])[(epoch, tag)]  # ADR-1153 decision 8
         return found
 
 
@@ -516,7 +519,7 @@ def _pr_links(
     task: str | None,
     cursor: str | None,
     limit: int,
-    open_only: bool = False,
+    state: str | None = None,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
@@ -529,7 +532,8 @@ def _pr_links(
             limit=limit,
             now=context.clock(),
             online_seconds=context.config.device_online_seconds,
-            open_only=open_only,
+            open_only=state == "open",
+            obligation_only=state == "obligation",
             by_person=_by_person(context),
         )
 
@@ -553,10 +557,10 @@ async def get_pr_links(
 ) -> dict[str, Any]:
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     found_task, found_cursor = _query("task", task, UUID7_RE), _query("cursor", cursor, CURSOR_RE)
-    open_only = _query("state", state, STATE_RE) is not None
+    found_state = _query("state", state, STATE_RE)
     count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
     work = functools.partial(
-        _pr_links, context, user, wg_id, task=found_task, cursor=found_cursor, limit=count, open_only=open_only
+        _pr_links, context, user, wg_id, task=found_task, cursor=found_cursor, limit=count, state=found_state
     )
     return await asyncio.to_thread(work)
 

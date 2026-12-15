@@ -125,6 +125,7 @@ view show the new counts and drop or show the badge at once.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -144,6 +145,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.read import stored_json
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import obligations
 
 Connection = psycopg.Connection[Any]
 STALE_UPLOAD = timedelta(hours=6)
@@ -646,11 +648,19 @@ def complete_checkpoint(connection: Connection, task_id: str, object_id: str) ->
 
 def mark_frame(connection: Connection, effects: Effects | None, task_id: UUID) -> None:
     """The `task` frame of a task after its links changed (module docstring); nothing without `effects` (a caller
-    outside a request, e.g. the volume script)."""
-    if effects is None:
+    outside a request, e.g. the volume script); `mark_frames` of the one task."""
+    mark_frames(connection, effects, [task_id])
+
+
+def mark_frames(connection: Connection, effects: Effects | None, task_ids: Sequence[UUID]) -> None:
+    """The `task` frames of tasks after their links changed (`mark_frame`), in the order given, with their rows read in
+    one query (ADR-1191: a request that changes the links of many tasks, `agent_hub.tasks.completion.report`)."""
+    if effects is None or not task_ids:
         return
-    row = cast(dict[str, Any], rows.task_json(connection, task_id))  # a link's task exists (foreign key)
-    effects.org_frame(row["org_id"], "task", row)
+    found = rows.tasks_json(connection, task_ids)
+    for task_id in task_ids:
+        row = found[UUID(str(task_id))]  # a link's task exists (foreign key)
+        effects.org_frame(row["org_id"], "task", row)
 
 
 def new_link(
@@ -818,6 +828,7 @@ def list_links(
     now: datetime,
     online_seconds: int,
     open_only: bool = False,
+    obligation_only: bool = False,
     by_person: bool = False,
 ) -> dict[str, Any]:
     """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring);
@@ -827,9 +838,12 @@ def list_links(
     that lists the open pull requests reads one page instead of every link the workgroup ever had. A task's list also
     holds the links of closed tasks that the task is the watching task of (ADR-608, "Adopted links": the conflict, its
     `untold` and the task's `blocked/conflict_untold` belong to that task), each marked `watching_task_id` (the task):
-    its body stays bound to the task that opened it. `by_person` (the feature `pulls_stale_by_person`) adds each row's
-    responsible person (`person_id`, `responsible_sql`) and to the first page of a workgroup's open list
-    `stale_people`, read in the same statement as the rows and figures it belongs to (`stale_people`)."""
+    its body stays bound to the task that opened it. Every row shows what its merge left open (`obligation`, ADR-1153:
+    `obligations.views`), and `obligation_only` keeps only the links whose obligation is open
+    (`obligations.OPEN_FILTER`, `GET .../pr-links?state=obligation`): the owner's list of "merged, review pending" and
+    "merged, fix pending". `by_person` (the feature `pulls_stale_by_person`) adds each row's responsible person
+    (`person_id`, `responsible_sql`) and to the first page of a workgroup's open list `stale_people`, read in the same
+    statement as the rows and figures it belongs to (`stale_people`)."""
     person = responsible_sql() if by_person else "NULL"
     where = "wg_id = %s"
     params: list[object] = [wg_id]
@@ -842,6 +856,8 @@ def list_links(
         params = [*params, task_id, wg_id, task_id, task_id]
     if open_only:
         where += OPEN_FILTER
+    if obligation_only:
+        where, params = where + obligations.OPEN_FILTER, [*params, wg_id, wg_id]
     if cursor is not None:
         at, epoch, tag = decode_cursor(cursor)
         where, params = where + ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)', [*params, at, epoch, tag]
@@ -868,6 +884,7 @@ def list_links(
     found = watch.watches(connection, wg_id, read, now=now)
     untold = watch.untold(connection, wg_id, read, now=now, online_seconds=online_seconds)
     merges = automerge.views(connection, wg_id, read)  # ADR-695 section 10 point 7
+    owed = obligations.views(connection, wg_id, keys)  # ADR-1153
     answer: dict[str, Any] = {
         "items": [
             {
@@ -875,6 +892,7 @@ def list_links(
                 "watch": found.get((row[0], row[1])),
                 "untold": untold.get((row[0], row[1])),
                 "auto_merge": merges[(row[0], row[1])],
+                "obligation": owed[(row[0], row[1])],
                 "assignee_id": None if row[9] is None else str(row[9]),
                 "stale": _stale(row, found.get((row[0], row[1])), now),
                 **({} if task_id is None or row[3] == task_id else {"watching_task_id": str(task_id)}),

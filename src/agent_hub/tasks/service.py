@@ -74,7 +74,7 @@ from agent_hub.agents import combinations, defaults, hosted, pinning
 from agent_hub.agents.combinations import Combination
 from agent_hub.analysis import request as analysis_request
 from agent_hub.attention import store as attention_store
-from agent_hub.audit.chain import ACTING_AGENT
+from agent_hub.audit.chain import ACTING_AGENT, AuditRow
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
 from agent_hub.capacity import rebalance, room
@@ -105,7 +105,7 @@ from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, 
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, close_task, lock_task, refresh_task
-from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
+from agent_hub.sessions.transitions import SessionRow, Step, allowed, hub_transition, lock_session, record_all
 from agent_hub.stream import presence
 from agent_hub.tasks import fields
 from agent_hub.watchers import changes as watched
@@ -984,18 +984,56 @@ def add_prompt(
 
 
 def stop_sessions(connection: Connection, task: TaskRow, now: datetime, actor: Actor, effects: Effects) -> None:
-    """Every live session of a locked task: `stopping` with a stop hint, or `stopped` without a device."""
+    """Every live session of a locked task: `stopping` with a stop hint, or `stopped` without a device
+    (`stop_sessions_all` of the one task)."""
+    stop_sessions_all(connection, [task], now, actor, effects)
+
+
+def stop_sessions_all(
+    connection: Connection,
+    tasks: Sequence[TaskRow],
+    now: datetime,
+    actor: Actor,
+    effects: Effects,
+    *,
+    audits: list[AuditRow] | None = None,
+) -> None:
+    """Every live session of locked, closed tasks (each once) as `stop_sessions` stops those of one, with the session
+    rows locked in one statement (by task in the order given, then by ID) and the transitions to `stopping` stored
+    together (`transitions.record_all`, ADR-1191: the tasks one report of their pull requests completes). A session
+    without a device ends (`stopped`), which may change the task's attention record (its active subagents): a task with
+    such a session stops its sessions one by one in their order, as before. `audits` takes the audit rows instead of
+    appending them."""
+    ids = [task.id for task in tasks]
     found = connection.execute(
-        "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = %s ORDER BY id FOR UPDATE", (task.id,)
+        "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = ANY(%s::uuid[])"
+        " ORDER BY array_position(%s::uuid[], task_id), id FOR UPDATE",
+        (ids, ids),
     ).fetchall()
+    live: dict[UUID, list[SessionRow]] = {task_id: [] for task_id in ids}
     for row in found:
         session = SessionRow(*row)
-        if session.state in FINAL:
+        if session.state not in FINAL:
+            live[session.task_id].append(session)
+    steps: list[Step] = []
+    for task in tasks:
+        sessions = live[task.id]
+        if any(session.device_id is None for session in sessions):
+            for session in sessions:
+                state = STOPPED if session.device_id is None else STOPPING
+                if hub_transition(connection, task, session, state, now, actor=actor, effects=effects, audits=audits):
+                    _stop_hint(session, effects)
             continue
-        if session.device_id is None:
-            hub_transition(connection, task, session, STOPPED, now, actor=actor, effects=effects)
-        elif hub_transition(connection, task, session, STOPPING, now, actor=actor, effects=effects):
-            effects.hint(session.device_id, CONTROL_HINT, {"session_id": str(session.id), "action": "stop"})
+        steps += [Step(task, session, STOPPING, None, now, now) for session in sessions if allowed(session, STOPPING)]
+    record_all(connection, steps, actor=actor, effects=effects, audits=audits)
+    for each in steps:
+        _stop_hint(each.session, effects)
+
+
+def _stop_hint(session: SessionRow, effects: Effects) -> None:
+    """The stop hint to the device of a session that is `stopping` now (nothing for one without a device)."""
+    if session.device_id is not None:
+        effects.hint(session.device_id, CONTROL_HINT, {"session_id": str(session.id), "action": "stop"})
 
 
 def close(context: HubContext, user: UUID, task_id: UUID) -> Outcome:

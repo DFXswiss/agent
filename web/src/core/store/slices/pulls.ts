@@ -64,6 +64,28 @@ export interface PullLink {
    *  `stalePeople` counts it for; absent while the hub has the feature `pulls_stale_by_person` off, from a hub before
    *  it and from a form of the row without it. */
   readonly personId?: string;
+  /** What the merge of the link left open (ADR-1153, `pr_link_obligation`): "merged, review pending" (`review`),
+   *  "merged, fix pending" (`fix`) or `met`; absent for a link without one and from a hub before it. The hub decides
+   *  it (E-58). */
+  readonly obligation?: PullObligation;
+}
+
+/** `pr_link_obligation` of contracts/api/objects.json as a row shows it: the state and the hub's time it opened. */
+export interface PullObligation {
+  readonly state: 'review' | 'fix' | 'met';
+  readonly openedAt: string;
+}
+
+const OBLIGATION_STATES: readonly unknown[] = ['review', 'fix', 'met'];
+
+/** The `obligation` of a row: null when absent or null, the `pr_link_obligation` it carries, or undefined for another
+ *  form (the row is refused). */
+export function parseObligation(value: unknown): PullObligation | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value) || !OBLIGATION_STATES.includes(value.state) || typeof value.opened_at !== 'string') {
+    return undefined;
+  }
+  return { state: value.state as PullObligation['state'], openedAt: value.opened_at };
 }
 
 /** One entry of the hub's `stale_people` (PR-STALE-BY-PERSON): a person and the number of their open pull requests
