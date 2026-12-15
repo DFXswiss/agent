@@ -7130,6 +7130,184 @@
       "read_resource": "org.topic.key",
       "streaming": false,
       "owner": "WM-03"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/boards",
+      "name": "org-topic-boards",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-topic-boards.request.json",
+      "response": "api/org-topic-boards.response.json",
+      "read_resource": "org.topic.boards",
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}",
+      "name": "org-board",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "board_ref"
+      },
+      "request_kind": "query",
+      "request": "api/org-board.request.json",
+      "response": "api/org-board.response.json",
+      "read_resource": "org.board",
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/boards/{board}",
+      "name": "org-board-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-board-put.request.json",
+      "response": "api/org-board-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/boards/{board}/archive",
+      "name": "org-board-archive",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-board-archive.request.json",
+      "response": "api/org-board-archive.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/boards/{board}/unarchive",
+      "name": "org-board-unarchive",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-board-unarchive.request.json",
+      "response": "api/org-board-unarchive.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/view",
+      "name": "org-board-view",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "board_ref"
+      },
+      "request_kind": "query",
+      "request": "api/org-board-view.request.json",
+      "response": "api/org-board-view.response.json",
+      "read_resource": "org.board.view",
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/columns/{column}/cards",
+      "name": "org-board-column-cards",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "board_ref",
+        "column": "board_status_key"
+      },
+      "request_kind": "query",
+      "request": "api/org-board-column-cards.request.json",
+      "response": "api/org-board-column-cards.response.json",
+      "read_resource": "org.board.column.cards",
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/lanes",
+      "name": "org-board-lanes",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "board_ref"
+      },
+      "request_kind": "query",
+      "request": "api/org-board-lanes.request.json",
+      "response": "api/org-board-lanes.response.json",
+      "read_resource": "org.board.lanes",
+      "streaming": false,
+      "owner": "WM-05"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/rank",
+      "name": "tasks-rank",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/tasks-rank.request.json",
+      "response": "api/tasks-rank.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-05"
     }
   ]
 }

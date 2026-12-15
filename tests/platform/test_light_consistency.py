@@ -172,8 +172,9 @@ STAY = {
 
 RUN = {suite: f"python3 -I scripts/light_consistency.py {suite}" for suite in TOOL.SUITES}
 """The step of the job `check` that runs the consistency tests of each suite."""
-BUILD_CHECK = "npm --prefix web run build:check"
-"""The step of the job `check` that runs the checks of a release build (web/scripts/build-check.mjs)."""
+BUILD_CHECK = "The release build checks of the web client"
+"""The step of the job `check` that runs the checks of a release build (`make platform-web-check`,
+web/scripts/build-check.mjs); tests/platform/test_ci_start_rule.py pins its script."""
 NODE_PROJECT = re.compile(r"tests/(?:core|build|scripts)/[\w./-]+\.test\.ts")
 """The files of the Vitest project `node` (web/vitest.config.ts: `tests/{core,build,scripts}/**/*.test.ts`)."""
 INVENTORY = ROOT / "tests" / "platform" / "light-consistency-inventory.md"
@@ -245,9 +246,9 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
 
 
 def test_the_light_job_runs_every_listed_test() -> None:
-    """Both suites and the checks of a release build run in the required job `check`, after its fail-closed first step
-    and without a condition of their own; the platform tests run before `npm ci`, whose node_modules the hygiene scan
-    would walk."""
+    """Both suites run in the required job `check`, after its fail-closed first step and without a condition of their
+    own, before the checks of a release build; the platform tests run before `npm ci`, whose node_modules the hygiene
+    scan would walk."""
     steps = check_job()["steps"]
     platform = step_index(steps, run=RUN["platform"])
     web = step_index(steps, run=RUN["web"])
@@ -255,9 +256,10 @@ def test_the_light_job_runs_every_listed_test() -> None:
     install = step_index(steps, run='python3 -m pip install -q -e ".[platform,platform-test]"')
     node = step_index(steps, uses="actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce")
     npm = step_index(steps, run="npm ci --prefix web")
-    build = step_index(steps, run=BUILD_CHECK)
+    build = step_index(steps, name=BUILD_CHECK)
     assert 0 < python < install < platform < node < npm < web < build
-    for index in (python, install, platform, node, npm, web, build):
+    assert "make platform-web-check" in steps[build]["run"]
+    for index in (python, install, platform, node, npm, web):
         assert set(steps[index]) <= {"name", "run", "uses", "with"}, steps[index]
     assert steps[node]["with"]["node-version-file"] == "web/.nvmrc"
 

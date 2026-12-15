@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -323,13 +324,15 @@ STARTS = re.compile(r"gh\s+workflow\s+run|/dispatches\b|gh\s+run\s+rerun|/rerun\
 """A step that starts another workflow run."""
 HEAVY_COMMAND = re.compile(
     r"\bpytest\b|python3?\s+-m\s+pytest|agent_ci_check\.py\s+(?:platform|legacy|web)\b|test:e2e|playwright\s+test"
-    r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|web)\S*"
+    r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|web(?!-check\b))\S*"
     r"|\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b"
     r"|\bvitest\b"
 )
 """The commands of the heavy suites (`make PYTHON=python3 platform-lint platform-types` stays light, and so does
 `python3 -I scripts/light_consistency.py platform|web` of `platform-pr-check`, which runs only the fast consistency
-tests of tests/platform/light-consistency.json; tests/platform/test_light_consistency.py pins those steps)."""
+tests of tests/platform/light-consistency.json, pinned by tests/platform/test_light_consistency.py, and
+`make platform-web-check`, the release build checks of the web client in `platform-pr-check`: about a minute, no
+service, database, browser or Docker; `make platform-web` and `make platform-web-e2e` stay heavy)."""
 LABEL_LITERAL = re.compile(r"label\.name\s*[!=]=\s*'([^']*)'|labels\.\*\.name\s*,\s*'([^']*)'")
 
 
@@ -761,7 +764,8 @@ TESTING_SENTENCES = (
     "`platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the "
     "platform paths its script lists (a release pull request takes it from the push run of its head on every "
     "commit), and `platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of "
-    "`tests/platform/light-consistency.json`.",
+    "`tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release "
+    "build checks of the web client (`make platform-web-check`).",
 )
 """Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
 TESTING_WRONG = (
@@ -1511,7 +1515,8 @@ SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9c
 SETUP_NODE_ACTION = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 LIGHT_ACTIONS: dict[str, frozenset[str]] = {
     "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
-    # the fast consistency tests of the platform and the web client (tests/platform/light-consistency.json)
+    # setup-python v7.1.0 for the fast consistency tests of the platform, setup-node v7.2.0 for those of the web client
+    # and the release build checks of the web client (each one's `runs`: `main` and `post`, no `pre`)
     "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
 }
 """The only actions each light job may use, by exact name and commit: the ones it uses today. None has a `pre`
@@ -4067,8 +4072,8 @@ ACTIONS_RULE = (
     "`pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` "
     "through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it "
     "uses today, pinned by exact name and commit (`actions/checkout` in both, `actions/setup-python` in both and "
-    "`actions/setup-node` in `platform-pr-check`, which run its fast consistency tests; none has a `pre` hook), and "
-    "every other `uses:` - another action or ref, a local `./` "
+    "`actions/setup-node` in `platform-pr-check`, which run its fast consistency tests and the release build checks "
+    "of the web client; none has a `pre` hook), and every other `uses:` - another action or ref, a local `./` "
     "action, a `docker://` image or a called workflow - is refused."
 )
 
@@ -5731,3 +5736,217 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
     assert kinds["legacy"] == HEAVY
     assert kinds["web"] == HEAVY  # 4 to 7 minutes on GitHub's runners: borderline is heavy (ADR-889)
     assert kinds["static"] == LIGHT
+
+
+# The release build checks of the web client before a merge (#1268). `npm run build:check` (reproducible build,
+# CSP/SRI, the guide's bytes, the first-load budget of web/build/budget.ts) ran only in the heavy suites, so pull
+# requests that crossed the budget stayed green and every release build refused at `build-image`. The required light
+# job `check` of `platform-pr-check`, which the gate dispatches for every pull request, now runs
+# `make platform-web-check` when the change touches what that build reads, and every push run of develop, staging and
+# main runs it.
+
+WEB_CHECK_STEP = "The release build checks of the web client"
+WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
+"""What `make platform-web-check` reads: the web client, the guide it writes as `agents.md`, the Makefile target and
+the step itself."""
+
+
+def _pr_check_steps(workflows: dict[str, dict[Any, Any]] | None = None) -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = (workflows or committed())["platform-pr-check.yml"]["jobs"]["check"]["steps"]
+    return steps
+
+
+def _web_check_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict[str, Any]:
+    steps = [step for step in _pr_check_steps(workflows) if step.get("name") == WEB_CHECK_STEP]
+    assert len(steps) == 1, f"platform-pr-check has {len(steps)} steps named {WEB_CHECK_STEP!r}"
+    return steps[0]
+
+
+def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client() -> None:
+    """The step is in the job every pull request gets and auto-merge requires, after a pinned setup-node, with no
+    condition and no `continue-on-error` that could skip or soften it."""
+    guard = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
+    assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
+    # 8: the job also runs the fast consistency tests (tests/platform/test_light_consistency.py)
+    assert committed()["platform-pr-check.yml"]["jobs"]["check"]["timeout-minutes"] == 8
+    steps = _pr_check_steps()
+    step = _web_check_step()
+    index = steps.index(step)
+    [setup_node] = [other for other in steps[:index] if other.get("uses") == SETUP_NODE_ACTION]
+    assert setup_node == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
+    assert set(step) == {"name", "env", "run"}
+    assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
+    assert step["run"].rstrip().endswith("\nmake platform-web-check")
+    for path in WEB_CHECK_PATHS:
+        assert path in step["run"].split("\n")[0]
+    recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
+    assert recipe == "\tcd web && npm ci --no-audit --no-fund && npm run build:check"
+
+
+def test_the_web_check_is_light_and_the_other_web_suites_stay_heavy() -> None:
+    assert not HEAVY_COMMAND.search("make platform-web-check")
+    assert not HEAVY_COMMAND.search(_web_check_step()["run"])
+    for command in ("make platform-web", "make platform-web-e2e", "make platform-web-check platform-web"):
+        assert HEAVY_COMMAND.search(command), command
+    assert violations(committed()) == []
+
+
+def test_without_the_web_check_step_the_pin_fails() -> None:
+    """Mutation: the job without the step (the gap of #1268) is refused by the test above."""
+    workflows = committed()
+    steps = _pr_check_steps(workflows)
+    steps.remove(_web_check_step(workflows))
+    with pytest.raises(AssertionError):
+        _web_check_step(workflows)
+
+
+def _git(cwd: Path, *args: str) -> None:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True)
+
+
+def _commit(cwd: Path, path: str, text: str) -> None:
+    (cwd / path).parent.mkdir(parents=True, exist_ok=True)
+    (cwd / path).write_text(text, encoding="utf-8")
+    _git(cwd, "add", "-A")
+    _git(cwd, "commit", "-q", "-m", f"change {path}")
+
+
+def run_web_check(
+    tmp_path: Path,
+    run: str,
+    *,
+    event: str,
+    changed: str,
+    ref: str = "refs/heads/feature",
+    origin: bool = True,
+    diff_error: bool = False,
+) -> bool:
+    """Runs the step's `run` text as GitHub does (`bash --noprofile --norc -eo pipefail`) in a shallow clone of a
+    repository whose develop holds the web client, after a commit that changes `changed`, for the event `event` on
+    the ref `ref`; True when it called `make platform-web-check` (a stand-in `make` records the call). `origin` False
+    makes the fetch fail, `diff_error` makes `git diff` fail with exit 128 (a stand-in `git` in front of the real
+    one)."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _git(source, "init", "-q", "-b", "develop")
+    for path in (*WEB_CHECK_PATHS[1:], "web/src/a.ts", "docs/a.md"):
+        _commit(source, path, "one\n")
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "clone", "-q", "--bare", str(source), str(remote))
+    work = tmp_path / "work"
+    _git(tmp_path, "clone", "-q", "--depth=1", f"file://{remote}", str(work))
+    _commit(work, changed, "two\n")
+    if not origin:
+        _git(work, "remote", "set-url", "origin", f"file://{tmp_path / 'missing.git'}")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    called = tmp_path / "make-called"
+    (bin_dir / "make").write_text(f'#!/bin/sh\necho "$@" > "{called}"\n', encoding="utf-8")
+    (bin_dir / "make").chmod(0o755)
+    if diff_error:
+        real_git = shutil.which("git")
+        (bin_dir / "git").write_text(
+            f'#!/bin/sh\n[ "$1" = diff ] && exit 128\nexec "{real_git}" "$@"\n', encoding="utf-8"
+        )
+        (bin_dir / "git").chmod(0o755)
+    script = tmp_path / "step.sh"
+    script.write_text(run, encoding="utf-8")
+    env = {**os.environ, "EVENT": event, "REF": ref, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+        check=False,
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    if not called.exists():
+        return False
+    assert called.read_text(encoding="utf-8").split() == ["platform-web-check"]
+    return True
+
+
+DISPATCH = "workflow_dispatch"
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ({"event": DISPATCH, "changed": "docs/a.md"}, False),
+        ({"event": DISPATCH, "changed": "web/src/a.ts"}, True),
+        ({"event": DISPATCH, "changed": "web/package.json"}, True),
+        ({"event": DISPATCH, "changed": "src/agent_platform/guide.md"}, True),
+        ({"event": DISPATCH, "changed": "Makefile"}, True),
+        ({"event": DISPATCH, "changed": ".github/workflows/platform-pr-check.yml"}, True),
+        # fail closed: develop cannot be fetched, so nothing is compared and the checks run
+        ({"event": DISPATCH, "changed": "docs/a.md", "origin": False}, True),
+        # fail closed: `git diff` fails (exit above 1), which is no "equal", so the checks run
+        ({"event": DISPATCH, "changed": "docs/a.md", "diff_error": True}, True),
+        # a dispatch on a long-lived branch never compares: on develop it would compare the tip with itself
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/staging"}, True),
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/main"}, True),
+        # bash compares with case, as the first step does: `Develop` is compared like any feature branch
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/Develop"}, False),
+        # every push run of develop, staging or main runs them: two changes that fit alone can exceed the budget
+        ({"event": "push", "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
+    ],
+)
+def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(
+    tmp_path: Path, case: dict[str, Any], expected: bool
+) -> None:
+    assert run_web_check(tmp_path, _web_check_step()["run"], **case) is expected
+
+
+@pytest.mark.parametrize(
+    ("label", "old", "new", "case"),
+    [
+        # the fail-closed branch removed: a failed fetch skips the checks
+        (
+            "fetch-failure-skips",
+            "paths=(",
+            "git fetch --no-tags --depth=1 origin refs/heads/develop || exit 0\npaths=(",
+            {"event": DISPATCH, "changed": "docs/a.md", "origin": False},
+        ),
+        # a diff error taken as "equal": only exit 0 may skip
+        (
+            "diff-error-skips",
+            'git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}"; then',
+            '{ git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}" || [ $? -gt 1 ]; }; then',
+            {"event": DISPATCH, "changed": "docs/a.md", "diff_error": True},
+        ),
+        # the push-run condition removed: a push would compare and skip
+        ("push-compares", '[ "$EVENT" = "workflow_dispatch" ]', "true", {"event": "push", "changed": "docs/a.md"}),
+        # the ref condition removed: a dispatch on develop compares the tip with itself and skips
+        (
+            "long-lived-dispatch-compares",
+            '&& [ "$REF" != "refs/heads/develop" ]',
+            "",
+            {"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/develop"},
+        ),
+        # a path dropped from the comparison
+        (
+            "guide-dropped",
+            " src/agent_platform/guide.md",
+            "",
+            {"event": DISPATCH, "changed": "src/agent_platform/guide.md"},
+        ),
+    ],
+)
+def test_the_web_check_tests_catch_each_mutation(
+    tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
+) -> None:
+    """Each mutation of the step makes one case of the test above take the wrong way (the checks are skipped)."""
+    run = _web_check_step()["run"]
+    assert old in run, label
+    mutated = run.replace(old, new, 1)
+    assert mutated != run, label
+    assert run_web_check(tmp_path, mutated, **case) is False, label

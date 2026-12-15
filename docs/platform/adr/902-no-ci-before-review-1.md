@@ -105,7 +105,7 @@ and the pull request through the API, check out no code of it and build or test 
    Nothing around the first step may neutralise it either: the light workflows have no `defaults` at the workflow or job level (a default shell such as `true {0}` would replace bash, a default `working-directory` would move or fail it before its `run`), and their workflow- and job-level `env` is exactly a pinned map, today empty (`BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`,
    `BASH_FUNC_*` or `PATH` would change what its bash runs).
    No action may run before it either: an action's `pre` hook (`runs.pre` of a JavaScript action, `pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it uses today, pinned by exact name and commit (`actions/checkout` in both,
-   `actions/setup-python` in both and `actions/setup-node` in `platform-pr-check`, which run its fast consistency tests; none has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` image or a called workflow - is refused.
+   `actions/setup-python` in both and `actions/setup-node` in `platform-pr-check`, which run its fast consistency tests and the release build checks of the web client; none has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` image or a called workflow - is refused.
    The first step is compared whole, its `run` text included, so no line may be added, removed or changed (an early `exit 0` on GitHub or a replaced `exit 1` would make it green), and each light job runs on exactly `runs-on: ubuntu-latest` (no self-hosted runner, label list, group or expression).
 
    GitHub compares expressions and concurrency group names without case.
@@ -407,3 +407,23 @@ about the guard's job, its groups and the signal stay the rule for the repositor
 `examples/`, in the example's form: ADR-957's amendment of the guard's `workflow_run` (a light push run of `develop` or
 `staging` as a release head's run, no run of `main`, the `a38-guard.yml` row of the table above) applied only to this
 repository's removed guard, and the example keeps taking the signal's `pull_request` run alone.
+
+## Addendum: the release build checks of the web client before a merge (#1268)
+
+The release build checks of the web client (`make platform-web-check`, `web/scripts/build-check.mjs`: reproducible
+build, CSP/SRI, the guide's bytes and the first-load budget of `web/build/budget.ts`) ran only in the heavy suites
+`platform-web` and `platform-web-e2e`, so pull requests that crossed the budget stayed green and the release build of
+every environment refused at `build-image`.
+They take about a minute on a clean machine (`npm ci` and two builds, no service, database, browser or Docker), so they
+are light and run in the required job `check` of `platform-pr-check`, after the pinned `actions/setup-node`, which has
+no `pre` hook.
+A dispatch of the gate skips them only when `web/`, `src/agent_platform/guide.md`, the `Makefile` and the workflow
+itself are byte-identical to the tip of develop, where the gate's pull requests merge; a fetch or a comparison that
+does not succeed runs them (fail closed).
+A dispatch on develop, staging or main always runs them: on develop the comparison would compare the tip with itself
+(the ref is compared with case, as in the job's first step, so a branch `Develop` is compared like any feature branch).
+Every push run of develop, staging and main runs them, because two pull requests that each fit the budget can exceed it
+together.
+The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.json` stay as they are; the job's
+limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
+branch and its push run.

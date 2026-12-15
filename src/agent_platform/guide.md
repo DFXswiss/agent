@@ -709,6 +709,28 @@ agent-platform task key --key SEC-12                                  # the task
 # refused with hub_refused/conflict reason hierarchy: a parent not one level above, a sub-task without a parent
 ```
 
+Boards and the rank (ADR-906 §3, behind the same switch).
+Every task has a rank, one order of its organization that
+the backlog, a board column and the children of a task follow; `task rank` moves tasks before or after another one.
+The rank itself is the hub's: the answers show the order (`position`), never a rank.
+A topic without a board has a computed one, `default-<topic_id>`, with one column per status of its workflow.
+A
+board's columns name statuses by category code (`todo`, `inProgress`, `completed`) for the default status of a
+category, else by status ID; names and quick filters are encrypted here.
+
+```sh
+agent-platform board list --org <org_id> --topic <topic_id>           # the boards, or the computed default board
+agent-platform board show --org <org_id> --board <board_id>           # columns, statuses, limits, quick filters
+agent-platform board view --org <org_id> --board default-<topic_id>   # columns, counts, WIP marks, cards by rank
+agent-platform board view --org <org_id> --board <board_id> --column <column_id>   # every card of one column
+agent-platform board save --org <org_id> --topic <topic_id> --name Team --columns '[{"name":"To do","statuses":"todo,inProgress"},{"name":"Done","statuses":"completed"}]'
+agent-platform board save --org <org_id> --board <board_id> --swimlane assignee   # admins; a column left out is archived
+agent-platform board archive --org <org_id> --board <board_id>        # the topic keeps its other boards
+agent-platform board unarchive --org <org_id> --board <board_id>
+agent-platform task rank --task SEC-12 --before SEC-3                 # --task repeated: several, in their new order
+# refused with hub_refused/conflict reason rank: no room in the gap now; run it again
+```
+
 `task show` prints the fields of the task's topic and its labels.
 Field names, values, label and view names are
 encrypted here; the hub sees only IDs, codes and the links between task IDs.
@@ -1183,8 +1205,8 @@ agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [-
 agent-platform repo watch list --org <org_id>                        # the watched list with the time of each newest read
 agent-platform repo watch add --org <org_id> [--wg <wg_id>] <owner/name>...   # org admins; --wg for a private repository
 agent-platform repo watch remove --org <org_id> <owner/name>         # org admins; what was read stays
-agent-platform repo ignore add --org <org_id> <owner/name>#<number>...      # only for you: out of your lists and counts
-agent-platform repo ignore remove --org <org_id> <owner/name>#<number>...   # show them to you again
+agent-platform repo ignore add --org <org_id> <owner/name>#<n>...    # only for you: out of your lists and counts
+agent-platform repo ignore remove --org <org_id> <owner/name>#<n>... # show them to you again
 agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
