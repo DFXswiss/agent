@@ -783,7 +783,7 @@
               "type": "null"
             }
           ],
-          "description": "why the combination cannot be chosen now, null when it can: owner_decision_open for access kind subscription of openai and google (ADR-1027 section 12 b and c; a task pin or workgroup default of it is 409 combination_unavailable with detail.reason owner_decision_open). The client shows it and keeps no list of its own"
+          "description": "why the combination cannot be chosen now, null when it can: owner_decision_open for access kind subscription of google (ADR-1027 section 12 b and c; a task pin or workgroup default of it is 409 combination_unavailable with detail.reason owner_decision_open; the subscription of openai is no longer held since the owner decision of 2026-12-14). The client shows it and keeps no list of its own"
         }
       },
       "required": [
@@ -5659,7 +5659,7 @@
     },
     "subscription_need": {
       "type": "object",
-      "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed; derived by the hub without a need of the measuring device: provider_refused - the provider refused a session's use of the record (401/403, a blocked limit of the hub, ADR-818 section 6) and only a new version of the record ends it, since the time of that block; unreadable - an older device reported an unreadable reading, since that reading; both with blocker manual); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something",
+      "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed; derived by the hub without a need of the measuring device: provider_refused - the provider refused a session's use of the record (401/403, a blocked limit of the hub, ADR-818 section 6) and a new version of the record ends it or, unless the block is confirmed, a reading or an answered request that shows its current version works after the block (ADR-818 section 6), since the time of that block; unreadable - an older device reported an unreadable reading, since that reading; both with blocker manual); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something",
       "properties": {
         "cause": {
           "type": "string",
@@ -8927,6 +8927,302 @@
         "completed"
       ],
       "additionalProperties": false
+    },
+    "board_column": {
+      "type": "object",
+      "properties": {
+        "column_id": {
+          "type": "string",
+          "maxLength": 36,
+          "description": "the column's ID; on the computed default board the status key of its one status"
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/board_status_key"
+          },
+          "maxItems": 103,
+          "description": "the statuses the column shows, in the order of the topic's workflow; none for an archived column"
+        },
+        "wip_max": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/board_wip"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "column_id",
+        "statuses",
+        "wip_max",
+        "archived_at"
+      ],
+      "additionalProperties": false,
+      "description": "a column of a board (ADR-906 section 3, hub.board_column with its live rows of hub.board_column_status); its name is in the sealed board.profile"
+    },
+    "board": {
+      "type": "object",
+      "properties": {
+        "board_id": {
+          "type": "string",
+          "maxLength": 44,
+          "description": "the board's ID, or default-<topic ID> for the computed default board"
+        },
+        "topic_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "computed": {
+          "type": "boolean",
+          "description": "the computed default board of a topic without a live stored board, stored nowhere"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "scrum",
+            "kanban"
+          ]
+        },
+        "swimlane": {
+          "type": "string",
+          "enum": [
+            "none",
+            "assignee",
+            "epic",
+            "urgency"
+          ]
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "created_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/board_column"
+          },
+          "maxItems": 50
+        },
+        "unmapped": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/board_status_key"
+          },
+          "maxItems": 103,
+          "description": "the live statuses of the topic's workflow that stand in no live column"
+        }
+      },
+      "required": [
+        "board_id",
+        "topic_id",
+        "computed",
+        "mode",
+        "swimlane",
+        "position",
+        "version",
+        "created_by",
+        "created_at",
+        "updated_by",
+        "updated_at",
+        "archived_at",
+        "columns",
+        "unmapped"
+      ],
+      "additionalProperties": false,
+      "description": "a board of a topic (ADR-906 section 3, hub.board): its mode, swimlane, place among the topic's boards, version and every stored column in its order; the computed default board has version 0 and no author. Names and quick filters are the sealed board.profile of ref board_id"
+    },
+    "board_view_column": {
+      "type": "object",
+      "properties": {
+        "column_id": {
+          "type": "string",
+          "maxLength": 36
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/board_status_key"
+          },
+          "maxItems": 103
+        },
+        "wip_max": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/board_wip"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "the hub's number of the column's cards the caller reads under the request's filters (per reader)"
+        },
+        "wip_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "the hub's number of all tasks of the board's topic in the column, in every workgroup and without the request's filters: the same for every reader, the exception of a bound of ADR-906 section 12, invariant 2 (a number, never a task)"
+        },
+        "over_limit": {
+          "type": "boolean",
+          "description": "wip_count is above wip_max: a mark, never a refusal; the same for every reader"
+        },
+        "cards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/task_row"
+          },
+          "maxItems": 10,
+          "description": "the first ten cards by rank"
+        }
+      },
+      "required": [
+        "column_id",
+        "statuses",
+        "wip_max",
+        "count",
+        "wip_count",
+        "over_limit",
+        "cards"
+      ],
+      "additionalProperties": false,
+      "description": "a live column of the board view (ADR-906 section 3)"
+    },
+    "board_lane": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "maxLength": 36,
+          "description": "a user ID (assignee), an epic's task ID (epic), an urgency code (urgency), or none for the cards without a value"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "key",
+        "count"
+      ],
+      "additionalProperties": false,
+      "description": "a lane of a board's swimlane with the number of its cards (ADR-906 section 3)"
+    },
+    "board_summary": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "by_category": {
+          "type": "object",
+          "properties": {
+            "todo": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "inProgress": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "completed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "todo",
+            "inProgress",
+            "completed"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "total",
+        "by_category"
+      ],
+      "additionalProperties": false,
+      "description": "the number of the board's cards and of its cards per category, under the request's filters (ADR-906 section 3)"
     },
     "task_time": {
       "type": "object",

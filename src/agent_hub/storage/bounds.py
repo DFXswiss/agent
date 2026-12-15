@@ -92,6 +92,18 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "5-minute rollups 90 days (monitoring rollup pass); live rows move to metric_rollup_removed",
         ),
+        "metric_rollup_2h": (
+            "record",
+            "one row per device, session or work VM and two-hour bucket, the sums of its 5-minute rollups (monitoring"
+            " rollup pass, 20261214200254_metric_rollup_2h): a 24th of their rows, kept by decision (E-66); every read"
+            " is bounded by its entities and a window of at most 90 days",
+        ),
+        "device_capacity_step": (
+            "record",
+            "one row per device, step length (300, 1800, 7200, 21600 s) and step: its averaged CPU and memory from its"
+            " 5-minute rollups (monitoring rollup pass, 20261214230136_device_capacity_step), kept by decision (E-66);"
+            " every read is bounded by the org's devices, one step length and a window of at most 90 days",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
@@ -256,6 +268,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "topic_type": ("entity", "one per type a topic lists, at most 105 per topic (ADR-906 section 2)"),
         "topic_key_counter": ("latest", "one row per topic whose keys were started: the next key number"),
         "task_key": ("entity", "one per key number a task was given in a topic; an ended key is kept (ADR-906)"),
+        "board": ("entity", "one per board of a topic, at most 50 per topic (ADR-906 section 3)"),
+        "board_column": ("entity", "one per column of a board, at most 50 per board (ADR-906 section 3)"),
+        "board_column_status": ("entity", "one per status a column showed; an ended row is kept (ADR-906 section 3)"),
         "task_pin": ("entity", "one per pin of a task by a person, an ended pin kept (E-66, ADR-715)"),
         "repo_watch": ("entity", "one per watched repository of an organization, a removed one kept (E-66, ADR-1035)"),
         "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),
@@ -270,6 +285,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
+        "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
+        "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
+        "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "task_watcher": (
             "entity",
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
@@ -307,7 +325,21 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
+        "mac_booking": (
+            "entity",
+            "one per booking of a dedicated Mac by a workgroup, at most one live per workgroup; ended and void ones"
+            " kept (ADR-1106, E-66)",
+        ),
+        "mac_booking_holder": (
+            "entity",
+            "one per assignment of a booked Mac to a session, at most one open per booking; past ones kept (ADR-1106,"
+            " E-66)",
+        ),
         "operation": ("entity", "one per operation of a session"),
+        "review_claim": (
+            "entity",
+            "one per review comment operation the hub accepted (ADR-1145); a released claim stays with its operation",
+        ),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (
@@ -402,7 +434,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "GitHub's webhook deliveries, routed fields only, about one row per CI job (ADR-798 addendum 1, E-66)",
         ),
-        "github_delivery_count": ("record", "GitHub's deliveries per UTC day: received by event, refused by reason"),
+        "github_delivery_count": (
+            "record",
+            "GitHub's deliveries per UTC day: received by event, refused by reason, stored ones whose hand-off failed"
+            " by event (handoff_failed)",
+        ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-board-view.response.json",
+  "title": "GET /v1/orgs/{org}/boards/{board}/view response",
+  "description": "The board the hub computes over the tasks of its topic the caller reads: its live columns by position with their first ten cards by rank, their counts and WIP marks; summary: the number of cards and per category; readers: the per-reader parts of every card; lanes and lanes_total: the first ten lanes and the number of all, only for a board with a swimlane.",
+  "type": "object",
+  "properties": {
+    "board": {
+      "$ref": "objects.json#/$defs/board"
+    },
+    "columns": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/board_view_column"
+      },
+      "maxItems": 10
+    },
+    "summary": {
+      "$ref": "objects.json#/$defs/board_summary"
+    },
+    "readers": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/task_reader"
+      },
+      "maxItems": 100
+    },
+    "lanes": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/board_lane"
+      },
+      "maxItems": 10
+    },
+    "lanes_total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "board",
+    "columns",
+    "summary",
+    "readers"
+  ],
+  "additionalProperties": false
+}

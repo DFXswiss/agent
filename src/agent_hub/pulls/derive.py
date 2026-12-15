@@ -12,6 +12,10 @@ only runs and statuses). A row's result is its conclusion, `pending` while it ha
 
 The counts (`ci_counts`) are the rows per result, for example `{"success": 4, "pending": 1}`.
 
+Only the newest run of a name counts (`counted_results`): a check run whose name a run with a higher GitHub ID (a
+re-run) also carries, in the same workflow or where either row's workflow is unknown (`''`, a run the webhook hand-off
+stored), is left out. Runs of one name in two named workflows both count. A commit status is one row per context.
+
 **The derived fields** (`derive`), in the order of ADR-1035 section 6 as ADR-1137 section 5 amends it:
 
 - `release`: the head branch is `develop` or `staging`;
@@ -29,12 +33,39 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import NamedTuple, TypeGuard
 
 FAILURE = frozenset({"failure", "timed_out", "cancelled", "action_required", "startup_failure", "error"})
 SUCCESS = frozenset({"success", "neutral", "skipped"})
 RELEASE_HEADS = frozenset({"develop", "staging"})
 ROLLUP_KINDS = ("check_run", "status")
 PENDING = "pending"
+
+
+class CheckRow(NamedTuple):
+    """The fields of a row of `hub.core_check` the rollup reads."""
+
+    kind: str
+    workflow: str
+    name: str
+    github_id: int
+    conclusion: str | None
+
+
+def _superseded(row: CheckRow, other: CheckRow) -> bool:
+    return (
+        row.kind == other.kind == "check_run"
+        and row.name == other.name
+        and other.github_id > row.github_id
+        and (row.workflow == other.workflow or "" in (row.workflow, other.workflow))
+    )
+
+
+def counted_results(rows: Iterable[CheckRow]) -> list[str | None]:
+    """The results of the rows of one head that count in the rollup: every row but a run a newer run of its name
+    supersedes (module docstring)."""
+    found = list(rows)
+    return [row.conclusion for row in found if not any(_superseded(row, other) for other in found)]
 
 
 def rollup(results: Iterable[str | None]) -> tuple[str, dict[str, int]]:
@@ -131,10 +162,37 @@ def derive(facts: Facts, counting_base: str | None, *, one_review: bool = False)
         pull_class = "merge_ready"
     else:
         pull_class = "waiting"
-    counted = not release and counting_base is not None and facts.base == counting_base
-    return Derived(pull_class, counted, merge_ready, release, on1, on2)
+    return Derived(pull_class, counts(facts.base, facts.head, counting_base), merge_ready, release, on1, on2)
+
+
+def counts(base: str, head: str, counting_base: str | None) -> bool:
+    """`counted` of a pull request into `base` from `head`: no release pull request, and into the repository's
+    counting base (None while the hub knows none: nothing is counted)."""
+    return head not in RELEASE_HEADS and counting_base is not None and base == counting_base
 
 
 def counting_base(branches: Iterable[str], default_branch: str | None) -> str | None:
     """`develop` where the repository lists it, else its default branch (ADR-1035 section 6, the counting rule)."""
     return "develop" if "develop" in set(branches) else default_branch
+
+
+def storable(value: object) -> TypeGuard[str]:
+    """A text PostgreSQL stores: valid UTF-8 (no lone surrogate, which JSON allows) and no NUL character - the same
+    rule for every writer of GitHub's text (webhook hand-off and reader)."""
+    if not isinstance(value, str) or "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def change_value(value: object) -> str | None:
+    """The text of an old or new value of a `hub.core_pull_change` row, the same for every writer (webhook hand-off
+    and reader): None stays None, a boolean is `true` or `false`, anything else its `str`."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)

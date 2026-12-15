@@ -181,6 +181,7 @@ def test_other_types_ignore_the_facts_and_need_none(ops: Ops) -> None:
     _task, session = ops.session()
     assert decide(ops, session, "github.comment", None)[1] == {"state": "accepted"}
     assert decide(ops, session, "github.comment", BLOCKED)[1] == {"state": "accepted"}
+    assert decide(ops, session, "github.get_issue", None)[1] == {"state": "accepted"}
 
 
 def test_the_facts_come_only_with_a_registration_that_passed_the_local_checks(ops: Ops) -> None:

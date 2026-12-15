@@ -14,7 +14,8 @@
 - `POST /volume/subscriptions {"user_id"}`: what the Claude subscriptions of the joined user need at volume, after the
   user's own client wrote the records (`web/e2e/volume/fixtures.ts`; a record is sealed under its owner's credential
   key, which this process never holds): their readings, the usage per person and session, and the subscriptions of
-  another owner (the founder) shared with the volume org (`subscriptions`).
+  another owner (the founder) shared with the volume org (`subscriptions`), and the limits of the user's first own
+  subscription with the observations that made them (`limits`, SUB-LIMITS).
 - `POST /volume/live {"seconds", "rate"}`: live load for `seconds` - session events of the live sessions (in other
   tasks of the big workgroup), about `rate` per second in total, stored and announced like the outbox does.
 
@@ -117,22 +118,28 @@ COUNTS: dict[str, int] = {
     "subscription_sessions": 300,
     "subscription_people": 5,
     "founder_subscriptions": 12,
+    "subscription_limits": 300,
     "fleet_devices": 4,
     "fleet_vms": 235,
     "fleet_orgs": 6,
     "vault_items": 24,
     "direct_messages": 40,
     "monitors": 120,
+    "core_pulls": 120,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
 with about 3 300 membership-log entries does not finish within 5 minutes (decisions/KOR-35.md section 7). The
-subscriptions and the fleet are the sizes of the calm pages (ADR-796; decisions/KOR-35.md section 20). `vault_items`:
-the items of the joined user's personal vault collection (ADR-904 S1e), more than the landing page and the first window
-of its full list show; they are sealed under the user's credential key, which this process never holds, so the user's
-own side writes them (`web/e2e/volume/fixtures.ts` `ownVaultItems`) - the seed only names the count.
+subscriptions and the fleet are the sizes of the calm pages (ADR-796; decisions/KOR-35.md section 20).
+`subscription_limits`: the limits of the joined user's first own subscription (SUB-LIMITS), several pages of its page
+"Refusals and limits". `vault_items`: the items of the joined user's personal vault collection (ADR-904 S1e), more
+than the landing page and the first window of its full list show; they are sealed under the user's credential key,
+which this process never holds, so the user's own side writes them (`web/e2e/volume/fixtures.ts` `ownVaultItems`) -
+the seed only names the count.
 `direct_messages`: the long messages of the founder to a joined user (ADR-1050), one conversation of more than ten
-messages, written when the user has joined (`joined`), since they are sealed to the user's key."""
+messages, written when the user has joined (`joined`), since they are sealed to the user's key.
+`core_pulls`: the core pull requests of the big task (TASK-GLANCE), more than the hub's cap of 100 of the task at a
+glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred."""
 FLEET_ONLINE = 3
 """How many of the further devices of the fleet are online (the volume device itself stays offline)."""
 FLEET_SAMPLE_SECONDS = 20.0
@@ -471,6 +478,8 @@ class Seeder:
         lap("log queries")
         self.monitors(org, tasks, counts["monitors"])
         lap("monitors")
+        self.core_pulls(org, tasks[0], counts["core_pulls"])
+        lap("core pulls")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -1137,6 +1146,55 @@ class Seeder:
                 ],
             )
 
+    def core_pulls(self, org: Org, task: str, count: int) -> None:
+        """`count` pull requests of a core repository linked to the big task (TASK-GLANCE; the glance lists at most
+        100): every third one merged with its stages on `staging` (reached) and `main` (outstanding), the others open,
+        as the pull reader of ADR-1137 and the job `glance.stages` write them - rows without content, inserted directly
+        like the tasks themselves."""
+        start = now() - timedelta(days=1)
+        repo = str(uuid7())
+        sha = "a" * 40
+        pulls: list[tuple[Any, ...]] = []
+        links: list[tuple[Any, ...]] = []
+        stages: list[tuple[Any, ...]] = []
+        for number in range(1, count + 1):
+            at = start + timedelta(minutes=number)
+            merged = number % 3 == 0
+            pulls.append(
+                (
+                    str(uuid7()), org.id, repo, number, f"Volume pull request {number}", "volume", False,
+                    "merged" if merged else "open", f"feature-{number}", sha, at, at, at if merged else None,
+                    at if merged else None, "waiting",
+                )
+            )  # fmt: skip
+            links.append((str(uuid7()), org.id, repo, number, task, str(uuid7()), at))
+            if merged:
+                stages.append((str(uuid7()), org.id, repo, number, "staging", "reached", "ancestor", at, sha, at))
+                stages.append((str(uuid7()), org.id, repo, number, "main", "outstanding", None, None, None, at))
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)"
+                " VALUES (%s, %s, 'dfxswiss/agent', %s, 'ok', 60)",
+                (repo, org.id, start),
+            )
+            cursor.executemany(
+                "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head,"
+                " head_sha, created_at, updated_at, merged_at, closed_at, class, counted, merge_ready, release,"
+                " read_at, written_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'develop', %s, %s, %s, %s, %s, %s, %s,"
+                " true, false, false, %s, 'reconcile')",
+                [(*pull, start) for pull in pulls],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, 'created', 'operation', %s)",
+                links,
+            )
+            cursor.executemany(
+                "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
+                " carrier_sha, checked_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                stages,
+            )
+
     def platform_invites(self, count: int) -> None:
         """Open platform invitations at the list cap (one platform-log append)."""
         expires = format_time(now() + EXPIRES)
@@ -1618,7 +1676,56 @@ class Seeder:
                 sessions,
             )
             cursor.executemany(USAGE_UPSERT, usage)
-        return {"own": len(own), "shared": len(shared), "sessions": len(sessions), "people": len(people)}
+            limited = self.limits(cursor, own[:1], [row[0] for row in sessions], counts["subscription_limits"], at)
+        return {
+            "own": len(own),
+            "shared": len(shared),
+            "sessions": len(sessions),
+            "people": len(people),
+            "limits": limited,
+        }
+
+    LIMIT_KINDS = (
+        ("blocked", "401"),
+        ("deferred", "429"),
+        ("exhausted", "429"),
+        ("refused_model", "model_not_in_plan"),
+    )
+    """The limits of the data set with the status of the observation that made each (`agent_hub.models.limits`)."""
+
+    def limits(self, cursor: Any, records: Sequence[UUID], sessions: Sequence[str], count: int, at: datetime) -> int:
+        """`count` limits of the first of `records` made by the sessions in turn, one a minute back from `at`, each with
+        the observation that made it - as `agent_hub.models.limits.observe` keeps them (rows without content) - and
+        every fifth a refusal of the runner's own check without one; the older half ended. The number made."""
+        assert self.org is not None
+        assert self.device is not None
+        if not records or not sessions:
+            return 0
+        record, org, device = str(records[0]), self.org.id, self.device.id
+        limited, observed = [], []
+        for index in range(count):
+            made, session = at - timedelta(minutes=index + 1), sessions[index % len(sessions)]
+            kind, status = ("runner_refused", None) if index % 5 == 4 else self.LIMIT_KINDS[index % 4]
+            until = None if kind == "blocked" else made + timedelta(minutes=5)
+            ended = made + timedelta(minutes=2) if index >= count // 2 and kind == "blocked" else None
+            model = "model-x" if kind == "refused_model" else None
+            limited.append(
+                (str(uuid7()), record, kind, model, "1", made, until, ended, org, session, device, made,
+                 "unreadable" if status is None else None)
+            )  # fmt: skip
+            if status is not None:
+                observed.append((str(uuid7()), session, 1, org, device, record, status, model, kind, made, made))
+        cursor.executemany(
+            "INSERT INTO hub.access_limit (id, access_key, kind, model, identity, at, until, ended_at, org_id,"
+            " session_id, device_id, created_at, reason) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            limited,
+        )
+        cursor.executemany(
+            "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, model,"
+            " effect, at, received_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            observed,
+        )
+        return count
 
     def founder_subscriptions(self, connection: Connection, count: int, at: datetime) -> list[UUID]:
         """`count` subscriptions of the founder shared with the volume org, with their readings (once: the founder's

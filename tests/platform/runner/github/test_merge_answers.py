@@ -89,12 +89,12 @@ def pull(base: object = "develop", head: object = "feature", repo: object = REPO
 
 
 NAMES = {"release_bases": ["staging", "main"], "release_heads": ["develop", "staging", "main"]}
-DESIRED = {"limits": {"api": 3, **NAMES}}
+DESIRED = {"limits": {"api": 4, **NAMES}}
 """A hub that names the release branches and takes `merge_release` (`agent_hub.operations.device_state`)."""
 
 
 def hub_decides(r: R10) -> None:
-    """The hub's own rule on each registration (`agent_hub.operations.releases.refusal`, check H3b)."""
+    """The hub's own rule on each registration (`agent_hub.operations.releases.refusal`, check H3c)."""
     original = r.ok.hub.handle
 
     def handle(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:

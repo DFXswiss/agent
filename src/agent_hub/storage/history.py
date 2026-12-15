@@ -371,6 +371,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 events="UPDATE",
                 suffix="history_tree",
             ),
+            # the rank (ADR-906 section 3): a move, a move of many and a spread overwrite it; every overwrite is kept
+            Kept((("task", "id"),), ("id",), watched=("rank",), events="UPDATE", suffix="history_rank"),
             # the two time estimates (ADR-906 section 9): overwritten by the fields route and by a work log or its
             # void that changes the remaining estimate; every overwrite is kept (20261214072516_work_logs)
             Kept(
@@ -392,6 +394,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "issue_type": (Kept(ORG, ("id",)),),
         "topic_type": (Kept(ORG, ("id",)),),
         "task_key": (Kept(ORG, ("topic_id", "number")),),
+        # --- the boards of a topic (ADR-906 section 3): a board and a column are archived, a status leaves a column by
+        # an ended row - never deleted ---
+        "board": (Kept(ORG, ("id",)),),
+        "board_column": (Kept(ORG, ("id",)),),
+        "board_column_status": (Kept(ORG, ("id",)),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
         "monitor": (
@@ -446,9 +453,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
-        # Mac bookings (ADR-1106, 20261214091252_mac_booking): a request extends the end, the start moves the minimum
-        # period, a member's end overwrites the end (macbooking/store.py)
-        "mac_booking": (Kept(WG, ("id",), watched=("state", "minimum_until", "ends_at", "ended_at", "ended_by")),),
+        # Mac bookings (ADR-1106, 20261214091252_mac_booking, 20261214170512_mac_booking_duration): a request extends
+        # the end and the longest requested duration, the start moves the minimum period and the end, a member's end
+        # overwrites the end (macbooking/store.py)
+        "mac_booking": (
+            Kept(
+                WG,
+                ("id",),
+                watched=("state", "minimum_until", "ends_at", "ended_at", "ended_by", "duration_minutes"),
+            ),
+        ),
         "milestone_pr": (Kept(WG, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_task": (Kept(TASK, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_item": (Kept(ORG, ("id",), watched=("position", "done_at", "done_by", "ended_at", "ended_by")),),
@@ -475,9 +489,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # `core_pull_change` and `core_pull_task` are append-only
         "core_repo": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
-        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq")),),
+        # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed)
+        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq", "claimed")),),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
+        # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
+        # keeps nothing; `core_pull_revert` is append-only
+        "core_pull_stage": (Kept(ORG, ("id",), bumped=("checked_at", "branch_sha")),),
         # agent combinations (ADR-1027, 20261212110500_agent_combinations): a task's combination never changes (its
         # trigger refuses it) and goes only with its task; a workgroup's default is overwritten by an admin
         # (agents/defaults.py)
@@ -535,6 +554,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
+        "metric_rollup_2h": (
+            "3c",
+            "the sums of the 5-minute rollups of a two-hour bucket, replaced only by their recomputation; the rollups"
+            " are in metric_rollup and metric_rollup_removed (monitoring.rollup.COARSE_FILL)",
+        ),
+        "device_capacity_step": (
+            "3c",
+            "a device's averaged CPU and memory per chart step, replaced only by their recomputation; the rollups are"
+            " in metric_rollup and metric_rollup_removed (monitoring.rollup.STEP_FILL)",
+        ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_device": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
@@ -583,6 +612,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261210111730_central_executor, operations/register.py)",
         ),
         "session_ping": ("kept", "never deleted; a delivered ping keeps delivered_at"),
+        "review_claim": (
+            "kept",
+            "never deleted; released_at is set once when its operation fails or expires (ADR-1145,"
+            " 20261214181503_review_claims, operations/reviews.py)",
+        ),
         "device_request": ("kept", "never deleted; its state moves forward"),
         "device_response": ("kept", "never deleted or changed"),
         "device_enrollment": ("kept", "never deleted; certified_at is set once"),
@@ -614,6 +648,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261212121117_repo_overview)",
         ),
         "repo_change": ("kept", "never deleted or changed: the writer may only insert (20261212121117_repo_overview)"),
+        "core_pull_ignore": (
+            "kept",
+            "never deleted; a removal sets removed_at and removed_by once, audited pull_ignore.remove, ignoring again"
+            " adds a row (20261214222314_core_pull_ignore)",
+        ),
         "task_watcher": (
             "kept",
             "never deleted; ending a watch sets ended_at and ended_by once, watching again adds a row, and every"
@@ -758,8 +797,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "access_limit": (
             "kept",
-            "never deleted; ended_at is set once by a newer fact (a reading, a new login), a new limit adds a row"
-            " (20261210100510_access_limits, models/limits.py)",
+            "never deleted; ended_at is set once by a newer fact (a reading, an answered request, a new login) with the"
+            " fact in ended_by, a new limit adds a row (20261210100510_access_limits,"
+            " 20261214163844_access_limit_ended_by, models/limits.py)",
         ),
     }
 )

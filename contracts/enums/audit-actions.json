@@ -806,6 +806,14 @@
       "group": "read"
     },
     {
+      "action": "read.monitoring.capacity",
+      "group": "read"
+    },
+    {
+      "action": "read.monitoring.runner_usage",
+      "group": "read"
+    },
+    {
       "action": "read.notifications",
       "group": "read"
     },
@@ -1003,6 +1011,10 @@
     },
     {
       "action": "read.device.pr_watch",
+      "group": "read"
+    },
+    {
+      "action": "read.device.core_repos",
       "group": "read"
     },
     {
@@ -1390,6 +1402,10 @@
       "group": "read"
     },
     {
+      "action": "read.subscription.limits",
+      "group": "read"
+    },
+    {
       "action": "read.device.subscription",
       "group": "read"
     },
@@ -1463,6 +1479,10 @@
     },
     {
       "action": "read.task.monitor",
+      "group": "read"
+    },
+    {
+      "action": "read.task.glance",
       "group": "read"
     },
     {
@@ -1678,6 +1698,34 @@
       "group": "read"
     },
     {
+      "action": "read.org.pulls_summary",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pulls",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_changes",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_ignores",
+      "group": "read"
+    },
+    {
+      "action": "pull_ignore.add",
+      "group": "pull_ignore"
+    },
+    {
+      "action": "pull_ignore.remove",
+      "group": "pull_ignore"
+    },
+    {
       "action": "host.use",
       "group": "operation"
     },
@@ -1831,6 +1879,46 @@
     },
     {
       "action": "read.org.topic.key",
+      "group": "read"
+    },
+    {
+      "action": "board.put",
+      "group": "settings"
+    },
+    {
+      "action": "board.archive",
+      "group": "settings"
+    },
+    {
+      "action": "board.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "board.remap",
+      "group": "settings"
+    },
+    {
+      "action": "task.rank",
+      "group": "task"
+    },
+    {
+      "action": "read.org.topic.boards",
+      "group": "read"
+    },
+    {
+      "action": "read.org.board",
+      "group": "read"
+    },
+    {
+      "action": "read.org.board.view",
+      "group": "read"
+    },
+    {
+      "action": "read.org.board.column.cards",
+      "group": "read"
+    },
+    {
+      "action": "read.org.board.lanes",
       "group": "read"
     }
   ]

@@ -1859,6 +1859,18 @@
       "action": "Starte den Task noch einmal: Der nächste Versuch legt eine neue VM an und macht beim letzten Checkpoint weiter."
     }
   },
+  "vm_size_invalid": {
+    "en": {
+      "title": "VM size not on offer",
+      "body": "A VM size is a number of CPU cores from the list of sizes on offer; RAM and disk follow from the cores.",
+      "action": "Choose one of the sizes the form offers and save again."
+    },
+    "de": {
+      "title": "Diese VM-Grösse gibt es nicht",
+      "body": "Eine VM-Grösse ist eine Anzahl CPU-Kerne aus der Liste der angebotenen Grössen; RAM und Speicher ergeben sich aus den Kernen.",
+      "action": "Wähle eine der angebotenen Grössen und speichere noch einmal."
+    }
+  },
   "vm_start_failed": {
     "en": {
       "title": "VM did not start",
@@ -1953,6 +1965,18 @@
       "title": "Das Label ci erst nach Review 1",
       "body": "Die Plattform setzt das Label ci auf einen Pull Request erst, wenn ein mängelfreier Review-1-Kommentar seinen aktuellen Head nennt, und nie auf ein Issue. ci zu entfernen oder ein schon gesetztes ci zu behalten ist erlaubt.",
       "action": "Lass ci aus den Labels weg; eine Person setzt es bei Bedarf auf GitHub."
+    }
+  },
+  "review_duplicate": {
+    "en": {
+      "title": "This review is already on the pull request",
+      "body": "The platform posts a Review 1 or Review 2 comment once per head of a pull request. The pull request already holds a review of the same kind for the head it names with the same result: the same number of defects, for Review 2 also the same blocks_merge, or the platform could not read whether it does.",
+      "action": "Post a new review only for a new head or with another result; the message names the existing comment."
+    },
+    "de": {
+      "title": "Dieser Review steht schon im Pull Request",
+      "body": "Die Plattform postet einen Review-1- oder Review-2-Kommentar einmal je Head eines Pull Requests. Der Pull Request hat für den Head, den er nennt, schon einen Review derselben Art mit demselben Ergebnis: derselben Zahl an Mängeln, bei Review 2 auch demselben blocks_merge, oder die Plattform konnte nicht lesen, ob er einen hat.",
+      "action": "Poste einen neuen Review nur für einen neuen Head oder mit einem anderen Ergebnis; die Meldung nennt den bestehenden Kommentar."
     }
   },
   "mode_needs": {

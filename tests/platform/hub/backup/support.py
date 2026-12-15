@@ -244,10 +244,12 @@ class Estate:
         writer, device, wg, org = scene.writer, scene.device, scene.wg, scene.org
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
-        repo_watch, repo_item, core_repo = new_id(), new_id(), new_id()
+        repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
-        milestone = new_id()
+        board, board_column = new_id(), new_id()
+        milestone, mac_booking = new_id(), new_id()
+        mac_end = now + timedelta(hours=24)
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
             (
@@ -370,6 +372,21 @@ class Estate:
                 " VALUES (%s, 1, %s, %s, %s, %s)",
                 (keyed_topic, self.task, org, now, now),
             ),
+            # a board of a topic with a column and the status it shows (ADR-906 section 3)
+            (
+                "INSERT INTO hub.board (id, org_id, topic_id, mode, swimlane, position, created_by, created_at,"
+                " updated_by, updated_at) VALUES (%s, %s, %s, 'kanban', 'none', 0, %s, %s, %s, %s)",
+                (board, org, keyed_topic, writer.id, now, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.board_column (id, board_id, org_id, position, wip_max) VALUES (%s, %s, %s, 0, 5)",
+                (board_column, board, org),
+            ),
+            (
+                "INSERT INTO hub.board_column_status (id, board_id, column_id, org_id, category, added_at)"
+                " VALUES (%s, %s, %s, %s, 'todo', %s)",
+                (new_id(), board, board_column, org, now),
+            ),
             (
                 # the writer's pin of the task (ADR-715)
                 "INSERT INTO hub.task_pin (id, user_id, task_id, org_id, pinned_at) VALUES (%s, %s, %s, %s, %s)",
@@ -415,7 +432,13 @@ class Estate:
                 " counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7, 'Fix a typo', 'someone',"
                 " false, '{bug,\"needs review\"}', 'open', 'develop', 'fix-typo', %s, %s, %s, 'REVIEW_REQUIRED',"
                 " 'clean', %s, 'waiting', true, false, false, %s, 'reconcile')",
-                (new_id(), org, core_repo, "b" * 40, now, now, "b" * 40, now),
+                (core_pull, org, core_repo, "b" * 40, now, now, "b" * 40, now),
+            ),
+            (
+                # the writer ignores that pull request in their own reads (ADR-1035 amendment 1)
+                "INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (new_id(), org, writer.id, core_pull, now),
             ),
             (
                 "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
@@ -437,6 +460,17 @@ class Estate:
                 "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
                 " VALUES (%s, %s, %s, 7, %s, 'title', %s)",
                 (new_id(), org, core_repo, self.task, now),
+            ),
+            (
+                # the stage the merged pull request reached and the pull request that reverted it (TASK-GLANCE)
+                "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
+                " carrier_sha, checked_at) VALUES (%s, %s, %s, 7, 'staging', 'reached', 'ancestor', %s, %s, %s)",
+                (new_id(), org, core_repo, now, "c" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_pull_revert (id, org_id, repo_id, number, by_number, found_at)"
+                " VALUES (%s, %s, %s, 7, 8, %s)",
+                (new_id(), org, core_repo, now),
             ),
             (
                 # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
@@ -542,6 +576,28 @@ class Estate:
                 " VALUES (%s, %s, %s, true, 'open', %s)",
                 (operation, milestone, new_id(), now),
             ),
+            # a dedicated Mac the workgroup booked by a session's request, active for its minimum, held by the task's
+            # session through a member's assignment (ADR-1106, migration 20261214091252_mac_booking)
+            (
+                "INSERT INTO hub.mac_booking (id, org_id, wg_id, device_id, operation_id, state, minimum_hours,"
+                " created_at, started_at, minimum_until, ends_at, minimum_charged)"
+                " VALUES (%s, %s, %s, %s, %s, 'active', 24, %s, %s, %s, %s, true)",
+                (mac_booking, org, wg, device.id, operation, now, now, mac_end, mac_end),
+            ),
+            (
+                "INSERT INTO hub.mac_booking_holder (id, booking_id, seq, session_id, task_id, assigned_by,"
+                " assigned_at) VALUES (%s, %s, 1, %s, %s, %s, %s)",
+                (new_id(), mac_booking, self.session, self.task, writer.id, now),
+            ),
+            (
+                # the vCPU time of the workgroup's VM while no session held it, per UTC hour (ADR-1085 D15, migration
+                # 20261214122510_unheld_cost_hour)
+                "INSERT INTO hub.unheld_cost_hour (hour, device_id, bearer_kind, bearer_id, org_id, wg_id, vm_id,"
+                " vm_kind, vm_class, resource, price_id, quantity)"
+                " VALUES (to_timestamp(floor(extract(epoch FROM %s::timestamptz) / 3600) * 3600), %s, 'workgroup', %s,"
+                " %s, %s, 'vm-0000000a', 'session', 'M6', 'vcpu', 1, 60000)",
+                (now, device.id, str(wg), org, wg),
+            ),
             (
                 # a CI check the device handed away that ended, kept with its outcome (ADR-631 section 8, E-66)
                 "INSERT INTO hub.ci_handover (id, org_id, wg_id, task_id, session_id, source_id, target_id,"
@@ -553,6 +609,12 @@ class Estate:
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),
+            ),
+            # the review comment the operation posts, claimed for its pull request and head (ADR-1145)
+            (
+                "INSERT INTO hub.review_claim (operation_id, wg_id, epoch, tag, head, run, defects, created_at)"
+                " VALUES (%s, %s, 1, 'tag-1', %s, 'first', 0, %s)",
+                (operation, wg, "a" * 40, now),
             ),
             # an instruction routed to a child on another device (ADR-631 section 7; any session stands in for it)
             (
@@ -751,6 +813,20 @@ class Estate:
                 " free_vm_slots_avg, reachable, state) VALUES ('device', %s, '2026-11-21T12:00:00Z', %s, 2, 0.25,"
                 " 1.5, true, 'active')",
                 (device.id, device.id),
+            ),
+            # its two-hour sums (migration 20261214200254_metric_rollup_2h): `numeric` written as exact digits
+            (
+                "INSERT INTO hub.metric_rollup_2h (entity_kind, entity_id, ts, device_id, samples, cpu_samples,"
+                " cpu_sum, mem_used_samples, mem_used_sum, mem_limit_samples, mem_limit_sum, cpu_seconds,"
+                " cpu_core_seconds)"
+                " VALUES ('device', %s, '2026-11-21T12:00:00Z', %s, 2, 2, 0.5, 0, NULL, 0, NULL, 30, 7.50)",
+                (device.id, device.id),
+            ),
+            # its averaged CPU and memory per chart step (migration 20261214230136_device_capacity_step)
+            (
+                "INSERT INTO hub.device_capacity_step (device_id, step, ts, cpu_ratio, mem_used_bytes, mem_limit_bytes)"
+                " VALUES (%s, 1800, '2026-11-21T12:00:00Z', 0.25, NULL, 4096.5)",
+                (device.id,),
             ),
             # the community (ADR-069): hub-wide, one row in every table
             (

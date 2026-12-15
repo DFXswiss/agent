@@ -165,7 +165,7 @@ was due, so the idle session looked stuck and was pushed by hand.
 Changed:
 
 - **Shown** - `model.retry` reports its continuation's time to the hub as the item `session_wait` with the cause
-  `model_retry` (only to a hub with `model_fallback.api` 4; `contracts/changes/FIX-02-retry.md`), and `null` once
+  `model_retry` (only to a hub with `model_fallback.api` 4 or more; `contracts/changes/FIX-02-retry.md`), and `null` once
   nothing is due any more (continued, handed over to another continuation, dropped for a prompt, a normal end or a
   give-up).
   The hub keeps it apart from the model-quota and GitHub waits (`hub.session.retry_wait_until`, migration
@@ -189,7 +189,7 @@ Changed:
   used up only through its next quota reading (every 900 s) and the session would move to the next subscription
   much later than before.
   The `access_observation` of a `429` therefore carries the provider's wait (`retry_after`,
-  to a hub with `model_fallback.api` 4), and the hub marks the access used up until `at + retry_after` - at most
+  to a hub with `model_fallback.api` 4 or more), and the hub marks the access used up until `at + retry_after` - at most
   8 days (`limits.LONGEST_WAIT`, the longest limit of a subscription; the wait is the untrusted guest's word, and a
   later reading that shows the access free ends the mark) - when that is longer than the window (`agent_hub.models.limits`, `hub.access_observation.retry_after`): the hub decides
   again at once, and the next continuation runs on the next subscription.

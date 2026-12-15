@@ -1,0 +1,368 @@
+"""The board the hub computes (ADR-906 section 3; work package WM-05): its columns with their cards, counts and WIP
+marks, its swimlanes, and the full list of one column and of the lanes.
+
+Every figure but one is the hub's over the tasks of the board's topic in the workgroups the caller reads (invariant 2
+of ADR-906 section 12: no card, lane or count tells of a task the caller cannot read), under the same filters for every
+figure of one answer. The one exception is the WIP count of a column (`wip_count`, `over_limit`), which invariant 2
+names: the hub's over all tasks of the column, the same for every reader.
+
+- **The status a task stands in** is the one the stored configuration gives it (`hub.board_status_key`, the twin of
+  `agent_hub.workflows.store.final_status`): a task whose status goes and that waits for the job `workflows.moves`
+  stands where its move takes it. A task stands in the column whose map shows its status; a task whose status no live
+  column shows is not on the board.
+- **A column** answers its status keys, its WIP limit, `count` - the hub's number of its cards for this reader under
+  the request's filters -, `wip_count` - the hub's number of all tasks of the topic in the column, in every workgroup
+  and without the request's filters (`_wip`) - and `over_limit`, true when `wip_count` is above the limit: a mark,
+  never a refusal (a status change applies whatever a board's limit says), the same for every reader. `wip_count`
+  tells a number and never a card, key, title or field of a task the reader cannot read. `cards` are the first `CARDS`
+  cards of the column by rank, each a task row, with the per-reader parts beside them (`readers`).
+- **Swimlanes** (the board's `swimlane`): `assignee` (a user ID), `epic` (the task's epic, derived from its parents
+  when it is asked - an epic the caller reads, since a tree lives in one workgroup), `urgency` (a code), or `none`. A
+  card without a value is in the lane `none`. The lanes are ordered by their number of cards, largest first, then by
+  key, the lane `none` last; the view answers the first `LANES` and the number of all (`lanes_total`), the lanes route
+  every lane page by page. `lane` filters the view and a column to one lane.
+- **The query** (`query`, `tz`: the hub part of a query of ADR-906 section 6, as the task list takes it) filters every
+  figure but the WIP count; an order of the query is refused (`400 request_invalid` at `/query/order`): a board is
+  ordered by rank.
+
+A statement that takes longer than the query core allows is stopped (`agent_hub.tasks.query.bounded`).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.attention.read import readable_workgroups
+from agent_hub.attention.store import with_attention
+from agent_hub.boards import store
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.errors import HubError
+from agent_hub.orgs import rights
+from agent_hub.sessions import rows
+from agent_hub.tasks import query as task_query
+from agent_hub.tasks import reader
+from agent_hub.tasks.fields import URGENCIES
+
+Connection = psycopg.Connection[Any]
+CARDS = 10
+"""The cards of one column in the view."""
+LANES = 10
+"""The lanes in the view."""
+PAGE_DEFAULT, PAGE_MAX = 50, 200
+"""The cards of a column and the lanes one page of their list answers by default and at most."""
+NO_VALUE = "none"
+"""The key of the lane of the cards without a value."""
+CURSOR_MAX = 256
+LANE_SQL = {
+    "assignee": "t.assignee_id::text",
+    "urgency": "t.urgency",
+    "epic": "(SELECT CASE WHEN hub.task_level(p.issue_type, p.type_id) = 'epic' THEN p.id ELSE p.parent_id END"
+    " FROM hub.task p WHERE p.id = t.parent_id)::text",
+}
+"""The key of a card's lane per swimlane (`none`: no lanes)."""
+
+
+@dataclass(frozen=True)
+class Asked:
+    """The filters of a request: the lane (None: all), the condition of the query's hub part."""
+
+    lane: str | None = None
+    where: tuple[list[str], list[Any]] = ([], [])
+
+
+def _invalid(pointer: str) -> HubError:
+    return HubError("request_invalid", detail={"pointers": [pointer]})
+
+
+def check_lane(swimlane: str, lane: str | None) -> str | None:
+    """`lane` of a request for a board of `swimlane`: `none` or a value of the swimlane's kind - an urgency code, or an
+    ID in its canonical form of 36 lower-case characters (`400 request_invalid` at `/lane` otherwise, an ID in upper
+    case too, and for a board without lanes)."""
+    if lane is None:
+        return None
+    if swimlane == store.NO_LANE:
+        raise _invalid("/lane")
+    if lane == NO_VALUE:
+        return lane
+    if swimlane == "urgency":
+        if lane not in URGENCIES:
+            raise _invalid("/lane")
+        return lane
+    try:
+        if str(UUID(lane)) != lane:
+            raise ValueError("no ID in its canonical form")
+    except ValueError:
+        raise _invalid("/lane") from None
+    return lane
+
+
+def _keys(board: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The live columns' `(column IDs, status keys)` of a board, one pair per key."""
+    columns: list[str] = []
+    keys: list[str] = []
+    for column in board["columns"]:
+        if column["archived_at"] is None:
+            for key in column["statuses"]:
+                columns.append(column["column_id"])
+                keys.append(key)
+    return columns, keys
+
+
+def _cards(board: dict[str, Any], readable: Sequence[UUID], asked: Asked) -> tuple[str, list[Any]]:
+    """The statement of the board's cards (`id`, `rank`, `column_id`, `lane`, `category`) under the request's
+    filters."""
+    columns, keys = _keys(board)
+    lane = LANE_SQL.get(board["swimlane"], "NULL::text")
+    clauses = ["t.topic_id = %s", "t.wg_id = ANY(%s::uuid[])", *asked.where[0]]
+    params: list[Any] = [columns, keys, board["topic_id"], list(readable), *asked.where[1]]
+    if asked.lane == NO_VALUE:
+        clauses.append(f"{lane} IS NULL")
+    elif asked.lane is not None:
+        clauses.append(f"{lane} = %s")
+        params.append(asked.lane)
+    sql = (
+        f"SELECT t.id, t.rank, k.column_id, {lane} AS lane, t.status AS category FROM hub.task t"
+        " JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key)"
+        " ON k.key = hub.board_status_key(t.topic_id, t.status_id, t.status)"
+        f" WHERE {' AND '.join(clauses)}"
+    )
+    return sql, params
+
+
+def _wip(connection: Connection, board: dict[str, Any]) -> dict[str, int]:
+    """The WIP count of each live column (column ID -> number): the hub's over all tasks of the board's topic in the
+    column, in every workgroup and without the request's filters - the same for every reader of the board, the
+    exception of a bound that ADR-906 section 12, invariant 2 names for it. It tells a number, never a task."""
+    columns, keys = _keys(board)
+    found = connection.execute(
+        "SELECT k.column_id, count(*) FROM hub.task t JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key)"
+        " ON k.key = hub.board_status_key(t.topic_id, t.status_id, t.status) WHERE t.topic_id = %s"
+        " GROUP BY k.column_id",
+        (columns, keys, board["topic_id"]),
+    ).fetchall()
+    return {str(column): int(count) for column, count in found}
+
+
+def _rows(connection: Connection, user: UUID, ids: Sequence[UUID]) -> tuple[list[dict[str, Any]], list[Any]]:
+    """The task rows of `ids` in that order, with their attention, and the per-reader parts beside them."""
+    if not ids:
+        return [], []
+    found = {
+        row[0]: row
+        for row in connection.execute(
+            f"SELECT {rows.TASK_COLUMNS} FROM hub.task t WHERE t.id = ANY(%s::uuid[])", (list(ids),)
+        ).fetchall()
+    }
+    tasks = with_attention(connection, [rows.task_row_json(found[task]) for task in ids])
+    return tasks, reader.readers(connection, user, list(ids))
+
+
+def _board(connection: Connection, user: UUID, org: UUID, ref: store.BoardRef) -> tuple[dict[str, Any], list[UUID]]:
+    rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+    return store.resolve(connection, org, ref), readable_workgroups(connection, org, user)
+
+
+def view(
+    connection: Connection, user: UUID, org: UUID, ref: store.BoardRef, *, lane: str | None, where: Any
+) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/boards/{board}/view` (module docstring). `where` answers the query's condition for the
+    workgroups the caller reads (called once)."""
+    board, readable = _board(connection, user, org, ref)
+    asked = Asked(check_lane(board["swimlane"], lane), where(readable))
+    cards, params = _cards(board, readable, asked)
+    with task_query.bounded(connection, True):
+        counts = dict(
+            connection.execute(f"SELECT column_id, count(*) FROM ({cards}) c GROUP BY column_id", params).fetchall()
+        )
+        first = connection.execute(
+            f"SELECT column_id, id FROM (SELECT column_id, id, rank, row_number() OVER"
+            f" (PARTITION BY column_id ORDER BY rank) AS place FROM ({cards}) c) f WHERE place <= %s"
+            " ORDER BY column_id, rank",
+            (*params, CARDS),
+        ).fetchall()
+        categories = dict(
+            connection.execute(f"SELECT category, count(*) FROM ({cards}) c GROUP BY category", params).fetchall()
+        )
+        lanes, total = _lanes(connection, board, cards, params, after=None, limit=LANES)
+        wip = _wip(connection, board)
+    ids = [task for _column, task in first]
+    tasks, readers = _rows(connection, user, ids)
+    by_id = {task["task_id"]: task for task in tasks}
+    per_column: dict[str, list[dict[str, Any]]] = {}
+    for column, task in first:
+        per_column.setdefault(column, []).append(by_id[str(task)])
+    columns = []
+    for column in board["columns"]:
+        if column["archived_at"] is not None:
+            continue
+        load = wip.get(column["column_id"], 0)
+        limit = column["wip_max"]
+        columns.append(
+            {
+                "column_id": column["column_id"],
+                "statuses": column["statuses"],
+                "wip_max": limit,
+                "count": counts.get(column["column_id"], 0),
+                "wip_count": load,
+                "over_limit": limit is not None and load > limit,
+                "cards": per_column.get(column["column_id"], []),
+            }
+        )
+    body: dict[str, Any] = {
+        "board": board,
+        "columns": columns,
+        "summary": {
+            "total": sum(counts.values()),
+            "by_category": {category: categories.get(category, 0) for category in ("todo", "inProgress", "completed")},
+        },
+        "readers": readers,
+    }
+    if board["swimlane"] != store.NO_LANE:
+        body["lanes"], body["lanes_total"] = lanes, total
+    return body
+
+
+def _lanes(
+    connection: Connection,
+    board: dict[str, Any],
+    cards: str,
+    params: list[Any],
+    *,
+    after: tuple[int, int, str] | None,
+    limit: int,
+) -> tuple[list[dict[str, Any]], int]:
+    """A page of the lanes (`{key, count}` in their order, module docstring) after the place `after` (`(empty, -count,
+    key)` of the last lane of the page before), and the number of all lanes."""
+    if board["swimlane"] == store.NO_LANE:
+        return [], 0
+    grouped = f"SELECT lane, count(*) AS n FROM ({cards}) c GROUP BY lane"
+    total = cast(tuple[int], connection.execute(f"SELECT count(*) FROM ({grouped}) g", params).fetchone())[0]
+    page = "" if after is None else " WHERE ((lane IS NULL)::int, -n, COALESCE(lane, '')) > (%s, %s, %s)"
+    found = connection.execute(
+        f"SELECT lane, n FROM ({grouped}) g{page} ORDER BY (lane IS NULL), n DESC, lane LIMIT %s",
+        (*params, *(after or ()), limit),
+    ).fetchall()
+    return [{"key": NO_VALUE if lane is None else lane, "count": count} for lane, count in found], total
+
+
+def encode_cursor(data: dict[str, Any]) -> str:
+    return b64u_encode(canonical(data))
+
+
+def _decode(text: str) -> dict[str, Any]:
+    """The object of a cursor of this module; anything else - of any length - is `400 request_invalid` at `/cursor`."""
+    try:
+        if len(text) > CURSOR_MAX:
+            raise ValueError("too long")
+        data = json.loads(b64u_decode(text))
+        if not isinstance(data, dict) or encode_cursor(data) != text:
+            raise ValueError("not a cursor")
+    except (CryptoError, ValueError, TypeError):
+        raise _invalid("/cursor") from None
+    return data
+
+
+def _card_cursor(connection: Connection, org: UUID, readable: Sequence[UUID], text: str) -> str:
+    """The rank after which the next page of cards starts: the rank the cursor's task - the last card of the page
+    before - holds now. The cursor names that task, never a rank (the rank is hub-internal); a cursor whose task is no
+    task of the organization the caller reads is `400 request_invalid` at `/cursor`."""
+    data = _decode(text)
+    try:
+        task = UUID(data.get("id"))
+        if set(data) != {"id"} or str(task) != data["id"]:
+            raise ValueError("not a cursor")
+    except (ValueError, TypeError, AttributeError):
+        raise _invalid("/cursor") from None
+    held = connection.execute(
+        "SELECT rank FROM hub.task WHERE id = %s AND org_id = %s AND wg_id = ANY(%s::uuid[])",
+        (task, org, list(readable)),
+    ).fetchone()
+    if held is None:
+        raise _invalid("/cursor")
+    return str(held[0])
+
+
+def _lane_cursor(text: str) -> tuple[int, int, str]:
+    data = _decode(text)
+    empty, count, key = data.get("e"), data.get("n"), data.get("k")
+    if (
+        empty not in (0, 1)
+        or type(count) is not int
+        or not 0 < count <= task_query.NUMBER_MAX
+        or not isinstance(key, str)
+    ):
+        raise _invalid("/cursor")
+    return cast(int, empty), -count, key
+
+
+def column_cards(
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    ref: store.BoardRef,
+    column: str,
+    *,
+    lane: str | None,
+    where: Any,
+    cursor: str | None,
+    limit: int,
+) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards`: the cards of one live column by rank, a page after
+    the card `cursor` names (`_card_cursor`), with `total`, the column's count under the same filters (`404 not_found`
+    for a column the board does not show)."""
+    board, readable = _board(connection, user, org, ref)
+    if column not in {found["column_id"] for found in board["columns"] if found["archived_at"] is None}:
+        raise HubError("not_found")
+    asked = Asked(check_lane(board["swimlane"], lane), where(readable))
+    after = None if cursor is None else _card_cursor(connection, org, readable, cursor)
+    cards, params = _cards(board, readable, asked)
+    with task_query.bounded(connection, True):
+        total = cast(
+            tuple[int],
+            connection.execute(f"SELECT count(*) FROM ({cards}) c WHERE column_id = %s", (*params, column)).fetchone(),
+        )[0]
+        page = "" if after is None else " AND rank > %s"
+        found = connection.execute(
+            f"SELECT id, rank FROM ({cards}) c WHERE column_id = %s{page} ORDER BY rank LIMIT %s",
+            (*params, column, *(() if after is None else (after,)), limit + 1),
+        ).fetchall()
+    shown = found[:limit]
+    tasks, readers = _rows(connection, user, [task for task, _rank in shown])
+    more = len(found) > limit
+    return {
+        "tasks": tasks,
+        "readers": readers,
+        "next_cursor": encode_cursor({"id": str(shown[-1][0])}) if more else None,
+        "total": total,
+    }
+
+
+def lanes(
+    connection: Connection, user: UUID, org: UUID, ref: store.BoardRef, *, where: Any, cursor: str | None, limit: int
+) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/boards/{board}/lanes`: every lane of the board with its number of cards, page by page in the
+    view's order (module docstring); `total` the number of all lanes. A board without swimlane answers none."""
+    board, readable = _board(connection, user, org, ref)
+    asked = Asked(None, where(readable))
+    after = None if cursor is None else _lane_cursor(cursor)
+    cards, params = _cards(board, readable, asked)
+    with task_query.bounded(connection, True):
+        found, total = _lanes(connection, board, cards, params, after=after, limit=limit + 1)
+    shown = found[:limit]
+    more = len(found) > limit
+    last = shown[-1] if shown else None
+    following = (
+        encode_cursor(
+            {"e": int(last["key"] == NO_VALUE), "n": last["count"], "k": "" if last["key"] == NO_VALUE else last["key"]}
+        )
+        if more and last is not None
+        else None
+    )
+    return {"lanes": shown, "next_cursor": following, "total": total}

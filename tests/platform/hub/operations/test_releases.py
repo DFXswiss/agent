@@ -1,4 +1,4 @@
-"""U-HUB-operations (ADR-695 addendum of 2026-12-14): check H3b of `POST /v1/device/operations` - the hub refuses a
+"""U-HUB-operations (ADR-695 addendum of 2026-12-14): check H3c of `POST /v1/device/operations` - the hub refuses a
 `github.merge` of a release (a base `staging` or `main`, or a head `develop`, `staging` or `main` of the same repository
 into any base) with `merge_release_base`, on the facts the device names in plaintext (`merge_release`), before anything
 is forwarded to a device; a fact that was not read refuses as well, and a merge without facts is refused with a code
@@ -97,9 +97,9 @@ def test_the_facts_come_only_with_a_merge_that_passed_the_local_checks(ops: Ops)
         )
 
 
-def test_the_hub_names_the_release_branches_with_limits_api_3() -> None:
-    """The runner sends `merge_release` only to a hub with `limits.api` 3, which names the branches it measures against
+def test_the_hub_names_the_release_branches_with_limits_api_4() -> None:
+    """The runner sends `merge_release` only to a hub with `limits.api` 4, which names the branches it measures against
     (`tests/platform/hub/device/test_state.py` reads them in the device state)."""
-    assert API == 3
+    assert API == 4
     assert releases.RELEASE_BASES == ("staging", "main")
     assert releases.RELEASE_HEADS == ("develop", "staging", "main")

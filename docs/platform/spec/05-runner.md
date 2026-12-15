@@ -1124,10 +1124,11 @@ measured resources allow.
 
 #### 3.3.2 Size of a workgroup VM and its change (HOT-32)
 
-**A VM is sized in packages of 1 CPU core and 2 GiB RAM** (owner rule of 2026-12-14, `agent_runner.vm_size`): N = 1..12 packages, so exactly 12 sizes, from 1 CPU / 2 GiB to 12 CPU / 24 GiB.
-The hub owns the size of a workgroup's VMs: its workgroup field `session_vm_cpus` (1-12), sent with every session of the device state as `vm_cpus` (required; an entry without it or with other cores fails the list, `sessions.desired`).
-A new VM of a placement - clone or replacement - has N = `vm_cpus` cores and `2048 * N` MiB RAM; a pool VM has the device's `VM_POOL_CPUS` and is taken only by a placement of that size.
-A new VM made without a placement (the golden switch, the rebuild of a lost VM) keeps the cores of the VM it replaces.
+**A VM is sized in CPU cores by the table of its device's class** (ADR-1085, `contracts/vm/packages.json`, `agent_runner.vm_size`): class M6 offers 1, 2, 4, 8 and 12 cores, class M5 1, 2, 4, 8 and 16; each row names the RAM and the disk of that size.
+The hub owns the size of a workgroup's VMs: its workgroup field `session_vm_cpus`, sent with every session of the device state as `vm_cpus` (required; an entry without it or with no size of any class fails the list, `sessions.desired`), and with the registration answer of a child as `child_vm_cpus` (to a runner that announced `vm.cpus`).
+A new VM of a placement - clone or replacement - has N = `vm_cpus` cores with the RAM and disk of that row of the device's class (a size the class lacks is refused `vm_start_failed` `vm_size_invalid`); a pool VM has the device's `VM_POOL_CPUS` and is taken only by a placement of that size.
+A session whose size the hub named nowhere (not listed, no `child_vm_cpus`) gets only its own or its parent's VM and no new VM (`vm_start_failed` `vm_size_invalid`, logged `vm.placement`).
+A new VM made without a placement (the golden switch, the rebuild of a lost VM) keeps the cores of the VM it replaces when the device's class offers them, else it gets the device's `VM_POOL_CPUS` (`VmManager._kept_cpus`: a VM of a size the class no longer offers, for example 12 cores after the class became M5).
 More need than one VM holds means more VMs, through the room check (§3.3.1) and the device admission (§3.8).
 
 A running VM never changes its size and no running session is ended for a new size (Lima fixes CPUs and RAM at the start, ADR-075 addendum 3).
@@ -2286,6 +2287,11 @@ the relay's part defines.
    (KOR-09).
 4. `prompt_accepted` from the hook → `working`; `prompt_delivery` row `accepted`.
    Prompts for a session are delivered strictly in event order.
+   Each session is delivered by a task of its own (`Deliverer.run_once`: at most one per session, a round waits for
+   them at most 5 s, and the idle suspension leaves a session whose lock another holder has), so a slow session - a
+   resume that starts a VM or restores a checkpoint, a lock a wake or a monitor run holds - holds back only its own
+   prompts, never those of the device's other sessions (2026-12-15: two prompts to idle sessions waited almost five
+   minutes behind another session's round).
    A prompt for a `working` main session is registered with
    the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
    A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
@@ -2438,8 +2444,11 @@ Deltas of different subscriptions are not merged.
   with the reason `device_restart` (a `working` one through `idle`, the only way the hub's state machine leads to
   `suspended`); one in `agent_starting` or `prompt_delivering` fails `device_shutdown` like an interrupted start –
   after the VM reconciliation at the start and in every reconcile.
-  The next prompt of a suspended one, or one that
-  already waits, resumes it like any suspended session (its VM is started again, `--resume`).
+  Such a session is not resumed on its VM: once the VM runs again, the guest finds its pane gone, reports it `failed` with `agent_exited` and refuses every resume of it (`state_conflict`); the runner passes that report on unchanged.
+  The hub decides what follows: a turn the stop cut off is started again by the hub's attempt (ADR-371, addendum of 2026-12-04), a prompt that waits goes to that attempt, and a session whose turn had ended leaves the task waiting like an idle task (ADR-076, addendum of 2026-12-14).
+  Its next prompt, or a conflict notice of the hub's pull request watch, then starts a new main session restored from the task's newest context checkpoint (ADR-072).
+  A due run of the task's monitor starts one as well (ADR-940 section 3), unless a person stopped the session or the monitor itself had started it.
+  No other wake-up starts one yet; the addendum lists the kinds that are open.
 - Task closed → all sessions `stopping` → `stopped`; then the device removes what the task left on it (§6.8,
   ADR-776).
 - What of an ended session stays on the guest (ADR-539, since the full disks of 2026-12-03): the directories, harness
@@ -2721,6 +2730,18 @@ Deltas of different subscriptions are not merged.
   A push or rebase finds its pull request through
   an operation of the same task that names that head and waits up to two days for one; only then another task's
   operation counts, the one nearest in time to the push.
+  Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
+  round with due rows first reads `GET /v1/device/core-repos` (the core organization and its repositories), and a
+  row of an operation of that organization and of a repository on that list (compared in lower case) also carries
+  `pull {repo, number}` in the clear; the hub names both, the device decides nothing (E-76).
+  A row of another organization never carries `pull`, also for a listed repository: its tag stays opaque (ADR-650).
+  An empty list sends every row as before.
+  Without the hub's list - a transport failure or any refusal, also an older hub's `404` - the round sends nothing, one
+  log line names the failure (`pr_involvement_core_repos_retry`, no payload, no repository), and every due row takes
+  the backoff of a failing hub below (its attempts count, never given up); the list is read again only when a row is
+  due again, and the device sets no default (ADR-820 §4, §5).
+  The hub is released before the runners (ADR-027, additive), so an older hub only delays the registrations until its
+  release.
   A failing
   hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
   hour; the waits and the failed attempts are counted apart, each pacing its own backoff
@@ -2933,6 +2954,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   authorised control requests); typing into the pane is no longer forbidden (KONZEPT E-52, §5.4); the person's keys
   reach the pane only through the window's `tmux attach` over SSH (ADR-544, §11.3b), no other API carries keys.
   Latency target pane → browser p95 < 1 s.
+  The chain holds calls of the hub (the outbox push, the live channel); its percentile above 100 ms is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 - History: all chunks are kept as events (full history); the web client replays them (`06-web.md`).
 
 ## 8. Harness
@@ -3277,7 +3299,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   (`hub.access_limit`: the 60 s grace after a provisioning, one session against at most one subscription per 10 min,
   the deferral of 300 s for new placements only; ADR-818 §6).
   A `429` carries the provider's `Retry-After` of the
-  record (`retry_after`) to a hub with `model_fallback.api` 4: a wait longer than the hub's streak window marks the
+  record (`retry_after`) to a hub with `model_fallback.api` ≥ 4: a wait longer than the hub's streak window marks the
   access used up until it ends, so the next continuation runs on the next access at once (FIX-02, 2026-12-11).
   A record the gateway answered itself (`gateway_refusal`, below) goes to the hub as no `access_observation`.
   The runner moves no session to another file; the
@@ -3604,6 +3626,10 @@ what the runner does: it carries the order out and reports facts.
   seq, status, at}` (`model.orders.observed`; with `model_not_in_plan` also `model`); the quota polls (§10.6, §10.8)
   send their readings.
   A record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's `429`, §10.2) is no answer of the provider and goes to the hub as no `access_observation`.
+  A `401`, `403` or `402` of a further subscription also names the record version the session's gateway held when the guest journaled the answer (`record_version`, only to a hub with `model_fallback.api` ≥ 5; ADR-818 §6 amendment 2026-12-14).
+  The runner keeps per session the version of the record its gateway was provisioned with, the wall time of that provisioning and the version of the same record before it (`model.orders.provisioned`, `version_at`); an answer journaled before the provisioning of the current version names the former one.
+  The guest's journal time and the host's provisioning time are two clocks, and a request sent with the former token just before the provisioning and answered after it names the new version: the version is a measurement, not a proof.
+  The runner measures and judges nothing: the hub decides what a refusal of each version means (ADR-818 §6: a refusal of the current version within 180 s of the record's write blocks nothing).
   The streak of 3 `429` within 300 s, the mark of 900 s, the block after `401`/`403`, the
   deferral of 300 s, the 60 s grace after a provisioning, the week of a required model's family (ADR-641 §6), the
   6 h of a refused model and the 120 s of a `402` of a per-device DFX key are applied by the hub (`hub.access_limit`,
@@ -3718,7 +3744,7 @@ what the runner does: it carries the order out and reports facts.
   idle session as interrupted, so it continues the turn with its own sentence when the pause ends (and marks the
   retry handed over, so the turn is not continued twice; the same after a renewal sentence); after a credit pause the
   retry continues the session itself.
-  Towards a hub with `model_fallback.api` 4 the retry reports its time as the
+  Towards a hub with `model_fallback.api` ≥ 4 the retry reports its time as the
   item `session_wait` with the cause `model_retry` and `null` once nothing is due any more (continued, handed over,
   dropped, given up), so the task shows `working/model_retry` ("continues by itself at 14:05") instead of an idle
   session that seems to need a person; that report holds no prompt (FIX-02, later change 2026-12-11).
@@ -4083,6 +4109,7 @@ It ends `ended` (the check passed or was
 given up, the login or the browser session ended), `idle` (120 s without a record of the viewer), `closed`,
 `unpaired` (120 s), `timeout`, `broken` or `unreachable`; `workvm-vnc stop` on every path; final
 `{step:"done", reason}`.
+The hub's remote screen channels, which wait up to 120 s for the other end of the tunnel (`unpaired`), are open calls under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 The password and the key are never logged.
 
 ### 11.3b `terminal.attach` – the person's terminal on a session's pane (ADR-544, KONZEPT E-56)
@@ -4111,6 +4138,7 @@ The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
 upstream_error` when it cannot be read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device
 joins `GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`).
+The hub's terminal channels, which wait up to 120 s for their other end, are open calls under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 Only then it runs
 `agent-guest-attach.sh sshd SESSION ACCESS KEY` in the VM - one `sshd -i` for this connection (its privilege separation
 directory `/run/sshd` made when missing), the forced command `tmux attach` to the session's pane, read-only for `read`

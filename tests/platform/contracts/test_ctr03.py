@@ -35,6 +35,7 @@ SPEC_SSE_FRAMES = (
     " attention"
     " browser_action browser_live"  # 13-work-vm.md section 13.6 (KOR-44)
     " repo_overview"  # ADR-1035: the repository overview of a workgroup changed
+    " pulls"  # ADR-1137 section 7: the stored pull requests of an organization's core repositories changed
     " pr_watch"  # contracts/changes/PR-LIST-OPEN.md: the kept merge state of a link, live
     " direct_message"  # ADR-1050 C6: a new direct message of a conversation
 )
@@ -52,11 +53,13 @@ SPEC_CREDENTIAL_KINDS = (
     "github anthropic_api_key claude_subscription mailbox dfx_debug personal_rules kas"
     " cloudflare_pages"  # ADR-524 (contracts/changes/CFP-01.md)
     " telegram_bot"  # ADR-706
+    " openai_api_key openai_subscription"  # the second agent program's records under CK (owner decision 2026-12-14)
 )
 SPEC_REQUEST_KINDS = (
     "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore process.profile"
     " terminal.attach telegram.link"
-    " model.check model.login"  # ADR-1027: offered only to a central executor
+    " model.check model.login"  # ADR-1027: central executors only, model.login held until the owner decides
+    " program.login"  # the second program's login, routed like claude.login (the owner decision of 2026-12-14)
 )
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {
@@ -148,6 +151,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-1035",  # the reader of the repository overview: its entries and its reports
         "ADR-940",  # the report of a monitor's run and of a delivered wake
         "ADR-1051",  # a central executor's GitHub budgets and the hub's shared view
+        "ADR-1137",  # section 6: the core repositories whose involvement rows name the pull request in the clear
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
@@ -250,6 +254,8 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             # the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
             "type.profile",
             "topic.key",
+            # the names of a board and its columns and its quick filters (ADR-906 section 3)
+            "board.profile",
             # ADR-1049 section 2: no device reads a milestone
             "milestone.profile",
             "milestone.item",

@@ -443,6 +443,12 @@ agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "�
 # exist already (its answer was lost), and the repetition then answers it (`existing: true`) instead of a second one
 agent-platform task show --task <task_id>                        # the task and its chat, decrypted here
 agent-platform task prompt --task <task_id> --text "…"           # a further prompt to its session
+# the same as `task start --text` on a started task: an idle or paused session takes it (resumed when paused), an ended
+# one is followed by a new session that takes it; never send it again because no answer came yet - `diagnose --task`
+# names a prompt an idle or paused session has not taken (prompt_undelivered; one that waits behind a running turn is
+# no finding, nor one a session holds on purpose in a model-quota wait - its state reason or the task's attention
+# record quota_wait/quota_choice - or a credit or budget stop) and the platform moves it
+# on after five minutes
 agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
 agent-platform task create --wg <wg_id> --text "…" --attach attachments/<event_id>/1-photo.jpg   # pass a file on
 agent-platform task prompt --task <task_id> --text "…" --attach <other_task_id>:attachments/<event_id>/2-report.pdf
@@ -454,6 +460,10 @@ agent-platform task wait --task <task_id> [--timeout 600]        # blocks until 
 # the answer is a main session's output, never a subagent's
 # an idle task is waited for up to 300 s more until the main session's final message of its last turn reached the hub
 # timed_out true: the answer may be an older one
+# agent_state and next_action as task show names them; next_action answer or approve: the task waits for a person
+# a task that no longer works and waits for a person's answer returns at once, without the 300 s
+# a prompt still in its queue is waited for there too (prompt_pending), question or not
+# while the task still works with an open question, it is waited for as every task
 agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 
@@ -461,6 +471,16 @@ Every result that names one task carries `url` beside its `task_id`: the link of
 `https://agent.dfx.swiss/o/<org_id>/t/<task_id>`.
 When you report a task to your user - created, captured, started, answered, closed, or a row of a list - give this
 link, never the bare ID.
+
+`task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
+It holds the one state word (`working`, `waiting`, `done`, `failed`) with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
+Its `pulls` are the task's pull requests of the core repositories, newest first, with `pulls_total`.
+Each one names `state` (`draft`, `open`, `merged`, `closed`), `review1` and `review2` (`done`: the review names the current head and reports no defect), `ci` and `mergeable` (`clean`, `conflict`, `unknown`).
+A merged one lists its `stages`: each branch of its repository's release flow (for example `develop`, `staging`, `main`) as `reached`, `outstanding` or `unknown` with its `reason`.
+`outstanding` means the hub knows the change is not in that branch; where it cannot know it, the stage is `unknown` (for example `carrier_unknown`), so never report an unknown stage as missing.
+A stage says only that the change is contained in that branch; the platform does not know a deployment, so never report one from it.
+`release_pull` names the release pull request that carried the change, or the open one that would; `reverted_by` names a merged revert.
+When your user asks whether a pull request exists, what state it is in or whether a change is on `develop`, `staging` or `main`, answer from `glance` and give the task's link.
 The link opens the task for everyone who may read it; a person who is signed out signs in first and lands on the task.
 Prompts and answers are encrypted on this computer; the hub never sees them.
 A task is created even
@@ -573,13 +593,24 @@ agent-platform topic list --org <org_id>
 agent-platform topic create --org <org_id> --name "Payments"
 agent-platform task overview --status todo --urgency high --order urgency
 agent-platform task overview --overview no-agent   # open tasks: working | waiting (a question) | no-agent
+agent-platform task overview --overview stalled    # idle tasks whose agent announced further work of its own
+# `stalled` is read here in the task's chat (the hub cannot), only with `--overview stalled` (task overview and task
+# list; a plain list reads nothing more and carries no `stalled` fields): an idle task that waits for no person and
+# whose last answer ends with its own announcement - "I'll continue once ...", "waiting for ...", "ich warte auf ...",
+# or "once ... passes" / "sobald ... fertig" in a sentence with "I", "we", "ich" or "wir" ("Auto-merge merges it once
+# Review 2 passes." is none; "I'll pick it up when you are ready" or "sobald du/Sie ..." waits on you and is none -
+# a lowercase "ihr"/"sie" is "its"/"their"/"they", not you) - or that left an
+# operation running, carries `stalled` {reason, said, next} (a subagent left over idle is no reason);
+# its next step is `agent-platform task prompt --task <task_id> --text 'continue'`; at most 20 tasks are checked per
+# list, in the list's order (`--order`, newest activity first by default); `stalled_complete` is false when one was
+# left out or a read of its check failed (the list itself never fails for it)
 # the task dashboard: every task you may read in all organizations (or --org / --wg), with the counters per status
 # and urgency (counts, over several organizations summed by the hub); the same filters, --search and --order work
 # for task list --wg|--org
 ```
 
 **Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
-tells them at once (notification, "Waiting for me" on the start page) and they answer on the task's whiteboard or
+tells them at once (notification, "Waiting for me" on "Tasks") and they answer on the task's whiteboard or
 complete the task.
 Read the answer here; never use GitHub comments to reach a person – GitHub carries only review
 findings and decisions about the content of a pull request.
@@ -693,6 +724,28 @@ agent-platform task hierarchy --task SEC-12 --type subtask --parent SEC-3   # --
 agent-platform task children --task SEC-3                            # the children with the hub's progress
 agent-platform task key --key SEC-12                                  # the task a key names, also a former key
 # refused with hub_refused/conflict reason hierarchy: a parent not one level above, a sub-task without a parent
+```
+
+Boards and the rank (ADR-906 §3, behind the same switch).
+Every task has a rank, one order of its organization that
+the backlog, a board column and the children of a task follow; `task rank` moves tasks before or after another one.
+The rank itself is the hub's: the answers show the order (`position`), never a rank.
+A topic without a board has a computed one, `default-<topic_id>`, with one column per status of its workflow.
+A
+board's columns name statuses by category code (`todo`, `inProgress`, `completed`) for the default status of a
+category, else by status ID; names and quick filters are encrypted here.
+
+```sh
+agent-platform board list --org <org_id> --topic <topic_id>           # the boards, or the computed default board
+agent-platform board show --org <org_id> --board <board_id>           # columns, statuses, limits, quick filters
+agent-platform board view --org <org_id> --board default-<topic_id>   # columns, counts, WIP marks, cards by rank
+agent-platform board view --org <org_id> --board <board_id> --column <column_id>   # every card of one column
+agent-platform board save --org <org_id> --topic <topic_id> --name Team --columns '[{"name":"To do","statuses":"todo,inProgress"},{"name":"Done","statuses":"completed"}]'
+agent-platform board save --org <org_id> --board <board_id> --swimlane assignee   # admins; a column left out is archived
+agent-platform board archive --org <org_id> --board <board_id>        # the topic keeps its other boards
+agent-platform board unarchive --org <org_id> --board <board_id>
+agent-platform task rank --task SEC-12 --before SEC-3                 # --task repeated: several, in their new order
+# refused with hub_refused/conflict reason rank: no room in the gap now; run it again
 ```
 
 `task show` prints the fields of the task's topic and its labels.
@@ -870,6 +923,7 @@ agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
 agent-platform wg mac-booking --wg <wg_id>                    # the workgroup's booked Mac (24 h minimum); --book, --assign, --end
+agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48  # a member books it for an agent, 24 to 168 hours
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
@@ -1046,6 +1100,11 @@ pull request, or one nobody reported, such as a person's link) and the task's `l
 `last_change_at`).
 The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
+`task wait` answers with the same `agent_state` and `next_action`.
+A question or an approval of the agent stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
+While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
+A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.
+While the agent still works with the question open, `task wait` waits as for every task and names the two fields once the task settled.
 
 Markdown you write in a repository whose rules ask for it - DFXswiss/agent does (ADR-1040) - has one sentence per line.
 No line is longer than 400 characters, and a table holds short facts only; a table whose cells hold prose is a list with one entry per row.
@@ -1092,11 +1151,12 @@ workgroup's booking: at least 24 hours (Apple's macOS licence, section 3A(ii)), 
 organization, held by one agent of the workgroup at a time.
 An agent's `mac.request` takes the booked Mac from another agent of the workgroup at once, without a new minimum and
 without an erase (the other agent's running jobs end); its `mac.release` gives it back to the workgroup.
-`wg mac-booking --wg` shows the booking (state, minimum period, end, every holder), the agents that can take it and
-the prices; a member with write access books it with `--book <session_id> --hours <24-168>` for an agent of the
-workgroup (`conflict` with `exists` or `no_mac`), gives it to another agent with `--assign <session_id>` (`conflict`
-with `other_device` for an agent on another device), and ends it with `--end <booking_id>` once the 24 hours passed
-(`conflict` with `minimum_not_passed` before); only then is the Mac erased.
+`wg mac-booking --wg` shows the booking (state, minimum period, end, the newest 100 holders and with
+`holders_truncated` whether older ones exist), the agents that can take it and the prices; a member with write
+access books it with `--book <session_id> --hours <24-168>` for an agent of the workgroup (`conflict` with
+`exists` or `no_mac`), gives it to another agent with `--assign <session_id>` (`conflict` with `other_device`
+for an agent on another device), and ends it with `--end <booking_id>` once the 24 hours passed (`conflict` with
+`minimum_not_passed` before); only then is the Mac erased.
 While the booking lives, the workgroup's new sessions start on the device of the booked Mac.
 Its `mac.state` events carry `scope` `workgroup` and, for a move, `reason` `moved`.
 
@@ -1150,14 +1210,20 @@ ask GitHub per repository.
 Open pull requests are those from a feature branch into `develop` (the default branch where
 there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release`.
 A red CI on `develop` or `staging` (`blocked`) blocks every merge there.
-While the hub has the switch off, every `repo`
-command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
+While the hub has the switch off, every `repo overview`
+and `repo watch` command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
+Pull requests of the core repositories you ignore (`repo ignore add`, ADR-1035 amendment 1) leave your own lists,
+counts and changes of the hub's pull request reads (`/v1/orgs/{org}/pulls`), and only yours; these commands need no
+switch.
 
 ```sh
 agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]   # --fields, --class, --author, --no-task, --release
 agent-platform repo watch list --org <org_id>                        # the watched list with the time of each newest read
 agent-platform repo watch add --org <org_id> [--wg <wg_id>] <owner/name>...   # org admins; --wg for a private repository
 agent-platform repo watch remove --org <org_id> <owner/name>         # org admins; what was read stays
+agent-platform repo ignore add --org <org_id> <owner/name>#<n>...    # only for you: out of your lists and counts
+agent-platform repo ignore remove --org <org_id> <owner/name>#<n>... # show them to you again
+agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
@@ -1432,14 +1498,16 @@ scores.
 ```sh
 agent-platform credentials list
 printf '%s' "$KEY" | agent-platform credentials set-api-key
+printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the second agent program's key
+printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # its subscription login's token
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
 agent-platform credentials rotate                                # only when owed; --force always
-agent-platform credentials provider list                            # OpenAI and Gemini access: version, usable (ADR-1027)
-printf '%s' "$KEY" | agent-platform credentials provider set --kind openai_api_key  # sealed to the central executors only
-agent-platform credentials provider check --kind openai_api_key     # the central executor tests it; --request <id>
-agent-platform credentials provider remove --kind openai_api_key
+agent-platform credentials provider list                            # Gemini access: version, usable (ADR-1027)
+printf '%s' "$KEY" | agent-platform credentials provider set --kind google_api_key  # sealed to the central executors only
+agent-platform credentials provider check --kind google_api_key     # the central executor tests it; --request <id>
+agent-platform credentials provider remove --kind google_api_key    # also a kept row of openai_api_key
 agent-platform claude sync                                       # store the local Claude login again (own account only)
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync
@@ -1971,6 +2039,7 @@ agent-platform credentials release-dfx-debug --wg <wg_id>        # only the rele
 The debug sign-in of the DFX API (ADR-110, rule E-31): `--address` is the address of a wallet with the Debug role,
 the signature of the API's sign-in message comes from stdin only, never from the command line; `--api-url` is the
 API's base URL with its version (`https` only).
+Use a wallet whose role is exactly Debug: while the API requires a YubiKey proof for staff roles (switch `hardwareKeyLogin`), the signature of a Support, Compliance, Admin or SuperAdmin wallet gives only an Account token, and the platform holds no YubiKey, so `dfx.debug` answers `upstream_error`.
 The record is sealed under your user's credential key like every credential: the hub, the
 sessions and the VMs never see address, signature or token.
 `--release` (repeatable, workgroup IDs) releases it; a new
@@ -2115,6 +2184,7 @@ agent-platform subscriptions list                                # every Claude 
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
 agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days (per line its points, milestones, held)
+agent-platform subscriptions limits --id <subscription_id>       # every limit the hub made of a refusal or hold-back, the answer (401, 403, 429 ...), what ended it
 agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
 agent-platform subscriptions workspace-hours --org <org_id> --range 24h   # the whole workspace per hour: per person, per access kind (hub's sums)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
@@ -2529,6 +2599,9 @@ agent-platform task prompt --task <task_id> --text "Use PostgreSQL."      # answ
 agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or --decline
 agent-platform task model-consent --task <task_id>                       # quota_choice: continue on DFX access
 ```
+
+While the web client's start page shows net free of DFX Workspace (feature `start_net_free`), its situation view,
+tiles and numbers are reached from "Tasks" instead.
 
 `blocked/quota_wait` waits for model quota and continues by itself at `wait_until` (no agent works on it meanwhile; a
 session waits only while no subscription it may use is usable).

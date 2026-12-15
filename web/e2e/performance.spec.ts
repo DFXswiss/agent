@@ -120,6 +120,8 @@ test('the initial JavaScript of the production build fits its guard', () => {
 test('the first screen is interactive within 3 s with CPU ×4 and Fast 3G', async ({ browser }, info) => {
   const runs: number[] = [];
   for (let run = 0; run < 3; run += 1) {
+    // the spec's own server answers the configuration (`testConfig`, without `features`): the start page of net free
+    // is off by that answer (ADR-1189); no route on `/v1/config`, which would change the measured request
     const context = await browser.newContext(info.project.use as BrowserContextOptions);
     const violations: CspViolation[] = [];
     await context.exposeBinding(CSP_BINDING, (_source, violation: CspViolation) => void violations.push(violation));

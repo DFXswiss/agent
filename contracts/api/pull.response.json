@@ -1,0 +1,671 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pull.response.json",
+  "title": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} response",
+  "description": "body of GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} (03-api.md section 4.20, ADR-1137 section 7): one pull request of a listed core repository with every stored field, its task, the checks of its head and its A38 review comments; each pull request says whether the caller ignores it (ignored, ADR-1035 amendment 1)",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "repo": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+    },
+    "alias": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 300
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "draft": {
+      "type": "boolean"
+    },
+    "labels": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "open",
+        "merged",
+        "closed"
+      ]
+    },
+    "base": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "head": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "merged_by": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "created_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "updated_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "merged_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "closed_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "review_decision": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "APPROVED",
+            "CHANGES_REQUESTED",
+            "REVIEW_REQUIRED"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "mergeable": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "clean",
+            "conflict"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "mergeable_for": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "head_sha": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            "base_sha": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "head_sha",
+            "base_sha"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "mergeable_current": {
+      "type": "boolean"
+    },
+    "mergeable_pending_since": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ci": {
+      "type": "string",
+      "enum": [
+        "success",
+        "failure",
+        "pending",
+        "none"
+      ]
+    },
+    "ci_counts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "review1": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "result": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "no_defect",
+                "defects",
+                "invalid"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head_sha": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "on_head": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "count",
+        "result",
+        "head_sha",
+        "on_head"
+      ],
+      "additionalProperties": false
+    },
+    "review2": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "result": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "no_defect",
+                "defects",
+                "invalid"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head_sha": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "on_head": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "count",
+        "result",
+        "head_sha",
+        "on_head"
+      ],
+      "additionalProperties": false
+    },
+    "comments": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "comment": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "author": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "author",
+            "at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "class": {
+      "type": "string",
+      "enum": [
+        "release",
+        "superseded",
+        "draft",
+        "conflict",
+        "red",
+        "merge_ready",
+        "waiting"
+      ]
+    },
+    "counted": {
+      "type": "boolean"
+    },
+    "merge_ready": {
+      "type": "boolean"
+    },
+    "release": {
+      "type": "boolean"
+    },
+    "read_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "written_by": {
+      "type": "string",
+      "enum": [
+        "delivery",
+        "read",
+        "reconcile"
+      ]
+    },
+    "delivery_seq": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "task": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "number": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "last_activity_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "living": {
+              "type": "boolean"
+            },
+            "via": {
+              "type": "string",
+              "enum": [
+                "created",
+                "working",
+                "created_closed",
+                "title"
+              ]
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "operation",
+                "title"
+              ]
+            },
+            "role": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z_]{1,32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "number",
+            "state",
+            "last_activity_at",
+            "living",
+            "via",
+            "source",
+            "role"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "check_suite",
+              "check_run",
+              "status"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "workflow": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "status": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "conclusion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,32}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "github_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "heavy": {
+            "type": "boolean"
+          },
+          "read_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "workflow",
+          "status",
+          "conclusion",
+          "github_id",
+          "started_at",
+          "completed_at",
+          "updated_at",
+          "heavy",
+          "read_at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "reviews": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "comment_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "run": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ]
+          },
+          "head_sha": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "no_defect",
+              "defects",
+              "invalid"
+            ]
+          },
+          "defects": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "author": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "read_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "comment_id",
+          "run",
+          "head_sha",
+          "result",
+          "defects",
+          "author",
+          "at",
+          "read_at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "ignored": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "id",
+    "repo",
+    "alias",
+    "number",
+    "title",
+    "author",
+    "draft",
+    "labels",
+    "state",
+    "base",
+    "head",
+    "head_sha",
+    "merged_by",
+    "created_at",
+    "updated_at",
+    "merged_at",
+    "closed_at",
+    "review_decision",
+    "mergeable",
+    "mergeable_for",
+    "mergeable_current",
+    "mergeable_pending_since",
+    "ci",
+    "ci_counts",
+    "review1",
+    "review2",
+    "comments",
+    "comment",
+    "class",
+    "counted",
+    "merge_ready",
+    "release",
+    "read_at",
+    "written_by",
+    "delivery_seq",
+    "task",
+    "checks",
+    "reviews",
+    "ignored"
+  ],
+  "additionalProperties": false
+}

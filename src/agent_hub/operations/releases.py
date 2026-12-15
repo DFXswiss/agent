@@ -1,5 +1,5 @@
 """Only a person merges a release: the hub's refusal of `github.merge` (ADR-695, addendum of 2026-12-14 "github.merge
-refuses every release"; check H3b of `agent_hub.operations.register`).
+refuses every release"; check H3c of `agent_hub.operations.register`).
 
 The release pull request #1223 (`develop` -> `staging`) was merged by the platform's GitHub identity. The owner
 ordered that the platform refuses every such merge. A release is a pull request whose base is one of `RELEASE_BASES`,

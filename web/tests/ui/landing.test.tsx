@@ -1,6 +1,8 @@
-// U-WEB-ui-landing: the public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42): visible without sign-in and
-// without the app shell, "Sign in" top right to `/login`, "Open app" on an unlocked browser to where `/app` leads, the
-// sections in both languages, the footer with the existing DFX pages in the page's language and the security page.
+// U-WEB-ui-landing: the public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42 and E-84 point 8): visible
+// without sign-in and without the app shell, "Sign in" top right to `/login`, "Open app" on an unlocked browser to
+// where `/app` leads, the sections of develop's page in both languages with parallelism as the main advantage in the
+// hero and the features, the way to the offers and prices (`/offers`, `offers.test.tsx`) from the hero and the header,
+// the footer with the existing DFX pages in the page's language and the security page.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { signIn } from '../../src/core/account/login';
@@ -33,16 +35,19 @@ async function signedIn(made: Made, withOrg: boolean): Promise<string | null> {
 }
 
 const ENTRIES = ['landing.header', 'landing.hero', 'landing.cta'];
+/** The sections of the page in their order: those of develop, no more (calm pages, criterion C2). */
+const SECTIONS = ['how', 'features', 'security', 'teams', 'cta'];
+/** The six feature cards of develop, the VMs with the watched browser and the phone among them. */
+const FEATURES = ['roles', 'operations', 'github', 'vms', 'live', 'resume'];
 
 describe('landing page', () => {
   it('shows the platform to an anonymous visitor, without the app shell, and signs in from the header', async () => {
     const harness = await renderApp('/');
     expect(await screen.findByTestId('landing.page')).toBeInTheDocument();
     expect(screen.queryByTestId('shell.layout')).toBeNull();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-      'Your AI agents at work – encrypted and always in view',
-    );
-    for (const section of ['how', 'features', 'security', 'teams', 'pricing', 'agents', 'cta']) {
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Many AI agents at once – around the clock');
+    for (const section of SECTIONS) expect(screen.getByTestId(`landing.${section}`)).toBeInTheDocument();
+    for (const section of ['pricing', 'agents']) {
       expect(screen.getByTestId(`landing.${section}`)).toBeInTheDocument();
     }
     for (const entry of ENTRIES) {
@@ -83,8 +88,9 @@ describe('landing page', () => {
     await renderApp('/', { languages: ['de-CH'] });
     expect(await screen.findByTestId('landing.header.signin')).toHaveTextContent('Anmelden');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-      'Ihre KI-Agenten bei der Arbeit – verschlüsselt und stets im Blick',
+      'Viele KI-Agenten gleichzeitig – rund um die Uhr',
     );
+    expect(screen.getByTestId('landing.hero.offers')).toHaveTextContent('Preise');
     const footer = screen.getByTestId('landing.footer');
     expect(within(footer).getByTestId('landing.footer.imprint')).toHaveTextContent('Impressum');
     expect(within(footer).getByTestId('landing.footer.imprint')).toHaveAttribute(
@@ -116,6 +122,41 @@ describe('landing page', () => {
       );
     }
     expect(footerLinks('en').company[4]!.href).toBe('https://dfx.swiss/dfx-services-ag.html');
+  });
+
+  it('keeps the sections, anchors and cards, with parallelism in the features and the way to the prices', async () => {
+    const harness = await renderApp('/');
+    const main = await screen.findByRole('main');
+    const order = [...main.querySelectorAll(':scope > section[data-testid]')].map((section) =>
+      section.getAttribute('data-testid'),
+    );
+    expect(order).toEqual(SECTIONS.map((section) => `landing.${section}`));
+    // the hero (the only section without a test id) comes first, with "How it works" and the way to the prices
+    expect(main.firstElementChild).toContainElement(screen.getByRole('heading', { level: 1 }));
+    expect(screen.getByTestId('landing.hero.how')).toHaveAttribute('href', '#how');
+    expect(screen.getByTestId('landing.hero.how')).toHaveTextContent('How it works');
+    expect(screen.getByTestId('landing.hero.offers')).toHaveAttribute('href', '/offers');
+    // the header names the four sections of develop and the page of the prices
+    expect(
+      within(screen.getByRole('navigation', { name: 'Sections' }))
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual(['#how', '#features', '#security', '#teams', '/offers']);
+    // the features carry the main advantage, parallelism, above develop's six cards
+    const features = screen.getByTestId('landing.features');
+    expect(within(features).getByRole('heading', { level: 2 })).toHaveTextContent('Dozens of agents at once');
+    expect(features.textContent).toContain('A laptop runs a handful.');
+    const cards = within(features).getAllByRole('listitem');
+    expect(cards.map((card) => card.getAttribute('data-testid'))).toEqual(
+      FEATURES.map((id) => `landing.feature.${id}`),
+    );
+    expect(screen.getByTestId('landing.feature.vms')).toHaveTextContent('a browser you can watch live');
+    expect(screen.getByTestId('landing.feature.live')).toHaveTextContent('Live, also on your phone');
+    // no price and no calculator on the landing page: they are the page `/offers`
+    expect(main.textContent).not.toMatch(/\$|USD/);
+    expect(screen.queryByTestId('offers.calc')).toBeNull();
+    fireEvent.click(screen.getByTestId('landing.nav.offers'));
+    await waitFor(() => expect(harness.router.state.location.pathname).toBe('/offers'));
   });
 
   it('enters the app where /app does', () => {

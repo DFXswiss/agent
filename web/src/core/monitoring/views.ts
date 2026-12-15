@@ -36,6 +36,7 @@ export const VIEW_PATTERNS = {
   'wg-settings': ['/o/:org/w/:wg/settings'],
   monitoring: ['/o/:org/monitoring'],
   'monitoring.unassigned': ['/o/:org/monitoring/unassigned'],
+  'monitoring.runners': ['/o/:org/monitoring/runner-usage'],
   // the cost monitoring (ADR-1010, 06-web.md section 9.3)
   costs: ['/o/:org/costs'],
   'costs.people': ['/o/:org/costs/people'],
@@ -51,6 +52,7 @@ export const VIEW_PATTERNS = {
     '/settings/connections/vault',
     '/subscriptions',
     '/subscriptions/all',
+    '/subscriptions/limits/:subscription',
     '/subscriptions/usage',
     '/subscriptions/usage/people',
     '/subscriptions/usage/all',
@@ -72,7 +74,8 @@ export const VIEW_PATTERNS = {
   // the support area of DFX support persons (ADR-096) is reported as `other`: a view type of its own would need the hub;
   // so is the menu entry "Orchestrator" (ADR-320), a passage that opens the hosted orchestrator's task, and so are the
   // pages of the central repository overview (ADR-1035), of the direct messages (ADR-1050), of the milestones
-  // (ADR-1049) and the page "Monitors" (ADR-940 P4) until the hub knows a view type of their own
+  // (ADR-1049), the page "Monitors" (ADR-940 P4) and the full list of a task's pull requests at a glance
+  // (TASK-GLANCE) until the hub knows a view type of their own
   other: [
     '/',
     '*',
@@ -99,6 +102,9 @@ export const VIEW_PATTERNS = {
     '/o/:org/milestones/:milestone/items',
     '/monitors',
     '/monitors/all',
+    '/o/:org/t/:task/pulls',
+    // the public page of the offers and prices (KONZEPT E-84 point 8)
+    '/offers',
   ],
 } as const satisfies Record<string, readonly string[]>;
 

@@ -486,9 +486,9 @@ The owner ordered that the platform refuses every such merge.
    A head of that name in a fork is no release of the repository; a head whose fork was deleted names no repository and is none either.
 2. **The hub decides, the device measures (ADR-820).**
    The rule uses the mechanism of the label `ci` ([ADR-983](983-label-ci-only-after-a-defect-free-review-1.md), `agent_hub.operations.labels`).
-   The hub names the release branches in its device state (`limits.release_bases`, `limits.release_heads`, `limits.api` 3, `agent_hub.operations.releases`).
+   The hub names the release branches in its device state (`limits.release_bases`, `limits.release_heads`, `limits.api` 4, `agent_hub.operations.releases`).
    The runner's pre-check reads base, head and the head's repository at exactly `head_sha` and names `merge_release` `{base_release, head_release}` in the registration; it refuses nothing itself.
-   The hub refuses before anything is forwarded to a device (check H3b): a fact that is not `false`, also one that could not be read, is `merge_release_base`, and a merge without `merge_release` is `rights_denied`, a code every runner knows.
+   The hub refuses before anything is forwarded to a device (check H3c): a fact that is not `false`, also one that could not be read, is `merge_release_base`, and a merge without `merge_release` is `rights_denied`, a code every runner knows.
 3. **Right before the merge call.**
    The executor reads the pull request again and merges only while base, head and the head's repository are the ones its pre-check read and the hub checked; otherwise the operation fails `merge_outdated`.
 4. **Auto-merge.**

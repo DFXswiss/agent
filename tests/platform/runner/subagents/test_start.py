@@ -10,6 +10,7 @@ from typing import Any
 
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
+from agent_runner.model import orders
 from agent_runner.prompts.resume import child_model, desired_of
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired
@@ -20,7 +21,7 @@ from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.room import Room
 
 from ..reconcile.rig import Rig
-from ..sessions.kit import OWNER, deciding, wire
+from ..sessions.kit import OWNER, PLATFORM, deciding, order_wire, wire
 from .kit import PROMPT, PURPOSE, TASK, run, setup
 
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
@@ -129,6 +130,32 @@ def test_a_child_of_an_ordinary_task_asks_for_no_vm_of_its_own(rig: Rig) -> None
         op = await found.subagent(parent, child=uuid7())
         assert op.state == "succeeded"
         assert "dedicated" not in found.ops.kit.vms.calls[-1]
+
+    run(rig, body)
+
+
+def test_a_child_starts_with_the_cores_its_registration_answer_named(rig: Rig) -> None:
+    """ADR-1085 (Review 1 of #1226): the child starts before a device state lists it, so the registration answer names
+    the size of its new VM (`child_vm_cpus`); the pipeline keeps it (`orders.remember_cpus`) and the child's start asks
+    the VM manager for those cores (`Subagents._child_cpus`). Without it and without a listed session of its workgroup
+    the hub named no size: no new VM of a guessed size (`size_named` False)."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        vms = found.ops.kit.vms
+        child = uuid7()
+        accepted = {"state": "accepted", "child_session_id": child, "child_access": order_wire(PLATFORM)}
+        op = await found.subagent(parent, child=child, decision={**accepted, "child_vm_cpus": 8})
+        assert (op.state, op.child_session_id) == ("succeeded", child)
+        assert (vms.calls[-1]["session_id"], vms.cpus[-1], vms.named[-1]) == (child, 8, True)
+        assert orders.remembered_cpus(found.ops.pipeline.env.context, child) == 8
+        assert (await found.stored(child)).state == "agent_starting"
+        # no size in the answer and no listed session of the workgroup: the hub named none
+        plain = uuid7()
+        assert (await found.subagent(parent, child=plain)).state == "succeeded"
+        assert (vms.calls[-1]["session_id"], vms.cpus[-1], vms.named[-1]) == (plain, None, False)
+        assert orders.remembered_cpus(found.ops.pipeline.env.context, plain) is None
 
     run(rig, body)
 
@@ -312,7 +339,7 @@ def test_a_denied_request_starts_nothing(rig: Rig) -> None:
         }
         assert creates(found) == []
         assert await found.env.rows("SELECT id FROM runner.session WHERE depth > 0") == []
-        # with the settings the sentence names the current limits; another denial keeps the hub's code only
+        # with the settings the sentence names the current limits; another denial keeps the hub's code with its reason
         limited(found, depth=5, running=50, total=0)
         again = await found.subagent(parent, decision={"state": "denied", "error_code": "limit_exceeded"})
         assert again.answer is not None
@@ -322,7 +349,10 @@ def test_a_denied_request_starts_nothing(rig: Rig) -> None:
         )
         budget = await found.subagent(parent, decision={"state": "denied", "error_code": "budget_exceeded"})
         assert budget.answer is not None
-        assert budget.answer["error"] == {"code": "budget_exceeded"}
+        # every refusal the hub decides names its reason (`failures.hub_reason`): the code exactly, and a sentence that
+        # names the budget
+        assert budget.answer["error"]["code"] == "budget_exceeded"
+        assert "budget" in budget.answer["error"]["message"]
 
     run(rig, body)
 

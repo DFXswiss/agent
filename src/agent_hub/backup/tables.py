@@ -16,8 +16,9 @@ by every export as well.
 Values are written by their column type (`encode`/`decode`): `uuid` and text as JSON strings, integers and booleans as
 JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the stored precision), `date` as
 `YYYY-MM-DD`, `time` (without a zone) as `HH:MM:SS` (`.ffffff` only for a value with fractions), `bytea` as b64u,
-`jsonb` as its JSON value, `real` as a JSON number, `text[]` as a JSON array of strings. A column of any other type
-stops the export (`ValueUnwritable`), so a new type needs a new rule here.
+`jsonb` as its JSON value, `real` as a JSON number, `numeric` as a JSON string of its exact decimal digits
+(`-?[0-9]+(.[0-9]+)?`, never an exponent, so no digit is lost), `text[]` as a JSON array of strings. A column of any
+other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
+from decimal import Decimal
 from typing import Any, cast
 from uuid import UUID
 
@@ -252,6 +254,11 @@ RULES: tuple[TableRule, ...] = (
     # numbers, so each topic's counter continues
     TableRule("topic_key_counter", ORG_ROWS),
     TableRule("task_key", ORG_ROWS),
+    # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
+    # to the workflow's status
+    TableRule("board", ORG_ROWS),
+    TableRule("board_column", ORG_ROWS),
+    TableRule("board_column_status", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
     # the combination each task of the org was created with (ADR-1027): it stays the task's for its whole life
@@ -295,6 +302,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
+    # the core pull requests a member ignores in their own reads (ADR-1035 amendment 1), after the pull requests
+    TableRule("core_pull_ignore", ORG_ROWS),
+    # the stages of a merged core pull request and its revert (TASK-GLANCE), after the repository (foreign key)
+    TableRule("core_pull_stage", ORG_ROWS),
+    TableRule("core_pull_revert", ORG_ROWS, append_only=True),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
@@ -310,6 +322,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("milestone_transition", MILESTONE_ROWS, append_only=True),
     # the kept answer of a session's link to a milestone (ADR-1049 section 8), by its operation
     TableRule("milestone_operation", OPERATION_ROWS, append_only=True),
+    # the dedicated Macs the org's workgroups booked and who held them (ADR-1106, migration 20261214091252_mac_booking):
+    # the booking before its holders (foreign key); a holder is a session and task of the booking's workgroup, so it is
+    # selected by its task. Ended and void bookings and every past holder are rows too (E-66).
+    TableRule("mac_booking", ORG_ROWS),
+    TableRule("mac_booking_holder", TASK_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
@@ -336,6 +353,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
+    # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
+    # and result (defects and, for Review 2, blocks_merge; ADR-1145, migration 20261214181503_review_claims); a
+    # released claim stays
+    TableRule("review_claim", WG_ROWS),
     TableRule("whiteboard_entry", ORG_ROWS),
     # the sealed direct messages between members of the org (ADR-1050)
     TableRule("direct_message", ORG_ROWS),
@@ -370,6 +391,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     TableRule("metric_sample", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
+    # the two-hour sums of the 5-minute rollups (migration 20261214200254_metric_rollup_2h), kept like them
+    TableRule("metric_rollup_2h", DEVICE_ROWS),
+    # the averaged CPU and memory of the org's devices per step of the capacity chart
+    # (migration 20261214230136_device_capacity_step)
+    TableRule("device_capacity_step", DEVICE_ROWS),
     TableRule("metric_sample_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
@@ -521,7 +547,10 @@ EXCLUDED: Mapping[str, str] = {
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
     ),
-    "github_delivery_count": "hub-wide counters of received and refused GitHub deliveries per day: no org's data",
+    "github_delivery_count": (
+        "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
+        " failed by event (handoff_failed): no org's data"
+    ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"
@@ -545,6 +574,7 @@ _TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _CLOCK_RE = re.compile(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{6})?")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_DECIMAL_RE = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 MAX_BIGINT = 2**63 - 1
 
 
@@ -653,6 +683,8 @@ _ENCODERS: Mapping[str, Encoder] = {
     "real": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
     # the folded CPU and memory integrals of `metric_total` (ADR-477)
     "double precision": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
+    # the exact sums of `metric_rollup_2h`: the digits as stored, never an exponent
+    "numeric": (lambda value: isinstance(value, Decimal) and value.is_finite(), lambda value: format(value, "f")),
     "ARRAY": (_is_texts, _same),
 }
 
@@ -725,6 +757,10 @@ def _real(value: object) -> float:
     return float(value)
 
 
+def _decimal(value: object) -> Decimal:
+    return Decimal(_matching(_DECIMAL_RE, value))
+
+
 def _texts(value: object) -> list[str]:
     if not _is_texts(value):
         raise _Invalid()
@@ -745,6 +781,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "jsonb": Jsonb,
     "real": _real,
     "double precision": _real,
+    "numeric": _decimal,
     "ARRAY": _texts,
 }
 

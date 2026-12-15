@@ -345,6 +345,22 @@ def test_the_registry_of_task_fields_decides_what_tells_and_with_which_kind(boar
     assert told(board, admin) == [_status(writer, "urgency")]
 
 
+def test_a_move_in_the_rank_tells_no_watcher(board: Board) -> None:
+    """ADR-906 section 3 (WM-05): the rank's `notifies` is false - the order of a list is no change of the task a
+    person is told of, by the fields route or by the route of many; a drop on a board tells through its status alone."""
+    scene = board.scene
+    writer, admin = scene.writer, scene.admin
+    task, anchor = capture(board, writer), capture(board, writer)
+    watch(admin, task)
+    put(board, writer, task, rank={"after_task_id": anchor})
+    tick(board)
+    response = writer.browser.post("/v1/tasks/rank", json={"task_ids": [task], "before_task_id": anchor})
+    assert response.status_code == 200, response.text
+    assert told(board, admin) == []
+    put(board, writer, task, rank={"after_task_id": anchor}, status="inProgress")
+    assert told(board, admin) == [_status(writer)]
+
+
 def _write(board: Board, task: str, *, closes: bool) -> None:
     """A write of the field `urgency` by the writer between `snapshot` and `changed`, which closes the task when
     `closes` - as a field of a later package would whose value is of the category completed (WM-02's `status_id`)."""

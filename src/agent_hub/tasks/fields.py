@@ -44,6 +44,7 @@ from __future__ import annotations
 import re
 import threading
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -84,6 +85,11 @@ TASK_AFTER = ExtensionPoint("task_fields", "after_update")
 """An area's step after a request changed a task (`after_update(connection, task, changed, now, actor, effects)`): the
 audit rows and frames of the other tasks the triggers of the row changed with it (ADR-906 section 2: the sub-tasks
 that follow their parent)."""
+TASK_FINISH = ExtensionPoint("task_fields", "finish")
+"""An area's last step of a request of `PUT /v1/tasks/{task}/fields` (`finish(connection, now, actor)`), after every
+other write and audit row of the request, the watchers' included: ADR-906 section 3, the one spread row of a move
+(`agent_hub.boards.task_fields`), which so stands after every row a reader can see, whatever order the areas' other
+steps ran in."""
 TASK_DETAIL = ExtensionPoint("task_fields", "audit_detail")
 """An area's part of the task's own audit row `task.fields` (`audit_detail(connection, task, changed)`, a mapping of
 flat values): what the triggers of the row changed on the task itself with the request, which is no field of it (ADR-906
@@ -91,6 +97,10 @@ section 2: the number of its key, which `task_key_assign` ends or gives when the
 names every stored change the request made."""
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,62}")
 """A field's name: it is written into the statement as the column of `hub.task`."""
+ACTING: ContextVar[Actor | None] = ContextVar("task_fields_acting", default=None)
+"""Who sends the request `update` applies, for an area's `settle` that judges a value by what the actor may read
+(ADR-906 section 3: the anchor of a move, `agent_hub.boards.task_fields`); `update` sets it while the areas settle the
+request (`TASK_SETTLE`), None outside."""
 
 
 def _invalid(*pointers: str) -> HubError:
@@ -152,6 +162,7 @@ def configure(found: Mapping[str, TaskField] | None = None) -> dict[str, TaskFie
         _hooks["settle"] = [hook for _area, hook in callables(TASK_SETTLE)] if found is None else []
         _hooks["after"] = [hook for _area, hook in callables(TASK_AFTER)] if found is None else []
         _hooks["detail"] = [hook for _area, hook in callables(TASK_DETAIL)] if found is None else []
+        _hooks["finish"] = [hook for _area, hook in callables(TASK_FINISH)] if found is None else []
     return known
 
 
@@ -166,8 +177,8 @@ def registered() -> dict[str, TaskField]:
 
 
 def hooks(name: str) -> list[Callable[..., Any]]:
-    """The discovered `settle`, `after` or `detail` steps of the areas (`TASK_SETTLE`, `TASK_AFTER`, `TASK_DETAIL`),
-    found with the fields."""
+    """The discovered `settle`, `after`, `detail` or `finish` steps of the areas (`TASK_SETTLE`, `TASK_AFTER`,
+    `TASK_DETAIL`, `TASK_FINISH`), found with the fields."""
     registered()
     return _hooks.get(name, [])
 
@@ -270,17 +281,27 @@ def _after_move(connection: Connection, task: TaskRow, changes: Mapping[str, Any
     return moved
 
 
-def _settled(
-    connection: Connection, task: TaskRow, current: Mapping[str, Any], changes: Mapping[str, Any], workflows: bool
+def _settled(  # noqa: PLR0917 - the parts of one request, as `update` holds them
+    connection: Connection,
+    task: TaskRow,
+    current: Mapping[str, Any],
+    changes: Mapping[str, Any],
+    workflows: bool,
+    actor: Actor,
 ) -> Mapping[str, Any]:
     """The request as it is applied: its status settled in the workflow of the task's topic while the feature is on
-    (`agent_hub.workflows.status.settle`), then each area's check of the whole request (`TASK_SETTLE`)."""
+    (`agent_hub.workflows.status.settle`), then each area's check of the whole request (`TASK_SETTLE`), with `ACTING`
+    naming the actor."""
     if workflows:
         from agent_hub.workflows.status import settle  # noqa: PLC0415 - the workflows area imports this module
 
         changes = settle(connection, task, current, changes)
-    for step in hooks("settle"):
-        changes = step(connection, task, current, changes, workflows)
+    token = ACTING.set(actor)
+    try:
+        for step in hooks("settle"):
+            changes = step(connection, task, current, changes, workflows)
+    finally:
+        ACTING.reset(token)
     return changes
 
 
@@ -307,7 +328,7 @@ def update(
         if check is not None:
             check(connection, task, value, f"/{name}")
     current = stored(connection, task.id)
-    changes = _settled(connection, task, current, changes, workflows)
+    changes = _settled(connection, task, current, changes, workflows, actor)
     if TOPIC in changes and changes[TOPIC] != current[TOPIC]:
         changes = _after_move(connection, task, changes)
     changed = {name: value for name, value in changes.items() if current[name] != value}
@@ -357,6 +378,7 @@ def put_fields(
     context: HubContext, user: UUID, task_id: UUID, changes: Mapping[str, Any]
 ) -> tuple[dict[str, Any], Effects]:
     """The route's transaction: the answer `{task}` and the effects to send after the commit."""
+    from agent_hub.boards import ranks  # noqa: PLC0415 - the boards area imports this module
     from agent_hub.tasks.service import task_for_write, writable  # noqa: PLC0415 - the service imports this module
     from agent_hub.watchers import changes as watched  # noqa: PLC0415 - the watchers area imports this module
     from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
@@ -364,7 +386,12 @@ def put_fields(
     now = context.clock()
     effects = Effects()
     switches = context.config.features
-    with trees.concurrent(), context.pool.connection() as connection, connection.transaction():
+    # a deadlock of a request that moves the task in the rank and touches neither hierarchy nor keys is `409 conflict`
+    # with the reason of the rank (`agent_hub.boards.ranks.concurrent`), every other one with that of the hierarchy
+    named = set(changes)
+    rank_only = trees.RANK_FIELD in named and not named & (trees.HIERARCHY_FIELDS | trees.KEY_FIELDS)
+    guard = ranks.concurrent() if rank_only else trees.concurrent()
+    with guard, context.pool.connection() as connection, connection.transaction():
         # the right first, without a lock (the answers of `task_for_write`: `404` unknown, `403` without the right), so
         # a caller who may not write the task takes no lock of its workgroup or organization; then steps 1 and 2 of
         # `agent_hub.workitems.store.LOCK_ORDER`, before the task's row and the audit lock - only a request that names
@@ -377,6 +404,9 @@ def put_fields(
         update(connection, task, changes, now=now, actor=Actor("user", user), effects=effects, workflows=on)
         # the watchers hear of the change, and a new assignee watches the task (ADR-906 section 9)
         watched.changed(connection, switches, task, before, user=user, now=now, effects=effects)
+        # the areas' last steps, after every other row of the request (`TASK_FINISH`)
+        for step in hooks("finish"):
+            step(connection, now, Actor("user", user))
         body = {"task": rows.task_json(connection, task_id)}
     return body, effects
 

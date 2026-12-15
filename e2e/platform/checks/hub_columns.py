@@ -83,7 +83,8 @@ CATEGORIES: dict[str, str] = {
 CONTENT: dict[str, frozenset[str]] = {
     "uuid": frozenset({"uuid"}),
     "time": frozenset({"timestamp with time zone", "date"}),
-    "number": frozenset({"integer", "bigint", "smallint", "real"}),
+    # `numeric`: the exact sums of `metric_rollup_2h`; `double precision`: the averages of `device_capacity_step`
+    "number": frozenset({"integer", "bigint", "smallint", "real", "numeric", "double precision"}),
     "flag": frozenset({"boolean"}),
     "bytes": frozenset({"bytea"}),  # public keys, signatures, hashes, challenges, ciphertext
     "code": frozenset({"text"}),  # one token: an ID, a kind, a state, a code, a hash, a version
@@ -188,7 +189,13 @@ metric_rollup: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   swap_total_bytes_max:number mem_psi_some_avg10_avg:number mem_psi_some_avg10_max:number
   mem_psi_full_avg10_avg:number mem_psi_full_avg10_max:number mem_psi_some_avg60_avg:number
   mem_psi_some_avg60_max:number mem_psi_full_avg60_avg:number mem_psi_full_avg60_max:number oom_kills:number
-metric_rollup_cursor: metrics | id:number received_through:time folded_through:time
+metric_rollup_2h: metrics | entity_kind:code entity_id:code ts:time device_id:uuid samples:number cpu_samples:number
+  cpu_sum:number mem_used_samples:number mem_used_sum:number mem_limit_samples:number mem_limit_sum:number
+  cpu_seconds:number cpu_core_seconds:number
+metric_rollup_cursor: metrics | id:number received_through:time folded_through:time coarse_before:time
+  steps_before:time
+device_capacity_step: metrics | device_id:uuid step:number ts:time cpu_ratio:number mem_used_bytes:number
+  mem_limit_bytes:number
 metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
   measured_seconds:number cpu_seconds:number cpu_core_seconds:number cpu_peak:number mem_seconds:number
   mem_byte_seconds:number mem_peak_bytes:number first_at:time last_at:time net_tx_last:number
@@ -288,7 +295,7 @@ access_decision: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_i
 access_observation: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid access_key:code
   status:code model:code effect:code at:time received_at:time
 access_limit: tasks | id:uuid access_key:code kind:code model:code identity:code at:time until:time ended_at:time
-  org_id:uuid session_id:uuid device_id:uuid created_at:time reason:code
+  org_id:uuid session_id:uuid device_id:uuid created_at:time reason:code ended_by:code
 task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reason:code created_at:time
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
@@ -306,7 +313,7 @@ task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uu
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
-  wait_until:time
+  wait_until:time asked_since:time
 task_counter: mainagents | org_id:uuid last:number
 task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time by_id:uuid
 token_usage: metrics | slot:time session_id:uuid org_id:uuid user_id:uuid access:code model_id:code requests:number

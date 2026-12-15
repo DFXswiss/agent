@@ -68,6 +68,7 @@ full lists are sub-pages in the sub-page shell (`FullListPage`):
 What each page shows is specified in [spec/06-web.md §4.0, §4.0a, §5.1 and
 §5.1a](spec/06-web.md#40-situation-view-home-of-an-organization-oorg-kor-39-adr-076): the summary of at most six
 figures, the first ten rows with "Show all {n}", and on the sub-pages the state of the list in its address.
+While the feature `start_net_free` is on, `/o/:org` is the start page of net free of [ADR-1189](adr/1189-start-page-net-free.md) instead, and its two sub-pages are linked from `/o/:org/tasks` (ADR-796 section 9).
 
 - **Not part of the conversion:** reducing ten situations to four groups and aligning what tiles and list count
   (D-796-6; counts are the hub's, [E-58](KONZEPT.md#e-58)).
@@ -420,7 +421,7 @@ Routes: `/settings`, `/settings/preferences`, `/settings/connections`, `/subscri
 - **Files:** `web/src/ui/screens/settings/`, `web/src/ui/settings/` except `sections/billing/` and
   `sections/org-skills/` (WP-3) and `sections/subscription-logins/` (#796),
   `web/src/ui/screens/platform-invites/`; catalogs `catalog/settings` (it also holds the title of the page
-  "Organization skills" of WP-3), `catalog/passkeys`, `catalog/push`, `catalog/github`, `catalog/mailboxes`,
+  "Organization skills" of WP-3), `catalog/passkeys`, `catalog/push`, `lazy/github`, `catalog/mailboxes`,
   `lazy/credentials`, `catalog/credentials-shell`, `lazy/platform-invites`, `catalog/platform-invitesnav`, `lazy/account`, `lazy/agents`,
   `lazy/pushview`, `lazy/mailbox`, `lazy/model`, `lazy/login-check`, `lazy/requests`, `lazy/telegram-bot`; specs `web/e2e/settings.spec.ts`, `passkeys.spec.ts`, `recovery-code.spec.ts`,
   `platform-invites.spec.ts`, `invite-platform.spec.ts`, `web/e2e/volume/settings.spec.ts`,

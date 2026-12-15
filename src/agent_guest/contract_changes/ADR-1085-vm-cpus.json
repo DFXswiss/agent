@@ -1,0 +1,7 @@
+{
+  "summary": "The VM sizes in cores of the work VM and test run operations, their results and the journal record (vm_cpus, workvm_resources, operation_error_code vm_size_invalid), merged in #1085 without a change file.",
+  "parts": [],
+  "covers": [
+    "950610b5e60c47d758ebeceb01738112549112d8"
+  ]
+}

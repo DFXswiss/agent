@@ -179,8 +179,10 @@ def need_of(
     - the stored need of the measuring device (`agent_hub.subscriptions.need`), the more specific word;
     - else, while the provider refuses the record (`blocked`: the time of the first `blocked` limit that holds for it,
       `agent_hub.models.limits`, a `401`/`403`), a login by its owner since that block (cause `provider_refused`,
-      blocker `manual`): only a new version of the record ends such a block, never a reset. It is never stored, so it
-      ends with the block;
+      blocker `manual`): a new version of the record ends such a block, and for a further record also a reading or
+      an answered request that shows its current version works after the block - unless the block is confirmed
+      (`agent_hub.models.limits`, "A record that works again") -, never a reset. It is never stored, so it ends with
+      the block;
     - else, for a reading that could not be read, reported without a need by an older device, a login by its owner
       since that reading (cause `unreadable`, blocker `manual`). The hub cannot see whether the sealed record still
       holds a token, so this need also stands for a record whose token its owner removed after such a reading (the

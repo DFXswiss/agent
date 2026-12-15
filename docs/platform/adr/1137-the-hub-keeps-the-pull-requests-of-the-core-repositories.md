@@ -6,6 +6,7 @@ Status: Proposed (2026-12-14)
 - Deviates from DESIGN.md: no (the legacy design's hub reads GitHub itself; the platform rules this changes are listed under "Rules this decision changes")
 - Summary: The hub reads the pull requests of every core repository of `docs/a38.md` itself, with a read-only GitHub App of its own, on GitHub's webhook deliveries and in a reconciliation every 60 seconds.
   It keeps the current state of every pull request in the clear in its own tables, with every change append-only, and answers counts, conflicts, the ones ready to merge (`merge_ready`) and the full list in one indexed query (p95 below 100 ms at the hub).
+  That bound at the 95th percentile is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
   No runner, executor or other device reads GitHub for it.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -141,6 +142,8 @@ What they cost:
 - Comments and reviews: about 200 such deliveries an hour, one read each of about 1.5 points, 300 points.
 - Merge state after pushes to a base: one batched query of 50 pull requests costs about 1 point; 30 pushes to bases an hour with retries cost about 300 points.
 - Together 1,800 + 960 + 300 + 300 = 3,360 points per hour at a busy hour, 67 % of the bound; at 120 pushes an hour 4,320 points (86 %), where the guard below stretches the reconciliation.
+- The stages of merged pull requests (the job `glance.stages` of TASK-GLANCE, `agent_hub.glance.check`) use the same installation: one pass every 150 seconds with at most 5 pull requests of at most 5 queries of about 1 point, at most 600 points per hour, so 3,960 (79 %) at a busy hour and 4,920 (98 %) at 120 pushes.
+  The job runs only while the guard is `ok`: below 1,000 remaining points and while throttled it sends nothing, so it never takes the points the stretched reconciliation saves.
 
 The guard: every query asks GitHub's `rateLimit { remaining resetAt }`.
 
@@ -216,7 +219,18 @@ The hub joins a core pull request to its task from three sources, the first that
 2. **Title**: a title that starts with the first 8 hex digits of a task ID of the organization and ` - ` (the convention of the organization's pull requests), when exactly one task of the organization matches; `source: "title"`.
 3. **None**: the answer says `task: null`.
 
-The responsible task is the task of the newest row of role `created`, else of the newest row of any role; the answer carries the task's number, state and `living` (ADR-1035 section 6).
+**The responsible task** follows the owner's requirement of 2026-12-14, point 3, verbatim: "The responsible task per pull request (the task that created it, else the newest open task that pushed to it)".
+The set of working roles is the conflict watch's `WORKING_ROLES` (`agent_hub.contexts.watch`, ADR-608: `created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`, `asked`).
+The first rule that applies decides, and the answer names it as `via`:
+
+1. `created`: the task of the newest row of role `created`, while that task is not closed.
+2. `working`: the newest open task with a row in a working role; a row of another role alone (`read`, `commented`, `reviewed`, `updated`, `merged`) never makes a task responsible.
+3. `created_closed`: the closed task of the newest row of role `created`, with `living` false.
+4. `title`: the task of the newest row of source `title`, else the one task the stored title's prefix matches.
+5. Otherwise the answer says `task: null`.
+
+A row whose task no longer exists is skipped.
+The answer carries the task's number, state, `last_activity_at` and `living` (ADR-1035 section 6) and `via`.
 Privacy effect: for the core repositories only, the hub sees which task worked on which pull request; for every other repository the link stays sealed as before.
 
 ### 7. The read: one indexed query, below 100 ms
@@ -228,6 +242,7 @@ Privacy effect: for the core repositories only, the hub sees which task worked o
 - Right: member of the organization; the counts and lists are computed by the hub from columns written at write time (class, `counted`, `merge_ready`, `ci`, `mergeable`), so a read is one statement over at most a few thousand rows.
 - Indexes: `core_pull (repo_id, number)` unique; partial `core_pull (repo_id, class) WHERE state = 'open'`; `core_pull (head_sha)`; `core_pull_task (repo_id, number, at DESC)`; `core_pull_change (at, id)`.
 - A test seeds 50 repositories with 1,000 open pull requests and checks the p95 of 200 calls of each route below 100 ms in the hub's process; in production each route's duration is written to the histogram `agent_hub_pulls_read_seconds` (textfile of the hub's metrics) and alerted at p95 above 100 ms.
+  These bounds at the 95th percentile are open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 - The web page `/o/:org/repos` (ADR-1035 section 7), `agent-platform repo overview` and the orchestrator read these routes; they open nothing and compute nothing (E-58).
 - Live: after every write that changes an answer the hub sends the frame `pulls` (`{org_id}`) to the readers of the organization.
 
@@ -299,7 +314,7 @@ The documents of these rules are changed with this ADR (pull request #1137): `KO
   It is triggered by a row of `hub.core_pull_change` of kind `mergeable` whose new value is `conflict`, and it finds the open conflicts with the hub's read `mergeable=conflict` (section 7).
   It waits for the reader and the read routes.
 - **#1117** (a personal list of ignored pull requests): it is re-keyed from the tags the client computed and sealed onto `hub.core_pull` (its ID, or repository and number), and the hub filters the ignored ones out of the reader's answer (`ignored=0`, the default for the page).
-  It waits for the read routes.
+  Done in #1117 after the read routes: `hub.core_pull_ignore` on the row of `hub.core_pull`, the routes `/v1/orgs/{org}/pulls/ignores`, and `ignored` of the list, the feed, the summary and one pull request (ADR-1035 amendment 1).
 - **#1107**, **#1116**, **#1123** (device reader errors, the task over sealed link tags, the executor's retry of an unknown merge state) are superseded by this ADR's reader, task join and merge-state rule.
 
 ## Rejected alternatives
@@ -317,4 +332,5 @@ The documents of these rules are changed with this ADR (pull request #1137): `KO
 - A change at GitHub is in the hub's database within seconds while webhooks are delivered, and within about 65 seconds without them.
 - The hub holds a GitHub App key that reads the code of the installed repositories; its loss lets a reader read those repositories until the key is revoked at GitHub.
 - About 3,360 of at least 5,000 GraphQL points per hour of the App's installation are used at a busy hour of 60 pushes (section 3); CI deliveries cost no point.
+  The stage check of TASK-GLANCE adds at most 600 points per hour and only while at least 1,000 points remain (section 3).
 - Seven small tables more; their size shows in `agent_hub_table_bytes`.

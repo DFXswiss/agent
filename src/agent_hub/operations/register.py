@@ -49,7 +49,13 @@ registration runs in one transaction:
      code an older runner reads), and with `label_forbidden` when its facts say the labels would add `ci` while the
      target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
      forwarded to a device;
-   - H3b a release (ADR-695 addendum of 2026-12-14, `agent_hub.operations.releases`): a `github.merge` is `rejected`
+   - H3b one review comment of a kind per head (ADR-1145, `agent_hub.operations.reviews`): a type that can write a
+     review comment (`github.comment`, `web.request`) is `rejected` with `params_invalid` when its registration names no
+     `review_once` (fail closed, a code an older runner reads), and with `review_duplicate` when its facts say it is a
+     review whose kind, head, result or the pull request's reviews are not known, or that repeats a review of the same
+     kind and head with the same result (`defects`, for Review 2 also `blocks_merge`) - before anything is forwarded
+     to a device;
+   - H3c a release (ADR-695 addendum of 2026-12-14, `agent_hub.operations.releases`): a `github.merge` is `rejected`
      with `rights_denied` when its registration names no `merge_release`, and with `merge_release_base` when its base
      or head is a release branch or could not be read - a person merges releases;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
@@ -103,6 +109,10 @@ registration runs in one transaction:
    task's model above: while the requesting device has not announced `model.access_order` it is `denied` with
    `model_not_allowed`, no child is created, and a child placed elsewhere goes only to a device that announced it
    (`agent_hub.operations.children.child_device`, ADR-1032 section 6).
+   The answer of an accepted `subagent.request` names the size of a new VM of the child as `child_vm_cpus` - the
+   `session_vm_cpus` of its workgroup, which every entry of the device state names as `vm_cpus` (ADR-1085) - only to a
+   device whose runner announced `vm.cpus` (the parser of an older runner refuses unknown fields of this answer): the
+   child starts before the next device state lists it, and the runner never guesses a size for it.
 
 5a. A `test.run` runs on the session's device: the hub hands no run to another device and takes no copy of a
    workspace (ADR-631, addendum of 2026-12-12); a registration that names `workspace_copy` (a runner before it) is
@@ -140,7 +150,7 @@ from agent_hub.auth.fields import B64u32, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
-from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS, announced
+from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS, VM_CPUS, announced
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.features import OFF, Switches
@@ -151,7 +161,7 @@ from agent_hub.macbooking import store as mac_store
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
-from agent_hub.operations import children, dedupe, labels, limits, releases, remote
+from agent_hub.operations import children, dedupe, labels, limits, releases, remote, reviews
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import (
@@ -225,19 +235,24 @@ class RegistrationRequest(Strict):
     """For `milestone.link_pr` and `milestone.link_task` (ADR-1049 section 8): the milestone and the task's link row."""
     label_ci: labels.LabelFacts | None = None
     """For a type that sets labels and passed the local checks: the facts of the label `ci` (ADR-983, H3a)."""
+    review_once: reviews.ReviewFacts | None = None
+    """For a type that can write a review comment and passed the local checks: the facts of the review comments of
+    the pull request's head (ADR-1145, H3b)."""
     merge_release: releases.ReleaseFacts | None = None
-    """For a `github.merge` that passed the local checks: whether its base or head is a release branch (H3b)."""
+    """For a `github.merge` that passed the local checks: whether its base or head is a release branch (H3c)."""
     mac_booking: mac_registration.MacFacts | None = None
     """For a `mac.request` that passed the local checks: its duration in plaintext (ADR-1106, step 5c)."""
 
     def check_form(self) -> None:
-        """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` only with
-        `local_check: "passed"` (the contract's `oneOf`); `mac_booking` only with a
+        """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` and
+        `review_once` only with `local_check: "passed"` (the contract's `oneOf`); `mac_booking` only with a
         `mac.request` that passed."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
             raise HubError("request_invalid", detail={"pointers": ["/label_ci"]})
+        if self.review_once is not None and self.local_check != "passed":
+            raise HubError("request_invalid", detail={"pointers": ["/review_once"]})
         if self.merge_release is not None and (self.local_check != "passed" or self.type != releases.MERGE_TYPE):
             raise HubError("request_invalid", detail={"pointers": ["/merge_release"]})
         if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
@@ -320,6 +335,7 @@ def _answer(
     with_access: bool = False,
     lookups: bool = False,
     tools: bool = False,
+    with_cpus: bool = False,
 ) -> dict[str, Any]:
     """The response body of a decision; `child_profile` (the child's effective profile) only for a registration that
     named one (an older runner never does and would not know the field), as the device gets it
@@ -327,7 +343,9 @@ def _answer(
     `tools`, whether it announced `profile.tools`, rule E-76 - a runner stores this answer and starts the child with it
     before the next desired state), `child_access` (the child's access
     order, null without a decision) and `child_model` (the model that order was decided for and whether it is required,
-    `access.model_of`) only with `with_access`: for a device whose runner obeys the orders."""
+    `access.model_of`) only with `with_access`: for a device whose runner obeys the orders; `child_vm_cpus` (the size of
+    a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose
+    runner announced `vm.cpus`."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
         body["error_code"] = error_code
@@ -353,7 +371,21 @@ def _answer(
             body["child_access"] = access.orders(connection, [child]).get(str(child))
             # the model that order was decided for: the child starts on it, required where the hub says so
             body["child_model"] = access.model_of(connection, child)
+        if with_cpus:
+            body["child_vm_cpus"] = _child_vm_cpus(connection, child)
     return body
+
+
+def _child_vm_cpus(connection: Connection, child: UUID) -> int:
+    """The `session_vm_cpus` of the child's workgroup (`hub.wg`, NOT NULL): the `vm_cpus` the device state names for
+    every session of that workgroup (`agent_hub.sessions.device_state`); the child was created in this transaction."""
+    row = cast(
+        tuple[int],
+        connection.execute(
+            "SELECT w.session_vm_cpus FROM hub.session s JOIN hub.wg w ON w.id = s.wg_id WHERE s.id = %s", (child,)
+        ).fetchone(),
+    )
+    return int(row[0])
 
 
 def _requested(connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest) -> dict[str, Any]:
@@ -464,6 +496,7 @@ def _replay(
         with_access=announced(connection, row[11], MODEL_ACCESS_ORDER),
         lookups=announced(connection, row[11], ORCHESTRATOR_LOOKUPS),
         tools=announced(connection, row[11], PROFILE_TOOLS),
+        with_cpus=announced(connection, row[11], VM_CPUS),
     )
     captured = requests.request_task(connection, operation)
     if captured is not None:
@@ -547,14 +580,18 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
 
 
 def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
-    """H3, H3a and H3b (module docstring): `unknown_type` (also a type of a feature that is off here), `label_forbidden`
-    or `params_invalid` (`labels.refusal`), `merge_release_base` or `rights_denied` (`releases.refusal`), None when all
-    pass."""
+    """H3, H3a, H3b and H3c (module docstring): `unknown_type` (also a type of a feature that is off here),
+    `label_forbidden` or `params_invalid` (`labels.refusal`), `review_duplicate` or `params_invalid`
+    (`reviews.refusal`), `merge_release_base` or `rights_denied` (`releases.refusal`), None when all pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
         return "unknown_type"
-    return labels.refusal(request.type, request.label_ci) or releases.refusal(request.type, request.merge_release)
+    return (
+        labels.refusal(request.type, request.label_ci)
+        or reviews.refusal(request.type, request.review_once)
+        or releases.refusal(request.type, request.merge_release)
+    )
 
 
 def _refusal(
@@ -727,11 +764,19 @@ def _decide(
         refused = _combination_refusal(connection, request, task)
     if refused is not None:
         return refused[0], refused[1], None
-    if request.dedupe is None:
-        return "accepted", None, None
-    slot = dedupe.Slot(wg_id=task.wg_id, epoch=request.dedupe.epoch, tag=request.dedupe.tag)
-    held = dedupe.claim(connection, slot, UUID(request.operation_id), now + window(request.type), now)
-    return ("duplicate", None, held) if held is not None else ("accepted", None, None)
+    held = None
+    if request.dedupe is not None:
+        slot = dedupe.Slot(wg_id=task.wg_id, epoch=request.dedupe.epoch, tag=request.dedupe.tag)
+        held = dedupe.claim(connection, slot, UUID(request.operation_id), now + window(request.type), now)
+    if held is not None:
+        return "duplicate", None, held
+    # H3b: one live review of a kind per pull request, head and result, also against a registration close before
+    # (ADR-1145)
+    if not reviews.claim(
+        connection, request.type, request.review_once, wg_id=task.wg_id, operation=UUID(request.operation_id), now=now
+    ):
+        return "rejected", reviews.CODE, None
+    return "accepted", None, None
 
 
 def _child_placement(
@@ -1040,6 +1085,7 @@ def register(
         with_access=announced(connection, device, MODEL_ACCESS_ORDER),
         lookups=announced(connection, device, ORCHESTRATOR_LOOKUPS),
         tools=announced(connection, device, PROFILE_TOOLS),
+        with_cpus=announced(connection, device, VM_CPUS),
     )
     _announce_executor(outcome, executor)
     _answer_work(

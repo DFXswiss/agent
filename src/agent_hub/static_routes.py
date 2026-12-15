@@ -75,6 +75,7 @@ SPA_ROUTES = (
     "/o/{org}/devices",
     "/o/{org}/monitoring",
     "/o/{org}/monitoring/unassigned",
+    "/o/{org}/monitoring/runner-usage",
     "/o/{org}/audit",
     "/o/{org}/github",
     "/o/{org}/billing",
@@ -109,6 +110,7 @@ SPA_ROUTES = (
     "/settings/connections/vault",
     "/subscriptions",
     "/subscriptions/all",
+    "/subscriptions/limits/{subscription}",
     "/subscriptions/usage",
     "/subscriptions/usage/people",
     "/subscriptions/usage/all",
@@ -121,6 +123,8 @@ SPA_ROUTES = (
     "/platform/fleet/all",
     "/platform/fleet/{device}",
     "/security",
+    # the public page of the offers and prices (rule E-84 point 8), linked from the landing page
+    "/offers",
 )
 
 router = HubRouter()

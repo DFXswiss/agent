@@ -48,7 +48,7 @@ def test_record_name(hub: HubHarness) -> None:
     # rule E-66: every replaced name is kept in row_history (by the device)
     # (the test device was inserted as a Mac mini M6 that had reported its hardware, `HubHarness.keys`)
     names = [row[2]["name_hint"] for row in history(hub.pool, "device") if "name_hint" in row[2]]
-    assert names == [None, "Mac mini M4"]
+    assert names == ["Mac mini M6", "Mac mini M4"]
     assert {row[4] for row in history(hub.pool, "device")} == {str(device)}
 
 
@@ -59,6 +59,8 @@ def test_the_first_hardware_name_decides_the_class_once(hub: HubHarness) -> None
     class (no new VM) until an operator sets one, and a later name does not give it one either."""
     key, other = hub.keys.device(), hub.keys.device()
     device, second = key.principal.principal_id, other.principal.principal_id
+    assert device is not None
+    assert second is not None
     with hub.pool.connection() as connection:
 
         def stored(which: object) -> tuple[object, object]:

@@ -3,18 +3,16 @@ job under 10 minutes, so a suite runs as a matrix of shards.
 
 Load it with `-p pytest_shard` (`scripts/` on `PYTHONPATH`) and set `PYTEST_SHARD=<index>/<count>` (1-based): every
 test file goes whole to one shard (module fixtures stay in one job), and the run keeps the tests of the files on its
-shard. The other tests are reported as deselected. Without the variable every test runs; an invalid value stops the
-run.
+shard. The other tests are not collected (a listed file, below) or are reported as deselected. Without the variable
+every test runs; an invalid value stops the run.
 
 The files are dealt out by their measured seconds, not by their number: the shards of a matrix would otherwise hold
-about as many files each but very different amounts of work (on 8 December the twelve shards of a push to `develop`,
-dealt by a hash of the path, held between 674 and 1,701 measured worker-seconds of `tests/platform`, and six of them
-ran out of time on GitHub's runners). `assign` sorts the collected test files by their seconds in `SECONDS_FILE`
-(`DEFAULT_SECONDS` for a file it does not name, for example a new one), the longest first and ties by path, and gives
-each to the shard with the fewest seconds so far (ties: the lowest index). It reads nothing but the collected paths
-and the committed table, so every runner and every xdist worker of a matrix computes the same assignment: the shards
-are disjoint and together the whole suite. A pull request that runs only some targets deals those files out over its
-own shard count.
+about as many files each but very different amounts of work, and the heaviest of them would run out of time on GitHub's
+runners. `assign` sorts the listed or collected test files by their seconds in `SECONDS_FILE` (`DEFAULT_SECONDS` for a
+file it does not name, for example a new one), the longest first and ties by path, and gives each to the shard with
+the fewest seconds so far (ties: the lowest index). It reads nothing but those paths and the committed table, so every
+runner and every xdist worker of a matrix computes the same assignment: the shards are disjoint and together the whole
+suite. A pull request that runs only some targets deals those files out over its own shard count.
 
 `SECONDS_FILE` (`tests/platform/shard_seconds.json`) holds `{"files": {<test file>: <seconds>}}`: the seconds a whole
 run of `tests/platform` measured per file under coverage, as the shards run it (the paths as pytest names them under
@@ -22,6 +20,18 @@ run of `tests/platform` measured per file under coverage, as the shards run it (
 proportions matter for the assignment.
 A suite whose files it does not name (the legacy suite of `test.yml`) gets the default for every file and so the same
 number of files per shard, give or take one.
+
+A shard collects only its own test files where it can know them before collection: in the suite of the table
+(`SECONDS_FILE` lies in the rootdir, `tests/platform`), `pytest_configure` lists the test files below the arguments of
+the run (`python_files`, the list `scripts/affected_tests.py` counts the shards of) and deals them out with `assign`,
+and `pytest_ignore_collect` skips every listed file of another shard below a directory argument. Collecting a file
+imports it with pytest's assertion rewriting, under the tracer of `coverage run`, in each of the four xdist workers:
+without the listing the workers of a shard would collect the whole suite for its own files before the first test, and
+pytest prints nothing until then (its header waits for the collection). The listing depends only on the checkout, the
+arguments and the table, so every runner and every worker computes the same assignment. A collected file the listing
+lacks (outside the rootdir, or another suite) is collected by every shard and dealt out among those files alone; in a
+suite whose table is elsewhere (`test.yml`) every file is. A file named as an argument itself is collected by every
+shard (pytest does not ask `pytest_ignore_collect` about it) and kept by its listed shard only.
 
 With `PYTEST_SHARD_REPORT=<file>`, the controlling process (not an xdist worker) writes the seconds each test file of
 the run took (setup, call and teardown of its tests, summed over the workers) as `{"shard": "<index>/<count>",
@@ -32,6 +42,7 @@ run artifact (`.gitignore`), never part of the change under test.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -89,12 +100,58 @@ def assign(paths: Iterable[str], count: int, seconds: Mapping[str, float]) -> di
     return shards
 
 
+LISTED = "_pytest_shard_listed"
+"""The attribute of the pytest config that holds `{listed test file: its shard}` (`pytest_configure`)."""
+
+
+def listed_files(config: Any) -> list[str] | None:
+    """The test files below the arguments of the run, as pytest names them (relative to the rootdir): every file whose
+    name matches `python_files` below a directory argument, and a file argument that does. None when the table is not
+    the one of this suite (`SECONDS_FILE` outside the rootdir): then nothing is known before collection."""
+    root = Path(config.rootpath).resolve()
+    if SECONDS_FILE.parent != root:
+        return None
+    patterns = list(config.getini("python_files"))
+    base = Path(config.invocation_params.dir)
+    found: set[str] = set()
+    for argument in config.args:
+        path = (base / str(argument).split("::", 1)[0]).resolve()
+        if not path.is_relative_to(root):
+            continue
+        candidates = sorted(path.rglob("*.py")) if path.is_dir() else [path] if path.is_file() else []
+        for candidate in candidates:
+            if any(fnmatch.fnmatch(candidate.name, pattern) for pattern in patterns):
+                found.add(candidate.relative_to(root).as_posix())
+    return sorted(found)
+
+
+def pytest_ignore_collect(collection_path: Path, config: Any) -> bool | None:
+    """Skip a listed test file of another shard before pytest imports it; leave everything else to pytest."""
+    listed = getattr(config, LISTED, None)
+    if listed is None:
+        return None
+    index, shards = listed
+    path = Path(collection_path).resolve()
+    root = Path(config.rootpath).resolve()
+    if not path.is_relative_to(root):
+        return None
+    shard = shards.get(path.relative_to(root).as_posix())
+    return True if shard is not None and shard != index else None
+
+
 def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
     value = os.environ.get(VARIABLE, "")
     if not value:
         return
     index, count = parse(value)
-    shards = assign((item.nodeid.split("::", 1)[0] for item in items), count, load_seconds(SECONDS_FILE))
+    listed: dict[str, int] = getattr(config, LISTED, (index, {}))[1]
+    # the collected files the listing lacks: every shard collects all of them, and deals out just those
+    rest = assign(
+        (name for name in (item.nodeid.split("::", 1)[0] for item in items) if name not in listed),
+        count,
+        load_seconds(SECONDS_FILE),
+    )
+    shards = {**rest, **listed}
     kept: list[Any] = []
     dropped: list[Any] = []
     for item in items:
@@ -129,6 +186,12 @@ class Report:
 
 
 def pytest_configure(config: Any) -> None:
+    value = os.environ.get(VARIABLE, "")
+    if value:
+        index, count = parse(value)
+        files = listed_files(config)
+        if files is not None:
+            setattr(config, LISTED, (index, assign(files, count, load_seconds(SECONDS_FILE))))
     path = os.environ.get(REPORT_VARIABLE, "")
     # an xdist worker sends its reports to the controller, which counts every test once
     if path and not hasattr(config, "workerinput"):

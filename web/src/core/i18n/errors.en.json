@@ -689,6 +689,11 @@
     "body": "The server refused a request that does not match the expected format.",
     "action": "Reload the page and try again."
   },
+  "review_duplicate": {
+    "title": "This review is already on the pull request",
+    "body": "The platform posts a Review 1 or Review 2 comment once per head of a pull request. The pull request already holds a review of the same kind for the head it names with the same result: the same number of defects, for Review 2 also the same blocks_merge, or the platform could not read whether it does.",
+    "action": "Post a new review only for a new head or with another result; the message names the existing comment."
+  },
   "rights_denied": {
     "title": "Not permitted",
     "body": "The requesting person does not have the required rights.",

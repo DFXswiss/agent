@@ -44,7 +44,10 @@ ALL = frozenset(
         "milestones",
         "mac_booking",
         "referral",
+        "start_net_free",
+        "task_glance",
         "vm_classes",
+        "device_capacity_charts",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -106,11 +109,16 @@ def test_the_features_the_hub_knows() -> None:
         "milestones",
         "mac_booking",
         "referral",
+        "start_net_free",
+        "task_glance",
         "vm_classes",
+        "device_capacity_charts",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.VM_CLASSES == "vm_classes"
     assert features.VM_CLASSES not in features.KIND_FEATURES.values()
+    assert features.DEVICE_CAPACITY_CHARTS == "device_capacity_charts"
+    assert features.DEVICE_CAPACITY_CHARTS not in features.KIND_FEATURES.values()
     assert features.DIRECT_MESSAGES == "direct_messages"
     assert features.DIRECT_MESSAGES not in features.KIND_FEATURES.values()
 
@@ -120,6 +128,23 @@ def test_the_referral_feature_names_no_sealed_event_kind() -> None:
     assert features.REFERRAL == "referral"
     assert features.REFERRAL in features.FEATURES
     assert features.REFERRAL not in features.KIND_FEATURES.values()
+
+
+def test_the_start_net_free_feature_is_only_published() -> None:
+    """START-NET-FREE: the start page's switch names no sealed event kind, and a hub publishes it on and off by the
+    file like every other feature (`GET /v1/config` reads `published`)."""
+    assert features.START_NET_FREE == "start_net_free"
+    assert features.START_NET_FREE in features.FEATURES
+    assert features.START_NET_FREE not in features.KIND_FEATURES.values()
+    alone = features.parse(changed(("features", "start_net_free", "environments", "prd"), True)).of("prd")
+    assert alone == Switches("prd", frozenset({"start_net_free"}))
+    assert alone.enabled(features.START_NET_FREE)
+    assert alone.published() == {**PUBLISHED_OFF, "start_net_free": True}
+    assert alone.off_kinds() == frozenset(features.KIND_FEATURES)
+    without = features.parse(changed(("features", "start_net_free", "environments", "dev"), False)).of("dev")
+    assert not without.enabled(features.START_NET_FREE)
+    assert without.published() == {**PUBLISHED_ON, "start_net_free": False}
+    assert without.off_kinds() == frozenset()
 
 
 def test_switches_of_an_environment() -> None:
@@ -147,10 +172,17 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: cost_monitoring, device_retirement, direct_messages, mac_booking, milestones,"
-            " multi_agent, referral, repo_overview, task_handling, vm_classes, work_management, workspace_usage",
+            "features misses keys: cost_monitoring, device_capacity_charts, device_retirement, direct_messages,"
+            " mac_booking, milestones, multi_agent, referral, repo_overview, start_net_free, task_glance,"
+            " task_handling, vm_classes, work_management, workspace_usage",
         ),
+        (changed(("features", "device_capacity_charts"), drop=True), "features misses keys: device_capacity_charts"),
         (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
+        (changed(("features", "start_net_free"), drop=True), "features misses keys: start_net_free"),
+        (
+            changed(("features", "start_net_free", "environments", "stg"), "on"),
+            "features.start_net_free.environments.stg must be true or false",
+        ),
         (changed(("features", "vm_classes"), drop=True), "features misses keys: vm_classes"),
         (changed(("features", "mac_booking"), drop=True), "features misses keys: mac_booking"),
         (changed(("features", "referral"), drop=True), "features misses keys: referral"),
@@ -258,7 +290,10 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "milestones",
                 "mac_booking",
                 "referral",
+                "start_net_free",
+                "task_glance",
                 "vm_classes",
+                "device_capacity_charts",
             }
         ),
     )

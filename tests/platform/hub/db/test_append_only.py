@@ -251,6 +251,15 @@ def _row(table: str) -> dict[str, Any]:
             "source": "title",
             "at": NOW,
         },
+        # a revert of a core pull request (TASK-GLANCE, migration 20261214173809_core_pull_stages)
+        "core_pull_revert": {
+            "id": new(),
+            "org_id": new(),
+            "repo_id": None,
+            "number": 1,
+            "by_number": 2,
+            "found_at": NOW,
+        },
     }
     return rows[table]
 
@@ -294,7 +303,7 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
         row["device_id"] = _device(connection)
     if table == "milestone_transition":
         row["milestone_id"] = _milestone(connection)
-    if table in ("core_pull_change", "core_pull_task"):
+    if table in ("core_pull_change", "core_pull_task", "core_pull_revert"):
         row["repo_id"] = _core_repo(connection)
     connection.execute(
         sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
@@ -348,6 +357,10 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("task", "task_key_assign", "O", 1 | 4 | 16, "task_key_assign"))
     expected.append(("task", "task_subtask_topic", "O", 1 | 16, "task_subtask_topic"))
     expected.append(("task", "task_tree", "O", 1 | 2 | 4 | 16, "task_tree"))
+    # and the rank of a new task from the sequence before every insert, also for an insert of the previous hub code, and
+    # the sequence moved above a rank of a new task's form written explicitly, before an insert or an update of the rank
+    # (ADR-906 section 3, migration 20261214072649_boards; 16 = update)
+    expected.append(("task", "task_rank_assign", "O", 1 | 2 | 4 | 16, "task_rank_assign"))
     # rule E-66: the keep tables are append-only as well (migrations 20261210092540_row_history,
     # 20261210092541_removed_archives); the history of a deleted or overwritten row after the change
     # (`agent_hub.storage.history`, 0 = after) ...
@@ -385,6 +398,12 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # and a work log that is only voided, once, never changed or deleted, also under replication (ADR-906 section 9,
     # migration 20261214072516_work_logs; 8 = delete, 16 = update)
     expected.append(("work_log", "work_log_kept", "A", 1 | 2 | 8 | 16, "work_log_kept"))
+    # and the claim of a core pull request by its links: before the insert of the pull request, after the insert of a
+    # link and after a task is closed or opened again (ADR-1137 section 7, migration 20261214231556_core_pull_claimed;
+    # 4 = insert, 16 = update)
+    expected.append(("core_pull", "core_pull_claimed", "O", 1 | 2 | 4, "core_pull_claimed"))
+    expected.append(("core_pull_task", "core_pull_task_claims", "O", 1 | 4, "core_pull_claimed"))
+    expected.append(("task", "task_core_pull_claims", "O", 1 | 16, "core_pull_claimed"))
     assert sorted(rows) == sorted(expected)
 
 

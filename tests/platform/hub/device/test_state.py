@@ -30,16 +30,17 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "billing": {"api": 3, "active": False, "orgs": {}},  # 3: runtime items without a size name (VM packages)
     "github_defaults": [],
     "github_enablement": [],
-    # KOR-50, 3: session_wait cause (HOT-52), 4: cause model_retry (FIX-02); dfx_keys only for the issuer, dfx_key_held
-    "model_fallback": {"api": 4},
+    # KOR-50, 3: session_wait cause (HOT-52), 4: cause model_retry (FIX-02), 5: record_version of a refusal (ADR-818
+    # section 6 amendment 2026-12-14); dfx_keys only for the issuer, dfx_key_held
+    "model_fallback": {"api": 5},
     # only for org devices
     "prompt_queue": {"via_agent": [], "withdrawn": []},
     "failover_seconds": 300,  # ADR-087
     "failovers": [],
     "limits": {
-        # ADR-983: the hub takes `label_ci` in a registration (2); ADR-695 addendum of 2026-12-14: it names the release
-        # branches and takes `merge_release` (3)
-        "api": 3,
+        # ADR-983: the hub takes `label_ci` in a registration (2); ADR-1145: and `review_once` (3); ADR-695 addendum of
+        # 2026-12-14: it names the release branches and takes `merge_release` (4)
+        "api": 4,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -50,7 +51,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
     # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8)
-    "subscriptions": {"api": 6, "shared": [], "duplicates": []},
+    "subscriptions": {"api": 7, "shared": [], "duplicates": []},
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,
@@ -110,7 +111,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 3,
+        "api": 4,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -157,7 +158,9 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "assigned": [],
         "rotation_pending": [],
         **EMPTY_SECTIONS,
-        "vm_class": "M6",  # the class of the device, also without sessions
+        # the class of the device, also without sessions: none for a device just enrolled, which has reported no
+        # hardware name yet (ADR-1085 D15, fail closed)
+        "vm_class": None,
         "hub_time": "2026-11-21T12:00:00.123Z",
     }
     fleet.execute("INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 41)", device.id)

@@ -1,8 +1,8 @@
 """U-HUB-attention (notifications): `task.attention` once per occasion to the task owner, workgroup-wide causes once
 per owner, workgroup and reason while unread, a further occasion of a task only once the previous notification of
 that task was read, nothing for a stuck failed task (`task.failed` covers it), no `task.failed` for a failed task that
-needs a decision, and no `task.idle` for a task that needs a decision
-(03-api.md section 4.9, ADR-076 section 5; KOR-39)."""
+needs a decision other than an open question, and no `task.idle` for a task that needs a decision
+(03-api.md section 4.9, ADR-076 section 5 and addendum 2026-12-14; KOR-39)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from agent_hub import signals as hub_signals
 from agent_hub.notifications import rules, signals
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.orgs.support import new_id
 
 pytestmark = pytest.mark.usefixtures("bound")
 
@@ -87,6 +88,65 @@ def test_a_failed_task_notifies_once_either_failed_or_needing_a_decision(situati
         (situation.scene.writer.id, situation.desk.wg, credit, f"needs_decision:credit_empty:{record.seq}")
     ]
     assert [row[2] for row in _notifications(situation, rules.TASK_FAILED)] == [stuck]
+
+
+def test_a_failed_task_with_an_open_question_still_notifies_the_failure(situation: Situation) -> None:
+    """Review 1 of #1229 (ADR-076 addendum 2026-12-14): the record keeps the question after the failure, and the owner,
+    told of the question when it opened, still learns that the session failed."""
+    task, session = situation.working()
+    situation.ask(session)
+    situation.step(session, "idle")
+    record = situation.record(task)
+    assert record is not None
+    situation.step(session, "failed", "oom")
+    assert situation.kind(task) == ("needs_decision", "question")
+    assert _notifications(situation) == [
+        (situation.scene.writer.id, situation.desk.wg, task, f"needs_decision:question:{record.seq}")
+    ]
+    assert [row[2] for row in _notifications(situation, rules.TASK_FAILED)] == [task]
+
+
+@pytest.mark.parametrize("below", ["nothing", "subagent"])
+def test_a_resting_task_shows_the_open_question_of_its_failed_session(situation: Situation, below: str) -> None:
+    """Both addenda of 2026-12-14 to ADR-076 together (#1198 and #1229): the main session asked, ended its turn, its VM
+    stopped (`suspended` `device_restart`) and the guest reported its agent gone (`agent_exited`). With nothing open
+    below it the task rests (`idle`) and its record shows the question (rule 3a); the task did not fail, so the owner
+    has the question's `task.attention` and neither `task.failed` nor `task.idle`. With a subagent still at work below
+    it the task is `failed` once the child ended; its record still shows the question and `task.failed` is sent."""
+    task, session = situation.started()
+    situation.desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+    situation.hub.clock.advance(30)  # long enough working for a task.idle
+    question = situation.ask(session)
+    child = new_id()
+    if below == "subagent":
+        situation.desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth,"
+            " state, agent_kind, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1,"
+            " 'vm_assigning', agent_kind, created_at FROM hub.session WHERE id = %s",
+            child,
+            session,
+        )
+        situation.desk.walk(child, "prompt_delivering", "working")
+    situation.step(session, "idle")
+    asked = situation.record(task)
+    assert asked is not None
+    situation.step(session, "suspended", "device_restart")
+    situation.step(session, "failed", "agent_exited")
+    if below == "subagent":
+        situation.step(child, "failed", "agent_exited")
+    state = situation.desk.rows("SELECT state FROM hub.task WHERE id = %s", task)[0][0]
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.ref_id, record.seq) == (("needs_decision", "question"), question, asked.seq)
+    assert _notifications(situation) == [
+        (situation.scene.writer.id, situation.desk.wg, task, f"needs_decision:question:{asked.seq}")
+    ]
+    assert _notifications(situation, rules.TASK_IDLE) == []
+    failed = [row[2] for row in _notifications(situation, rules.TASK_FAILED)]
+    if below == "nothing":
+        assert (state, failed) == ("idle", [])
+    else:
+        assert (state, failed) == ("failed", [task])
 
 
 def test_workgroup_wide_causes_notify_once_while_unread(situation: Situation) -> None:
