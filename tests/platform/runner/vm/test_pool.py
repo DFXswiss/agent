@@ -24,6 +24,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestUnauthorized
 from agent_runner.spawner import SpawnRefused
+from agent_runner.vm import capacity
 from agent_runner.vm import pool as pool_module
 from agent_runner.vm import records
 from agent_runner.vm.lifecycle import VmManager
@@ -479,6 +480,24 @@ def test_take_assigns_the_oldest_pool_vm(harness: Harness) -> None:
         "running",
     ]
     assert woken is True
+
+
+def test_a_new_pool_vm_and_a_taken_one_settle_in_the_admission(harness: Harness) -> None:
+    """Review of DFXswiss/agent#1313: a warm pool VM settles when it is added (`fill_one`) and again when a session
+    takes it (`take`), so a measured host does not see its guest's memory as free (`Admission.settling_mib`)."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> tuple[int, int, int, int]:
+        before = manager.env.admission.settling_mib()
+        added = await manager.pool.fill_one(GOLDEN_REF)
+        after_fill = manager.env.admission.settling_mib()
+        assert await manager.pool.take(GOLDEN_REF, ORG, WG_A) is not None
+        after_take = manager.env.admission.settling_mib()
+        return before, after_fill - before, after_take - after_fill, added.memory_mib
+
+    before, filled, taken, memory_mib = harness.run(body)
+    footprint = capacity.vm_footprint_mib(memory_mib)
+    assert (before, filled, taken) == (0, footprint, footprint)
 
 
 def test_take_skips_a_broken_pool_vm(harness: Harness) -> None:

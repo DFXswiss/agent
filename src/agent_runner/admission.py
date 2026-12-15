@@ -353,9 +353,14 @@ class Admission:
             self.booting()
         await self.placed(kind)
         self.admitted.append((self.clock(), kind))
+        self.settle(memory_mib)
+        self.refusals.pop(kind, None)
+
+    def settle(self, memory_mib: int) -> None:
+        """`memory_mib` (memory and host share) settles for `SETTLE_S` from now: a VM started without `started` - a
+        warm pool VM handed to a session, a new warm pool VM (`vm.pool.Pool.take`, `Pool.fill_one`)."""
         if memory_mib > 0:
             self.settling.append((self.clock(), memory_mib))
-        self.refusals.pop(kind, None)
 
     def settling_mib(self) -> int:
         """The memory and host share of the VMs of every kind that started less than `SETTLE_S` ago (`started`): their

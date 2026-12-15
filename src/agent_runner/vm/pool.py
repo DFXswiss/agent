@@ -816,6 +816,8 @@ class Pool:
                 raise
         finally:
             self.filling -= 1
+        # out of `filling` and in the store: it settles from here like a started VM (`Admission.settling_mib`)
+        env.admission.settle(vm_footprint_mib(row.memory_mib))
         await env.emit(row)
         env.log("vm.pool_filled", {"vm_id": row.id, "lima_name": row.lima_name})
         return row
@@ -855,6 +857,9 @@ class Pool:
                     raise
                 env.log("vm.assign_failed", failure_fields(row.id, exc))
                 continue
+            # its session starts now: the guest begins to touch its memory, so it settles from here
+            # (`Admission.settling_mib`, ADR-364 addendum of 2026-12-15)
+            env.admission.settle(vm_footprint_mib(running.memory_mib))
             self._changed()
             return running
 

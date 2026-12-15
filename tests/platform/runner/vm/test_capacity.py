@@ -271,6 +271,11 @@ def test_every_started_vm_settles_in_the_admission_for_a_while() -> None:
     assert gate.settling_mib() == VM  # the first one settled
     now[0] += 60
     assert gate.settling_mib() == 0
+    gate.settle(VM)  # a warm pool VM handed to a session (`Pool.take`) or a new one (`Pool.fill_one`)
+    gate.settle(0)
+    assert gate.settling_mib() == VM
+    now[0] += capacity.SETTLE_S
+    assert gate.settling_mib() == 0
 
     def entry(state: str) -> SimpleNamespace:
         return SimpleNamespace(state=state, created_at=NOW, memory_mib=8192)
