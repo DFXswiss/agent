@@ -17,6 +17,7 @@ import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { SessionAccess } from '../../src/ui/screens/session/SessionAccess';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { credWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
+import { actor } from '../core/log/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
 import shared from './session-access.cases.json';
@@ -251,17 +252,27 @@ describe('the line of every branch, as the tool says it too', () => {
   });
 });
 
+/** A case of the name of a record: what it is, the fields of its body, the name the line shows, written by a stranger. */
+type NameCase = [string, Record<string, unknown>, string, boolean];
+
+const NAME_CASES: NameCase[] = [
+  ['with the address of its account', { email: SUBSCRIPTION.email, name: 'Team' }, 'Team (claude@example.com)', false],
+  ['saying that its address is unknown', { email: null, name: 'Team' }, 'Team (e-mail unknown)', false],
+  // named by its address: the address once, without brackets
+  ['by its address when it has no name', { email: SUBSCRIPTION.email }, 'claude@example.com', false],
+  // one that does not verify is never named by what it claims: no address to show
+  ['without an address when it does not verify', { name: 'Team' }, 'Subscription (not verifiable)', true],
+];
+
 describe('a record of the reader', () => {
-  it.each([
-    ['with the address of its account', SUBSCRIPTION.email, 'Team (claude@example.com)'],
-    ['saying that its address is unknown', null, 'Team (e-mail unknown)'],
-  ])('is named as "My subscriptions" names it, %s', async (_case, email, name) => {
+  it.each(NAME_CASES)('is named as "My subscriptions" names it, %s', async (_case, fields, name, stranger) => {
     const t = await credWorld();
     setPhase(t.store, 'unlocked');
     const at = '2026-12-04T09:00:00.000Z';
     const row = { id: SUB, owner_id: t.me.id, primary: false, version: 1, epoch: 1, reading: null };
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [{ ...row, created_at: at, updated_at: at }] }));
-    const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, email, name: 'Team' }, { id: SUB });
+    const author = stranger ? { author: await actor('no writer') } : {};
+    const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, ...fields }, { id: SUB, ...author });
     t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
     const block = { ...SERVED, decision: decision(candidate(40, { subscription_id: SUB })) };
     const detail = { status: 'ready' as const, code: null, children: [], subscriptions: sessionSubscriptions(block)! };
