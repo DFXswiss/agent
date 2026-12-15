@@ -610,6 +610,12 @@ class Estate:
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),
             ),
+            # the review comment the operation posts, claimed for its pull request and head (ADR-1145)
+            (
+                "INSERT INTO hub.review_claim (operation_id, wg_id, epoch, tag, head, run, defects, created_at)"
+                " VALUES (%s, %s, 1, 'tag-1', %s, 'first', 0, %s)",
+                (operation, wg, "a" * 40, now),
+            ),
             # an instruction routed to a child on another device (ADR-631 section 7; any session stands in for it)
             (
                 "INSERT INTO hub.child_prompt (operation_id, session_id, routed_at) VALUES (%s, %s, %s)",

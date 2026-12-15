@@ -9,11 +9,14 @@ responsible for with their stages and reverts - a few statements over indexes, n
 says `failed`, `working` while the attention record's category is `working` (or, without a record, while the task is
 scheduled, starting or working), `waiting` for every other open task.
 
-**The task's pull requests** (ADR-1137 section 6 as decided there): a pull request of a core repository belongs to the
-task when the task of its newest `hub.core_pull_task` row of role `created`, else of its newest row, is this task
-(`link` `operation`, or `title` for a row of that source). A pull request without any row belongs to the task when its
-title starts with the task's first eight hex digits and ` - ` and no other task of the organization has those digits
-(`link` `title`; the indexes `core_pull_task_task` and `core_pull_title_prefix`).
+**The task's pull requests** (ADR-1137 section 6): a pull request of a core repository belongs to the task when its
+responsible task (`agent_hub.pulls.tasks.responsible_join`, the rule the pull request reads answer) is this task: the
+open task of its newest `created` row, else the newest open task with a row in a working role (a `read`, `commented`,
+`reviewed`, `updated` or `merged` row alone never counts), else the closed task of its newest `created` row, else the
+task of its newest title row, else the one task its stored title's prefix names. `link` is `title` when the title
+rule named it, else `operation`. The candidates are the pull requests of the task's own rows (index
+`core_pull_task_task`) and those whose title starts with the task's first eight hex digits and ` - ` while no other
+task of the organization has those digits (index `core_pull_title_prefix`); the rule is applied to them only.
 
 **Stages** of a merged pull request (`stages_of`): the flow of its repository from `core_repos.json` (read once per
 process; the file is part of the hub's image). The base is reached by the merge (`via: merge`, at `merged_at`). A later
@@ -39,6 +42,7 @@ from agent_hub.attention.store import row_json as attention_row_json
 from agent_hub.consumption.totals import usage_totals
 from agent_hub.crypto.encoding import format_time
 from agent_hub.glance import check
+from agent_hub.pulls import tasks
 from agent_hub.sessions import rows
 
 Connection = psycopg.Connection[Any]
@@ -121,22 +125,23 @@ _PULL_COLUMNS = (
     "p.repo_id, r.full_name, r.alias, r.read_error, r.reader, p.number, p.title, p.author, p.draft, p.state, p.base,"
     " p.head, p.head_sha, p.created_at, p.merged_at, p.closed_at, p.review1_count, p.review1_result,"
     " p.review1_head_sha, p.review1_on_head, p.review2_count, p.review2_result, p.review2_head_sha, p.review2_on_head,"
-    " p.ci, p.mergeable, p.mergeable_current, p.merge_ready, p.read_at, m.source"
+    " p.ci, p.mergeable, p.mergeable_current, p.merge_ready, p.read_at,"
+    " COALESCE(tk.via, CASE WHEN tm.n = 1 THEN 'title' END)"
 )
 _PULLS = (
-    "WITH linked AS (SELECT DISTINCT x.repo_id, x.number FROM hub.core_pull_task x"
-    " WHERE x.task_id = %(task)s AND x.org_id = %(org)s),"
-    " mine AS (SELECT l.repo_id, l.number, k.source FROM linked l JOIN LATERAL (SELECT x.task_id, x.source"
-    " FROM hub.core_pull_task x WHERE x.repo_id = l.repo_id AND x.number = l.number"
-    " ORDER BY (x.role IS NOT DISTINCT FROM 'created') DESC, x.at DESC, x.id DESC LIMIT 1) k ON k.task_id = %(task)s"
-    " UNION ALL SELECT p.repo_id, p.number, 'title' FROM hub.core_pull p"
-    " WHERE %(prefix)s::text IS NOT NULL AND p.org_id = %(org)s AND left(p.title, 11) = %(prefix)s::text"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_task x WHERE x.repo_id = p.repo_id AND x.number = p.number))"
-    f" SELECT {_PULL_COLUMNS}, count(*) OVER () FROM mine m"
-    " JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
+    "WITH candidate AS (SELECT x.repo_id, x.number FROM hub.core_pull_task x"
+    " WHERE x.task_id = %(task)s AND x.org_id = %(org)s"
+    " UNION SELECT p.repo_id, p.number FROM hub.core_pull p"
+    " WHERE %(prefix)s::text IS NOT NULL AND p.org_id = %(org)s AND left(p.title, 11) = %(prefix)s::text)"
+    f" SELECT {_PULL_COLUMNS}, count(*) OVER () FROM candidate c"
+    " JOIN hub.core_pull p ON p.repo_id = c.repo_id AND p.number = c.number AND p.org_id = %(org)s"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
-    " ORDER BY p.created_at DESC, p.number DESC LIMIT %(limit)s"
+    + tasks.responsible_join(repo="p.repo_id", number="p.number", title="p.title")
+    + " WHERE t.id = %(task)s ORDER BY p.created_at DESC, p.number DESC LIMIT %(limit)s"
 )
+"""The task's pull requests (module docstring): the candidates - the pull requests of the task's own rows (index
+`core_pull_task_task`) and those whose title has the task's prefix (index `core_pull_title_prefix`) - whose responsible
+task (`agent_hub.pulls.tasks.responsible_join`) is this task, with the rule that named it (`via`)."""
 
 
 def url_of(full_name: str, number: int) -> str:
@@ -318,7 +323,7 @@ def _pull(row: tuple[Any, ...]) -> dict[str, Any]:
         mergeable_current,
         merge_ready,
         read_at,
-        source,
+        via,
     ) = row
     return {
         "repo_id": repo_id,
@@ -334,7 +339,7 @@ def _pull(row: tuple[Any, ...]) -> dict[str, Any]:
         "base": base,
         "head": head,
         "head_sha": head_sha,
-        "link": "title" if source == "title" else "operation",
+        "link": "title" if via == "title" else "operation",
         "created_at": format_time(created_at),
         "merged_at": _time(merged_at),
         "closed_at": _time(closed_at),

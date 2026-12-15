@@ -366,8 +366,10 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
   only after a defect-free Review 1 comment names the current head - since [ADR-983](983-label-ci-only-after-a-defect-free-review-1.md)
   the hub refuses it before then, and before then only a person sets `ci` -, which since
   [ADR-902](902-no-ci-before-review-1.md) starts nothing by itself: the light checks start once the Review 1 comment of the
-  head exists, and on a draft whose label came after that comment a person starts the gate by hand or the comment is
-  posted again (`images/harness/RULES.md`).
+  head exists, and on a draft whose label came after that comment the platform starts the gate once per pull request and
+  head - when it adds `ci` itself, and through its CI controller when a person set it - while a second review comment of
+  the same kind for the same head with the same result is refused
+  ([ADR-1145](1145-one-review-comment-per-head.md), `images/harness/RULES.md`).
 - A heavy suite that did not run is no failure of a change; it runs when a person orders it, before a release or when a
   change needs it.
 - `platform-web` no longer runs on a push to develop: a web change is checked by hand (or by the platform command

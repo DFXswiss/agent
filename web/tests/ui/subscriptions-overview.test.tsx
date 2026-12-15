@@ -18,12 +18,17 @@ import {
   account as sub,
   answer,
   asked,
+  assertServedOrder,
+  assertServedPair,
   factor,
   figure,
   headline,
   part,
+  preview,
+  ranked,
   section,
   SUMMARY,
+  unchecked,
   variant,
 } from '../core/subscriptions/answer';
 import { mount } from './chat-world';
@@ -45,10 +50,15 @@ const item = (n: number, overrides: Record<string, unknown> = {}) => ({
   version: 1,
   epoch: 1,
   created_at: iso(FRESH),
-  updated_at: iso(FRESH),
+  // the later the number, the earlier the last change: the list of `n` ascending is the hub's order (`owner_records`:
+  // newest change first, then the ID descending)
+  updated_at: iso(FRESH - n),
   reading: null,
   ...overrides,
 });
+
+/** A reading of the list as a device reports it, at `FRESH` (the `measured_at` of the hub's row), without windows. */
+const read = (unreadable = false) => ({ fetched_at: iso(FRESH), device_id: null, unreadable, windows: [] });
 
 const PAGES = [
   { path: '/subscriptions', element: <SubscriptionsScreen /> },
@@ -100,13 +110,22 @@ async function manyWorld(): Promise<CredWorld> {
         next_release: fable ? null : iso(NOW + 1.5 * H),
       },
     );
+  // kept as it was, no answer the hub sends (`unchecked`): its rows carry no factors, every part is 10 %, the headline
+  // is not their mean, the shared one stands among the own ones and both orders are the order of the rows; the tests
+  // of this world read the hub's figures as they are, written before the check of `answer`. The order of the own
+  // records is the hub's (`assertServedOrder`).
+  const orders = (fable: boolean) => {
+    const keys = subs(fable).map((found) => found.key);
+    return { least_free: ranked(keys), usable_again: ranked(keys) };
+  };
   t.client.on(SUMMARY, () =>
-    answer(
+    unchecked(
       NOW,
-      variant(NOW, subs(false), { sections: [workspace(false)] }),
-      variant(NOW, subs(true), { sections: [workspace(true)] }),
+      variant(NOW, subs(false), { sections: [workspace(false)], orders: orders(false) }),
+      variant(NOW, subs(true), { sections: [workspace(true)], orders: orders(true) }),
     ),
   );
+  await assertServedOrder(t.client);
   return t;
 }
 
@@ -300,13 +319,14 @@ describe('My subscriptions: the landing page', () => {
   it('says every state of a row in a word and offers the login a subscription asks for', async () => {
     const t = await world();
     const since = iso(NOW - 13 * H);
+    // the readings the hub's rows name (`measured_at`): Look's, the two unreadable ones and the one without data
     t.client.on(LIST, () => ({
       subscriptions: [
-        item(1),
+        item(1, { reading: read() }),
         item(2),
-        item(3, { need: { cause: 'token_expired', blocker: 'mailbox_missing', since } }),
-        item(4, { need: { cause: 'token_refused', blocker: null, since } }),
-        item(5),
+        item(3, { reading: read(true), need: { cause: 'token_expired', blocker: 'mailbox_missing', since } }),
+        item(4, { reading: read(true), need: { cause: 'token_refused', blocker: null, since } }),
+        item(5, { reading: read() }),
         item(6),
         item(7),
         item(8),
@@ -336,26 +356,21 @@ describe('My subscriptions: the landing page', () => {
         state: 'usable',
         figure: figure(100, true, NOW + 4 * H),
       }),
-      sub(id(2), { measured_at: iso(FRESH), state: 'exhausted', figure: figure(0, false) }),
+      // used up before any reading: exhausted at 0 % without a release, its part "unmeasured" (`account_free`, `_part`)
+      sub(id(2), { state: 'exhausted', figure: figure(0, false) }),
       sub(id(3), { measured_at: iso(FRESH), unreadable: true }),
       sub(id(4), { measured_at: iso(FRESH), unreadable: true }),
+      // read, but without the hub's state: no figure, its part "no-figure"
       sub(id(5), { measured_at: iso(FRESH), factors: [factor('five_hour', 10, NOW + H, 90)] }),
       sub(id(6)),
       sub(id(7)),
       sub(id(8), { verdict: 'unverifiable' }),
     ];
-    const parts = subs.slice(1).map((found) => part(String(found.key), null, 'unmeasured'));
-    t.client.on(SUMMARY, () =>
-      answer(
-        NOW,
-        variant(NOW, subs, {
-          sections: [
-            section('workspace', parts, { counted: 6, usable: 0 }),
-            section('view', [part(id(1), 100)], { headline: headline(100, 1, FRESH), view_only: 1 }),
-          ],
-        }),
-      ),
-    );
+    // the hub names Night as asking its owner (a verified record whose need names a blocker); not Auto, which the
+    // platform renews, nor the record it does not verify; the sections and lines as the hub gives them for these rows
+    // (`variant`): "DFX Workspace" with six counted and no figure, "View only" with Look's 100 %
+    t.client.on(SUMMARY, () => asked(NOW, [id(3)], variant(NOW, subs)));
+    await assertServedPair(t.client);
     const { router } = mount(t, PAGES, '/subscriptions');
     // the ones that ask their owner for a login or a check (the figure "Action needed") stand in the open, below the
     // charts, each once; the others closed
@@ -422,7 +437,8 @@ describe('My subscriptions: the landing page', () => {
     const numbers = [1, 2, 3, 4, 5];
     // five subscriptions whose login expired without a mailbox: each asks its owner, "Log in now"
     const need = { cause: 'token_expired', blocker: 'mailbox_missing', since: iso(NOW - 13 * H) };
-    t.client.on(LIST, () => ({ subscriptions: numbers.map((n) => item(n, { need })) }));
+    // each read and not readable, as the hub's rows name it
+    t.client.on(LIST, () => ({ subscriptions: numbers.map((n) => item(n, { reading: read(true), need })) }));
     for (const n of numbers) await serve(t, n, `Expired ${n}`);
     const subs = numbers.map((n) => sub(id(n), { measured_at: iso(FRESH), unreadable: true }));
     t.client.on(SUMMARY, () =>
@@ -441,6 +457,7 @@ describe('My subscriptions: the landing page', () => {
         }),
       ),
     );
+    await assertServedPair(t.client);
     const { router } = mount(t, PAGES, '/subscriptions');
     await screen.findByTestId('subscriptions.acting');
     const open = keys('subscriptions.acting.list');
@@ -463,7 +480,12 @@ describe('My subscriptions: the landing page', () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [item(1)] }));
     await serve(t, 1, 'Look', { use: { pool: false, orgs: [] } });
-    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [sub(id(1), { category: 'view' })])));
+    // kept as it was, no answer the hub sends (`unchecked`): without any section and line, which the hub sends for
+    // the category of every row; the page must say "–" for the figures of DFX Workspace all the same
+    t.client.on(SUMMARY, () =>
+      unchecked(NOW, variant(NOW, [sub(id(1), { category: 'view' })], { sections: [], preview: preview(NOW) })),
+    );
+    await assertServedOrder(t.client);
     mount(t, PAGES, '/subscriptions?list=1');
     await screen.findByTestId('subscriptions.list');
     await opened();
@@ -504,6 +526,7 @@ describe('My subscriptions: the landing page', () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
     t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
+    await assertServedPair(t.client);
     mount(t, PAGES, '/subscriptions');
     expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
     expect(screen.queryByTestId('subscriptions.overview')).toBeNull();

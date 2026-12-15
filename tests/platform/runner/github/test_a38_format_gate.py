@@ -17,12 +17,15 @@ import pytest
 from agent_cli import a38_guard, readme_only
 from agent_cli.a38 import report_outcome_lines, report_table_lines
 from agent_cli.local_ci import BEGIN_MARK, END_MARK, parse_comment
-from agent_runner.github import a38, a38_report, app, pull_text, text_gate, text_rules
+from agent_runner.github import a38, a38_report, app, text_gate, text_rules
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations.extensions import CheckFailed
 
 from ..credentials.kit import Env
 from .test_a38 import AUTHOR, BASE, HEAD, REPO, GitHub, commit_at, context_for, fails, first_run_body, with_github
+from .test_text_gate import GitHub as RuleGitHub
+from .test_text_gate import passes
+from .test_text_gate import with_github as with_rule_github
 
 TRIGGER = (
     "First review with Review session 01a26682-36bf-7c29-82b3-dca572c3c591 on head 2e9d149e: no defects (one defect"
@@ -433,12 +436,15 @@ def test_a_pull_request_title_carries_no_a38_record(title: str) -> None:
         assert str(failed.value.message).startswith("comment_rules=")
 
 
-def test_a_pull_request_title_without_a38_record_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    # a title is judged under the repository's rule read from GitHub (#1142); this request has no context: the team rule
-    async def team_rule(request: Any, *, files: bool, data: Any = None) -> pull_text.Facts:
-        return pull_text.Facts(text_rules.TEAM, False, False)
+def test_a_pull_request_title_without_a38_record_passes(store_dsn: str) -> None:
+    """A title that sets no review record passes; the gate then reads the repository's rule of the pull request text at
+    GitHub for the title it sets (#1142), so this runs the whole pre-check against the mocked GitHub of the text gate
+    tests, whose repository states no rule: the team rule, which asks for no title prefix."""
+    github = RuleGitHub()
 
-    monkeypatch.setattr(text_gate, "read_facts", team_rule)
-    asyncio.run(_judge("github.update_pull_request", {"repo": REPO, "number": 1, "title": "01a26690 - Fix the gate"}))
-    asyncio.run(_judge("github.update_pull_request", {"repo": REPO, "number": 1, "title": "Second review round fixes"}))
-    asyncio.run(_judge("github.comment", {"repo": REPO, "number": 1, "title": "First review", "body": "Done."}))
+    async def body(env: Env) -> None:
+        for title in ("01a26690 - Fix the gate", "Second review round fixes"):
+            await passes(env, "github.update_pull_request", {"number": 1, "title": title})
+        await passes(env, "github.comment", {"number": 1, "title": "First review", "body": "Done."})
+
+    with_rule_github(store_dsn, github, body)

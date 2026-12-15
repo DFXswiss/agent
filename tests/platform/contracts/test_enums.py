@@ -102,6 +102,7 @@ SPEC_OPERATION_ERRORS = (
     " device_short"  # ADR-631 section 6 (contracts/changes/ADR-631.md)
     " host_offline"  # ADR-904 section 4, stage S4a (contracts/changes/ADR-904.md)
     " label_forbidden"  # ADR-983 (contracts/changes/ADR-983.md)
+    " review_duplicate"  # ADR-1145 (contracts/changes/ADR-1145.md)
     " vm_size_invalid"  # 13-work-vm.md section 2 (contracts/changes/VM-PACKAGES.md)
 )
 SPEC_SESSION_FAILURES = (

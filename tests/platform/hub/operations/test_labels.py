@@ -88,7 +88,7 @@ def test_the_types_that_set_labels_are_those_of_the_contracts() -> None:
     }
     assert setting == set(LABEL_TYPES)
     assert {*LABEL_TYPES, "web.request"} == labels.LABEL_TYPES  # a web request may reach a GitHub API
-    assert API == 2  # the runner sends `label_ci` only to a hub with `limits.api` 2 or more
+    assert API >= 2  # the runner sends `label_ci` only to a hub with `limits.api` 2 or more
 
 
 @pytest.mark.parametrize("op_type", LABEL_TYPES)
@@ -181,6 +181,7 @@ def test_other_types_ignore_the_facts_and_need_none(ops: Ops) -> None:
     _task, session = ops.session()
     assert decide(ops, session, "github.comment", None)[1] == {"state": "accepted"}
     assert decide(ops, session, "github.comment", BLOCKED)[1] == {"state": "accepted"}
+    assert decide(ops, session, "github.get_issue", None)[1] == {"state": "accepted"}
 
 
 def test_the_facts_come_only_with_a_registration_that_passed_the_local_checks(ops: Ops) -> None:

@@ -20,7 +20,7 @@ import { KIND, OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions'
 import { nameKey } from '../../src/core/subscriptions/summary';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
-import { SUMMARY } from '../core/subscriptions/answer';
+import { assertHubAnswer, assertServedPair, listedReading, SUMMARY } from '../core/subscriptions/answer';
 import { actor, seed } from '../core/log/world';
 import { mount } from './chat-world';
 
@@ -103,7 +103,8 @@ async function world(): Promise<CredWorld> {
       epoch: 1,
       created_at: ANSWER.at,
       updated_at: ANSWER.at,
-      reading: null,
+      // the reading each row of the hub's answer comes from (`listedReading`)
+      reading: listedReading(ANSWER as unknown as Record<string, unknown>, found.key),
     })),
   }));
   const stranger = await actor('no writer');
@@ -134,6 +135,9 @@ async function world(): Promise<CredWorld> {
     t.client.on(route, () => ({ owner_id: t.me.id, primary: found.key === PRIMARY, record }));
   }
   t.client.on(SUMMARY, () => ANSWER);
+  // the real hub's answer and the list beside it are a pair the hub sends
+  assertHubAnswer(ANSWER as unknown as Record<string, unknown>);
+  await assertServedPair(t.client);
   return t;
 }
 
@@ -262,6 +266,7 @@ describe('the page shows the figures of the hub as they are', () => {
       ],
     }));
     t.client.on(SUMMARY, () => withShared);
+    await assertServedPair(t.client);
     mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], '/subscriptions/all');
     const workspace = (await screen.findAllByTestId('subscriptions.section')).find(
       (line) => line.dataset.category === 'workspace',

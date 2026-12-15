@@ -47,7 +47,17 @@ import { durationLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 import { type CredWorld, storedRecord } from '../core/credentials/world';
-import { idOf } from '../core/log/world';
+import { idOf, T0 } from '../core/log/world';
+import { Secret } from '../../src/core/crypto/secret';
+import {
+  asked,
+  assertListItems,
+  assertListPair,
+  account as hubRow,
+  answer as hubAnswer,
+  SUMMARY as HUB_SUMMARY,
+  variant,
+} from '../core/subscriptions/answer';
 import { at, record } from '../core/attention/rows';
 import { sealedRow } from '../core/pulls/rows';
 import { WEB_DIR } from '../helpers';
@@ -432,21 +442,28 @@ describe('situation view', () => {
     const SUB = '0190f000-0000-7000-8000-0000000006a1';
     const at = '2026-11-21T00:00:00.000Z';
     const need = { cause: 'token_expired', blocker: 'human_check', since: at };
-    const listed = (needs: boolean) => ({
-      subscriptions: [
-        {
-          id: SUB,
-          owner_id: 'x',
-          primary: false,
-          version: 1,
-          epoch: 1,
-          created_at: at,
-          updated_at: at,
-          reading: { fetched_at: at, device_id: null, unreadable: true, windows: [] },
-          need: needs ? need : null,
-        },
-      ],
-    });
+    // a readable reading without windows: with an unreadable one and no stored need the hub would name the need
+    // `unreadable` itself (`need_of`), so the record would ask in both cases
+    const listed = (needs: boolean) => {
+      const list = {
+        subscriptions: [
+          {
+            id: SUB,
+            owner_id: 'x',
+            primary: false,
+            version: 1,
+            epoch: 1,
+            created_at: at,
+            updated_at: at,
+            reading: { fetched_at: at, device_id: null, unreadable: false, windows: [] },
+            need: needs ? need : null,
+          },
+        ],
+      };
+      // this test serves no summary of the subscriptions: what the hub allows of the list alone
+      assertListItems(list);
+      return list;
+    };
     /** The record of the subscription, sealed by the user (it verifies: one that does not is "not verifiable" and asks
      *  nobody, ADR-082 section 9.14). */
     const serveRecord = async (w: TaskWorld) => {
@@ -471,6 +488,8 @@ describe('situation view', () => {
         subscription_requests: count,
       }));
     };
+    // on purpose without `GET /v1/me/subscriptions/summary`: the fallback, the list follows the browser statuses (the
+    // hub's set `owner_requests` is the next test's)
     // only the subscription asks: the list is not empty, the tile counts it (0 tasks of the summary + the hub's 1), the
     // sum of the open tasks does not (it is no task)
     const t = await world();
@@ -548,6 +567,100 @@ describe('situation view', () => {
     cleanupAll();
     mount(differs, `/o/${differs.org}?show=decision`);
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '3'));
+  });
+
+  it('lists in "Needs a decision" exactly the subscriptions the hub names in `owner_requests` of its summary', async () => {
+    const [NAMED, UNNAMED] = ['0190f000-0000-7000-8000-0000000006c1', '0190f000-0000-7000-8000-0000000006c2'];
+    const since = (hours: number) => new Date(T0 - hours * 3_600_000).toISOString();
+    /** Two records of the user whose needs name a blocker, none read yet, seen differently by the browser and by the
+     *  hub, as the hub can send them:
+     *  - `NAMED`, whose login ended (a need its device stored, blocker `manual`), is sealed for the epoch 2 of the `CK`,
+     *    which the hub holds but this browser has no key of yet (no wrap of it): the hub verifies it and names it
+     *    (`verdict.py` does not ask whether a client holds the key of the epoch, step 4; `owner_keys`), the browser
+     *    cannot open it (`epoch_stale` with its keys loaded), so its status is `unverifiable` and asks nobody.
+     *  - `UNNAMED` opens with a check needed (a need its device stored, blocker `human_check`), which the hub does not
+     *    name: the summary was read just before the device stored that need, the list just after - two reads of two
+     *    instants, each as the hub gives it (`need_of`: no stored need, no block and no unreadable reading is no need,
+     *    so `owner_keys` leaves the verified record out; a moment later `rows_for` lists the stored need).
+     *  `named`: false for an older hub whose summary has no `owner_requests`. */
+    const apart = async (named: boolean) => {
+      const w = await world();
+      const list = {
+        subscriptions: [NAMED, UNNAMED].map((id, index) => ({
+          id,
+          owner_id: 'x',
+          primary: false,
+          version: 1,
+          epoch: index === 0 ? 2 : 1,
+          created_at: since(48),
+          // `NAMED` changed last: the hub's order (`owner_records`, newest change first)
+          updated_at: since(48 + index),
+          reading: null,
+          need: { cause: 'token_expired', blocker: index === 0 ? 'manual' : 'human_check', since: since(index + 1) },
+        })),
+      };
+      w.client.on('GET /v1/me/subscriptions', () => list);
+      w.client.on('GET /v1/wraps', () => ({ wraps: [{ ...w.credWrap, created_at: since(48) }] }));
+      for (const [id, epoch] of [
+        [NAMED, { epoch: 2, key: Secret.random() }],
+        [UNNAMED, {}],
+      ] as const) {
+        const sealed = await storedRecord(
+          w as unknown as CredWorld,
+          'claude_subscription',
+          { kind: 'setup_token', email: null },
+          { id, ...epoch },
+        );
+        w.client.on(`GET /v1/subscriptions/${id}`, () => ({ owner_id: w.me.id, primary: false, record: sealed }));
+      }
+      // the hub's rows: both own records, verified and not read, in its order; it names only `NAMED`; the section
+      // ("DFX Workspace", two counted, no headline) and the line of the preview as the hub gives them (`variant`)
+      const general = variant(T0, [hubRow(NAMED), hubRow(UNNAMED)]);
+      const found = named ? asked(T0, [NAMED], general) : hubAnswer(T0, general);
+      // two instants: `UNNAMED`'s need was stored between the summary's read and the list's
+      assertListPair(list, found, { instants: 2 });
+      // the summary answers once the test lets it (`release`), so the list is seen first without it
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      w.client.on(HUB_SUMMARY, async () => {
+        await gate;
+        return found;
+      });
+      // the tile: every hub that sends `subscription_requests` counts `NAMED` (a verified record whose need names a
+      // blocker, read at the same instant as the summary), also the older one whose summary names no keys
+      const across = w.client.routes.get('GET /v1/me/attention/summary')!;
+      w.client.on('GET /v1/me/attention/summary', async (body, target) => ({
+        ...((await across(body, target)) as object),
+        subscription_requests: 1,
+      }));
+      cleanupAll();
+      mount(w, `/o/${w.org}?show=decision`);
+      // before the summary: both records opened, the list follows the browser statuses (the fallback): only `UNNAMED`
+      await waitFor(() => expect(w.client.of(HUB_SUMMARY)).toHaveLength(1));
+      await waitFor(() => expect(shown()).toEqual([UNNAMED]));
+      return { w, release };
+    };
+    const shown = () =>
+      within(screen.getByTestId('attention.subscriptions'))
+        .getAllByTestId('attention.subscription')
+        .map((node) => node.dataset.key);
+
+    // the hub names `NAMED`: it is listed although its status in the browser asks nobody, and `UNNAMED`, whose status
+    // asks, is left out - the list holds exactly the hub's keys, beside the tile's number of the hub
+    const hub = await apart(true);
+    hub.release();
+    await waitFor(() => expect(shown()).toEqual([NAMED]));
+    await waitFor(() => expect(screen.getByTestId('overview.count.decision')).toHaveAttribute('data-count', '1'));
+    expect(shown()).toEqual([NAMED]);
+
+    // the fallback, and only it: an older hub whose summary has no `owner_requests` keeps the rows whose browser
+    // status asks
+    const older = await apart(false);
+    older.release();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(shown()).toEqual([UNNAMED]);
   });
 
   it('shows at most three subscriptions above the tasks of "Needs a decision" and counts only tasks in "Show all"', async () => {
