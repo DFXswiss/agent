@@ -1,6 +1,6 @@
 // What the device capacity charts of the monitoring page (`CapacityCharts`) and the full list of the runner usage
 // (`RunnerUsageScreen`) share (08-monitoring.md section 6.3, feature `device_capacity_charts`): the read of a hub
-// answer for the organization and range (`useHubRead`: now, again every `POLL_MS` and on "Load again"; an answer of
+// answer for the organization and range (`useHubRead`: now, again every `POLL_MS` and on "Reload"; an answer of
 // another range or a page that was left is dropped, nothing is kept beyond the page), the range in the address, the
 // state of a read, the names of the people and the row of one person.
 //
@@ -16,6 +16,7 @@ import { requestErrorCode, type RequestsContext } from '../../../core/requests/c
 import { useQueryParam } from '../../calm/useQuery';
 import { UsageBar } from '../../calm/UsageBar';
 import { useI18n } from '../../i18n';
+import { useReason } from '../../settings/sections/github/reason';
 import type { RowProps } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
@@ -86,33 +87,28 @@ export function useHubRead<T>(
   };
 }
 
-/** The state of a read while it has no answer: "loading", or the failure with "Load again". */
+/** The state of a read while it has no answer: "loading", or the failure with its reason and "Reload" (like the
+ *  costs pages' `ReadState`: the reason from the shared helper, the error page's "Reload"). */
 export function ReadState({
   read,
   failed,
   testId,
 }: {
   readonly read: HubRead<unknown>;
-  /** The catalog key of the failure's sentence (with `{code}`). */
+  /** The catalog key of the failure's sentence (with `{reason}`). */
   readonly failed: string;
   readonly testId: string;
 }) {
   const { t } = useI18n();
+  const reason = useReason();
   if (read.error !== null)
     return (
-      <div className="flex flex-wrap items-center gap-x-4" data-testid={`${testId}.error`}>
-        <p className="text-red-800" role="alert">
-          {t(failed, { code: read.error })}
-        </p>
-        <button
-          type="button"
-          className="min-h-11 rounded px-2 text-sm text-blue-800 underline"
-          onClick={read.reload}
-          data-testid={`${testId}.retry`}
-        >
-          {t('monitoring.capacity.retry')}
+      <p role="alert" className="text-sm text-red-800" data-testid={`${testId}.error`} data-code={read.error}>
+        {t(failed, { reason: reason(read.error) })}{' '}
+        <button type="button" className="min-h-11 underline" onClick={read.reload} data-testid={`${testId}.reload`}>
+          {t('app.error.reload')}
         </button>
-      </div>
+      </p>
     );
   if (read.value === null)
     return (

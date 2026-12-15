@@ -2,7 +2,7 @@
 // monitoring page - only while the hub has `device_capacity_charts` on, each closed until asked for -: "Net free over
 // time" with the range switch, its legend labels and data table, gaps, the note of a cut or long device list; "Who used
 // how much" with the hub's figures, the ten people who used most and "Show all"; the full list on its sub-page with the
-// range kept, search and order; loading, failure with "Load again", empty answers, a new read per range and the
+// range kept, search and order; loading, failure with its reason and "Reload", empty answers, a new read per range and the
 // refresh - in jsdom over a fake hub (phone layout: sparklines; the uPlot chart itself is covered in the browser).
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -209,7 +209,7 @@ describe('Net free over time', () => {
     expect(await screen.findByTestId('monitoring.chart.empty')).toBeInTheDocument();
   });
 
-  it('names a failed read with its code, reads again on "Load again" and forgets it for another range', async () => {
+  it('names a failed read with its reason, reads again on "Reload" and forgets it for another range', async () => {
     let fail = true;
     const t = open(
       `${MONITORING}?capacity=1`,
@@ -219,9 +219,13 @@ describe('Net free over time', () => {
       }),
     );
     const error = await screen.findByTestId('monitoring.capacity.error');
-    expect(error).toHaveTextContent('The free device capacity could not be loaded (forbidden).');
+    expect(error).toHaveAttribute('data-code', 'forbidden');
+    // the reason in words (never the raw code) and the shared "Reload"
+    expect(error.textContent).toMatch(/^The free device capacity could not be read: \S.* Reload$/);
+    expect(error).not.toHaveTextContent('(forbidden)');
+    expect(screen.getByTestId('monitoring.capacity.reload')).toHaveTextContent(/^Reload$/);
     fail = false;
-    fireEvent.click(screen.getByTestId('monitoring.capacity.retry'));
+    fireEvent.click(screen.getByTestId('monitoring.capacity.reload'));
     expect(await screen.findByTestId('monitoring.chart')).toBeInTheDocument();
     expect(t.reads('capacity')).toHaveLength(2);
     fail = true;
@@ -230,7 +234,7 @@ describe('Net free over time', () => {
     fireEvent.click(screen.getByTestId('monitoring.capacity.range.1h'));
     expect(await screen.findByTestId('monitoring.capacity.loading')).toBeInTheDocument();
     await act(async () => later.reject(new HubError('unavailable', 503)));
-    expect(await screen.findByTestId('monitoring.capacity.error')).toHaveTextContent('(unavailable)');
+    expect(await screen.findByTestId('monitoring.capacity.error')).toHaveAttribute('data-code', 'unavailable');
     // the failure belongs to its range: another range starts with "loading"
     t.request.mockImplementationOnce(() => deferred().promise);
     fireEvent.click(screen.getByTestId('monitoring.capacity.range.5h'));
@@ -376,9 +380,23 @@ describe('Who used how much', () => {
         throw new HubError('forbidden', 403);
       }),
     );
-    expect(await screen.findByTestId('monitoring.runners.error')).toHaveTextContent(
-      'The use of the runner capacity could not be loaded (forbidden).',
+    const error = await screen.findByTestId('monitoring.runners.error');
+    expect(error).toHaveAttribute('data-code', 'forbidden');
+    expect(error.textContent).toMatch(/^The use of the runner capacity could not be read: \S.* Reload$/);
+    expect(error).not.toHaveTextContent('(forbidden)');
+  });
+
+  it('says a failed read in German with "Neu laden"', async () => {
+    open(
+      `${MONITORING}?runners=1`,
+      hub(undefined, () => {
+        throw new HubError('forbidden', 403);
+      }),
+      { locale: 'de' },
     );
+    const error = await screen.findByTestId('monitoring.runners.error');
+    expect(error.textContent).toMatch(/^Die Nutzung der Runner-Kapazität konnte nicht gelesen werden: \S.* Neu laden$/);
+    expect(screen.getByTestId('monitoring.runners.reload')).toHaveTextContent(/^Neu laden$/);
   });
 });
 
@@ -426,13 +444,13 @@ describe('the full list of the runner usage', () => {
     expect(await screen.findByTestId('monitoring.runners.loading')).toBeInTheDocument();
     expect(screen.getByTestId('monitoring.runners.page.back')).toHaveAttribute('href', `${MONITORING}?runners=1`);
     await act(async () => later.reject(new HubError('forbidden', 403)));
-    expect(await screen.findByTestId('monitoring.runners.error')).toHaveTextContent('(forbidden)');
+    expect(await screen.findByTestId('monitoring.runners.error')).toHaveAttribute('data-code', 'forbidden');
     answer = () => ({
       ...RUNNER_USAGE,
       people: [],
       total: { people: 0, core_seconds: null, measured_seconds: 0, sessions: 0, workvms: 0, mean_cores: null },
     });
-    fireEvent.click(screen.getByTestId('monitoring.runners.retry'));
+    fireEvent.click(screen.getByTestId('monitoring.runners.reload'));
     expect(await screen.findByTestId('monitoring.runners.empty')).toBeInTheDocument();
     expect(t.reads('runner-usage')).toHaveLength(2);
   });
