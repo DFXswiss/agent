@@ -1,194 +1,246 @@
-"""The fresh state of pull requests as a device reads it (KOR-48, ADR-084 section 2; device request
-`github.pull_status`, `contracts/requests/github.pull_status.response.json`, 05-runner.md section 11; twin of
-`web/src/core/pulls/`).
+"""The state of a pull request as the hub keeps it (ADR-1137; ADR-1316 work package P2: hub work happens on the hub and
+nowhere else, ADR-820; twin of `web/src/core/pulls/status.ts`). The tool asks no device: the hub reads GitHub itself
+for the core repositories of its organization and keeps every pull request of them, and the tool reads that row.
 
-`valid_response` is the tool's check of a device's `done` answer (`devicereq.response_body`): exactly the keys of the
-contract, 1 to 50 pull requests, each either found (`title`, `state` `open`/`closed`, `draft`, `merged`, `mergeable`
-true, false or null, `mergeable_state`, `head_ref`, `head_sha`, `head_repo` or null, `base_ref`, the `url`,
-`updated_at`; the limits of `web/src/core/requests/bodies.ts`; optionally `migrations`, the migration check of HOT-54
-and ADR-504 section 6, `valid_migrations`) or not found with one of `NOT_FOUND_CODES`. Anything else is not shown as
-content.
+- `Hub(account)` reads per organization once the hub's summary (`GET /v1/orgs/{org}/pulls/summary`): the core
+  repositories the hub keeps for it, each with the state of the hub's reader (`ok` with its reconciliation interval,
+  `throttled` with the time GitHub resets the budget, `not_configured` without the hub's GitHub App) and a
+  repository's `read_error` (`not_installed`, `forbidden`, `alias_unmapped`). An organization whose summary the hub
+  refuses with `404 not_found` keeps no repository for the caller.
+- `Hub.read(org, repo, number)` answers the pull request's state from the hub alone: its row
+  (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`) as `pull`, `merge_state` (`merge_state`), whether GitHub's merge
+  state is current for the head and base (`state_current`), `state_source` `hub`, the reader's state `hub` and one line
+  `state_line` that names it. `Hub.rows(org, repo, numbers)` reads the open pull requests of one repository a page at a
+  time (`GET /v1/orgs/{org}/pulls?repo=<repo>`, `PULLS_PAGE` per page, `after` the next page) and the others one by one,
+  for `pr list`.
+- A read the hub cannot answer fully is loud, never an opaque error: `status_error` names it and `state_line` its reason
+  - `not_kept` (the hub keeps no such repository for the organization: it is no core repository; the owner's decision
+  D-2 on the other repositories is open, and nothing reads them through a device), `no_row` (the hub keeps the
+  repository, but no row of that number: none, or not read yet), the repository's `read_error`, and with a row the
+  reader's `throttled` (until `reset_at`) or `not_configured`: the row is shown as the hub last read it.
+- `--fresh` asks for nothing more: the hub has no read on request (its reader takes the webhooks of GitHub at once and
+  reconciles every repository every 60 seconds, 300 while its budget runs low), so the answer is the hub's current row
+  with the time it was read (`pull.read_at`) and `FRESH_NOTE`.
 
-`merge_state` is what a person reads off the state: `merged`, `closed`, `checking` while GitHub has not computed
-`mergeable` yet (null: never "no conflict"), `conflict` for `mergeable: false` alone (`mergeable_state` is display
-only, a draft says `draft` even with a conflict) and `clean`; None for a pull request the device did not find.
-`fixable` is a conflict on an open pull request whose head lives in the same repository: a fork's branch has other
-rights and "Fix conflicts" is not offered for it (ADR-084 section 4).
+`merge_state` is what a person reads off the row: `merged`, `closed`, `checking` while the hub holds no answer of
+GitHub's merge state (`mergeable` null: never "no conflict"), else the hub's `conflict` or `clean`; `state_current`
+false while GitHub computes it again for a new head or base. `fixable` is a conflict on an open pull request. The hub
+keeps no head repository, so a conflict of a pull request from a fork is fixable here as well; its session finds out
+when it pushes (ADR-084 section 4).
 """
 
 from __future__ import annotations
 
-import re
 from typing import Any
+from urllib.parse import urlencode
 
-PULLS_MAX = 50
-REPO_RE = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")
-"""`owner/name` as GitHub spells it (03-api.md section 9)."""
-SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-"""A full object ID: 40 hex digits (SHA-1 repository) or 64 (SHA-256; `contracts/ops/objects.json#/$defs/sha`)."""
-REF_RE = re.compile(r"[!-~]{1,255}")
-MERGEABLE_STATE_RE = re.compile(r"[a-z_]{1,32}")
-URL_RE = re.compile(r"https://[!-~]{1,2040}|http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(/[!-~]{0,2000})?")
-"""The address of a pull request (`https`, or a loopback `http` of a GitHub double), as `devicereq.URL_RE`."""
-TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z")
-TITLE_MAX = 1024
-NOT_FOUND_CODES = ("not_found", "repo_not_accessible", "repo_not_allowed", "upstream_error")
-FOUND_KEYS = frozenset(
-    {
-        "repo",
-        "number",
-        "found",
-        "title",
-        "state",
-        "draft",
-        "merged",
-        "mergeable",
-        "mergeable_state",
-        "head_ref",
-        "head_sha",
-        "head_repo",
-        "base_ref",
-        "url",
-        "updated_at",
-    }
-)
-MISSING_KEYS = frozenset({"repo", "number", "found", "code"})
+from agent_platform.account import Account, unverified
+from agent_platform.errors import PlatformError
+from agent_platform.hub import segment
+
+SUMMARY = "/v1/orgs/{org}/pulls/summary"
+PULLS = "/v1/orgs/{org}/pulls"
+PULL = "/v1/orgs/{org}/pulls/{owner}/{name}/{number}"
+PULLS_PAGE = 1000
+"""The most pull requests a page of `GET /v1/orgs/{org}/pulls` holds (`agent_hub.pulls.read.PULLS_MAX`)."""
+READERS = ("ok", "throttled", "not_configured")
+READ_ERRORS = ("alias_unmapped", "not_installed", "forbidden")
+STATES = ("open", "merged", "closed")
+MERGEABLE = (None, "clean", "conflict")
 MERGE_STATES = ("merged", "closed", "checking", "conflict", "clean")
-MIGRATION_CODES = ("changed", "name", "taken", "duplicate", "gap", "requires")
-MIGRATION_KEYS = frozenset({"blocked", "findings", "added", "overlaps"})
-MIGRATION_LIST_MAX = 20
-SERIES_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
-FILE_MAX = 255
-VERSION_MAX = 99_999_999_999_999
-"""The largest version: an ID of 14 digits (ADR-504 section 1); every number of four digits is below it."""
-FIRST_ID = 10_000_000_000_000
+NOT_KEPT, NO_ROW = "not_kept", "no_row"
+STATUS_ERRORS = (NOT_KEPT, NO_ROW, *READ_ERRORS, "throttled", "not_configured")
+"""The codes of `status_error` (module docstring)."""
+FRESH_NOTE = (
+    "the hub reads GitHub itself: every webhook at once and every repository every 60 s (300 s while its budget runs"
+    " low); it has no read on request, so this is its current row, read at pull.read_at"
+)
+PULL_KEYS = frozenset({"repo", "number", "state", "draft", "head", "head_sha", "mergeable", "mergeable_current"})
+"""The fields of a row the tool reads (the route answers more, `agent_hub.pulls.read._pull`)."""
+READ_ERROR_WORDS = {
+    "not_installed": "the hub's GitHub App is not installed on it",
+    "forbidden": "GitHub refuses the hub's GitHub App",
+    "alias_unmapped": "the hub cannot map its alias to a repository",
+}
+Repo = dict[str, Any]
+"""A kept repository of the summary: `reader`, `reset_at`, `reconcile_seconds`, `read_error`, `read_at`."""
 
 
-def _number(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+def _text(value: object) -> bool:
+    return value is None or isinstance(value, str)
 
 
-def _match(value: object, pattern: re.Pattern[str], most: int = 2048) -> bool:
-    return isinstance(value, str) and len(value) <= most and pattern.fullmatch(value) is not None
-
-
-def _version(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= VERSION_MAX
-
-
-def _finding(item: object) -> bool:
-    if not isinstance(item, dict) or set(item) != {"series", "code", "file", "free"}:
-        return False
-    file, free = item["file"], item["free"]
-    return (
-        _match(item["series"], SERIES_RE)
-        and item["code"] in MIGRATION_CODES
-        and isinstance(file, str)
-        and 1 <= len(file) <= FILE_MAX
-        and (free is None or _number(free))
-    )
-
-
-def _added(item: object) -> bool:
-    """A new migration; `late` (optional) is the ID of its series on the base it applies after."""
-    if not isinstance(item, dict) or set(item) - {"late"} != {"series", "version"}:
-        return False
-    late = item.get("late", FIRST_ID)
-    return (
-        _match(item["series"], SERIES_RE)
-        and _version(item["version"])
-        and isinstance(late, int)
-        and not isinstance(late, bool)
-        and FIRST_ID <= late <= VERSION_MAX
-    )
-
-
-def _overlap(item: object) -> bool:
-    return (
-        isinstance(item, dict)
-        and set(item) == {"number", "series", "version"}
-        and _number(item["number"])
-        and _match(item["series"], SERIES_RE)
-        and _version(item["version"])
-    )
-
-
-def valid_migrations(value: object) -> bool:
-    """A `migration_check` of the contract (HOT-54)."""
-    if not isinstance(value, dict) or set(value) != MIGRATION_KEYS or not isinstance(value["blocked"], bool):
-        return False
-    return all(
-        isinstance(value[key], list) and len(value[key]) <= MIGRATION_LIST_MAX and all(map(check, value[key]))
-        for key, check in (("findings", _finding), ("added", _added), ("overlaps", _overlap))
-    )
-
-
-def _found(item: dict[str, Any]) -> bool:
-    head_repo = item.get("head_repo")
-    keys = set(item)
-    if "migrations" in keys:
-        if not valid_migrations(item["migrations"]):
-            return False
-        keys.discard("migrations")
-    return (
-        keys == FOUND_KEYS
-        and isinstance(item["title"], str)
-        and len(item["title"]) <= TITLE_MAX
-        and item["state"] in ("open", "closed")
-        and isinstance(item["draft"], bool)
-        and isinstance(item["merged"], bool)
-        and (item["mergeable"] is None or isinstance(item["mergeable"], bool))
-        and _match(item["mergeable_state"], MERGEABLE_STATE_RE)
-        and _match(item["head_ref"], REF_RE)
-        and _match(item["head_sha"], SHA_RE)
-        and (head_repo is None or _match(head_repo, REPO_RE))
-        and _match(item["base_ref"], REF_RE)
-        and _match(item["url"], URL_RE)
-        and _match(item["updated_at"], TIME_RE)
-    )
-
-
-def valid_pull(item: object) -> bool:
-    """One `pull_state` of the contract."""
-    if not isinstance(item, dict):
-        return False
-    if not _match(item.get("repo"), REPO_RE) or not _number(item.get("number")):
-        return False
-    if item.get("found") is True:
-        return _found(item)
-    return item.get("found") is False and set(item) == MISSING_KEYS and item.get("code") in NOT_FOUND_CODES
-
-
-def valid_response(body: dict[str, Any]) -> bool:
-    """A device's final `{step: "done", pulls: [pull_state]}` (1 to `PULLS_MAX`)."""
-    pulls = body.get("pulls")
-    return (
-        body.get("step") == "done"
-        and set(body) == {"step", "pulls"}
-        and isinstance(pulls, list)
-        and 1 <= len(pulls) <= PULLS_MAX
-        and all(valid_pull(item) for item in pulls)
-    )
-
-
-def merge_state(pull: dict[str, Any]) -> str | None:
-    """One of `MERGE_STATES` for a found pull request, None otherwise (module docstring)."""
-    if pull.get("found") is not True:
+def _repo(item: object) -> tuple[str, Repo] | None:
+    """`(full name in lower case, Repo)` of a repository of the summary, None for one without a name (an alias the hub
+    could not map names no pull request) or of another form."""
+    if not isinstance(item, dict) or not isinstance(item.get("reader"), dict):
         return None
-    if pull["merged"]:
-        return "merged"
-    if pull["state"] == "closed":
-        return "closed"
-    mergeable = pull["mergeable"]
-    return "checking" if mergeable is None else "clean" if mergeable else "conflict"
+    reader, name = item["reader"], item.get("repo")
+    seconds = reader.get("reconcile_seconds")
+    if (
+        not isinstance(name, str)
+        or reader.get("state") not in READERS
+        or not _text(reader.get("reset_at"))
+        or not (seconds is None or (isinstance(seconds, int) and not isinstance(seconds, bool)))
+        or not (item.get("read_error") is None or item.get("read_error") in READ_ERRORS)
+        or not _text(item.get("read_at"))
+    ):
+        return None
+    return name.lower(), {
+        "reader": reader["state"],
+        "reset_at": reader.get("reset_at"),
+        "reconcile_seconds": seconds,
+        "read_error": item.get("read_error"),
+        "read_at": item.get("read_at"),
+    }
 
 
-def is_fork(pull: dict[str, Any]) -> bool:
-    """The head lives in another repository (or in one that is gone)."""
-    head = pull.get("head_repo")
-    return not isinstance(head, str) or head.lower() != str(pull["repo"]).lower()
+def valid_pull(value: object) -> bool:
+    """A row of the hub's routes as far as the tool reads it (`PULL_KEYS`)."""
+    if not isinstance(value, dict) or not set(value) >= PULL_KEYS:
+        return False
+    number = value["number"]
+    return (
+        isinstance(value["repo"], str)
+        and isinstance(number, int)
+        and not isinstance(number, bool)
+        and value["state"] in STATES
+        and isinstance(value["draft"], bool)
+        and isinstance(value["head"], str)
+        and isinstance(value["head_sha"], str)
+        and value["mergeable"] in MERGEABLE
+        and isinstance(value["mergeable_current"], bool)
+        and _text(value.get("read_at"))
+    )
 
 
-def fixable(pull: dict[str, Any]) -> bool:
-    """A conflict that "Fix conflicts" may address: open, `mergeable: false`, head in the same repository."""
-    return merge_state(pull) == "conflict" and not is_fork(pull)
+def merge_state(pull: dict[str, Any]) -> str:
+    """One of `MERGE_STATES` for a row of the hub (module docstring)."""
+    if pull["state"] != "open":
+        return str(pull["state"])
+    return "checking" if pull["mergeable"] is None else str(pull["mergeable"])
+
+
+def fixable(pull: dict[str, Any] | None) -> bool:
+    """A conflict "Fix conflicts" may address: an open pull request whose merge state the hub holds as `conflict`."""
+    return pull is not None and merge_state(pull) == "conflict"
+
+
+def _reader_words(repo: Repo) -> str:
+    if repo["reader"] == "throttled":
+        return f"reader: throttled until {repo['reset_at']}"
+    if repo["reader"] == "not_configured":
+        return "reader: not_configured (the hub has no GitHub App to read with)"
+    return f"reader: ok (every {repo['reconcile_seconds']} s)"
+
+
+def state_line(name: str, number: int, repo: Repo | None, pull: dict[str, Any] | None, code: str | None) -> str:
+    """The one line that names where the state comes from and what the hub could not read (module docstring)."""
+    if repo is None:
+        return (
+            f"state_source: hub, the hub does not keep {name}: it is no core repository of this organization"
+            " (the other repositories wait for the owner's decision D-2)"
+        )
+    words = f"state_source: hub, {_reader_words(repo)}"
+    if repo["read_error"] is not None:
+        words += f", GitHub error: {repo['read_error']} ({READ_ERROR_WORDS[repo['read_error']]})"
+    if pull is None:
+        return f"{words}, the hub holds no row of {name}#{number} (no such pull request, or not read yet)"
+    return f"{words}, read at {pull.get('read_at')}" + ("" if code is None else " (the hub's last read)")
+
+
+def _status_error(repo: Repo | None, pull: dict[str, Any] | None) -> str | None:
+    if repo is None:
+        return NOT_KEPT
+    if repo["read_error"] is not None:
+        return str(repo["read_error"])
+    if pull is None:
+        return NO_ROW
+    return None if repo["reader"] == "ok" else str(repo["reader"])
+
+
+def answer(name: str, number: int, repo: Repo | None, pull: dict[str, Any] | None) -> dict[str, Any]:
+    """The state fields of a pull request (module docstring) from the hub's repository and row."""
+    code = _status_error(repo, pull)
+    return {
+        "pull": pull,
+        "merge_state": None if pull is None else merge_state(pull),
+        "state_source": "hub",
+        "state_current": pull is not None and (pull["state"] != "open" or pull["mergeable_current"]),
+        "status_error": code,
+        "hub": repo,
+        "state_line": state_line(name, number, repo, pull, code),
+    }
+
+
+def _owner_name(repo: str) -> tuple[str, str]:
+    owner, _, name = repo.partition("/")
+    return owner, name
+
+
+class Hub:
+    """The reads of one command (module docstring); the summary of each organization is read once."""
+
+    def __init__(self, account: Account) -> None:
+        self.account = account
+        self.kept: dict[str, dict[str, Repo]] = {}
+
+    def repos(self, org: str) -> dict[str, Repo]:
+        """The core repositories the hub keeps for `org` by their full name in lower case."""
+        if org not in self.kept:
+            try:
+                found = self.account.call("GET", SUMMARY.format(org=segment(org)))
+            except PlatformError as error:
+                if error.fields.get("hub_error") != "not_found":
+                    raise
+                found = {"repos": []}
+            items = found.get("repos")
+            if not isinstance(items, list):
+                raise unverified("response_invalid")
+            pairs = [_repo(item) for item in items]
+            self.kept[org] = {pair[0]: pair[1] for pair in pairs if pair is not None}
+        return self.kept[org]
+
+    def row(self, org: str, repo: str, number: int) -> dict[str, Any] | None:
+        """The hub's row of the pull request, None for `404 not_found`; `response_invalid` for one of another form."""
+        owner, name = _owner_name(repo)
+        path = PULL.format(org=segment(org), owner=segment(owner), name=segment(name), number=number)
+        try:
+            found = self.account.call("GET", path)
+        except PlatformError as error:
+            if error.fields.get("hub_error") == "not_found":
+                return None
+            raise
+        if not valid_pull(found) or found["number"] != number or str(found["repo"]).lower() != repo.lower():
+            raise unverified("response_invalid")
+        return found
+
+    def read(self, org: str, repo: str, number: int) -> dict[str, Any]:
+        """The state of one pull request (module docstring)."""
+        kept = self.repos(org).get(repo.lower())
+        pull = None if kept is None else self.row(org, repo, number)
+        return answer(repo, number, kept, pull)
+
+    def rows(self, org: str, repo: str, numbers: list[int]) -> dict[int, dict[str, Any]]:
+        """The state of the pull requests `numbers` of one repository: the open ones from the list of the repository
+        (page by page), every other one by itself (an ended one, one the caller ignores)."""
+        kept = self.repos(org).get(repo.lower())
+        if kept is None:
+            return {number: answer(repo, number, None, None) for number in numbers}
+        found: dict[int, dict[str, Any]] = {}
+        after: str | None = None
+        while True:
+            query = {"repo": repo.lower(), "state": "open", **({"after": after} if after else {})}
+            page = self.account.call("GET", f"{PULLS.format(org=segment(org))}?{urlencode(query)}")
+            items = page.get("pulls")
+            if not isinstance(items, list) or not all(valid_pull(item) for item in items):
+                raise unverified("response_invalid")
+            found.update({int(item["number"]): item for item in items if str(item["repo"]).lower() == repo.lower()})
+            following = page.get("next")
+            if page.get("more") is not True or not isinstance(following, str) or following == after:
+                break
+            after = following
+        return {
+            number: answer(repo, number, kept, found[number] if number in found else self.row(org, repo, number))
+            for number in numbers
+        }

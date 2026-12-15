@@ -85,7 +85,7 @@
       "maxItems": 1000
     },
     "preferred": {
-      "description": "with the query purpose: the device the purpose goes to by default (the first one that serves it and is online; for pull_status the first one that serves it), null without one",
+      "description": "with the query purpose: the device the purpose goes to by default (the first one that serves it and is online), null without one",
       "anyOf": [
         {
           "$ref": "../common.json#/$defs/uuid"

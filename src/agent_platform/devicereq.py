@@ -7,7 +7,7 @@ and `credentials/login.ts`). The hub relays opaque envelopes only; everything is
 - Which device a request goes to without `--device` the hub decides (`GET /v1/me/devices?purpose=...`, its
   `preferred` device; 03-api.md section 4.1, E-58), the same choice the web shows: `request` for any request
   (`choose_device`, preferring the default workgroup), `github_sign_in`/`github_oauth_app` for a connection,
-  `subscription_*` for a subscription's login and `pull_status` for pull-request states. The tool keeps only its own
+  `subscription_*` for a subscription's login. The tool keeps only its own
   check of the device's keys against the verified logs: a preferred device they do not confirm is not used
   (`no_device`).
 - Without a device (a fresh private org) the tool assigns one to the default workgroup first, as the web does: a
@@ -23,8 +23,7 @@ and `credentials/login.ts`). The hub relays opaque envelopes only; everything is
   hub, is checked the same way (`seq` = its `frame`) and kept only when it verifies (`picture`).
 - The tool waits (polling) up to `--wait` seconds for the next step a person would act on, then returns; a later call
   with `--request` continues. A device code or authorization link is opened in the user's browser.
-- `github.pull_status` (KOR-48, ADR-084 section 2) reads the fresh state of pull requests; its answer is checked by
-  `pullstate.valid_response`, its failures add `github_not_connected` and `forbidden` (`pulls` sends it).
+- No device reads the state of a pull request: the hub keeps it (ADR-1137, ADR-1316; `agent_platform.pullstate`).
 """
 
 from __future__ import annotations
@@ -44,7 +43,6 @@ from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.orgs import device_assign, now_text
 from agent_platform.pairing import open_browser
-from agent_platform.pullstate import valid_response
 from agent_platform.reader import excluded
 from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -82,7 +80,6 @@ REQUEST = "request"
 """The purpose of `GET /v1/me/devices` for any device request (03-api.md section 4.1)."""
 GITHUB_SIGN_IN = "github_sign_in"
 GITHUB_OAUTH_APP = "github_oauth_app"
-PULL_STATUS = "pull_status"
 SUBSCRIPTION_LOGIN = "subscription_login"
 """The purpose of `GET /v1/me/devices` for a Claude login: a device that announced `subscriptions` and not
 `LOGIN_CLI_MISSING` (`agent_hub.requests.purposes`)."""
@@ -308,7 +305,6 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "credential.check": _check,
     "mailbox.check": _check,
     "model.check": _check,  # ADR-1027: on the central executor only (`agent_platform.modelcreds`)
-    "github.pull_status": valid_response,
     "vnc.open": _vnc,
     "mac.restore": _mac_restore,
     PROFILE_KIND: _profile,

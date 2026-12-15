@@ -15,7 +15,7 @@ epoch (`crypto.repos.open_watch`); an entry this device cannot open is reported 
 page and the CLI show why it is not read.
 
 **Reads** (`read_full`, `read_pulls`, `read_facts`), each one GraphQL query of the identity the entry's workgroup uses
-for the admin who added it (`identity.resolve` with the stand-ins of `github.pull_status`, a token scoped to the
+for the admin who added it (`identity.resolve` with the stand-ins of `github.stand_in`, a token scoped to the
 repository with the read permissions of `ops.READ_OVERVIEW`):
 
 - a **full read** of every open pull request (100 per page, every page GitHub lists), the count of open issues and
@@ -50,7 +50,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import client as github_client
 from agent_runner.github import events, identity, ops, quota
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.github.pull_status import NIL, Reader, Scope
+from agent_runner.github.stand_in import NIL, Reader, Scope
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
 from agent_runner.orgs.db import session

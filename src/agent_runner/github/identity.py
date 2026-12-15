@@ -14,7 +14,7 @@ subagent's identity) naming another person's personal record is refused as befor
 the refusal `usable` gives such a record) and in addition counted (`agent_runner_github_identity_foreign_total`, Grafana
 rule `agent-runner-github-identity-foreign`) with the log line `runner.alert github_identity_foreign operation_id=
 task_id= session_id= source=`; also in the rounds of the branch keeper and the outcome reads, whose stand-in
-operations act for the task. Only a person's own read on their own device (`pull_status.Reader`, `own_read`) is
+operations act for the task. Only a person's own read on their own device (`stand_in.Reader`, `own_read`) is
 refused without the alarm. A choice stored before ADR-628 that names a writer's own account stays stored; every step
 of that task is refused and alerted until a writer of the task chooses again on the task page - a child session's
 choice, which comes before the task's and which no endpoint changes, until that session ends (ADR-628,
@@ -293,7 +293,7 @@ def foreign_total(context: Any, _dropped: int) -> int:
 
 def foreign(context: Any, operation: Any, source: str) -> CheckFailed:
     """Count and log a refused use of another person's personal record (module docstring, "Alarm"); the refusal
-    (`forbidden`). A person's own read on their own device (an operation with `own_read`, `pull_status.Reader`) is
+    (`forbidden`). A person's own read on their own device (an operation with `own_read`, `stand_in.Reader`) is
     refused without the alarm: no step of a task asked for it."""
     if getattr(operation, "own_read", False):
         return forbidden()

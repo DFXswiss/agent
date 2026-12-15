@@ -186,13 +186,13 @@ from agent_runner.github import (
     merge_prep,
     ops,
     people,
-    pull_status,
     pullbatch,
     pulls,
     push,
     quota,
     signing,
     snapshot,
+    stand_in,
     tarsafe,
     vendor_names,
 )
@@ -376,7 +376,7 @@ class Stand:
     owner_id: str
     wg_id: str
     type: str = STAND_IN_TYPE
-    id: str = pull_status.NIL
+    id: str = stand_in.NIL
     params: Mapping[str, Any] = field(default_factory=dict)
     """`repo` of the candidate a round's client is opened for: the scope of a company account's App token (ADR-681,
     `app.scope_of`; the merge's permissions on that repository, `MERGE_TYPE`)."""

@@ -13,8 +13,9 @@
 presence, the features it announced on its last live-channel connection (`agent_hub.device.features`) and the
 purposes it can serve (`can`); with the query `purpose` (and `org`, `wg`, `task`) the hub orders the rows for that
 purpose and names the `preferred` device (`agent_hub.requests.purposes`, E-58: no client chooses a device itself). A
-malformed query is `400 request_invalid`, `org`, `wg` or `task` without `purpose` and `pull_status` without `wg`
-too; a task the caller cannot read is `404 not_found`. The rules of requests live in `agent_hub.requests.store`.
+malformed query is `400 request_invalid`, `org`, `wg` or `task` without `purpose` too (and the purpose
+`pull_status`, which no device serves any more: the hub keeps the state of pull requests itself, ADR-1137, ADR-1316); a
+task the caller cannot read is `404 not_found`. The rules of requests live in `agent_hub.requests.store`.
 After the commit a new request sends the hint `request {request_id}` to its device (after `reconcile {}` when it
 replaced an active request, so the runner drops the replaced flow), a new response the browser frame
 `device_response {request_id, seq}` to the user's browsers. Reads are read-logged by the pipeline. The picture of a
@@ -141,8 +142,6 @@ async def get_my_devices(
     org_id, wg_id, task_id = _query_id(org, "org"), _query_id(wg, "wg"), _query_id(task, "task")
     if purpose is None and (org_id, wg_id, task_id) != (None, None, None):
         raise HubError("request_invalid", detail={"pointers": ["/purpose"]})
-    if purpose == purposes.PULL_STATUS and wg_id is None:
-        raise HubError("request_invalid", detail={"pointers": ["/wg"]})
 
     def work(connection: Any) -> dict[str, Any]:
         items = my_devices(connection, user, now, window)

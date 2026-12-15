@@ -16,8 +16,7 @@ fit the contract are left out (`truncated`). Before patches are added the rest i
 `mergeable` true, false or null, `mergeable_state` GitHub's word, e.g. `clean`, `dirty`, `draft`, `unknown`). GitHub
 computes `mergeable` asynchronously and starts on the first read, so `read_pull` reads an open pull request whose
 `mergeable` is still null again after 1 s and, if still null, after another 2 s (`REREAD_DELAYS`, the client's sleep);
-then null is passed on (a client shows it as "being checked", never as "no conflict"). The device request
-`github.pull_status` reads pull requests the same way (`github.pull_status`).
+then null is passed on (a client shows it as "being checked", never as "no conflict").
 
 `create_pull_request`: `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` first: an open pull request for
 the same head and base ends the operation with it and `existing:true` (the pipeline answers MCP `duplicate`); otherwise

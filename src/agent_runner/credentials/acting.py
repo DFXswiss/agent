@@ -23,7 +23,7 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   `use` in a further record counts for nothing, so what `release-github` and the web's checkboxes show and take back
   is the whole release. The token never leaves this device; the
   release decides whether the task's agent may act with it at all. A person's own read on their own device
-  (`own_read`, `github.pull_status`) needs no release: no task acts there; neither does a copy of the operator's
+  (`own_read`, `github.stand_in.Reader`) needs no release: no task acts there; neither does a copy of the operator's
   account stored as the owner's record (`source:"operator"`, ADR-053), which is no personal connection of the owner.
 - **Typed turn** (`prompt_accepted` with `typed_by`; KONZEPT E-72, ADR-636): text typed into a main session's pane is
   attributed to the one person attached to write (`terminal.attached.writer`: the verified requester of a terminal
@@ -452,7 +452,7 @@ def released(body: Mapping[str, Any], wg_id: object) -> bool:
 
 
 def _own_read(operation: Acting) -> bool:
-    """A person's own read on their own device (`github.pull_status.Reader`): no task acts, no release is needed."""
+    """A person's own read on their own device (`github.stand_in.Reader`): no task acts, no release is needed."""
     return getattr(operation, "own_read", False) is True
 
 

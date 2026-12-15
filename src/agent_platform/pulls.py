@@ -23,7 +23,7 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   that ended, and a hub before PR-LIST-OPEN, which refuses `state`, answers every link as well; `--obligations`
   `state=obligation`, the merged pull requests whose merge obligation is open, ADR-1153), for `--org` in every
   workgroup of the org the user can read, and adds each task's verified title (for `--task` read from that task's
-  title events alone). It answers from the hub's stored state alone and never waits for a device unless `--fresh`.
+  title events alone; `--fresh` verifies every title again). It answers from the hub alone and asks no device.
 - `pr show`, `pr unlink` and `pr fix-conflicts` find a pull request by looking its tag up under every epoch the user
   holds of every readable workgroup (`--wg`: of that one), `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`. `pr show`
   reads the involvement instead, which carries the link as well - all tags in one read, `GET /v1/me/pr-involvement`
@@ -38,29 +38,24 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   epoch (refused while its rotation is owed, `rotation_pending`) with `origin = user:<the user>`.
 - `pr unlink` deletes every link a person made (`DELETE .../{epoch}/{tag}`); a link the device registered is a fact of
   the task and stays (`kept`).
-- The state of a link without an outcome is first the one the platform keeps (`watch`, ADR-608: what the device of
-  the task's newest main session last read), used while the hub says it is current (`watch.current`, decided by the
-  hub on its own clock, KONZEPT E-58; `state_source: platform`); a state that is not current, a missing one, and
-  every such state with `--fresh` are read fresh through a device (`state_source: device`). `pr list` reads through a
-  device only with `--fresh` (PR-LIST-OPEN): without it a kept state that is not current is printed as it is with
-  `state_current: false` (the hub's `watch.current`), and a link without a kept state has `merge_state` null.
-  `pr show` reads the pull request of a kept conflict through a device as well: "Fix conflicts" needs the
-  pull request itself (a fork's is not fixable), which the hub does not hold.
-- The fresh state comes from a device (`github.pull_status`, `pullstate`): one request at a time to the device the hub
-  prefers for it (`GET /v1/me/devices?purpose=pull_status`: the task's device first, then the workgroup's devices,
-  online first; E-58), at most `PULLS_MAX` pull requests per request.
-  A pull request whose `mergeable` GitHub has not computed yet (`checking`) is asked once more after `RECHECK_S`
-  seconds. `pr list` and `pr show` report a failed read as `status_error` (a failure code of the device request, or
-  `no_device`) instead of failing - a failed batch names only its own links; `--no-status` skips the read. A link the
-  hub knows as merged or closed (`outcome`) is never read, also with `--fresh`: its `merge_state` is that outcome
-  (`state_source: platform`) and its `pull` null.
+- The state of a pull request comes from the hub alone, never from a device (ADR-1316 work package P2, ADR-820):
+  the row the hub keeps of a core repository's pull request (ADR-1137, `pullstate.Hub`), read in the organization of
+  the link (`pr show` without a link: of its tasks, of `--wg`, else of every organization of the user, the first that
+  keeps the repository). Each state names `state_source: hub`, the hub's reader (`hub`) and one `state_line`; a read
+  the hub cannot answer fully is `status_error` with its reason - a repository the hub does not keep (`not_kept`), no
+  row (`no_row`), GitHub's error of the repository, a reader that is `throttled` (until when) or `not_configured`
+  (`pullstate` module docstring). The kept state of ADR-608 (`watch`, `untold`) is printed as the hub serves it and
+  decides no state. `--fresh` reads nothing more: the hub has no read on request, its answer is the current row with
+  its read time and the note `fresh` (`pullstate.FRESH_NOTE`). `--no-status` skips the read. A link the hub knows as
+  merged or closed (`outcome`) is not read: its `merge_state` is that outcome and its `pull` null.
 - `pr fix-conflicts` sends the fixed platform instruction (`instruction`, version `INSTRUCTION_VERSION`, v2 of
   ADR-1088 section 9 from `agent_runner.github.fix_instruction` without its reason line; the same text as
   `web/src/core/pulls/instruction.ts`) as an ordinary prompt to the linked task (`tasks.task_prompt`), so the
-  task's own session resolves the conflicts with a merge commit. It needs a conflict (`pullstate.fixable`;
-  `pr_no_conflict` with the `reason` otherwise; for a link the hub knows as merged or closed that outcome, without a
-  read) unless `--anyway`, and a linked task (`pr_not_linked`) unless
-  `--task` names one; a pull request linked to several tasks needs `--task`.
+  task's own session resolves the conflicts with a merge commit. It needs a conflict in the hub's row
+  (`pullstate.fixable`; `pr_no_conflict` with the `reason` otherwise, `pr_state_unavailable` with the `status_error`
+  and `state_line` when the hub holds no row; for a link the hub knows as merged or closed that outcome, without a
+  read) unless `--anyway`, and a linked task (`pr_not_linked`) unless `--task` names one; a pull request linked to
+  several tasks needs `--task`.
 - The auto-fix of ADR-1088 (`agent_platform.autofix`, while the hub has `auto_fix_conflicts` on): `pr list` and `pr
   show` read the `auto_fix` of the pull requests of the opened links by repository and number (`autofix.read`, per
   organization of the links) and give every opened link its pull request's `auto_fix`, `auto_fix_line` and
@@ -77,7 +72,6 @@ import contextlib
 import hashlib
 import json
 import re
-import time
 from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import urlencode
@@ -85,30 +79,23 @@ from urllib.parse import urlencode
 from agent_platform import autofix, involvement, tasks, weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.devicereq import PULL_STATUS, Keys, preferred_device, submit, wait
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org, seal_epoch
-from agent_platform.pullstate import PULLS_MAX, fixable, is_fork, merge_state
+from agent_platform.pullstate import FRESH_NOTE, Hub, answer, fixable
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.state import WG
 from agent_runner.github import fix_instruction
 
-KIND = "github.pull_status"
 INSTRUCTION_VERSION = fix_instruction.INSTRUCTION_VERSION
 INSTRUCTION = fix_instruction.INSTRUCTION
 """The platform instruction v2 (ADR-1088 section 9) as a person sends it, without the reason line that only the hub's
 order carries; held by `agent_runner.github.fix_instruction` and imported here, so the tool, the hub and the web send
 one text."""
 PAGE = 200
-RECHECK_S = 10.0
-WAIT_DEFAULT = 30
-DONE = frozenset({"done", "failed"})
-STATUS_ERRORS = ("no_device", "device_request_failed")
-"""Error codes of a status read that `pr list` and `pr show` report as `status_error`."""
 OWNER, NAME, NUMBER = r"[A-Za-z0-9-]{1,39}", r"[A-Za-z0-9._-]{1,100}", r"([1-9][0-9]{0,9})"
 URL = re.compile(rf"https://(?:www\.)?github\.com/({OWNER})/({NAME})/pull/{NUMBER}(?:[/?#]\S*)?", re.IGNORECASE)
 SHORT = re.compile(rf"({OWNER})/({NAME})#{NUMBER}")
@@ -547,103 +534,36 @@ def lookup(account: Account, pull: Pull, wg: str | None = None) -> list[dict[str
     return found
 
 
-# --- the fresh state ---
+# --- the state, from the hub alone ---
 
 
-def status_device(account: Account, wg: str, task: str | None) -> tuple[str, Keys]:
-    """The device the hub prefers for a pull-status read of the workgroup (`pull_status`: the device of the task's
-    main session first, then the workgroup's devices, online first), with its keys from the verified logs;
-    `no_device` without one or when the logs do not confirm it."""
-    found = preferred_device(account, PULL_STATUS, wg=wg, task=task)
-    if found is None:
-        raise PlatformError("no_device")
-    return found
+def _ended(item: dict[str, Any]) -> None:
+    """The state fields of an item: the `outcome` the hub keeps on its link (merged or closed), else none yet."""
+    ended = item.get("outcome")
+    item.update(
+        pull=None,
+        merge_state=ended,
+        state_source=None if ended is None else "hub",
+        state_current=ended is not None,
+        status_error=None,
+        hub=None,
+        state_line=None if ended is None else f"state_source: hub, the link's outcome: {ended}",
+    )
 
 
-def _ask(
-    account: Account, target: tuple[str, Keys], place: tuple[str, str, str | None], batch: list[Pull], seconds: int
-) -> dict[Pull, dict[str, Any]]:
-    org, wg, task = place
-    body: dict[str, Any] = {"org_id": org, "wg_id": wg, "pulls": [{"repo": r, "number": n} for r, n in batch]}
-    if task is not None:
-        body["task_id"] = task
-    prepared = submit(account, target, KIND, body)
-    found = wait(account, prepared, seconds, DONE)
-    if found["step"] != "done":
-        failure = found.get("code", "timeout")
-        reason = {"reason": failure} if failure == "github_not_connected" else {}
-        raise PlatformError("device_request_failed", failure=failure, request_id=prepared["id"], **reason)
-    answered = {key_of(item["repo"], item["number"]): item for item in found["pulls"]}
-    if set(answered) != {key_of(*pull) for pull in batch}:
-        raise PlatformError("device_request_failed", failure="response_invalid", request_id=prepared["id"])
-    return answered
-
-
-def read_states(
-    account: Account, place: tuple[str, str, str | None], pulls: list[Pull], seconds: int
-) -> dict[Pull, dict[str, Any]]:
-    """The fresh state of every pull request by its `key_of`, read through one device of the workgroup
-    `place = (org, wg, task or None)`; a `checking` one is asked once more after `RECHECK_S`."""
-    wanted = list({key_of(*pull): pull for pull in pulls}.values())
-    target = status_device(account, place[1], place[2])
-    states: dict[Pull, dict[str, Any]] = {}
-    for start in range(0, len(wanted), PULLS_MAX):
-        states.update(_ask(account, target, place, wanted[start : start + PULLS_MAX], seconds))
-    checking = [pull for pull in wanted if merge_state(states[key_of(*pull)]) == "checking"]
-    if checking:
-        time.sleep(RECHECK_S)
-        for start in range(0, len(checking), PULLS_MAX):
-            states.update(_ask(account, target, place, checking[start : start + PULLS_MAX], seconds))
-    return states
-
-
-def _status_error(error: PlatformError) -> str:
-    if error.code not in STATUS_ERRORS:
-        raise error
-    return str(error.fields.get("failure", error.code))
-
-
-def _with_states(
-    account: Account,
-    place: tuple[str, str, str | None],
-    items: list[dict[str, Any]],
-    seconds: int,
-    *,
-    fresh: bool = False,
-    read_stale: bool = True,
-) -> None:
-    """Add `pull`, `merge_state`, `state_source`, `state_current` and `status_error` to the items: one the hub knows
-    as merged or closed takes that `outcome` as its `merge_state` and is never read; of the others that name a pull
-    request, the state the platform keeps (`watch`, ADR-608) while the hub says it is current (`watch.current`: the
-    hub decides that on its own clock, KONZEPT E-58 - this tool computes no such rule), else - and always with
-    `fresh` - the fresh read through a device, in batches of `PULLS_MAX` whose failure names only its own items.
-    Without `read_stale` (`pr list` without `--fresh`) nothing is read through a device: a kept state that is not
-    current is shown as it is with `state_current` false, and a link without one has no `merge_state`."""
+def _with_states(hub: Hub, items: list[dict[str, Any]]) -> None:
+    """Add `pull`, `merge_state`, `state_source`, `state_current`, `status_error`, `hub` and `state_line` to the items
+    (module docstring): one the hub knows as merged or closed takes that `outcome`; every other one that names a pull
+    request takes the hub's row, read per organization and repository (`Hub.rows`)."""
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for item in items:
-        ended = item.get("outcome")
-        source = None if ended is None else "platform"
-        item.update(pull=None, merge_state=ended, state_source=source, state_current=ended is not None)
-        item["status_error"] = None
-    named = [item for item in items if item["repo"] is not None and item["merge_state"] is None]
-    unread: list[dict[str, Any]] = []
-    for item in named:
-        kept = item.get("watch")
-        if fresh or ((kept is None or not kept["current"]) and read_stale):
-            unread.append(item)
-        elif kept is not None:
-            item.update(merge_state=kept["state"], state_source="platform", state_current=kept["current"])
-    for start in range(0, len(unread), PULLS_MAX):
-        batch = unread[start : start + PULLS_MAX]
-        try:
-            states = read_states(account, place, [(item["repo"], item["number"]) for item in batch], seconds)
-        except PlatformError as error:
-            code = _status_error(error)
-            for item in batch:
-                item["status_error"] = code
-            continue
-        for item in batch:
-            pull = states[key_of(item["repo"], item["number"])]
-            item.update(pull=pull, merge_state=merge_state(pull), state_source="device", state_current=True)
+        _ended(item)
+        if item["repo"] is not None and item["merge_state"] is None:
+            groups.setdefault((str(item["org_id"]), str(item["repo"]).lower()), []).append(item)
+    for (org, _), group in groups.items():
+        states = hub.rows(org, str(group[0]["repo"]), list(dict.fromkeys(int(item["number"]) for item in group)))
+        for item in group:
+            item.update(states[int(item["number"])])
 
 
 def _error_code(error: PlatformError) -> str:
@@ -695,7 +615,6 @@ def pr_list(
     account: Account,
     where: tuple[str | None, str | None, str | None],
     status: bool,
-    seconds: int,
     *,
     fresh: bool = False,
     every: bool = False,
@@ -704,8 +623,8 @@ def pr_list(
     """The links of a workgroup, a task or an org (`where = (wg, task, org)`, exactly one set) with their state: the
     open ones the hub keeps (`state=open`), with `every` every link (also those that ended), with `obligations` the
     merged ones whose merge obligation is open (`state=obligation`, ADR-1153: "merged, review pending" or "merged, fix
-    pending", the open work a merge left). The state is the one the platform keeps, read from the hub alone; only
-    `fresh` reads it through a device (module docstring)."""
+    pending", the open work a merge left). The state is the hub's row of each pull request (module docstring); `fresh`
+    verifies every title again and adds the note `fresh`."""
     wg, task, org = where
     if task is not None:
         row = _task_row(account, task)
@@ -723,21 +642,40 @@ def pr_list(
         items, left_out = wg_links(
             account, place_org, place_wg, task, open_only=not every, fresh=fresh, obligations=obligations
         )
-        if status:
-            _with_states(account, (place_org, place_wg, task), items, seconds, fresh=fresh, read_stale=False)
         links.extend(items)
         skipped += left_out
+    if status:
+        _with_states(Hub(account), links)
     # the auto-fix fields first: `_with_urls` copies each link
     fix = _with_auto_fix(account, links)
-    return {"links": _with_urls(account, links), "unverified": skipped, **fix}
+    noted = {"fresh": FRESH_NOTE} if fresh and status else {}
+    return {"links": _with_urls(account, links), "unverified": skipped, **fix, **noted}
 
 
-def pr_show(
-    account: Account, ref: str, wg: str | None, status: bool, seconds: int, *, fresh: bool = False
-) -> dict[str, Any]:
+def _state_orgs(account: Account, found: dict[str, Any], links: list[dict[str, Any]], wg: str | None) -> list[str]:
+    """The organizations whose hub state is read for a pull request, in order: of its links, of the tasks that took
+    part in it, of `wg`, else every organization of the user."""
+    named = [str(item["org_id"]) for item in [*links, *found["tasks"]]]
+    if wg is not None:
+        named.append(find_org(account, wg))
+    if not named:
+        named = [str(item.get("org_id")) for item in account.me().get("orgs", []) if isinstance(item, dict)]
+    return list(dict.fromkeys(named))
+
+
+def _shown_state(hub: Hub, orgs: list[str], repo: str, number: int) -> dict[str, Any]:
+    """The hub's state of the pull request in the first organization that keeps its repository; `not_kept` when none
+    does."""
+    for org in orgs:
+        if repo.lower() in hub.repos(org):
+            return hub.read(org, repo, number)
+    return answer(repo, number, None, None)
+
+
+def pr_show(account: Account, ref: str, wg: str | None, status: bool, *, fresh: bool = False) -> dict[str, Any]:
     """A pull request: its links (task, session, who linked it, the hub's outcome), every task and session involved in
-    it with their roles (ADR-650, `involvement.read`) and its state: the outcome of its link, else the one the
-    platform keeps (`watch`, ADR-608) or the fresh read through a device."""
+    it with their roles (ADR-650, `involvement.read`) and its state: the outcome of its link, else the hub's row
+    (module docstring)."""
     repo, number = parse_ref(ref)
     found = involvement.read(account, _places(account, wg), (repo, number), ref, open_row)
     links = _with_urls(account, found["links"])
@@ -758,37 +696,21 @@ def pr_show(
     held = next((link for link in links if link["auto_fix"] is not None), None)
     result.update({key: None if held is None else held[key] for key in FIX_FIELDS})
     kept = next((link["watch"] for link in links if link.get("watch") is not None), None)
-    # a pull request the hub knows as merged or closed (the outcome of its link) is not read through a device
-    shown: dict[str, Any] = {
-        "repo": links[0]["repo"] if links else repo,
-        "number": number,
-        "outcome": links[0]["outcome"] if links else None,
-        "watch": kept,
-    }
     if not status:
         return result
-    tasks_found = found["tasks"]
-    if tasks_found:
-        # the task that owns the pull request (its link) reads the state, else the task that took part first - never
-        # merely the newest one, which may be a review in another workgroup without access to the repository
-        lead = links[0] if links else min(tasks_found, key=lambda item: str(item["first_at"]))
-        place: tuple[str, str, str | None] = (str(lead["org_id"]), str(lead["wg_id"]), str(lead["task_id"]))
-    elif wg is not None:
-        place = (find_org(account, wg), wg, None)
-    else:
-        return {**result, "pull": None, "merge_state": None, "fixable": False, "status_error": "no_workgroup"}
-    # a kept conflict is read fresh: whether "Fix conflicts" applies needs the pull request (a fork's is not fixable)
-    conflict = kept is not None and kept["state"] == "conflict"
-    _with_states(account, place, [shown], seconds, fresh=fresh or conflict)
-    pull = shown["pull"]
+    name = str(links[0]["repo"]) if links else repo
+    shown: dict[str, Any] = {"outcome": links[0]["outcome"] if links else None}
+    _ended(shown)
+    if shown["merge_state"] is None:
+        # the state of the organization of its link, else of the tasks that took part (ADR-650), never of a device
+        shown.update(_shown_state(Hub(account), _state_orgs(account, found, links, wg), name, number))
+    fields = ("pull", "merge_state", "state_source", "state_current", "status_error", "hub", "state_line")
     return {
         **result,
-        "pull": pull,
-        "merge_state": shown["merge_state"],
-        "state_source": shown["state_source"],
+        **{key: shown[key] for key in fields},
         "watch": kept,
-        "fixable": pull is not None and fixable(pull),
-        "status_error": shown["status_error"],
+        "fixable": fixable(shown["pull"]),
+        **({"fresh": FRESH_NOTE} if fresh else {}),
     }
 
 
@@ -861,27 +783,26 @@ def _chosen_task(links: list[dict[str, Any]], task: str | None) -> str:
     return linked[0]
 
 
-def fix_conflicts(
-    account: Account, ref: str, task: str | None, wg: str | None, *, anyway: bool, seconds: int
-) -> dict[str, Any]:
+def fix_conflicts(account: Account, ref: str, task: str | None, wg: str | None, *, anyway: bool) -> dict[str, Any]:
     """Send the platform instruction to the task the pull request is linked to (module docstring)."""
     repo, number = parse_ref(ref)
     links = lookup(account, (repo, number), wg)
     chosen = _chosen_task(links, None if task is None else uuid_argument(task))
     mine = [link for link in links if link["task_id"] == chosen]
-    shown = str(mine[0]["repo"]) if mine else repo
+    shown = str(mine[0]["repo"] or repo) if mine else repo
     task_wg = str(_task_row(account, chosen)["wg_id"])
-    pull: dict[str, Any] | None = None
+    state: dict[str, Any] = {"pull": None, "merge_state": None, "status_error": None, "state_line": None}
     if not anyway:
         ended = mine[0]["outcome"] if mine else None
-        if ended is not None:  # the hub knows it merged or closed: nothing to fix, no device read
+        if ended is not None:  # the hub knows it merged or closed: nothing to fix, nothing to read
             raise PlatformError("pr_no_conflict", reason=ended)
-        place = (find_org(account, task_wg), task_wg, chosen)
-        pull = read_states(account, place, [(shown, number)], seconds)[key_of(shown, number)]
-        if not fixable(pull):
-            found = merge_state(pull) or pull["code"]
-            raise PlatformError("pr_no_conflict", reason="fork" if found == "conflict" and is_fork(pull) else found)
-        shown = str(pull["repo"])
+        state = Hub(account).read(find_org(account, task_wg), shown, number)
+        line = state["state_line"]
+        if state["pull"] is None:
+            raise PlatformError("pr_state_unavailable", reason=state["status_error"], state_line=line)
+        if not fixable(state["pull"]):
+            raise PlatformError("pr_no_conflict", reason=state["merge_state"], state_line=line)
+    pull = state["pull"]
     text = instruction(shown, number)
     sent = tasks.task_prompt(account, chosen, text)
     asked = involvement.record_ask(account, task_wg, (shown, number), chosen)
@@ -893,7 +814,9 @@ def fix_conflicts(
         "instruction_version": INSTRUCTION_VERSION,
         "instruction": text,
         "pull": pull,
-        "merge_state": None if pull is None else merge_state(pull),
+        "merge_state": state["merge_state"],
+        "status_error": state["status_error"],
+        "state_line": state["state_line"],
     }
 
 
@@ -943,19 +866,11 @@ def pr_auto_fix(account: Account, ref: str, setting: str | None, wg: str | None)
     return {"repo": pull[0], "number": number, "set": setting is not None, "pulls": found, "links": places}
 
 
-def _seconds(args: argparse.Namespace) -> int:
-    seconds = int(args.wait)
-    if not 0 <= seconds <= 600:
-        raise PlatformError("invalid_argument")
-    return seconds
-
-
 def _list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return pr_list(
         account,
         (args.wg, args.task, args.org),
         not args.no_status,
-        _seconds(args),
         fresh=args.fresh,
         every=args.all,
         obligations=args.obligations,
@@ -963,7 +878,7 @@ def _list(account: Account, args: argparse.Namespace, context: Context) -> dict[
 
 
 def _show(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return pr_show(account, args.pull, args.wg, not args.no_status, _seconds(args), fresh=args.fresh)
+    return pr_show(account, args.pull, args.wg, not args.no_status, fresh=args.fresh)
 
 
 def _link(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -975,7 +890,7 @@ def _unlink(account: Account, args: argparse.Namespace, context: Context) -> dic
 
 
 def _fix(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return fix_conflicts(account, args.pull, args.task, args.wg, anyway=args.anyway, seconds=_seconds(args))
+    return fix_conflicts(account, args.pull, args.task, args.wg, anyway=args.anyway)
 
 
 def _auto_fix(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -983,22 +898,18 @@ def _auto_fix(account: Account, args: argparse.Namespace, context: Context) -> d
 
 
 PULL_HELP = "the pull request: its address (https://github.com/<owner>/<name>/pull/<n>) or <owner>/<name>#<n>"
-WAIT_HELP = "seconds to wait for the device's answer (0-600, default 30)"
-FRESH_HELP = "read the state of every link without an outcome through a device, not the kept one (watch, ADR-608)"
-LIST_FRESH_HELP = "read the state of every listed link without an outcome through a device (slow), not the kept one"
+FRESH_HELP = "the hub's current row with its read time (the hub has no read on request; see the answer's fresh)"
+LIST_FRESH_HELP = "verify every task title again; the state is the hub's current row with its read time"
 
 
 def register(tree: Tree) -> None:
-    group = tree.group(
-        "pr", "pull requests linked to tasks (the index is sealed; the state is the platform's or read by a device)"
-    )
+    group = tree.group("pr", "pull requests linked to tasks (the index is sealed; the state is the hub's own)")
     sub = tree.command(
         group,
         "list",
         _list,
-        "the open pull requests linked to the tasks of a workgroup, a task or an org, with the state the platform"
-        " keeps (--fresh reads it through a device, --all lists the ended ones too, --obligations the merged ones whose"
-        " reviews or fixes are still owed)",
+        "the open pull requests linked to the tasks of a workgroup, a task or an org, with the state the hub keeps"
+        " (--all lists the ended ones too, --obligations the merged ones whose reviews or fixes are still owed)",
         example="agent-platform pr list --wg <wg_id>",
         words="pullrequests pull requests liste konflikte zusammenführen status prs conflicts mergeable overview",
         then="agent-platform pr fix-conflicts <owner>/<name>#<n>",
@@ -1017,24 +928,21 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--no-status", action="store_true", help="without any state")
     sub.add_argument("--fresh", action="store_true", help=LIST_FRESH_HELP)
-    sub.add_argument("--wait", type=int, default=WAIT_DEFAULT, help="with --fresh: " + WAIT_HELP)
     sub = tree.command(
         group,
         "show",
         _show,
-        "a pull request: every task and session that worked on it with their roles, and its state (the one the"
-        " platform keeps while it is current - a kept conflict is read through a device all the same -, else read"
-        " through a device)",
+        "a pull request: every task and session that worked on it with their roles, and its state as the hub keeps it"
+        " (with the hub's reader and what it could not read)",
         example="agent-platform pr show https://github.com/<owner>/<name>/pull/<n>",
         words="pullrequest pull request ansehen aufgabe sitzung beteiligt wer konflikt prüfen pr view task session"
         " involved who subagent review conflict check",
         then="agent-platform pr fix-conflicts <owner>/<name>#<n>",
     )
     sub.add_argument("pull", help=PULL_HELP)
-    sub.add_argument("--wg", help="look only in this workgroup (and read the state there when it is not linked)")
-    sub.add_argument("--no-status", action="store_true", help="without reading the state through a device")
+    sub.add_argument("--wg", help="look only in this workgroup (and read the state of its org when it is not linked)")
+    sub.add_argument("--no-status", action="store_true", help="without the state")
     sub.add_argument("--fresh", action="store_true", help=FRESH_HELP)
-    sub.add_argument("--wait", type=int, default=WAIT_DEFAULT, help=WAIT_HELP)
     sub = tree.command(
         group,
         "link",
@@ -1072,7 +980,6 @@ def register(tree: Tree) -> None:
     sub.add_argument("--task", help="the task to send it to (needed when the pull request is not linked)")
     sub.add_argument("--wg", help="look only in this workgroup")
     sub.add_argument("--anyway", action="store_true", help="send it without reading the state (no conflict check)")
-    sub.add_argument("--wait", type=int, default=WAIT_DEFAULT, help=WAIT_HELP)
     sub = tree.command(
         group,
         "auto-fix",
