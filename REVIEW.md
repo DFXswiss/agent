@@ -351,7 +351,7 @@ Each of these is a defect:
 
 - A change adds coordination to `src/agent_runner` or `src/agent_guest`, also when the guard does not find it: a GitHub read or write for coordination, a notice to a session that is not the answer of its own operation, a schedule, a cleanup job, an audit, or any periodic or background job that does not execute a task.
   GitHub coordination is the pull request state, a watch, auto-merge facts or the merge, ready marking, a gate dispatch and conflict detection.
-- A change adds an entry with a work package to `tests/platform/runner_coordination/allow.json`, raises its `ceiling`, gives an entry of a coordination item an execution class, or lists a new entry as execution that is coordination.
+- A change adds an entry to a work package's file in `tests/platform/runner_coordination/`, raises the `ceiling` of such a file, moves an entry of a coordination item to `execution.json` while the coordination stays on the device, or lists a new entry in `execution.json` that is coordination.
 - A change lets a device carry out coordination when the hub cannot (a device fallback), or shows a coordination state without the cause of a failed read (GitHub's error and the account's quota).
 
 Not a defect: running a CI job, a session, its operations or a VM; the work packages P1 to P12 of [runner-coordination-inventory.md](docs/platform/runner-coordination-inventory.md), which move coordination to the hub and shrink the allow-list.

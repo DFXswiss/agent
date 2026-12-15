@@ -35,16 +35,32 @@ Amends:
 ### The incident of 2026-12-15
 
 From 18:30 to 19:10 UTC auto-merge stayed `waiting - unread` for ten finished pull requests.
-The proven root cause:
+The chain in the code (line numbers of `develop` 6bb135b, paths below `src/`):
 
-- The device's pull request watch (`src/agent_runner/github/watch.py`, the loop `github_branch_keeper` of `github/tasks.py`) reads GitHub with the shared installation 189561978 of the company's GitHub App, a bucket of 7850 requests per hour.
-- Every session operation of every task uses the same installation and the same bucket.
-- The watch's reads of the auto-merge facts (`automerge.facts_of` and `automerge.read_facts`, called from `watch._auto_merge`) cost about 15 to 30 REST requests per candidate on every keeper tick of 120 seconds and were the largest consumer of the bucket (the analysis of pull request #1309).
-- With the bucket low the device read nothing: `client.low()` made the round return `checking` with the reason `quota` (`watch.py` lines 1189 to 1192), and `automerge.facts_of` turns every exception into `None`.
-- The hub turned `facts is None` into `waiting` with the reason `unread`, without any error detail (`agent_hub/automerge/conditions.py` lines 240 and 241, `agent_hub/automerge/store.py` lines 695 to 703).
-- `agent-platform pr show --fresh` and `pr fix-conflicts` read through the device request `github.pull_status` (`src/agent_platform/pulls.py`, `src/agent_runner/github/pull_status.py`) and failed the same way.
+- The device's pull request watch (`agent_runner/github/watch.py`, run by the loop `github_branch_keeper` of `github/tasks.py` every tick of 120 seconds) handles each assigned link in `_one`.
+- `_one` first runs `_link_round`, which reads the pull request with the session's identity; when that client's budget is low (`client.low()`, `watch.py` lines 1189 to 1192), only `_link_round` ends, with `checking` and the reason `quota`.
+- `_one` then calls `_auto_merge` for every link that is an auto-merge candidate, whatever `_link_round` found (`watch.py` lines 1487 to 1489).
+- `_auto_merge` reaches `automerge.facts_of`, which reads the facts of the head (`read_facts`) through `merger_client`, a client of the merge account (`automerge.py` lines 1683 to 1717); neither checks `client.low()`, so the facts reads go on spending the bucket while it is low.
+- When such a read fails - with the bucket spent, GitHub refuses it with its rate limit - `facts_of` catches every exception, logs only its type and returns `None` (`automerge.py` lines 1715 to 1717).
+- The hub turns `facts is None` into `waiting` with the reason `unread`, without the error and without the quota (`agent_hub/automerge/conditions.py` lines 240 and 241, `agent_hub/automerge/store.py` lines 695 to 703).
+- `agent-platform pr show` (a kept conflict and `--fresh`), `pr list --fresh` and `pr fix-conflicts` read through the device request `github.pull_status` (`agent_platform/pulls.py` lines 41 to 48 and 780 to 782, `agent_runner/github/pull_status.py`) and failed the same way.
 
-Nobody could see why ten finished pull requests did not merge: the device read nothing, said nothing, and the hub showed a reason without a cause.
+The merge account is the company GitHub record the workgroup's auto-merge switch names (`hub.auto_merge_release.identity_id`), which the hub accepts only as a `github` credential record owned by the organization and enabled for the workgroup (`agent_hub/automerge/store.py` lines 908 to 915).
+The device opens it as such a company record (`automerge.identity_data`, owner kind `org`) with `ops.identity_client`, scoped to the link's repository.
+A company record holds either a token or a GitHub App with its installations ([ADR-681](681-github-app-company-identity.md) section 1); with the App form every `github.*` operation of an enabled workgroup acts with tokens of the same installation, which share one rate limit.
+Which form the DFX record holds is sealed for the organization's devices; the code does not show it, and the hub's table of App records was not read for this decision.
+
+Proven:
+
+- The installation 189561978 of the company's GitHub App, with a limit of 7850 requests per hour, was spent at 14:12, 19:12 and 19:35 UTC on 2026-12-15, as the platform's quota answers of that day name it.
+- The facts reads of the watch were the largest consumer measured in the analysis of pull request #1309 (about 15 to 30 REST requests per candidate on every tick of 120 seconds).
+
+Not proven:
+
+- No count of requests per consumer exists from production; the share of the facts reads is the analysis of #1309, not a measurement.
+- The device's logs of that time (`auto_merge unread ... error=<type>`) could not be read, so the type of the exception behind each `unread` is inferred from the spent bucket, not seen.
+
+Nobody could see why ten finished pull requests did not merge: the device read and failed silently, and the hub showed a reason without a cause.
 
 ### Why ADR-820 did not prevent it
 
@@ -96,15 +112,18 @@ A side effect of a session operation that serves coordination (for example the g
 
 ### 6. The guard and the inventory
 
-- [runner-coordination-inventory.md](../runner-coordination-inventory.md) lists every daemon job and every module of the device that carries coordination today, with its class (`execution:CI`, `execution:session`, `execution:VM`, `execution:support`, `coordination`), what moves where, and the work packages P1 to P12.
-- `tests/platform/test_runner_coordination.py` scans `src/agent_runner` and `src/agent_guest` for four shapes and fails on every one the allow-list `tests/platform/runner_coordination/allow.json` does not name:
-  - a daemon task (`TaskSpec` of a `tasks.py` `TASKS`);
-  - a device request kind (the keys of `HANDLERS` of a `requests.py`);
+- [runner-coordination-inventory.md](../runner-coordination-inventory.md) lists what the runner's registries hold, every device route its code names and every module that calls GitHub, with its class (`execution:CI`, `execution:session`, `execution:VM`, `execution:support`, `credential`, or the work package of coordination), what moves where, and the work packages P1 to P12.
+- `tests/platform/test_runner_coordination.py` reads the runner's own registries (`agent_runner.registry`), so a name is the one the runner runs however a module builds it, and scans the source of `src/agent_runner`, `src/agent_guest` and the legacy modules the runner imports (the list of ADR-820 section 1).
+  It fails on every entry the files of `tests/platform/runner_coordination/` do not name:
+  - a daemon task (`<area>/tasks.py:TASKS`);
+  - a device request kind (`<area>/requests.py:HANDLERS`);
+  - a reconcile step (`<area>/reconcile.py:STEPS`);
+  - a WebSocket hint kind (`<area>/hints.py:HANDLERS`);
   - a route of the hub's device API (a string starting with `/v1/device/`);
   - a module that calls GitHub (a GitHub API path, a GraphQL call or an identity client).
-- Every entry carries its class; an entry of a coordination item carries its work package instead.
-- The number of coordination entries is the allow-list's `ceiling`, which may only go down: `tests/platform/test_runner_coordination_ceiling.py` compares it with the merge base on `origin/develop` and fails when it rose or when a work package has more entries than at the base.
-- A listed entry the scan no longer finds fails as well, so the list shrinks with every move.
+- An entry of execution is listed in `execution.json` with its class; an entry of coordination in the file of its work package (`P1.json` to `P12.json`, `P11a.json`), as `runner_decisions/` does for ADR-820, so parallel packages never edit the same file.
+- Each package file has its own `ceiling`, equal to its entries, which only goes down: `tests/platform/test_runner_coordination_ceiling.py` compares every package file with the merge base on `origin/develop` and fails when its `ceiling` or its entries grew; a package file the base does not have counts from zero.
+- A listed entry the guard no longer finds fails as well, so the lists shrink with every move.
 - The scan is a net, not a proof; the review rule of `REVIEW.md` ("Hub work runs only on the hub") covers what it cannot see.
 
 ### 7. Amended decisions
@@ -121,7 +140,7 @@ A side effect of a session operation that serves coordination (for example the g
 
 ### 8. The work packages
 
-Each package is its own pull request; it removes its entries from `allow.json`, lowers the `ceiling` and moves nothing else.
+Each package is its own pull request; it removes its entries from its own file `tests/platform/runner_coordination/<package>.json`, lowers that file's `ceiling` and moves nothing else.
 The inventory lists them with their items:
 
 - P1: delete the device reader of ADR-1035 (`github/overview.py`, `/v1/device/repo-overview`).

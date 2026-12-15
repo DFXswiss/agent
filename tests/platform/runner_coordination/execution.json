@@ -1,19 +1,10 @@
 {
-  "ceiling": 36,
   "tasks": {
     "agent_liveness": "execution:session",
     "billing_meter": "execution:support",
-    "ci": "execution:CI",
-    "contexts": "execution:support",
     "dfx_keys": "credential",
     "files-watch": "execution:support",
-    "github_approval_gate": "P10",
-    "github_branch_keeper": "P9",
-    "github_budgets": "execution:support",
-    "github_events": "P12",
     "github_fix_orders": "execution:support",
-    "github_operator_users": "P12",
-    "github_repo_overview": "P1",
     "guestlink": "execution:session",
     "inbox": "execution:support",
     "loop-watch": "execution:support",
@@ -33,7 +24,6 @@
     "store-watch": "execution:support",
     "subagents": "execution:session",
     "sync": "execution:support",
-    "telegram": "P12",
     "threads-watch": "execution:support",
     "usage_merge": "execution:session",
     "vm-class": "execution:VM",
@@ -44,11 +34,9 @@
     "ws": "execution:support"
   },
   "requests": {
-    "agent_runner.telegram.requests.KIND": "P12",
     "claude.login": "credential",
     "credential.check": "credential",
     "github.connect": "credential",
-    "github.pull_status": "P2",
     "mac.restore": "execution:VM",
     "mailbox.check": "credential",
     "process.profile": "execution:support",
@@ -56,12 +44,69 @@
     "terminal.attach": "execution:session",
     "vnc.open": "execution:session"
   },
+  "steps": {
+    "agent_profiles": "execution:session",
+    "agent_start_timeout": "execution:session",
+    "assignments": "execution:support",
+    "billing": "execution:support",
+    "catchup": "execution:support",
+    "credentials": "credential",
+    "dfx_keys": "credential",
+    "github_revoke": "credential",
+    "github_selection": "credential",
+    "logs": "execution:support",
+    "mac": "execution:VM",
+    "model": "execution:session",
+    "model_fallback": "execution:session",
+    "monitor": "execution:session",
+    "orchestrator": "execution:session",
+    "outbox": "execution:support",
+    "pings": "execution:session",
+    "platform_key": "execution:support",
+    "platformjoin": "execution:support",
+    "prompts": "execution:session",
+    "release": "execution:session",
+    "requests": "execution:support",
+    "revoked": "execution:support",
+    "sessions": "execution:session",
+    "state": "execution:support",
+    "subagents": "execution:session",
+    "task_modes": "execution:session",
+    "task_wipe": "execution:support",
+    "vm_switch": "execution:VM",
+    "workvm": "execution:VM",
+    "wraps": "execution:support"
+  },
+  "hints": {
+    "browser": "execution:session",
+    "credentials": "credential",
+    "decertified": "execution:support",
+    "events": "execution:support",
+    "fix_order_now": "execution:support",
+    "hello": "execution:support",
+    "log": "execution:support",
+    "ping": "execution:session",
+    "prompt": "execution:session",
+    "reconcile": "execution:support",
+    "request": "execution:support",
+    "session.control": "execution:session",
+    "session.orchestrator": "execution:session",
+    "session.start": "execution:session",
+    "wraps": "execution:support"
+  },
   "routes": {
-    "agent_runner.assignments.tasks": {"/v1/device/state": "execution:support"},
-    "agent_runner.catchup.reconcile": {"/v1/device/wraps": "execution:support"},
-    "agent_runner.central.renewals": {"/v1/device/renewal-handovers": "credential"},
-    "agent_runner.central_models.records": {"/v1/device/model-credentials/{}/{}": "credential"},
-    "agent_runner.ci.links": {"/v1/device/pr-links/{wg}/{epoch}/{tag}": "P11a"},
+    "agent_runner.assignments.tasks": {
+      "/v1/device/state": "execution:support"
+    },
+    "agent_runner.catchup.reconcile": {
+      "/v1/device/wraps": "execution:support"
+    },
+    "agent_runner.central.renewals": {
+      "/v1/device/renewal-handovers": "credential"
+    },
+    "agent_runner.central_models.records": {
+      "/v1/device/model-credentials/{}/{}": "credential"
+    },
     "agent_runner.contexts.checkpoint": {
       "/v1/device/contexts/{}/chunks/{}": "execution:session",
       "/v1/device/contexts/{}/commit": "execution:session"
@@ -70,36 +115,55 @@
       "/v1/device/core-repos": "execution:support",
       "/v1/device/pr-involvement": "execution:support"
     },
-    "agent_runner.contexts.outcomes": {"/v1/device/pr-outcomes": "P8"},
-    "agent_runner.contexts.prlinks": {"/v1/device/pr-links": "execution:support"},
+    "agent_runner.contexts.prlinks": {
+      "/v1/device/pr-links": "execution:support"
+    },
     "agent_runner.contexts.restore": {
       "/v1/device/contexts/{}": "execution:session",
       "/v1/device/contexts/{}/chunks/{}": "execution:session",
       "/v1/device/state": "execution:session"
     },
-    "agent_runner.credentials.cache": {"/v1/device/credentials/{}/{}": "credential"},
+    "agent_runner.credentials.cache": {
+      "/v1/device/credentials/{}/{}": "credential"
+    },
     "agent_runner.credentials.identities": {
       "/v1/device/github-identities": "credential",
       "/v1/device/github-identities/{}": "credential"
     },
-    "agent_runner.credentials.subscriptions": {"/v1/device/subscriptions": "credential"},
-    "agent_runner.doctor.checks": {"/v1/device/state": "execution:support"},
+    "agent_runner.credentials.subscriptions": {
+      "/v1/device/subscriptions": "credential"
+    },
+    "agent_runner.doctor.checks": {
+      "/v1/device/state": "execution:support"
+    },
     "agent_runner.enroll.org": {
       "/v1/device/enroll": "execution:support",
       "/v1/device/platform-log": "execution:support"
     },
-    "agent_runner.enroll.platform": {"/v1/device/enroll": "execution:support"},
-    "agent_runner.github.autofix": {"/v1/device/fix-orders": "execution:support"},
-    "agent_runner.github.automerge": {"/v1/device/auto-merge-attempts": "P6"},
-    "agent_runner.github.budgets": {"/v1/device/github-budgets": "execution:support"},
-    "agent_runner.github.connect_store": {"/v1/device/github-identities/{}": "credential"},
-    "agent_runner.github.events": {"/v1/device/github-events": "P12"},
-    "agent_runner.github.overview": {"/v1/device/repo-overview": "P1"},
-    "agent_runner.github.watch": {"/v1/device/pr-watch": "P3"},
-    "agent_runner.hostbridge.executors": {"/v1/device/host/request": "execution:session"},
-    "agent_runner.inbox.pull": {"/v1/device/pull": "execution:support"},
-    "agent_runner.loki.claims": {"/v1/device/loki/claim": "execution:session"},
-    "agent_runner.loki.executors": {"/v1/device/loki/query": "execution:session"},
+    "agent_runner.enroll.platform": {
+      "/v1/device/enroll": "execution:support"
+    },
+    "agent_runner.github.autofix": {
+      "/v1/device/fix-orders": "execution:support"
+    },
+    "agent_runner.github.budgets": {
+      "/v1/device/github-budgets": "execution:support"
+    },
+    "agent_runner.github.connect_store": {
+      "/v1/device/github-identities/{}": "credential"
+    },
+    "agent_runner.hostbridge.executors": {
+      "/v1/device/host/request": "execution:session"
+    },
+    "agent_runner.inbox.pull": {
+      "/v1/device/pull": "execution:support"
+    },
+    "agent_runner.loki.claims": {
+      "/v1/device/loki/claim": "execution:session"
+    },
+    "agent_runner.loki.executors": {
+      "/v1/device/loki/query": "execution:session"
+    },
     "agent_runner.mail.mailboxes": {
       "/v1/device/mailboxes": "credential",
       "/v1/device/mailboxes/{id}/write-use": "credential"
@@ -108,24 +172,38 @@
       "/v1/device/mailboxes/{id}": "credential",
       "/v1/device/mailboxes/{id}/use": "credential"
     },
-    "agent_runner.modes.drivers": {"/v1/device/tasks/{}/modes/{}/driver": "P12"},
-    "agent_runner.modes.executors": {"/v1/device/tasks/{}/modes/{}": "execution:session"},
-    "agent_runner.monitor.notices": {"/v1/device/monitor/notices/{}": "P4"},
-    "agent_runner.monitor.parts": {"/v1/device/tasks/{}/monitor/{}": "execution:session"},
-    "agent_runner.monitor.runs": {"/v1/device/tasks/{}/monitor/runs/{}": "execution:session"},
-    "agent_runner.monitor.turns": {"/v1/device/tasks/{}/monitor/turns/{}": "execution:session"},
-    "agent_runner.operations.register": {"/v1/device/operations": "execution:session"},
+    "agent_runner.modes.executors": {
+      "/v1/device/tasks/{}/modes/{}": "execution:session"
+    },
+    "agent_runner.monitor.parts": {
+      "/v1/device/tasks/{}/monitor/{}": "execution:session"
+    },
+    "agent_runner.monitor.runs": {
+      "/v1/device/tasks/{}/monitor/runs/{}": "execution:session"
+    },
+    "agent_runner.monitor.turns": {
+      "/v1/device/tasks/{}/monitor/turns/{}": "execution:session"
+    },
+    "agent_runner.operations.register": {
+      "/v1/device/operations": "execution:session"
+    },
     "agent_runner.orchestrator.work": {
       "/v1/device/orchestrator-pairings": "execution:session",
       "/v1/device/sessions/{}/orchestrator": "execution:session"
     },
-    "agent_runner.platformjoin.reconcile": {"/v1/device/platform-join": "execution:support"},
+    "agent_runner.platformjoin.reconcile": {
+      "/v1/device/platform-join": "execution:support"
+    },
     "agent_runner.platformkey.sync": {
       "/v1/device/platform-key": "execution:support",
       "/v1/device/platform-key/wraps": "execution:support"
     },
-    "agent_runner.prompts.attachments": {"/v1/device/attachments/{}/chunks/{}": "execution:session"},
-    "agent_runner.queries.analysis_api": {"/v1/device/workgroups/{}/{}?{}": "execution:session"},
+    "agent_runner.prompts.attachments": {
+      "/v1/device/attachments/{}/chunks/{}": "execution:session"
+    },
+    "agent_runner.queries.analysis_api": {
+      "/v1/device/workgroups/{}/{}?{}": "execution:session"
+    },
     "agent_runner.queries.device_api": {
       "/v1/device/tasks/{}": "execution:session",
       "/v1/device/workgroups/{}/tasks": "execution:session"
@@ -134,10 +212,18 @@
       "/v1/device/logs": "execution:support",
       "/v1/device/platform-log": "execution:support"
     },
-    "agent_runner.reconcile.state": {"/v1/device/state": "execution:support"},
-    "agent_runner.reconcile.wraps": {"/v1/device/wraps": "execution:support"},
-    "agent_runner.relay.loop": {"/v1/device/relay-grants": "credential"},
-    "agent_runner.relay.secrets": {"/v1/device/central-secrets": "credential"},
+    "agent_runner.reconcile.state": {
+      "/v1/device/state": "execution:support"
+    },
+    "agent_runner.reconcile.wraps": {
+      "/v1/device/wraps": "execution:support"
+    },
+    "agent_runner.relay.loop": {
+      "/v1/device/relay-grants": "credential"
+    },
+    "agent_runner.relay.secrets": {
+      "/v1/device/central-secrets": "credential"
+    },
     "agent_runner.requests.service": {
       "/v1/device/requests/{}": "execution:support",
       "/v1/device/requests/{}/{}": "execution:support"
@@ -150,34 +236,35 @@
       "/v1/device/outbox": "execution:support",
       "/v1/device/state": "execution:support"
     },
-    "agent_runner.sync.ws": {"/v1/device/ws": "execution:support"},
-    "agent_runner.taskwipe.hubstate": {"/v1/device/tasks/{}": "execution:support"},
-    "agent_runner.telegram.bridge": {
-      "/v1/device/credentials/{}/{}": "P12",
-      "/v1/device/telegram/{}": "P12"
+    "agent_runner.sync.ws": {
+      "/v1/device/ws": "execution:support"
     },
-    "agent_runner.telegram.inbound": {"/v1/device/sessions/{}/orchestrator": "P12"},
-    "agent_runner.telegram.linking": {"/v1/device/credentials/{}/{}": "P12"},
-    "agent_runner.terminal.requests": {"/v1/device/terminal/{request}": "execution:session"},
-    "agent_runner.vaultuse.item": {"/v1/device/vault/items/{id}/use": "credential"},
-    "agent_runner.vnc.requests": {"/v1/device/vnc/{request}": "execution:session"},
-    "agent_runner.workvm.browser_live": {"/v1/device/sessions/{session}/browser/live": "execution:session"}
+    "agent_runner.taskwipe.hubstate": {
+      "/v1/device/tasks/{}": "execution:support"
+    },
+    "agent_runner.terminal.requests": {
+      "/v1/device/terminal/{request}": "execution:session"
+    },
+    "agent_runner.vaultuse.item": {
+      "/v1/device/vault/items/{id}/use": "credential"
+    },
+    "agent_runner.vnc.requests": {
+      "/v1/device/vnc/{request}": "execution:session"
+    },
+    "agent_runner.workvm.browser_live": {
+      "/v1/device/sessions/{session}/browser/live": "execution:session"
+    }
   },
   "github": {
-    "agent_runner.ci.github": "P11a",
+    "agent_cli.a38_review": "execution:session",
+    "agent_cli.readme_only": "execution:session",
     "agent_runner.ci.repos": "execution:CI",
-    "agent_runner.ci.setup": "P11a",
-    "agent_runner.contexts.obligations": "P8",
-    "agent_runner.contexts.outcomes": "P8",
     "agent_runner.github.a38": "execution:session",
     "agent_runner.github.access": "execution:session",
     "agent_runner.github.actions": "execution:session",
     "agent_runner.github.app": "credential",
-    "agent_runner.github.approval_gate": "P10",
     "agent_runner.github.archives": "execution:session",
-    "agent_runner.github.automerge": "P5",
     "agent_runner.github.branches": "execution:session",
-    "agent_runner.github.budgets": "P12",
     "agent_runner.github.bundle": "execution:session",
     "agent_runner.github.checkout": "execution:session",
     "agent_runner.github.checks_rule": "execution:session",
@@ -186,26 +273,18 @@
     "agent_runner.github.commit": "execution:session",
     "agent_runner.github.device_flow": "credential",
     "agent_runner.github.dispatch": "execution:session",
-    "agent_runner.github.events": "P12",
     "agent_runner.github.fork": "execution:session",
     "agent_runner.github.identity": "execution:session",
     "agent_runner.github.issues": "execution:session",
-    "agent_runner.github.keeper": "P9",
-    "agent_runner.github.keeper_migrations": "P9",
     "agent_runner.github.label_ci": "execution:session",
     "agent_runner.github.merge": "execution:session",
     "agent_runner.github.merge_base": "execution:session",
     "agent_runner.github.migration_numbers": "execution:session",
-    "agent_runner.github.moved_target": "P9",
     "agent_runner.github.ops": "execution:support",
-    "agent_runner.github.overview": "P1",
     "agent_runner.github.people": "execution:session",
     "agent_runner.github.precheck": "execution:session",
     "agent_runner.github.pull_list": "execution:session",
-    "agent_runner.github.pull_status": "P2",
-    "agent_runner.github.pull_text": "P7",
     "agent_runner.github.pull_update": "execution:session",
-    "agent_runner.github.pullbatch": "P9",
     "agent_runner.github.pullquery": "execution:session",
     "agent_runner.github.pulls": "execution:session",
     "agent_runner.github.push": "execution:session",
@@ -216,7 +295,6 @@
     "agent_runner.github.review_once": "execution:session",
     "agent_runner.github.text_gate": "execution:session",
     "agent_runner.github.vendor_names": "execution:session",
-    "agent_runner.github.watch": "P3",
     "agent_runner.skills.fetch": "execution:session"
   }
 }

@@ -31,8 +31,8 @@ The review does not change files.
   The hub carries coordination out itself, with its own GitHub credentials and its own rate-limit budget, and shows every read failure with GitHub's error and the account's quota, never as a silent wait; there is no device fallback.
   Never add coordination to `src/agent_runner` or `src/agent_guest`.
   The inventory [runner-coordination-inventory.md](docs/platform/runner-coordination-inventory.md) lists what is still coordination on the device and the work packages P1 to P12 that move it;
-  `tests/platform/test_runner_coordination.py` and its allow-list `tests/platform/runner_coordination/allow.json` fail on every new daemon task, device request kind, device route and module that calls GitHub the list does not name (a net, not a proof: the review finds the rest).
-  The list's `ceiling` only goes down (`tests/platform/test_runner_coordination_ceiling.py`).
+  `tests/platform/test_runner_coordination.py` and its allow-lists in `tests/platform/runner_coordination/` (`execution.json` and one file per work package with its own `ceiling`) fail on every new daemon task, device request kind, reconcile step, WebSocket hint, device route and module that calls GitHub they do not name (a net, not a proof: the review finds the rest).
+  The package files only shrink (`tests/platform/test_runner_coordination_ceiling.py`).
 - **Runner devices are plain, interchangeable VM hosts - no exception** ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78)): a rule of the owner, in the owner's words: „Und das Einzige, was die machen, ist einfach eine Virtual Machine hochfahren und laufen lassen.
   Nichts anderes.“
   A runner device of the platform offers compute capacity: it starts the Lima VMs the hub orders and runs them.
