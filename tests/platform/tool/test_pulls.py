@@ -580,6 +580,76 @@ def test_the_open_list_and_an_older_hub(tool: Tool, hub: HubFake, account: User)
     assert tool.run("pr", "list", "--wg", wg, "--all")[1]["links"] == []
 
 
+STALE_PEOPLE = FIXTURES / "workgroup-pr-links.response" / "valid" / "stale-people.json"
+"""The first page of an open list with `stale_people` (contracts/changes/PR-STALE-BY-PERSON.md)."""
+
+
+def test_the_old_open_pull_requests_per_person_as_the_hub_counts_them(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-STALE-BY-PERSON: `pr list --by-person` reads one row of the open list per workgroup and prints the hub's
+    `stale_people` with the names of the member directory (null for a person it does not name) and the hub's `stale`;
+    without `stale_people` (the switch off, an older hub that refuses `state`) the workgroup's `people` is null; a
+    malformed answer is refused (`hub_refused`, `response_invalid`), and `--task` and `--all` are no such list."""
+    org, wg, _device, task = setup(tool, hub, account)
+    shared = json.loads(STALE_PEOPLE.read_text())
+    named, unnamed = (item["person_id"] for item in shared["stale_people"])
+    monkeypatch.setattr(pulls.tickets, "person_names", lambda _account, _org: {named: "Ada"})
+    path = f"/v1/workgroups/{wg}/pr-links"
+    answer: dict[str, Any] = {"value": shared}
+    queries: list[dict[str, str]] = []
+
+    def hook(_body: Any, request: Any) -> tuple[int, Any]:
+        queries.append(dict(request.query))
+        value = answer["value"]
+        return (400, {"error": "request_invalid"}) if value is None else (200, value)
+
+    hub.hooks[("GET", path)] = hook
+    expected = {
+        "org_id": org,
+        "wg_id": wg,
+        "stale": 3,
+        "people": [
+            {"person_id": named, "count": 2, "name": "Ada"},
+            {"person_id": unnamed, "count": 1, "name": None},
+        ],
+    }
+    assert tool.run("pr", "list", "--wg", wg, "--by-person")[1] == {"workgroups": [expected]}
+    assert queries == [{"state": "open", "limit": "1"}]
+    # the same for every workgroup of the org the user reads
+    assert tool.run("pr", "list", "--org", org, "--by-person")[1] == {"workgroups": [expected]}
+    # no `stale_people`: the switch is off (the figure stays) or the hub is older (it refuses `state`)
+    answer["value"] = {key: value for key, value in shared.items() if key != "stale_people"}
+    assert tool.run("pr", "list", "--wg", wg, "--by-person")[1]["workgroups"] == [{**expected, "people": None}]
+    answer["value"] = None
+    assert tool.run("pr", "list", "--wg", wg, "--by-person")[1]["workgroups"] == [
+        {"org_id": org, "wg_id": wg, "stale": None, "people": None}
+    ]
+    # a malformed `stale_people`, or one without the figure it adds up to, is refused
+    for wrong in (
+        {**shared, "stale_people": {}},
+        {**shared, "stale_people": [{"person_id": named, "count": 0}]},
+        {**shared, "stale_people": [{"person_id": "nobody", "count": 1}]},
+        {**shared, "stale_people": [{"person_id": named, "count": True}]},
+        {**shared, "stale_people": [{"person_id": named}]},
+        {**shared, "stale_people": ["x"]},
+        {key: value for key, value in shared.items() if key != "counts"},
+        {**shared, "counts": {**shared["counts"], "stale": -1}},
+    ):
+        answer["value"] = wrong
+        refusal = tool.run("pr", "list", "--wg", wg, "--by-person")[1]
+        assert (refusal["error"], refusal["reason"]) == ("hub_refused", "response_invalid"), wrong
+    # a refusal with a pointer is no older hub
+    hub.hooks[("GET", path)] = lambda _body, _request: (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/state"]}},
+    )
+    assert tool.run("pr", "list", "--wg", wg, "--by-person")[1]["hub_error"] == "request_invalid"
+    for refused in (("--task", task), ("--wg", wg, "--all")):
+        found = tool.run("pr", "list", *refused, "--by-person")[1]
+        assert (found["error"], found["reason"]) == ("invalid_argument", "by_person"), refused
+
+
 def test_the_listed_tasks_are_named_from_the_hubs_titles_each_verified_once(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
