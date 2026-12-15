@@ -406,6 +406,26 @@ def views(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, s
     return {(epoch, tag): view(link) for (_wg, epoch, tag), link in found.items()}
 
 
+MAY_WAIT = (
+    "(EXISTS (SELECT 1 FROM hub.auto_merge_state a WHERE a.wg_id = {link}.wg_id AND a.epoch = {link}.epoch"
+    f" AND a.tag = {{link}}.tag AND a.state = '{WAITING}')"
+    " OR EXISTS (SELECT 1 FROM hub.pr_link_auto_merge s WHERE s.wg_id = {link}.wg_id AND s.epoch = {link}.epoch"
+    f" AND s.tag = {{link}}.tag AND s.setting = '{ON}')"
+    " OR EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = {link}.task_id"
+    f" AND m.mode = '{MODE}' AND m.state = 'on'))"
+)
+"""SQL that holds for every link of `hub.pr_link {link}` whose `view` can be `waiting`, and for few others: a stored
+state `waiting` (a candidate shows its stored state), or a link the setting or the task's mode may want (`Link.wanted`:
+a wanted candidate without a state, and a wanted link the workgroup holds, show `waiting`). A link only the classes make
+a candidate shows `waiting` only by its stored state (without one it is `hidden`), so a workgroup's figure of waiting
+links (`agent_hub.contexts.store.open_counts`) reads `view` of these links alone, never of every link."""
+
+
+def waiting(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, str]]) -> int:
+    """How many of the links `keys` of the workgroup `view` shows `waiting`: the one rule (`view`) over the links."""
+    return sum(1 for shown in views(connection, wg_id, keys).values() if shown["state"] == WAITING)
+
+
 def assignment(link: Link) -> dict[str, Any] | None:
     """The `auto_merge` of an assignment item, None for a link that is no candidate and whose outcome is not pending;
     the attempt only for a candidate no person's setting restarted since (`may_carry_out`), else the pending attempt's

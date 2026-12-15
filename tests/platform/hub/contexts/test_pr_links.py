@@ -6,13 +6,17 @@ outcome on every row and the counts on the task row (contracts/changes/PR-LINKS.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
-from agent_hub.contexts.store import STALE_AFTER
+from agent_hub.automerge import store as automerge
+from agent_hub.contexts import watch
+from agent_hub.contexts.store import OPEN_FILTER, STALE_AFTER, open_counts
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time, parse_time
 from tests.platform.hub.agents.support import agent_client
@@ -643,6 +647,114 @@ def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints
     # the list of every link (as a task's list) holds the merged one too: old, but not flagged
     found = error(scene.reader.browser.get(links(checkpoints), params={"task": task}))[1]["items"]
     assert {item["tag"]: item["stale"] for item in found} == {fresh: False, conflict: False, old: True, ended: False}
+
+
+def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any]
+) -> None:
+    """ADR-1191 section 6: `counts` come from aggregates (`store.open_counts`), not from reading every open link's
+    watch, untold and auto-merge facts - and they are exactly what those reads give over every open link: each kind of
+    link counted or not (a conflict told and untold, a link read or reported long ago or never, a fresh one; wanted by
+    its setting, by its task's mode, held, with a stored `waiting`, `merged` or none; ended, merged by the watch, of a
+    closed task)."""
+    scene, desk = checkpoints.scene, checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    moded, moded_session = checkpoints.outbox.session()
+    closed, closed_session = checkpoints.outbox.session()
+    desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, changed_by)"
+        " VALUES (%s, 'auto_merge', 1, 'on', %s, 'web', now(), %s)",
+        moded,
+        scene.writer.id,
+        scene.writer.id,
+    )
+    kinds = [
+        # (task, session, created, watch state, checked, conflict since, told, outcome, setting, stored state)
+        (task, session, "2 days", "clean", "2 days", None, False, None, None, None),
+        (task, session, "2 days", "conflict", "2 days", "2 days", False, None, "on", "waiting"),
+        (task, session, "2 days", "conflict", "2 days", "2 days", True, None, None, None),
+        (task, session, "2 days", None, None, None, False, None, "on", None),
+        (task, session, "1 second", "clean", "1 second", None, False, None, None, "waiting"),
+        (task, session, "1 second", "checking", "1 hour", None, False, None, "off", None),
+        (task, session, "2 days", "merged", "2 days", None, False, None, "on", "merged"),
+        (task, session, "2 days", None, None, None, False, "closed", "on", None),
+        (moded, moded_session, "3 hours", "clean", "1 second", None, False, None, None, None),
+        (moded, moded_session, "2 days", "conflict", "1 hour", "1 hour", False, None, "inherit", "stopped"),
+        (closed, closed_session, "2 days", "conflict", "2 days", "2 days", False, None, "on", None),
+    ]
+    for number, kind in enumerate(kinds):
+        owner_task, owner_session, created, state, checked, since, told, outcome, setting, stored = kind
+        tag = f"c{number:041d}A"
+        desk.execute(
+            "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at,"
+            " outcome_seen_at) VALUES (%s, 1, %s, %s, %s, now() - %s::interval, %s::text,"
+            " CASE WHEN %s::text IS NOT NULL THEN now() END, CASE WHEN %s::text IS NOT NULL THEN now() END)",
+            scene.wg,
+            tag,
+            owner_task,
+            owner_session,
+            created,
+            outcome,
+            outcome,
+            outcome,
+        )
+        if state is not None:
+            key = "A" * 43 if state == "conflict" else None
+            desk.execute(
+                "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at,"
+                " conflict_since, told_key, told_at, told_session_id) VALUES (%s, 1, %s, %s, %s,"
+                " now() - %s::interval, now(), now() - %s::interval, %s, CASE WHEN %s::boolean THEN now() END, %s)",
+                scene.wg,
+                tag,
+                state,
+                key,
+                checked,
+                since,
+                key if told else None,
+                told,
+                owner_session if told else None,
+            )
+        if setting is not None:
+            desk.execute(
+                "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+                " VALUES (%s, 1, %s, %s, '{}', %s, now())",
+                scene.wg,
+                tag,
+                setting,
+                scene.writer.id,
+            )
+        if stored is not None:
+            desk.execute(
+                "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, refusals, updated_at)"
+                " VALUES (%s, 1, %s, %s, 0, now())",
+                scene.wg,
+                tag,
+                stored,
+            )
+    desk.execute("UPDATE hub.task SET state = 'closed' WHERE id = %s", closed)
+    now = datetime.now(UTC)
+    wg = UUID(scene.wg)
+    every = [
+        (row[0], row[1])
+        for row in owner.execute(f"SELECT epoch, tag FROM hub.pr_link WHERE wg_id = %s{OPEN_FILTER}", (wg,)).fetchall()
+    ]
+    kept = watch.watches(owner, wg, every, now=now)
+    untold = watch.untold(owner, wg, every, now=now, online_seconds=90)
+    merges = automerge.views(owner, wg, every)
+    old = {f"c{number:041d}A" for number, kind in enumerate(kinds) if kind[2] == "2 days"}
+    read = {
+        "open": len(every),
+        "conflict": sum(1 for key in every if (kept.get(key) or {}).get("state") == "conflict"),
+        "untold": sum(1 for key in every if key in untold),
+        "waiting": sum(1 for key in every if merges[key]["state"] == "waiting"),
+        "stale": sum(1 for key in every if key[1] in old),
+    }
+    # every figure counts some links and leaves others out, so a rule of the aggregate that differs changes a figure:
+    # untold 0 (read long ago), 1 (conflict), 3 (never reported), 5 (checking an hour ago), 9 (the mode's task) - not
+    # the told conflict, the fresh ones or the closed task's; waiting 1 (stored), 3 (setting), 8 (the task's mode), all
+    # held by the workgroup - not the classes' link with a stored `waiting` (4), `off` (5) or `stopped` (9)
+    assert read == {"open": 9, "conflict": 4, "untold": 5, "waiting": 3, "stale": 6}
+    assert open_counts(owner, wg, now=now) == read
 
 
 def assignee(checkpoints: Checkpoints, value: str | None, client: Any = None, tag: str = TAG) -> tuple[int, Any]:
