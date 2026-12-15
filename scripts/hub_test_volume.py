@@ -1077,8 +1077,8 @@ class Seeder:
         first half older than 24 hours, so the pages of the old ones per responsible person (PR-STALE-BY-PERSON) have
         rows, the other half not. Every second old link has a person of its own set by hand, in turn one of the first
         `STALE_PERSONS` members (the task's person the others), so the breakdown names more than ten persons and its
-        "Show all {n}" leads to the sub-page; the tasks, their persons and the links' order and age stay as they
-        were."""
+        "Show all {n}" leads to the sub-page. The links' ages move back by a day (`start`), so the first half is older
+        than 24 hours; their order, the tasks and the tasks' persons stay as they were."""
         key = org.keys[("wg", org.wg, 1)]
         link_key, body_key = context_format.pr_link_key(key), context_format.pr_link_body_key(key)
         start = now() - timedelta(days=1, seconds=count // 2)
