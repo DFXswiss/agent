@@ -1182,8 +1182,8 @@ agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [-
 agent-platform repo watch list --org <org_id>                        # the watched list with the time of each newest read
 agent-platform repo watch add --org <org_id> [--wg <wg_id>] <owner/name>...   # org admins; --wg for a private repository
 agent-platform repo watch remove --org <org_id> <owner/name>         # org admins; what was read stays
-agent-platform repo ignore add --org <org_id> <owner/name>#<number>...      # only for you: out of your lists and counts
-agent-platform repo ignore remove --org <org_id> <owner/name>#<number>...   # show them to you again
+agent-platform repo ignore add --org <org_id> <owner/name>#<n>...    # only for you: out of your lists and counts
+agent-platform repo ignore remove --org <org_id> <owner/name>#<n>... # show them to you again
 agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
