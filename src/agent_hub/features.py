@@ -100,6 +100,12 @@ DEVICE_CAPACITY_CHARTS = "device_capacity_charts"
 """The two charts of the monitoring page (08-monitoring.md section 6.3): the routes `GET /v1/monitoring/capacity` and
 `GET /v1/monitoring/runner-usage` of `agent_hub.monitoring.capacity`. They only read the stored samples and rollups,
 so nothing is recorded behind the switch."""
+PULLS_STALE_BY_PERSON = "pulls_stale_by_person"
+"""The open pull requests older than 24 hours per responsible person (contracts/changes/PR-STALE-BY-PERSON.md): the
+hub's responsible person on every row of a workgroup's link list (`person_id`) and of the answer of a link's person
+(`PUT .../assignee`), and `stale_people` on the first page of a workgroup's open list (`agent_hub.contexts.store`),
+which the page "Pull requests" shows at its figure "Older than 24 h" and `agent-platform pr list --by-person` prints.
+Off, the hub answers as before; nothing is recorded behind the switch."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -116,6 +122,7 @@ FEATURES = (
     TASK_GLANCE,
     VM_CLASSES,
     DEVICE_CAPACITY_CHARTS,
+    PULLS_STALE_BY_PERSON,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

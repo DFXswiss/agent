@@ -784,6 +784,18 @@ OPEN_FILTER = (
 (ADR-608); the partial index `pr_link_open` (migration `20261212090638_pr_link_open`) serves them newest first."""
 
 
+def responsible_sql() -> str:
+    """The responsible person of the link `pr_link` as an SQL expression (contracts/changes/PR-STALE-BY-PERSON.md): the
+    person a member set for the link by hand, else the responsible person of its task
+    (`agent_hub.tasks.people.PERSON_SQL`: its person, else who opened it, an agent read as its user) - the one rule of
+    the hub, for the rows (`person_id`), the answer of a change of the link's person and the breakdown
+    (`stale_people`). A link's task always exists (`pr_link.task_id` is a foreign key) and has an owner, so the value
+    is never null. One lookup of the task's primary key (and of an agent's) per row."""
+    from agent_hub.tasks.people import PERSON_SQL  # noqa: PLC0415 - the task area imports this area's readers
+
+    return f"(SELECT coalesce(pr_link.assignee_id, {PERSON_SQL}) FROM hub.task t WHERE t.id = pr_link.task_id)"
+
+
 def list_links(
     connection: Connection,
     wg_id: UUID,
@@ -794,6 +806,7 @@ def list_links(
     now: datetime,
     online_seconds: int,
     open_only: bool = False,
+    by_person: bool = False,
 ) -> dict[str, Any]:
     """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring);
     `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`) and its
@@ -802,7 +815,10 @@ def list_links(
     that lists the open pull requests reads one page instead of every link the workgroup ever had. A task's list also
     holds the links of closed tasks that the task is the watching task of (ADR-608, "Adopted links": the conflict, its
     `untold` and the task's `blocked/conflict_untold` belong to that task), each marked `watching_task_id` (the task):
-    its body stays bound to the task that opened it."""
+    its body stays bound to the task that opened it. `by_person` (the feature `pulls_stale_by_person`) adds each row's
+    responsible person (`person_id`, `responsible_sql`) and to the first page of a workgroup's open list
+    `stale_people`, read in the same query as the rows and figures it belongs to (`stale_people`)."""
+    person = responsible_sql() if by_person else "NULL"
     where = "wg_id = %s"
     params: list[object] = [wg_id]
     if task_id is not None:
@@ -818,7 +834,7 @@ def list_links(
         at, epoch, tag = decode_cursor(cursor)
         where, params = where + ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)', [*params, at, epoch, tag]
     rows = connection.execute(
-        f"SELECT {_LINK_COLUMNS}, assignee_id FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s",
+        f"SELECT {_LINK_COLUMNS}, assignee_id, {person} FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s",
         (*params, limit + 1),
     ).fetchall()
     last = rows[limit - 1] if len(rows) > limit else None
@@ -827,7 +843,7 @@ def list_links(
     # every open link once - the page's keys first, so a link made between the two queries is read too - and serve
     # both the page's rows and the figures (PR-AGE-RESPONSIBLE)
     counting = open_only and task_id is None and cursor is None
-    every = rows if not counting or last is None else _open_links(connection, wg_id)
+    every = rows if not counting or last is None else _open_links(connection, wg_id, person)
     read = keys if not counting else list(dict.fromkeys([*keys, *((row[0], row[1]) for row in every)]))
     found = watch.watches(connection, wg_id, read, now=now)
     untold = watch.untold(connection, wg_id, read, now=now, online_seconds=online_seconds)
@@ -842,6 +858,7 @@ def list_links(
                 "assignee_id": None if row[9] is None else str(row[9]),
                 "stale": _stale(row, found.get((row[0], row[1])), now),
                 **({} if task_id is None or row[3] == task_id else {"watching_task_id": str(task_id)}),
+                **({"person_id": str(row[10])} if by_person else {}),
             }
             for row in rows[:limit]
         ],
@@ -850,6 +867,8 @@ def list_links(
     }
     if counting:
         answer["counts"] = open_counts(every, found, untold, merges, now=now)
+        if by_person:
+            answer["stale_people"] = stale_people(every, now=now)
     return answer
 
 
@@ -860,13 +879,31 @@ def _stale(row: Any, kept: dict[str, Any] | None, now: datetime) -> bool:
     return not ended and row[6] <= now - STALE_AFTER
 
 
-def _open_links(connection: Connection, wg_id: UUID) -> list[Any]:
-    """`(epoch, tag, …, created_at at index 6)` of every link of the workgroup the hub keeps as open (`OPEN_FILTER`),
-    in the form of the list's rows as far as `open_counts` reads them."""
+def _open_links(connection: Connection, wg_id: UUID, person: str = "NULL") -> list[Any]:
+    """`(epoch, tag, …, created_at at index 6, …, the responsible person at index 10)` of every link of the workgroup
+    the hub keeps as open (`OPEN_FILTER`), in the form of the list's rows as far as `open_counts` and `stale_people`
+    read them; `person` is `responsible_sql()` or `NULL`."""
     return connection.execute(
-        f"SELECT epoch, tag, NULL, NULL, NULL, NULL, created_at FROM hub.pr_link WHERE wg_id = %s{OPEN_FILTER}",
+        f"SELECT epoch, tag, NULL, NULL, NULL, NULL, created_at, NULL, NULL, NULL, {person}"
+        f" FROM hub.pr_link WHERE wg_id = %s{OPEN_FILTER}",
         (wg_id,),
     ).fetchall()
+
+
+def stale_people(every: list[Any], *, now: datetime) -> list[dict[str, Any]]:
+    """`stale_people` of a workgroup's open list (contracts/changes/PR-STALE-BY-PERSON.md): per responsible person
+    (index 10 of the rows, `responsible_sql`) the number of open links older than `STALE_AFTER`, the most first, then by
+    the person's ID. Counted from the very rows and the very line of `open_counts`, so the numbers add up to `stale`
+    of `counts` exactly; the person of every link is a user ID, never null, so there is no row without a person."""
+    found: dict[str, int] = {}
+    for row in every:
+        if row[6] <= now - STALE_AFTER:
+            found[str(row[10])] = found.get(str(row[10]), 0) + 1
+    return [{"person_id": person, "count": count} for person, count in sorted(found.items(), key=_by_count)]
+
+
+def _by_count(item: tuple[str, int]) -> tuple[int, str]:
+    return -item[1], item[0]
 
 
 def open_counts(
@@ -1008,10 +1045,12 @@ def set_assignee(
     tag: str,
     assignee: UUID | None,
     now: datetime,
+    by_person: bool = False,
 ) -> dict[str, Any]:
     """Set the responsible person of a link by hand, or return it to its task's with None (module docstring):
-    `{assignee_id}` as stored now. `task:write` in the workgroup is checked by the route; the person is checked as a
-    task's (`check_assignee`, an active user member of the organization)."""
+    `{assignee_id}` as stored now, with `by_person` (the feature `pulls_stale_by_person`) also the link's responsible
+    person now (`person_id`, `responsible_sql`). `task:write` in the workgroup is checked by the route; the person is
+    checked as a task's (`check_assignee`, an active user member of the organization)."""
     from agent_hub.tasks.fields import check_assignee  # noqa: PLC0415 - the task fields import this area's readers
 
     row = _find(connection, wg_id, epoch, tag, lock=True)
@@ -1041,7 +1080,14 @@ def set_assignee(
             row=row,
             assignee_id=None if assignee is None else str(assignee),
         )
-    return {"assignee_id": None if assignee is None else str(assignee)}
+    answer: dict[str, Any] = {"assignee_id": None if assignee is None else str(assignee)}
+    if by_person:
+        found = connection.execute(
+            f"SELECT {responsible_sql()} FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            (wg_id, epoch, tag),
+        ).fetchone()
+        answer["person_id"] = str(cast(tuple[UUID], found)[0])
+    return answer
 
 
 def expire(connection: Connection, now: datetime) -> int:

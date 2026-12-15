@@ -3046,7 +3046,8 @@
   },
   "contracts/api/workgroup-pr-links.response.json": {
    "/properties/items/maxItems": "answer",
-   "/properties/titles/maxProperties": "page"
+   "/properties/titles/maxProperties": "page",
+   "/properties/stale_people/maxItems": "answer"
   },
   "contracts/api/workgroup-tasks.response.json": {
    "/properties/tasks/maxItems": "answer",

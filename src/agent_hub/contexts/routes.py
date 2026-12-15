@@ -41,6 +41,7 @@ from uuid import UUID
 from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from agent_hub import features
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import metrics
 from agent_hub.automerge import store as automerge
@@ -517,7 +518,14 @@ def _pr_links(
             now=context.clock(),
             online_seconds=context.config.device_online_seconds,
             open_only=open_only,
+            by_person=_by_person(context),
         )
+
+
+def _by_person(context: HubContext) -> bool:
+    """Whether the responsible person of the links and `stale_people` are answered (the feature
+    `pulls_stale_by_person`, contracts/changes/PR-STALE-BY-PERSON.md); off, the hub answers as before."""
+    return context.config.features.enabled(features.PULLS_STALE_BY_PERSON)
 
 
 @router.get("/v1/workgroups/{wg}/pr-links", auth="browser", right="wg:read", read_resource="workgroup.pr_links")
@@ -596,7 +604,9 @@ def _assign(
     with transaction(context.pool) as connection:
         # the right a task's person is changed with (`PUT /v1/tasks/{task}/fields`): `task:write` in its workgroup
         rights.require(connection, user, rights.TASK_WRITE, wg_id=wg, write=True)
-        return store.set_assignee(connection, user, wg, epoch=epoch, tag=tag, assignee=assignee, now=now)
+        return store.set_assignee(
+            connection, user, wg, epoch=epoch, tag=tag, assignee=assignee, now=now, by_person=_by_person(context)
+        )
 
 
 @router.put("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee", auth="browser", right="task:write")

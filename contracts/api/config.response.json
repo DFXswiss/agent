@@ -214,6 +214,10 @@
         "device_capacity_charts": {
           "type": "boolean",
           "description": "08-monitoring.md section 6.3 (contracts/changes/DEVICE-CAPACITY.md): the routes GET /v1/monitoring/capacity and GET /v1/monitoring/runner-usage exist and the monitoring page shows their two charts; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pulls_stale_by_person": {
+          "type": "boolean",
+          "description": "contracts/changes/PR-STALE-BY-PERSON.md: the rows of a workgroup's pull-request links carry the hub's responsible person (person_id) and the first page of its open list stale_people, the open pull requests older than 24 hours per responsible person; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

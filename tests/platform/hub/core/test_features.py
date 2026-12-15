@@ -48,6 +48,7 @@ ALL = frozenset(
         "task_glance",
         "vm_classes",
         "device_capacity_charts",
+        "pulls_stale_by_person",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -113,8 +114,11 @@ def test_the_features_the_hub_knows() -> None:
         "task_glance",
         "vm_classes",
         "device_capacity_charts",
+        "pulls_stale_by_person",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
+    assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
+    assert features.PULLS_STALE_BY_PERSON not in features.KIND_FEATURES.values()
     assert features.VM_CLASSES == "vm_classes"
     assert features.VM_CLASSES not in features.KIND_FEATURES.values()
     assert features.DEVICE_CAPACITY_CHARTS == "device_capacity_charts"
@@ -173,10 +177,11 @@ def test_switches_of_an_environment() -> None:
         (
             changed(("features",), {}),
             "features misses keys: cost_monitoring, device_capacity_charts, device_retirement, direct_messages,"
-            " mac_booking, milestones, multi_agent, referral, repo_overview, start_net_free, task_glance,"
-            " task_handling, vm_classes, work_management, workspace_usage",
+            " mac_booking, milestones, multi_agent, pulls_stale_by_person, referral, repo_overview, start_net_free,"
+            " task_glance, task_handling, vm_classes, work_management, workspace_usage",
         ),
         (changed(("features", "device_capacity_charts"), drop=True), "features misses keys: device_capacity_charts"),
+        (changed(("features", "pulls_stale_by_person"), drop=True), "features misses keys: pulls_stale_by_person"),
         (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
         (changed(("features", "start_net_free"), drop=True), "features misses keys: start_net_free"),
         (
@@ -294,6 +299,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "task_glance",
                 "vm_classes",
                 "device_capacity_charts",
+                "pulls_stale_by_person",
             }
         ),
     )
