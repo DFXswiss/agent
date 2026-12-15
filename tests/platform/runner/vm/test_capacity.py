@@ -126,10 +126,12 @@ def test_the_measured_room_decides_and_the_real_floor_holds() -> None:
     # the free slots say only what the RAM holds: `compute` takes no CPU verdict any more (ADR-819 section 8)
     assert "cpu_short" not in inspect.signature(compute).parameters
     assert (tight.memory_free_mib, full.memory_free_mib, one_less.memory_free_mib) == (2 * VM, 0, 10 * VM)
-    # idle work VMs that really use nothing yet still give back what they were promised: the room may pass the RAM
-    # above the reserve, the free memory the heartbeat reports does not
+    # measured, stopping idle work VMs frees what the host really uses, not their configured size: idle VMs that use
+    # nothing give no room, and the room never passes the RAM above the reserve
     empty = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=idle, measured_used_mib=0)
-    assert (empty.room_mib, empty.memory_free_mib, empty.budget_mib) == (12 * VM, 10 * VM, 10 * VM)
+    assert (empty.room_mib, empty.memory_free_mib, empty.budget_mib) == (10 * VM, 10 * VM, 10 * VM)
+    some = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=idle, measured_used_mib=VM)
+    assert (some.room_now_mib, some.room_mib) == (9 * VM, 10 * VM)
     # CAPACITY-STATE: the real room on its own and the bound of the promise stay figures of the heartbeat; measured,
     # the free memory is the real room, so the hub names no `promised` shortage while the RAM is really free (`over`)
     assert (over.measured_free_mib, over.memory_free_mib, over.promise_max_mib) == (10 * VM, 10 * VM, 20 * VM)
@@ -203,6 +205,62 @@ def test_a_32_gib_device_with_its_room_promised_still_admits_on_what_is_really_f
     assert measured.capacity_low is False
     unmeasured = compute(physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=vms, other=work)
     assert unmeasured.fits(need, now=True) is False
+
+
+def test_settling_vms_are_taken_off_the_measured_room() -> None:
+    """Review of DFXswiss/agent#1313: a guest touches its memory lazily, so a VM that just started is not in the
+    reading yet. While measured, the VMs another area reports as settling count with their whole size, so two
+    admissions in a row do not both see the same room; without a measurement the promise counts them already."""
+    need = capacity.vm_footprint_mib(8192)
+    host = 4096 + 3 * need
+    nothing = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], measured_used_mib=0)
+    assert nothing.fits(need, now=True)
+    first = capacity.Usage(vms=1, memory_mib=8192, settling_mib=need)
+    second = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=first, measured_used_mib=0)
+    assert (second.room_now_mib, second.fits(need, now=True)) == (2 * need, True)
+    both = first + capacity.Usage(vms=1, memory_mib=8192, settling_mib=need)
+    assert both.settling_mib == 2 * need
+    third = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=both, measured_used_mib=0)
+    assert (third.room_now_mib, third.fits(need, now=True)) == (need, True)
+    full = both + capacity.Usage(vms=1, memory_mib=8192, settling_mib=need)
+    fourth = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=full, measured_used_mib=0)
+    assert fourth.fits(need, now=True) is False
+    unmeasured = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=first)
+    assert unmeasured.room_now_mib == 3 * need - (8192 + capacity.VM_HOST_MIB)
+
+
+def test_a_measured_host_keeps_the_count_ceiling_the_open_files_are_sized_for() -> None:
+    """Review of DFXswiss/agent#1313: the measured room has no bound of the configured sizes, but the daemon's open
+    files are sized for `max_vms` VMs (HOT-61): at that count the room is what idle VMs give back, nothing more."""
+    ceiling = capacity.max_vms(32768)
+    assert ceiling == 32768 * capacity.MEMORY_OVERCOMMIT // capacity.vm_footprint_mib(capacity.MIN_VM_MIB) == 29
+    small = [("running", capacity.MIN_VM_MIB)]
+    below = compute(
+        physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=small * (ceiling - 1), measured_used_mib=0
+    )
+    assert below.fits(VM, now=True)
+    at = compute(physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=small * ceiling, measured_used_mib=0)
+    assert (at.room_now_mib, at.room_mib, at.fits(1)) == (0, 0, False)
+    others = capacity.Usage(vms=1, memory_mib=capacity.MIN_VM_MIB)
+    mixed = compute(
+        physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=small * (ceiling - 1), other=others,
+        measured_used_mib=0,
+    )  # fmt: skip
+    assert mixed.fits(1) is False
+
+
+def test_work_vms_settle_for_a_while_after_their_start() -> None:
+    """The work VMs and pool entries that boot, or started less than `SETTLE_S` ago, are settling with their whole
+    memory and host share (`workvm.records.settling_mib`)."""
+    from agent_runner.workvm import records as workvm_records  # noqa: PLC0415 - the work VM area, only here
+
+    def vm(state: str, age_s: float) -> SimpleNamespace:
+        return SimpleNamespace(state=state, created_at=NOW - timedelta(seconds=age_s), memory_mib=8192)
+
+    live = [vm("running", 60), vm("running", capacity.SETTLE_S + 1), vm("starting", 3600), vm("stopping", 30)]
+    pooled = [vm("starting", 5), vm("ready", capacity.SETTLE_S + 60)]
+    assert workvm_records.settling_mib(live, pooled, NOW) == 4 * VM  # type: ignore[arg-type]
+    assert workvm_records.settling_mib([], [], NOW) == 0
 
 
 def test_the_host_memory_is_read_from_vm_stat() -> None:

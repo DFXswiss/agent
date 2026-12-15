@@ -2,8 +2,8 @@
 
 `workvms_for(context)` builds the daemon's `WorkVms` once (None before enrollment and on a device where `agent-runner
 workvm install` did not run: its first slot account is missing). Slots are the accounts `<prefix>wvm00 …`
-(`accounts.slot_accounts`; their number `accounts.slot_count`: what the admission admits, the RAM above the reserve
-times the overcommit, no setting, ADR-059 addendum 4), or
+(`accounts.slot_accounts`; their number `accounts.slot_count`: the RAM above the reserve times the overcommit in work
+VMs of 4 cores, no setting, ADR-059 addendum 4), or
 the runner's own account in `TEST_MODE` with `WORKVM_SLOTS_SELF`. A new VM is admitted by the device's one admission
 (`agent_runner.admission.of(context)`, shared with the workgroup VMs: fewest active first, CPU, the RAM above the
 reserve that every
@@ -675,15 +675,18 @@ def workvms_for(context: Any) -> WorkVms | None:
 
     async def free_memory_mib() -> int:
         """The RAM a new VM may take now (ADR-364), negative when the host is short: the memory the host really has
-        free beyond its base need and the bounded promise of the VMs of every kind (`vm.capacity.compute`; without a
-        measurement the promise counts), less a workgroup VM admitted and in flight."""
-        count = len(await records.live(db, *records.MEMORY_STATES)) + len(await records.pool(db))
+        free beyond its base need, less the work VMs still settling (`records.settling_mib`; `vm.capacity.compute`,
+        addendum of 2026-12-15; without a measurement the bounded promise of the VMs of every kind counts), less a
+        workgroup VM admitted and in flight."""
+        live = await records.live(db, *records.MEMORY_STATES)
+        pooled = await records.pool(db)
+        settling = records.settling_mib(live, pooled, datetime.fromtimestamp(wall(), UTC))
         found = compute(
             physical_mib=int(physical_memory_mib()),
             reserve_mib=config.memory_reserve_mib,
             vm_memory_mib=config.vm_pool_memory_mib,
             vms=await vm_records.slot_rows(db),
-            other=Usage(vms=count, memory_mib=await records.memory_in_use(db)),
+            other=Usage(vms=len(live) + len(pooled), memory_mib=await records.memory_in_use(db), settling_mib=settling),
             measured_used_mib=await asyncio.to_thread(measured_used_mib),
         )
         return found.balance_mib - device_admission.pending()

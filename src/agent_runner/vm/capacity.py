@@ -6,9 +6,11 @@ ADR-364: the real host is the only limit).
                    running, stopping workgroup VMs, VMs in flight, the VMs other areas report as `Usage`)
     real room    = physical RAM - memory the host really uses now (`vm_stat`: anonymous - purgeable + wired +
                    compressor, what macOS counts as used; the file cache is free - ADR-953)
-                   - host base need - VMs in flight      (the hard floor: what is really free beyond the reserve)
+                   - host base need - VMs in flight - VMs still settling (`Usage.settling_mib`, `SETTLE_S`)
+                                                        (the hard floor: what is really free beyond the reserve)
     promise room = MEMORY_OVERCOMMIT x budget_mib - promised_mib   (the bounded overcommit, only without a measurement)
-    room_mib     = real room                          the RAM a new VM of any size may take now (measured)
+    room_mib     = real room                          the RAM a new VM of any size may take now (measured; 0 once
+                                                      `max_vms` VMs run, the count ceiling)
                  = min(real room, promise room)       (not measured)
 
 A new VM is admitted when its memory plus its host share fits into `room_mib` - there is no count of slots. While the
@@ -24,7 +26,8 @@ Stopped VMs hold nothing (the host gets their RAM
 back on stop). VMs of other runner areas (e.g. work VMs) are reported by their `<area>/capacity.py:USAGE` providers as
 a `Usage`; the part they report as yielding (the work VM pool and the idle work VMs, ADR-059 addendum 4) is given back
 at once through the areas' `RECLAIM` when a VM needs the room, so it counts as room for a workgroup VM (`room_mib`)
-but not for a speculative start (`room_now_mib`: the pool refill).
+but not for a speculative start (`room_now_mib`: the pool refill) - on a measured host for at most what the host really
+uses, since stopping a VM frees its real use and not its configured size.
 
 The counters `vm_slots_total` and `vm_slots_free` of the heartbeat stay for the hub's placement (contract
 `common.json#/$defs/capacity`, no schema change): they now say how many VMs of the pool's size (`VM_POOL_CPUS`) the
@@ -70,6 +73,21 @@ MEMORY_OVERCOMMIT = 2
 measured; with a measurement the real room alone decides (`compute`). Guests use far less than they are given
 (2026-12-01: 134 GiB of 512 GiB in use with 54 VMs admitted); the hard floor of really free memory and the pressure
 pass (`WorkVms.pressure_pass`) protect the host."""
+MIN_VM_MIB = 2048
+"""The smallest VM counted for the count ceiling (`max_vms`; below every size the runner starts)."""
+
+
+def max_vms(memory_mib: int) -> int:
+    """The most VMs a host of `memory_mib` may run at once (at least 1): the bound of the promise counted in VMs of
+    `MIN_VM_MIB` with their host share. A measured host admits by its real room, but never more VMs than this - the
+    open files of the daemon are sized for it (`files.need`, HOT-61)."""
+    return max(1, memory_mib * MEMORY_OVERCOMMIT // vm_footprint_mib(MIN_VM_MIB))
+
+
+SETTLE_S = 600
+"""How long after its start a VM still counts with its whole memory beside the measurement (`Usage.settling_mib`):
+its guest boots and its work starts touching memory in that time, so admissions in a row do not all see the same
+room."""
 VM_STAT = "/usr/bin/vm_stat"
 VM_STAT_TIMEOUT_S = 2.0
 VM_STAT_HOLD_S = 120.0
@@ -89,6 +107,10 @@ class Usage:
     disk_gib: int = 0
     """The disks of every VM of the area that is not deleted - running, stopped or in a warm pool (`disk_room_gib`,
     ADR-1085 D3)."""
+    settling_mib: int = 0
+    """Of `memory_mib`, the memory and host share of the VMs admitted but not settled yet (booting, or started less than
+    `SETTLE_S` ago): a guest touches its memory lazily, so the measurement does not show them yet and the real room is
+    cut by them while the host is measured (ADR-364 addendum of 2026-12-15)."""
 
     def __add__(self, other: Usage) -> Usage:
         return Usage(
@@ -97,6 +119,7 @@ class Usage:
             self.yielding_vms + other.yielding_vms,
             self.yielding_mib + other.yielding_mib,
             self.disk_gib + other.disk_gib,
+            self.settling_mib + other.settling_mib,
         )
 
 
@@ -120,18 +143,19 @@ class Capacity:
     room_now_mib: int = 0
     """The same without asking another area to give room back."""
     balance_mib: int = 0
-    """`room_now_mib` before it is cut at 0: negative by as much as the host is under its reserve
-    of really free memory or the promise over its bound (the work VMs' admission and pressure pass)."""
+    """`room_now_mib` before it is cut at 0: negative by as much as the host is under its reserve of really free memory
+    (without a measurement: the promise over its bound) - the work VMs' admission and pressure pass."""
     promised_mib: int = 0
     """Memory promised to the VMs of every kind (their memory and host share)."""
     memory_free_mib: int = 0
-    """`room_mib`, at most `budget_mib`: the RAM a new VM may take - the smaller of `measured_free_mib` and the
-    promise room (the heartbeat's `memory_free_mib`)."""
+    """`room_mib`, at most `budget_mib`: the RAM a new VM may take - `measured_free_mib` while the host is measured,
+    without a measurement also bounded by the promise room (the heartbeat's `memory_free_mib`)."""
     measured_free_mib: int = 0
     """The real room alone (counting what idle VMs give back), whatever the promise, at most `budget_mib`:
     the RAM above the reserve the host really has free for a new VM (the heartbeat's `memory_measured_free_mib`)."""
     promise_max_mib: int = 0
-    """How much memory may be promised to VMs at most (`MEMORY_OVERCOMMIT` x `budget_mib`)."""
+    """`MEMORY_OVERCOMMIT` x `budget_mib`: the bound of the promise, which limits the room only while the host is not
+    measured; reported as a figure (the heartbeat's `memory_promise_max_mib`)."""
 
     @property
     def slots_free_now(self) -> int:
@@ -141,8 +165,8 @@ class Capacity:
     @property
     def capacity_low(self) -> bool:
         """True when a new VM is short of room (the runner's metric and alert rule): less than 10 % of the RAM above the
-        reserve is free for it - really free or still to be promised, counting what idle VMs give back. Which of them
-        it is, the hub names from the heartbeat's counters (module docstring)."""
+        reserve is free for it - really free (without a measurement: still to be promised), counting what idle VMs give
+        back. Which of them it is, the hub names from the heartbeat's counters (module docstring)."""
         return self.budget_mib == 0 or self.room_mib < self.budget_mib * LOW_FRACTION
 
     def fits(self, need_mib: int, *, now: bool = False) -> bool:
@@ -185,9 +209,18 @@ def compute(
     promised += other.vms * VM_HOST_MIB
     yielding = other.yielding_mib + other.yielding_vms * VM_HOST_MIB
     used = promised if measured_used_mib is None else measured_used_mib
-    real = physical_mib - used - reserve - (0 if measured_used_mib is None else flight)
-    # measured: the real room alone (module docstring); the promise bounds only a host whose memory is not measured
-    promise_room = budget * MEMORY_OVERCOMMIT - promised if measured_used_mib is None else real
+    if measured_used_mib is not None:
+        # stopping idle VMs frees what they really use, never more than the host uses: their configured size is no room
+        yielding = min(yielding, measured_used_mib)
+    # measured: the VMs admitted but not in the reading yet (clones in flight, VMs of other areas still settling)
+    real = physical_mib - used - reserve - (0 if measured_used_mib is None else flight + other.settling_mib)
+    # measured: the real room alone (module docstring) up to the count ceiling; the promise bounds only a host whose
+    # memory is not measured
+    if measured_used_mib is None:
+        promise_room = budget * MEMORY_OVERCOMMIT - promised
+    else:
+        running = len(occupying) + in_flight + other.vms
+        promise_room = real if running < max_vms(physical_mib) else 0
     balance = min(real, promise_room)
     room_now = max(balance, 0)
     room = max(min(real + yielding, promise_room + yielding), 0)

@@ -1938,7 +1938,8 @@ class WorkVms:
 
     async def pressure_pass(self) -> int:
         """Watch the host while VMs run (ADR-364): when the memory the host really has free falls below the reserve
-        (or the promised memory over its bound), idle work VMs give way until it is back; running work is never ended.
+        (without a measurement: the promised memory over its bound), idle work VMs give way until it is back; running
+        work is never ended.
         Returns the MiB given back. Nothing while the volume of the slot homes is away (`volume_away`)."""
         if await self.volume_away():
             return 0

@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -26,6 +26,7 @@ from psycopg.rows import dict_row
 
 from agent_runner import vm_size
 from agent_runner.errors import RunnerError
+from agent_runner.vm.capacity import SETTLE_S, vm_footprint_mib
 
 COLUMNS = (
     "id, lima_name, slot, scope, task_id::text AS task_id, session_id::text AS session_id,"
@@ -241,6 +242,16 @@ class Pooled:
 
 
 POOL_COLUMNS = "lima_name, slot, image, memory_mib, state, created_at"
+
+
+def settling_mib(live: Sequence[WorkVm], pooled: Sequence[Pooled], now: datetime) -> int:
+    """The memory and host share of the work VMs and pool entries that are not settled yet (`vm.capacity.Usage`): a VM
+    or entry that is `starting`, or one created less than `vm.capacity.SETTLE_S` before `now`. Their guests have not
+    touched their memory yet, so a measured host takes them off its room (ADR-364 addendum of 2026-12-15)."""
+    since = now - timedelta(seconds=SETTLE_S)
+    rows = [(vm.state, vm.created_at, vm.memory_mib) for vm in live]
+    rows += [(entry.state, entry.created_at, entry.memory_mib) for entry in pooled]
+    return sum(vm_footprint_mib(memory) for state, created, memory in rows if state == "starting" or created > since)
 
 
 async def pool(db: Any) -> list[Pooled]:

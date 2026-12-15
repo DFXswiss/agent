@@ -101,13 +101,14 @@ slot accounts are counted in, unchanged by the sizes in cores (capacity and slot
 
 
 def slot_count(physical_mib: int, reserve_mib: int | None) -> int:
-    """The number of slot accounts (ADR-059 addendum 4): as many work VMs of 4 cores with their host share as the
-    device's admission could ever admit - the RAM above the host reserve (`reserve_mib`, None: the host's base need,
-    `vm.capacity.host_reserve_mib`) times the bounded overcommit (`vm.capacity.MEMORY_OVERCOMMIT`, ADR-364) - at least
-    1, at most `MAX_SLOTS` (the range of the pinned ports and the store), so the accounts - isolation units - never
-    limit before the free resources do. There is no setting for it. Before 2026-12-03 the overcommit was left out: 61
-    accounts on a 512 GiB device whose admission held 123 VMs, the fixed bound behind the queue of up to six minutes
-    after the restart of release 48."""
+    """The number of slot accounts (ADR-059 addendum 4): as many work VMs of 4 cores with their host share as the RAM
+    above the host reserve (`reserve_mib`, None: the host's base need, `vm.capacity.host_reserve_mib`) times the
+    overcommit (`vm.capacity.MEMORY_OVERCOMMIT`, ADR-364) holds - at least 1, at most `MAX_SLOTS` (the range of the
+    pinned ports and the store). There is no setting for it. A measured host admits by its real room (ADR-364 addendum
+    of 2026-12-15); the accounts - isolation units - allow twice as many work VMs of 4 cores as the RAM holds at their
+    full size, and smaller work VMs can meet this count before the RAM is used up. Before
+    2026-12-03 the overcommit was left out: 61 accounts on a 512 GiB device whose admission held 123 VMs, the fixed
+    bound behind the queue of up to six minutes after the restart of release 48."""
     room = (physical_mib - host_reserve_mib(reserve_mib)) * MEMORY_OVERCOMMIT
     return max(1, min(MAX_SLOTS, room // vm_footprint_mib(SMALLEST_VM_MIB)))
 

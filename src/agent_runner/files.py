@@ -6,9 +6,9 @@ for 38 VMs) and every task that started a subprocess failed with `EMFILE`.
 
 **Need** (`need`): what the largest build-out the runner allows can hold at once - `BASE_FILES` for the interpreter,
 its libraries, logs and hub connections, one per store connection (`store.pool.store_size`, write and read lane
-together), and `FILES_PER_VM` for every VM the host's memory could ever carry (`max_vms`: the promise room of
-`vm.capacity`, `MEMORY_OVERCOMMIT` times the memory, in VMs of `MIN_VM_MIB` with their host share; session and work
-VMs alike). Measured: 38 VMs held about 100 descriptors beside the store, under 3 per VM; `FILES_PER_VM` is 16.
+together), and `FILES_PER_VM` for every VM the host may ever run (`max_vms`: the count ceiling of `vm.capacity`,
+`MEMORY_OVERCOMMIT` times the memory in VMs of `MIN_VM_MIB` with their host share, which the admission keeps also on
+a measured host; session and work VMs alike). Measured: 38 VMs held about 100 descriptors beside the store, under 3 per VM; `FILES_PER_VM` is 16.
 **Limit** (`limit_for`): `RESERVE_FACTOR` times the need, at least `FLOOR`, rounded up to `STEP`.
 
 The limit is set three times: both writers of the LaunchDaemon put it into `SoftResourceLimits` (`plist_limit`, from
@@ -36,11 +36,11 @@ import os
 import resource
 from typing import Any
 
-from agent_runner.vm.capacity import MEMORY_OVERCOMMIT, vm_footprint_mib
+from agent_runner.vm import capacity
 
 BASE_FILES = 256
 FILES_PER_VM = 16
-MIN_VM_MIB = 2048
+MIN_VM_MIB = capacity.MIN_VM_MIB
 """The smallest VM counted for the bound (below every size the runner starts)."""
 RESERVE_FACTOR = 4
 FLOOR = 10240
@@ -60,8 +60,9 @@ EXHAUSTED = {errno.EMFILE: "too_many_open_files", errno.ENFILE: "too_many_open_f
 
 
 def max_vms(memory_mib: int) -> int:
-    """The most VMs a host of `memory_mib` could ever promise room to (at least 1)."""
-    return max(1, memory_mib * MEMORY_OVERCOMMIT // vm_footprint_mib(MIN_VM_MIB))
+    """The most VMs a host of `memory_mib` may ever run (at least 1): the count ceiling of the admission
+    (`vm.capacity.max_vms`), measured host or not."""
+    return capacity.max_vms(memory_mib)
 
 
 def need(connections: int, memory_mib: int) -> int:
