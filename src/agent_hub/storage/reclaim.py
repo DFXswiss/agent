@@ -12,8 +12,10 @@ cleanup the tables stop growing at once; the files keep their size until a table
   the hub's pool: device pushes and checkpoint uploads are retried by the runner, so nothing is lost, but a large
   table (`context_chunk` holds tens of GB, ADR-111 addendum of 2026-12-08) can stall the whole hub for the copy - run
   that one with the hub stopped, or with `--plain`. Do not run it during a backup (`agent-hub export`): the backup
-  holds an `ACCESS SHARE` lock on every exported table for its whole run (`agent_hub.backup.export`), so every table
-  is skipped after its lock timeout, and the hub's queries on each table queue behind that wait.
+  holds an `ACCESS SHARE` lock on every exported table for its whole run (`agent_hub.backup.export`), so the
+  `VACUUM FULL` of every table waits its lock timeout and is skipped, and the hub's queries on that table queue
+  behind each wait; `--plain` does not wait for these locks, but it frees no row deleted after the backup's snapshot
+  began.
 - **`pg_repack`** would rewrite without the long lock, but it needs a server extension installed by a superuser and
   a client of the server's exact version on the host; for tables that are small after the cleanup this buys seconds
   at the price of a new privileged component. Not used.

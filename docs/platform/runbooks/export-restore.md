@@ -17,7 +17,7 @@ JSON Lines `agent-hub-export-v1` of one organization: header line, membership-lo
 reference, wraps, events with `scope_seq` and `received_at`, credential metadata and records of the members,
 task/session/operation metadata – **ciphertext and the metadata of 04 §7 only, never plaintext**.
 Besides the
-org's own rows, **every self-contained export holds the hub-wide data complete**: the platform log, the platform roles, the platform
+org's own rows, **every export holds the hub-wide data complete**: the platform log, the platform roles, the platform
 invitations and platform devices, the request nonces, the rollup cursor and the whole audit chain with its
 checkpoints – including the audit rows and platform-log entries of every other organization (both are single hash chains; a part could neither be
 verified nor continued, DR-01 decision 1).
@@ -35,7 +35,7 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
   `inbox_drained`, live and in its kept rows, as a platform device drains other orgs' workgroups and the column is
   read only while a connection lasts) and the newest VM start queue
   (`device_vm_queue`) only of the devices the organization owns, with only the entries that name its own tasks;
-- the anonymous UI health counters (`ui_health_daily`, hub-wide, complete in every self-contained export);
+- the anonymous UI health counters (`ui_health_daily`, hub-wide, complete in every export);
 - the kept rows of `row_history` selected like the live rows they were (the org, its workgroups, users, devices,
   tasks and sessions; the history of a VM start queue under the same rule as the queue), and every row of kind `hub`
   (the community, the platform's invitations) in every export;
@@ -111,6 +111,7 @@ The audit chain stays complete in one file, from `seq` 1 to its head with every 
 The saving per full backup is (N - 1) times the compressed hub-wide part, where N is the number of organizations.
 
 Restore a split backup with all its files in one run (section 3): `agent-hub restore --in <org file> … --in <hub-wide file>`.
+The files name no list of the backup's organizations, so the restore cannot tell that an org file is missing: it restores the organizations of the files it is given, so name every `org-<id>.jsonl` of `<dir>`.
 The restore refuses, before it inserts anything:
 
 - an org file of the split form without exactly the hub-wide file it names, also one of another digest, row count, schema or heads (`failed file:hub_wide`);
@@ -121,6 +122,7 @@ The hub-wide rows are staged once however many org files there are, and self-con
 
 The restore inserts a table with an identity column (`removed_seq` of the archives) with `OVERRIDING SYSTEM VALUE`, so
 the exported numbers stay, and then moves the column's sequence past the highest number (`setval`).
+It moves the sequence of the one `bigserial` column, the ID of `relay_key`, past the highest restored ID the same way, so the hub's next relay key gets a new ID.
 
 ## 2. Export (regularly, and before every risky change)
 
@@ -133,9 +135,8 @@ Export every organization (one file each) and keep a database dump of the whole 
 (the dump is the primary backup; the export is the verified, per-org portable form).
 For a backup of every organization use the split form (section 1a): one call `agent-hub export --split --out-dir <dir>` writes every file from one snapshot, also while the hub runs.
 The files of one restore must
-come from one state of the hub.
-The split form gives that by construction, while the hub runs.
-Self-contained files of several organizations each have a snapshot of their own: export them while the hub is stopped (stop the hub, export every organization, start the hub again).
+come from one state of the hub: stop the hub, export every organization, then start the hub again.
+The split form (section 1a) needs no stop: all its files come from one snapshot while the hub runs, whereas each self-contained file has a snapshot of its own.
 A restore of
 several files is refused (`failed conflict`) when the files name different platform-log or audit heads, or when a row
 that several files hold (hub-wide rows, rows of a user or device of several organizations) is missing from a newer
@@ -155,10 +156,10 @@ another order.
 Run `agent-hub export` and `agent-hub audit verify` in a **container of their own** (a one-off
 container of the hub image with the hub's environment and its own memory limit), **never inside the hub's container
 or the memory of the hub process**.
-The self-contained exports of several organizations run while the hub is stopped (above); `audit verify` may run beside
+The exports run while the hub is stopped (above); `audit verify` may run beside
 the running hub, and a long read inside it would compete with the live hub for one memory limit, so that the OOM
 killer ends the hub, not only the command.
-The split form runs beside the running hub as well (section 1a).
+The split form of section 1a is the exception: it runs beside the running hub, since its files come from one snapshot.
 The commands stream: the export reads each table in blocks of at
 most 500 rows and about 16 MiB of stored data (a single larger row alone), writes and hashes each line at once, and
 `audit verify` reads the chain in the same bounded batches.

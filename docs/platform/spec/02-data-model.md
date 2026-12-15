@@ -1277,14 +1277,14 @@ the column, so the migration writes no history row) keep every overwritten value
 - Table: `central_certificate`
   - Columns: PK (`device_id`, `seq`), `seq` bigint ≥ 0, `sig` bytea (64 bytes), `created_at`; writer grants SELECT, INSERT (hub migration `20261210111730_central_executor`)
   - Notes: the root-signed central certificates of central executors (ADR-538 §1, step P1; 04-crypto.md §4.15a): every certificate is kept, one row per device and `seq`, nothing is changed or deleted (E-66); only the newest of a device (its highest `seq`) counts, a certificate with a higher `seq` takes the place of the older ones;
-    it is valid while the device's certification in the verified platform log lies at or before `seq` and has not ended (`agent_hub.central.store`); hub-wide, every self-contained export carries it completely.
+    it is valid while the device's certification in the verified platform log lies at or before `seq` and has not ended (`agent_hub.central.store`); hub-wide, every org export carries it completely.
     In the split form of a backup the hub-wide file carries it once.
 - Table: `renewal_handover`
   - Columns: `id` PK, `device_id` (the sender), `executor_id`, `executor_seq` bigint ≥ 0 (the `platform_seq` of the executor's certification whose keys the copy is sealed to), `subscription_id`, `owner_id`, `base_version` bigint ≥ 0, `sealed` bytea (48 to 196608 bytes), `sig` bytea (64 bytes), `created_at`, `confirmed_at` NULL, `confirmed_by` NULL, `outcome` NULL (`written`, `gone`, `superseded`,
     `refused`; the three set together); UNIQUE (`device_id`, `subscription_id`, `base_version`, `executor_id`, `executor_seq`); index (`executor_id`, `executor_seq`, `created_at`) WHERE `confirmed_at` IS NULL; writer grants SELECT, INSERT, UPDATE (hub migration `20261211140635_renewal_handover`)
   - Notes: the pending renewals of further subscriptions that runner devices handed to a central executor (ADR-538 §6, step P2; 03-api.md §4.16a, 04-crypto.md §4.15c):
     one row per sender, record, replaced version, executor and certification of the executor with the two sealed records sealed to that executor's device key (ciphertext only) and the sender's signature, so an executor certified again under the same device ID gets a new copy;
-    the executor that wrote the renewal confirms every open row of the same sender, record and version once, a refusal closes only the refusing executor's copy; nothing is deleted (E-66); hub-wide, every self-contained export carries it completely.
+    the executor that wrote the renewal confirms every open row of the same sender, record and version once, a refusal closes only the refusing executor's copy; nothing is deleted (E-66); hub-wide, every org export carries it completely.
     In the split form of a backup the hub-wide file carries it once.
 - Table: `dfx_key`
   - Columns: `request_id` PK, `org_id`, `device_id`, `requested_at`, `issuer_device_id` NULL, `key_ref` NULL UNIQUE, `envelope` NULL (ciphertext to the org device), `issued_at` NULL, `booked_micro_usd` bigint ≥ 0, `booked_at` NULL, `revoked_at` NULL, `closed_at` NULL
@@ -1295,7 +1295,7 @@ the column, so the migration writes no history row) keep every overwritten value
 - Table: `ui_health_daily`
   - Columns: (`day` date,`version`,`view`) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint
   - Notes: anonymous UI health counters of the web clients (`POST /v1/telemetry/ui`, ADR-086 §5, KOR-35): per UTC day, client version and view type (closed list `contracts/enums/ui-views.json`); no user, org, device, address or object ID; only the version the hub serves by name, others count as `other`; kept (E-66;
-    the former 90-day purge job is removed, and the trigger `ui_health_daily_kept` turns a delete into nothing); hub-wide (`08-monitoring.md` §6.1), so every self-contained export carries all rows.
+    the former 90-day purge job is removed, and the trigger `ui_health_daily_kept` turns a delete into nothing); hub-wide (`08-monitoring.md` §6.1), so every org export carries all rows.
     In the split form of a backup the hub-wide file carries them once.
 
 CPU health (CPU-HEALTH, hub migration `20261210090918_cpu_health`): `metric_sample` also holds, for a workgroup VM and
@@ -1578,6 +1578,7 @@ rollups by device).
 The restore
 inserts tables with an identity column (`removed_seq`) with `OVERRIDING SYSTEM VALUE`, keeping the exported numbers,
 and moves the column's sequence past the highest (`setval`).
+It moves the sequence of the `bigserial` ID of `relay_key` past the highest restored ID the same way.
 
 ## 3. Event log format
 
@@ -1592,7 +1593,7 @@ and moves the column's sequence past the highest (`setval`).
 - Export/backup: `agent-hub export --org <id>` writes JSON Lines `agent-hub-export-v1` (header line, log
   entries, wraps, events, credentials metadata, signed trailer) with the export writer form of `record/export.py`;
   restore is into an empty database only.
-  Besides every row of the org and of its principals, each self-contained org export
+  Besides every row of the org and of its principals, each org export
   holds the hub-wide single chains complete – platform log and the whole audit chain with checkpoints, including
   other orgs' entries – so it is an operator backup, not an org data takeout (DR-01 decision 1,
   `runbooks/export-restore.md`).

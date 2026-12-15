@@ -46,8 +46,8 @@ from agent_hub.backup.restore import SESSION_STATEMENTS, RestoreFailed, Source, 
 from agent_hub.backup.tables import ALL_ROWS, HUB_WIDE, RULES, TableRule
 from agent_hub.config import load_config
 from agent_hub.db.migrate import OWNER_VARIABLE
-from tests.platform.hub.backup.support import Estate, Json, lines, resign, rows_of, table_rows
-from tests.platform.hub.conftest import HubDatabase, hub_environ
+from tests.platform.hub.backup.support import Estate, Json, fresh_database, lines, resign, rows_of, table_rows
+from tests.platform.hub.conftest import HubDatabase, copy_template, hub_environ, migrated_template
 from tests.platform.hub.orgs.support import new_id
 
 Change = Callable[[list[Json]], None]
@@ -323,6 +323,67 @@ def test_a_split_backup_of_two_orgs_restores_every_table(
             assert table_rows(target, rule.table) == table_rows(migrated_db, rule.table), rule.table
     assert table_rows(target, "audit") == table_rows(migrated_db, "audit") != []
     assert audit_verifies(target)
+
+
+def hub_state(database: HubDatabase) -> dict[str, list[tuple[Any, ...]]]:
+    """Every row of every hub table but `schema_version`, and the state of every sequence of the schema `hub` (the
+    identity columns of the archives: the next number the hub gives)."""
+    with database.admin() as admin:
+        names = [
+            str(row[0])
+            for row in admin.execute(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'hub'"
+                " AND table_type = 'BASE TABLE' AND table_name <> 'schema_version' ORDER BY 1"
+            )
+        ]
+        sequences = admin.execute(
+            "SELECT sequencename::text, last_value FROM pg_catalog.pg_sequences WHERE schemaname = 'hub' ORDER BY 1"
+        ).fetchall()
+    return {**{name: table_rows(database, name) for name in names}, "pg_sequences": sequences}
+
+
+def test_a_split_backup_restores_exactly_what_the_self_contained_files_restore(
+    estate: Estate, backup: tuple[bytes, bytes, bytes], migrated_db: HubDatabase, target: HubDatabase
+) -> None:
+    """The round trip: the split backup and the self-contained files of the same state, each restored into an empty
+    database, give the same content of every hub table and the same state of every sequence; the archives hold their
+    rows with their numbers, their guards still refuse a change, and the next archived row gets the same number in both
+    databases."""
+    first, second, shared = backup
+    assert run(target, [shared, first, second]).startswith("restored ")
+    with fresh_database() as other:
+        copy_template(other, migrated_template(other.admin_params))
+        assert run(other, [estate.export(), estate.export(estate.other_org)]).startswith("restored ")
+        split, single = hub_state(target), hub_state(other)
+        assert split == single
+        assert split["context_object_removed"] != []
+        assert split["request_nonce_removed"] != []
+        source = hub_state(migrated_db)
+        assert split["pg_sequences"] == source["pg_sequences"]
+        numbers: list[list[tuple[Any, ...]]] = []
+        for database in (target, other):
+            with database.admin() as admin, pytest.raises(psycopg.errors.RaiseException, match="append-only"):
+                admin.execute("DELETE FROM hub.context_object_removed")
+            with database.connect(database.writer_role, autocommit=True) as connection:
+                connection.execute("DELETE FROM hub.metric_rollup")  # the retention moves the rollups out
+                found = connection.execute("SELECT removed_seq FROM hub.metric_rollup_removed ORDER BY 1")
+                numbers.append(found.fetchall())
+        assert numbers[0] == numbers[1]
+        assert len(numbers[0]) == len(set(numbers[0])) > len(split["metric_rollup_removed"])
+
+
+@pytest.mark.parametrize("cut", ["org", "hub_wide"])
+def test_a_truncated_file_of_a_split_backup_is_refused(
+    backup: tuple[bytes, bytes, bytes], target: HubDatabase, cut: str
+) -> None:
+    """A file cut short (a full disk, an aborted copy) has no valid trailer or digest: refused before any insert."""
+    first, second, shared = backup
+    if cut == "org":
+        first = first[: len(first) // 2]
+    else:
+        shared = shared[: len(shared) // 2]
+    assert run(target, [first, second, shared]).startswith("failed file:")
+    assert empty(target)
 
 
 def test_self_contained_and_split_files_restore_together(

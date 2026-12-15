@@ -203,7 +203,7 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
   one-off container of the hub image with the hub's environment and its own memory limit, at least 512 MiB), never
   with `exec` inside the hub's container and never in the memory of the hub process: there they share the hub's memory
   limit, and an out-of-memory kill ends the live hub.
-  `audit verify` runs beside the running hub; the self-contained exports of all
+  `audit verify` runs beside the running hub; the exports of all
   organizations run while the hub is stopped, so that their files show one state of the hub and restore together
   ([export-restore.md](export-restore.md) §2).
   The split form of a backup (`agent-hub export --split`, [export-restore.md](export-restore.md) §1a) runs beside the running hub, because its files come from one snapshot.

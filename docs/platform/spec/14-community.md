@@ -29,7 +29,7 @@ Where this file and the others disagree on the community, this file wins.
 ### 2.1 Tables
 
 `→ principal` names the meaning of a user column; like `audit`, the community tables carry **no** foreign keys (the
-community is hub-wide and every self-contained org export carries it completely, `decisions/KOR-26.md` 5).
+community is hub-wide and every org export carries it completely, `decisions/KOR-26.md` 5).
 In the split form of a backup the hub-wide file carries it once.
 
 - Table: `community_epoch`

@@ -1016,6 +1016,17 @@ def identity_columns(connection: Connection, name: str) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
+def sequence_columns(connection: Connection, name: str) -> list[str]:
+    """The columns of a hub table whose values a sequence gives: the identity columns (`identity_columns`) and a
+    `bigserial` column (the ID of `relay_key`). After the insert each sequence continues after the highest value."""
+    rows = connection.execute(
+        "SELECT attname::text FROM pg_catalog.pg_attribute WHERE attrelid = %s::regclass AND attnum > 0"
+        " AND NOT attisdropped AND pg_catalog.pg_get_serial_sequence(%s, attname::text) IS NOT NULL ORDER BY attnum",
+        (f"hub.{name}", f"hub.{name}"),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
 def insert(connection: Connection, tables: Mapping[str, Table]) -> int:
     """Insert the merged rows in the order of `RULES`, each table in primary-key order, inside the database; the
     number of rows. A numbered column keeps the exported numbers, and its sequence continues after the highest."""
@@ -1031,7 +1042,7 @@ def insert(connection: Connection, tables: Mapping[str, Table]) -> int:
             f"INSERT INTO hub.{table.name} ({columns}){overriding} SELECT {columns} FROM ({merged_sql(table)}) m"
         )
         count += max(cursor.rowcount, 0)
-        for column in numbered:
+        for column in sequence_columns(connection, table.name):
             connection.execute(
                 f"SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence(%s, %s), m) FROM"
                 f" (SELECT max({_quoted(column)}) AS m FROM hub.{table.name}) AS highest WHERE m IS NOT NULL",
