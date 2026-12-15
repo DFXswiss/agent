@@ -1,5 +1,5 @@
-"""The audit of the session's own events (ADR-063 section 4): one `event.append_batch` row per session and scope
-instead of one `event.append` row per event.
+"""The audit of the events of `BATCHED_KINDS` (ADR-063 section 4): one `event.append_batch` row per session and
+scope instead of one `event.append` row per event.
 
 Events of `BATCHED_KINDS` - what a running session produces in bulk: output, tool and hook records, file changes, the
 record `platform.read` of a read of the platform, which is audited already as `read.session.<tool>`
