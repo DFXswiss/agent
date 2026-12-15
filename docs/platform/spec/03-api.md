@@ -2670,6 +2670,26 @@ Follow-up requests
   - Request → Response:
     `?id=` a job (`j-…`) or test run (`tr-…`) → `{job_id,run_id,workvm_id,session_id,task_id,wg_id,started_at,ended_at,interval_ms,step_ms,peak_bytes,oom_kills,oom_killed,samples:[[offset_ms,job_bytes,available_bytes,psi_some_avg10,psi_full_avg10,job_cpu_usec]],cores,summary:{points,missing,max_job_bytes,min_available_bytes,max_psi_some_avg10,max_job_cores,peak_bytes,oom_killed}}` (pressures in
     percent 0..100; `samples` ordered by offset, `cores` per point and `summary` computed by the hub, E-58): the memory and CPU timeline of one ended job of a work VM (08-monitoring.md §4.1); unknown or invisible `404`
+- Endpoint: `GET /v1/monitoring/capacity` **(feature `device_capacity_charts`)**
+  - Right: org:member
+  - Request → Response:
+    `?org=&range=` (`range` one of `1h`, `5h`, `24h`, `7d`, `30d`, `90d`) →
+    `{from,to,step,rollup,points:[[ts,free_percent|null]],available:[[ts,count]],devices:[{device_id,name_hint?,cpus|null,points:[[ts,free_percent|null]]}],devices_truncated}`: the free device capacity of the organization over time (08-monitoring.md §6.3).
+    `points` holds one entry per step of the window `[from, to)`, `ts` the step's start; `free_percent` (0..100) is the product of the device-free values of the devices available in the step, null for a gap.
+    `available` holds the number of devices available in each step (0 where none was), `devices` each device of the overview with its own device-free value per step (null where it was not available or had no figure), in the order of the overview's devices.
+    `step` in seconds (300, 1800, 7200 or 21600), `rollup` true when the window was read from the 5-minute rollups.
+    `400 request_invalid` with the pointer `/org` or `/range` for a missing or malformed value; `404 not_found` for an unknown organization or one the caller is no member of; read log `read.monitoring.capacity`.
+- Endpoint: `GET /v1/monitoring/runner-usage` **(feature `device_capacity_charts`)**
+  - Right: org:member; only sessions of workgroups with wg:read count
+  - Request → Response:
+    `?org=&range=` (the ranges of `GET /v1/monitoring/capacity`) →
+    `{from,to,step,rollup,people:[{user_id,core_seconds,measured_seconds,session_core_seconds|null,workvm_core_seconds|null,sessions,workvms,mean_cores,share}],total:{people,core_seconds|null,measured_seconds,sessions,workvms,mean_cores|null}}`: who used how much runner capacity in the window (08-monitoring.md §6.3).
+    `core_seconds` is the measured CPU in core-seconds of the person's sessions and work VMs, `measured_seconds` the seconds their CPU samples cover, `session_core_seconds`/`workvm_core_seconds` the two parts (null where that kind measured nothing), `sessions`/`workvms` how many of them measured CPU in the window.
+    `mean_cores` is `core_seconds` over the window's length in seconds, `share` the person's `core_seconds` over the total's (0 when the total is 0).
+    People by `core_seconds` (descending), then `user_id`; only persons with a measured CPU value; `total.core_seconds` and `total.mean_cores` null when nothing was measured.
+    Numbers and IDs only: the clients name the people by the organization's member list.
+    Errors as for `GET /v1/monitoring/capacity`; read log `read.monitoring.runner_usage`.
+- While the hub switch `device_capacity_charts` (`src/agent_hub/features.json`) is off, both routes do not exist and answer like any unknown path; the clients read the switch in `features` of `GET /v1/config`.
 - Endpoint: `GET /v1/orgs/{org}/audit`
   - Right: org:admin (all), org:member (rows of wgs with wg:read and own actions)
   - Request → Response: `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58;
@@ -3481,6 +3501,8 @@ A refused client waits the
   - Data: `attention_row` after a change (KOR-39, §4.6.0), only to readers of the task's workgroup
 - Frame: `repo_overview`
   - Data: `{org_id, wg_id}`: the repository overview of the workgroup changed (ADR-1035, §4.19), only to readers of the workgroup; the page reads the overview again
+- Frame: `pulls`
+  - Data: `{org_id}`: the hub's pull reader wrote a change of the stored pull requests of the organization's core repositories, their checks, reviews, branches or reader state (ADR-1137 sections 3 and 7), to the browsers of the organization; content-free, the client reads the pull requests again
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
     `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup

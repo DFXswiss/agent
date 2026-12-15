@@ -75,6 +75,7 @@ SPA_ROUTES = (
     "/o/{org}/devices",
     "/o/{org}/monitoring",
     "/o/{org}/monitoring/unassigned",
+    "/o/{org}/monitoring/runner-usage",
     "/o/{org}/audit",
     "/o/{org}/github",
     "/o/{org}/billing",
