@@ -12,14 +12,19 @@ Two queries, each asking `rateLimit { remaining resetAt }` (the guard of `github
   statuses of its head; the reader asks the next page of either while GitHub has one.
 
 The parsers take GitHub's `data` and answer frozen dataclasses; a field missing or of another type than GitHub
-documents raises `AnswerInvalid` (the reader counts it like `invalid_answer` of the client). Texts the hub does not
-keep (comment bodies) live only as long as the parse of one answer.
+documents raises `AnswerInvalid` (the reader counts it like `invalid_answer` of the client), and so does a value a
+CHECK constraint of `hub.core_*` would refuse (an empty check name or branch, a status that is no lower-case word, an
+ID or count beyond its column, a SHA that is not full): the parse refuses it before any write, so a value anyone can
+set makes at most one read invalid and never fails a write of the reader. A review decision GitHub adds later is left
+out (shown only), a login is cut to 100 bytes. Texts the hub does not keep (comment bodies) live only as long as the
+parse of one answer.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -33,6 +38,15 @@ GUARD_FILE = ".github/pr-guard.json"
 MAX_NAME_BYTES = 1024
 MAX_TITLE_CHARS = 300
 MAX_LOGIN_BYTES = 100
+MAX_BRANCH_BYTES = 255
+GITHUB_ID_MAX = 2**63 - 1
+"""The largest ID a `bigint` column keeps."""
+NUMBER_MAX = 2**31 - 1
+"""The largest number or count an `integer` column keeps."""
+REVIEW_DECISIONS = frozenset({"APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"})
+"""The values of `hub.core_pull.review_decision`; another one GitHub may add is left out (it is shown only)."""
+_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_WORD = re.compile(r"[a-z_]{1,32}")
 GHOST = "ghost"
 """GitHub's name for a deleted account (an author or merger GitHub answers as null)."""
 BOT_SUFFIX = "[bot]"
@@ -187,6 +201,58 @@ def _optional_time(value: Any, *path: str | int) -> datetime | None:
     return found
 
 
+def _id(value: Any, *path: str | int, top: int = GITHUB_ID_MAX) -> int:
+    """A positive ID or number the hub stores (`bigint`, or `integer` with `top` NUMBER_MAX)."""
+    found = _int(value, *path)
+    if not 0 < found <= top:
+        raise AnswerInvalid("id")
+    return found
+
+
+def _count(value: Any, *path: str | int) -> int:
+    """A count the hub stores in an `integer` column with `>= 0`."""
+    found = _int(value, *path)
+    if not 0 <= found <= NUMBER_MAX:
+        raise AnswerInvalid("count")
+    return found
+
+
+def _name(value: Any, *path: str | int, limit: int = MAX_BRANCH_BYTES) -> str:
+    """A required name the hub stores with `octet_length` between 1 and `limit` (a branch: 255)."""
+    found = _text(value, *path)
+    if not 1 <= len(found.encode()) <= limit:
+        raise AnswerInvalid("name")
+    return found
+
+
+def _check_name(value: Any, *path: str | int) -> str:
+    """A check's name or a status's context, cut to MAX_NAME_BYTES; an empty one is no name `hub.core_check` keeps
+    (`octet_length(name) BETWEEN 1 AND 1024`)."""
+    found = _cut(_text(value, *path))
+    if not found:
+        raise AnswerInvalid("name")
+    return found
+
+
+def _sha(value: Any, *path: str | int) -> str:
+    """A full commit SHA, lower case as `hub.core_*` keeps it."""
+    found = _text(value, *path).lower()
+    if _SHA.fullmatch(found) is None:
+        raise AnswerInvalid("sha")
+    return found
+
+
+def _word(text: str) -> str:
+    """A check's status or conclusion as `hub.core_check` keeps it (`^[a-z_]{1,32}$`)."""
+    if _WORD.fullmatch(text) is None:
+        raise AnswerInvalid("word")
+    return text
+
+
+def _optional_word(text: str | None) -> str | None:
+    return None if text is None else _word(text)
+
+
 def _login(value: Any, *path: str | int) -> str | None:
     """The login of an actor object (`author`, `mergedBy`), GHOST for a deleted account, None for no actor.
 
@@ -198,7 +264,7 @@ def _login(value: Any, *path: str | int) -> str | None:
     login = _text(actor, "login")
     if login and _text(actor, "__typename") == "Bot" and not login.endswith(BOT_SUFFIX):
         login += BOT_SUFFIX
-    return login[:MAX_LOGIN_BYTES] or GHOST
+    return _cut(login, MAX_LOGIN_BYTES) or GHOST
 
 
 def _cut(text: str, limit: int = MAX_NAME_BYTES) -> str:
@@ -236,14 +302,14 @@ def _suite(run: Any) -> Check | None:
     workflow_run = _get(suite, "workflowRun")
     workflow = "" if workflow_run is None else _text(workflow_run, "workflow", "name")
     app = _get(suite, "app")
-    name = workflow or ("check suite" if app is None else _text(app, "name"))
+    name = _cut(workflow) or ("check suite" if app is None else _check_name(app, "name"))
     return Check(
         "check_suite",
-        _cut(name),
+        name,
         _cut(workflow),
-        _text(suite, "status").lower(),
-        _lower(_optional_text(suite, "conclusion")),
-        _int(suite, "databaseId"),
+        _word(_text(suite, "status").lower()),
+        _optional_word(_lower(_optional_text(suite, "conclusion"))),
+        _id(suite, "databaseId"),
         None,
         None,
     )
@@ -260,22 +326,22 @@ def parse_checks(nodes: Sequence[Any]) -> list[Check]:
             workflow = "" if suite is None else suite.workflow
             run = Check(
                 "check_run",
-                _cut(_text(node, "name")),
+                _check_name(node, "name"),
                 workflow,
-                _text(node, "status").lower(),
-                _lower(_optional_text(node, "conclusion")),
-                _int(node, "databaseId"),
+                _word(_text(node, "status").lower()),
+                _optional_word(_lower(_optional_text(node, "conclusion"))),
+                _id(node, "databaseId"),
                 _optional_time(node, "startedAt"),
                 _optional_time(node, "completedAt"),
             )
             checks = [run, suite]
         elif kind == "StatusContext":
-            state = _text(node, "state").lower()
+            state = _word(_text(node, "state").lower())
             pending = state in ("pending", "expected")
             checks = [
                 Check(
                     "status",
-                    _cut(_text(node, "context")),
+                    _check_name(node, "context"),
                     "",
                     "pending" if pending else "completed",
                     None if pending else state,
@@ -294,8 +360,9 @@ def parse_checks(nodes: Sequence[Any]) -> list[Check]:
 
 def branch_checks(nodes: Sequence[Any]) -> list[Check]:
     """The checks of a listed branch's head: as `parse_checks`, but a context the hub cannot parse or store (a name
-    with a NUL character, set by anyone with write access or an App) is left out instead of refusing the whole
-    reconciliation page of the repository."""
+    with a NUL character or an empty one, a status or conclusion `hub.core_check` does not keep, an ID beyond
+    `bigint`; set by anyone with write access or an App) is left out instead of refusing the whole reconciliation page
+    of the repository."""
     found: dict[tuple[str, str, str], Check] = {}
     for node in nodes:
         try:
@@ -371,10 +438,10 @@ def _branch(repository: Any, index: int, name: str) -> Branch:
     commit = _get(ref, "target")
     rollup = _get(commit, "statusCheckRollup")
     if rollup is None:
-        return Branch(name, _text(commit, "oid"), None, ())
+        return Branch(name, _sha(commit, "oid"), None, ())
     return Branch(
         name,
-        _text(commit, "oid"),
+        _sha(commit, "oid"),
         _text(rollup, "state"),
         tuple(branch_checks(_list(rollup, "contexts", "nodes"))),
     )
@@ -408,7 +475,7 @@ def parse_page(answer: GraphQLAnswer, *, first: bool, guard: bool, branches: Seq
     info = _get(pulls, "pageInfo")
     cursor = _optional_text(info, "endCursor") if _bool(info, "hasNextPage") else None
     page = Page(
-        _int(repository, "databaseId"),
+        _id(repository, "databaseId"),
         _bool(repository, "isPrivate"),
         tuple(_listed(node) for node in _list(pulls, "nodes")),
         cursor,
@@ -421,8 +488,8 @@ def parse_page(answer: GraphQLAnswer, *, first: bool, guard: bool, branches: Seq
         page.private,
         page.pulls,
         page.cursor,
-        None if default is None else _text(default, "name"),
-        _int(repository, "issues", "totalCount"),
+        None if default is None else _name(default, "name"),
+        _count(repository, "issues", "totalCount"),
         tuple(_branch(repository, index, name) for index, name in enumerate(branches)),
         _guard(repository) if guard else None,
     )
@@ -481,7 +548,7 @@ def _comments(node: Any) -> tuple[tuple[Comment, ...], str | None]:
     info = _get(found, "pageInfo")
     comments = tuple(
         Comment(
-            _int(item, "databaseId"),
+            _id(item, "databaseId"),
             _login(item, "author") or GHOST,
             _time(item, "createdAt"),
             _optional_text(item, "body") or "",
@@ -505,31 +572,36 @@ def _contexts(node: Any) -> tuple[tuple[Check, ...], str | None]:
     return checks, _optional_text(info, "endCursor") if _bool(info, "hasNextPage") else None
 
 
+def _review_decision(node: Any) -> str | None:
+    found = _optional_text(node, "reviewDecision")
+    return found if found in REVIEW_DECISIONS else None
+
+
 def parse_pull(node: Any) -> Pull:
     """One pull request of `PULL_QUERY` (module docstring)."""
     comments, comments_cursor = _comments(node)
     checks, checks_cursor = _contexts(node)
     labels = tuple(_cut(_text(label, "name"), 255) for label in _list(node, "labels", "nodes"))
     return Pull(
-        number=_int(node, "number"),
+        number=_id(node, "number", top=NUMBER_MAX),
         title=_text(node, "title")[:MAX_TITLE_CHARS],
         author=_login(node, "author") or GHOST,
         draft=_bool(node, "isDraft"),
         labels=labels,
         state=_state(node),
-        base=_text(node, "baseRefName"),
-        head=_text(node, "headRefName"),
-        head_sha=_text(node, "headRefOid"),
-        base_sha=_text(node, "baseRefOid"),
+        base=_name(node, "baseRefName"),
+        head=_name(node, "headRefName"),
+        head_sha=_sha(node, "headRefOid"),
+        base_sha=_sha(node, "baseRefOid"),
         merged_by=_login(node, "mergedBy"),
         created_at=_time(node, "createdAt"),
         updated_at=_time(node, "updatedAt"),
         merged_at=_optional_time(node, "mergedAt"),
         closed_at=_optional_time(node, "closedAt"),
-        review_decision=_optional_text(node, "reviewDecision"),
+        review_decision=_review_decision(node),
         mergeable=_text(node, "mergeable"),
         rollup=_rollup(node),
-        comment_count=_int(node, "comments", "totalCount"),
+        comment_count=_count(node, "comments", "totalCount"),
         comments=comments,
         comments_cursor=comments_cursor,
         checks=checks,

@@ -175,6 +175,108 @@ def test_a_listed_branch_leaves_out_a_check_it_cannot_store() -> None:
     assert not any("\x00" in name for name in names)
 
 
+def test_an_empty_check_name_is_refused_and_a_listed_branch_leaves_it_out() -> None:
+    """Review 1 of #1166 on f201eb83: an empty check-run name, status context or check suite app name was parsed as
+    a check, and its insert broke `core_check_name_check` (`octet_length(name) BETWEEN 1 AND 1024`) on every pass."""
+    empty = [
+        check_run("", 1),
+        status("", node_id="SC_empty"),
+        check_run("build", 2, workflow=None, app="", suite_id=901),
+    ]
+    for node in empty:
+        with pytest.raises(AnswerInvalid):
+            graphql.parse_checks([node])
+    kept = graphql.branch_checks([*empty, check_run("lint", 3)])
+    assert sorted((check.kind, check.name) for check in kept) == [
+        ("check_run", "lint"),
+        ("check_suite", "platform-static"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        check_run("x", 1, status="in progress"),
+        check_run("x", 1, status="A" * 33),
+        check_run("x", 1, conclusion="NOT/OK"),
+        check_run("x", 0),
+        check_run("x", 2**63),
+        check_run("x", 1, suite_id=0),
+        status("x", "WEIRD STATE"),
+    ],
+    ids=[
+        "status-with-space",
+        "status-too-long",
+        "conclusion-no-word",
+        "id-zero",
+        "id-beyond-bigint",
+        "suite-id-zero",
+        "state-with-space",
+    ],
+)
+def test_a_check_value_hub_core_check_refuses_is_refused(node: dict[str, Any]) -> None:
+    """Review 1 of #1166 on f201eb83: every value of a check the reader writes keeps the CHECK constraints of
+    `hub.core_check` (status and conclusion `^[a-z_]{1,32}$`, `github_id` a positive `bigint`), so a value GitHub or an
+    App sends that a column refuses is refused before the write, and a listed branch leaves the check out."""
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_checks([node])
+    assert graphql.branch_checks([node]) == []
+
+
+def _comment_id(value: int) -> dict[str, Any]:
+    node = full_node()
+    return {"allComments": node["allComments"] | {"nodes": [comment(value, "x")]}}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"number": 0},
+        {"number": 2**31},
+        {"baseRefName": ""},
+        {"headRefName": ""},
+        {"headRefName": "h" * 256},
+        {"headRefOid": "xyz"},
+        {"baseRefOid": "g" * 40},
+        {"comments": {"totalCount": -1}},
+        {"comments": {"totalCount": 2**31}},
+        _comment_id(0),
+        _comment_id(2**63),
+    ],
+)
+def test_a_pull_value_hub_core_pull_refuses_is_refused(change: dict[str, Any]) -> None:
+    """Review 1 of #1166 on f201eb83: the number, branches, SHAs and counts of a pull request keep the CHECK
+    constraints of `hub.core_pull` and `hub.core_review` (a read the database would refuse is an invalid answer)."""
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_pull(full_node(**change))
+
+
+def test_a_pull_value_a_column_cannot_keep_is_left_out_or_cut() -> None:
+    # a review decision GitHub adds later is shown as none; a login is cut to 100 bytes; a SHA is kept in lower case
+    assert graphql.parse_pull(full_node(reviewDecision="SOMETHING_NEW")).review_decision is None
+    assert graphql.parse_pull(full_node(reviewDecision="APPROVED")).review_decision == "APPROVED"
+    author = graphql.parse_pull(full_node(author={"__typename": "User", "login": "é" * 100})).author
+    assert author == "é" * 50
+    assert graphql.parse_pull(full_node(headRefOid=SHA.upper())).head_sha == SHA
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"databaseId": 0},
+        {"defaultBranchRef": {"name": ""}},
+        {"defaultBranchRef": {"name": "b" * 256}},
+        {"issues": {"totalCount": -1}},
+        {"branch0": {"target": {"oid": "nope", "statusCheckRollup": None}}},
+    ],
+)
+def test_a_repository_value_hub_core_repo_refuses_is_refused(change: dict[str, Any]) -> None:
+    """Review 1 of #1166 on f201eb83: the facts of a repository and the head of a listed branch keep the CHECK
+    constraints of `hub.core_repo` and `hub.core_branch`."""
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_page(page_answer(**change), first=True, guard=True, branches=("develop",))
+
+
 def test_checks_runs_suites_and_statuses() -> None:
     nodes = [
         check_run("build", 1),

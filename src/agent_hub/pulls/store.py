@@ -393,7 +393,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`."""
     before = _before(connection, repo, pull.number)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
-    found = [(comment, a38_reviews.read_comment(comment.body)) for comment in pull.comments]
+    found = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in pull.comments]
     reviewed = [(comment, review) for comment, review in found if review is not None]
     review_comments = [
         rules.ReviewComment(comment.comment_id, review.run, review.head, review.result, comment.at)

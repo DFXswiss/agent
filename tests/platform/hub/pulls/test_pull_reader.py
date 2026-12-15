@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
@@ -32,6 +33,7 @@ from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.stream.publish import Audience, MemoryPublisher, set_publisher
 from tests.platform.fixtures.a38_review_comments import generate as reviews
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
+from tests.platform.hub.pulls import test_a38_review_timing as hostile_reviews
 from tests.platform.hub.pulls.github_double import (
     FakeBranch,
     FakePull,
@@ -505,6 +507,79 @@ def test_a_check_name_postgresql_cannot_store_on_a_listed_branch_does_not_stop_t
         "SELECT count(*) FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.full_name = %s", NAME
     )
     assert stored == (len(scene.github.repos[NAME].pulls),)
+
+
+@pytest.mark.parametrize(
+    "contexts",
+    [[check_run("", 77)], [status("", node_id="SC_empty")], [check_run("build", 78, workflow=None, app="")]],
+    ids=["check-run", "status", "check-suite-app"],
+)
+def test_an_empty_check_name_on_a_listed_branch_does_not_stop_the_repository(
+    scene: Scene, contexts: list[dict[str, Any]]
+) -> None:
+    """Review 1 of #1166 on f201eb83: an empty check name or status context (`hub.core_check.name` is 1 to 1,024
+    bytes) on a listed branch's head failed the write of the reconciliation's first page with a CheckViolation, every
+    pass. The check is left out now; the branch keeps its other checks and every pull request is stored."""
+    branch = scene.github.repos[NAME].branches["develop"]
+    branch.contexts.extend(contexts)
+    scene.run()
+    assert scene.one(
+        "SELECT count(*) FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.full_name = %s", NAME
+    ) == (len(scene.github.repos[NAME].pulls),)
+    assert scene.one(
+        "SELECT count(*) FROM hub.core_check c JOIN hub.core_repo r ON r.id = c.repo_id"
+        " WHERE r.full_name = %s AND c.head_sha = %s AND c.name = 'lint'",
+        NAME,
+        D_SHA,
+    ) == (1,)
+
+
+@pytest.mark.parametrize(
+    "contexts",
+    [[check_run("", 77)], [status("", node_id="SC_empty")], [check_run("build", 78, workflow=None, app="")]],
+    ids=["check-run", "status", "check-suite-app"],
+)
+def test_an_empty_check_name_on_a_pull_head_makes_only_that_read_invalid(
+    scene: Scene, contexts: list[dict[str, Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 1 of #1166 on f201eb83: the same check on a pull request's head failed `write_pull` every pass, and the
+    key stayed at the front of the queue. The read of that pull request is an invalid answer now, logged, and the
+    reader stores every other pull request."""
+    scene.github.repos[NAME].pulls[11].contexts.extend(contexts)
+    with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
+        scene.run()
+    assert "failed: invalid_answer" in caplog.text
+    assert scene.reader.queue.stats()["waiting"] == 0
+    numbers = scene.writer.execute(
+        "SELECT p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.full_name = %s"
+        " ORDER BY p.number",
+        (NAME,),
+    ).fetchall()
+    assert [number for (number,) in numbers] == sorted(set(scene.github.repos[NAME].pulls) - {11})
+
+
+@pytest.mark.timing
+def test_several_hostile_review_comments_do_not_stall_the_reader(scene: Scene) -> None:
+    """Review 1 of #1166 on f201eb83: ten comments of GitHub's full length with a line of many claims made one pass of
+    the reader take 92 s. The parse is linear now, and a comment read before is not parsed again."""
+    shapes = sorted(hostile_reviews.SHAPES)
+    bodies = [hostile_reviews.hostile(shapes[index % len(shapes)], 65_536 - index) for index in range(10)]
+    assert len(set(bodies)) == len(bodies)
+    scene.github.repos[NAME].pulls[11].comments = [comment(200 + index, body) for index, body in enumerate(bodies)]
+    started = time.perf_counter()
+    scene.run()
+    first = time.perf_counter() - started
+    assert scene.one(
+        "SELECT count(*) FROM hub.core_review v JOIN hub.core_repo r ON r.id = v.repo_id"
+        " WHERE r.full_name = %s AND v.number = 11",
+        NAME,
+    ) == (len(bodies),)
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "comment")
+    started = time.perf_counter()
+    scene.run(3)
+    again = time.perf_counter() - started
+    assert first < 3.0, first
+    assert again < 1.0, again
 
 
 def test_a_failed_write_leaves_the_queue_whole(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:

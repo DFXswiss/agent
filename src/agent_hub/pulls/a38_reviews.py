@@ -29,12 +29,25 @@ With these values some checks of the guard cannot be reached, and the copy leave
 only after a valid declaration (one full run of pass lanes, integer counts, a full head), so the record's checks of
 `n_a` lanes, of a missing run or of counts that are no integers are gone; a review marker inside a prompt or a fence
 doubles a marker of the comment, which fails the block before any later check.
+
+Anyone may comment on a core pull request, so the copy answers as the guard in linear time where the guard is
+quadratic in a long comment (a line of many claims, many fence openings, many `Set aside` lines): the clause of a claim
+is found from the clause ends and negation words of its text, found once (`_span_negated`), the guard's pairwise
+filters of `_final_result_ok` are sets and one sorted sweep, the fence search stops at the last possible fence end, and
+the bullets of a `Set aside` line are read by position. The reader parses with `read_comment_once`, which answers an
+unchanged body from the answers it kept.
 """
 
 from __future__ import annotations
 
+import bisect
+import functools
+import hashlib
+import itertools
 import json
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, TypeGuard
@@ -128,7 +141,10 @@ def parse_review_block(body: str) -> dict[str, Any]:
     if begin > end:
         raise ReviewError("review markers out of order")
     inside = body[begin + len(REVIEW_BEGIN) : end]
-    fences = _FENCE.findall(inside)
+    # The guard's `_FENCE.findall(inside)`: no fence ends after the last "\n```", so the search stops there. Without
+    # the cut, every opening after it would scan to the end of the block (quadratic in a long block of openings).
+    close = inside.rfind("\n```")
+    fences = _FENCE.findall(inside[: close + 4]) if close >= 0 else []
     if len(fences) != 1:
         raise ReviewError("review block must contain one json fence")
     payload = loads_strict(fences[0].strip())
@@ -704,7 +720,9 @@ def _pass_lane_reasons(section: list[str], fences: Sequence[str]) -> list[str]:
 
 def _set_aside_bullets(lines: list[str], index: int) -> list[str]:
     bullets: list[str] = []
-    for line in lines[index + 1 :]:
+    # by position, not over a slice: a copy of the rest of the record per `Set aside` line is quadratic
+    for position in range(index + 1, len(lines)):
+        line = lines[position]
         if _starts_with_label(line, "Set aside"):
             break
         if line.startswith("- "):
@@ -729,13 +747,66 @@ def _set_aside_reasons(lines: list[str]) -> list[str]:
 
 
 _NEGATION_WORD = re.compile(r"\b(?:not|no|never|nicht|kein|keine)\b")
+_NEGATION_WORDS = ("not", "no", "never", "nicht", "kein", "keine")
+_CLAUSE_END = re.compile(r"[,.!;]")
+
+
+def _is_word(char: str) -> bool:
+    """A word character of Python's `re` (`\\w` of a str pattern)."""
+    return char.isalnum() or char == "_"
+
+
+@dataclass(frozen=True)
+class _Clauses:
+    """The clause ends and the negation words of one folded text, found once (`_clauses`)."""
+
+    ends: tuple[int, ...]
+    """The positions of `,`, `.`, `!` and `;`."""
+    negation_starts: tuple[int, ...]
+    negation_ends: tuple[int, ...]
+    """The negation words `_NEGATION_WORD` finds in the whole text, in order; they never overlap."""
+
+
+@functools.lru_cache(maxsize=16)
+def _clauses(folded: str) -> _Clauses:
+    words = list(_NEGATION_WORD.finditer(folded))
+    return _Clauses(
+        tuple(match.start() for match in _CLAUSE_END.finditer(folded)),
+        tuple(match.start() for match in words),
+        tuple(match.end() for match in words),
+    )
+
+
+def _negation_in(folded: str, found: _Clauses, low: int, high: int) -> bool:
+    """`_NEGATION_WORD.search(folded[low:high]) is not None`, without copying or scanning the slice: a word the whole
+    text holds within the slice, or one that only the slice's edges bound (a word character cut off at an edge)."""
+    first = bisect.bisect_left(found.negation_starts, low)
+    if first < len(found.negation_starts) and found.negation_ends[first] <= high:
+        return True
+    for word in _NEGATION_WORDS:
+        after = low + len(word)
+        if after <= high and folded.startswith(word, low) and (after == high or not _is_word(folded[after])):
+            return True
+        before = high - len(word)
+        if before >= low and folded.startswith(word, before) and (before == low or not _is_word(folded[before - 1])):
+            return True
+    return False
 
 
 def _span_negated(folded: str, start: int, end: int) -> bool:
-    """True when this claim's own clause contains a negation word."""
-    prefix = re.split(r"[,.!;]", folded[:start])[-1]
-    suffix = re.split(r"[,.!;]", folded[end:], maxsplit=1)[0]
-    return any(_NEGATION_WORD.search(part) is not None for part in (prefix, folded[start:end], suffix))
+    """True when this claim's own clause contains a negation word.
+
+    The same answer as the guard's `re.split(r"[,.!;]", ...)` of the prefix and the suffix with a search in each part,
+    but in logarithmic time per claim: the clause ends and the negation words of `folded` are found once per text, so a
+    comment with many claims in one line is read in linear time, not quadratic."""
+    found = _clauses(folded)
+    before = bisect.bisect_left(found.ends, start)
+    clause_start = found.ends[before - 1] + 1 if before > 0 else 0
+    after = bisect.bisect_left(found.ends, end)
+    clause_end = found.ends[after] if after < len(found.ends) else len(folded)
+    return any(
+        _negation_in(folded, found, low, high) for low, high in ((clause_start, start), (start, end), (end, clause_end))
+    )
 
 
 def _one_sha(line: str, expected: str) -> bool:
@@ -790,8 +861,16 @@ def _claimed_pairs(line: str) -> set[tuple[str, str]] | None:
 _COUNT_GAP = r"[^\w,.;!]{0,8}"
 
 
-def _same_count(left: re.Match[str], right: re.Match[str]) -> bool:
-    return left.start(1) == right.start(1) and left.end(1) == right.end(1)
+def _count_spans(matches: Sequence[re.Match[str]]) -> set[tuple[int, int]]:
+    """The spans of the numbers of `matches` (the guard's `_same_count` compares a match with each of them)."""
+    return {(match.start(1), match.end(1)) for match in matches}
+
+
+def _overlaps_any(match: re.Match[str], starts: Sequence[int], reach: Sequence[int]) -> bool:
+    """Whether `match` overlaps one of the spans whose starts are `starts` (sorted) and `reach[i]` the largest end of
+    the first i + 1 of them: the guard's pairwise `match.start() < other.end() and other.start() < match.end()`."""
+    before = bisect.bisect_left(starts, match.end())
+    return before > 0 and reach[before - 1] > match.start()
 
 
 def _counts(folded: str, matches: Sequence[re.Match[str]]) -> tuple[list[int], list[int]]:
@@ -807,22 +886,23 @@ def _final_result_ok(line: str, passes: int, defects: int) -> bool:
     folded = _expand_negations(line.casefold())
     word_passes = list(re.finditer(rf"\bpasses{_COUNT_GAP}(\d+)\b", folded))
     word_defects = list(re.finditer(rf"\bdefects?{_COUNT_GAP}(\d+)\b", folded))
+    # the guard's pairwise filters, in linear time (sets and one sorted sweep), so a long line cannot stall the reader
+    defect_counts, pass_counts = _count_spans(word_defects), _count_spans(word_passes)
     number_passes = [
         match
         for match in re.finditer(rf"\b(\d+){_COUNT_GAP}passes\b", folded)
-        if not any(_same_count(match, owner) for owner in word_defects)
+        if (match.start(1), match.end(1)) not in defect_counts
     ]
     number_defects = [
         match
         for match in re.finditer(rf"\b(\d+){_COUNT_GAP}defects?\b", folded)
-        if not any(_same_count(match, owner) for owner in word_passes)
+        if (match.start(1), match.end(1)) not in pass_counts
     ]
     pass_matches = [*word_passes, *number_passes]
-    defect_matches = [
-        match
-        for match in (*word_defects, *number_defects)
-        if not any(match.start() < other.end() and other.start() < match.end() for other in pass_matches)
-    ]
+    spans = sorted((match.start(), match.end()) for match in pass_matches)
+    starts = [start for start, _ in spans]
+    reach = list(itertools.accumulate((end for _, end in spans), max))
+    defect_matches = [match for match in (*word_defects, *number_defects) if not _overlaps_any(match, starts, reach)]
     good_passes, negated_passes = _counts(folded, pass_matches)
     good_defects, negated_defects = _counts(folded, defect_matches)
     return (
@@ -1011,3 +1091,32 @@ def read_comment(body: str | None) -> Review | None:
         # `hub.core_review.defects` is an integer: a count beyond it is no review the hub can keep.
         return Review(run, None, "invalid", None)
     return Review(run, head, "defects" if defects > 0 else "no_defect", defects)
+
+
+ANSWERS_KEPT = 65_536
+"""How many answers of `read_comment_once` the process keeps, by the SHA-256 of the comment's body (some 200 bytes
+each): more than the review comments of all pull requests the reader reads, so no flood of them on one pull request
+evicts its own answers in a read."""
+_ANSWERS: OrderedDict[bytes, Review] = OrderedDict()
+_ANSWERS_LOCK = threading.Lock()
+
+
+def read_comment_once(body: str | None) -> Review | None:
+    """`read_comment`, parsed once per body: the reader reads every comment of a pull request at each read, so an
+    unchanged review comment is answered from the answers of the last `ANSWERS_KEPT` bodies (`read_comment` depends
+    on the body alone, and a `Review` is frozen)."""
+    if body is None or not looks_like_review(body):
+        return None
+    digest = hashlib.sha256(body.encode("utf-8", "surrogatepass")).digest()
+    with _ANSWERS_LOCK:
+        kept = _ANSWERS.get(digest)
+        if kept is not None:
+            _ANSWERS.move_to_end(digest)
+            return kept
+    answer = read_comment(body)
+    assert answer is not None  # the body names the marker
+    with _ANSWERS_LOCK:
+        _ANSWERS[digest] = answer
+        while len(_ANSWERS) > ANSWERS_KEPT:
+            _ANSWERS.popitem(last=False)
+    return answer
