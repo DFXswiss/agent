@@ -16,9 +16,10 @@ from typing import Any
 
 import pytest
 
-from agent_runner import lifecycle
+from agent_runner import bulkio, lifecycle
 from agent_runner.vm import lima
 from agent_runner.vm.pool import VmEnv
+from agent_runner.workvm import service
 from agent_runner.workvm.service import Bases
 
 
@@ -77,6 +78,29 @@ def test_the_base_of_a_clone_is_looked_up_outside_the_default_pool(tmp_path: Pat
     assert name.startswith("wp-t-")
     assert len(calls) == 1
     assert calls[0].split()[-1].startswith("limactl_")
+
+
+def test_the_disk_of_a_base_is_read_off_the_loop_once_per_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1304: the size of the exported image (`Bases.disk_gib`, asked before every clone and before the
+    slot lock) is read in the runner's pool of file work, never on the event loop or in its default pool, and only
+    once per image. Red before: a `stat` on the loop."""
+    (tmp_path / "wimg-1.img").write_bytes(b"disk")
+    sizes: list[str] = []
+    found = service._file_size
+
+    def recorded(path: Path) -> int | None:
+        sizes.append(threading.current_thread().name)
+        return found(path)
+
+    monkeypatch.setattr(service, "_file_size", recorded)
+    bases = Bases(_Command([]), "wp-t-", tmp_path / "golden.yaml", images=tmp_path)  # type: ignore[arg-type]
+    assert _with_default_pool_held(lambda: bases.disk_gib("wimg-1")) == 15
+    assert _with_default_pool_held(lambda: bases.disk_gib("wimg-1")) == 15
+    assert len(sizes) == 1  # the second ask takes the kept value
+    assert sizes[0].startswith(bulkio.PREFIX)
+    assert bases.disks == {"wimg-1": 15}
 
 
 def test_drain_waits_for_a_call_whose_caller_was_cancelled() -> None:

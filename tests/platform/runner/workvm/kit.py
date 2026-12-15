@@ -731,6 +731,9 @@ class World:
         async def boundary_ok() -> bool:
             return world.boundary
 
+        async def base_disk_gib(image: str) -> int:
+            return world.known_bases.get(image, 0)
+
         async def boundary_holds() -> bool:
             return bool(world.holds)
 
@@ -789,5 +792,5 @@ class World:
             exhausted=lambda org_id: org_id in world.exhausted,
             report_memory=world.report_memory,
             image_tag=world.image_tag,
-            base_disk_gib=lambda image: world.known_bases.get(image, 0),
+            base_disk_gib=base_disk_gib,
         )

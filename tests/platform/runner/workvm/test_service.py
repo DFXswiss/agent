@@ -488,7 +488,7 @@ def test_a_base_has_the_smallest_disk_of_the_class_but_not_less_than_its_image(
     """Lima creates no disk smaller than its source image ("specified size ... is smaller than the original image
     size"): an image built with 50 GiB keeps its bases at 50 GiB."""
     bases, home, spec = base_world(tmp_path, image_gib, vm_class=vm_class)
-    assert bases.disk_gib("agent-wimg-1") == wanted
+    assert asyncio.run(bases.disk_gib("agent-wimg-1")) == wanted
     asyncio.run(bases(0, "agent-wimg-1"))
     assert f"\ndisk: {wanted}GiB\n" in spec.read_text(encoding="utf-8")
     assert [call[0] for call in home.calls] == ["list", "create"]
@@ -496,8 +496,14 @@ def test_a_base_has_the_smallest_disk_of_the_class_but_not_less_than_its_image(
 
 def test_the_disk_of_a_base_without_its_image_or_in_self_mode(tmp_path: Path) -> None:
     bases = Bases(SlotCommand(()), "agent-", tmp_path / "w.yaml", tmp_path, vm_class=vm_size.M5)
-    assert bases.disk_gib("agent-wimg-1") == 25  # no exported disk (yet): the class's smallest
-    assert Bases(SlotCommand(()), "agent-", tmp_path / "w.yaml", None).disk_gib("agent-wimg-1") == 0
+    assert asyncio.run(bases.disk_gib("agent-wimg-1")) == 25  # no exported disk (yet): the class's smallest
+    assert bases.disks == {}  # nothing kept until the exported disk is there
+    with (tmp_path / "agent-wimg-1.img").open("wb") as disk:
+        disk.truncate(40 * 1024**3)
+    assert asyncio.run(bases.disk_gib("agent-wimg-1")) == 40
+    assert bases.disks == {"agent-wimg-1": 40}
+    self_mode = Bases(SlotCommand(()), "agent-", tmp_path / "w.yaml", None)
+    assert asyncio.run(self_mode.disk_gib("agent-wimg-1")) == 0
 
 
 def test_a_base_of_a_larger_disk_is_replaced(tmp_path: Path) -> None:

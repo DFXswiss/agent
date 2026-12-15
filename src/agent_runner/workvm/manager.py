@@ -663,9 +663,10 @@ class Deps:
     """Writes one runner audit row through the outbox (`vault.ssh`); None: none."""
     port_free: Callable[[int], bool] = field(default_factory=lambda: _port_free_always)
     """Nobody holds the local port now (`port_free` in production, `service.py`); default: always free."""
-    base_disk_gib: Callable[[str], int] = field(default_factory=lambda: _no_base_disk)
-    """The disk in GiB of a slot's clone base of the image (`service.Bases.disk_gib`), which a clone of fewer cores
-    keeps (`_clone_gib`); 0: unknown (self mode), the clone's disk is then read from Lima before it (`_clone_disk`)."""
+    base_disk_gib: Callable[[str], Awaitable[int]] = field(default_factory=lambda: _no_base_disk)
+    """The disk in GiB of a slot's clone base of the image (`service.Bases.disk_gib`: read off the event loop, once per
+    image), which a clone of fewer cores keeps (`_clone_gib`); 0: unknown (self mode), the clone's disk is then read
+    from Lima before it (`_clone_disk`). Asked before `slot_lock` is taken."""
 
 
 def _browse_answer(view: JobView) -> dict[str, Any]:
@@ -860,7 +861,7 @@ def _port_free_always(_port: int) -> bool:
     return True
 
 
-def _no_base_disk(_image: str) -> int:
+async def _no_base_disk(_image: str) -> int:
     return 0
 
 
@@ -1550,7 +1551,8 @@ class WorkVms:
             )
 
         memory_mib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)][1]
-        disk_gib = self._clone_gib(cpus, image)  # the disk the clone gets: the disk checks reserve it, its row books it
+        # the disk the clone gets: the disk checks reserve it, its row books it
+        disk_gib = self._clone_gib(cpus, await self.deps.base_disk_gib(image))
         waiter = Waiter(
             secrets.token_hex(8),
             kind=kind,
@@ -1979,7 +1981,7 @@ class WorkVms:
         image = await self.available()
         if image is None:
             return False
-        disk_gib = self._clone_gib(cpus, image)
+        disk_gib = self._clone_gib(cpus, await self.deps.base_disk_gib(image))
         async with self.slot_lock:
             if await self._free_slot() is None:
                 return False
@@ -2097,12 +2099,11 @@ class WorkVms:
             triggered_by=triggered_by,
         )
 
-    def _clone_gib(self, cpus: int, image: str | None) -> int:
-        """The disk a new VM of `cpus` cores gets as a clone of the slot's base of `image`: the disk of its cores, or
-        the base's disk when that is larger (`Deps.base_disk_gib`; Lima never shrinks the disk of a clone,
-        `_clone_disk`). The disk checks reserve it and the row records it."""
-        cores_gib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)][2]
-        return cores_gib if image is None else max(cores_gib, self.deps.base_disk_gib(image))
+    def _clone_gib(self, cpus: int, base_gib: int) -> int:
+        """The disk a new VM of `cpus` cores gets as a clone of a base of `base_gib` (`Deps.base_disk_gib`, asked
+        before `slot_lock`): the disk of its cores, or the base's disk when that is larger (Lima never shrinks the disk
+        of a clone, `_clone_disk`). The disk checks reserve it and the row records it."""
+        return max(self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)][2], base_gib)
 
     async def _insert(self, row: WorkVm) -> WorkVm:
         try:
@@ -2192,6 +2193,7 @@ class WorkVms:
         (`self.requested`)."""
         if self.deps.settings.pool_size == 0 or cpus != POOL_CPUS:
             return None
+        disk_gib = self._clone_gib(cpus, await self.deps.base_disk_gib(image))
 
         def build(lima_name: str, slot: int) -> WorkVm:
             return self._row(
@@ -2205,7 +2207,7 @@ class WorkVms:
                 triggered_by=triggered_by,
                 state="running",
                 workvm_id=workvm_id,
-                disk_gib=self._clone_gib(cpus, image),
+                disk_gib=disk_gib,
             )
 
         try:
@@ -2231,10 +2233,10 @@ class WorkVms:
             await self._emit_state(vm, "created")
         return vm
 
-    def _probe(self, entry: Pooled) -> WorkVm:
-        """A row-shaped handle of a pool entry for Lima and the shell (no row exists before it is assigned)."""
+    def _probe(self, entry: Pooled, disk_gib: int) -> WorkVm:
+        """A row-shaped handle of a pool entry of `disk_gib` (`_clone_gib`) for Lima and the shell (no row exists
+        before it is assigned)."""
         cpus, memory_mib, _cores_gib = self.deps.settings.sizes[POOL_CPUS]
-        disk_gib = self._clone_gib(POOL_CPUS, entry.image)
         return WorkVm(
             id=POOL_PROBE_ID,
             lima_name=entry.lima_name,
@@ -2277,13 +2279,14 @@ class WorkVms:
                 await self._step("pool_pass", "pool_entry", self._drop(entry))
         if image is None or self.queue:
             return 0
+        disk_gib = self._clone_gib(POOL_CPUS, await self.deps.base_disk_gib(image))  # before `slot_lock`
         async with self.slot_lock:
             slot = await self._free_slot()
             if (
                 len(await records.pool(self.deps.db)) >= settings.pool_size
                 or slot is None
                 or not (await self._fits(2 * memory_mib))[0]
-                or not await self._disk_fits(2 * self._clone_gib(POOL_CPUS, image), POOL_CPUS, count=2)
+                or not await self._disk_fits(2 * disk_gib, POOL_CPUS, count=2)
             ):
                 return 0
             lima_name = self.deps.lima_for(slot).name(_lima_suffix())
@@ -2291,7 +2294,7 @@ class WorkVms:
             await records.pool_add(self.deps.db, entry)
         begun = time.monotonic()
         try:
-            await self._clone_and_start(self._probe(entry))
+            await self._clone_and_start(self._probe(entry, disk_gib))
         except Exception as error:  # any failure: the entry goes, so it never holds its slot (HOT-59)
             self.start_times.failures += 1
             cause = failure(error) if isinstance(error, (LimaError, WorkVmError)) else self._unexpected(error)

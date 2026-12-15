@@ -44,7 +44,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner import admission, spawner, vm_size
+from agent_runner import admission, bulkio, spawner, vm_size
 from agent_runner.billing import state as billing_state
 from agent_runner.errors import RunnerError
 from agent_runner.metrics.device import lima_home
@@ -449,24 +449,32 @@ class Bases:
         self.images = images
         self.log = log
         self.vm_class = vm_class
+        self.disks: dict[str, int] = {}
+        """The disk of the base per image, once its exported disk was found: an exported image never changes under its
+        name (it carries the image's source tag, `image.retire_superseded` removes it with the image)."""
 
-    def disk_gib(self, image: str) -> int:
+    async def disk_gib(self, image: str) -> int:
         """The disk of a slot's base of `image` (class docstring); 0 in self mode (the image instance, read from Lima
-        before every clone). The exported disk is a raw file: its size is the disk's size."""
+        before every clone). The exported disk is a raw file: its size is the disk's size. Its `stat` runs in the
+        runner's pool of file work (`bulkio.run`), never on the event loop or in its default pool, once per image
+        (`disks`); without the exported disk (yet) nothing is kept."""
         if self.images is None:
             return 0
-        try:
-            size = image_disk(image, self.images).stat().st_size
-        except OSError:
-            size = 0
-        return max(smallest_disk_gib(self.vm_class), math.ceil(size / GIB))
+        found = self.disks.get(image)
+        if found is not None:
+            return found
+        size = await bulkio.run(_file_size, image_disk(image, self.images))
+        wanted = max(smallest_disk_gib(self.vm_class), math.ceil((size or 0) / GIB))
+        if size is not None:
+            self.disks[image] = wanted
+        return wanted
 
     async def __call__(self, slot: int, image: str) -> str:
         if self.images is None:
             return image
         lima = self.command.lima(slot, self.prefix)
         name = lima.name(base_suffix(image))
-        wanted = self.disk_gib(image)
+        wanted = await self.disk_gib(image)
         found = await blocking(lima.get, name)  # before every clone: never in the default pool (`lima.blocking`)
         if found is not None and found.disk_bytes > wanted * GIB:
             try:
@@ -481,18 +489,31 @@ class Bases:
                 found = None
         if found is None:
             disk = image_disk(image, self.images)
-            if not disk.is_file():
+            if not await bulkio.run(disk.is_file):
                 self.log(f"runner.workvm.base.failed slot={slot} path={disk}")
                 raise WorkVmError("workvm_image_missing", image)
             path = self.images / f"{image}.yaml"
-            text = base_template(self.template.read_text(encoding="utf-8"), disk, wanted)
-            if not path.exists() or path.read_text(encoding="utf-8") != text:
-                part = path.with_name(f".{path.name}.{slot}.part")  # slots may write it at once: never half a file
-                part.write_text(text, encoding="utf-8")
-                part.chmod(0o644)
-                part.replace(path)
+            await bulkio.run(self._write_spec, path, disk, wanted, slot)
             await blocking(lima.create, name, str(path))
         return name
+
+    def _write_spec(self, path: Path, disk: Path, wanted: int, slot: int) -> None:
+        """Write the base template `path` when it is missing or differs (class docstring); file work (`bulkio.run`)."""
+        text = base_template(self.template.read_text(encoding="utf-8"), disk, wanted)
+        if path.exists() and path.read_text(encoding="utf-8") == text:
+            return
+        part = path.with_name(f".{path.name}.{slot}.part")  # slots may write it at once: never half a file
+        part.write_text(text, encoding="utf-8")
+        part.chmod(0o644)
+        part.replace(path)
+
+
+def _file_size(path: Path) -> int | None:
+    """The size of the file, None when it cannot be read (missing)."""
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
 
 
 def installed(slots: Sequence[tuple[int, str, int]]) -> bool:
