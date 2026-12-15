@@ -31,14 +31,19 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 from __future__ import annotations
 
 import dataclasses
+import gzip
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import plistlib
 import runpy
 import shutil
 import signal
+import stat
 import sys
+import tarfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -46,6 +51,10 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+
+from agent_runner import config
+from agent_runner.install import hosttools
+from agent_runner.install.layout import Layout
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "release" / "runner_update.py"
@@ -69,6 +78,41 @@ ru = load()
 
 def document(ok: bool, *items: dict[str, Any]) -> str:
     return json.dumps({"ok": ok, "facts": list(items)}) + "\n"
+
+
+PROGRAM_VERSION = "0.166.0"
+PROGRAM_URLS = {
+    "darwin-arm64": "https://releases.example/rust-v0.166.0/codex-aarch64-apple-darwin.tar.gz",
+    "darwin-x86-64": "https://releases.example/rust-v0.166.0/codex-x86_64-apple-darwin.tar.gz",
+}
+"""The pinned builds of the second agent program in the fake release's `scripts/macos-package/lock.json`."""
+
+
+def tarball(members: Sequence[tuple[str, bytes | None]]) -> bytes:
+    """A gzip tarball, the same bytes every time (its digest is a pin); a member without content is a symbolic
+    link."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for name, content in members:
+            info = tarfile.TarInfo(name)
+            if content is None:
+                info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+                archive.addfile(info)
+            else:
+                info.size = len(content)
+                archive.addfile(info, io.BytesIO(content))
+    return gzip.compress(buffer.getvalue(), mtime=0)
+
+
+def program_content(build: str, version: str = PROGRAM_VERSION) -> bytes:
+    """The fake binary of a build: what its `--version` prints (`FakeDevice.host_program`)."""
+    return f"codex-cli {version} {build}\n".encode()
+
+
+def program_pin(build: str) -> Any:
+    url = PROGRAM_URLS[build]
+    data = tarball([(ru.program_member(url), program_content(build))])
+    return ru.ProgramPin(PROGRAM_VERSION, url, hashlib.sha256(data).hexdigest(), ru.program_member(url))
 
 
 class FakeDevice:
@@ -162,6 +206,26 @@ class FakeDevice:
         self.looked_up: list[str] = []
         self.doctor_env: list[str] = []
         """The environment of the last `doctor` (its `KEY=VALUE` words after `env -i`)."""
+        self.tools = base.parent / "host"
+        """`HOST_TOOLS` of the device (`System.host_tools`)."""
+        self.machine = "arm64"
+        self.tarballs = {
+            url: tarball([(ru.program_member(url), program_content(build))]) for build, url in PROGRAM_URLS.items()
+        }
+        """What a download of each pinned URL delivers."""
+        self.program_lock: dict[str, Any] = {
+            "codex": {
+                "version": PROGRAM_VERSION,
+                **{
+                    build: {"url": url, "sha256": hashlib.sha256(self.tarballs[url]).hexdigest()}
+                    for build, url in PROGRAM_URLS.items()
+                },
+            }
+        }
+        """`scripts/macos-package/lock.json` of every commit (`git show`)."""
+        self.lock_text: str | None = None
+        """What `git show <sha>:scripts/macos-package/lock.json` prints instead (None: `lock`; "": missing)."""
+        self.fetched: list[str] = []
 
     @property
     def pid(self) -> Path:
@@ -192,7 +256,16 @@ class FakeDevice:
             probe=self.probe,
             admin=lambda: self.admin,
             account=self.account,
+            fetch=self.fetch,
+            machine=lambda: self.machine,
+            system_name=lambda: "Darwin",
+            host_tools=self.tools,
         )
+
+    def fetch(self, url: str, limit: int) -> bytes:
+        assert limit == ru.MAX_TARBALL
+        self.fetched.append(url)
+        return self.tarballs[url]
 
     def account(self, name: str) -> dict[str, str]:
         """The runner account in the account database (`System.account`); `accounts` names what it holds."""
@@ -291,7 +364,12 @@ class FakeDevice:
                 self.known.add(argv[-1])
             elif sub == "cat-file":
                 return ru.Done(0 if argv[-1].split("^")[0] in self.known else 128)
+            elif sub == "show" and argv[-1].endswith(":" + ru.PROGRAM_LOCK):
+                if self.lock_text == "":
+                    return ru.Done(128, "", "path does not exist")
+                return ru.Done(0, self.lock_text if self.lock_text is not None else json.dumps(self.program_lock))
             elif sub == "show":  # `images/versions.json` of a commit of the clone
+                assert argv[-1].endswith(":images/versions.json")
                 if self.pin_text == "":
                     return ru.Done(128, "", "path does not exist")
                 return ru.Done(0, self.pin_text if self.pin_text is not None else json.dumps({"claude_code": self.pin}))
@@ -384,8 +462,18 @@ class FakeDevice:
         assert argv[-2:] == ["claude", "--version"]
         return ru.Done(0, f"{self.claude} (Claude Code)\n") if self.claude else ru.Done(127, "", "not found")
 
+    @staticmethod
+    def host_program(link: Path) -> Any:
+        """The second program's login program on the host: its fake binary prints its own content for `--version`
+        (nothing for a broken one)."""
+        if not os.path.isfile(link):
+            return ru.Done(127, "", "not found")
+        return ru.Done(0, link.read_text(encoding="utf-8"))
+
     def runner(self, argv: list[str]) -> Any:  # noqa: PLR0911, PLR0912 - one answer per runner command
         assert f"AGENT_RUNNER_HOME={self.home}" in argv
+        if argv[-1] == "--version" and argv[-2] == str(self.tools / "bin" / ru.PROGRAM):
+            return self.host_program(Path(argv[-2]))
         if any("agent_runner.__file__" in arg for arg in argv):  # where the legacy daemon loads the runner from
             return ru.Done(0 if self.source else 1, self.source)
         if "claude" in argv[-1] or argv[-2:] == ["claude", "--version"]:
@@ -461,6 +549,8 @@ def device(tmp_path: Path) -> FakeDevice:
         f'# device\n\nRELEASE_BASE="{base}"\nPYTHON=/opt/python3.12\nHEALTH_TIMEOUT_S=20\n', encoding="utf-8"
     )
     fake = FakeDevice(base, home)
+    # the host has the pinned login program of the second agent program already (the release before installed it)
+    ru.install_program(fake.tools, program_pin("darwin-arm64"), program_content("darwin-arm64"))
     fake.versions(base / "releases" / OLD)
     fake.started = OLD
     fake.connect()  # the running daemon's connection: `t1`
@@ -531,7 +621,7 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
         "release.images.golden state=ready",
         "release.images.workvm state=ready",
         f"release.images commit={NEW[:12]} state=built",
-        "release.host workvm=installed claude=current",
+        "release.host workvm=installed claude=current program=current",
         "release.cleanup removed=1",
         "release.green phase=all",
     ]
@@ -605,13 +695,13 @@ def test_the_host_follows_the_runner_and_the_pin(device: FakeDevice) -> None:
     assert str(device.base / "releases" / NEW / ".venv/bin/python") in install  # the switched runner's command
     assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == NEW
     assert device.claude == "2.1.0"
-    assert "release.host workvm=installed claude=installed_2.1.0" in stripped(device)
+    assert "release.host workvm=installed claude=installed_2.1.0 program=current" in stripped(device)
     # the next release keeps the runner: the installation and Claude Code are current, nothing runs
     device.lines.clear()
     device.changes = {"runner": False, "golden": True, "workvm": False}
     assert main(device, "all", "--commit", OTHER) == 0
     assert len(device.installs) == 1
-    assert "release.host workvm=current claude=current" in stripped(device)
+    assert "release.host workvm=current claude=current program=current" in stripped(device)
     # `all` on a device the release does not change: its host is not even looked at
     device.lines.clear()
     device.changes = {}
@@ -620,7 +710,7 @@ def test_the_host_follows_the_runner_and_the_pin(device: FakeDevice) -> None:
     # `images` on its own (the release command calls it only on devices that change): each part checks itself
     device.lines.clear()
     assert main(device, "images", "--commit", OTHER) == 0
-    assert "release.host workvm=current claude=current" in stripped(device)
+    assert "release.host workvm=current claude=current program=current" in stripped(device)
     assert len(device.installs) == 1
 
 
@@ -649,7 +739,7 @@ def test_a_runner_switch_that_keeps_the_installation_code_runs_no_workvm_install
     assert main(device, "all", "--commit", NEW) == 0
     assert current(device) == NEW
     assert device.installs == []
-    assert "release.host workvm=current claude=current" in stripped(device)
+    assert "release.host workvm=current claude=current program=current" in stripped(device)
     assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == OLD  # its base for the next release
 
 
@@ -665,7 +755,7 @@ def test_the_plan_names_a_host_part_left_to_do_so_the_release_again_finishes_it(
     device.lines.clear()
     assert main(device, "all", "--commit", NEW) == 0
     assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep host=do" in stripped(device)
-    assert "release.host workvm=current claude=installed_2.1.0" in stripped(device)
+    assert "release.host workvm=current claude=installed_2.1.0 program=current" in stripped(device)
     assert f"release.prepare commit={NEW[:12]} state=not_needed" in stripped(device)
     # an unreadable pin also counts as something to do: `host` reports it
     device.pin_text = "not json"
@@ -685,7 +775,7 @@ def test_a_stripped_host_without_claude_code_gets_none(device: FakeDevice) -> No
     assert device.claude is None
     assert not any("npm" in call for call in device.calls)
     assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=keep" in stripped(device)
-    assert "release.host workvm=not_installed claude=absent" in stripped(device)
+    assert "release.host workvm=not_installed claude=absent program=current" in stripped(device)
 
 
 def uninstall_claude(device: FakeDevice) -> None:
@@ -702,14 +792,14 @@ def test_a_legacy_path_host_without_claude_code_gets_the_pin(device: FakeDevice)
     assert main(device, "all", "--commit", NEW) == 0
     assert device.claude == "2.1.0"
     assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=do" in stripped(device)
-    assert "release.host workvm=not_installed claude=installed_2.1.0" in stripped(device)
+    assert "release.host workvm=not_installed claude=installed_2.1.0 program=current" in stripped(device)
     # a release that changes nothing else: the plan still names the missing program, `all` installs it alone
     uninstall_claude(device)
     device.changes = {}
     device.lines.clear()
     assert main(device, "all", "--commit", NEW) == 0
     assert f"release.plan commit={NEW[:12]} runner=keep golden=keep host=do" in stripped(device)
-    assert "release.host workvm=not_installed claude=installed_2.1.0" in stripped(device)
+    assert "release.host workvm=not_installed claude=installed_2.1.0 program=current" in stripped(device)
     device.lines.clear()
     assert main(device, "plan", "--commit", NEW) == 0
     assert f"release.plan commit={NEW[:12]} runner=keep golden=keep host=keep" in stripped(device)
@@ -722,7 +812,7 @@ def test_a_broken_claude_code_on_the_host_is_installed_again(device: FakeDevice)
     assert main(device, "all", "--commit", NEW) == 0
     assert device.claude == "2.1.0"
     assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=do" in stripped(device)
-    assert "release.host workvm=not_installed claude=installed_2.1.0" in stripped(device)
+    assert "release.host workvm=not_installed claude=installed_2.1.0 program=current" in stripped(device)
 
 
 def test_a_device_without_work_vms_installs_and_builds_none(device: FakeDevice) -> None:
@@ -731,13 +821,13 @@ def test_a_device_without_work_vms_installs_and_builds_none(device: FakeDevice) 
     assert device.installs == []
     assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=keep" in stripped(device)
     assert not any(call[-3:] == ["workvm", "image", "build"] for call in device.calls)
-    assert "release.host workvm=not_installed claude=current" in stripped(device)
+    assert "release.host workvm=not_installed claude=current program=current" in stripped(device)
     with_workvms(device, "0")  # a quota of 0: no work VM volume either
     device.lines.clear()
     device.changes = {"runner": False, "golden": True, "workvm": False}
     assert main(device, "all", "--commit", OTHER) == 0
     assert device.installs == []
-    assert "release.host workvm=not_installed claude=current" in stripped(device)
+    assert "release.host workvm=not_installed claude=current program=current" in stripped(device)
 
 
 @pytest.mark.parametrize(
@@ -778,6 +868,209 @@ def test_a_failed_host_step_is_exit_4_and_the_runner_runs(device: FakeDevice, tr
     assert device.lines[-1] == f"release.red phase=images reason={reason} exit=4"
     assert current(device) == NEW  # the new runner runs
     assert device.started == NEW
+
+
+# -- the second agent program's login program on the host (owner decision of 2026-12-14) ----------------------------
+
+
+def program_link(device: FakeDevice) -> Path:
+    return device.tools / "bin" / str(ru.PROGRAM)
+
+
+def remove_program(device: FakeDevice) -> None:
+    """A device that never had the second program's login program (every platform device before this release)."""
+    shutil.rmtree(device.tools)
+
+
+@pytest.mark.parametrize(("machine", "build"), [("arm64", "darwin-arm64"), ("x86_64", "darwin-x86-64")])
+def test_the_host_gets_the_pinned_program_login_of_its_architecture(
+    device: FakeDevice, machine: str, build: str
+) -> None:
+    """Every device gets the release's pinned build for its own system and architecture, checked against the pin's
+    SHA-256, root-owned 0755 in a directory named by the digest and linked as `host/bin/codex`; the next release finds
+    it current and downloads nothing."""
+    with_workvms(device, "")
+    remove_program(device)
+    device.machine = machine
+    (device.tools / "codex-000000000000").mkdir(parents=True)  # an older build: removed
+    device.changes = {}  # nothing else of the release changes this device: the plan still names the host
+    assert main(device, "all", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep host=do" in stripped(device)
+    assert f"release.host workvm=not_installed claude=current program=installed_{PROGRAM_VERSION}" in stripped(device)
+    pin = program_pin(build)
+    assert device.fetched == [PROGRAM_URLS[build]]
+    assert os.readlink(program_link(device)) == str(pin.binary(device.tools))
+    assert pin.binary(device.tools).read_bytes() == program_content(build)
+    assert stat.S_IMODE(pin.binary(device.tools).stat().st_mode) == 0o755
+    assert sorted(path.name for path in device.tools.iterdir()) == ["bin", f"codex-{pin.sha256[:12]}"]
+    device.lines.clear()
+    assert main(device, "all", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep host=keep" in stripped(device)
+    assert main(device, "images", "--commit", NEW) == 0
+    assert "release.host workvm=not_installed claude=current program=current" in stripped(device)
+    assert device.fetched == [PROGRAM_URLS[build]]
+
+
+def test_a_download_whose_digest_is_not_the_pin_is_refused(device: FakeDevice) -> None:
+    """A tarball whose SHA-256 is not the pin's is never extracted: nothing is installed, the link stays where it was,
+    exit 4 while the new runner runs; the release again installs the pinned build once the download is right."""
+    with_workvms(device, "")
+    remove_program(device)
+    url = PROGRAM_URLS["darwin-arm64"]
+    good = device.tarballs[url]
+    device.tarballs[url] = tarball([(ru.program_member(url), b"codex-cli 0.166.0 tampered\n")])
+    assert main(device, "all", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=all reason=program_digest exit=4"
+    assert current(device) == NEW  # the new runner runs
+    assert not device.tools.exists()  # nothing written
+    device.tarballs[url] = good
+    device.lines.clear()
+    assert main(device, "all", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep host=do" in stripped(device)
+    assert program_link(device).read_bytes() == program_content("darwin-arm64")
+
+
+@pytest.mark.parametrize(
+    ("trouble", "reason"),
+    [
+        ("architecture", "program_architecture"),
+        ("not_pinned", "program_not_pinned"),
+        ("lock_missing", "program_pin_unreadable"),
+        ("lock_bad", "program_pin_unreadable"),
+        ("no_program", "program_pin_unreadable"),
+        ("version_bad", "program_pin_unreadable"),
+        ("url_http", "program_pin_unreadable"),
+        ("url_zip", "program_pin_unreadable"),
+        ("digest_bad", "program_pin_unreadable"),
+        ("build_bad", "program_pin_unreadable"),
+        ("member_missing", "program_archive"),
+        ("member_link", "program_archive"),
+        ("archive_bad", "program_archive"),
+        ("no_answer", "program_install"),
+        ("unwritable", "program_install"),
+    ],
+)
+def test_a_failed_program_login_is_exit_4_and_the_runner_runs(  # noqa: PLR0912 - one branch per trouble
+    device: FakeDevice, trouble: str, reason: str
+) -> None:
+    with_workvms(device, "")
+    remove_program(device)
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    url = PROGRAM_URLS["darwin-arm64"]
+    entry = device.program_lock["codex"]["darwin-arm64"]
+    member = ru.program_member(url)
+    if trouble == "architecture":
+        device.machine = "ppc64le"  # no release is built for it
+    elif trouble == "not_pinned":
+        del device.program_lock["codex"]["darwin-arm64"]
+    elif trouble == "lock_missing":
+        device.lock_text = ""
+    elif trouble == "lock_bad":
+        device.lock_text = "not json"
+    elif trouble == "no_program":
+        device.program_lock = {"claude_code": {}}
+    elif trouble == "version_bad":
+        device.program_lock["codex"]["version"] = "latest; rm"
+    elif trouble == "url_http":
+        entry["url"] = url.replace("https://", "http://")
+    elif trouble == "url_zip":
+        entry["url"] = url.replace(".tar.gz", ".zip")
+    elif trouble == "digest_bad":
+        entry["sha256"] = "XY" * 32
+    elif trouble == "build_bad":
+        device.program_lock["codex"]["darwin-arm64"] = "https://x"
+    else:
+        content: bytes = {
+            "member_missing": tarball([("other", b"x")]),
+            "member_link": tarball([(member, None)]),
+            "archive_bad": b"not a tarball",
+            "no_answer": tarball([(member, b"")]),  # installed, but it does not answer with the pin's version
+            "unwritable": device.tarballs[url],
+        }[trouble]
+        device.tarballs[url] = content
+        entry["sha256"] = hashlib.sha256(content).hexdigest()
+        if trouble == "unwritable":
+            device.tools.write_text("a file where the directory belongs", encoding="utf-8")
+    assert main(device, "images", "--commit", NEW) == 4
+    assert device.lines[-1] == f"release.red phase=images reason={reason} exit=4"
+    assert current(device) == NEW
+    assert device.started == NEW
+    if trouble not in ("no_answer", "unwritable"):
+        assert not device.tools.exists()  # nothing installed
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW) == 0  # left to do: the release again finishes it
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep host=do" in stripped(device)
+
+
+def test_a_broken_program_login_on_the_host_is_installed_again(device: FakeDevice) -> None:
+    """The link points at the pin's build, but it does not answer with the pin: not current, installed again."""
+    with_workvms(device, "")
+    program_pin("darwin-arm64").binary(device.tools).write_bytes(b"")
+    assert main(device, "all", "--commit", NEW) == 0
+    assert f"release.host workvm=not_installed claude=current program=installed_{PROGRAM_VERSION}" in stripped(device)
+    assert program_link(device).read_bytes() == program_content("darwin-arm64")
+    # a link to another place (a program the device's owner put there) is replaced as well
+    other = device.tools / "elsewhere"
+    other.write_bytes(program_content("darwin-arm64"))
+    program_link(device).unlink()
+    program_link(device).symlink_to(other)
+    device.lines.clear()
+    assert main(device, "images", "--commit", NEW) == 0
+    assert f"release.host workvm=not_installed claude=current program=installed_{PROGRAM_VERSION}" in stripped(device)
+    assert os.readlink(program_link(device)) == str(program_pin("darwin-arm64").binary(device.tools))
+
+
+def test_the_program_login_pin_is_the_packages_and_the_goldens() -> None:
+    """The script reads the pin the package installs (`lock.json`), whose version is the golden's pin that the doctor
+    checks (`images/versions.json` `codex`), and puts it where the runner's default login command looks; its copies
+    of the installer's constants agree with the runner (it cannot import it)."""
+    lock = json.loads((ROOT / ru.PROGRAM_LOCK).read_text(encoding="utf-8"))[ru.PROGRAM]
+    versions = json.loads((ROOT / "images/versions.json").read_text(encoding="utf-8"))
+    assert lock["version"] == versions[ru.PROGRAM]
+    for build in ("darwin-arm64", "darwin-x86-64"):
+        assert ru.program_member(lock[build]["url"]) is not None
+        assert ru.DIGEST.fullmatch(lock[build]["sha256"])
+    assert Layout().host_tools == ru.HOST_TOOLS
+    assert Layout().program_login() == ru.HOST_TOOLS / "bin" / ru.PROGRAM
+    assert config.DEFAULT_OPENAI_LOGIN_ARGV[0] == str(ru.HOST_TOOLS / "bin" / ru.PROGRAM)
+    assert ru.ARCHITECTURES == hosttools.ARCHITECTURES
+    assert ru.MAX_TARBALL == hosttools.MAX_TARBALL
+    assert ru.PROGRAM == hosttools.PROGRAM
+    for url in (lock["darwin-arm64"]["url"], "https://x/a.tar.gz", "https://x/.tar.gz", "https://x/a.zip"):
+        assert ru.program_member(url) == hosttools.program_member(url)
+
+
+def test_the_real_download_takes_https_only_and_at_most_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Response(io.BytesIO):
+        def __enter__(self) -> Response:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            self.close()
+
+    opened: list[tuple[str, float]] = []
+
+    def urlopen(url: str, timeout: float) -> Response:
+        opened.append((url, timeout))
+        if "gone" in url:
+            raise OSError("unreachable")
+        return Response(b"x" * 10)
+
+    monkeypatch.setattr(ru.urllib.request, "urlopen", urlopen)
+    system = ru.System()
+    assert system.fetch("https://releases.example/a.tar.gz", 10) == b"x" * 10
+    assert opened == [("https://releases.example/a.tar.gz", ru.FETCH_TIMEOUT_S)]
+    for url, limit in (("https://releases.example/a.tar.gz", 9), ("https://gone.example/a", 10), ("http://x/a", 10)):
+        with pytest.raises(ru.Red) as red:
+            system.fetch(url, limit)
+        assert (red.value.reason, red.value.code) == ("program_download", ru.EXIT_IMAGES)
+    assert len(opened) == 3  # the `http` one is never opened
+    assert (system.machine(), system.system_name(), system.host_tools) == (
+        ru.platform.machine(),
+        ru.platform.system(),
+        ru.HOST_TOOLS,
+    )
 
 
 def test_a_host_step_follows_only_a_switched_runner(device: FakeDevice) -> None:
@@ -1471,7 +1764,7 @@ def test_a_failed_image_build_is_built_again_by_the_next_release(device: FakeDev
     # no further image after the failed build, but the host parts still follow the switched runner
     assert not any(call[-3:] == ["workvm", "image", "build"] for call in device.calls)
     assert device.installs == [["workvm", "install", "--runner-account", "runner", "--quota-gib", "400"]]
-    assert "release.host workvm=installed claude=current" in stripped(device)
+    assert "release.host workvm=installed claude=current program=current" in stripped(device)
     assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
     assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8"))["golden"] == OLD  # not recorded
     device.image_rc["image"] = 0
