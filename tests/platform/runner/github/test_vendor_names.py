@@ -17,7 +17,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import commit, ops, pulls, text_gate, vendor_names
+from agent_runner.github import commit, ops, pull_update, pulls, text_gate, vendor_names
 from agent_runner.github.client import GitHubClient, RateGate, TextRefused
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
@@ -295,6 +295,16 @@ def test_graphql_node_ids_are_no_text() -> None:
     assert found[0] == "query"
 
 
+def test_the_ready_mutation_of_auto_merge_is_judged_and_carries_no_text() -> None:
+    """Auto-merge's Ready step (`automerge.ready`) sends `pull_update.TO_READY` through `GitHubClient.graphql`, so
+    `OUTGOING` judges it as every `/graphql` write: its only variable is the node ID, which is no text."""
+    body = {"query": pull_update.TO_READY, "variables": {"id": f"PR_kw-{OP.lower()}_x9"}}
+    assert vendor_names.outgoing("POST", "/graphql", body) is None
+    found = vendor_names.outgoing("POST", "/graphql", {**body, "variables": {"id": "PR_1", "body": f"By {C}"}})
+    assert found is not None
+    assert found[0] == "variables"
+
+
 SOURCES = Path(__file__).resolve().parents[4] / "src" / "agent_runner"
 GITHUB_WRITERS = (SOURCES / "github", SOURCES / "ci")
 """The packages of `agent_runner` that write to GitHub."""
@@ -305,11 +315,13 @@ NO_TEXT = (
     re.compile(r"/repos/o/r/forks"),
     re.compile(r"/repos/o/r/merge-upstream"),
     re.compile(r"/repos/o/r/actions/runs/1/[^/]+"),
+    re.compile(r"/repos/o/r/actions/workflows/1/dispatches"),
     re.compile(r"/app/installations/1/access_tokens"),
     re.compile(r"/app-manifests/1/conversions"),
 )
 """The write requests of `agent_runner` that carry no text: file content, refs, forks, the new run of a workflow (an
-empty body), App tokens and the App's manifest."""
+empty body), the start of a workflow (auto-merge's `dispatch`: the default branch and the number `pr`), App tokens and
+the App's manifest."""
 
 
 def _sample(path: str) -> str:
