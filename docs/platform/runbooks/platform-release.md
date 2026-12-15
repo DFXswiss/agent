@@ -258,9 +258,9 @@ daemon's settings name; an image built or activated by hand ([golden-image-relea
 the record wrong - remove its entry, and the next release builds it.
 After the images, `images` takes the host parts
 along (the release command calls it only on devices the plan changes, `all` the same; each part checks itself, so a
-call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them) (`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
+call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them) (`release.host workvm=<installed|current|quota_missing|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
 `workvm install --runner-account <account> --quota-gib <AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB>` as root with the
-daemon's settings and the command of `current`, when the daemon's settings carry that quota and the installation's
+daemon's settings and the command of `current`, when the device has work VMs (below) and the installation's
 own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.workvm-installed` (it keeps what exists
 and adds what the release needs; its pf reload
 pauses the work VMs' internet for seconds, work-vms.md §3), and `npm install -g @anthropic-ai/claude-code@<V>` as
@@ -268,6 +268,8 @@ the administrator the release command signs in as (`sudo` names them), into the 
 there is not the pin `<V>` of the release's `images/versions.json` or, on a device of the legacy path (its login
 browser `<runner home>/ms-playwright` exists), when there is none - the plan then says `host=do` for that device
 alone; a stripped device without it stays without (`claude=absent`, rule E-62).
+A device has work VMs when the daemon's settings carry that quota or the volume of the slot homes is mounted at `/var/agent-workvm`; the release builds the work image on both.
+A device installed without the quota in its settings gets `workvm=quota_missing` and the red line `reason=workvm_quota_missing` (exit 4, after the other host parts): the release guesses no quota, so set it as [work-vms.md §3](work-vms.md#3-installation-root-runner-device) step 4 says and release again.
 Then, by the same rule as Claude Code (the second agent program's login runs only where the first program's login
 runs, decision A of the ADR-1027 amendment), that program's login program: on a stripped device without it nothing
 (`program=absent`, rule E-62; its doctor reports `program_login_cli` ok `stripped` there; a stripped device that
@@ -463,3 +465,6 @@ The daily backup and the organization exports
 - Line: `reason=image_golden_failed` / `image_workvm_failed`
   - Meaning: a build failed; the lines `release.images.<golden|workvm>.output <line>` before it are the last 40 lines of the build's own output (stdout, then stderr, each line cut to 400 characters), which name the error also of a build refused before its first Lima step
   - Action: the runner keeps the ready golden; the `output` lines, `image.log` (written only for a failed Lima step), [golden-image-release.md](golden-image-release.md)
+- Line: `reason=workvm_quota_missing` (exit 4)
+  - Meaning: the volume of the slot homes is mounted at `/var/agent-workvm`, but the daemon's settings lack `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`, so `workvm install` did not run; the work image was built
+  - Action: set the quota as [work-vms.md §3](work-vms.md#3-installation-root-runner-device) step 4 says (the quota of the existing volume), then release again

@@ -81,6 +81,8 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    - `agent-runner workvm firewall check` shows `ok=yes internet=yes`.
 4. Enable: set `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB=<q>` (the quota of step 2) in the runner's environment, then run
    `agent-runner service install` and restart the runner.
+   The runner serves work VMs also without it, but the release command then cannot run `workvm install`: it builds
+   the work image and ends red `workvm_quota_missing` until the setting is there.
    A device installed with a fixed number of accounts (e.g.
    4): run `workvm install` again; it adds the missing accounts.
 5. Build the work image as the runner account: `agent-runner workvm image build` (about 2 minutes).

@@ -145,6 +145,8 @@ class FakeDevice:
         """The clock time of every `launchctl bootout`."""
         self.image_rc = {"image": 0, "workvm": 0}
         self.image_output: dict[str, tuple[str, str]] = {}
+        self.mounts: set[Path] = set()
+        """The paths where a file system is mounted (`System.mounted`)."""
         """An image command (`image`, `workvm`) -> the stdout and stderr it prints."""
         self.diff_rc = 1
         self.fail: dict[str, int] = {}
@@ -262,6 +264,7 @@ class FakeDevice:
             machine=lambda: self.machine,
             system_name=lambda: "Darwin",
             host_tools=self.tools,
+            mounted=lambda path: path in self.mounts,
         )
 
     def fetch(self, url: str, limit: int) -> bytes:
@@ -876,6 +879,44 @@ def test_a_device_without_work_vms_installs_and_builds_none(device: FakeDevice) 
     assert main(device, "all", "--commit", OTHER) == 0
     assert device.installs == []
     assert "release.host workvm=not_installed claude=current program=current" in stripped(device)
+
+
+def test_a_device_installed_without_the_quota_setting_still_has_work_vms(device: FakeDevice) -> None:
+    """The volume of the slot homes is mounted but the daemon's settings lack the quota (the daemon serves work VMs
+    without it): the release builds the work image and names the missing quota red instead of passing the installation
+    by as `not_installed` release after release."""
+    with_workvms(device, "")
+    device.mounts.add(ru.WORKVM_HOME)
+    (device.base / ru.BUILT).write_text(json.dumps({"golden": OLD}), encoding="utf-8")  # never built by a release
+    (device.base / ru.WORKVM_INSTALLED).unlink()  # never installed by a release
+    assert main(device, "all", "--commit", NEW) == 4
+    assert f"release.plan commit={NEW[:12]} runner=switch golden=build workvm=build host=do" in stripped(device)
+    assert any(call[-3:] == ["workvm", "image", "build"] for call in device.calls)
+    assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": NEW, "workvm": NEW}
+    assert device.installs == []  # no quota is guessed
+    assert "release.host workvm=quota_missing claude=current program=current" in stripped(device)
+    assert device.lines[-1] == "release.red phase=all reason=workvm_quota_missing exit=4"
+    # with the quota set the next release installs it again
+    with_workvms(device)
+    device.lines.clear()
+    device.changes = {"runner": True, "golden": False, "workvm": False}
+    assert main(device, "all", "--commit", OTHER) == 0
+    assert device.installs == [["workvm", "install", "--runner-account", "runner", "--quota-gib", "400"]]
+    assert "release.host workvm=installed claude=current program=current" in stripped(device)
+
+
+def test_mounted_reads_the_device_of_a_path_and_its_parent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert ru.System().mounted(Path("/dev"))  # a file system of its own on Linux and macOS
+    assert not ru.mounted(tmp_path)
+    assert not ru.mounted(tmp_path / "missing")
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+        raise PermissionError(str(self))
+
+    monkeypatch.setattr(Path, "stat", stat)
+    with pytest.raises(ru.Red) as raised:
+        ru.mounted(tmp_path)
+    assert raised.value.reason == "workvm_volume_unreadable"
 
 
 @pytest.mark.parametrize(
