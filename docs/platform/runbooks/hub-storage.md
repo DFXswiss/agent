@@ -396,7 +396,8 @@ There is no operator step.
 
 **The rows go with migration `20261215011719_empty_six_archives`** (the owner's decision of 2026-12-15, verbatim: „löschen“; [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15).
 In the one transaction of `agent-hub migrate`, while the hub is stopped, it empties each of the six archives that holds a row by `TRUNCATE` and leaves an empty one untouched.
-For an archive with rows it disables exactly its trigger `<archive>_no_truncate`, truncates and enables that trigger always again; it fails unless every append-only trigger of the archives is enabled always afterwards.
+For an archive with rows it disables exactly its trigger `<archive>_no_truncate`, truncates and enables that trigger always again.
+It fails if an append-only trigger that exists on any `*_removed` table of the schema, the two object archives included, is not enabled always; it does not detect a missing trigger.
 The table keeps its catalog (columns, identity, index, triggers, owner, grants); the files of the heap, the TOAST table and every index go back to the file system at the commit, without `VACUUM FULL`.
 It locks only an archive with rows (ACCESS EXCLUSIVE) and reads one row of each archive to decide; it does not touch the copy triggers on the live tables, `context_object_removed`, `attachment_object_removed` or any other table.
 
@@ -410,6 +411,8 @@ It locks only an archive with rows (ACCESS EXCLUSIVE) and reads one row of each 
 - A reader that holds a lock on an archive during the migration (for example a backup still running) makes `agent-hub migrate` end with `failed lock` after 60 s (`LOCK_TIMEOUT_MS`), with nothing changed.
 
 Check before the release (read-only, with the new image): `agent-hub migrate --plan --list` lists `20261215011719` as pending; note `SELECT pg_size_pretty(pg_total_relation_size('hub.context_chunk_removed'));`, the same for the other five archives, and `SELECT pg_database_size(current_database());`.
+Check that every `*_removed` table has its two append-only triggers, enabled always, since the migration does not detect a missing one: `SELECT c.relname, count(t.oid) FILTER (WHERE t.tgenabled = 'A') AS enabled_always FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'hub' LEFT JOIN pg_trigger t ON t.tgrelid = c.oid AND t.tgname IN (c.relname || '_no_change', c.relname || '_no_truncate') WHERE c.relkind = 'r' AND c.relname LIKE '%\_removed' GROUP BY c.relname ORDER BY c.relname;` shows `2` for each of the eight archives; a table with less holds the release until its trigger is back and enabled always.
+The restore point the release takes before the migration is a physical copy of the whole database on the backup volume, the archives included: before a release that empties them, the backup volume needs free space of at least `pg_database_size(current_database())` (`df -h` of the backup volume).
 
 Check after the release: `agent-hub migrate --plan` shows nothing pending; each of the six archives holds no row right after it (then only what its copy trigger takes) and a few kB; `pg_database_size(current_database())` is about 54.7 GB smaller; `agent-hub audit verify` is green.
 Production applied `20261215011719_empty_six_archives` at 03:40 UTC on 2026-12-15, without `20261214164822_narrow_archives`: the emptied archives refill with the full-copy triggers (before about 8.8 GB a day, measured 2026-12-12 to 2026-12-14; measured on production in the night of 2026-12-15, 20 minutes after the emptying: 54 MB in `context_chunk_removed`, about 3.9 GB a day at night).
