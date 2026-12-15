@@ -22,9 +22,11 @@ def test_context_chunk_and_its_toast_have_fixed_vacuum_thresholds(store: Store) 
 
 
 def test_no_other_hub_table_carries_storage_parameters(store: Store) -> None:
-    """Only the checkpoint chunks turn over gigabytes; every other table keeps the server's defaults."""
+    """Only the checkpoint chunks turn over gigabytes, and only the routing's insert-only tables need their visibility
+    map current (migration 20261214231626_insert_vacuum_routing_tables); every other table keeps the server's
+    defaults."""
     rows = store.rows(
         "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relnamespace = 'hub'::regnamespace"
         " AND c.reloptions IS NOT NULL ORDER BY 1"
     )
-    assert [row[0] for row in rows] == ["context_chunk"]
+    assert [row[0] for row in rows] == ["audit", "context_chunk", "session_transition"]

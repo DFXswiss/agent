@@ -54,12 +54,18 @@ _RUN_START = (
 )
 """SQL over `hub.session s`: when its current run began - its first transition after the last one into a state that is
 not `INTERRUPTIBLE` (by order, so transitions of one moment keep theirs)."""
-_INTERRUPTS = (
-    "SELECT s.id, max(a.at) FROM hub.session s JOIN hub.audit a ON a.session_id = s.id"
-    " AND a.action = 'session.control' AND a.detail->>'action' = 'interrupt'"
-    f" WHERE s.id = ANY(%s::uuid[]) AND s.state = ANY(%s) AND a.at >= {_RUN_START}"
-    " GROUP BY s.id"
+INTERRUPTS_SQL = (
+    "SELECT s.id, i.at FROM hub.session s CROSS JOIN LATERAL (SELECT max(a.at) AS at FROM hub.audit a"
+    " WHERE a.session_id = s.id AND a.action = 'session.control' AND a.detail->>'action' = 'interrupt'"
+    f" AND a.at >= {_RUN_START}) i"
+    " WHERE s.id = ANY(%s::uuid[]) AND s.state = ANY(%s) AND i.at IS NOT NULL"
 )
+"""The statement of `pending_interrupts`: for each asked session in an `INTERRUPTIBLE` state the newest interrupt
+since its run began. The sub-select per session reads only that session's `session.control` rows through
+`audit_session_action` (migration `20261214164819_routing_indexes`), with the action a literal so a generic plan
+chooses the partial index too; a join of the sessions with hub.audit was planned generically as one read of every
+`session.control` row of the hub, a cost that grows with each control row ever written. Its parameters: the
+`INTERRUPTIBLE` states of `_RUN_START`, the session IDs, the `INTERRUPTIBLE` states of the session."""
 
 
 def pending_interrupts(connection: Connection, session_ids: Sequence[str]) -> dict[str, datetime]:
@@ -68,7 +74,7 @@ def pending_interrupts(connection: Connection, session_ids: Sequence[str]) -> di
     if not session_ids:
         return {}
     interruptible = list(INTERRUPTIBLE)
-    rows = connection.execute(_INTERRUPTS, (sorted(set(session_ids)), interruptible, interruptible)).fetchall()
+    rows = connection.execute(INTERRUPTS_SQL, (interruptible, sorted(set(session_ids)), interruptible)).fetchall()
     return {str(row[0]): row[1] for row in rows}
 
 

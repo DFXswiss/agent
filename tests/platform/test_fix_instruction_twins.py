@@ -1,0 +1,86 @@
+"""The three copies of the platform instruction "fix merge conflicts" v2 are one text (ADR-1088 section 9).
+
+The hub (`agent_hub/autofix/instruction.py`), the tool and the runner (`agent_runner/github/fix_instruction.py`) and the
+web (`web/src/core/pulls/instruction.ts`) each hold the text, because no package may import another's
+(`test_import_boundaries`). The two Python modules are byte-equal below their docstrings; the web's lines, version,
+shown characters and reason line are the same text. The E2E-65 spec, which asserts the prompt exactly, expects that text
+as well.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from agent_hub.autofix import instruction as hub
+from agent_runner.github import fix_instruction as runner
+
+ROOT = Path(__file__).resolve().parents[2]
+HUB = ROOT / "src/agent_hub/autofix/instruction.py"
+RUNNER = ROOT / "src/agent_runner/github/fix_instruction.py"
+WEB = ROOT / "web/src/core/pulls/instruction.ts"
+E2E_65 = ROOT / "e2e/platform/specs/e2e-65-fix-conflicts.spec.ts"
+JS_STRING = re.compile(r"'((?:\\.|[^'\\])*)'|\"((?:\\.|[^\"\\])*)\"|`((?:\\.|[^`\\])*)`")
+ORDER = "01930033-0000-7000-8000-000000001088"
+
+
+def _code(path: Path) -> bytes:
+    """The module below its docstring."""
+    source = path.read_bytes()
+    return source.split(b'"""\n', 1)[1]
+
+
+def _web(text: str) -> str:
+    return (
+        text.replace("\\'", "'")
+        .replace("${INSTRUCTION_VERSION}", str(hub.INSTRUCTION_VERSION))
+        .replace("${repo}", "{repo}")
+        .replace("${number}", "{number}")
+    )
+
+
+def test_the_hub_and_the_runner_hold_the_same_module() -> None:
+    assert _code(HUB) == _code(RUNNER)
+    assert (hub.INSTRUCTION, hub.REASON, hub.SHA_SHOWN, hub.INSTRUCTION_VERSION) == (
+        runner.INSTRUCTION,
+        runner.REASON,
+        runner.SHA_SHOWN,
+        runner.INSTRUCTION_VERSION,
+    )
+    made = {"base_ref": "develop", "base_sha": "a" * 40, "head_sha": "b" * 40, "order_id": ORDER}
+    assert hub.ordered("o/n", 7, **made) == runner.ordered("o/n", 7, **made)
+    assert hub.ordered("o/n", 7, **made).endswith(f"on head {'b' * 12} (order {ORDER}).")
+
+
+def test_the_web_holds_the_same_text() -> None:
+    source = WEB.read_text(encoding="utf-8")
+    version = re.search(r"export const INSTRUCTION_VERSION = (\d+);", source)
+    shown = re.search(r"export const SHORT_SHA = (\d+);", source)
+    assert version is not None
+    assert shown is not None
+    assert (int(version.group(1)), int(shown.group(1))) == (hub.INSTRUCTION_VERSION, hub.SHA_SHOWN)
+    array = source.split("return [", 1)[1].split("].join('\\n')", 1)[0]
+    lines = [_web(next(item for item in match.groups() if item is not None)) for match in JS_STRING.finditer(array)]
+    assert "\n".join(lines) == hub.INSTRUCTION
+    reason = source.split("function reasonLine", 1)[1].split("return `", 1)[1].split("`;", 1)[0]
+    web_reason = (
+        reason.replace("${reason.baseRef}", "{base_ref}")
+        .replace("${baseSha}", "{base_sha}")
+        .replace("${headSha}", "{head_sha}")
+        .replace("${reason.orderId}", "{order_id}")
+    )
+    assert web_reason == hub.REASON
+
+
+def test_the_e2e_65_spec_expects_the_same_text() -> None:
+    """E2E-65 asserts the prompt of "Fix conflicts" and `pr fix-conflicts` exactly (07-testing.md): its text is v2
+    without the reason line, and its version the hub's (defect 1 of Review 2 at 8d37cda)."""
+    source = E2E_65.read_text(encoding="utf-8")
+    version = re.search(r"const INSTRUCTION_VERSION = (\d+);", source)
+    assert version is not None
+    assert int(version.group(1)) == hub.INSTRUCTION_VERSION
+    array = source.split("const instruction = (repo: string, number: number): string =>", 1)[1]
+    array = array.split("[", 1)[1].split("].join('\\n')", 1)[0]
+    lines = [_web(next(item for item in match.groups() if item is not None)) for match in JS_STRING.finditer(array)]
+    assert "\n".join(lines) == hub.INSTRUCTION
+    assert "instruction_version: INSTRUCTION_VERSION," in source

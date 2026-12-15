@@ -19,8 +19,8 @@ import { pointKind, pointTime } from './preview';
 import type { ChartProps } from './types';
 
 /** A total of the hub (`ChartProps.totals`) as the chart writes its values; "–" where the hub sent none. */
-const totalOf = (value: number | undefined, format: (value: number) => string): string =>
-  value === undefined ? '–' : format(value);
+const totalOf = (value: number | null | undefined, format: (value: number) => string): string =>
+  typeof value === 'number' ? format(value) : '–';
 
 /** The most buckets of a chart range (30 and 90 days: 360). */
 export const TABLE_ROWS = 360;

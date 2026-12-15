@@ -307,6 +307,7 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): Two turns of a session; between them the guest's API process is restarted; a refused settings write from the page
   - Asserted outcomes: `request.refused` of the write after the rollback; the second turn shows `session.error credential_missing` in the chat and its answer; `event.append_batch` rows and no `event.append` of the session kinds; task and session runtime and the device reachable in the web
+  - Addendum of 2026-12-15 (ADR-063 section 4): no `event.append` of the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result` either; they are counted in `event.append_batch` rows
 - ID: E2E-48
   - Name: Work VM on request (KOR-29, ADR-059)
   - Topology: T1
@@ -441,7 +442,7 @@ and the agent tool.
   - Steps (summary): A task opens a pull request through the platform operations (checkout, branch, file, commit, push, `github.create_pull_request`) beside a foreign pull request seeded in the GitHub double; the base advances with a change conflicting with both (`POST /_double/commits`), the double keeps the first `mergeable` reads unknown; "Fix conflicts" in the task's "Pull requests" tab;
     the session calls `github.merge_base`, `github.commit` with `merge: true` while the markers are left, reads the file, writes it resolved, commits with `merge: true` and pushes; the foreign pull request is linked by pasting its address in the workgroup's "Pull requests" view;
     the paired agent runs `pr list --task --fresh`, `pr show`, `pr link` and `pr fix-conflicts` for it, which the same session resolves the same way after checking the foreign branch out
-  - Asserted outcomes: The tab shows "being checked" before "conflict", never "no conflict" first; the prompt is exactly the platform instruction v1 and its request holds the whole earlier turn with the same Claude session ID; the first merge commit is `rejected` `conflict_markers`;
+  - Asserted outcomes: The tab shows "being checked" before "conflict", never "no conflict" first; the prompt is exactly the platform instruction v2 without its reason line (ADR-1088 section 9) and its request holds the whole earlier turn with the same Claude session ID; the first merge commit is `rejected` `conflict_markers`;
     the branch points to a merge commit with the parents old head and base tip (git ID of the stored object), updated without force; the pull requests stay open and nothing merges them; "Conflicts fixed, branch updated" with the merge commit, then "no conflict";
     the tool lists both pull requests with origin and state, the existing link answers `created: false`, `pr fix-conflicts` sends the same instruction and the foreign branch gets its merge commit; the hub holds two links (device, person) with sealed bodies of fixed length; zero-knowledge scan green
 - ID: E2E-67

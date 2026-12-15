@@ -1,0 +1,12 @@
+{
+  "assignments": [
+    {
+      "subscription_id": "01a26000-0000-7000-8000-00000000000a",
+      "tier": "max_20x"
+    },
+    {
+      "subscription_id": "01a26000-0000-7000-8000-00000000000b",
+      "tier": null
+    }
+  ]
+}

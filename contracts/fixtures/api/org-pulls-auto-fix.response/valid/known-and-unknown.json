@@ -1,0 +1,24 @@
+{
+  "items": [
+    {
+      "pull": "dfxswiss/agent#1088",
+      "auto_fix": {
+        "setting": "on",
+        "effective": true,
+        "state": "handed",
+        "reason": null,
+        "last_ordered_at": "2026-12-14T10:02:00.000Z",
+        "order": {
+          "id": "01a273a5-3b0c-795f-b865-114dd154676f",
+          "state": "handed",
+          "at": "2026-12-14T10:02:00.000Z"
+        },
+        "step": null
+      }
+    },
+    {
+      "pull": "dfxswiss/api#7",
+      "auto_fix": null
+    }
+  ]
+}

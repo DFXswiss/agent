@@ -267,6 +267,7 @@ matched by its current workgroup.
   indexes without `CONCURRENTLY` (migrations run in a transaction): appends to `hub.audit`, `hub.operation` and
   `hub.session` wait while they are built – seconds at the current volume; the hub update is a short planned stop
   anyway.
+  Correction of 2026-12-14: a hub migration with the header `-- transaction: none` runs outside a transaction and may build an index with `CONCURRENTLY` (`agent_hub.db.migration_files`, migration `20261214164819_routing_indexes`).
 
 ## Specification and evidence
 - 03-api.md §4.6 (`POST /v1/tasks` `analysis`, task row `analysis`), §4.13 (built-in `analysis`, the refusal), §6.1

@@ -135,8 +135,8 @@ def test_post_stores_every_event_with_its_columns(scene: Scene, published: Memor
 def test_device_events_with_origin_and_hints_skip_the_author(scene: Scene, published: MemoryPublisher) -> None:
     task, session = scene.start_session()
     event = scene.session_event(scene.device, session)
-    params = scene.wg_event(scene.device, "operation.params", ref=new_id())
-    stored, second = scene.append(scene.device, event, params, origin_seqs=[7, 8])
+    error = scene.session_event(scene.device, session, "session.error")
+    stored, second = scene.append(scene.device, event, error, origin_seqs=[7, 8])
     assert second.scope_seq == 2
     assert (stored.scope_seq, stored.task_id, stored.session_id) == (1, task, session)
     assert stored.devices == frozenset({scene.other_device.id})

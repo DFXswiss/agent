@@ -260,6 +260,22 @@ def _row(table: str) -> dict[str, Any]:
             "by_number": 2,
             "found_at": NOW,
         },
+        # the monthly price of a subscription tier and the tier of a subscription (ADR-1164, migration
+        # 20261214135959_ai_value_settings)
+        "subscription_tier_price": {
+            "org_id": new(),
+            "tier": "pro",
+            "valid_from": NOW,
+            "monthly_price_micro_usd": 20_000_000,
+            "set_by": new(),
+        },
+        "subscription_tier_assignment": {
+            "org_id": new(),
+            "credential_id": new(),
+            "set_at": NOW,
+            "tier": "max_5x",
+            "set_by": new(),
+        },
         # what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)
         "merge_obligation": {
             "id": new(),

@@ -64,7 +64,15 @@ test('lists, filters, pages and verifies the audit rows of the org @R-7.6', asyn
   await page.getByTestId('audit.verify.run').click();
   const result = page.getByTestId('audit.verify.result');
   await expect(result).toHaveAttribute('data-ok', 'true');
-  await expect(result).toContainText('The audit chain is intact.');
+  // the hub answers what its job audit.verify verified and stored (ADR-1191): intact once every row is verified,
+  // before that "no broken row found so far" with the rows not verified yet
+  await expect(result).toHaveAttribute('data-state', /^(intact|pending)$/);
+  await expect(page.getByTestId('audit.verify.verdict')).toHaveText(
+    /^(The audit chain is intact\.|No broken row found so far; the hub has not verified every row yet\.)$/,
+  );
+  await expect(page.getByTestId('audit.verify.verified')).toBeVisible();
+  await expect(page.getByTestId('audit.verify.unverified')).toBeVisible();
+  await expect(page.getByTestId('audit.verify.swept')).toBeVisible();
   await expect(page.getByTestId('audit.verify.head')).toContainText(/Head: row \d+, hash [0-9a-f]{16}…/);
   await expect(page.getByTestId('audit.verify.checkpoint')).toBeVisible();
 });
