@@ -42,7 +42,10 @@ when any query text of its parsed body names a mutation off `WEB_MUTATIONS` or c
 text is parsed, whatever its raw text names, so a keyword in JSON escapes is read too -, or when one of its texts
 names the word `mutation` outside its body's query texts (`web_mutation`); the GraphQL API of another service
 (Linear's `/graphql`) is no such endpoint, so its mutations go out. The three names of the shapes above are refused
-in any text on any host and path either way.
+in any text on any host and path either way, also in the decoded strings and keys of a parsed body (`web_body`, so
+JSON escapes cannot hide them); on any GraphQL path of any host (`graphql_path`, such as `<api>/graphql` of a
+configured API) a body that does not parse as strict JSON or whose texts do not read to the end is refused, and on any
+path a body nested too deep (fail closed).
 - REST create: any write to the list of pull requests (`/repos/{o}/{r}/pulls`, `/repositories/{id}/pulls`) whose
   body does not ask for `draft: true` (GitHub opens a pull request without `draft` as ready). A new pull request of a
   task is never permitted (its head carries no review comment yet); the id of `/repos/{o}/{r}/pulls` is `release_key`
@@ -81,7 +84,6 @@ the block only. `AppGitHub.open_release` is the one caller (a test keeps it so).
 
 from __future__ import annotations
 
-import json
 import posixpath
 import re
 from collections.abc import Iterator, Mapping
@@ -415,27 +417,60 @@ def web_mutation(body: str, texts: list[str] | None, every: list[str]) -> bool:
     return any(_MUTATION_WORD in text.casefold() and text not in {*found, body} for text in every)
 
 
+def body_strings(value: object) -> Iterator[str]:
+    """Every key and every string of a parsed JSON body at any depth, decoded (walked without recursion)."""
+    stack: list[object] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, Mapping):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list | tuple):
+            stack.extend(item)
+
+
+def web_body(path: str, body: str, texts: list[str] | None) -> tuple[bool, object]:
+    """(refused, the parsed body or None) of the body of a `web.request` (module docstring, "The allowlist of
+    mutations"), fail closed: refused when it nests too deep to parse or deeper than `label_names.MAX_DEPTH`; on any
+    GraphQL path (`graphql_path`, any host) when it does not parse as strict JSON (`label_names.load`: no JSON, a key
+    twice, an integer too long) or its decoded texts do not read to the end (`texts` None); and on any path when a
+    decoded string or key of the parsed body names a mutation of the shapes (`names_ready`, `names_create`), so JSON
+    escapes cannot hide one. A body of another path that does not parse is None and judged as before."""
+    from agent_runner.github.label_names import load, too_deep  # noqa: PLC0415 - the client imports this module early
+
+    try:
+        parsed: object = load(body) if body.strip() else {}
+    except RecursionError:
+        return True, None  # nested too deep to parse
+    except ValueError:
+        parsed = None
+    if parsed is not None and too_deep(parsed):
+        return True, parsed
+    if graphql_path(path) and (parsed is None or texts is None):
+        return True, parsed
+    named = parsed is not None and any(names_ready(text) or names_create(text) for text in body_strings(parsed))
+    return named, parsed
+
+
 def web_refusal(
     method: str, path: str, body: str, texts: list[str] | None, query: str = "", *, host: str = ""
 ) -> str | None:
     """`MESSAGE` for a `web.request` of a shape (never permitted: a request with a vault item does not pass the Ready
     rule): `path` the decoded path of its URL, `body` its text, `texts` every decoded text of its body and query
     (`review_once.web_texts`; None when they do not decode to the end, then the raw body is judged), `host` the host of
-    its URL. On a GitHub GraphQL endpoint (`github_graphql`) a mutation off `WEB_MUTATIONS` is refused too, and so is
-    every body that cannot be read to the end (`web_mutation`, fail closed); on any other host and path only the names
-    of the shapes are."""
+    its URL. A body that cannot be read to the end is refused on any GraphQL path, a too deep one and one whose decoded
+    strings name a mutation of the shapes on any path (`web_body`); on a GitHub GraphQL endpoint (`github_graphql`) a
+    mutation off `WEB_MUTATIONS` is refused too (`web_mutation`); on any other host and path only the names of the
+    shapes are."""
     if method.upper() not in WRITES:
         return None
     every = [*(texts or []), body, path]  # the raw texts too, also when the decoded ones read
-    if any(names_ready(text) or names_create(text) for text in every):
+    if any(names_ready(text) or names_create(text) for text in every) or query_refusal(method, path, query):
         return MESSAGE
-    if query_refusal(method, path, query) is not None:
-        return MESSAGE
-    try:
-        parsed: Any = json.loads(body) if body.strip() else {}
-    except ValueError:
-        parsed = None
-    if github_graphql(host, path) and web_mutation(body, texts, every):
+    refused, parsed = web_body(path, body, texts)
+    if refused or (github_graphql(host, path) and web_mutation(body, texts, every)):
         return MESSAGE
     routes, escaped = pull_routes(path)
     if (routes or escaped) and not isinstance(parsed, Mapping):

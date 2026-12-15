@@ -1119,8 +1119,11 @@ def test_a_web_request_to_github_graphql_names_no_mutation_off_the_allowlist() -
     assert ready_shapes.github_graphql("api.linear.app", "/graphql") is False
     assert ready_shapes.github_graphql("api.github.com", "/x/graphql") is False
     assert ready_shapes.github_graphql("ghe.example", "/x/api/graphql") is False
-    assert ready_shapes.web_refusal("POST", "/graphql", json.dumps({"query": star}), None) is None
-    assert ready_shapes.web_refusal("POST", "/graphql", json.dumps({"query": star}), None, host=GH[8:]) is not None
+    starred = json.dumps({"query": star})
+    assert ready_shapes.web_refusal("POST", "/graphql", starred, [star]) is None
+    assert ready_shapes.web_refusal("POST", "/graphql", starred, [star], host=GH[8:]) is not None
+    # texts that do not read are refused on any GraphQL path (Review 2 at ce0262a7)
+    assert ready_shapes.web_refusal("POST", "/graphql", starred, None) is not None
     assert ready_shapes.web_mutation("{}", [], ["no word"]) is False
 
 
@@ -1159,9 +1162,13 @@ def test_a_github_graphql_body_that_does_not_read_or_hides_a_mutation_is_refused
         "",
     ):
         web.check(web_params("POST", endpoint, body))
-    # the same bodies off GitHub's GraphQL endpoints: only the names that open or ready a pull request are refused
-    for body in bodies[:4]:
-        web.check(web_params("POST", "https://api.linear.app/graphql", body))
+    # off GitHub's GraphQL endpoints (Review 2 at ce0262a7): a body that does not read to the end is refused on any
+    # GraphQL path, a mutation off the allowlist in a body that reads goes out
+    for body in bodies[:3]:
+        with pytest.raises(CheckFailed) as failed:
+            web.check(web_params("POST", "https://api.linear.app/graphql", body))
+        assert failed.value.code == "rights_denied", body
+    web.check(web_params("POST", "https://api.linear.app/graphql", bodies[3]))
     assert ready_shapes.web_mutation(escaped, [], [escaped]) is True
     assert ready_shapes.web_mutation(json.dumps({"query": "{ viewer { login } }"}), [], []) is False
     # Review 1 at c4d4716a: a body nested deeper than `label_names.MAX_DEPTH` is refused by its own depth, also when its
@@ -1173,3 +1180,43 @@ def test_a_github_graphql_body_that_does_not_read_or_hides_a_mutation_is_refused
     flat = json.dumps({"query": "query { viewer { login } }", "variables": {"x": shallow}})
     assert ready_shapes.web_mutation(deep, [], [deep]) is True
     assert ready_shapes.web_mutation(flat, [], [flat]) is False
+
+
+def test_a_web_body_that_does_not_parse_or_hides_a_name_in_escapes_is_refused() -> None:
+    """Review 2 at ce0262a7: a body nested too deep to parse is refused, not raised, on any path; on any GraphQL path
+    of any host - also one `github_graphql` does not know, as `client.graphql_url` builds it for a configured API - a
+    body that does not parse strictly is refused (an integer longer than Python reads, here beside the Ready mutation
+    in JSON escapes); and on any path the names that open or ready a pull request are judged on the decoded strings of
+    a parsed body, so JSON escapes hide none. A normal mutation of another service and a REST body that is no JSON
+    still pass."""
+    nested = "[" * 30_000 + "]" * 30_000
+    hidden = 'mutation { \\u006darkPullRequestReadyForReview(input: {pullRequestId: \\"PR_1\\"}) { clientMutationId } }'
+    huge = '{"query": "' + hidden + '", "n": ' + "9" * 5000 + "}"
+    escaped = '{"query": "' + hidden + '"}'
+    assert "markPullRequestReadyForReview" not in huge + escaped
+    refused = [
+        ("https://api.linear.app/graphql", nested),
+        (f"{GH}/repos/o/r/issues", nested),
+        ("https://api.example.com/v1/items", "[" * 70 + "]" * 70),  # parses, but deeper than MAX_DEPTH
+        ("https://ghe.example/graphql", huge),
+        ("https://api.linear.app/graphql", huge),
+        ("https://ghe.example/graphql", escaped),
+        ("https://api.linear.app/graphql", escaped),
+        ("https://api.example.com/v1/items", escaped),  # a REST path: the decoded name is refused too
+        ("https://api.example.com/v1/items", json.dumps({"k\\u0063reatePullRequest": 1}).replace("\\\\", "\\")),
+    ]
+    for url, body in refused:
+        with pytest.raises(CheckFailed) as failed:
+            web.check(web_params("POST", url, body))
+        assert failed.value.code == "rights_denied", (url, body[:80])
+    linear = 'mutation { commentCreate(input: {issueId: "I", body: "Looks good"}) { success } }'
+    for url, body in (
+        ("https://api.linear.app/graphql", json.dumps({"query": linear, "variables": {"n": 1}})),
+        ("https://ghe.example/graphql", json.dumps({"query": linear})),
+        ("https://api.example.com/v1/items", "name=x&n=" + "9" * 5000),  # no JSON on a REST path: judged as before
+        ("https://api.example.com/v1/items", json.dumps({"name": "x", "tags": [["a"]]})),
+    ):
+        web.check(web_params("POST", url, body))
+    assert ready_shapes.web_body("/graphql", nested, []) == (True, None)
+    assert ready_shapes.web_body("/v1/items", "name=x", ["name=x"]) == (False, None)
+    assert sorted(ready_shapes.body_strings({"a": ["b", {"c": 1}]})) == ["a", "b", "c"]

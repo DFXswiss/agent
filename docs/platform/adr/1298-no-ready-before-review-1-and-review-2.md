@@ -93,6 +93,10 @@ Why it passed:
    It also refuses the word `mutation` in a text outside its body's query texts, and a body whose queries do not read (Review 2 at `acc9a178` found a mutation that passed behind a variable still escaped after the decoding rounds).
    On every other host and path only the three names `createPullRequest`, `revertPullRequest` and `markPullRequestReadyForReview` are refused, in any text and any reading: another service's GraphQL API such as Linear's `/graphql`, and every REST write, also to GitHub's API.
    So Linear's `commentCreate` goes out, an issue comment about mutation testing goes out, and the REST checks of pull request paths are unchanged.
+   The three names are also judged on the decoded strings and keys of a parsed body, on any host and path, so JSON escapes cannot hide them (`ready_shapes.web_body`, Review 2 at `ce0262a7`).
+   On any GraphQL path of any host (`ready_shapes.graphql_path`, also `<api>/graphql` of a configured API that `github_graphql` does not know) a body that does not parse as strict JSON or whose decoded texts do not read to the end is refused, fail closed.
+   A body nested too deep to parse, or deeper than `label_names.MAX_DEPTH`, is refused on any path, never raised out of the formal check.
+   A body of another path that is no JSON, such as a form, is judged as before.
    The client keeps the allowlist on every GraphQL path (point 6): it talks only to GitHub.
    The hub's read-only reader of the core pull requests (`agent_hub.pulls.github_app`) refuses a query that names the mutation.
    The Ready step of auto-merge (ADR-695, `automerge.ready`, owner decision of 2026-12-14) marks a finished draft ready with the merge account when the hub orders it; the hub's order is no permit: the device runs this rule itself on the head it read (`ready_rule.check`) and sends the mutation only under the rule's permit (`ready_rule.permit`), as `pull_update.ready` does.
