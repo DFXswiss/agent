@@ -140,7 +140,7 @@ from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import app as github_app
-from agent_runner.github import dispatch_facts, identity, label_ci, ops, quota, reach, review_once
+from agent_runner.github import dispatch_facts, identity, label_ci, merge_release, ops, quota, reach, review_once
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import orders, policy
@@ -970,6 +970,7 @@ class Pipeline:
                         label_facts=label_ci.hub_takes_facts(self.env.desired),
                         review_facts=review_once.hub_takes_facts(self.env.desired),
                         mac_facts=register.hub_books_macs(self.env.desired),
+                        release_names=merge_release.release_names(self.env.desired),
                         github_api_url=self._github_api_url(),
                         dispatch_facts=dispatch_facts.hub_takes_facts(self.env.desired),
                     )

@@ -268,7 +268,7 @@ stays open in [KONZEPT part D](../KONZEPT.md#d-offen) until closed.
     the review runs A (quality and logic, model slot `first`) and B (slot `second`), each a child with the role `review` on the provider pinned for its slot, findings as pull-request line comments and the records as `A38-REVIEW:v1` comments, a new head starts a new run; zero findings on the current head, or on an earlier reviewed commit from which the current head differs only in `.md` files;
     CI green on this head; leave draft where the repository has no guard.
     The second review may come from configured team members instead of slot `second` (asked with `human.question`, answered on the platform).
-    **Merge stays human**: the mode never requests `github.merge`; a person may ask for one under the workgroup's merge criteria (ADR-094 §5), or switch on the mode `auto_merge` as well, under which the platform merges (ADR-695).
+    **The mode never merges**: it never requests `github.merge`; a person may ask for one under the workgroup's merge criteria (ADR-094 §5), and since the owner decision of 2026-12-14 the hub merges every finished pull request by default (ADR-695), unless a person set its link `off`, the opt-out.
     **Open difference:** the legacy slots pin providers of different vendors; the platform runs only Claude Code (ADR-021, [§4 Punkt 6](../KONZEPT.md#k-4-b6)), so both slots run Claude Code on different subscriptions until a second agent software is decided by the owner.
 - Mode: `orchestrator`
   - Complete means: The task's main session is the user's main orchestrator ([Idee 34](../KONZEPT.md#k-idee-34), ADR-082 §6); if it is not, the platform initiates that person's step "Make this session my main orchestrator" (E-05).

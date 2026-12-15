@@ -53,6 +53,7 @@ OPERATION_ERROR_CODES = frozenset(
         "label_forbidden",
         "review_duplicate",
         "vm_size_invalid",
+        "merge_release_base",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""

@@ -454,6 +454,11 @@
     "body": "A prepared merge is not pushed.",
     "action": "The AI pushes it."
   },
+  "merge_release_base": {
+    "title": "Releases are merged by a person",
+    "body": "The platform merges no pull request into staging or main and no release pull request from develop, staging or main, whatever its checks say.",
+    "action": "A person merges the release at GitHub."
+  },
   "merge_unsupported": {
     "title": "Not possible",
     "body": "Closed, merged or a fork.",

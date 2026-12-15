@@ -14,8 +14,8 @@
   answers once they finished (`get_checks`).
 - `github.merge` (pre-check and executor): the pull request is open, no draft and its head is `head_sha`
   (`merge_outdated` otherwise), its base branch is not protected by the workgroup (`branch_protected`), and the
-  workgroup's merge criteria and separation of duties hold (`reviews.criteria`, `rights_denied` with the sentence of
-  the first criterion not met), and the pull request's current title and text keep the binding rule of its
+  workgroup's merge criteria and separation of duties hold (`reviews.criteria`, `rights_denied` with the sentence
+  of the first criterion not met), and the pull request's current title and text keep the binding rule of its
   repository (`text_refusal`, `pull_text`, CONTRIBUTING.md "Pull request text": `rights_denied` with
   `comment_rules=<codes>` and the fix, also for a text edited on GitHub outside the platform; a rule or file list that
   does not read refuses), and the A38 review comments of exactly `head_sha` let it merge (`review_rule`, ADR-1153: on
@@ -55,6 +55,12 @@
   approvals the base's rules require (`refusal_text`), `409` (the head moved) `merge_outdated`. A company account's
   GitHub App merges a pull request whose changes reach below `.github/workflows/` with a token that holds
   `workflows: write` (`_app_widens`, `ops.widened_client`, ADR-681 section 2).
+  A release is refused by the hub, not here (`merge_release_base`, `agent_hub.operations.releases`, the pattern of
+  ADR-983): the pre-check reads the pull request's branches (`merge_release.branches_of`, kept in its data as
+  `BRANCHES`), the registration names the facts against the release branches the hub sends
+  (`merge_release.release_names`, `merge_release.release_facts`), and the
+  executor merges only while the branches right before the merge call are the ones the hub checked (`MOVED`,
+  `merge_outdated` otherwise, also without them).
 - `github.push` (`guarded_push`): with any merge rule of the workgroup a push onto the repository's default branch is
   refused (`branch_protected`): the default branch changes only through `github.merge`, so the rules cannot be bypassed.
 """
@@ -65,7 +71,7 @@ import asyncio
 import contextlib
 import re
 import weakref
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -86,6 +92,7 @@ from agent_runner.github import (
     review_rule,
 )
 from agent_runner.github.client import PER_PAGE, GitHubClient, GitHubError
+from agent_runner.github.merge_release import BRANCHES, branches_of
 from agent_runner.operations import drain
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
@@ -113,6 +120,10 @@ BAD_STATUSES = frozenset({"failure", "error"})
 OUTDATED = "The head of the pull request is no longer head_sha; read it again and decide on the new head."
 RETARGETED = "The base branch of the pull request changed while the merge waited; read it again and merge again."
 NOT_OPEN = "The pull request is not open, or it is a draft."
+MOVED = (
+    "The base or head branch of the pull request changed since the hub checked it; read it again and request the merge"
+    " again."
+)
 REFUSED = (
     "GitHub refused the merge ({method}) by its own rules: {message}. Read the pull request, its checks and the rules"
     " of its base branch."
@@ -156,6 +167,7 @@ async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
         "head_sha": ops.text(head.get("sha"), ops.SHA_RE),
         "base_ref": str(base.get("ref")),
         "title": str(data.get("title") or ""),
+        "branches": branches_of(data, repo),
     }
 
 
@@ -201,13 +213,16 @@ def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> 
     return "pending" if waiting else "success"
 
 
-async def checks_of(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]:
+async def checks_of(github: GitHubClient, repo: str, ref: str, *, suites: bool = False) -> dict[str, Any]:
     """The check runs and statuses of `ref` and their state, as `github.get_checks` answers them (a request per hundred
     check runs and one for the statuses; also the gate of `github.merge` and the `checks` of a brief
     `github.get_pull_request`). A commit can carry far more than a hundred check runs (every run of a workflow on
     `issue_comment` or `schedule` adds one to the default branch's tip, the head of its release pull request), so every
     page is read: a failed run on a later page must not leave the state `success`. The combined status is read with
-    `per_page` 100; a commit with more status contexts than it lists (`total_count`) is `truncated` (ADR-871)."""
+    `per_page` 100; a commit with more status contexts than it lists (`total_count`) is `truncated` (ADR-871).
+    `suites`: each run also names the ID of its check suite (`suite`, None when GitHub names none), for auto-merge's
+    reading of the runs of the trusted lifecycle's `ignored_workflows` (`automerge.ran_state`); the answer of
+    `github.get_checks` never carries it."""
     found_runs = await github.items(
         f"/repos/{repo}/commits/{ref}/check-runs", key="check_runs", max_pages=CHECKS_SHOWN // PER_PAGE
     )
@@ -219,7 +234,7 @@ async def checks_of(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]
         raise ops.invalid()
     total = combined.get("total_count")
     unseen = isinstance(total, int) and not isinstance(total, bool) and total > len(found_statuses)
-    runs = [
+    runs: list[dict[str, Any]] = [
         {
             "name": str(ops.obj(run).get("name"))[:NAME_LENGTH] or "check",
             "status": ops.text(ops.obj(run).get("status"), WORD_RE),
@@ -229,6 +244,11 @@ async def checks_of(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]
         }
         for run in found_runs
     ]
+    if suites:
+        for entry, raw in zip(runs, found_runs, strict=True):
+            found = ops.obj(raw).get("check_suite")
+            suite = found.get("id") if isinstance(found, dict) else None
+            entry["suite"] = suite if type(suite) is int else None
     statuses = [
         {
             "context": str(ops.obj(item).get("context"))[:NAME_LENGTH] or "default",
@@ -325,6 +345,28 @@ async def _read_checks(
     return found, sha, events.Since(before, events.sha_generation(context, repo, sha))
 
 
+async def _exact(
+    github: GitHubClient,
+    repo: str,
+    number: int,
+    head: str,
+    failure: Callable[..., Exception],
+    *,
+    expected: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """The pull request (`_pull`) when it is open and no draft (`merge_unsupported`) and its head is exactly `head`
+    (`merge_outdated`); with `expected` (the executor) also only while its branches are the ones the pre-check read and
+    the hub checked (`branches_of`; `merge_outdated` with `MOVED` otherwise, also without them)."""
+    pull = await _pull(github, repo, number)
+    if not pull["open"]:
+        raise failure("merge_unsupported", message=NOT_OPEN)
+    if pull["head_sha"] != head:
+        raise failure("merge_outdated", message=OUTDATED)
+    if expected is not None and dict(expected) != pull["branches"]:
+        raise failure("merge_outdated", message=MOVED)
+    return pull
+
+
 async def _decide(
     github: GitHubClient,
     *,
@@ -334,14 +376,15 @@ async def _decide(
     params: Any,
     failure: Callable[..., Exception],
     gate: Gate | None = None,
+    expected: Mapping[str, Any] | None = None,
+    read: dict[str, Any] | None = None,
 ) -> str:
-    """Every check of the merge (module docstring); the base branch. `failure` is the exception class to raise."""
+    """Every check of the merge (module docstring); the base branch. `failure` is the exception class to raise;
+    `expected`: the branches the hub checked (`_exact`); `read` takes the branches this read found."""
     repo, number, head = str(params["repo"]), int(params["number"]), str(params["head_sha"]).lower()
-    pull = await _pull(github, repo, number)
-    if not pull["open"]:
-        raise failure("merge_unsupported", message=NOT_OPEN)
-    if pull["head_sha"] != head:
-        raise failure("merge_outdated", message=OUTDATED)
+    pull = await _exact(github, repo, number, head, failure, expected=expected)
+    if read is not None:
+        read.update(pull["branches"])
     if protected(pull["base_ref"], settings.protected_branches):
         raise failure("branch_protected", message="The base branch of the pull request is protected.")
     wanted, separate = settings.merge_criteria, settings.separate_duties
@@ -803,9 +846,13 @@ async def text_refusal(github: GitHubClient, repo: str, number: int, failure: Ca
 
 
 async def merge_check(request: PrecheckRequest) -> PrecheckResult:
+    """The pre-check (module docstring); its data carries the pull request's branches (`BRANCHES`, `branches_of`): the
+    registration names the release facts from them (`release_facts`) and the executor compares them again right before
+    the merge call (`_exact`)."""
     repo, number = str(request.params["repo"]), int(request.params["number"])
     gate = gate_of(request.context, repo)
     reads = gate_reads(request.settings, gate, repo)
+    branches: dict[str, Any] = {}
     with app.reading(*reads):
         async with access.client(request) as github:
             try:
@@ -817,6 +864,7 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
                     params=request.params,
                     failure=CheckFailed,
                     gate=gate,
+                    read=branches,
                 )
                 refused = await migration_refusal(github, repo=repo, number=number, base_ref=base_ref)
                 await text_refusal(github, repo, number, CheckFailed)
@@ -832,7 +880,7 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
                 raise CheckFailed("upstream_error", message="GitHub could not be read for the merge.") from None
     if refused is not None:
         raise CheckFailed("merge_outdated", message=refused)
-    return PrecheckResult()
+    return PrecheckResult(data={BRANCHES: branches})
 
 
 async def _app_widens(github: GitHubClient, repo: str, number: int, head_sha: str) -> bool:
@@ -857,6 +905,7 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     async with contextlib.AsyncExitStack() as stack:
         stack.enter_context(app.reading(*reads))
         reader = await stack.enter_async_context(ops.data_client(ctx.context, ctx.operation, ctx.data))
+        expected = ctx.data.get(BRANCHES) or {}  # without the pre-check's branches nothing matches: no merge
 
         async def decide() -> str:
             found = await _decide(
@@ -867,6 +916,7 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
                 params=ctx.params,
                 failure=OperationFailed,
                 gate=gate,
+                expected=expected,
             )
             await text_refusal(reader, repo, number, OperationFailed)  # a text edited while the merge waited
             # the A38 reviews of exactly this head, read again right before the call (a Review 2 posted meanwhile)

@@ -55,7 +55,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
 from agent_hub.log.platform import CERTIFIED
 from agent_hub.models import dfx
-from agent_hub.platform import log as platform_log
+from agent_hub.orgs import logs as org_logs
 from agent_hub.platform.fleet import is_admin
 from agent_hub.platform.pause import OPERATOR_ROLES
 from agent_hub.requests import store as requests_store
@@ -82,7 +82,7 @@ class Retired:
 def owed(connection: Connection, root: bytes, device: UUID, kind: str, owner_org: UUID | None) -> dict[str, Any]:
     """What only a key holder can still do for the retired device (module docstring)."""
     if kind == "platform":
-        state = platform_log.state(connection, root)
+        state = org_logs.platform_state(connection, root)
         certified = state is not None and state.status(str(device)) == CERTIFIED
         return {"platform_decertify": certified, "org_removal": []}
     member = connection.execute(

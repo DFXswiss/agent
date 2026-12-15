@@ -15,9 +15,10 @@ Per bucket the rollup keeps
 The samples of a work VM that did not run (`RAN`) are left out: a bucket with only such samples has no rollup.
 
 `roll_up` is one pass of the job (`agent_hub.monitoring.jobs`), in one transaction: it locks the cursor row (one pass
-at a time across hub processes), recomputes from the raw rows every bucket touched by a sample received since the
-cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the table), moves the cursor to
-the start of its transaction and prunes raw rows older than 7 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
+at a time across hub processes), recomputes from the raw rows every bucket touched by a sample that counts (`RAN`)
+received since the cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the
+table), moves the cursor to its start - the `statement_timestamp()` of a statement it runs once it holds the lock
+(`STARTED`) - and prunes raw rows older than 7 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
 short steps) and rollups older than 90 days. A pruned rollup moves to `hub.metric_rollup_removed` (rule E-66,
 migration `20261210092541_removed_archives`); of the pruned raw samples only those no rollup took in move to
 `hub.metric_sample_removed` (`RAN` false, or received after the newest sample the rollup of their bucket took in under
@@ -184,17 +185,25 @@ _UPDATED = ("device_id", "samples", *_COLUMNS, "reachable", "state", "received_t
 bound (`TAKEN_IN_THROUGH`; migration `20261214164822_narrow_archives`): the archive trigger of `metric_sample` copies a
 deleted sample unless it counts (`RAN`) and was received no later than that - a sample that arrived after its bucket's
 rollup became final reached no rollup and is kept."""
+LOCK = "SELECT 1 FROM hub.metric_rollup_cursor WHERE id = 1 FOR UPDATE"
+"""The cursor's lock: one pass at a time across hub processes."""
+STARTED = "SELECT statement_timestamp()"
+"""The start of a pass, read in a statement after `LOCK` returned: PostgreSQL does not hand the cursor row to waiting
+passes in the order their locking statements began, but a statement that begins once the lock is held begins after the
+pass that held it committed, so the start is later than the cursor that pass left. A cursor ahead of the database's
+clock (a clock stepped back) is replaced by the clock, as before #1279."""
 TAKEN_IN_THROUGH = "least(max(s.received_at), %(started)s - make_interval(secs => %(late)s))"
 """`received_through` of a rollup the pass writes: the newest `received_at` it took in, but at most the pass's start
-minus `LATE_COMMIT_SECONDS`. `received_at` is the start of the inserting transaction, not its commit: a sample whose
-transaction started before the newest one the pass read but committed after the pass is not in the rollup, and only
-below this bound does the pass assume, as its cursor does, that every transaction has committed. A sample received
-later counts as not taken in until a later pass raises the bound; if its bucket is final by then, it is copied."""
+(`STARTED`) minus `LATE_COMMIT_SECONDS`. `received_at` is the start of the inserting transaction, not its commit: a
+sample whose transaction started before the newest one the pass read but committed after the pass is not in the
+rollup, and only below this bound does the pass assume, as its cursor does, that every transaction has committed. A
+sample received later counts as not taken in until a later pass raises the bound; if its bucket is final by then, it is
+copied."""
 ROLLUP = (
-    "WITH touched AS (SELECT DISTINCT entity_kind, entity_id,"
-    " to_timestamp(floor(extract(epoch FROM ts) / 300) * 300) AS bucket"
-    " FROM hub.metric_sample WHERE received_at > (SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1)"
-    " - make_interval(secs => %(late)s))"
+    "WITH touched AS (SELECT DISTINCT n.entity_kind, n.entity_id,"
+    " to_timestamp(floor(extract(epoch FROM n.ts) / 300) * 300) AS bucket"
+    " FROM hub.metric_sample n WHERE n.received_at > (SELECT received_through FROM hub.metric_rollup_cursor"
+    f" WHERE id = 1) - make_interval(secs => %(late)s) AND {ran('n')})"
     f" INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, {', '.join(_UPDATED)})"
     " SELECT s.entity_kind, s.entity_id, t.bucket, (array_agg(s.device_id ORDER BY s.ts DESC))[1], count(*),"
     f" {', '.join(_VALUES)},"
@@ -208,6 +217,14 @@ ROLLUP = (
     f" {', '.join(f'{name} = EXCLUDED.{name}' for name in _UPDATED)}"
     " WHERE hub.metric_rollup.ts >= %(complete)s"
 )
+"""Only a sample that counts (`RAN`) touches its bucket: the rollup takes in only such samples, so a sample that
+does not count changes no rollup. A rollup the pass builds after a sample of its bucket was pruned therefore took in a
+counted sample received after the cursor less `LATE_COMMIT_SECONDS`, and the pass's start (`STARTED`) is not before
+that cursor, which is the start of the pruning pass or later; so its `received_through` is later than that pruned
+sample's `removed_at` less `LATE_COMMIT_SECONDS` (`agent_hub.storage.classes._BUILT_BEFORE`). Before #1279 a
+sample of a stopped work VM touched its bucket too and could make the pass build a rollup of a bucket without one from
+older counted samples still raw in it, which `sample-archive` then took as the rollup that took in an archived sample of
+that bucket."""
 
 
 SAMPLE_SECONDS = 15
@@ -380,7 +397,8 @@ COARSE_FILL = (
     f" GROUP BY r.entity_kind, r.entity_id, t.bucket{_COARSE_UPSERT}"
     " WHERE hub.metric_rollup_2h.ts >= %(kept)s"
 )
-"""Recompute the two-hour buckets touched by the samples received since the cursor (the rule of `ROLLUP`). A row is
+"""Recompute the two-hour buckets touched by any sample received since the cursor, counted or not (the cursor rule of
+`ROLLUP`, without its `RAN` filter: a recompute from unchanged rollups writes the same sums). A row is
 replaced only while every 5-minute rollup of its bucket is still in the live table (bucket start within
 `ROLLUP_RETENTION`): a late sample of an older bucket would otherwise replace the complete sums by those of the rollups
 that are left."""
@@ -471,7 +489,8 @@ USAGE_ENTITY_FILL = _USAGE_ENTITY.format(
     f" AND r.entity_id = t.entity_id AND r.ts = t.bucket WHERE {_MEASURED}",
     owners=owners("e"),
 )
-"""`_USAGE_ENTITY` for the buckets touched by the samples received since the cursor (the rule of `ROLLUP`)."""
+"""`_USAGE_ENTITY` for the buckets touched by any sample received since the cursor, counted or not (the cursor rule of
+`ROLLUP`, without its `RAN` filter: a bucket's rollup is merged again as it is)."""
 USAGE_ENTITY_RANGE = _USAGE_ENTITY.format(
     rows=f"SELECT r.entity_kind, r.entity_id, r.ts FROM hub.metric_rollup r WHERE {_MEASURED}"
     " AND r.ts >= %(since)s AND r.ts < %(before)s",
@@ -667,10 +686,10 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
             "INSERT INTO hub.metric_rollup_cursor (id, received_through) VALUES (1, '1970-01-01T00:00:00Z')"
             " ON CONFLICT (id) DO NOTHING"
         )
-        started = connection.execute(
-            "SELECT statement_timestamp() FROM hub.metric_rollup_cursor WHERE id = 1 FOR UPDATE"
-        ).fetchone()
-        assert started is not None  # the row exists: inserted above or by migration 0005
+        locked = connection.execute(LOCK).fetchone()
+        assert locked is not None  # the row exists: inserted above or by migration 0005
+        started = connection.execute(STARTED).fetchone()
+        assert started is not None  # a SELECT without FROM returns one row
         complete = now - RAW_RETENTION
         bounds = {"late": LATE_COMMIT_SECONDS, "complete": complete, "started": started[0]}
         rolled = connection.execute(ROLLUP, bounds).rowcount
