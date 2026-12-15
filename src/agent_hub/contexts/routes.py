@@ -59,6 +59,7 @@ from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import core_repos, tasks
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import obligations
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -484,6 +485,7 @@ def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) ->
         found["watch"] = watch.watches(connection, wg, [(epoch, tag)], now=now).get((epoch, tag))
         found["untold"] = watch.untold(connection, wg, [(epoch, tag)], now=now, online_seconds=online).get((epoch, tag))
         found["auto_merge"] = automerge.views(connection, wg, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
+        found["obligation"] = obligations.views(connection, wg, [(epoch, tag)])[(epoch, tag)]  # ADR-1153 decision 8
         return found
 
 

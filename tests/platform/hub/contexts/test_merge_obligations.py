@@ -126,6 +126,31 @@ def test_one_report_of_several_tasks_opens_each_tasks_obligation(checkpoints: Ch
     assert {entry["task"]["task_id"] for entry in body["items"] if entry["found"]} == {first, second}
 
 
+def test_the_single_read_and_the_involvement_read_name_the_obligation(checkpoints: Checkpoints) -> None:
+    """ADR-1153 decision 8: what a merge left open is shown where `pr show` and the web read one link - the single read
+    `GET .../pr-links/{epoch}/{tag}` and the link of the involvement read (`GET .../pr-involvement/{epoch}/{tag}`, each
+    place of `GET /v1/me/pr-involvement`) - as in the rows of the list; null for a link without one."""
+    _task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    assert link(checkpoints, session, tag=OTHER)[0] == 200
+    report(checkpoints, merged(session, review2="missing"), merged(session, tag=OTHER))
+    browser, wg = checkpoints.scene.reader.browser, checkpoints.scene.wg
+    [row] = [entry for entry in listed(checkpoints) if entry["tag"] == TAG]
+    owed = row["obligation"]
+    assert owed["state"] == "review"
+
+    def read(path: str, **params: str) -> dict[str, Any]:
+        status, body = error(browser.get(path, params=params))
+        assert status == 200, body
+        return dict(body)
+
+    assert read(f"/v1/workgroups/{wg}/pr-links/1/{TAG}")["obligation"] == owed
+    assert read(f"/v1/workgroups/{wg}/pr-links/1/{OTHER}")["obligation"] is None
+    assert read(f"/v1/workgroups/{wg}/pr-involvement/1/{TAG}")["link"]["obligation"] == owed
+    places = read("/v1/me/pr-involvement", at=f"{wg}.1.{TAG}")["places"]
+    assert [place["answer"]["link"]["obligation"] for place in places] == [owed]
+
+
 def test_a_review_2_defect_needs_a_merged_fix_pull_request_of_the_task(checkpoints: Checkpoints) -> None:
     """#1103: merged with an open Review 2 defect. The review is there, the fix is pending ("merged, fix pending")
     until a later pull request of the task merges - also when a newer Review 2 of the merged head says clean."""

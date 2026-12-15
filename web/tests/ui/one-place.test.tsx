@@ -613,6 +613,15 @@ const SUB_PAGES: Readonly<
   // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters
   '/o/:org/pulls/all': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
   '/o/:org/w/:wg/pulls/all': { landing: '/o/:org/w/:wg/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  // the merged pull requests whose reviews or fixes are pending (ADR-1153), which the open list never holds
+  '/o/:org/pulls/obligations': {
+    landing: '/o/:org/pulls',
+    module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
+  },
+  '/o/:org/w/:wg/pulls/obligations': {
+    landing: '/o/:org/w/:wg/pulls',
+    module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
+  },
   // milestones (ADR-1049 section 9): every milestone, and the three lists of one milestone
   '/o/:org/milestones/all': {
     landing: '/o/:org/milestones',

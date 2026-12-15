@@ -87,6 +87,9 @@ Why they passed:
    `docs/platform/runner-logic-inventory.md` records both modules with what they do.
 8. **Visible.**
    `GET /v1/workgroups/{wg}/pr-links` shows each link's obligation (state, opening time, fix pull request), and `?state=obligation` lists the open ones.
+   The single read `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` and the link of the involvement read (`GET …/pr-involvement/{epoch}/{tag}`, `GET /v1/me/pr-involvement`) carry it too, so `pr show` names it.
+   A merged pull request is no open pull request, so the open list (`state=open`), its counts and its index stay as they are; the open obligations are their own list instead.
+   The web page "Pull requests" of a workgroup leads to the sub-page "Merged, reviews or fixes pending" (`/o/:org/pulls/obligations`, `/o/:org/w/:wg/pulls/obligations`), and `agent-platform pr list --obligations` lists them, both from `?state=obligation`.
 9. **No feature switch.**
    This is a fix of the enforcement of an existing rule.
 10. **The light checks of every merge** (`agent_runner.github.checks_rule`, follow-up of 2026-12-14).
