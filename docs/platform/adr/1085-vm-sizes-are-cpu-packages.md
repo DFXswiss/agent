@@ -429,3 +429,26 @@ The rows of [KONZEPT part D](../KONZEPT.md#d-offen) name these points.
 ## Deviation from DESIGN.md
 
 None.
+
+## Addendum 2026-12-15: sessions of an older guest
+
+The deploy order above assumed that the guest changes with the runner.
+It did not: the golden image build failed since this change (#1283 fixes it), so every session VM still ran a guest without the contract change `ADR-1085-vm-cpus`.
+Such a guest cannot name cores: its `workvm_exec` and `workvm_browse` have no `cpus`, its `workvm.request` and `test.run` offer only `size` (`standard`, `large`, `xlarge`), and its harness rules promise "without a declaration you get standard (4 CPU / 8 GiB)".
+Two failures followed in production.
+
+1. Every work VM start of such a session without a resource declaration ended `cores missing`, a refusal the session cannot fix (task 01a27997, the owner's report of 2026-12-15).
+2. A `workvm.request` with `size` stayed `pending` for good: the runner refused it with `vm_size_invalid` (`checks._size_check`), and the guest refused that answer.
+   The operation error codes of its contracts have no `vm_size_invalid`, and `guest_features.answer_for` had no older form for it.
+   The hub recorded the operation `rejected` while the session waited (operation 01a27998-181c-7a29-a5e4-90dfeda03181, and 01a27999-c017-749a-9353-fde3ffdad4b5 on a device with 45 of 59 slots free).
+
+Decision, a transition rule for guests without `ADR-1085-vm-cpus` only (`agent_runner.subagents.guest_features.VM_CPUS`):
+
+- The runner gives such a guest `vm_size_invalid` as `params_invalid` with the same message, in the operation answer, `get_operation`, `list_operations` and `list_workgroup_operations` (`without_size_codes`, `code_for`), like every other code a guest's contracts lack; every refusal of a size reaches the session at once.
+- Its former size name is judged as the cores of that name in the device class's `legacy_names` (D4, D15: `standard` 4, `large` 8, `xlarge` 12 on M6 and 16 on M5) before the formal checks (`operations.pipeline._sized_params`, `vm_size.older_guest_params`); a name the class does not hold stays `vm_size_invalid` (`size names are gone`).
+- A new work VM, implicit start or test run of such a session that neither its request nor a resource declaration sizes gets the former default size `standard` of the device's class, 4 cores (`vm_size.former_default`); this default never replaces a VM the scope already has, so it never enlarges anything.
+- A guest with `ADR-1085-vm-cpus` keeps D1, D2 and D8 unchanged: no size name, no default, `cores missing` stays its refusal.
+
+This is no fallback of a device's own (ADR-820): it is the translation of an older guest contract, as `guest_features` translates every other one, and the sizes come from the catalogue's `legacy_names`.
+The rule ends with the last golden whose guest lacks the change: once every device runs a golden of #1283 or later, no session reaches it.
+The owner's rule E-84 forbids a default for a request; this transition keeps the promise of the older guests' own harness rules until their goldens are gone, and the owner confirms or withdraws it with this pull request.

@@ -6,7 +6,10 @@ the VMs of both warm pools - has N cores, N a size of the table of the device's 
 row of the table (`catalogue`, read from the one catalogue `contracts/vm/packages.json` the runner ships, a byte copy a
 test compares with it). A size name (`standard`, `large`, `xlarge`) is no input any more: it is read only from stored
 history, from an older device configuration and, during the transition, from the CI file of a repository
-(`from_old_name`, by the class's `legacy_names`).
+(`from_old_name`, by the class's `legacy_names`). The one exception is a session whose guest is older than the cores
+(no contract change `ADR-1085-vm-cpus`, ADR-1085 addendum of 2026-12-15): its contract can name no cores, so its
+former size name is mapped by the class's `legacy_names` (`older_guest_params`) and a new work VM it names no size for
+gets the former default size (`former_default`) instead of a refusal the session cannot fix.
 
 Every invalid or missing size is the one error `vm_size_invalid` (`VmSizeInvalid`), whose message starts with
 `SENTENCE` and ends with one short reason (`CORES_MISSING`, `not_offered`, `memory_not_following`, `name_gone`,
@@ -291,6 +294,34 @@ def from_old_name(name: str, vm_class: str = DEFAULT_CLASS) -> int:
     if found is None:
         raise VmSizeInvalid(name_gone(name))
     return found
+
+
+FORMER_DEFAULT_NAME = "standard"
+"""The size a VM got before the packages when a request named none (13-work-vm.md section 2 then): what the harness
+rules of a guest without the contract change `ADR-1085-vm-cpus` still promise (`former_default`)."""
+
+
+def former_default(vm_class: str = DEFAULT_CLASS) -> int:
+    """The cores of the former default size in the class (`legacy_names`, 4 in M6 and M5): the size of a new work VM
+    of a session whose guest cannot name cores (no `cpus` in its tools and operations) where neither its request nor a
+    resource declaration names any (ADR-1085 addendum of 2026-12-15). Never used for a guest that can name them."""
+    return CLASSES[vm_class].legacy_names[FORMER_DEFAULT_NAME]
+
+
+def older_guest_params(params: Mapping[str, object], vm_class: str = DEFAULT_CLASS) -> dict[str, object]:
+    """The parameters of a `workvm.request` or `test.run` of a guest without the contract change `ADR-1085-vm-cpus`:
+    its former size name `size` (`standard`, `large`, `xlarge`, the only sizes its contract offers) becomes the cores of
+    that name in the device's class (`from_old_name`), a `cpus` it names stays; a value that is no former size name of
+    the class is `VmSizeInvalid` (ADR-1085 addendum of 2026-12-15). Parameters without `size` stay as they are."""
+    out = {key: value for key, value in params.items() if key != "size"}
+    if "size" not in params:
+        return out
+    name = params["size"]
+    if not isinstance(name, str):
+        raise VmSizeInvalid(name_gone(name))
+    cores = from_old_name(name, vm_class)
+    out.setdefault("cpus", cores)
+    return out
 
 
 def history_cpus(name: str) -> int:

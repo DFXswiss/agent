@@ -1683,7 +1683,9 @@ def test_guest_texts() -> None:
     ],
 )
 def test_a_request_without_valid_cores_is_vm_size_invalid(world: World, params: dict[str, Any], reason: str) -> None:
-    """Every request names the cores of its VM (no default size, `vm_size`); nothing starts otherwise."""
+    """Every request of a guest that can name cores names the cores of its VM (no default size, `vm_size`); nothing
+    starts otherwise."""
+    sized_guest(world)
 
     async def body(vms: WorkVms) -> OperationFailed:
         with pytest.raises(OperationFailed) as caught:
@@ -1722,8 +1724,9 @@ def test_every_size_the_device_gives_is_started_with_twice_its_cores_in_ram(worl
 def test_a_call_that_must_start_a_vm_names_its_cores(
     world: World, tool: str, arguments: dict[str, Any], cores: dict[str, Any], reason: str
 ) -> None:
-    """D8 of the sizes in cores: an implicit start without `cpus` and without a declaration starts nothing - the tool
-    error `vm_size_invalid`, never a silent default size."""
+    """D8 of the sizes in cores: an implicit start of a guest that can name cores without `cpus` and without a
+    declaration starts nothing - the tool error `vm_size_invalid`, never a silent default size."""
+    sized_guest(world)
 
     async def body(vms: WorkVms) -> CallFailed:
         with pytest.raises(CallFailed) as caught:
@@ -1736,6 +1739,51 @@ def test_a_call_that_must_start_a_vm_names_its_cores(
     assert manager_module.TOOL_SIZE_ERROR == "params_invalid"
     assert rows(world) == []
     assert world.started == []
+
+
+def sized_guest(world: World) -> None:
+    """The session's VM (`kit.VM_ID`) runs a guest with the contract change of the cores (`guest_features.VM_CPUS`)."""
+    guest_version(world, "1.0.0")
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        conn.execute("UPDATE runner.golden SET guest_changes = %s WHERE version = 'g1'", (["ADR-1085-vm-cpus"],))
+
+
+@pytest.mark.parametrize("scope", [{}, {"scope": "session"}])
+def test_a_request_of_an_older_guest_without_cores_gets_the_former_default_size(
+    world: World, scope: dict[str, Any]
+) -> None:
+    """ADR-1085 addendum of 2026-12-15: a guest without the cores (its golden predates `ADR-1085-vm-cpus`) cannot name
+    them; its request without a size gets the former default size of the device's class (4 cores), never `cores
+    missing`."""
+    guest_version(world, "0.40.0")
+    result = world.run(lambda vms: vms.request(session(), scope))
+    assert (result["cpus"], result["memory_mib"]) == (4, 8192)
+    assert vm_size.former_default(vm_size.M6) == vm_size.former_default(vm_size.M5) == 4
+
+
+def test_the_former_default_size_never_replaces_a_smaller_vm_of_the_scope(world: World) -> None:
+    """The former default size of an older guest is no request for more cores: a VM the scope has stays as it is."""
+    sized_guest(world)
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any]]:
+        first = await request(vms, {"cpus": 2})
+        with psycopg.connect(world.dsn, autocommit=True) as conn:  # the same VM, now of an older guest
+            conn.execute("UPDATE runner.golden SET guest_changes = '{}' WHERE version = 'g1'")
+        return first, await vms.request(session(), {})
+
+    first, again = world.run(body)
+    assert (again["workvm_id"], again["cpus"], again["created"]) == (first["workvm_id"], 2, False)
+    assert len(rows(world)) == 1
+
+
+def test_a_call_of_an_older_guest_without_cores_starts_the_former_default_size(world: World) -> None:
+    """The implicit start of a guest without the cores and without a declaration starts a VM of the former default size
+    (4 cores) instead of the refusal `cores missing` its session cannot fix (ADR-1085 addendum of 2026-12-15)."""
+    guest_version(world, "0.40.0")
+    result = world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"}))
+    assert result["state"] == "running"
+    [sets] = world.sets.values()
+    assert sets[:2] == [".cpus=4", '.memory="8GiB"']
 
 
 def test_a_call_without_cores_runs_on_the_vm_the_scope_has(world: World) -> None:

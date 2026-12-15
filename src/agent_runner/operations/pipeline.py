@@ -16,7 +16,9 @@
    resolves the identity the operation acts with, `github.identity`) and the attribution (`register.attribution`: the
    identity of a `subagent.request`). The guest's `local_check:"rejected"` skips them: its error is binding. The
    acting user of the turn (`operation.actor_id`) is only named in the audit (`triggered_by`); an operation without one
-   is checked and run like any other.
+   is checked and run like any other. A former size name (`size`) of a `workvm.request` or `test.run` of a guest
+   without `guest_features.VM_CPUS` is judged as the cores of that name in the device's class (`_sized_params`,
+   ADR-1085 addendum of 2026-12-15).
 
 0. **A move** (ADR-631, `sessions.moving`): an operation the gate of a cut decision or the leaving mark of a released
    session refused when it was recorded (`operations.journal`), or that the pipeline takes up while the task's gate is
@@ -134,7 +136,7 @@ from typing import Any
 
 import psycopg
 
-from agent_runner import registry
+from agent_runner import registry, vm_size
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
@@ -548,7 +550,7 @@ class Pipeline:
             )
         request = checks.CheckRequest(
             op_type=op.type,
-            params=op.params,
+            params=await self._sized_params(op),
             session=session,
             settings=current,
             catalog=env.catalog,
@@ -576,6 +578,22 @@ class Pipeline:
         noted = await register.attribution(env.context, session, op, params)
         asked = self._child_model(op, params)
         return {"params": params, "dedupe": dict(found.dedupe), "data": {**profiled, **noted, **asked, **found.data}}
+
+    async def _sized_params(self, op: Operation) -> Mapping[str, Any]:
+        """The parameters the formal checks judge: those of the request, except a former size name (`size`) of a
+        `workvm.request` or `test.run` from a guest without `guest_features.VM_CPUS`, whose contract offers only the
+        size names - it becomes the cores of that name in the device's class (`vm_size.older_guest_params`, ADR-1085
+        addendum of 2026-12-15); a name the class does not hold is `vm_size_invalid` on `/params/size`, which such a
+        guest gets as `params_invalid` (`guest_features.answer_for`)."""
+        if op.type not in checks.SIZED or "size" not in op.params:
+            return op.params
+        if await guest_features.current_guest(self.env.db, op.vm_id, guest_features.VM_CPUS):
+            return op.params
+        vm_class = str(getattr(getattr(self.env.context, "config", None), "vm_class", vm_size.DEFAULT_CLASS))
+        try:
+            return vm_size.older_guest_params(op.params, vm_class)
+        except vm_size.VmSizeInvalid as error:
+            raise CheckFailed(error.code, pointers=["/params/size"], message=error.message) from None
 
     async def _checks(self, op: Operation) -> tuple[Operation, dict[str, Any] | None, dict[str, Any]] | None:
         """The (reloaded) operation, the local error and the checked parameters; None while the operation is held."""

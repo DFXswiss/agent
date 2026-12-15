@@ -91,6 +91,7 @@ from agent_runner import bulkio, sealfile, vm_size
 from agent_runner.operations import contentfree
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
+from agent_runner.subagents.guest_features import VM_CPUS, current_guest
 from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.workvm import jobmemory, jobs, records, resources, sync
 from agent_runner.workvm.jobs import WorkVmError
@@ -349,7 +350,7 @@ class TestRuns:
                     {path: sync.mirror_value(entry) for path, entry in manifest.items()}, sort_keys=True
                 ).encode()
             ).hexdigest()
-            choice = await self._choice(exported, params, requested)
+            choice = await self._choice(exported, params, requested, session)
             key = (
                 session.id,
                 str(params["kind"]),
@@ -385,11 +386,15 @@ class TestRuns:
         active.result.set_result(result)
         return result
 
-    async def _choice(self, exported: Path, params: Mapping[str, Any], requested: int | None) -> Choice:
+    async def _choice(
+        self, exported: Path, params: Mapping[str, Any], requested: int | None, session: LocalSession | None = None
+    ) -> Choice:
         """The cores of the run (ADR-390): the `requested` cores and what the resource declaration of the command's
         script in the exported workspace needs, the larger of both (`enlarged` when the request named fewer); neither
-        is `vm_size_invalid` (no default size), an invalid declaration `params_invalid` (`vm_size_invalid` for cores or
-        RAM that are no package), more cores than the device gives `limit_exceeded`."""
+        is `vm_size_invalid` (no default size) - except for a `session` whose guest cannot name cores (without
+        `guest_features.VM_CPUS`), whose run gets the former default size of the device's class
+        (`vm_size.former_default`, ADR-1085 addendum of 2026-12-15) -, an invalid declaration `params_invalid`
+        (`vm_size_invalid` for cores or RAM that are no package), more cores than the device gives `limit_exceeded`."""
 
         async def read(paths: Sequence[str]) -> Mapping[str, bytes]:
             wanted = [path for path in paths if sync.valid_path(path)]
@@ -400,6 +405,12 @@ class TestRuns:
         except resources.DeclarationError as error:
             raise OperationFailed(error.code, message=resources.printable(str(error))) from None
         choice = self.workvms.size_for(need, requested)
+        if (
+            choice is None
+            and session is not None
+            and not await current_guest(self.workvms.deps.db, session.vm_id, VM_CPUS)
+        ):
+            choice = self.workvms.size_for(None, vm_size.former_default(self.workvms.deps.settings.vm_class))
         if choice is None:
             raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.CORES_MISSING))
         return choice

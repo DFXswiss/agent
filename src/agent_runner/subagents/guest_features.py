@@ -39,6 +39,13 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
 - A guest without `REVIEWS` (ADR-1145) knows no operation error code `review_duplicate` (a review comment that repeats
   one of the same kind and head): `without_review_codes(answer)` and `code_for` name it `params_invalid` with the same
   message (`REVIEW_CODES`).
+- A guest without `VM_CPUS` (ADR-1085, the contract change `ADR-1085-vm-cpus`) knows no operation error code
+  `vm_size_invalid`, no `cpus` of `workvm.request`, `test.run`, `workvm_exec` and `workvm_browse`, and still sends the
+  former size names (`size`): `without_size_codes(answer)` and `code_for` name the code `params_invalid` with the same
+  message (`SIZE_CODES`), so a refused size reaches such a session at once instead of an answer it refuses (the call
+  stayed `pending` for good); the operation pipeline maps its `size` to cores (`agent_runner.vm_size.older_guest_params`)
+  and the work VM manager gives a new VM of such a session the cores of the former default size where nothing names
+  any (`agent_runner.vm_size.former_default`; ADR-1085 addendum of 2026-12-15).
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
@@ -164,7 +171,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
     `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
-    without `REVIEWS`, `without_app_logins` before `APP_LOGINS`, `task_scope` before `MAC_BOOKING`)."""
+    without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_app_logins` before `APP_LOGINS`, `task_scope`
+    before `MAC_BOOKING`)."""
     out = dict(answer)
     if not await current_guest(db_or_conn, vm_id, FORKS):
         out = older_answer(out)
@@ -176,6 +184,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
         out = without_label_codes(out)
     if not await current_guest(db_or_conn, vm_id, REVIEWS):
         out = without_review_codes(out)
+    if not await current_guest(db_or_conn, vm_id, VM_CPUS):
+        out = without_size_codes(out)
     if not await current_guest(db_or_conn, vm_id, RESOURCES):
         out = without_resources(out)
     if not await current_guest(db_or_conn, vm_id, RELEASE_IN_USE):
@@ -267,16 +277,46 @@ def without_host_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def code_for(
-    code: Any, *, forks: bool, moves: bool, hosts: bool = True, labels: bool = True, reviews: bool = True
+    code: Any,
+    *,
+    forks: bool,
+    moves: bool,
+    hosts: bool = True,
+    labels: bool = True,
+    reviews: bool = True,
+    sizes: bool = True,
 ) -> Any:
     """An operation error code in the form a guest accepts: `older_code` before `FORKS`, `move_code` without
-    `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS`, `review_code` without `REVIEWS`
-    (`list_operations`, `list_workgroup_operations`)."""
+    `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS`, `review_code` without `REVIEWS`, `size_code`
+    without `VM_CPUS` (`list_operations`, `list_workgroup_operations`)."""
     found = code if forks else older_code(code)
     found = found if moves else move_code(found)
     found = found if hosts else host_code(found)
     found = found if labels else label_code(found)
+    found = found if sizes else size_code(found)
     return found if reviews else review_code(found)
+
+
+VM_CPUS = Change("ADR-1085-vm-cpus")
+"""The guest change that knows the VM sizes in cores (`cpus` of the work VM and test run operations and tools) and the
+operation error code `vm_size_invalid` (ADR-1085)."""
+SIZE_CODES = {"vm_size_invalid": "params_invalid"}
+"""Operation error codes of ADR-1085 -> the code a guest without `VM_CPUS` knows (the message stays)."""
+
+
+def size_code(code: Any) -> Any:
+    """The code a guest without `VM_CPUS` knows; any other value as it is."""
+    return SIZE_CODES.get(code, code) if isinstance(code, str) else code
+
+
+def without_size_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `VM_CPUS` accepts: `vm_size_invalid` named `params_invalid`,
+    with its message (the sentence of the sizes and the reason)."""
+    out = dict(answer)
+    error = out.get("error")
+    if isinstance(error, dict):
+        out["error"] = {**error, "code": size_code(error.get("code"))}
+    return out
 
 
 LABELS = Change("ADR-983")

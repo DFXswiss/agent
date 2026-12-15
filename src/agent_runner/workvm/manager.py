@@ -17,7 +17,10 @@
   cores); every request names N (`cpus` of `workvm.request` and of the calls `workvm_exec` / `workvm_browse` that must
   obtain a VM) or a resource declaration names it. A size name, cores that are no such size and a start without
   either are `vm_size_invalid` - there is no default size (a tool call answers
-  `params_invalid` with the same sentence, `TOOL_SIZE_ERROR`). Pool entries have
+  `params_invalid` with the same sentence, `TOOL_SIZE_ERROR`) - except for a session whose guest cannot name cores
+  (without `guest_features.VM_CPUS`, ADR-1085 addendum of 2026-12-15): a new VM it names no size for gets the former
+  default size of the device's class (`vm_size.former_default`, 4 cores), which never replaces a VM the scope has, and
+  its former size names reach the manager as cores (`operations.pipeline`). Pool entries have
   `POOL_CPUS`, a login VM `LOGIN_CPUS`; a new row names no size name (stored rows keep theirs).
 - **size from the script** (ADR-390, `resources`): `workvm_exec` reads the resource declaration of the script its
   command runs (the files through the guest's export of listed paths) before it chooses or obtains the VM, and the
@@ -160,7 +163,7 @@ from agent_runner.registry import TEARDOWN
 from agent_runner.sessions import moving
 from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents import guest_features
-from agent_runner.subagents.guest_features import RESOURCES, START_ANSWER, current_guest
+from agent_runner.subagents.guest_features import RESOURCES, START_ANSWER, VM_CPUS, current_guest
 from agent_runner.taskwipe import folders
 from agent_runner.vaultuse import ssh
 from agent_runner.vaultuse import vm as vault_vm
@@ -1258,6 +1261,11 @@ class WorkVms:
             except CallFailed as failed:
                 raise OperationFailed(failed.error, message=failed.message) from None
         found = self.size_for(need, requested)
+        former = found is None and not await current_guest(self.deps.db, session.vm_id, VM_CPUS)
+        if former:
+            # a guest that cannot name cores: the former default size, never a refusal it cannot fix (ADR-1085
+            # addendum of 2026-12-15); it never replaces a VM the scope already has
+            found = self.size_for(None, vm_size.former_default(self.deps.settings.vm_class))
         if found is None:
             raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.CORES_MISSING))
         choice = found
@@ -1270,7 +1278,7 @@ class WorkVms:
         own = session.id if scope == "session" else None
         existing = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
         previous: int | None = None
-        if existing is not None and choice.cpus > existing.cpus:
+        if existing is not None and choice.cpus > existing.cpus and not former:
             await self.check_new(session, cpus=choice.cpus)  # the new VM may start before the old one goes
             previous = existing.cpus
             try:
@@ -4060,6 +4068,14 @@ class WorkVms:
         key = _start_key(session, scope)
         if _start_key(session, "session") in self.starting:
             key = _start_key(session, "session")
+        # a guest that cannot name cores gets the former default size for a new start without a choice (ADR-1085
+        # addendum of 2026-12-15); asked only when no start is in flight to join, and before the lookup below, so no
+        # `await` lies between that lookup and `_new_start`
+        former = (
+            choice is None
+            and key not in self.starting
+            and not await current_guest(self.deps.db, session.vm_id, VM_CPUS)
+        )
         cpus = 0 if choice is None else choice.cpus
         while (start := self.starting.get(key)) is not None and cpus > start.vm.cpus:
             self.deps.log(f"runner.workvm start_resized workvm_id={start.vm.id} cpus={start.vm.cpus} needed={cpus}")
@@ -4070,7 +4086,7 @@ class WorkVms:
             if start.given_up:  # its scope was given up meanwhile (release, session end, task close): no new start
                 raise CallFailed("unavailable", START_CANCELLED)
         if start is None:
-            start = self._new_start(session, key, choice)
+            start = self._new_start(session, key, choice, former=former)
         if previous is not None:  # it replaces a smaller VM, begun here or joined: its first job records `enlarged`
             self.enlarged.setdefault(start.vm.id, previous)
         # the start stays in flight for this call (`_held_by`) after its marker in `starting` went (`_start_done`) until
@@ -4094,14 +4110,23 @@ class WorkVms:
                 raise CallFailed("unavailable", start.failure)
             return await self._vm_of(session)
 
-    def _new_start(self, session: LocalSession, key: tuple[str, str], choice: Choice | None) -> Starting:
+    def _new_start(
+        self, session: LocalSession, key: tuple[str, str], choice: Choice | None, *, former: bool = False
+    ) -> Starting:
         """A new start of the scope `key` with the cores of `choice` (`_begin`) - unless the last start of the scope
         failed while no call waited for it (that failure is answered first, once), or no choice names the cores (the
-        tool error `vm_size_invalid`: there is no default size). No `await`: concurrent calls never start twice."""
+        tool error `vm_size_invalid`: there is no default size) - except for a guest that cannot name cores (`former`,
+        a guest without `VM_CPUS`), whose start gets the former default size of the device's class
+        (`vm_size.former_default`, ADR-1085 addendum of 2026-12-15). No `await`: concurrent calls never start twice."""
         failed = self.start_failed.pop(key, None)
         if failed is not None:
             self._renew_place(key)  # the session learns of the time-out only now
             raise CallFailed("unavailable", str(failed.failure))
+        if choice is None and former:
+            try:
+                choice = self.size_for(None, vm_size.former_default(self.deps.settings.vm_class))
+            except OperationFailed as refused:  # the device gives no VM of that size (`WORKVM_MAX_CPUS`)
+                raise CallFailed("params_invalid", str(refused.message)) from None
         if choice is None:
             raise CallFailed(TOOL_SIZE_ERROR, vm_size.message(vm_size.CORES_MISSING))
         return self._begin(session, choice.cpus, key)
