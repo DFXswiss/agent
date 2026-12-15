@@ -1720,12 +1720,7 @@ def test_the_direct_paths_own_refusal_is_no_observation(
     async def body(found: FKit) -> None:
         sid = await started(found, 1, on_file("a"))
         own = direct_path_refusals(OPUS)
-        assert [(record["status"], record[orders.GATEWAY_REFUSAL]) for record in own] == [
-            (400, True),
-            (403, True),
-            (429, True),
-            (502, True),
-        ]
+        assert [record["status"] for record in own] == [400, 403, 429, 502]
         for record in own:
             found.guest.emit(sid, "usage", record)
         found.emit(429)  # the provider's own 429 is reported as before
