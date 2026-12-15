@@ -2538,6 +2538,8 @@
    "/properties/events/maxItems": "answer"
   },
   "contracts/api/device-state.response.json": {
+   "/oneOf/1/properties/limits/properties/release_bases/maxItems": "answer",
+   "/oneOf/1/properties/limits/properties/release_heads/maxItems": "answer",
    "/oneOf/1/properties/assigned/maxItems": "answer",
    "/oneOf/1/properties/mac_bookings/maxItems": "answer",
    "/oneOf/1/properties/central/properties/certificates/maxItems": "answer",
@@ -2787,6 +2789,7 @@
    "/$defs/auto_merge_conditions/properties/github_approvals/maximum": "setting",
    "/$defs/auto_merge_conditions/properties/quiet_minutes/maximum": "setting",
    "/$defs/auto_merge_facts/properties/approvals/maximum": "external",
+   "/$defs/auto_merge_facts/properties/merge_methods/maxItems": "external",
    "/$defs/board/properties/columns/maxItems": "answer",
    "/$defs/board/properties/position/maximum": "integer",
    "/$defs/board/properties/unmapped/maxItems": "answer",

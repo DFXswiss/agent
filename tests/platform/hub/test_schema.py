@@ -1079,6 +1079,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("restarted", BOOL),  # 20261212055535_auto_merge_restarted
         ("classed", BOOL),  # 20261214104512_auto_merge_classed
+        ("dispatched", T),  # 20261214182732_auto_merge_finished
+        ("method", T),  # 20261214182732_auto_merge_finished
+        ("readied", T),  # 20261214182732_auto_merge_finished
+        ("told_key", T),  # 20261214182732_auto_merge_finished
+        ("ordered", U),  # 20261214182732_auto_merge_finished
     ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided

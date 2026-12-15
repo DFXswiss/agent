@@ -288,7 +288,7 @@ export interface PullWatch {
   readonly current: boolean;
 }
 
-/** The auto-merge setting of a link: on, off, or as the task's working mode (`inherit`, the default). */
+/** The auto-merge setting of a link: on, off, or the default (`inherit`: the hub merges it once it is finished). */
 export type AutoMergeSetting = 'on' | 'off' | 'inherit';
 
 /** The extra conditions of a link (ADR-695 D1), each optional. */

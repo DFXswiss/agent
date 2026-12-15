@@ -2050,5 +2050,17 @@
       "body": "Die Session ist aus einem Grund der Plattform gescheitert; die Plattform startet sie selbst neu, mit der unbeantworteten Anweisung.",
       "action": "Keine Aktion nötig."
     }
+  },
+  "merge_release_base": {
+    "en": {
+      "title": "Releases are merged by a person",
+      "body": "The platform merges no pull request into staging or main and no release pull request from develop, staging or main, whatever its checks say.",
+      "action": "A person merges the release at GitHub."
+    },
+    "de": {
+      "title": "Releases merget eine Person",
+      "body": "Die Plattform merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
+      "action": "Eine Person merget das Release bei GitHub."
+    }
   }
 }
