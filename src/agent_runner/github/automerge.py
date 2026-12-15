@@ -54,8 +54,10 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   (`check_app_id`, the rulesets' `integration_id`) created - `success` for a completed run that succeeded, `pending`
   while it is not completed, `failure` for any other conclusion, `missing` without such a run; a run of that name from
   another App counts for nothing, and a list that does not read whole is `failure`;
-- `review2`: the newest second-run review comment the guard counts on the head (`agent_cli.a38_review`, the selection
-  of `evaluate_review_gate`, judged as the review rule of every merge judges it, `review_rule.review2_of`): `clean`
+- `review2`: the newest second-run review comment the guard counts on the head (`agent_cli.a38_review`: its first- and
+  second-run selection functions, without the reduced review's cover of `evaluate_review_gate`, ADR-1193 - a Review 2
+  carried over a head that only merged the base counts for Ready only, never for a merge, ADR-1153 - judged as the
+  review rule of every merge judges it, `review_rule.review2_of`): `clean`
   with defects 0 and, where the central approval policy names a Review 2 model for the base
   (`review_rule.central_model`), that model on every pass lane; `defects` with any (also a blocking one), else
   `missing` - also for a run of another model, for an opener in `one_review_authors` of the trusted file (it waives no
@@ -915,8 +917,10 @@ def people_of(author_id: object, comments: Iterable[Mapping[str, Any] | None]) -
 
 
 def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping[str, Any]) -> Guarded:
-    """The guard's facts as it reads them (`Guarded`; synchronous: in a worker thread); any failure of the guard's code
-    is the failing value, only a transient GitHub failure is raised."""
+    """The guard's facts as it reads them (`Guarded`; synchronous: in a worker thread) with the guard's selection
+    functions, not its whole judgement of Ready: no reduced review's cover (`a38_review._reduced_review_cover`,
+    ADR-1193), so a Review 2 counts only for exactly `head` (ADR-1153). Any failure of the guard's code is the failing
+    value, only a transient GitHub failure is raised."""
     from agent_cli import a38_guard, a38_review, readme_only  # noqa: PLC0415
 
     guard: Any = api

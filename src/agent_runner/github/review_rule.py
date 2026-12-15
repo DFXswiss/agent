@@ -5,8 +5,10 @@ The owner's words: "dir ist schon klar dass ein merge nicht bedeutet auf review 
 Pull requests were merged with no Review 2 at all, with reviews of an older head, with a Review 2 of another model than
 the rules ask for, and with an open Review 2 defect: `github.merge` read only the workgroup's verdicts, never the A38
 review comments on the pull request. This module reads those comments at one head with the A38 guard's own selection
-(`agent_cli.a38_review`, the selection `automerge.guard_sync` and the approval gate use; no parser of its own) and
-names what is missing.
+functions (`agent_cli.a38_review`, as `automerge.guard_sync` calls them; no parser of its own) and names what is
+missing. It does not use the guard's whole judgement of Ready (`a38_review.evaluate_review_gate`, which the approval
+gate runs): that one lets a Review 2 of an earlier head cover a head that only merged the base (the reduced review of
+ADR-1193, `_reduced_review_cover`), and a merge never does (module docstring, "Exactly the merged head").
 
 **Where it applies** (`requirement`): a repository the shipped approval policy serves (`approval_policy`), on a base
 whose rule - the central one narrowed by the repository's trusted override (`approval_gate.rule_of`) - asks for `a38`
@@ -19,15 +21,21 @@ of these. The base's `review2_model` names the model Review 2 must run with.
 reads it (`a38_guard.fetch_pull`), its comments, whether it is Markdown-only, whether `REVIEW.md` binds at its base, the
 head's commit time and the heads a review still covers (`a38_review._covering_review_heads`: the head itself, or an
 older commit of the pull request with only `.md` changes after it, CONTRIBUTING.md "Ready for review" point 2); then
-the guard's choice of the first run (`select_review_comment`) and of the newest second run (`_second_run_selection`).
+the guard's choice of the first run (`select_review_comment`) and of the newest second run (`_second_run_selection`),
+without the reduced review's cover (`_reduced_review_cover`, ADR-1193).
 Only comments of the pull request's author count, as the guard counts them; no comment is skipped as a guard's own
 (`NO_GUARD`), whoever reads.
+
+**Exactly the merged head** (owner decision of 2026-12-14, ADR-1153 decision 1): at exactly the head being merged, a
+Review 1 comment and a Review 2 comment exist, and both name that head. A Review 2 the guard carries over a head that
+only merged the base counts for Ready only, never for a merge: such a head needs Review 1 and Review 2 naming it.
 
 - `review1`: `ok` (a valid first run covers the head), `stale` (the newest declaration names an older head with code
   changes after it, or a head that is not this pull request), else `missing`.
 - `review2`: `clean` (defects 0 and, where the base names a model, that model number on every pass lane), `defects`
-  (any defect, also one that does not block the merge), `model` (a clean second run of another model), `stale`, else
-  `missing`.
+  (any defect, also one that does not block the merge), `model` (a clean second run of another model), `stale` (also
+  when no second run counts at the head and the author's second runs name another head only, `_second_run_heads`: an
+  older head before a merge of the base, refused `review_head_mismatch`), else `missing`.
   An `n_a` second run of a Markdown-only pull request has no pass lane, and the guard counts an `n_a` lane only without
   a model number: where the base names a model it is `model` too (fail closed; the refusal asks for pass lanes).
 - A fact that does not read is `unread` (fail closed), also the guard's `review ancestry unavailable`
@@ -191,11 +199,15 @@ def read_sync(api: Any, repo: str, number: int, head: str, *, model: str | None 
         }
         first, reasons = a38_review.select_review_comment(comments, **args)
         status, second = a38_review._second_run_selection(comments, **args)
+        review2 = review2_of(status, second, model)
+        named = a38_review._second_run_heads(comments, author_id=snap.author_id, guard_user_id=NO_GUARD)
+        if status == "absent" and any(found != head for found in named):
+            review2 = STALE  # a second run names another head only (module docstring, "Exactly the merged head")
     except Transient:
         raise
     except Exception:  # fail closed: the guard's code may raise anything on an answer it does not expect
         return UNREAD_FACTS
-    return Reviews(review1_of(first, reasons), review2_of(status, second, model), first, second)
+    return Reviews(review1_of(first, reasons), review2, first, second)
 
 
 def code(reviews: Reviews) -> str | None:

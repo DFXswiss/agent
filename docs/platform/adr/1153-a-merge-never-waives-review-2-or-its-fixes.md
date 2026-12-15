@@ -40,6 +40,7 @@ Why they passed:
    An `n_a` Review 2 of a Markdown-only pull request has no pass lane, and its lanes carry no model number (the guard counts an `n_a` lane only with `id`, `result` and `evidence`): where the base names `review2_model` it does not count, and the merge is refused with `review2_model`, whose sentence asks for a Review 2 with pass lanes of that model.
    A repository's override that leaves out a base the central policy lists does not drop its reviews: the rule keeps the central base with its reviews and its model.
    A review of an older head counts only where the A38 rule keeps it (every later change is a `.md` file).
+   A Review 2 the A38 guard carries over a head that only merged the base ([ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) counts for Ready only, never for the merge: such a head needs a Review 1 and a Review 2 that both name it, and without that Review 2 the merge is refused with `review_head_mismatch`.
    This holds for every opener: `one_review_authors` of the trusted `.github/pr-guard.json` does not waive Review 2 for a merge, and the rule does not read that file.
    The list keeps its meaning for Ready (the A38 guard's status); whether it stays as it is, is a person's decision, and this decision does not change the file.
    The comments are read with the guard's own selection and parser (`agent_cli.a38_review`), never a second parser.
