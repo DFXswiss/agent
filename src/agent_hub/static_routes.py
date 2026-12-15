@@ -53,7 +53,6 @@ SPA_ROUTES = (
     "/o/{org}/w/{wg}",
     "/o/{org}/w/{wg}/all",
     "/o/{org}/t/{task}",
-    "/o/{org}/t/{task}/pulls",
     "/o/{org}/s/{session}",
     "/o/{org}/whiteboard",
     "/o/{org}/w/{wg}/whiteboard",
