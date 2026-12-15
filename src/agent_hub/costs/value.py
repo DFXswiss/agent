@@ -170,7 +170,7 @@ NO_GENERIC_PLAN = False
 """`prepare` of the statements that find the newest row of a tier or a subscription by its primary key: never a
 prepared statement, so PostgreSQL plans each execution with the table's current size. A generic plan cached while the
 append-only settings tables were nearly empty keeps a sequential scan per probe after a large write has grown them,
-until the next `ANALYZE` (measured: 20 to 230 ms for 100 assignments once 20 000 rows had been appended)."""
+until the next `ANALYZE` (ADR-1164, "Consequences": up to 394 ms for 100 assignments)."""
 _SUBSCRIPTIONS = (
     "WITH found AS (SELECT r.id, true AS by_use, false AS served FROM unnest(%(released)s::uuid[]) r(id)"
     " UNION ALL SELECT DISTINCT s.credential_id, false, true FROM hub.subscription_usage s"
