@@ -227,9 +227,10 @@ def check(params: Mapping[str, Any]) -> None:
 def ready_refusal(params: Mapping[str, Any]) -> str | None:
     """The Ready rule's refusal of a web request (ADR-1298, `ready_shapes.web_refusal`): a write that would take a pull
     request out of draft - the GraphQL mutation `markPullRequestReadyForReview` in any decoded text of its body or
-    query, `createPullRequest` named in any of them, or a REST create or update of a pull request that is not
-    `draft: true` - on any host and in any reading of the path's percent escapes. A request with a vault item never
-    passes the Ready rule, so it is always refused."""
+    query, `createPullRequest` or `revertPullRequest` named in any of them, or a REST create or update of a pull
+    request that is not `draft: true` - on any host and in any reading of the path's percent escapes; and, on a GraphQL
+    endpoint of any host (`ready_shapes.graphql_path`), a mutation off the allowlist (`ready_shapes.web_mutation`). A
+    request with a vault item never passes the Ready rule, so it is always refused."""
     from agent_runner.github import label_names, ready_shapes  # noqa: PLC0415 - the vault keeps GitHub's imports lazy
     from agent_runner.github.review_once import web_texts  # noqa: PLC0415
 
@@ -239,29 +240,12 @@ def ready_refusal(params: Mapping[str, Any]) -> str | None:
     path, query = found.path.partition("?")[0], urlsplit(str(params["url"])).query
     body, method = str(params.get("body", "")), str(params.get("method", "GET"))
     texts = web_texts(body, query)
-    readings, escaped = label_names.readings(path)
-    github = github_api(found.host, readings, escaped)
+    readings, _escaped = label_names.readings(path)
     for reading in readings:
-        refused = ready_shapes.web_refusal(method, reading, body, texts, query, github=github)
+        refused = ready_shapes.web_refusal(method, reading, body, texts, query)
         if refused is not None:
             return refused
     return None
-
-
-ENTERPRISE_RE = re.compile(r"/api/(?:v3(?:/|$)|graphql(?:/|$))", re.IGNORECASE)
-"""The API paths of a GitHub Enterprise server (`/api/v3/...` and `/api/graphql`), on any host."""
-
-
-def github_api(host: str, readings: list[str], escaped: bool) -> bool:
-    """Whether a `web.request` goes to a GitHub API (ADR-1298 decision 7): GitHub's own API host
-    (`review_once.github_hosts`, which `review_once.graphql_write` tells a GitHub request by), or a path that is a
-    GitHub Enterprise server's API in any reading of its percent escapes (`ENTERPRISE_RE`; the formal check knows no
-    configured API of the runner, so every such host counts), or a path still escaped (fail closed)."""
-    from agent_runner.github.review_once import github_hosts  # noqa: PLC0415 - the vault keeps GitHub's imports lazy
-
-    if host.lower() in github_hosts(None):
-        return True
-    return escaped or any(ENTERPRISE_RE.match(reading) for reading in readings)
 
 
 def headers_valid(value: object) -> bool:

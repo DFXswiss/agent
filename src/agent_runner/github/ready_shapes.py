@@ -31,10 +31,13 @@ of every mutation of its document is one the runner itself sends (`convertPullRe
 `markPullRequestReadyForReview`, the latter under the permit above), read by a lexer and parser of the GraphQL
 specification (`graphql_fields.mutation_fields`: comments and strings are no fields, an alias is read through). A
 document it cannot classify (a fragment spread at the top of a mutation, a text that does not lex, anything out of form)
-is refused. It judges every write to a GraphQL path (`graphql_path`; a body whose queries do not read is refused) and
-every write whose body's query text contains the word `mutation`; a query of `graphql_read` only when its text contains
-that word. A `web.request` to a GitHub API host (`vaultuse.web.github_api`) is refused when one of its texts names the
-word `mutation` outside its body's query texts, or a query text names a mutation off `WEB_MUTATIONS` (`web_mutation`).
+is refused. It judges only writes to a GraphQL endpoint (`graphql_path`: a path whose last segment in any decoded
+reading is `graphql`, `/graphql` or `/api/graphql`, on any host; a body whose queries do not read is refused there),
+which is where `graphql` and `graphql_read` post; a query of `graphql_read` only when its text contains the word
+`mutation`. A REST body that merely contains the word goes out. A `web.request` to a GraphQL endpoint on any host is
+refused when one of its texts names the word `mutation` outside its body's query texts, or a query text names a
+mutation off `WEB_MUTATIONS` (`web_mutation`); the three names of the shapes above are refused in any text on any
+host and path either way.
 - REST create: any write to the list of pull requests (`/repos/{o}/{r}/pulls`, `/repositories/{id}/pulls`) whose
   body does not ask for `draft: true` (GitHub opens a pull request without `draft` as ready). A new pull request of a
   task is never permitted (its head carries no review comment yet); the id of `/repos/{o}/{r}/pulls` is `release_key`
@@ -94,7 +97,7 @@ ALLOWED_MUTATIONS = frozenset({"convertPullRequestToDraft", "markPullRequestRead
 """The GraphQL mutations the runner itself sends (module docstring, "The allowlist of mutations"): `TO_DRAFT`
 (`pull_update.py:47`) and `TO_READY` (`pull_update.py:48`), the latter only under the Ready rule's permit (`shape`)."""
 WEB_MUTATIONS = ALLOWED_MUTATIONS - {"markPullRequestReadyForReview"}
-"""The mutations a `web.request` to a GitHub API host may name: a request with a vault item never passes the Ready
+"""The mutations a `web.request` to a GraphQL endpoint may name: a request with a vault item never passes the Ready
 rule."""
 _MUTATION_WORD = "mutation"
 WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -209,17 +212,15 @@ def unallowed(text: str, allowed: frozenset[str]) -> bool:
 def mutation_refusal(method: str, path: str, body: object, *, reads: bool = False) -> str | None:
     """`MESSAGE` for a GraphQL write that names a mutation off the allowlist (module docstring, "The allowlist of
     mutations"): a write to a GraphQL path - every query text of its body is classified, a body whose queries do not
-    read is refused -, and a write to any other path whose body's query text contains the word `mutation`. A query
-    of `graphql_read` (`reads`) is classified only when its text contains that word."""
-    if method.upper() not in WRITES:
+    read is refused; a write to any other path is not judged here. A query of `graphql_read` (`reads`) is classified
+    only when its text contains the word `mutation`."""
+    if method.upper() not in WRITES or not graphql_path(path):
         return None
-    graphql = graphql_path(path)
     found = queries(body)
     if found is None:
-        return MESSAGE if graphql else None
+        return MESSAGE
     for text in found:
-        named = _MUTATION_WORD in text.casefold()
-        if (named or (graphql and not reads)) and unallowed(text, ALLOWED_MUTATIONS):
+        if (not reads or _MUTATION_WORD in text.casefold()) and unallowed(text, ALLOWED_MUTATIONS):
             return MESSAGE
     return None
 
@@ -368,7 +369,7 @@ def query_refusal(method: str, path: str, query: str) -> str | None:
 
 
 def web_mutation(body: str, parsed: object, every: list[str]) -> bool:
-    """Whether a `web.request` to a GitHub API host names a mutation off `WEB_MUTATIONS` (module docstring, "The
+    """Whether a `web.request` to a GraphQL endpoint names a mutation off `WEB_MUTATIONS` (module docstring, "The
     allowlist of mutations"): any of its texts names the word `mutation` and is not a query text of its JSON body or
     the body itself, or a query text of the body that names the word is off the allowlist or cannot be classified.
     A body whose queries do not read counts when any text names the word (fail closed)."""
@@ -383,14 +384,11 @@ def web_mutation(body: str, parsed: object, every: list[str]) -> bool:
     return any(_MUTATION_WORD in text.casefold() and unallowed(text, WEB_MUTATIONS) for text in found)
 
 
-def web_refusal(
-    method: str, path: str, body: str, texts: list[str] | None, query: str = "", *, github: bool = False
-) -> str | None:
+def web_refusal(method: str, path: str, body: str, texts: list[str] | None, query: str = "") -> str | None:
     """`MESSAGE` for a `web.request` of a shape (never permitted: a request with a vault item does not pass the Ready
     rule): `path` the decoded path of its URL, `body` its text, `texts` every decoded text of its body and query
-    (`review_once.web_texts`; None when they do not decode to the end, then the raw body is judged). `github`: the
-    request goes to a GitHub API host (`vaultuse.web.ready_refusal`), where a mutation off `WEB_MUTATIONS` is refused
-    too (`web_mutation`)."""
+    (`review_once.web_texts`; None when they do not decode to the end, then the raw body is judged). On a GraphQL
+    endpoint of any host (`graphql_path`) a mutation off `WEB_MUTATIONS` is refused too (`web_mutation`)."""
     if method.upper() not in WRITES:
         return None
     every = [*(texts or []), body, path]  # the raw texts too, also when the decoded ones read
@@ -402,7 +400,7 @@ def web_refusal(
         parsed: Any = json.loads(body) if body.strip() else {}
     except ValueError:
         parsed = None
-    if github and web_mutation(body, parsed, every):
+    if graphql_path(path) and web_mutation(body, parsed, every):
         return MESSAGE
     routes, escaped = pull_routes(path)
     if (routes or escaped) and not isinstance(parsed, Mapping):

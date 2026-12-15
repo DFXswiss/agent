@@ -231,8 +231,9 @@ def outgoing(
 ) -> None:
     """The refusals of a write request before it is sent: a text that breaks the rule of ADR-657 (`TextRefused`), then
     a request that would take a pull request out of draft or open one without a permit of the Ready rule
-    (`ReadyRefused`, ADR-1298): its path and body (`ready_shapes.refusal`), a GraphQL mutation off the allowlist of
-    the mutations the runner sends (`ready_shapes.mutation_refusal`; `reads` a query of `graphql_read`), and its query
+    (`ReadyRefused`, ADR-1298): its path and body (`ready_shapes.refusal`), a write to a GraphQL path with a mutation
+    off the allowlist of the mutations the runner sends (`ready_shapes.mutation_refusal`; `reads` a query of
+    `graphql_read`; a REST body that merely contains the word `mutation` goes out), and its query
     string - the one of `path` or `url` and the `params` - in every decoded reading (`ready_shapes.query_refusal`, the
     same check `web.request` runs). An absolute `url` is GraphQL's endpoint (`graphql`): judged by the path of that
     URL."""
