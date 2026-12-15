@@ -16,11 +16,23 @@ The review does not change files.
   the former exception for the registry token of the CI controller is withdrawn ([E-78](docs/platform/KONZEPT.md#e-78)); fixes of the functions that still exist on runner devices until the strip are allowed.
 - **A device decides nothing** ([KONZEPT E-76](docs/platform/KONZEPT.md#e-76), [ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)): a general rule of the owner, in the owner's words:
   „Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“
-  The code that runs on a device - the runner (`src/agent_runner`, with the legacy modules it imports) and the guest agent (`src/agent_guest`) - measures and reports, executes what the hub sends and reports back.
+  The code that runs on a device - the runner (`src/agent_runner`, with the legacy modules it imports) and the guest agent (`src/agent_guest`) - measures and reports, executes the CI jobs, sessions and VMs the hub sends and reports back.
   Never build a choice, ranking, estimate, fallback, retry policy, admission by a rule of its own, schedule, election or policy threshold into it: the hub (or, for content the hub must not read, the central executor) decides and sends the result, and where the device cannot carry it out it fails visibly.
+  Coordination the device does not carry out either: the hub decides it and carries it out itself (next point, [ADR-1316](docs/platform/adr/1316-hub-work-runs-only-on-the-hub.md)).
   Only the physical necessities of ADR-820 §3 stay on the device.
   The inventory [runner-logic-inventory.md](docs/platform/runner-logic-inventory.md) lists what still decides today and the work packages that move it;
   `tests/platform/test_runner_decisions.py` and its allow-lists in `tests/platform/runner_decisions/` (one file per work package with its own `ceiling`) fail on every new name of the device that has the shape of a decision (a net, not a proof: the review finds the rest), and the allow-lists only shrink.
+- **Hub work runs only on the hub** ([KONZEPT E-88](docs/platform/KONZEPT.md#e-88), [ADR-1316](docs/platform/adr/1316-hub-work-runs-only-on-the-hub.md)): a rule of the owner, in the owner's words: "Hub work happens on the hub and nowhere else.
+  If any other activity that has nothing to do with executing tasks lives on the runner devices, it must be corrected completely.
+  The central coordination is the hub; the runners do CI, Claude sessions and Ubuntu VMs."
+  A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs (work VMs and guests), plus only what these strictly need: pairing, heartbeat and capacity, receiving its own jobs and reporting their results.
+  Everything else is coordination and runs on the hub only: every GitHub read and write for coordination, telling sessions, scheduling, cleanup jobs, audits and every periodic or background job that does not execute a task.
+  GitHub coordination is the pull request state and watch, the auto-merge decision and its execution, the dispatch of CI gate workflows, ready marking, conflict detection and the instructions about conflicts.
+  The hub carries coordination out itself, with its own GitHub credentials and its own rate-limit budget, and shows every read failure with GitHub's error and the account's quota, never as a silent wait; there is no device fallback.
+  Never add coordination to `src/agent_runner` or `src/agent_guest`.
+  The inventory [runner-coordination-inventory.md](docs/platform/runner-coordination-inventory.md) lists what is still coordination on the device and the work packages P1 to P12 that move it;
+  `tests/platform/test_runner_coordination.py` and its allow-list `tests/platform/runner_coordination/allow.json` fail on every new daemon task, device request kind, device route and GitHub call site the list does not name (a net, not a proof: the review finds the rest).
+  The list's `ceiling` only goes down (`tests/platform/test_runner_coordination_ceiling.py`).
 - **Runner devices are plain, interchangeable VM hosts - no exception** ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78)): a rule of the owner, in the owner's words: „Und das Einzige, was die machen, ist einfach eine Virtual Machine hochfahren und laufen lassen.
   Nichts anderes.“
   A runner device of the platform offers compute capacity: it starts the Lima VMs the hub orders and runs them.
