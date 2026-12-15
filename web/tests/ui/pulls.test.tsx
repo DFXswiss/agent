@@ -1874,6 +1874,83 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(asked.at(-1)).toContain('limit=1');
   });
 
+  it('names who is responsible for the pull requests older than 24 h, each a way to exactly their rows', async () => {
+    // PR-STALE-BY-PERSON: the hub's numbers per person in its order, adding up to the figure; the rows carry the
+    // hub's person of each link, so the filtered full list holds exactly the counted ones
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, assignee_id: t.me.id }) as TaskRow]);
+    const items = (await twelve(t)).map((row, index) => ({
+      ...row,
+      person_id: index < 6 ? SOMEONE : t.me.id,
+      stale: index < 3 || index === 6,
+    }));
+    const counts = { open: 12, conflict: 1, untold: 1, waiting: 1, stale: 4 };
+    const people = [
+      { person_id: SOMEONE, count: 3 },
+      { person_id: t.me.id, count: 1 },
+    ];
+    let answer: Record<string, unknown> = { items, next_cursor: null, counts, stale_people: people };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => answer);
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const block = await screen.findByTestId('pulls.stale.people');
+    expect(block).toHaveTextContent('Older than 24 h by responsible person');
+    const rows = within(block).getAllByTestId('pulls.stale.people.table.row');
+    expect(rows.map((row) => within(row).getByTestId('pulls.stale.people.link').dataset.person)).toEqual([
+      SOMEONE,
+      t.me.id,
+    ]);
+    expect(rows.map((row) => row.querySelector('[data-column="count"]')!.textContent)).toEqual(['3', '1']);
+    // named as the rows name them, never by the ID (C9)
+    expect(block).not.toHaveTextContent(SOMEONE);
+    const all = `/o/${t.org}/w/${t.wg}/pulls/all`;
+    const link = within(rows[0]!).getByTestId('pulls.stale.people.link');
+    expect(link).toHaveAttribute('href', `${all}?age=stale&person=${SOMEONE}`);
+    expect(within(block).queryByTestId('pulls.stale.people.more')).toBeNull();
+    fireEvent.click(link);
+    expect(await screen.findByTestId('pulls.all')).toBeInTheDocument();
+    expect(router.state.location.search).toBe(`?age=stale&person=${SOMEONE}`);
+    await waitFor(() => expect(shown().sort()).toEqual(['o/r#1', 'o/r#2', 'o/r#3']));
+    await act(() => router.navigate(`${all}?age=stale&person=${t.me.id}`));
+    await waitFor(() => expect(shown()).toEqual(['o/r#7']));
+    // more than ten persons: the first ten, the others closed until asked for, ten at a time
+    const many = Array.from({ length: 23 }, (_, index) => ({
+      person_id: `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`,
+      count: 30 - index,
+    }));
+    answer = { items, next_cursor: null, counts: { ...counts, open: 1000, stale: 465 }, stale_people: many };
+    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('pulls.stale.people')).getAllByTestId('pulls.stale.people.table.row'),
+      ).toHaveLength(10),
+    );
+    const more = screen.getByTestId('pulls.stale.people.more');
+    expect(more).toHaveTextContent('13 more persons');
+    fireEvent.click(within(more).getByTestId('pulls.stale.people.more.toggle'));
+    expect(within(more).getAllByTestId('pulls.stale.people.rest.row')).toHaveLength(10);
+    const further = within(more).getByTestId('pulls.stale.people.further');
+    expect(further).toHaveTextContent('3 more persons');
+    fireEvent.click(within(further).getByTestId('pulls.stale.people.further.toggle'));
+    expect(within(further).getAllByTestId('pulls.stale.people.rest.row')).toHaveLength(3);
+    expect(within(further).queryByTestId('pulls.stale.people.further')).toBeNull();
+    // none older than 24 hours, or a hub with the feature off: no table, the page as before
+    for (const next of [
+      { items, next_cursor: null, counts: { ...counts, stale: 0 }, stale_people: [] },
+      { items, next_cursor: null, counts },
+    ]) {
+      answer = next;
+      await act(() => router.navigate(`${all}`));
+      await act(() => router.navigate(`/o/${t.org}/pulls`));
+      await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(10));
+      expect(screen.queryByTestId('pulls.stale.people')).toBeNull();
+    }
+    // a malformed breakdown refuses the answer
+    answer = { items, next_cursor: null, counts, stale_people: [{ person_id: SOMEONE, count: 0 }] };
+    await act(() => router.navigate(`${all}`));
+    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
+  });
+
   it('refuses a list answer with malformed figures', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);

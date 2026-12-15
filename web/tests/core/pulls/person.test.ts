@@ -3,9 +3,9 @@
 // "Responsible", the figures of a list answer and where the store keeps them.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { isLinkRow, parseCounts, refreshCounts } from '../../../src/core/pulls/links';
+import { isLinkRow, parseCounts, parseStalePeople, refreshCounts, setAssignee } from '../../../src/core/pulls/links';
 import { byAge } from '../../../src/core/pulls/order';
-import { linkPerson, matchesPerson, selectLinkPeople } from '../../../src/core/pulls/person';
+import { linkPerson, matchesPerson, readPeople, selectLinkPeople } from '../../../src/core/pulls/person';
 import {
   linkList,
   listKey,
@@ -19,6 +19,15 @@ import { taskRow, taskWorld } from '../tasks/world';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const P1 = '0190f000-0000-7000-8000-0000000000e1';
+const ROW = {
+  sealed: null,
+  task_id: TASK,
+  session_id: TASK,
+  linked_by: null,
+  created_at: '2026-12-14T08:00:00Z',
+  outcome: null,
+  outcome_at: null,
+};
 
 function link(tag: string, extra: Partial<PullLink> = {}): PullLink {
   return {
@@ -91,15 +100,7 @@ describe('the figures and the store', () => {
   });
 
   it('refuses a row whose person or age is of another form', () => {
-    const row = {
-      sealed: null,
-      task_id: TASK,
-      session_id: TASK,
-      linked_by: null,
-      created_at: '2026-12-14T08:00:00Z',
-      outcome: null,
-      outcome_at: null,
-    };
+    const row = ROW;
     expect(isLinkRow({ ...row, assignee_id: null, stale: false })).toBe(true);
     expect(isLinkRow({ ...row, assignee_id: P1, stale: true })).toBe(true);
     expect(isLinkRow({ ...row, assignee_id: 'someone' })).toBe(false);
@@ -110,24 +111,35 @@ describe('the figures and the store', () => {
     const t = await taskWorld();
     const key = listKey('wg', null);
     const counts = { open: 2, conflict: 0, untold: 0, waiting: 0, stale: 1 };
-    listPage(t.store, key, [link('a')], 'c1', true, counts);
-    expect(linkList(t.store.getState().pulls, key).counts).toEqual(counts);
+    const stalePeople = [{ person: P1, count: 1 }];
+    const list = () => linkList(t.store.getState().pulls, key);
+    listPage(t.store, key, [link('a')], 'c1', true, { counts, stalePeople });
+    expect([list().counts, list().stalePeople]).toEqual([counts, stalePeople]);
     // a further page keeps them
     listPage(t.store, key, [link('b')], null, false);
-    expect(linkList(t.store.getState().pulls, key).counts).toEqual(counts);
+    expect([list().counts, list().stalePeople]).toEqual([counts, stalePeople]);
+    // a hub with the feature off sends the figures alone
+    listPage(t.store, key, [link('a')], null, true, { counts, stalePeople: null });
+    expect(list().counts).toEqual(counts);
+    expect(list()).not.toHaveProperty('stalePeople');
     // a first page of an older hub has none
     listPage(t.store, key, [link('a')], null, true);
-    expect(linkList(t.store.getState().pulls, key).counts).toBeUndefined();
+    expect(list()).not.toHaveProperty('counts');
     listPage(t.store, key, [link('b')], null, false);
-    expect(linkList(t.store.getState().pulls, key).counts).toBeUndefined();
+    expect(list()).not.toHaveProperty('counts');
+    expect(list()).not.toHaveProperty('stalePeople');
     // the person of a loaded link; a link no longer loaded stays out
     const before = t.store.getState().pulls;
-    setLinkAssignee(t.store, link('gone'), P1);
+    setLinkAssignee(t.store, link('gone'), P1, null);
     expect(t.store.getState().pulls).toBe(before);
-    setLinkAssignee(t.store, link('a'), P1);
-    expect(t.store.getState().pulls.links['wg 1 a']!.assigneeId).toBe(P1);
-    setLinkAssignee(t.store, link('a'), null);
+    setLinkAssignee(t.store, link('a'), P1, P1);
+    expect(t.store.getState().pulls.links['wg 1 a']).toMatchObject({ assigneeId: P1, personId: P1 });
+    // back to the task's person: the hub names it (PR-STALE-BY-PERSON), an older hub does not
+    setLinkAssignee(t.store, link('a'), null, TASK);
     expect(t.store.getState().pulls.links['wg 1 a']).not.toHaveProperty('assigneeId');
+    expect(t.store.getState().pulls.links['wg 1 a']!.personId).toBe(TASK);
+    setLinkAssignee(t.store, link('a'), null, null);
+    expect(t.store.getState().pulls.links['wg 1 a']).not.toHaveProperty('personId');
   });
 
   it("reads the hub's figures anew, never for a list without them, and keeps them when a read fails", async () => {
@@ -149,20 +161,98 @@ describe('the figures and the store', () => {
     listPage(t.store, key, [], null, true);
     await refreshCounts(t.context, t.org, t.wg);
     expect(asked).toEqual([]);
-    listPage(t.store, key, [], null, true, first);
+    listPage(t.store, key, [], null, true, { counts: first, stalePeople: [{ person: P1, count: 2 }] });
     await refreshCounts(t.context, t.org, t.wg);
     expect(figures()).toEqual(second);
+    // the old ones per person are read anew with them: the answer has none (the feature was switched off)
+    expect(linkList(t.store.getState().pulls, key)).not.toHaveProperty('stalePeople');
     expect(new URLSearchParams(asked[0]!.split('?')[1]).get('limit')).toBe('1');
+    answer = { items: [], next_cursor: null, counts: second, stale_people: [{ person_id: P1, count: 1 }] };
+    await refreshCounts(t.context, t.org, t.wg);
+    expect(linkList(t.store.getState().pulls, key).stalePeople).toEqual([{ person: P1, count: 1 }]);
     // an answer without figures, or a failed read, keeps the ones the list has
     answer = { items: [], next_cursor: null };
     await refreshCounts(t.context, t.org, t.wg);
     answer = new HubError('unavailable', 503);
     await refreshCounts(t.context, t.org, t.wg);
     expect(figures()).toEqual(second);
+    expect(linkList(t.store.getState().pulls, key).stalePeople).toEqual([{ person: P1, count: 1 }]);
     // a list not loaded takes no figures
     const before = t.store.getState().pulls;
-    setListCounts(t.store, listKey('other', null), first);
+    setListCounts(t.store, listKey('other', null), { counts: first, stalePeople: null });
     expect(t.store.getState().pulls).toBe(before);
+  });
+
+  it("reads the hub's old pull requests per person and refuses another form", () => {
+    const P2 = '0190f000-0000-7000-8000-0000000000e2';
+    expect(parseStalePeople(undefined)).toBeNull();
+    expect(parseStalePeople([])).toEqual([]);
+    // in the hub's order, which the client keeps
+    expect(
+      parseStalePeople([
+        { person_id: P2, count: 1 },
+        { person_id: P1, count: 3 },
+      ]),
+    ).toEqual([
+      { person: P2, count: 1 },
+      { person: P1, count: 3 },
+    ]);
+    for (const wrong of [
+      null,
+      { person_id: P1, count: 1 },
+      [{ person_id: P1, count: 0 }],
+      [{ person_id: P1, count: 1.5 }],
+      [{ person_id: 'someone', count: 1 }],
+      [{ count: 1 }],
+      ['x'],
+      [
+        { person_id: P1, count: 1 },
+        { person_id: P1, count: 2 },
+      ],
+    ]) {
+      expect(parseStalePeople(wrong), JSON.stringify(wrong)).toBeUndefined();
+    }
+  });
+
+  it("takes the hub's person of a link from the answer of a change and reads the figures anew", async () => {
+    const t = await taskWorld();
+    const key = listKey(t.wg, null);
+    const own = link('a', { wg: t.wg, personId: TASK });
+    listPage(t.store, key, [own], null, true, { counts: { open: 1, conflict: 0, untold: 0, waiting: 0, stale: 1 }, stalePeople: [{ person: TASK, count: 1 }] });
+    let put: unknown = { assignee_id: P1, person_id: P1 };
+    t.client.on(`PUT /v1/workgroups/${t.wg}/pr-links/1/a/assignee`, () => put);
+    const people = [{ person_id: P1, count: 1 }];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
+      items: [],
+      next_cursor: null,
+      counts: { open: 1, conflict: 0, untold: 0, waiting: 0, stale: 1 },
+      stale_people: people,
+    }));
+    await setAssignee(t.context, t.org, own, P1);
+    expect(t.store.getState().pulls.links[`${t.wg} 1 a`]).toMatchObject({ assigneeId: P1, personId: P1 });
+    expect(linkList(t.store.getState().pulls, key).stalePeople).toEqual([{ person: P1, count: 1 }]);
+    // an older hub names no person: the row drops the one it had
+    put = { assignee_id: null };
+    await setAssignee(t.context, t.org, own, null);
+    expect(t.store.getState().pulls.links[`${t.wg} 1 a`]).not.toHaveProperty('personId');
+    put = { assignee_id: null, person_id: 'someone' };
+    await expect(setAssignee(t.context, t.org, own, null)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it("takes the hub's person of a row before every rule of its own and reads nothing for it", async () => {
+    const t = await taskWorld();
+    const hub = link('hub', { wg: t.wg, personId: P1, assigneeId: TASK });
+    expect(linkPerson(t.store.getState(), hub)).toEqual({ kind: 'person', person: P1 });
+    const asked: string[] = [];
+    t.client.on(`GET /v1/tasks/${TASK}`, (_body, target) => {
+      asked.push(target);
+      throw new HubError('not_found', 404);
+    });
+    await readPeople(t.context, [hub, link('own', { assigneeId: P1 })]);
+    expect(asked).toEqual([]);
+    expect(isLinkRow({ ...ROW, person_id: P1 })).toBe(true);
+    expect(isLinkRow({ ...ROW, person_id: null })).toBe(false);
+    expect(isLinkRow({ ...ROW, person_id: 'someone' })).toBe(false);
   });
 
   it('orders the oldest first and keeps equal times as they are', () => {
