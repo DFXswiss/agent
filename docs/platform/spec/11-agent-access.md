@@ -624,7 +624,7 @@ commands and options as `agent-platform <group> --help` lists them):
     The record carries the address of its account (`email`): the one the provider's profile endpoint names for the token, else that of the local login (`oauthAccount.emailAddress` of `.claude.json`) when the endpoint refused the token or names the same account; the result names it (`email`, null when unknown).
 - Command: `claude sync`
   - Effect: store the local token again when it changed; never replaces a `setup_token` record (unless `--replace`); retries a `409 version_conflict` once on the new version
-    An unchanged token is written once more while the stored record has no address and the local login knows one, and only when that write gets an address (otherwise the answer is `unchanged`, so there is never a write per round); a record stored without one gets it on the next sync
+    An unchanged token is written once more while the stored record has no address and the local login knows one, and only when that write gets an address and the profile endpoint names the account (otherwise the answer is `unchanged`, so there is never a write per round); a record stored without one gets it on the next sync
 - Command: `claude watch [--interval 300]`, `claude service install|remove`
   - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`
 - Command: `claude setup-token`

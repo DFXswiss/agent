@@ -624,6 +624,27 @@ def test_the_same_token_is_not_written_again_without_an_address(
     assert tool.run("claude", "sync")[1]["stored"] is True
 
 
+def test_a_refused_profile_does_not_refill_and_keeps_the_account(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    """A record stored with its account but without an address is not written again while the profile refuses the
+    unchanged token: the write would carry no `account_ref` and drop the hub's naming of the account (HOT-39)."""
+    tool.claude_file(login())
+    profile.answer = _profile_of(ACCOUNT, email=None)
+    assert tool.run("claude", "connect")[1]["email"] is None  # no local address yet: stored without one
+    assert hub.account_refs[(account.id, claude.KIND)] == REF
+    _local(tool, _oauth_account())
+    profile.answer = lambda request: httpx.Response(401, json={})
+    assert tool.run("claude", "sync")[1]["reason"] == "unchanged"
+    assert hub.credentials[(account.id, claude.KIND)]["record"]["header"]["version"] == 1
+    assert hub.account_refs[(account.id, claude.KIND)] == REF
+    # once the profile names the account again, the address is filled with it
+    profile.answer = _profile_of(ACCOUNT, email=None)
+    document = tool.run("claude", "sync")[1]
+    assert (document["stored"], document["email"]) == (True, LOCAL_ADDRESS)
+    assert hub.account_refs[(account.id, claude.KIND)] == REF
+
+
 def test_a_kept_setup_token_names_its_address(tool: Tool, hub: HubFake, account: User) -> None:
     _setup_record(tool, hub, account)
     tool.claude_keychain(login())

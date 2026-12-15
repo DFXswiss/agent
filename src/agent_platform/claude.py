@@ -19,8 +19,9 @@ The address (`email`) is the account's the token belongs to: the address the pro
 `accountUuid` are taken, read-only) when the endpoint refused the token or names the same account
 (`accountUuid`); null when neither knows it - a setup token, whose account the endpoint never names. `sync` writes an
 unchanged token again once while the stored record has no address and the local login knows one - and only when that
-write gets an address, else it is `unchanged` (no write in every round) -, so a record stored without it gets it on the
-next sync without a person acting; every new token is written with the address read anew.
+write gets an address and the profile endpoint names the account (a refused profile would drop the hub's
+`account_ref`), else it is `unchanged` (no write in every round) -, so a record stored without it gets it on the next
+sync without a person acting; every new token is written with the address read anew.
 
 The account (HOT-39, ADR-081 section 8): when the record is about to be written, the tool reads the provider's profile
 endpoint with the token (`AGENT_PLATFORM_ANTHROPIC_PROFILE_URL`, default `PROFILE_URL`; the headers, time window and
@@ -294,7 +295,9 @@ def store(
         if refused is not None and ref is not None and ref == refused.account_ref:
             raise _duplicate(token, ref)
         email = email_of(found, local)
-        if email is None and refill[0]:
+        # a refill writes only with an address and only while the profile names the account: a refused profile would
+        # write the version without `account_ref` and drop the hub's naming of the account (HOT-39)
+        if refill[0] and (email is None or found is None):
             raise _Unchanged
         # asked for right before the body is sealed (`credentials.put_record`): the address goes into this version
         body["email"] = email
