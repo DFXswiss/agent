@@ -8,7 +8,9 @@ holds its share. Measured (the slowest of `TRIES` calls each): the scheduler's c
 `_rows`), `GET /v1/orgs/{org}/devices` (`workgroups.read.org_devices`), `GET /v1/platform/fleet` (`fleet._devices`),
 the routing to a central executor (`central.store.route_operation`, its executor query reached), `GET /v1/me/devices`
 (`requests.routes.my_devices`), the check of a new device request (`requests.store._require_device`), the child
-placement's lookup (`placement.below_minimum`), the device state of the old device (`GET /v1/device/state`), a
+placement's lookup (`placement.below_minimum`), the shared check of the central executors over every device
+(`central.store.current`), the monitor work of the old device's resting tasks (`failover.outdated.monitor_work`), the
+device state of the old device (`GET /v1/device/state`), a
 follow-up prompt to a resting main session on the old device (`POST /v1/tasks/{task}/prompts`) and the pass of the
 failover sweep that continues it (`failover.sweep.sweep` with `failover.outdated.sweep`).
 
@@ -46,6 +48,8 @@ BOUNDED = frozenset(
         "requests.store device check",
         "placement.below_minimum",
         "failover.outdated.due",
+        "central.store.current",
+        "failover.outdated.monitor_work",
         "GET /v1/me/devices",
         "POST /v1/tasks/{task}/prompts",
     }
@@ -176,6 +180,21 @@ def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
             figures["placement.below_minimum"] = _slowest(lambda: placement.below_minimum(connection, device))
             outdated = importlib.import_module("agent_hub.failover.outdated")
             figures["failover.outdated.due"] = _slowest(lambda: outdated.due(connection, {str(device)}, now))
+            # the shared check of the central executors over every device of the estate (`serving`, `online`)
+            every = [UUID(str(row[0])) for row in connection.execute("SELECT id FROM hub.device").fetchall()]
+            figures["central.store.current"] = _slowest(lambda: central.current(connection, every))
+            # the monitor work of every task with a resting main session on the old device (`due`, `_pending`)
+            resting = [
+                UUID(str(row[0]))
+                for row in connection.execute(
+                    "SELECT DISTINCT task_id FROM hub.session WHERE device_id = %s AND depth = 0"
+                    " AND state IN ('idle', 'suspended')",
+                    (device,),
+                ).fetchall()
+            ]
+            figures["failover.outdated.monitor_work"] = _slowest(
+                lambda: outdated.monitor_work(connection, resting, now)
+            )
     browser = scene.writer.browser
     figures["GET /v1/orgs/{org}/devices"] = _slowest(lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices")))
     figures["GET /v1/platform/fleet"] = _slowest(lambda: _ok(browser.get("/v1/platform/fleet")))

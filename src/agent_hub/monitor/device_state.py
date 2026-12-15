@@ -23,8 +23,9 @@
   `agent_hub.monitorops.notices.watched`).
 
 Runs and wakes are listed only for tasks of workgroups the device is assigned to, whose mode is on and that are not
-closed. A device whose runner is below the minimum runner version (KONZEPT E-89) gets no run, wake or notice - new
-work -, only its `turns`; the failover sweep continues a resting monitor session elsewhere
+closed. A device whose runner is below the minimum runner version (KONZEPT E-89) gets no wake or notice - new work -
+and the hub orders no new run for it (`agent_hub.monitor.store`); a run ordered for it before is handed work and stays
+listed, as do its `turns`. The failover sweep continues a resting monitor session elsewhere
 (`agent_hub.failover.outdated`). The section's presence tells a runner that this hub knows monitors.
 """
 
@@ -45,8 +46,9 @@ API = 1
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field `monitor` for the device of `request` (module docstring)."""
     wgs = [wg for _org, wg in request.view.assigned()]
-    # KONZEPT E-89: a device below the minimum runner version gets no run, no wake and no notice (new work); the turns
-    # it reports are running work and stay
+    # KONZEPT E-89: a device below the minimum runner version gets no wake and no notice (new work); a run already
+    # ordered for it was handed before (`agent_hub.monitor.store` orders no new one there) and stays listed, as do the
+    # turns it reports
     below = runner_version.device_below(request.connection, request.device_id)
     given = [] if below else wgs
     runs = request.connection.execute(
@@ -55,7 +57,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " LEFT JOIN LATERAL (SELECT o.id FROM hub.monitor_run o WHERE o.task_id = r.task_id AND o.state = 'ok'"
         " ORDER BY o.ended_at DESC, o.id DESC LIMIT 1) ok ON true WHERE r.device_id = %s AND r.state = 'ordered'"
         f" AND t.wg_id = ANY(%s::uuid[]) AND {ACTIVE} ORDER BY r.ordered_at, r.id",
-        (request.device_id, given),
+        (request.device_id, wgs),
     ).fetchall()
     wakes = request.connection.execute(
         "SELECT w.task_id, w.id, w.run_id, w.kind, w.new_hits, w.changed_hits, w.cleared_hits FROM hub.monitor_wake w"

@@ -13,6 +13,7 @@ import pytest
 from agent_hub.device import runner_version
 from agent_hub.failover import outdated
 from agent_hub.failover import sweep as failed
+from agent_hub.monitor import jobs as monitor_jobs
 from agent_hub.scheduler import load, reschedule
 from agent_hub.scheduler.core import DEVICE_OUTDATED, NoPlacement
 from agent_hub.sessions.effects import Effects
@@ -186,30 +187,52 @@ def test_the_check_under_the_lock_decides_again(two: Desk) -> None:
     assert mains(two, task)[0][:2] == (lost, "idle")
 
 
+def _monitor_on(desk: Desk, task: str, check_version: int | None = None) -> None:
+    """The monitor mode on and a running monitor row; `check_version`: a published check (its first run is due)."""
+    now = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, changed_by)"
+        " VALUES (%s, 'monitor', 1, 'on', %s, 'web', %s, %s)",
+        task,
+        desk.scene.writer.id,
+        now,
+        desk.scene.writer.id,
+    )
+    desk.execute(
+        "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour, daily_cost_cap_micro_usd,"
+        " check_version, state_at, created_at, updated_at)"
+        " SELECT id, org_id, wg_id, 'running', 180, 6, 10000000, %s, %s, %s, %s FROM hub.task WHERE id = %s",
+        check_version,
+        now,
+        now,
+        now,
+        task,
+    )
+
+
+def _runs(desk: Desk, task: str) -> list[tuple[str, str]]:
+    """`(device, state)` of the task's monitor runs, oldest first."""
+    return [
+        (str(row[0]), row[1])
+        for row in desk.rows(
+            "SELECT device_id, state FROM hub.monitor_run WHERE task_id = %s ORDER BY ordered_at, id", task
+        )
+    ]
+
+
+def _monitor_sweep(desk: Desk) -> None:
+    """One pass of the monitors' sweep job (`agent_hub.monitor.jobs.sweep`), which orders the due runs."""
+    monitor_jobs.sweep(context(desk))
+
+
 def test_a_resting_monitor_session_with_an_undelivered_wake_continues_elsewhere(two: Desk, fleet: Fleet) -> None:
-    """A wake is work as well: an old device gets no run, wake or notice (`monitor` of its device state), and the
+    """A wake is work as well: an old device gets no wake or notice (`monitor` of its device state), and the
     resting monitor session with an undelivered wake continues on a compliant device, where the wake is listed."""
     device, other = two.scene.device, two.scene.other_device
     task, lost = working(two)
     two.transition(lost, "idle")
     now = two.hub.clock()
-    two.execute(
-        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, changed_by)"
-        " VALUES (%s, 'monitor', 1, 'on', %s, 'web', %s, %s)",
-        task,
-        two.scene.writer.id,
-        now,
-        two.scene.writer.id,
-    )
-    two.execute(
-        "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour, daily_cost_cap_micro_usd,"
-        " state_at, created_at, updated_at) SELECT id, org_id, wg_id, 'running', 180, 6, 10000000, %s, %s, %s"
-        " FROM hub.task WHERE id = %s",
-        now,
-        now,
-        now,
-        task,
-    )
+    _monitor_on(two, task)
     two.execute(
         "INSERT INTO hub.monitor_wake (id, task_id, kind, new_hits, changed_hits, cleared_hits, ordered_at)"
         " VALUES (%s, %s, 'hits', 1, 0, 0, %s)",
@@ -225,6 +248,95 @@ def test_a_resting_monitor_session_with_an_undelivered_wake_continues_elsewhere(
     assert sweep(two) == 1
     successor = mains(two, task)[1]
     assert successor[3:] == (other.id, lost)
+
+
+def test_a_due_run_of_a_published_check_continues_the_resting_session_and_is_ordered_there(
+    two: Desk, fleet: Fleet
+) -> None:
+    """Review 2 at b70062c, point 3: a published check whose run is due on an old device - the monitors' sweep orders no
+    run there (`monitor.store._order_due`), the due run counts as monitor work (`outdated.monitor_work`), the resting
+    session continues on a compliant device, and once it is live there the run is ordered for that device."""
+    device, other = two.scene.device, two.scene.other_device
+    task, lost = working(two)
+    two.transition(lost, "idle")
+    _monitor_on(two, task, check_version=1)
+    _old(two, device)
+    _monitor_sweep(two)
+    assert _runs(two, task) == []  # no run for the old device
+    assert state(fleet, device)["monitor"]["runs"] == []
+    with two.hub.pool.connection() as connection:
+        assert outdated.monitor_work(connection, [UUID(task)], two.hub.clock()) == {UUID(task)}
+        assert outdated.due(connection, {device.id}, two.hub.clock()) == [UUID(task)]
+    assert sweep(two) == 1
+    successor = mains(two, task)[1]
+    assert successor[1:] == ("requested", None, other.id, lost)
+    two.walk(successor[0], "vm_assigning", "prompt_delivering", "idle", device=other)
+    _monitor_sweep(two)
+    assert _runs(two, task) == [(other.id, "ordered")]
+    assert [run["session_id"] for run in state(fleet, other)["monitor"]["runs"]] == [successor[0]]
+    assert sweep(two) == 0
+
+
+def test_a_run_ordered_before_the_device_fell_below_stays_listed(two: Desk, fleet: Fleet) -> None:
+    """Review 2 at b70062c, point 2: a run ordered for a device before its runner fell below the minimum was handed;
+    its device state keeps listing it (only no new run is ordered there), and the ordered run is no new work that
+    moves the resting session."""
+    device = two.scene.device
+    task, lost = working(two)
+    two.transition(lost, "idle")
+    _monitor_on(two, task, check_version=1)
+    _monitor_sweep(two)
+    assert _runs(two, task) == [(device.id, "ordered")]
+    listed = state(fleet, device)["monitor"]["runs"]
+    assert len(listed) == 1
+    _old(two, device)
+    assert state(fleet, device)["monitor"]["runs"] == listed
+    with two.hub.pool.connection() as connection:
+        assert outdated.monitor_work(connection, [UUID(task)], two.hub.clock()) == set()
+    assert sweep(two) == 0
+    assert mains(two, task) == [(lost, "idle", None, device.id, None)]
+
+
+def test_a_resting_hosted_orchestrator_with_an_undelivered_notice_continues_elsewhere(two: Desk, fleet: Fleet) -> None:
+    """Review 2 at b70062c, point 2: a notice to the owner's hosted orchestrator is work like a wake - an old device
+    lists none (`notices` of its device state), the notice counts as monitor work, and the resting orchestrator session
+    continues on a compliant device, which lists the notice once the session is live there."""
+    device, other = two.scene.device, two.scene.other_device
+    task, lost = working(two)
+    two.transition(lost, "idle")
+    now = two.hub.clock()
+    owner = two.scene.writer.id
+    two.execute(
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 1)",
+        task,
+        owner,
+        now,
+    )
+    notice = new_id()
+    two.execute(
+        "INSERT INTO hub.monitor_notice (id, task_id, owner_id, event, ordered_at) VALUES (%s, %s, %s, 'stale', %s)",
+        notice,
+        task,
+        owner,
+        now,
+    )
+    assert [item["notice_id"] for item in state(fleet, device)["monitor"]["notices"]] == [notice]
+    _old(two, device)
+    assert state(fleet, device)["monitor"]["notices"] == []
+    with two.hub.pool.connection() as connection:
+        assert outdated.monitor_work(connection, [UUID(task)], two.hub.clock()) == {UUID(task)}
+        assert outdated.due(connection, {device.id}, two.hub.clock()) == [UUID(task)]
+    assert sweep(two) == 1
+    successor = mains(two, task)[1]
+    assert successor[3:] == (other.id, lost)
+    two.walk(successor[0], "vm_assigning", "prompt_delivering", "idle", device=other)
+    assert [item["notice_id"] for item in state(fleet, other)["monitor"]["notices"]] == [notice]
+    # delivered: nothing more to do
+    two.execute(
+        "UPDATE hub.monitor_notice SET delivered_at = %s, delivered_by = %s WHERE id = %s", now, other.id, notice
+    )
+    with two.hub.pool.connection() as connection:
+        assert outdated.monitor_work(connection, [UUID(task)], two.hub.clock()) == set()
 
 
 def test_a_presence_from_before_the_migration_ends_nothing(two: Desk) -> None:

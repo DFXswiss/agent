@@ -33,6 +33,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.hosted_rows import ROWS as HOSTED_ROWS
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.contexts import store as contexts
 from agent_hub.crypto.ids import uuid7
@@ -74,11 +75,20 @@ def devices(
     }
 
 
+NOTICES = (
+    f"SELECT DISTINCT h.task_id FROM {HOSTED_ROWS} h WHERE h.task_id = ANY(%s::uuid[]) AND EXISTS"
+    " (SELECT 1 FROM hub.monitor_notice n WHERE n.owner_id = h.user_id AND n.delivered_at IS NULL)"
+)
+"""The tasks of hosted orchestrators whose owner has a notice not yet delivered (`monitor_work`; the index
+`monitor_notice_open`)."""
+
+
 def monitor_work(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> set[UUID]:
     """Those of `task_ids` whose monitor holds work for the task's main session (ADR-940): a wake not yet delivered,
-    or a run that is due (`agent_hub.monitorops.placement.due`); only while the monitor's mode is on and the task open.
-    A device below the minimum gets neither (`agent_hub.monitor.store`, `agent_hub.monitor.device_state`), so such work
-    counts like a pending prompt."""
+    or a run that is due (`agent_hub.monitorops.placement.due`), only while the monitor's mode is on and the task
+    open; or, for the task of an owner's hosted orchestrator, a notice of the owner's monitors not yet delivered
+    (`agent_hub.monitorops.notices.listed`). A device below the minimum gets none of them (`agent_hub.monitor.store`,
+    `agent_hub.monitor.device_state`), so such work counts like a pending prompt."""
     if not task_ids:
         return set()
     wanted = [str(task) for task in task_ids]
@@ -91,6 +101,7 @@ def monitor_work(connection: Connection, task_ids: Sequence[UUID], now: datetime
             (wanted,),
         ).fetchall()
     }
+    found |= {UUID(str(row[0])) for row in connection.execute(NOTICES, (wanted,)).fetchall()}
     for (task,) in connection.execute(
         f"SELECT m.task_id FROM hub.monitor m JOIN hub.task t ON t.id = m.task_id WHERE m.task_id = ANY(%s::uuid[])"
         f" AND {monitors.ACTIVE}",
@@ -145,7 +156,8 @@ def _monitor_successor(
 ) -> UUID:
     """The successor of a resting monitor session that holds no prompt (`failover.successor` creates none for it): a
     main session that continues it from the newest checkpoint, first transition `requested` with `device_failed`, so
-    its device delivers the wake or runs the due run (`agent_hub.monitor.store` orders it once the session is live)."""
+    its device delivers the wake or the notices or runs the due run (`agent_hub.monitor.store` orders it once the
+    session is live)."""
     pinned = contexts.newest(connection, str(task.id))
     created = now + prompts.TICK
     session_id = UUID(uuid7(int(created.timestamp() * 1000)))
@@ -197,7 +209,8 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
                 effects=effects,
             )
             if found is None and monitor_work(connection, [task.id], now):
-                # a resting monitor session without a prompt: its wake or due run is taken by a successor all the same
+                # a resting monitor or hosted orchestrator session without a prompt: its wake, notices or due run are
+                # taken by a successor all the same
                 found = _monitor_successor(connection, task, main.id, placement, now=now, effects=effects)
             prompts.carry_over(connection, task, main.id, now, effects, by_device=False, create=found is None)
             # the successor's placement derived the task with the scheduler's reason (`lifecycle.place`)
