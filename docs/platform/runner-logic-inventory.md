@@ -79,7 +79,7 @@ added what the first reading missed (the `additions-*` files):
 | low | 91 | 23 | 80 | 194 |
 | total | 430 | 57 | 97 | 584 |
 
-584 items in 855 modules; 377 modules decide nothing (their line in the module table names why).
+584 items in 908 modules; 427 modules decide nothing (their line in the module table names why).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -4978,6 +4978,8 @@ covers that.
   - Items: CT-22
 - Module: `src/agent_runner/contexts/offload.py`
   - Items: CT-02
+- Module: `src/agent_runner/contexts/obligations.py`
+  - Items: none - reports the review facts of a merged pull request where the hub's answer asks for them (`read_reviews`, else `unread`) and hands the instruction of a merge obligation to the session the hub names (`session_id`); the hub decides what is read, who is instructed and what is owed (ADR-1153)
 - Module: `src/agent_runner/contexts/outcomes.py`
   - Items: CT-23
 - Module: `src/agent_runner/contexts/prlinks.py`
@@ -5228,6 +5230,8 @@ covers that.
   - Items: GA-09, GA-10
 - Module: `src/agent_runner/github/checkout.py`
   - Items: GA-09, GA-10, GA-11
+- Module: `src/agent_runner/github/checks_rule.py`
+  - Items: none - reads the light checks the repository's trusted `.github/pr-guard.json` names and the newest run of each on one head (measurements, ADR-1153 decision 10); its refusal is the own check of `github.merge` and of the auto-merge attempt the hub ordered, like `text_refusal` of the same operation, and decides no work
 - Module: `src/agent_runner/github/client.py`
   - Items: DW-02, GA-12, GA-13, GA-14, GA-15
 - Module: `src/agent_runner/github/comments.py`
@@ -5332,6 +5336,8 @@ covers that.
   - Items: none - handler registry only
 - Module: `src/agent_runner/github/review_once.py`
   - Items: none - reads the facts of a pull request's review comments at GitHub for the hub, which decides (ADR-1145); refuses no repetition itself, only a review block the A38 guard does not read, with the guard's reason
+- Module: `src/agent_runner/github/review_rule.py`
+  - Items: none - reads the A38 review facts of one head with the guard's own selection and parser and the base's rule from the shipped approval policy (measurements, ADR-1153); its refusal is the own check of `github.merge` and of the auto-merge attempt the hub ordered, like `text_refusal` of the same operation, and decides no work
 - Module: `src/agent_runner/github/revoke.py`
   - Items: GB-34
 - Module: `src/agent_runner/github/selection.py`

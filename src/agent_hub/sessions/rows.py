@@ -79,8 +79,9 @@ TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of 
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -378,9 +379,18 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
 
 
 def task_json(connection: Connection, task_id: UUID | str) -> dict[str, Any] | None:
-    """The task row in the API form, None for an unknown task."""
-    row = connection.execute(f"SELECT {TASK_COLUMNS} FROM hub.task t WHERE t.id = %s", (task_id,)).fetchone()
-    return None if row is None else _task(row)
+    """The task row in the API form, None for an unknown task (`tasks_json` of the one task)."""
+    return tasks_json(connection, [task_id]).get(UUID(str(task_id)))
+
+
+def tasks_json(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[UUID, dict[str, Any]]:
+    """The task rows in the API form by task ID, in one query for all of them (ADR-1191); an unknown task is left
+    out. Each row is the one `task_json` answers."""
+    found = connection.execute(
+        f"SELECT t.id, {TASK_COLUMNS} FROM hub.task t WHERE t.id = ANY(%s::uuid[])",
+        ([UUID(str(task_id)) for task_id in task_ids],),
+    ).fetchall()
+    return {cast(UUID, row[0]): _task(tuple(row[1:])) for row in found}
 
 
 def task_rows(connection: Connection, where: str, params: list[Any], column: str) -> list[tuple[Any, ...]]:
@@ -496,6 +506,27 @@ def task_session_frames(connection: Connection, task_id: UUID | str) -> list[dic
 
 
 def session_frame(connection: Connection, session_id: UUID | str) -> dict[str, Any]:
-    """The data of the stream frame `session`: the row and its newest transition."""
-    newest = session_transitions(connection, session_id, 1)
-    return {"session": session_json(connection, session_id), "transition": newest[0] if newest else None}
+    """The data of the stream frame `session`: the row and its newest transition (`session_frames` of the one
+    session)."""
+    session = UUID(str(session_id))
+    return session_frames(connection, [session])[session]
+
+
+def session_frames(connection: Connection, session_ids: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
+    """The data of the stream frame `session` of several sessions by ID, each the row (null for an unknown session)
+    and its newest transition, in three queries for all of them (ADR-1191): the rows, their effective profiles
+    (`_sessions`) and their newest transitions."""
+    ids = list(session_ids)
+    found_rows = connection.execute(
+        f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE id = ANY(%s::uuid[])", (ids,)
+    ).fetchall()
+    sessions = {UUID(row["session_id"]): row for row in _sessions(connection, found_rows)}
+    newest = {
+        cast(UUID, row[0]): _zip(("seq", "state", "reason", "at", "received_at"), row[1:])
+        for row in connection.execute(
+            "SELECT DISTINCT ON (session_id) session_id, seq, state, reason, at, received_at"
+            " FROM hub.session_transition WHERE session_id = ANY(%s::uuid[]) ORDER BY session_id, seq DESC",
+            (ids,),
+        ).fetchall()
+    }
+    return {session: {"session": sessions.get(session), "transition": newest.get(session)} for session in ids}

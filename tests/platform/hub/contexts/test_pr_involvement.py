@@ -152,6 +152,7 @@ def test_a_pull_request_leads_to_every_task_and_session(checkpoints: Checkpoints
         "watch": None,  # no report of the conflict watch yet (ADR-608)
         "untold": None,  # within the bound of ADR-608 (amendment of 2026-12-12)
         "auto_merge": NO_AUTO_MERGE,  # nobody set auto-merge (ADR-695 section 10 point 7)
+        "obligation": None,  # not merged: no merge left anything open (ADR-1153 decision 8)
         "outcome": None,
         "outcome_at": None,
     }

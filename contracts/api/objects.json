@@ -4877,6 +4877,9 @@
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
+            },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
@@ -4958,6 +4961,9 @@
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
+            },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
@@ -5031,6 +5037,9 @@
             },
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
+            },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
             },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -7170,6 +7179,73 @@
       ],
       "additionalProperties": false
     },
+    "pr_link_obligation": {
+      "description": "ADR-1153: what a merge of the link's pull request left open - review (merged, review pending: Review 1 or Review 2 of the merged head is missing), fix (merged, fix pending: Review 2 found a defect and no fix pull request of the task merged yet) or met - with the time the hub opened it and the link or core pull request of the fix pull request; null for a link without one (its reviews were complete and clean at the merge, or it did not merge); in every row of GET /v1/workgroups/{wg}/pr-links, in GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag} and in the link of the involvement read (GET .../pr-involvement/{epoch}/{tag}, GET /v1/me/pr-involvement)",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "review",
+                "fix",
+                "met"
+              ]
+            },
+            "opened_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "fix": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "epoch": {
+                      "$ref": "../common.json#/$defs/epoch"
+                    },
+                    "tag": {
+                      "$ref": "../common.json#/$defs/b64u_32"
+                    }
+                  },
+                  "required": [
+                    "epoch",
+                    "tag"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "description": "ADR-1153 with ADR-1137: the fix pull request as a core pull request of the same repository, by its number",
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "number"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "opened_at",
+            "fix"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "pr_link_auto_merge": {
       "type": "object",
       "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not stopped or merged it), the state (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown, and merging while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken, also instead of waiting with workgroup_off or no_merge_account; a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
@@ -7643,6 +7719,9 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                },
+                "obligation": {
+                  "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
               },
               "required": [
@@ -7697,6 +7776,9 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                },
+                "obligation": {
+                  "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
               },
               "required": [
@@ -7744,6 +7826,9 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                },
+                "obligation": {
+                  "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
               },
               "required": [

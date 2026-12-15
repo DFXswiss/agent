@@ -320,6 +320,13 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'the subscriptions that served one session in its detail page; the tab "Consumption" is the task\'s account ' +
       'of all its sessions (ADR-103 section 5)',
   },
+  // ADR-1153: "merged, review pending" / "merged, fix pending" of a link
+  MergeObligation: {
+    modules: ['src/ui/pulls/PullRow.tsx', 'src/ui/screens/home/PullLine.tsx'],
+    reason:
+      'a state word of one link, shown where the state of that link is shown: in its one row of the pull-request ' +
+      'lists and in the compact line of a situation-view entry, beside the state and conflict words it belongs to',
+  },
   PullLine: {
     modules: ['src/ui/screens/home/AttentionItem.tsx'],
     reason:
@@ -609,6 +616,15 @@ const SUB_PAGES: Readonly<
   // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters
   '/o/:org/pulls/all': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
   '/o/:org/w/:wg/pulls/all': { landing: '/o/:org/w/:wg/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  // the merged pull requests whose reviews or fixes are pending (ADR-1153), which the open list never holds
+  '/o/:org/pulls/obligations': {
+    landing: '/o/:org/pulls',
+    module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
+  },
+  '/o/:org/w/:wg/pulls/obligations': {
+    landing: '/o/:org/w/:wg/pulls',
+    module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
+  },
   // milestones (ADR-1049 section 9): every milestone, and the three lists of one milestone
   '/o/:org/milestones/all': {
     landing: '/o/:org/milestones',

@@ -135,6 +135,7 @@ itself. It decides centrally **who** watches what and keeps the result:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast, get_args
@@ -1102,18 +1103,22 @@ def untold(
     return found
 
 
-def task_untold(connection: Connection, task_id: UUID | str, *, now: datetime) -> bool:
-    """Whether a link the task watches (its own or one it adopted) is in a stored `conflict` past the bound
-    (`_untold`): the input of its attention record `blocked/conflict_untold` (`agent_hub.attention.derive`, rule 6),
-    which names a merge conflict. A link no report read past the bound - never reported, `checking`, or a `clean` read
-    that is old - claims no conflict: it is `untold` with its reason on the link (`untold`) and audited
-    (`untold_pass`), and leaves the task's record as it is. Whether a device is online decides only the reason, not
-    this; the scope reads only the task's links in a conflict, never every link of its workgroup."""
+def tasks_untold(connection: Connection, task_ids: Sequence[UUID | str], *, now: datetime) -> set[UUID]:
+    """The tasks of `task_ids` of which a link they watch (their own or one they adopted) is in a stored `conflict`
+    past the bound (`_untold`), in one query for all of them (ADR-1191; `agent_hub.attention.store.refresh_all`): the
+    input of a task's attention record `blocked/conflict_untold` (`agent_hub.attention.derive`, rule 6), which names a
+    merge conflict. A link no report read past the bound - never reported, `checking`, or a `clean` read that is old -
+    claims no conflict: it is `untold` with its reason on the link (`untold`) and audited (`untold_pass`), and leaves
+    the task's record as it is. Whether a device is online decides only the reason, not this; the scope reads only each
+    task's links in a conflict of its own workgroup, never every link of a workgroup."""
     scope = (
-        f"l.wg_id = (SELECT wg_id FROM hub.task WHERE id = %(task)s) AND {_TASK} = %(task)s AND w.state = 'conflict'"
+        "l.wg_id IN (SELECT wg_id FROM hub.task WHERE id = ANY(%(tasks)s::uuid[]))"
+        f" AND l.wg_id = (SELECT wg_id FROM hub.task WHERE id = {_TASK}) AND {_TASK} = ANY(%(tasks)s::uuid[])"
+        " AND w.state = 'conflict'"
     )
-    rows = connection.execute(_UNTOLD.format(scope=scope), {"task": task_id, "online": now}).fetchall()
-    return any(_untold(row, now) is not None for row in rows)
+    tasks = [UUID(str(task_id)) for task_id in task_ids]
+    rows = connection.execute(_UNTOLD.format(scope=scope), {"tasks": tasks, "online": now}).fetchall()
+    return {cast(UUID, row[14]) for row in rows if _untold(row, now) is not None}
 
 
 UNTOLD_EVENT = "untold"

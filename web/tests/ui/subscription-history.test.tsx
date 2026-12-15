@@ -21,6 +21,7 @@ import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/c
 import {
   account,
   answer,
+  assertServedPair,
   figure,
   headline,
   iso,
@@ -159,7 +160,8 @@ async function world(milestones: unknown = MILESTONES): Promise<CredWorld> {
         epoch: 1,
         created_at: iso(NOW),
         updated_at: iso(NOW),
-        reading: null,
+        // the reading the hub's row of it comes from (`measured_at` of `figures`)
+        reading: { fetched_at: iso(NOW - 5 * 60_000), device_id: null, unreadable: false, windows: [] },
       },
     ],
   }));
@@ -179,6 +181,7 @@ async function world(milestones: unknown = MILESTONES): Promise<CredWorld> {
       figures(15, query, milestones === null ? null : MILESTONES.map((found) => ({ ...found, at: iso(NOW + 3 * H) }))),
     );
   });
+  await assertServedPair(t.client);
   return t;
 }
 

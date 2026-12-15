@@ -143,7 +143,10 @@ export function HomeScreen() {
   // of the list's tasks in this organization (`tasks`), which its sub-page lists
   const { line, here: tasks } = tileScope(t, locale, show, org, across);
   // the subscriptions that need their owner, the longest waiting first: the first ones stand above the tasks
-  const asking = owned === null ? [] : ownerRequests(owned);
+  // the list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`)
+  // the tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names
+  const named = summary.summary?.asking ?? null;
+  const asking = owned === null ? [] : ownerRequests(owned, named);
   // below the heading of the list: what the shown situation means (its hint), and the split where it differs
   const scope = [tileHint(t, show), ...(line === null ? [] : [line])].join(' · ');
   const allTasks = (
@@ -266,7 +269,7 @@ export function HomeScreen() {
           {...(show === 'decision' && {
             lead: (
               <>
-                <SubscriptionRequests rows={asking.slice(0, REQUESTS_LIMIT)} now={now} />
+                <SubscriptionRequests rows={asking.slice(0, REQUESTS_LIMIT)} asking={named} now={now} />
                 {/* the others at their one place (rule E-61), with the hub's number of them all */}
                 {requests > REQUESTS_LIMIT && (
                   <Link

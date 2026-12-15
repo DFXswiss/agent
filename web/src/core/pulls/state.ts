@@ -28,6 +28,8 @@ export type { LinkList, LinkListStatus, PullCounts, PullLink, PullsState, PullSt
 
 export const linkId = (wg: string, epoch: number, tag: string): string => `${wg} ${epoch} ${tag}`;
 export const listKey = (wg: string, task: string | null): string => `${wg} ${task ?? ''}`;
+/** The workgroup's list of the links whose merge obligation is open (ADR-1153, `state=obligation`). */
+export const obligationsKey = (wg: string): string => `${wg} obligation`;
 /** `wg` and the pull request's key (`core/pulls/address.ts` `pullKey`). */
 export const statusKey = (wg: string, key: string): string => `${wg} ${key}`;
 
